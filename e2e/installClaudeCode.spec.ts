@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { expectDocumentStatus } from "./all";
 import {
   acceptPlainTextKeys,
   checkCard,
@@ -18,11 +19,12 @@ import {
   setWindowSize,
 } from "./app";
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
-const STAND_INS = { fakeChat: true, ollama: "http://127.0.0.1:9", decisions: "http://127.0.0.1:9" };
+const STAND_INS = { ollama: "http://127.0.0.1:9", decisions: "http://127.0.0.1:9" };
 
 async function shot(window: Page, name: string): Promise<void> {
   if (!SCREENSHOTS) return;
@@ -76,6 +78,7 @@ test("First Run offers one-press Claude Code install in EN and ZH-CN when no com
   });
   app = launched.app;
   const { window } = launched;
+  await assertNoBuiltInChatModel(window);
   await interceptOpenPath(app);
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 1440, 900);
@@ -152,6 +155,7 @@ test("empty states and Settings › AI offer Install Claude Code, Cancel restore
   });
   app = launched.app;
   const { window } = launched;
+  await assertNoBuiltInChatModel(window);
   await interceptOpenPath(app);
   await interceptOpenExternal(app);
   await dismissChatSetup(window);
@@ -168,7 +172,7 @@ test("empty states and Settings › AI offer Install Claude Code, Cancel restore
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.addDocuments([file]),
     docPath,
   );
-  await expect(window.getByTestId("document-list-item")).toHaveAttribute("data-status", "ready", {
+  await expectDocumentStatus(window, undefined, "ready", {
     timeout: 15_000,
   });
 
@@ -265,6 +269,7 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
   });
   app = launched.app;
   const { window } = launched;
+  await assertNoBuiltInChatModel(window);
   await acceptPlainTextKeys(window);
   await interceptOpenPath(app);
   await interceptOpenExternal(app);

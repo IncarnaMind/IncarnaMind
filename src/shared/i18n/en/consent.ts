@@ -32,20 +32,36 @@ export const messages = {
   "consent.data.note-catalogue":
     "The names of up to 30 of your most recently changed notes, noting which an Answer wrote",
   "consent.data.note-requests":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Claude Code keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays), and deletes one left unused for 30 days",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Claude Code keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays), and deletes one left unused for 30 days. Taking this back can’t recall a request already sent, or what it carried",
+  "consent.data.note-requests.antigravity":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Antigravity keeps each conversation’s session files on this computer in its own folder (~/.gemini) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
   "consent.data.note-requests.codex":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Codex keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Codex keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays). Taking this back can’t recall a request already sent, or what it carried",
+  "consent.data.note-requests.gemini-cli":
+    "The note’s title, what you type in the box at the bottom of a note, the words you selected or the opening words (up to 80 characters) of the paragraph your cursor is in when nothing is selected, each time you send it, and, while the note’s call records or is paused, its Transcript’s name and the words still being transcribed. Gemini CLI keeps each conversation’s session files on this computer in its own folder (~/.gemini by default, or under GEMINI_CLI_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
+  "consent.data.note-requests.goose":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Goose keeps each conversation’s session files on this computer in its own data folder until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
+  "consent.data.note-requests.custom-acp":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. The program you chose keeps its own session files according to its settings; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
   "consent.data.note-requests.kimi-code":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Kimi Code keeps each conversation’s session files on this computer in its own sessions folder (~/.kimi-code/sessions by default, or under KIMI_CODE_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Kimi Code keeps each conversation’s session files on this computer in its own sessions folder (~/.kimi-code/sessions by default, or under KIMI_CODE_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
   "consent.data.note-requests.opencode":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. OpenCode keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. OpenCode keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays). Taking this back can’t recall a request already sent, or what it carried",
   "consent.data.note-requests.qwen-code":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Qwen Code keeps each conversation’s session files on this computer in its own folder (~/.qwen/projects) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Qwen Code keeps each conversation’s session files on this computer in its own folder (~/.qwen/projects) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
   "consent.data.other-minds": "Part of another note, when a Question names it",
   "consent.data.own-ai-context":
     "In a note’s conversation, what Claude Code adds by its own settings: your CLAUDE.md files, its memory, your skills, and what your own servers, connectors, commands, files and web pages give it, as its settings allow",
+  "consent.data.own-ai-context.antigravity":
+    "In a note’s conversation, what Antigravity adds by its own settings: your GEMINI.md and AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. In “On its own”, Antigravity starts with --dangerously-skip-permissions when chosen before a request, and both at start and after switching during a request IncarnaMind answers standard one-time permission asks itself (questions still ask you, and other asks or Plan mode do not auto-allow)",
   "consent.data.own-ai-context.codex":
     "In a note’s conversation, what Codex adds by its own settings: your AGENTS.md in its own folder, your skills, and what your own servers, apps, commands, files and web pages give it, as its settings allow. Its memories are off here",
+  "consent.data.own-ai-context.gemini-cli":
+    "In a note’s conversation, what Gemini CLI adds by its own settings: your GEMINI.md files, skills, extension context, hooks, and what commands, files and web pages give it, as its settings allow. Only IncarnaMind’s server starts here, not your other tool servers or extension servers",
+  "consent.data.own-ai-context.goose":
+    "In a note’s conversation, what Goose adds by its own settings: your .goosehints files, extensions, and what your own tool servers, commands, files and web pages give it, as its settings allow",
+  "consent.data.own-ai-context.custom-acp":
+    "In a note’s conversation, what the program you chose adds by its own settings: your instructions, skills, tool servers, commands, files and web pages, as its settings allow. In “On its own”, IncarnaMind answers standard one-time permission asks itself (questions still ask you, and other asks or Plan mode do not auto-allow)",
   "consent.data.own-ai-context.kimi-code":
     "In a note’s conversation, what Kimi Code adds by its own settings: your AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context.opencode":
@@ -124,6 +140,13 @@ export const messages = {
   "consent.flow.hosted-agents": "Your AI, run in the background",
   "consent.flow.hosted-agents.purpose":
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
+  "consent.flow.hosted-agents.purpose.antigravity":
+    "start Antigravity on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.gemini":
+    "start Gemini CLI on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.goose": "start Goose on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.customAcp":
+    "start the program you chose on this computer when you ask in a note",
   "consent.flow.hosted-agents.purpose.kimi":
     "start Kimi Code on this computer when you ask in a note",
   "consent.flow.hosted-agents.purpose.noteAndCheck":

@@ -41,6 +41,20 @@ const TIMES_FAIL = process.env.CI !== undefined;
 export const KNOWN: readonly Known[] = [
   { flow: "library-2000", step: "show all 2,000", kind: "input", max: 2900, issue: 1313 },
   { flow: "library-2000", step: "show all 2,000", kind: "long-task", max: 2500, issue: 1313 },
+  {
+    flow: "own-ai-writes",
+    step: "ask for a section",
+    kind: "shift",
+    moved: [
+      "note-ask-pill-text",
+      "mind-editor",
+      "note-ask-box",
+      "change-cards-layer",
+      "sidebar-conversation-open",
+    ],
+    max: 0.025,
+    issue: 4291,
+  },
 ];
 
 interface Shift {

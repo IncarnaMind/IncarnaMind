@@ -2,10 +2,10 @@ import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { documentInAll, expectDocumentCount, openAll } from "./all";
 import {
+  acceptPlainTextKeys,
   addDocuments,
-  askInAssistant,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   frontMind,
@@ -19,13 +19,20 @@ import {
   setWindowSize,
   showSettingsPage,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Quiet lines (#2870): a line says something only when there is something to say. A fresh
  * profile with three ready Documents shows none of "Ready" under a Document, "Today: 0 suggested,
  * 0 accepted", "Entries: 0" and "Nothing changed from the default."; a Document that isn't ready
- * still says so. A note written from an Answer is named from its Question, and its Word file
- * takes that name.
+ * still says so. A note written by the User's AI takes its heading as its name, its Word file
+ * takes that name, and Undo takes the write and name back.
  */
 
 const WORDS = {
@@ -39,8 +46,6 @@ const WORDS = {
     failed: "Failed",
     question: "What are the revenue and adjusted EBITDA?",
     named: "What are the revenue and adjusted EBITDA",
-    // The line under the Answer cuts a long name in its middle.
-    wroteStart: "Wrote “What are the",
   },
   "zh-CN": {
     settings: "设置",
@@ -52,7 +57,6 @@ const WORDS = {
     failed: "失败",
     question: "revenue 和 adjusted EBITDA 是多少？",
     named: "revenue 和 adjusted EBITDA 是多少",
-    wroteStart: "已写入“revenue 和",
   },
 } as const;
 const LANGUAGES = ["en", "zh-CN"] as const;
@@ -64,13 +68,19 @@ const RESULTS = [
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
 for (const language of LANGUAGES) {
@@ -84,10 +94,11 @@ for (const language of LANGUAGES) {
       await dismissChatSetup(window);
       await setWindowSize(app, window, 1440, 900);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       await addDocuments(window, paths);
 
       // A ready Document says nothing of its state, to the eye or to a screen reader.
-      await expect(window.getByTestId("document-list-item")).toHaveCount(3);
+      await expectDocumentCount(window, 3);
       await expect(window.getByTestId("document-status")).toHaveCount(0);
       await expect(window.getByTestId("sidebar")).not.toContainText(w.ready);
 
@@ -154,10 +165,12 @@ for (const language of LANGUAGES) {
     try {
       await dismissChatSetup(window);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       await window.getByTestId("add-documents-input").setInputFiles([report, results]);
 
-      const failed = window.getByTestId("document-list-item").filter({ hasText: "Report" });
-      const ready = window.getByTestId("document-list-item").filter({ hasText: "Results" });
+      await openAll(window);
+      const failed = documentInAll(window, "Report");
+      const ready = documentInAll(window, "Results");
       await expect(failed).toHaveAttribute("data-status", "failed");
       await expect(failed.getByTestId("document-status")).toContainText(w.failed);
       await expect(ready).toHaveAttribute("data-status", "ready");
@@ -167,48 +180,65 @@ for (const language of LANGUAGES) {
     }
   });
 
-  test(`a note written from an Answer is named from its Question, and its Word file takes that name (${language})`, async () => {
+  test(`a note written by the User's AI is named from its heading, its Word file takes that name, and Undo takes it back (${language})`, async () => {
     const results = join(sources, "Harbourline results.md");
     await writeFile(results, RESULTS);
     const output = await createDataFolder();
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const shim = await installOwnAiDriverShim(binDir);
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     try {
+      await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
-      await connectLocalChatModel(window);
       await setLanguage(window, language);
       await setWindowSize(app, window, 1440, 900);
+      await connectOwnAiStandIn(window);
       await addDocuments(window, [results]);
       await setOutputLocation(window, output);
 
-      const answer = await askInAssistant(window, w.question);
-      await pointAndClick(window, answer.getByTestId("answer-write-note"));
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "cite-script",
+        target: "note",
+        entries: [
+          {
+            text: `# ${w.named}\n\nRevenue was 668.3 and adjusted EBITDA was 91.5, in GBP million.`,
+          },
+        ],
+        reply: "Wrote the summary into the Note.",
+      });
+
+      await window.getByTestId("sidebar-home").click();
+      const homeInput = window.getByTestId("home-ask-input");
+      await expect(homeInput).toBeVisible();
+      await homeInput.fill(w.question);
+      await homeInput.press("Enter");
+      await expect(frontMind(window)).toContainText("668.3", { timeout: 30_000 });
+      await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
       await expect(frontMindName(window)).toHaveText(w.named);
-      await expect(answer.getByTestId("answer-added")).toContainText(w.wroteStart);
 
       await pointAndClick(window, window.getByTestId("export-mind"));
       await pointAndClick(window, window.getByTestId("export-menu").getByTestId("export-as-docx"));
       await expect(window.getByTestId("export-result").getByTestId("export-done")).toBeVisible();
       await expect.poll(() => readdir(output)).toContain(`${w.named}.docx`);
 
-      // A note of the User's own that is still empty and unnamed takes the name the same way,
-      // with a number once another note has it, and Undo, here or in the note, takes the name
-      // back with the Answer.
+      // An empty unnamed Note written by the User's AI takes its heading, and Undo takes both
+      // the written text and the name back (both via the pill Undo and Cmd+Z).
       await newMind(window);
       const editor = frontMind(window).getByTestId("mind-editor");
       await expect(frontMindName(window)).toHaveText(w.untitled);
-      const again = await askInAssistant(window, w.question);
-      const write = again.getByTestId("answer-write-note");
-      await pointAndClick(window, write);
-      await expect(frontMindName(window)).toHaveText(`${w.named} 2`);
+      await askNoteOwnAi(window, w.question);
+      await expect(frontMindName(window)).toHaveText(w.named);
       await expect(window.getByTestId("mind-tab")).toHaveCount(2);
-      await expect(editor).not.toHaveText("");
+      await expect(editor).toContainText("668.3");
 
-      await pointAndClick(window, again.getByTestId("answer-added-undo"));
+      await pointAndClick(window, window.getByTestId("note-ask-undo"));
       await expect(editor).toHaveText("");
       await expect(frontMindName(window)).toHaveText(w.untitled);
 
-      await pointAndClick(window, write);
-      await expect(frontMindName(window)).toHaveText(`${w.named} 2`);
+      await askNoteOwnAi(window, w.question);
+      await expect(frontMindName(window)).toHaveText(w.named);
       await pointAndClick(window, editor.locator(":scope > p").first());
       await window.keyboard.press("ControlOrMeta+z");
       await expect(editor).toHaveText("");

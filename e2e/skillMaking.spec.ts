@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { allItems, openAll, openAllItemMenu } from "./all";
 import {
   assistantAnswers,
   closeSettings,
@@ -59,16 +60,14 @@ async function mindWithWork(window: Page) {
 }
 
 test("Make this a Skill: the model drafts it from the Mind, the User edits it in place and saves it, and the composer's / uses it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const editor = await mindWithWork(window);
 
-  // From the Mind's ⋯ menu in the sidebar: a card in the Mind, with the draft to edit.
-  const row = window.getByTestId("mind-row").first();
-  await row.hover();
-  await row.getByTestId("mind-menu").click();
-  const more = await openMoreMenu(window, row.getByTestId("mind-actions"));
+  // From the Note's ⋯ menu in All: a card in the Note, with the draft to edit.
+  await openAll(window);
+  const more = await openMoreMenu(window, await openAllItemMenu(window, allItems(window).first()));
   await more.getByTestId("skill.fromMind").click();
   const card = window.getByTestId("make-skill-editor");
   await expect(card).toBeVisible();
@@ -135,7 +134,7 @@ async function makeSkillFromPalette(window: Page) {
 }
 
 test("Make this a Skill from ⌘K; an empty Mind says there is nothing to learn from", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
 
@@ -159,7 +158,7 @@ test("Make this a Skill from ⌘K; an empty Mind says there is nothing to learn 
 });
 
 test("a Skill name that is taken, an empty field and a too-long description are said under the field; Settings makes, edits and exports a Skill", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await useOutputLocation(window, outputs);
@@ -243,7 +242,7 @@ test("a Skill name that is taken, an empty field and a too-long description are 
 });
 
 test("a zip that isn't a Skill, or is broken, is refused with a reason, and nothing changes", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const settings = await openSettings(window, "skills");
@@ -263,7 +262,7 @@ test("a zip that isn't a Skill, or is broken, is refused with a reason, and noth
 });
 
 test("in Chinese and in a narrow window: the Skills page, the draft and the picker hold their layout", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await useOutputLocation(window, outputs);
@@ -275,10 +274,8 @@ test("in Chinese and in a narrow window: the Skills page, the draft and the pick
   await setWindowSize(app, window, 900, 700);
   const editor = await mindWithWork(window);
 
-  const row = window.getByTestId("mind-row").first();
-  await row.hover();
-  await row.getByTestId("mind-menu").click();
-  const more = await openMoreMenu(window, row.getByTestId("mind-actions"));
+  await openAll(window);
+  const more = await openMoreMenu(window, await openAllItemMenu(window, allItems(window).first()));
   await more.getByTestId("skill.fromMind").click();
   const card = window.getByTestId("make-skill-editor");
   await expect(card).toBeVisible();

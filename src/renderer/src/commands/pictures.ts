@@ -1,7 +1,9 @@
 import type { Editor } from "@tiptap/core";
+import { BLOCK_ID_ATTRIBUTE, PICTURE_NODE } from "../../../core/api";
 import { noteHolding } from "../editor/noteKeymap";
 import { mindEditor } from "../editor/openEditors";
 import {
+  openSelectedPictureSize,
   PICTURE_RESIZE_LARGE_STEP,
   resizeSelectedPicture,
   selectedResizablePicture,
@@ -39,6 +41,21 @@ function noteOf(ctx: CommandContext): Editor | null {
     return noteToWrite(ctx);
   }
   return null;
+}
+
+function pictureBlockPos(editor: Editor, ctx: CommandContext): number | null {
+  if (ctx.focus?.kind !== "block") return null;
+  let found: number | null = null;
+  editor.state.doc.forEach((node, offset) => {
+    if (
+      found === null &&
+      node.type.name === PICTURE_NODE &&
+      node.attrs[BLOCK_ID_ATTRIBUTE] === ctx.focus?.id
+    ) {
+      found = offset;
+    }
+  });
+  return found;
 }
 
 /**
@@ -133,6 +150,30 @@ export const pictureCommands: readonly Command[] = [
     run(ctx) {
       const editor = noteOf(ctx);
       if (editor) resizeSelectedPicture(editor, { kind: "fit" });
+    },
+  },
+  {
+    id: "picture.size",
+    label: "editor.picture.sizeMenu",
+    keywords: ["editor.picture.resizeKeywords"],
+    group: "edit",
+    appliesTo: ["block", "mind"],
+    assistant: false,
+    reversible: true,
+    when(ctx) {
+      const editor = noteOf(ctx);
+      if (!editor) return false;
+      return selectedResizablePicture(editor) !== null || pictureBlockPos(editor, ctx) !== null;
+    },
+    run(ctx) {
+      const editor = noteOf(ctx);
+      if (!editor) return;
+      if (!selectedResizablePicture(editor)) {
+        const pos = pictureBlockPos(editor, ctx);
+        if (pos === null) return;
+        editor.commands.setNodeSelection(pos);
+      }
+      requestAnimationFrame(() => openSelectedPictureSize(editor));
     },
   },
   {

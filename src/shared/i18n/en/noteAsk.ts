@@ -9,11 +9,39 @@ export const messages = {
   "noteAsk.busy": "{agent} is still working on your last request. Stop it to ask something else.",
   "noteAsk.cantRead": "Your AI can’t read this note",
   "noteAsk.cantRead.one": "{agent} can’t read this note",
+  "noteAsk.cantReadDocument": "Your AI wasn’t given this Document",
+  "noteAsk.cantReadDocument.one": "{agent} wasn’t given this Document",
+  "noteAsk.cantReadDocument.walled":
+    "Your AI can’t read this Document: its Folder keeps its work inside it.",
+  "noteAsk.cantReadDocument.walled.one":
+    "{agent} can’t read this Document: its Folder keeps its work inside it.",
+  "noteAsk.cantReadDocuments": "Your AI wasn’t given these Documents",
+  "noteAsk.cantReadDocuments.one": "{agent} wasn’t given these Documents",
+  "noteAsk.cantReadDocuments.walled":
+    "Your AI can’t read these Documents: their Folder keeps its work inside it.",
+  "noteAsk.cantReadDocuments.walled.one":
+    "{agent} can’t read these Documents: their Folder keeps its work inside it.",
+  "noteAsk.cantReadFolder": "Your AI wasn’t given this Folder",
+  "noteAsk.cantReadFolder.one": "{agent} wasn’t given this Folder",
+  "noteAsk.cantReadFolder.walled": "Your AI can’t read this Folder: it keeps its work inside it.",
+  "noteAsk.cantReadFolder.walled.one":
+    "{agent} can’t read this Folder: it keeps its work inside it.",
+  "noteAsk.allowInPrivacy": "Allow it in Privacy",
+  "noteAsk.paused.consent": "Your AI is paused",
+  "noteAsk.paused.consent.one": "{agent} is paused",
+  "noteAsk.paused.localMode": "Your AI is paused: “Keep everything on this computer” is on.",
+  "noteAsk.paused.off": "Your AI is paused: “Connect AI agents” is off.",
+  "noteAsk.paused.unavailable": "Your AI wasn’t found on this computer",
+  "noteAsk.paused.unavailable.one": "{agent} wasn’t found on this computer",
+  "noteAsk.paused.unreachable": "Your AI can’t be reached right now",
+  "noteAsk.paused.unreachable.one": "{agent} can’t be reached right now",
+  "noteAsk.settingsPrivacy": "Settings › Privacy",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.connect": "Connect",
   "noteAsk.connectToAsk": "Connect your AI to ask",
   "noteAsk.conversation": "This note’s conversation with your AI",
   "noteAsk.conversationEmpty": "Nothing asked yet.",
+  "noteAsk.customAcpModeUnknown": "IncarnaMind can’t tell whether {agent} asks before it acts.",
   "noteAsk.did.ask": "Searched your Documents",
   "noteAsk.did.check_mind": "Checked the note",
   "noteAsk.did.check_this_note": "Read the check status",
@@ -55,6 +83,8 @@ export const messages = {
   "noteAsk.doing.create_mind.any": "Writing a new note",
   "noteAsk.doing.hand_over_file": "Adding “{summary}” to your Library",
   "noteAsk.doing.hand_over_file.any": "Adding a file to your Library",
+  "noteAsk.doing.landed.checked": "Note checked",
+  "noteAsk.doing.landed.written": "Changes in the note",
   "noteAsk.doing.list_minds": "Looking through your notes",
   "noteAsk.doing.list_sorting": "Looking through your Library",
   "noteAsk.doing.own.change": "Changing a file",
@@ -107,6 +137,7 @@ export const messages = {
   "noteAsk.mode.acceptEdits": "Edits on its own",
   "noteAsk.mode.auto": "On its own",
   "noteAsk.mode.auto.about": "Acts without asking; a safety check blocks what looks risky.",
+  "noteAsk.mode.auto.about.direct": "Acts without asking.",
   "noteAsk.mode.bypassPermissions": "Asks nothing",
   "noteAsk.mode.default": "Asks first",
   "noteAsk.mode.default.about": "Asks before anything outside your notes and Library.",
@@ -139,6 +170,7 @@ export const messages = {
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "Ask, or describe a change…",
   "noteAsk.problem.access": "{agent} can no longer read this note, so it stopped.",
+  "noteAsk.problem.app-closed": "IncarnaMind closed before this request finished.",
   "noteAsk.problem.background-stopped":
     "{agent} was still working in the background, so that work was stopped.",
   "noteAsk.problem.bad-config":
@@ -154,6 +186,8 @@ export const messages = {
     "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
   "noteAsk.problem.isolation":
     "{agent} can’t run here beside a hook or plugin your organization set.",
+  "noteAsk.problem.kept-yours":
+    "{agent} tried to remove your additions, so they were kept and the notes weren’t rewritten.",
   "noteAsk.problem.local-mode": "{agent} stopped: “Keep everything on this computer” is on.",
   "noteAsk.problem.missing": "{agent} isn’t installed on this computer.",
   "noteAsk.problem.no-answer":
@@ -168,9 +202,15 @@ export const messages = {
   "noteAsk.problem.planLimit.resetsOn": "Resets {time}.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "noteAsk.problem.refused": "{agent} stopped because the same report couldn’t be accepted.",
+  "noteAsk.problem.restricted-mode":
+    "{agent} can’t start: GEMINI_RESTRICTED_MODE=true is set. Unset it and restart IncarnaMind.",
   "noteAsk.problem.service": "{agent} stopped before it finished.",
   "noteAsk.problem.signed-out": "{agent} isn’t signed in on this computer.",
+  "noteAsk.problem.signed-out.custom":
+    "{agent} isn’t signed in on this computer. Sign in to {agent} in a terminal.",
   "noteAsk.problem.stalled": "{agent} didn’t answer for three minutes, so it stopped.",
+  "noteAsk.problem.standing-server":
+    "{agent} has a standing IncarnaMind entry in its settings. Remove it there, then try again.",
   "noteAsk.problem.taken-back":
     "{agent} stopped: running it in the background was turned off in Settings › Privacy.",
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",
@@ -185,6 +225,7 @@ export const messages = {
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was sent.",
   "noteAsk.problem.unmoved":
     "This conversation’s files are still in the data folder and couldn’t be moved, so nothing was sent.",
+  "noteAsk.problem.unreachable": "{agent} can’t be reached right now.",
   "noteAsk.problem.unreadable": "{agent} stopped before it finished.",
   "noteAsk.problem.unsafe-settings":
     "{agent} didn’t start: the conversation’s settings file is a link or couldn’t be replaced safely.",

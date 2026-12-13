@@ -41,7 +41,7 @@ test.afterEach(async () => {
 });
 
 test("a marker written without a cite call is not shown, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -69,7 +69,7 @@ test("a marker written without a cite call is not shown, in English and Chinese"
 });
 
 test("a cite record written as text is not shown and becomes the Citation, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

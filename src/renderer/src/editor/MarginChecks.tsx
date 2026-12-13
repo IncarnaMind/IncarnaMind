@@ -26,8 +26,8 @@ import { ClaimMarkIcon, type ClaimMarkState } from "../components/icons";
 import { useEarlyChecks } from "../earlyChecks";
 import { focusFigure, openFigureSchedule, useFigureFocus } from "../figures";
 import { useT } from "../i18n";
-import { mindFolded } from "../mindColumn";
-import { motionMode, subscribeMotion } from "../motion";
+import { mindColumnWidth } from "../mindColumn";
+import { afterMotion, motionMode, subscribeMotion } from "../motion";
 import { citationStepOpen } from "../nudges";
 import { useAppStore } from "../store";
 import {
@@ -40,6 +40,7 @@ import {
 } from "./ClaimCheckCard";
 import { ClaimOutline } from "./ClaimOutline";
 import { cameBack, goingElsewhere, isSpaceKey } from "./cardFocus";
+import { useChangeCardsLayout } from "./changeCardsLayout";
 import { textBlocksChanged } from "./changedBlocks";
 import { useCardPlace } from "./checkPlace";
 import {
@@ -53,20 +54,19 @@ import {
   readsTheSame,
   type ShownClaim,
   setClaimEveryResult,
-  setClaimInline,
   setClaimRooms,
   shownClaims,
 } from "./claimChecks";
 import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
 import {
-  EDGE_GAP,
   MARK_HEIGHT,
   type MarginRoom,
   type MarkLine,
+  marginCheckEdge,
+  markButtonFor,
   PLAIN_MARK_WIDTH,
   placeMarginMarks,
-  revealOrder,
 } from "./marginMarks";
 import { InReplyContext } from "./mindContext";
 import { OpinionCard } from "./OpinionCard";
@@ -80,22 +80,11 @@ import { positionOf } from "./proposalReview";
 import { isQuietFocus } from "./quietFocus";
 import { scrollMindTo } from "./reviewPick";
 import { useEveryCheckResult } from "./useEveryCheckResult";
+import { useMindFolded } from "./useMindFolded";
 
 /** How long a pointer rests on a mark before its card shows, and how long it may leave before it goes. */
 const SHOW_MS = 120;
 const HIDE_MS = 200;
-
-/** Finds a rendered margin mark button by its `data-mark-key` without CSS escaping. */
-function markButtonFor(layer: HTMLElement | null, key: string): HTMLButtonElement | null {
-  if (!layer) return null;
-  for (const child of layer.children) {
-    if (child instanceof HTMLButtonElement && child.dataset.markKey === key) return child;
-  }
-  return null;
-}
-
-/** When an Answer finishes, its checks appear one after another, this far apart. */
-const REVEAL_STEP_MS = 40;
 
 /** A folded Mind's mark, this far after its sentence's last word or Citation marker. */
 export const INLINE_GAP = 4;
@@ -424,16 +413,8 @@ export function MarginChecks({
   const [quotedByKey, setQuotedByKey] = useState<ReadonlyMap<string, QuotedWordsOnPage>>(
     () => new Map(),
   );
-  /** Whether the Mind's column has folded its margins, its checks drawn in the text instead. */
-  const [folded, setFolded] = useState(() => {
-    const column = editor.view.dom.closest(".mind-column");
-    return column ? mindFolded(column.getBoundingClientRect().width) : false;
-  });
-  /** Whether the marks are drawn in the text, followed by the measuring effect (it outlives a render). */
-  const foldedNow = useRef(folded);
-  useEffect(() => {
-    foldedNow.current = folded;
-  }, [folded]);
+  const foldedNow = useRef(false);
+  const folded = useMindFolded(editor, foldedNow);
   /** Each mark's state as last drawn: a change from "checking" is its check finishing. */
   const seen = useRef(new Map<string, ClaimMarkState>());
   /** The entrance delays of the marks that appeared that way, by key and state. */
@@ -446,25 +427,6 @@ export function MarginChecks({
   const widthSnapshots = useRef(
     new Map<string, { claim: ShownClaim; shown: boolean; folded: boolean; mayVary: boolean }>(),
   );
-
-  useEffect(() => {
-    const column = editor.view.dom.closest(".mind-column");
-    if (!column) return;
-    let lastFolded = foldedNow.current;
-    if (!editor.isDestroyed) setClaimInline(editor.view, lastFolded);
-    const measure = () => {
-      const next = mindFolded(column.getBoundingClientRect().width);
-      if (next === lastFolded) return;
-      lastFolded = next;
-      // Before the transaction below, which measures the marks: they must be placed for this fold.
-      foldedNow.current = next;
-      setFolded(next);
-      if (!editor.isDestroyed) setClaimInline(editor.view, next);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(column);
-    return () => observer.disconnect();
-  }, [editor]);
 
   const everyResult = useEveryCheckResult(mind.doc);
   useEffect(() => {
@@ -598,6 +560,7 @@ export function MarginChecks({
   useLayoutEffect(() => {
     let frame = 0;
     let warmBoxesTimer: number | undefined;
+    let stopMotion: (() => void) | null = null;
     /** Whether the next frame measures every mark, rather than those in the `touched` blocks. */
     let all = true;
     /** Whether the next frame reads how the marks show again: the checks or the selection changed. */
@@ -1098,21 +1061,23 @@ export function MarginChecks({
         }
         const room: MarginRoom = {
           gap: cachedGap,
-          edge: (pane?.right ?? rect.right) - rect.left - EDGE_GAP,
+          edge: marginCheckEdge(column, pane?.right, rect),
         };
         next = placeMargins(measured, room, widths.current);
         margin.current = { marks: measured, room };
       }
-      // Only with motion on: otherwise the marks are there at once, with no cascade to end.
+      // All newly landed marks fade in together with no cascade (DESIGN.md, Motion).
       if (motionMode() === "on") {
-        revealOrder(next.filter((mark) => revealing.has(mark.key))).forEach((mark, index) => {
-          reveals.current.set(`${mark.key}:${mark.state}`, index * REVEAL_STEP_MS);
-        });
+        for (const mark of next) {
+          if (revealing.has(mark.key)) reveals.current.set(`${mark.key}:${mark.state}`, 0);
+        }
       }
       for (const mark of next)
         mark.delay = reveals.current.get(`${mark.key}:${mark.state}`) ?? null;
       applyPositions(next);
       setMarks((drawn) => (sameMarkContent(drawn, next) ? drawn : next));
+      stopMotion?.();
+      stopMotion = afterMotion(() => request());
       if (!keepBoxes && claims.length > 0) {
         clearTimeout(warmBoxesTimer);
         warmBoxesTimer = window.setTimeout(() => {
@@ -1218,7 +1183,7 @@ export function MarginChecks({
     const pane = editor.view.dom.closest(".mind-column");
     let paneWidth: number | null = null;
     const paneResizes = new ResizeObserver(() => {
-      const width = pane?.getBoundingClientRect().width ?? 0;
+      const width = pane ? mindColumnWidth(pane) : 0;
       if (paneWidth === null) {
         paneWidth = width;
         return;
@@ -1292,10 +1257,15 @@ export function MarginChecks({
     const stopEarly = useEarlyChecks.subscribe((now, before) => {
       if (now.byMind[mind.id] !== before.byMind[mind.id]) request();
     });
+    const stopCards = useChangeCardsLayout.subscribe((now, before) => {
+      if (now.byMind[mind.id]?.beside !== before.byMind[mind.id]?.beside) request();
+    });
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(warmBoxesTimer);
+      stopMotion?.();
       stopEarly();
+      stopCards();
       editor.off("transaction", onTransaction);
       resizes.disconnect();
       paneResizes.disconnect();

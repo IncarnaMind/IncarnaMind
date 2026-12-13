@@ -24,20 +24,17 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
-  useLocalChatModel,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /*
  * A sentence that already cites the Passage its check found is never offered
  * it again (#1620): whatever span the check quoted, the margin mark is the
  * plain tick, the card shows the quote the check found with the Citation's own
  * number beside it (#3587), and a check never leaves a second Citation on the
- * same words. A
- * different clause of the Document, or another Document, still offers Add as
- * Citation. The scripted model (src/main/fakeChat/checks.ts) finds a sentence
- * supported by the line of a Document that shares the most words with it.
- * Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
+ * same words. A different clause of the Document, or another Document, still
+ * offers Add as Citation. Runs on the User's own AI stand-in with no built-in
+ * model (#4256). Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -108,14 +105,35 @@ const CASES = [
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
+
+async function launchOwnAi() {
+  const claudeBin = await installOwnAiDriverShim(bin);
+  const running = await launchApp(dataDir, {
+    home,
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
+  await dismissChatSetup(running.window);
+  await connectOwnAiStandIn(running.window);
+  return running;
+}
 
 /** The button's text against its fill as the browser draws it now, as WCAG's ratio. */
 /** `on`: what the button's words sit on, where the button has no fill of its own (a link, #2869). */
@@ -254,9 +272,7 @@ test("Check on a note whose sentences cite their Passages: the ones that already
   test.setTimeout(180_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "Almanac.pdf"), ALMANAC);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await setWindowSize(app, window, 900, 900);
   await addDocuments(window, [join(sources, "Tides.pdf"), join(sources, "Almanac.pdf")]);
   await newMind(window);
@@ -264,7 +280,7 @@ test("Check on a note whose sentences cite their Passages: the ones that already
   await expect(lines.nth(CASES.length - 1)).toContainText("Lighthouses guide ships");
 
   await checkThisMind(window);
-  await expect(marks(window)).toHaveCount(CASES.length);
+  await expect(marks(window)).toHaveCount(CASES.length, { timeout: 30_000 });
   // A ✓ shows only beside a Citation that holds the Passage the check found; the others wait,
   // with their "+", for the User to add it (#3019).
   for (const [index, each] of CASES.entries()) {
@@ -349,9 +365,7 @@ test("In Chinese and a narrow window: a Citation whose quote differs in punctuat
       "",
     ].join("\n"),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await setLanguage(window, "zh-CN");
   await setWindowSize(app, window, 900, 720);
   await addDocuments(window, [join(sources, "潮汐.md")]);
@@ -372,12 +386,8 @@ test("In Chinese and a narrow window: a Citation whose quote differs in punctuat
   ]);
   await expect(lines.nth(1)).toContainText("Neap tides");
 
-  await slideSelect(window, lines.nth(0), "Spring tides", { line: lines.nth(1), words: "moons." });
-  await pointAndClick(
-    window,
-    window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-  );
-  await expect(marks(window)).toHaveCount(2);
+  await checkThisMind(window, "核对");
+  await expect(marks(window)).toHaveCount(2, { timeout: 30_000 });
   await expect(marks(window).nth(0)).toHaveAttribute("data-check", "supported");
   await expect(marks(window).nth(1)).toHaveAttribute("data-check", "not-checked");
   await expect(marks(window).nth(0)).not.toHaveAttribute("data-addable");
@@ -415,9 +425,7 @@ const WORK = buildPdf([{ lines: ["Working from home", HOME_LINE] }]);
 test("a Citation that quotes part of a clause is widened to the whole clause it stands in, in place and with Undo (#1620)", async () => {
   test.setTimeout(180_000);
   await writeFile(join(sources, "Working.pdf"), WORK);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "Working.pdf")]);
   await newMind(window);
@@ -427,7 +435,7 @@ test("a Citation that quotes part of a clause is widened to the whole clause it 
   await expect(lines.nth(0)).toContainText("agreed in advance");
 
   await checkThisMind(window);
-  await expect(marks(window)).toHaveCount(1);
+  await expect(marks(window)).toHaveCount(1, { timeout: 30_000 });
   // A Citation of part of the clause doesn't hold what backs the sentence: no ✓ until widened (#3019).
   await expect(marks(window).first()).toHaveAttribute("data-check", "not-checked");
   await expect(marks(window).first()).not.toHaveAttribute("data-addable");
@@ -461,9 +469,7 @@ const NEAP_ZH = "小潮出现在上弦月和下弦月，Neap tides happen at the
 test("a Citation that isn't found is replaced in place by the Passage the check found in that Document, with Undo, in Chinese (#1620)", async () => {
   test.setTimeout(180_000);
   await writeFile(join(sources, "潮汐.md"), ["# 潮汐", "", SPRING_ZH, "", NEAP_ZH, ""].join("\n"));
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await setLanguage(window, "zh-CN");
   await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "潮汐.md")]);
@@ -481,7 +487,7 @@ test("a Citation that isn't found is replaced in place by the Passage the check 
   await expect(lines.nth(0)).toContainText("Neap tides");
 
   await checkThisMind(window, "核对");
-  await expect(marks(window)).toHaveCount(1);
+  await expect(marks(window)).toHaveCount(1, { timeout: 30_000 });
   // A Citation whose quote isn't found holds nothing: no ✓ until it is replaced (#3019).
   await expect(marks(window).first()).toHaveAttribute("data-check", "not-checked");
   await expect(marks(window).first()).not.toHaveAttribute("data-addable");

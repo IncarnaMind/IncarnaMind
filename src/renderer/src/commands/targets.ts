@@ -1,4 +1,5 @@
 import type { Document, Mind } from "../../../core/api";
+import { useVersionView } from "../components/versions/useVersions";
 import { currentTabOf } from "../layoutSlice";
 import type { ObjectKind, ObjectRef } from "../objects";
 import { useAppStore } from "../store";
@@ -26,23 +27,39 @@ export function everyDocument(ctx: CommandContext, test: (document: Document) =>
   return count > 0 && documents.length === count && documents.every(test);
 }
 
+/** Whether `tab` is currently showing a read-only older version of `mindId`. */
+export function isTabViewingOldMind(tab: ReturnType<typeof findTab>, mindId: string): boolean {
+  if (tab?.item.kind !== "mind" || tab.item.mindId !== mindId) return false;
+  const viewing = useVersionView.getState().byTab[tab.id];
+  return viewing !== undefined && viewing.target.kind === "mind" && viewing.target.id === mindId;
+}
+
 /**
  * The one Mind a command acts on: the Mind's row or the tab its menu was opened on, else the Mind
- * in the tab the User is in (⇧⌘E, ⌘K). None for several selected.
+ * in the tab the User is in (⇧⌘E, ⌘K). None for several selected, or while the named or front tab
+ * is showing a read-only older version of that Mind.
  */
 export function mindOf(ctx: CommandContext): string | null {
   const targets = targetsOf(ctx);
   if (targets.length > 1) return null;
   const [target] = targets;
-  if (target?.kind === "mind") return target.id;
   const { layout } = useAppStore.getState();
+  if (ctx.tabId) {
+    const tab = findTab(layout, ctx.tabId);
+    if (tab?.item.kind !== "mind") return null;
+    return isTabViewingOldMind(tab, tab.item.mindId) ? null : tab.item.mindId;
+  }
+  if (target?.kind === "mind") {
+    return isTabViewingOldMind(currentTabOf(layout), target.id) ? null : target.id;
+  }
   const tab =
     target === undefined
       ? currentTabOf(layout)
       : target.kind === "tab"
         ? findTab(layout, target.id)
         : undefined;
-  return tab?.item.kind === "mind" ? tab.item.mindId : null;
+  if (tab?.item.kind !== "mind") return null;
+  return isTabViewingOldMind(tab, tab.item.mindId) ? null : tab.item.mindId;
 }
 
 /** The Minds a menu or ⌘K acts on, in the store's order: a tab shows its Mind. */
@@ -77,4 +94,69 @@ export function mindShown(ctx: CommandContext): string | null {
     return item?.kind === "mind" ? item.mindId : null;
   }
   return mindInFront();
+}
+
+/** Tab id when ⌘K's focus came from a tab or the front tab (undefined for explicit sidebar rows). */
+export function paletteFocusOf(
+  rawFocus: ObjectRef | null,
+  objectShown: (
+    item: ReturnType<typeof currentTabOf> extends infer T
+      ? T extends { item: infer I }
+        ? I | undefined
+        : never
+      : never,
+  ) => ObjectRef | null,
+): { focus: ObjectRef | null; tabId?: string } {
+  const layout = useAppStore.getState().layout;
+  const tabId =
+    rawFocus?.kind === "tab"
+      ? rawFocus.id
+      : rawFocus === null
+        ? currentTabOf(layout)?.id
+        : undefined;
+  const shown =
+    rawFocus?.kind === "tab"
+      ? (objectShown(findTab(layout, rawFocus.id)?.item) ?? rawFocus)
+      : rawFocus;
+  const focus = shown ?? objectShown(currentTabOf(layout)?.item);
+  return tabId ? { focus, tabId } : { focus };
+}
+
+/** Like `mindShown`, but null while the named or front tab is showing a read-only older version. */
+export function mindLiveShown(ctx: CommandContext): string | null {
+  const layout = useAppStore.getState().layout;
+  const target = ctx.selection[0] ?? ctx.focus;
+  if (target?.kind === "tab") {
+    const tab = findTab(layout, target.id);
+    if (tab?.item.kind !== "mind") return null;
+    return isTabViewingOldMind(tab, tab.item.mindId) ? null : tab.item.mindId;
+  }
+  if (ctx.tabId) {
+    const tab = findTab(layout, ctx.tabId);
+    if (tab?.item.kind !== "mind") return null;
+    return isTabViewingOldMind(tab, tab.item.mindId) ? null : tab.item.mindId;
+  }
+  if (target?.kind === "mind") {
+    return isTabViewingOldMind(currentTabOf(layout), target.id) ? null : target.id;
+  }
+  const front = currentTabOf(layout);
+  if (front?.item.kind !== "mind") return null;
+  return isTabViewingOldMind(front, front.item.mindId) ? null : front.item.mindId;
+}
+
+/** The Mind an object row or tab stands for, or undefined while its tab shows an older version. */
+export function liveObjectMindId(ctx: CommandContext): string | undefined {
+  const layout = useAppStore.getState().layout;
+  const target = ctx.selection[0] ?? ctx.focus;
+  const tabId = target?.kind === "tab" ? target.id : ctx.tabId;
+  const tab = tabId ? findTab(layout, tabId) : undefined;
+  const id =
+    target?.kind === "tab"
+      ? tab?.item.kind === "mind"
+        ? tab.item.mindId
+        : undefined
+      : target?.kind === "mind"
+        ? target.id
+        : undefined;
+  return id && !(tab && isTabViewingOldMind(tab, id)) ? id : undefined;
 }

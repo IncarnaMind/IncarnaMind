@@ -7,6 +7,8 @@ export interface WordPiece {
 }
 
 const segmenters = new Map<string, Intl.Segmenter>();
+const WORD_CACHE_MAX = 4000;
+const wordCache = new Map<string, readonly WordPiece[]>();
 
 function segmenterFor(language: string): Intl.Segmenter {
   let segmenter = segmenters.get(language);
@@ -18,12 +20,18 @@ function segmenterFor(language: string): Intl.Segmenter {
 }
 
 /** A line's words, in English and Chinese alike, which a click plays from and a caret moves by (#138). */
-export function wordPieces(text: string, language: string): WordPiece[] {
-  return [...segmenterFor(language).segment(text)].map((segment) => ({
+export function wordPieces(text: string, language: string): readonly WordPiece[] {
+  const key = `${language}\0${text}`;
+  const cached = wordCache.get(key);
+  if (cached) return cached;
+  const pieces: WordPiece[] = [...segmenterFor(language).segment(text)].map((segment) => ({
     at: segment.index,
     text: segment.segment,
     word: segment.isWordLike === true,
   }));
+  if (wordCache.size >= WORD_CACHE_MAX) wordCache.clear();
+  wordCache.set(key, pieces);
+  return pieces;
 }
 
 /**

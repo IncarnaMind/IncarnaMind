@@ -130,7 +130,7 @@ export interface SentenceInput {
 }
 
 export interface NoteHealthInput extends SentenceInput {
-  citationCheck: (attributes: CitationAttributes) => CitationCheck;
+  citationCheck: (attributes: CitationAttributes, pos?: number) => CitationCheck;
   /**
    * What an Analysis's own table shows (#2378): it needs a look once, as one figure; a column not
    * recalculated counts as one figure not recalculated; one worked out again is a verdict earned.
@@ -670,16 +670,13 @@ function eachSentence(
       const cellClaim = cellInfo
         ? workbookCellClaim(words.trim(), cellInfo.rowLabel, cellInfo.colHeading)
         : undefined;
-      const skippedByWorkbook = (() => {
-        if (!workbook) return skipped.has(sentence.key) && !(value && hasFigures);
-        if (cellInfo) {
-          if (perCellWorkbook && resolvedBasis && typeof ownId === "string") {
-            return resolvedBasis.isSkipped(ownId, sentence.occurrence, words);
-          }
-          return cellClaim !== undefined && skipped.has(sentenceKey(cellClaim));
-        }
-        return skipped.has(sentence.key);
-      })();
+      const skippedByWorkbook = !workbook
+        ? skipped.has(sentence.key) && !(value && hasFigures)
+        : cellInfo
+          ? perCellWorkbook && resolvedBasis && typeof ownId === "string"
+            ? resolvedBasis.isSkipped(ownId, sentence.occurrence, words)
+            : cellClaim !== undefined && skipped.has(sentenceKey(cellClaim))
+          : skipped.has(sentence.key);
       const state = checkedSentence({
         text: perCellWorkbook && cellClaim !== undefined ? cellClaim : words,
         hasFigures: hasFigures || (perCellWorkbook && cellInfo !== undefined),
@@ -698,6 +695,7 @@ function eachSentence(
         inTable: table,
         state,
         ...(inUncheckedBlock && { inUncheckedBlock: true }),
+        ...(skippedByWorkbook && { skippedByCheck: true }),
       });
     }
   };
@@ -718,7 +716,7 @@ export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHe
           ...place,
           citations: place.citations.map((citation) => ({
             ...citation,
-            check: input.citationCheck(citation.attributes),
+            check: input.citationCheck(citation.attributes, citation.pos),
           })),
         },
         input.unexamined,

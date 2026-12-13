@@ -8,15 +8,15 @@ import { translate } from "../../src/shared/i18n";
 
 /*
  * The line under a reply that refuses what is the User's alone. For the wall of a Folder (#1934),
- * it says so, names the Folder, and its one button shows the sidebar if it is hidden and opens
- * that Folder's ⋯ menu there; with no Folder to name, it says where, with no button. For the
- * rest, its button is named after the page its click opens (#1741).
+ * it says so, names the Folder, and its one button shows All filtered to that Folder and opens the
+ * ⋯ menu on its line (#4169); with no Folder to name, it says where, with no button. For the rest,
+ * its button is named after the page its click opens (#1741).
  */
 
 let root: Root | null = null;
 let container: HTMLElement;
 let menuClicks: string[];
-let toggled: number;
+let shown: (string | undefined)[];
 let CommandsCard: ComponentType<Record<string, unknown>>;
 
 const callOf = (done: Partial<CommandDone>): AnswerToolCall =>
@@ -35,8 +35,10 @@ beforeEach(async () => {
     `<html><head></head><body>
       <aside data-testid="sidebar">
         <button data-object-menu="folder:a"></button>
-        <button data-object-menu="folder:b"></button>
       </aside>
+      <div data-testid="all-folder-line">
+        <button data-object-menu="folder:b"></button>
+      </div>
     </body></html>`,
     "text/html",
   );
@@ -73,14 +75,9 @@ beforeEach(async () => {
   container = document.createElement("div", {});
   document.body.append(container);
   root = createRoot(container);
-  const { sidebarHandle } = await import("../../src/renderer/src/commands/handles");
-  toggled = 0;
-  const sidebar = { hidden: true, toggle: () => undefined };
-  sidebar.toggle = () => {
-    toggled += 1;
-    sidebar.hidden = !sidebar.hidden;
-  };
-  sidebarHandle.current = sidebar;
+  const { useAppStore } = await import("../../src/renderer/src/store");
+  shown = [];
+  useAppStore.setState({ openLibrary: (folderId?: string) => void shown.push(folderId) });
   // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
   const cardPath = "../../src/renderer/src/components/assistant/CommandsCard.tsx";
   ({ CommandsCard } = await import(cardPath));
@@ -105,7 +102,7 @@ async function show(done: Partial<CommandDone>) {
 }
 
 describe("the refusal to turn a Folder's wall on or off", () => {
-  test("names the Folder and opens its menu, showing the hidden sidebar first", async () => {
+  test("names the Folder and opens its menu on the line of All showing it", async () => {
     await show({ folder: { id: "b", name: "Client B" } });
     const line = container.querySelector('[data-testid="command-yours"]');
     expect(line?.textContent).toContain(
@@ -116,7 +113,7 @@ describe("the refusal to turn a Folder's wall on or off", () => {
     await act(() => {
       open?.dispatchEvent(new window.Event("click", { bubbles: true }));
     });
-    expect(toggled).toBe(1);
+    expect(shown).toEqual(["b"]);
     expect(menuClicks).toEqual(["folder:b"]);
   });
 

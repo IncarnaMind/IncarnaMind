@@ -14,6 +14,7 @@ import { openDatabase } from "../../src/core/storage";
 import {
   createMemoryKeychain,
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   startCore,
   type TestAdapters,
 } from "../helpers/core";
@@ -21,6 +22,8 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { JEV_KEY, startFakeJev } from "../helpers/jev";
 import { scriptedModels } from "../helpers/models";
 import { taggingModel, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const AT = "2026-10-30T09:00:00.000Z";
 const TYPESAFE = "https://api.typesafe.ai";

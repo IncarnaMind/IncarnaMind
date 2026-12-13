@@ -216,7 +216,7 @@ async function placesSeen(window: Page): Promise<PlaceLook[]> {
 }
 
 test("typing in the menu's Edit with AI field and pressing Enter changes the text in place, in English and in Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);
@@ -276,7 +276,7 @@ test("typing in the menu's Edit with AI field and pressing Enter changes the tex
 });
 
 test("while the AI works the menu is one line under the text, Enter does nothing, and Esc or Stop stops it with the text as it was", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);
@@ -327,7 +327,7 @@ test("while the AI works the menu is one line under the text, Enter does nothing
 });
 
 test("an edit from the menu shows no Writing… line, and nothing around the text moves while it streams in", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);
@@ -399,7 +399,7 @@ const onScreen = (target: Locator) =>
 
 for (const sidebar of ["shown", "hidden"] as const) {
   test(`once the menu is closed, a running menu edit reports in its Undo line's spot after 300 ms, and the Undo line replaces it in place, with the sidebar ${sidebar}`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setWindowSize(app, window, 1280, 820);
@@ -499,7 +499,7 @@ async function chooseAction(window: Page, action: (typeof CHANGING)[number]): Pr
 for (const language of ["en", "zh-CN"] as const) {
   for (const sidebar of ["shown", "hidden"] as const) {
     test(`Improve writing, Shorten and Translate report where their Undo line lands, at 900 and 1,600 px, with the sidebar ${sidebar}, in ${language} (#1411)`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await dismissChatSetup(window);
       await useLocalChatModel(window);
       await setLanguage(window, language);
@@ -565,7 +565,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 // protects=Improve writing over the first words of two paragraphs (#1411) changes both, the line says two paragraphs changed and sits above both, and one ⌘Z takes both back; fails_when=only one paragraph changes, the count is another, the line is below a changed paragraph, or ⌘Z leaves either paragraph changed; no_claim=how a real model rewrites.
 test("Improve writing at a paragraph's start changes both paragraphs of a two-paragraph selection, the line counts two over both, and one ⌘Z takes them back (#1411)", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);
@@ -605,7 +605,7 @@ test("Improve writing at a paragraph's start changes both paragraphs of a two-pa
 for (const language of ["en", "zh-CN"] as const) {
   for (const sidebar of ["shown", "hidden"] as const) {
     test(`a failed Improve writing, Shorten or Translate shows a problem line with Try again where its Undo line would land, in ${language}, at 900 and 1,600 px, with the sidebar ${sidebar} (#1411)`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await dismissChatSetup(window);
       await useLocalChatModel(window, "fake-not-found");
       await setLanguage(window, language);
@@ -645,7 +645,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const how of ["Stop on the running line", "Esc in the text"] as const) {
   test(`${how} stops Improve writing from the menu with the text as it was (#1411)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setWindowSize(app, window, 1280, 820);
@@ -670,7 +670,7 @@ for (const how of ["Stop on the running line", "Esc in the text"] as const) {
 
 for (const how of ["Stop on the running line", "Esc in the text"] as const) {
   test(`${how} stops a menu edit with the text as it was, with the sidebar hidden`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setWindowSize(app, window, 1280, 820);
@@ -704,7 +704,7 @@ for (const how of ["Stop on the running line", "Esc in the text"] as const) {
 }
 
 test("a second request while one runs can't send, and says why in the menu it was asked in", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);
@@ -753,7 +753,7 @@ test("a second request while one runs can't send, and says why in the menu it wa
 });
 
 test("⌘J puts the cursor in the field; Esc takes it back to the text with the selection kept; ⌘J opens it again", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);
@@ -808,7 +808,7 @@ test("⌘J puts the cursor in the field; Esc takes it back to the text with the 
 });
 
 test("Enter while an input method is composing doesn't send; the next Enter does", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);
@@ -844,7 +844,7 @@ test("Enter while an input method is composing doesn't send; the next Enter does
 });
 
 test("the hand-off moves the typed request and the selection to the composer, which then asks it as an edit", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);
@@ -874,7 +874,7 @@ test("the hand-off moves the typed request and the selection to the composer, wh
 });
 
 test("a request that gives nothing shows its line in the menu, with the field and the selection kept", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);
@@ -907,7 +907,7 @@ test("a request that gives nothing shows its line in the menu, with the field an
 
 for (const sidebar of ["shown", "hidden"] as const) {
   test(`a failure shows once: in the menu while it is open, then in the Undo line's spot when it closes, where Try again works, with the sidebar ${sidebar}`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     // A model its provider doesn't know: every request to it fails.
     await useLocalChatModel(window, "fake-not-found");
@@ -961,7 +961,7 @@ for (const sidebar of ["shown", "hidden"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`Try again turns the problem line into the working line in its own box, so the text doesn't jump, in ${language}`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     // A model its provider doesn't know: the first request fails.
     await useLocalChatModel(window, "fake-not-found");
@@ -1027,7 +1027,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("Close on the failure line takes it away", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window, "fake-not-found");
   await setWindowSize(app, window, 1280, 820);
@@ -1047,7 +1047,7 @@ test("Close on the failure line takes it away", async () => {
 });
 
 test("with a model Local mode refuses, the field shows what the assistant would: the line saying what it needs", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   // With no model and no AI the field isn't offered (#3767): a cloud model Local mode refuses.
   await saveProvider(window, {
@@ -1074,7 +1074,7 @@ test("with a model Local mode refuses, the field shows what the assistant would:
 });
 
 test("in a short window the menu fits the Mind's view, and the field stays in sight at its foot", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 900, 560);
@@ -1097,7 +1097,7 @@ test("in a short window the menu fits the Mind's view, and the field stays in si
 
 // protects=with the keyboard in the menu's field, the menu stays beside the words the User selected as the window changes, measured from the Note's selection, not the field's caret; fails_when=placing the menu again, as a resize does, slides it over the selected words or takes the keyboard from the field
 test("in a short window the menu stays clear of the selected words while the User types in its field, through a resize", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 560);
@@ -1159,7 +1159,7 @@ test("in a short window the menu stays clear of the selected words while the Use
 });
 
 test("at 900 px the menu is over the page's bottom fade, and its field is not under it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 900, 780);
@@ -1208,7 +1208,7 @@ for (const language of ["en", "zh-CN"] as const) {
     [1600, "shown"],
   ] as const) {
     test(`a second menu action while one runs says one change at a time where the running line is, in ${language}, at ${width}px with the sidebar ${sidebar} (#2123)`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await dismissChatSetup(window);
       await useLocalChatModel(window);
       await setLanguage(window, language);
@@ -1265,7 +1265,7 @@ for (const language of ["en", "zh-CN"] as const) {
   ] as const) {
     test(`a paragraph taller than the view keeps its running line, its Undo line and a failure in sight without moving the words, in ${language}, at ${width}px with the sidebar ${sidebar} (#2123)`, async () => {
       test.setTimeout(180_000);
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await dismissChatSetup(window);
       await useLocalChatModel(window);
       await setLanguage(window, language);

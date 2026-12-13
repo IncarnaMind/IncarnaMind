@@ -188,16 +188,21 @@ export async function answerWithMeetingAgent(options: {
 export const deniedCallHelp = () =>
   new InvalidInputError({ key: "error.meeting.callHelpAgentDenied" });
 
+export const deniedCallHelpConsent = () =>
+  new InvalidInputError({ key: "error.meeting.callHelpAgentConsent" });
+
 export function watchCallHelpAccess(
   events: Pick<ReturnType<typeof createEventHub>, "on">,
   lifetime: AbortSignal,
   documentId: string | null,
-  allowed: () => boolean,
+  allowed: () => boolean | "consent",
 ) {
   const controller = new AbortController();
   const signal = AbortSignal.any([lifetime, controller.signal]);
   const check = () => {
-    if (!allowed()) controller.abort(deniedCallHelp());
+    const state = allowed();
+    if (state === "consent") controller.abort(deniedCallHelpConsent());
+    else if (!state) controller.abort(deniedCallHelp());
   };
   const off = (
     [

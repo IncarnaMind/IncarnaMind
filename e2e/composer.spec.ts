@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -134,7 +135,7 @@ const LONG_QUESTION =
 
 test("typing in the composer and pressing Enter shows the Question in the assistant as a bubble, and its Answer streams in under it with checked Citations, the Mind as it was", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -237,7 +238,7 @@ test("typing in the composer and pressing Enter shows the Question in the assist
 });
 
 test("Stop keeps what streamed, and Regenerate writes the Answer again", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -283,7 +284,7 @@ test("Stop keeps what streamed, and Regenerate writes the Answer again", async (
 test("a Question waiting for model readiness survives a force-quit, is stopped on restart, and can be retried", async () => {
   const ollama = await busyOllama();
   try {
-    const first = await launchApp(dataDir, { fakeChat: true });
+    const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(first.window);
     await bridge(first.window).ollama(ollama.url);
     await pointAndClick(first.window, first.window.getByTestId("plus-menu"));
@@ -303,7 +304,7 @@ test("a Question waiting for model readiness survives a force-quit, is stopped o
     await forceQuit(first.app);
     ollama.release();
 
-    const restarted = await launchApp(dataDir, { fakeChat: true });
+    const restarted = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     const content = await bridge(restarted.window).storedConversation();
     if (!content) throw new Error("The Question and its Conversation were not kept.");
     expect(content.messages.map((message) => message.kind)).toEqual(["question", "answer"]);
@@ -353,7 +354,7 @@ test("a Question waiting for model readiness survives a force-quit, is stopped o
 test("a Question already inserted while Thinking survives a force-quit (control)", async () => {
   const ollama = await busyOllama();
   try {
-    const first = await launchApp(dataDir, { fakeChat: true });
+    const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(first.window);
     await bridge(first.window).ollama(ollama.url);
     await pointAndClick(first.window, first.window.getByTestId("plus-menu"));
@@ -374,7 +375,7 @@ test("a Question already inserted while Thinking survives a force-quit (control)
     });
     await forceQuit(first.app);
 
-    const restarted = await launchApp(dataDir, { fakeChat: true });
+    const restarted = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     const content = await bridge(restarted.window).storedConversation();
     if (!content) throw new Error("The inserted Question and its Conversation were not kept.");
     expect(content.messages.map((message) => message.kind)).toEqual(["question", "answer"]);
@@ -398,7 +399,7 @@ test("a Question already inserted while Thinking survives a force-quit (control)
 test("sending empties the composer and shows the Question with its Answer on its way at once; until it is written the send button is Stop, so a second Enter, a double click, or Enter then a click never asks twice, and the same Question can be asked again once it is done", async () => {
   const ollama = await busyOllama();
   try {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await bridge(window).ollama(ollama.url);
     await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -485,7 +486,7 @@ test("sending empties the composer and shows the Question with its Answer on its
 test("Stop works before the Answer has started; a Question that can't be asked puts its words back in the composer; in Chinese too", async () => {
   const ollama = await busyOllama();
   try {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await bridge(window).ollama(ollama.url);
     await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -561,7 +562,7 @@ test("Stop works before the Answer has started; a Question that can't be asked p
 });
 
 test("⌘J focuses the composer from the note; Shift+Enter breaks the Question's line; Esc goes back to the note, where the cursor was, and leaves the assistant open", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -624,7 +625,7 @@ test("the model chip chooses the model for one Mind, which remembers it after a 
   // or with a provider far away: the current one still takes the focus once it is listed.
   const ollama = await ollamaListing(["fake-model", "other-model"], { delayMs: 1000 });
   try {
-    const first = await launchApp(dataDir, { fakeChat: true });
+    const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     let { window } = first;
     await dismissChatSetup(window);
     await window.evaluate(async (baseUrl) => {
@@ -697,12 +698,11 @@ test("the model chip chooses the model for one Mind, which remembers it after a 
     await first.app.close();
 
     // After a restart: each Mind still asks with its own.
-    const second = await launchApp(dataDir, { fakeChat: true });
+    const second = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     window = second.window;
-    const minds = window.getByTestId("mind-list-item");
-    await pointAndClick(window, minds.filter({ hasText: "Other model" }));
+    await openFromAll(window, "Other model");
     await expect(window.getByTestId("composer-model")).toHaveText("other-model");
-    await pointAndClick(window, minds.filter({ hasText: "Default model" }));
+    await openFromAll(window, "Default model");
     await expect(window.getByTestId("composer-model")).toHaveText("fake-model");
     // The conversation it showed came back (#258); wait for it before counting Answers here.
     await expect(window.getByTestId("assistant").getByTestId("assistant-question")).toContainText(
@@ -759,7 +759,7 @@ function oldMind(): Uint8Array {
 }
 
 test("a Mind written before opens with its Questions and Answers in the new style, and its stored Blocks unchanged", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   const mindId = await window.evaluate(async (update) => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -775,10 +775,7 @@ test("a Mind written before opens with its Questions and Answers in the new styl
     }, mindId);
   const beforeState = new Uint8Array(await stored());
 
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "From before" }),
-  );
+  await openFromAll(window, "From before", false);
   const editor = window.getByTestId("mind-editor");
   const question = editor.getByTestId("question");
   await expect(question.locator(".question-text")).toHaveText("What did the tide tables say?");
@@ -806,7 +803,7 @@ test("a Mind written before opens with its Questions and Answers in the new styl
 });
 
 test("a follow-up asked straight away goes into the same conversation, without taking the focus from the composer or touching the Mind", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -837,7 +834,7 @@ test("a follow-up asked straight away goes into the same conversation, without t
 
 test("in Chinese: the composer with a Search scope and a Skill chosen from its pickers, the Answer's meta line, and a narrow window", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -904,7 +901,7 @@ test("in Chinese: the composer with a Search scope and a Skill chosen from its p
 });
 
 test("after the consent dialog closes, the caret is back in the composer, and both Answers are in the assistant, the Mind as it was", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   // A model on a server elsewhere, chosen before choosing was the consent (ADR-0022), so the
   // first Question asks to send first. The scripted model answers.

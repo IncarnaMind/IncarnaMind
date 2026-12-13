@@ -7,10 +7,17 @@
  */
 import { describe, expect, test, vi } from "vitest";
 import type { ChatModelSpec, Core, Document } from "../../src/core";
-import { createTempDataFolder, startCore, turnOnAutomaticTagging } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  startCore,
+  turnOnAutomaticTagging,
+} from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { startFakeJev } from "../helpers/jev";
 import { proposedTagNamesOf, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const TEV1 = "tev1:4b";
 

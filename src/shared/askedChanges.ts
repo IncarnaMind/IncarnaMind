@@ -168,6 +168,42 @@ export function ownTextLength(blocks: Y.XmlFragment | Y.XmlElement, mindId?: str
   return measureOwnText(blocks, new Set(), mindId).own;
 }
 
+/** Whether any change in `requests` strikes any of the User's own text (not AI or inserted text). */
+export function removesOwnText(
+  blocks: Y.XmlFragment | Y.XmlElement,
+  requests: ReadonlySet<string>,
+  mindId?: string,
+): boolean {
+  const generatedTitle = syntheticTitleHeading(blocks, mindId);
+  let strikes = false;
+  const visit = (parent: Y.XmlFragment | Y.XmlElement, goes: boolean) => {
+    if (strikes) return;
+    for (const child of parent.toArray()) {
+      if (strikes) return;
+      if (child instanceof Y.XmlText) {
+        for (const run of runsOf(child)) {
+          if (marked(run, GENERATED_MARK) || hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes)) {
+            continue;
+          }
+          if (run.insert.length === 0) continue;
+          const deleted = readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
+          if (goes || (deleted && requests.has(deleted.request))) {
+            strikes = true;
+            return;
+          }
+        }
+      } else if (child instanceof Y.XmlElement) {
+        if (child === generatedTitle) continue;
+        const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
+        if (proposal?.kind === "insert") continue;
+        visit(child, goes || (proposal?.kind === "delete" && requests.has(proposal.request)));
+      }
+    }
+  };
+  visit(blocks, false);
+  return strikes;
+}
+
 /** How much of the User's own text in the Mind, not AI text, the requests' changes take out: a share from 0 to 1. */
 export function ownTextRemoved(
   blocks: Y.XmlFragment | Y.XmlElement,

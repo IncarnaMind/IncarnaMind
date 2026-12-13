@@ -66,6 +66,7 @@ import {
   type WordSource,
 } from "../../api";
 import { emuToPixels } from "../../pageDefaults";
+import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
 import { headingLevelOf, paragraphHeadingLevel, textIn } from "./docx";
 import { LookReader, type ParagraphLookContext, type TableLookContext } from "./docxLook";
 import {
@@ -1708,7 +1709,7 @@ class Reader {
           column = end;
         }
       }
-      const rowNode: NodeJSON = { type: "tableRow", content: cells };
+      const rowNode: NodeJSON = { type: "tableRow", ...importedRowAttrs(trPr), content: cells };
       const tr = rows[r]?.element;
       if (tr) this.origins.set(rowNode, tr);
       return rowNode;
@@ -1717,14 +1718,7 @@ class Reader {
     const id = newId();
     this.sources.set(id, { n: this.place(tbl) });
     this.report.tables++;
-    return {
-      type: "table",
-      attrs: {
-        [BLOCK_ID_ATTRIBUTE]: id,
-        [WORD_LOOK_ATTRIBUTE]: tableLook.key,
-      },
-      content: tableRows,
-    };
+    return importedTableNode(id, tableLook.key, tbl, tableRows);
   }
 
   // -------------------------------------------------------------------------

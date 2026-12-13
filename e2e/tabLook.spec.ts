@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -9,6 +10,7 @@ import {
   launchApp,
   nameMind,
   newMind,
+  openDocumentAt,
   pointAndClick,
   removeDataFolder,
   setWindowSize,
@@ -82,11 +84,8 @@ for (const language of ["en", "zh-CN"] as const) {
       }),
     );
     const groups = window.getByTestId("tab-group");
-    const sidebar = window.getByTestId("sidebar");
-    const beta = sidebar.getByTestId("mind-row").filter({ hasText: "Beta" });
-    await expect(beta).toHaveCount(1);
     await splitFromTabMenu(window);
-    await pointAndClick(window, beta);
+    await openFromAll(window, "Beta");
     await expect(groups).toHaveCount(2);
 
     for (const focus of [1, 0]) {
@@ -108,11 +107,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.screenshot({ path: join(SCREENSHOTS, `tab-look-two-groups-${language}.png`) });
     }
 
-    // A preview is italic, and only a preview.
-    await pointAndClick(
-      window,
-      sidebar.getByTestId("document-list-item").filter({ hasText: "Currents" }),
+    // A preview is italic, and only a preview: a Document a Citation opens is one.
+    const [currents] = await window.evaluate(() =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
     );
+    await openDocumentAt(window, { documentId: currents?.id ?? "" });
     const preview = window.locator('[role="tab"][data-preview]');
     await expect(preview).toHaveCount(1);
     expect((await lookOf(preview)).italic).toBe(true);

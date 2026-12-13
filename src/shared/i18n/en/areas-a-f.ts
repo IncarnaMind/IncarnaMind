@@ -2,6 +2,7 @@ import { messages as agentsMessages } from "./agents";
 import { messages as aiMessages } from "./ai";
 import { messages as aiStatementMessages } from "./aiStatement";
 import { messages as aiTextMessages } from "./aiText";
+import { messages as allMessages } from "./all";
 import { messages as analysisMessages } from "./analysis";
 import { messages as annotationsMessages } from "./annotations";
 import { messages as answerMessages } from "./answer";
@@ -78,6 +79,7 @@ export const messages = {
   ...annotationsMessages,
   ...answerMessages,
   ...approvalsMessages,
+  ...allMessages,
   ...artifactsMessages,
   ...asksMessages,
   ...assistantMessages,

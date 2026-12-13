@@ -2,8 +2,14 @@ export const messages = {
   "agents.ask.action": "Ask {agent}",
   "agents.ask.continue": "Continue in the open chat",
   "agents.ask.continueCopied": "Copied. Open {agent} and paste it into the chat you were in.",
+  "agents.ask.continueCopiedDefaultTemplate":
+    "Copied. Open {agent} and paste it into the chat you were in. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.continued": "Copied, and {agent} is in front: paste it into the chat you were in.",
+  "agents.ask.continuedDefaultTemplate":
+    "Copied, and {agent} is in front: paste it into the chat you were in. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.copied": "Copied. Paste it into {agent}.",
+  "agents.ask.copiedDefaultTemplate":
+    "Copied. Paste it into {agent}. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.deckEdit.currentText": "Current text: {text}",
   "agents.ask.deckEdit.deck": "Deck: {name} (documentId: {id})",
   "agents.ask.deckEdit.request": "Request: {instruction}",
@@ -22,6 +28,10 @@ export const messages = {
   "agents.ask.inNote.fixAll":
     "These {count} sentences in my note need a look. Correct each from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentences}",
   "agents.ask.inNote.quote": "\n\nMy Documents say: {quote}",
+  "agents.ask.inNote.updateCitation":
+    "The Document cited by this sentence in my note changed. Update only this sentence to match what the new version of {document} says, cite the new version, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n{sentence}\n\nThe new version says: {quote}",
+  "agents.ask.inNote.updateCitation.noQuote":
+    "The Document cited by this sentence in my note changed. Check the new version of {document}, update only this sentence so it matches what the new version says, cite the new version, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n{sentence}",
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
   "agents.ask.line.check": "Check my note {title} in IncarnaMind against my Documents.",
@@ -69,6 +79,8 @@ export const messages = {
   "agents.ask.more": "More ways to ask",
   "agents.ask.noteCommand": "Ask your AI about this note",
   "agents.ask.opened": "Opened {agent} with your request typed. Send it there.",
+  "agents.ask.openedDefaultTemplate":
+    "Opened {agent} with your request typed. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.organize.folder":
     "Only organize Documents directly in Folder {folder}. Suggest moves only into these subfolders: {folders}, or into a new one by name, which is made inside it. Otherwise leave the Document in place.",
   "agents.ask.organize.loose":

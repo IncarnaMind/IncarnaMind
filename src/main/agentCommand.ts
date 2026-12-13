@@ -6,13 +6,18 @@
  */
 import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { constants } from "node:fs";
-import { access, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, realpath, rm, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { stopProcessTree } from "../core/execution";
 import { pathFolders } from "./agentPlaces";
+import {
+  createProcessRecordWriter,
+  listProcessRecordNames,
+  readProcessRecord,
+} from "./agentProcessRecords";
 import { OutputTooLargeError, StalledError, UnreadableLineError } from "./agentStreamErrors";
 import type { KeptBytes } from "./keptBytes";
 import { createLoginShellProcesses, type LoginShellOptions } from "./processes";
@@ -306,12 +311,7 @@ export async function endLeftRuns(
   list: () => Promise<ProcessRow[] | null> = listProcesses,
 ): Promise<void> {
   if (process.platform === "win32") return;
-  let names: string[];
-  try {
-    names = (await readdir(folder)).filter((name) => name.endsWith(".json"));
-  } catch {
-    return;
-  }
+  const names = await listProcessRecordNames(folder);
   if (names.length === 0) return;
   const rows = await list();
   if (rows === null) {
@@ -324,11 +324,13 @@ export async function endLeftRuns(
   for (const name of names) {
     const file = join(folder, name);
     try {
-      const noted = JSON.parse(await readFile(file, "utf8")) as SeenProcess[];
-      const { pids, groups } = stillOurs(Array.isArray(noted) ? noted : [], rows);
-      const ownGroup = rows.find((row) => row.pid === process.pid)?.pgid;
-      for (const group of groups) if (group > 1 && group !== ownGroup) killNow(-group);
-      for (const pid of pids) killNow(pid);
+      const noted = (await readProcessRecord(file)) as SeenProcess[] | null;
+      if (noted !== null) {
+        const { pids, groups } = stillOurs(noted, rows);
+        const ownGroup = rows.find((row) => row.pid === process.pid)?.pgid;
+        for (const group of groups) if (group > 1 && group !== ownGroup) killNow(-group);
+        for (const pid of pids) killNow(pid);
+      }
     } catch (error) {
       console.warn("Could not end what a run left running:", error);
     }
@@ -352,19 +354,8 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
   const seen = new Map<number, SeenProcess>();
   let ownGroup: number | null = null;
   const running = () => child.exitCode === null && child.signalCode === null;
-  const noted = folder && pid !== undefined ? join(folder, `${pid}.json`) : null;
-  let noting = Promise.resolve();
-  const note = () => {
-    if (!noted || !folder) return;
-    const list = JSON.stringify([...seen.values()]);
-    noting = noting
-      .then(async () => {
-        await mkdir(folder, { recursive: true });
-        await writeFile(noted, list);
-      })
-      .catch((error: unknown) => console.warn("Could not note what a run started:", error));
-  };
-  const seeIn = (rows: readonly ProcessRow[]) => {
+  const records = createProcessRecordWriter(folder, pid);
+  const seeIn = (rows: readonly ProcessRow[], sync = false) => {
     if (pid === undefined) return;
     ownGroup ??= rows.find((row) => row.pid === process.pid)?.pgid ?? null;
     const before = seen.size;
@@ -376,7 +367,8 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
         seen.set(each.pid, { pid: each.pid, pgid: each.pgid, started: each.started });
       }
     }
-    if (seen.size !== before) note();
+    if (sync) records.noteSync([...seen.values()]);
+    else if (seen.size !== before) records.note([...seen.values()]);
   };
   const look = async () => {
     if (!posix) return;
@@ -400,7 +392,7 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
         // What runs under it now, before it is asked to end: a command started since the last
         // look would otherwise leave with its parent unseen.
         const nowRows = listProcessesNow();
-        if (nowRows !== null) seeIn(nowRows);
+        if (nowRows !== null) seeIn(nowRows, true);
         try {
           process.kill(-pid, "SIGTERM");
         } catch {
@@ -423,24 +415,14 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
           // side and keep any already-written tracking file so the next start can retry.
           if (pid > 1 && pid !== ownGroup) killNow(-pid);
           if (running()) killNow(pid);
-          await noting;
-          if (noted && seen.size === 0) {
-            await rm(noted, { force: true }).catch((error: unknown) =>
-              console.warn("Could not forget what a run started:", error),
-            );
-          }
+          await records.forget(seen.size === 0);
           return;
         }
         const { pids, groups } = stillOurs([...seen.values()], rows, { pid, running: running() });
         // Never IncarnaMind's own group, which a process that didn't start a group of its own shares.
         for (const group of groups) if (group > 1 && group !== ownGroup) killNow(-group);
         for (const each of pids) killNow(each);
-        await noting;
-        if (noted) {
-          await rm(noted, { force: true }).catch((error: unknown) =>
-            console.warn("Could not forget what a run started:", error),
-          );
-        }
+        await records.forget();
       })();
     },
   };

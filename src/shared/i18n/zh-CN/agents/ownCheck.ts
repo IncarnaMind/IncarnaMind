@@ -27,6 +27,8 @@ export const messages = {
   "agents.ownCheck.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "agents.ownCheck.problem.managed-settings":
     "这台电脑上的设置使 {agent} 只能用于笔记对话。请改在这篇笔记的对话里让它核对。",
+  "agents.ownCheck.problem.missing":
+    "这台电脑上没有安装 {agent}。安装它，或在“设置 › AI”中改用另一个 AI。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
   "agents.ownCheck.problem.no-marks":
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",
@@ -47,7 +49,7 @@ export const messages = {
   "agents.ownCheck.problem.signed-out.apiKey":
     "{agent} 在这里没有可用于后台核对的 API 密钥。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.problem.signed-out.other":
-    "{agent} 尚未在这台电脑上登录。先登录 {agent}，再点“再次核对”。",
+    "{agent} 尚未在这台电脑上登录。先登录 {agent}，再点“重新核对”。",
   "agents.ownCheck.problem.stalled": "{agent} 没有回应了，核对已停止。再试一次。",
   "agents.ownCheck.problem.taken-back": "{agent} 已停止：已在“设置 › 隐私”中关闭后台运行。",
   "agents.ownCheck.problem.timeout": "{agent} 超过 15 分钟仍未完成，核对已停止。再试一次。",
@@ -58,5 +60,6 @@ export const messages = {
   "agents.ownCheck.problem.tools-unavailable":
     "{agent} 无法连接 IncarnaMind 的工具，没有开始核对。再试一次。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
+  "agents.ownCheck.problem.unreachable": "暂时无法连接 {agent}。",
   "agents.ownCheck.problem.unreadable": "{agent} 未完成就停止了。在 {agent} 中打开这次核对。",
 } satisfies Record<keyof typeof english, string>;

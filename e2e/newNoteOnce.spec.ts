@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
+import { expectNoteCount } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -31,7 +32,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(home).toBeVisible();
       await home.getByRole("button", { name: translate(language, "sidebar.newMind") }).dblclick();
       await expect(window.getByTestId("mind-tab")).toHaveCount(1);
-      await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+      await expectNoteCount(window, 1);
     } finally {
       await app.close();
     }

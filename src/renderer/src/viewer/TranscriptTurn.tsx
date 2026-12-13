@@ -1,6 +1,6 @@
-import { Fragment, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, memo, useEffect, useRef, useState } from "react";
 import type { Document, TranscriptSpeakers } from "../../../core/api";
-import { clockTime, paddedClockTime } from "../../../shared/clock";
+import { clockTime } from "../../../shared/clock";
 import { shownSpeaker, type TranscriptLine } from "../../../shared/speakers";
 import { joinsUnspaced } from "../../../shared/transcriptTurns";
 import { atTime } from "../../../shared/wordTimes";
@@ -22,7 +22,7 @@ const FOOT_PX = 70;
 const AIM_REST_MS = 80;
 
 /** A part's words, the one being played washed and the caret before the one it is at. */
-function PartWords({
+const PartWords = memo(function PartWords({
   row,
   meetingId,
   playable,
@@ -84,7 +84,7 @@ function PartWords({
       )}
     </span>
   );
-}
+});
 
 /** Words being said, not yet final: at the end of the turn they go on, greyed. */
 export interface Saying {
@@ -97,7 +97,7 @@ export interface Saying {
  * play from a word and split at one. Its lines run on in paragraphs; a line the transcriber cut
  * inside a sentence reads on without a break.
  */
-export function TranscriptTurn({
+export const TranscriptTurn = memo(function TranscriptTurn({
   turn,
   meetingId,
   focused,
@@ -176,7 +176,7 @@ export function TranscriptTurn({
       className="transcript-turn group"
     >
       <span data-quote-skip="" className="transcript-time">
-        {paddedClockTime(turn.startMs)}
+        {clockTime(turn.startMs)}
       </span>
       <div ref={body} className="min-w-0">
         {turn.speaker !== null &&
@@ -278,4 +278,4 @@ export function TranscriptTurn({
       ) : null}
     </li>
   );
-}
+});

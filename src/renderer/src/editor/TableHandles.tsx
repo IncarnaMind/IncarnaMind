@@ -33,7 +33,9 @@ import { iconButtonClass } from "../components/ui";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { type Align, formatState, setAlign } from "./formatCommands";
+import { ResizeGuideOverlay } from "./TableResizeGuide";
 import { runTableAction, TABLE_ACTIONS, type TableSpot, wholeLines } from "./tableCommands";
+import type { TableResizeGuide } from "./tableResize";
 import { withKeys } from "./withShortcut";
 import "./tableHandles.css";
 
@@ -109,7 +111,13 @@ function selectedBox(cell: HTMLElement): { left: number; right: number; top: num
 /** Places each part against the hovered cell and the selected cells, in `frame`'s coordinates. */
 function place(
   frame: HTMLElement,
-  parts: { row: HTMLElement; column: HTMLElement; add: HTMLElement; bar: HTMLElement },
+  parts: {
+    row: HTMLElement;
+    column: HTMLElement;
+    add: HTMLElement;
+    corner: HTMLElement;
+    bar: HTMLElement;
+  },
   hovered: HTMLTableCellElement | null,
   barCell: HTMLElement | null,
 ): void {
@@ -122,15 +130,19 @@ function place(
     if (table && shown && row) {
       const left = Math.max(table.left, shown.left);
       const right = Math.min(table.right, shown.right);
+      const cornerVisible = table.right <= shown.right + 2;
       parts.row.style.left = `${left - origin.left}px`;
       parts.row.style.top = `${row.top + row.height / 2 - origin.top}px`;
       const middle = (Math.max(box.left, left) + Math.min(box.right, right)) / 2;
       parts.column.style.left = `${middle - origin.left}px`;
       parts.column.style.top = `${table.top - origin.top}px`;
       parts.add.style.left = `${left - origin.left}px`;
-      parts.add.style.width = `${right - left}px`;
+      parts.add.style.width = `${Math.max(0, right - left - (cornerVisible ? 16 : 0))}px`;
       // In the gap under the table, clear of the Block below it: over no one's words.
       parts.add.style.top = `${table.bottom + ADD_ROW_INSET - origin.top}px`;
+      parts.corner.style.left = `${right - origin.left}px`;
+      parts.corner.style.top = `${table.bottom - origin.top}px`;
+      parts.corner.style.display = cornerVisible ? "" : "none";
     }
   }
   if (barCell) {
@@ -171,8 +183,17 @@ export function TableHandles({
   const rowHandle = useRef<HTMLButtonElement>(null);
   const columnHandle = useRef<HTMLButtonElement>(null);
   const addRow = useRef<HTMLButtonElement>(null);
+  const cornerHandle = useRef<HTMLButtonElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const hovered = useHoveredCell(editor, handles);
+  const [guide, setGuide] = useState<TableResizeGuide | null>(null);
+
+  useEffect(() => {
+    editor.storage.tableResize.onGuide = setGuide;
+    return () => {
+      editor.storage.tableResize.onGuide = null;
+    };
+  }, [editor]);
   const state = useEditorState({
     editor,
     selector: ({ editor: current }) => ({
@@ -194,20 +215,21 @@ export function TableHandles({
   useLayoutEffect(() => {
     const container = handles.current;
     const frame = container?.parentElement;
-    const [row, column, add, cellBar] = [
+    const [row, column, add, corner, cellBar] = [
       rowHandle.current,
       columnHandle.current,
       addRow.current,
+      cornerHandle.current,
       bar.current,
     ];
-    if (!container || !frame || !row || !column || !add || !cellBar) return;
+    if (!container || !frame || !row || !column || !add || !corner || !cellBar) return;
     // The tables too: a row added at the end grows the table and moves none of its cells.
     const references = new Set(
       [hovered, hovered?.closest("table"), barCell, barCell?.closest("table")].filter(
         (each): each is HTMLElement => each instanceof HTMLElement,
       ),
     );
-    const update = () => place(frame, { row, column, add, bar: cellBar }, hovered, barCell);
+    const update = () => place(frame, { row, column, add, corner, bar: cellBar }, hovered, barCell);
     const stops = Array.from(references, (reference) => autoUpdate(reference, container, update));
     return () => {
       for (const stop of stops) stop();
@@ -297,7 +319,7 @@ export function TableHandles({
         ref={rowHandle}
         type="button"
         tabIndex={-1}
-        hidden={!hoverShown}
+        hidden={!hoverShown || Boolean(guide?.dragging)}
         data-testid="table-row-handle"
         aria-label={t("editor.table.rowHandle")}
         title={t("editor.table.rowHandle")}
@@ -310,7 +332,7 @@ export function TableHandles({
         ref={columnHandle}
         type="button"
         tabIndex={-1}
-        hidden={!hoverShown}
+        hidden={!hoverShown || Boolean(guide?.dragging)}
         data-testid="table-column-handle"
         aria-label={t("editor.table.columnHandle")}
         title={t("editor.table.columnHandle")}
@@ -323,7 +345,7 @@ export function TableHandles({
         ref={addRow}
         type="button"
         tabIndex={-1}
-        hidden={!hoverShown}
+        hidden={!hoverShown || Boolean(guide?.dragging)}
         data-testid="table-add-row"
         className="table-add-row"
         onClick={appendRow}
@@ -331,6 +353,21 @@ export function TableHandles({
         <PlusLineIcon />
         <span>{t("editor.table.addRow")}</span>
       </button>
+      <button
+        ref={cornerHandle}
+        type="button"
+        tabIndex={-1}
+        hidden={!hoverShown}
+        data-testid="table-resize-corner"
+        aria-label={t("editor.table.resizeTable")}
+        title={t("editor.table.resizeTable")}
+        className="table-resize-corner"
+        onPointerDown={(event) => {
+          const table = hovered?.closest("table");
+          if (table) editor.storage.tableResize.startCornerDrag?.(table, event.nativeEvent);
+        }}
+      />
+      {guide && <ResizeGuideOverlay guide={guide} containerRef={handles} />}
       <div
         ref={bar}
         role="toolbar"

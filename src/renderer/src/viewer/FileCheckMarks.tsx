@@ -9,11 +9,12 @@ import { type RefObject, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ClaimMark } from "../editor/ClaimCheckCard";
 import { claimWash, markOf, markShown, type ShownClaim, shownClaims } from "../editor/claimChecks";
-import { MARK_HEIGHT } from "../editor/marginMarks";
+import { layoutFileMarks, MARK_HEIGHT } from "../editor/marginMarks";
 import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
-import { markText, textNodes } from "./domQuote";
+import { markTexts, textNodes, unmarkMarks } from "./domQuote";
+import { useVersionContentHash } from "./useDocumentFile";
 
 /** How far left of its line a mark stands, and how far apart two on one line stand. */
 const MARK_ROOM = 22;
@@ -29,15 +30,8 @@ interface PlacedMark {
 }
 
 /** Takes the check's underlines out of `root`, leaving the file's text as it was. */
-export function unmarkChecksInDom(root: Element): void {
-  for (const mark of root.querySelectorAll("mark[data-file-check]")) {
-    const parent = mark.parentNode;
-    if (!parent) continue;
-    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
-    parent.removeChild(mark);
-    parent.normalize();
-  }
-}
+export const unmarkChecksInDom = (root: Element): void =>
+  unmarkMarks(root, "mark[data-file-check]");
 
 /**
  * Marks each claim's sentence in `root`, washed as the Note washes it; returns the first piece of
@@ -49,51 +43,72 @@ export function markChecksInDom(
   everyResult: boolean,
 ): Map<string, HTMLElement> {
   const first = new Map<string, HTMLElement>();
+  const unique: ShownClaim[] = [];
+  const seen = new Set<string>();
   for (const claim of claims) {
-    if (first.has(claim.check.id)) continue;
-    const wash = claimWash(claim.shown, claim.check, everyResult);
-    const marks = markText(textNodes(root), claim.sentence.text, {
-      className: wash ? `file-check-text claim-wash claim-wash--${wash}` : "file-check-text",
-      data: { fileCheck: claim.check.id },
-    });
-    const at = marks?.[0];
-    if (at) first.set(claim.check.id, at);
+    if (seen.has(claim.check.id)) continue;
+    seen.add(claim.check.id);
+    unique.push(claim);
+  }
+  if (unique.length === 0) return first;
+  const marked = markTexts(
+    textNodes(root),
+    unique.map((claim) => {
+      const wash = claimWash(claim.shown, claim.check, everyResult);
+      return {
+        quote: claim.sentence.text,
+        style: {
+          className: wash ? `file-check-text claim-wash claim-wash--${wash}` : "file-check-text",
+          data: { fileCheck: claim.check.id },
+        },
+      };
+    }),
+  );
+  for (let index = 0; index < unique.length; index++) {
+    const at = marked[index]?.[0];
+    const claim = unique[index];
+    if (at && claim) first.set(claim.check.id, at);
   }
   return first;
 }
 
-/** Where each mark stands in `layer`: left of its sentence's line, apart from one already there. */
+/** Where each mark stands in `layer`: left of its sentence's line, staggered when marks would overlap. */
 function placeMarks(
   layer: HTMLElement,
   claims: readonly { claim: ShownClaim; shown: boolean }[],
   first: ReadonlyMap<string, HTMLElement>,
 ): PlacedMark[] {
   const origin = layer.getBoundingClientRect();
-  const taken = new Map<number, number>();
-  const placed: PlacedMark[] = [];
-  for (const { claim, shown } of claims) {
-    const at = first.get(claim.check.id);
+  const entries: {
+    item: { claim: ShownClaim; shown: boolean };
+    top: number;
+    blockLeft: number;
+  }[] = [];
+  for (const entry of claims) {
+    const at = first.get(entry.claim.check.id);
     if (!at) continue;
     const line = at.getClientRects()[0] ?? at.getBoundingClientRect();
     const block = at.closest(BLOCKS) ?? at.parentElement ?? at;
     const top = Math.round((line.top + line.bottom) / 2 - origin.top - MARK_HEIGHT / 2);
-    const besides = taken.get(top) ?? 0;
-    taken.set(top, besides + 1);
-    const left = Math.round(
-      block.getBoundingClientRect().left - origin.left - MARK_ROOM * (besides + 1),
-    );
-    placed.push({ claim, shown, top, left });
+    entries.push({
+      item: entry,
+      top,
+      blockLeft: block.getBoundingClientRect().left - origin.left,
+    });
   }
-  return placed;
+  return layoutFileMarks(entries, MARK_ROOM).map(({ item, top, left }) => ({ ...item, top, left }));
 }
 
 export function FileCheckMarks({
   documentId,
+  contentHash,
   root,
   layer,
   drawn,
 }: {
   documentId: string;
+  /** The version shown on screen; omits to follow the active historical version (or null for current). */
+  contentHash?: string | null;
   /** Where the file's text is drawn. */
   root: RefObject<HTMLElement | null>;
   /** The positioned box the marks stand in, around `root`. */
@@ -101,9 +116,16 @@ export function FileCheckMarks({
   /** Changes whenever the view draws its text again: a page, a zoom, a language. */
   drawn: unknown;
 }) {
+  const versionHash = useVersionContentHash();
+  const activeHash = contentHash === undefined ? versionHash : contentHash;
+  const item = {
+    kind: "file" as const,
+    documentId,
+    ...(activeHash !== null && { contentHash: activeHash }),
+  };
   const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(
-    useFileCheck(documentId, null),
-    { item: { kind: "file", documentId }, folderId: useDocumentFolder(documentId) },
+    useFileCheck(documentId, activeHash),
+    { item, folderId: useDocumentFolder(documentId) },
   );
   const [marks, setMarks] = useState<PlacedMark[]>([]);
 

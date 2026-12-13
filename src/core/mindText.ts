@@ -139,10 +139,12 @@ import {
   WORD_ATOM_NODE,
   WORD_BLOCK_NODE,
   WORD_CHANGE_ID,
+  type WordLook,
   type WordNoteNumbering,
 } from "./api";
 import { detectLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "./documents/textLanguage";
 import { isRecord } from "./errors";
+import { type TableDimensions, tableBlock, withWordLook } from "./tableDimensions";
 
 const endnoteNumbering = (element: Y.XmlElement): WordNoteNumbering["endnote"] =>
   ((element.doc && wordNoteNumberingOf(element.doc)) ?? DEFAULT_NOTE_NUMBERING).endnote;
@@ -408,7 +410,7 @@ export type Block = (
    * of the width in a writer that lays columns out unevenly, the Document
    * column first, as the User sized the columns on the page.
    */
-  | { kind: "table"; rows: TableCell[][]; widths?: number[] }
+  | ({ kind: "table"; rows: TableCell[][]; widths?: number[] } & TableDimensions)
   | { kind: "image"; image: Image }
   /**
    * A chart (#436): what it draws, for a picture of it; its values as a table,
@@ -442,6 +444,8 @@ export interface ReadOptions {
   includeQuestions: boolean;
   /** For a file that leaves the app: an outside agent's inert brackets read as written (#352). */
   leavesApp?: boolean;
+  /** Pre-read Word look for the current pass so tables don't re-decode it per table. */
+  wordLook?: WordLook | null;
   /** The footnote for a Citation, from its node's attributes. */
   footnote(attributes: Record<string, unknown>): Footnote;
   /** Optional wall-gated replacement for a Citation's `CitedWork` metadata (#4059). */
@@ -624,7 +628,7 @@ interface Run {
  * order. Answers are unwrapped into their Blocks.
  */
 export function readBlocks(parent: Y.XmlFragment | Y.XmlElement, options: ReadOptions): Block[] {
-  return readChildren(parent.toArray(), options);
+  return readChildren(parent.toArray(), withWordLook(parent, options));
 }
 
 /**
@@ -951,16 +955,10 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
     case NOTE_TAB_NODE:
       return [{ kind: "tab", title: stringAttribute(element, NOTE_TAB_TITLE_ATTRIBUTE).trim() }];
     case "table":
-      return [{ kind: "table", rows: readTable(element, options) }];
+      return [tableBlock(element, readTable(element, options), options.wordLook)];
     case COMPARISON_TABLE_NODE: {
-      const comparison = readComparison(element, options);
-      return [
-        {
-          kind: "table",
-          rows: comparison.rows,
-          ...(comparison.widths && { widths: comparison.widths }),
-        },
-      ];
+      const { rows, widths } = readComparison(element, options);
+      return [{ kind: "table", rows, ...(widths && { widths }) }];
     }
     case "image":
       return [{ kind: "image", image: readImage(element) }];

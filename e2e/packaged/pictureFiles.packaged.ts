@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { Document } from "../../src/core/api";
+import { documentInAll, openAll } from "../all";
 import { coreOf, dismissChatSetup, setWindowSize } from "../app";
 import {
   copyModelsIn,
@@ -43,7 +44,8 @@ async function importPicture(window: Page, name: string, bytes: Uint8Array): Pro
   const path = join(sources, `${name}.jpg`);
   await writeFile(path, bytes);
   await window.getByTestId("add-documents-input").setInputFiles(path);
-  const row = window.getByTestId("document-list-item").filter({ hasText: name });
+  const row = documentInAll(window, name);
+  await openAll(window);
   await expect
     .poll(() => row.getAttribute("data-status"), { timeout: 5 * 60_000 })
     .toMatch(/^(ready|failed)$/);

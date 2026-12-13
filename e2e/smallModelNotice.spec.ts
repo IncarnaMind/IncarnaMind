@@ -116,7 +116,7 @@ async function checkSelection(window: Page, modelId: string) {
 for (const language of ["en", "zh-CN"] as const) {
   test(`Check against Documents on a 4B model says its verdicts may be wrong, and on a 30B model doesn't, in ${language}`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await setLanguage(window, language);
@@ -140,7 +140,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`a 30B model's verdicts carry no line, in ${language}`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await setLanguage(window, language);

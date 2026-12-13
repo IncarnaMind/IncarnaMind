@@ -7,7 +7,13 @@ export const messages = {
   "meetings.transcript.downloading":
     "Recording while the speech model downloads · {percent}% of {size}",
   "meetings.transcript.empty": "Nothing to transcribe, so no transcript was saved.",
-  "meetings.transcript.engineStopped": "Transcription stopped.",
+  "meetings.transcript.engineStopped":
+    "Transcription stopped — still recording. Try again transcribes what was missed.",
+  "meetings.transcript.engineStoppedEnded": "Transcription stopped; recording ended.",
+  "meetings.transcript.engineStoppedNoAudio":
+    "Transcription stopped and recording ended; audio wasn’t kept.",
+  "meetings.transcript.engineStoppedPaused":
+    "Transcription stopped while recording is paused. Try again transcribes what was missed.",
   "meetings.transcript.finishing": "Finishing the transcript…",
   "meetings.transcript.finishingDownload":
     "Finishing the transcript: downloading the speech model, {percent}% of {size}…",
@@ -27,9 +33,13 @@ export const messages = {
     "Transcript saved, but its speakers couldn’t be told apart.",
   "meetings.transcript.starting": "Starting the transcript…",
   "meetings.transcript.stoppedBeforeEnd":
-    "Transcription stopped before the end. Your recording is kept.",
+    "Transcription stopped; recording ended and audio is kept. Try again finishes it.",
+  "meetings.transcript.stoppedBeforeEndDayAfter":
+    "Transcription stopped; recording ended (kept for a day). Try again finishes it.",
   "meetings.transcript.stoppedBeforeEndToday":
-    "Transcription stopped before the end. Your recording is kept until {time} today.",
+    "Transcription stopped; recording ended (kept until {time} today). Try again finishes it.",
   "meetings.transcript.stoppedBeforeEndTomorrow":
-    "Transcription stopped before the end. Your recording is kept until {time} tomorrow.",
+    "Transcription stopped; recording ended (kept until {time} tomorrow). Try again finishes it.",
+  "meetings.transcript.stoppedBeforeEndUntil":
+    "Transcription stopped; recording ended (kept until {time}). Try again finishes it.",
 } as const satisfies Record<string, string>;

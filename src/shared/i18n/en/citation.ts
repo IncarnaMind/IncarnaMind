@@ -141,6 +141,7 @@ export const messages = {
   "citation.unnumbered.label": "Citation: {document}. {badge}",
   "citation.unsupported": "{model} can’t add Citations: nothing here is checked",
   "citation.unsupported.choose": "Choose another model",
+  "citation.notUpdated": "The sentence wasn’t updated.",
   "citation.update": "Update the sentence",
   "citation.updated": "Now citing the new version",
   "citation.useDocumentWording": "Use the Document’s wording",

@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { EXAMPLE_SETS } from "../src/core/exampleSets";
+import { expectDocumentStatus } from "./all";
 import {
   askInAssistant,
   createDataFolder,
@@ -50,7 +51,11 @@ test.afterEach(async () => {
 
 for (const walk of WALKS) {
   test(`asked from the example's page, an Answer about their own file says nothing of the example (${walk.name})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, examples: true });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      examples: true,
+      assistantPanel: true,
+    });
     await openExample(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, walk.language);
@@ -69,9 +74,7 @@ for (const walk of WALKS) {
     const path = join(sources, walk.file);
     await writeFile(path, walk.text);
     await window.getByTestId("add-documents-input").setInputFiles([path]);
-    await expect(
-      window.getByTestId("document-list-item").filter({ hasText: walk.file.replace(".md", "") }),
-    ).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expectDocumentStatus(window, walk.file.replace(".md", ""), "ready", { timeout: 30_000 });
     await expect(frontMind(window).locator(".mind-editor h1")).toHaveText(walk.example);
 
     const own = await askInAssistant(window, walk.question);

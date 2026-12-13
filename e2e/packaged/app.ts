@@ -26,6 +26,7 @@ export async function launchPackaged(
     speech,
     testHooks,
     documents,
+    skipFirstRun = true,
     extraArgs = [],
     extraEnv,
     env = {},
@@ -33,6 +34,7 @@ export async function launchPackaged(
     speech?: string;
     testHooks?: boolean;
     documents?: boolean;
+    skipFirstRun?: boolean;
     extraArgs?: readonly string[];
     extraEnv?: Record<string, string | undefined>;
     /** More of the app's environment: a PATH with a stand-in command on it, say. */
@@ -68,8 +70,9 @@ export async function launchPackaged(
       ...extraEnv,
     }),
   });
-  // A release build opens a fresh profile on the first run's setup: these specs start past it.
-  await skipFirstRunSetup(await app.firstWindow());
+  // A release build opens a fresh profile on the first run's setup: these specs start past it
+  // unless a journey spec explicitly walks the first-run steps itself.
+  if (skipFirstRun) await skipFirstRunSetup(await app.firstWindow());
   return app;
 }
 

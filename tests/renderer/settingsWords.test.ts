@@ -96,6 +96,9 @@ const CONSENT_FACTS = [
   // That Qwen Code and Kimi Code run in the note's conversation (and Qwen under sealed checks; #4049).
   "agents.connect.background.qwen",
   "agents.connect.background.kimi",
+  "agents.connect.background.antigravity",
+  "agents.connect.background.gemini",
+  "agents.connect.background.goose",
   "agents.connect.background.managedSettings",
   // One-press Claude Code install disclosure, browser sign-in security fact, and plan fallback (#3638).
   "agents.install.disclosure",
@@ -145,6 +148,10 @@ const CONSENT_FACTS = [
   "agents.programs.consent.opencode",
   "agents.programs.consent.qwen",
   "agents.programs.consent.kimi",
+  "agents.programs.consent.antigravity",
+  "agents.programs.consent.gemini",
+  "agents.programs.consent.goose",
+  "agents.programs.consent.customAcp",
 ];
 
 describe("The Settings pages", () => {

@@ -5,6 +5,7 @@ import { type ElectronApplication, expect, type Page, test } from "@playwright/t
 import type { CoreBridge } from "../src/core/api";
 import { part, unzip } from "../tests/helpers/docx";
 import { refuseWrites } from "../tests/helpers/failingStorage";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   forceQuit,
@@ -15,7 +16,6 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
-
 import { startAnotherCopy } from "./secondCopy";
 
 /*
@@ -76,7 +76,7 @@ for (const [language, line] of [
     await app.close();
 
     const second = await launchApp(dataDir);
-    await second.window.getByTestId("mind-list-item").filter({ hasText: "Notes" }).click();
+    await openFromAll(second.window, "Notes", false);
     await expect(second.window.getByTestId("mind-editor")).toHaveText("BASE LOST AFTER");
   });
 }

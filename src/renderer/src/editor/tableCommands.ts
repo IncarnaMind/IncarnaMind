@@ -19,6 +19,7 @@ import {
 import { setTableRoles } from "./figureTableRoles";
 import { insertBlock } from "./insertBlock";
 import { asOwnUndoStep } from "./selectionCommands";
+import { runAddColumnPreservingWidths, TABLE_SIZE_ACTIONS } from "./tableResizeCommit";
 
 export type TableActionId =
   | "rowAbove"
@@ -26,6 +27,10 @@ export type TableActionId =
   | "columnLeft"
   | "columnRight"
   | "headerRow"
+  | "fitToContent"
+  | "fitToPage"
+  | "equalColumns"
+  | "size"
   | "totalRow"
   | "totalColumn"
   | "deleteRow"
@@ -64,14 +69,14 @@ export const TABLE_ACTIONS: readonly TableAction[] = [
     command: "table.columnLeft",
     label: "editor.table.columnLeft",
     keys: "CmdOrCtrl+Alt+Left",
-    run: (editor) => editor.commands.addColumnBefore(),
+    run: (editor) => runAddColumnPreservingWidths(editor, "before"),
   },
   {
     id: "columnRight",
     command: "table.columnRight",
     label: "editor.table.columnRight",
     keys: "CmdOrCtrl+Alt+Right",
-    run: (editor) => editor.commands.addColumnAfter(),
+    run: (editor) => runAddColumnPreservingWidths(editor, "after"),
   },
   {
     id: "headerRow",
@@ -79,6 +84,7 @@ export const TABLE_ACTIONS: readonly TableAction[] = [
     label: "editor.table.headerRow",
     run: (editor) => editor.commands.toggleHeaderRow(),
   },
+  ...TABLE_SIZE_ACTIONS,
   {
     id: "totalRow",
     command: "table.totalRow",
@@ -129,6 +135,7 @@ export const TABLE_MENU_KEYS: Keys = "CmdOrCtrl+/";
 /** Not while an input method composes: what it is writing isn't in the cell yet. */
 export function runTableAction(editor: Editor, action: TableAction): boolean {
   if (editor.view.composing) return false;
+  if (action.id === "size") return action.run(editor);
   const done = asOwnUndoStep(editor, () => action.run(editor));
   editor.commands.focus();
   return done;

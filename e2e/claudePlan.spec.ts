@@ -81,7 +81,7 @@ async function expectInside(card: Locator, parts: Locator[]) {
 }
 
 test("Settings: Cancel keeps nothing; signed in, the row names the account and Sign out forgets it; expired, Sign in again", async () => {
-  const { app, window } = await launchApp(dataDir, { claude: fake.origin });
+  const { app, window } = await launchApp(dataDir, { claude: fake.origin, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1100, 660);
     await interceptOpenExternal(app);
@@ -198,7 +198,11 @@ test("Settings: Cancel keeps nothing; signed in, the row names the account and S
 });
 
 test("a sign-in not finished in time says so in the row, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { claude: fake.origin, claudeSignInMs: 1500 });
+  const { app, window } = await launchApp(dataDir, {
+    claude: fake.origin,
+    claudeSignInMs: 1500,
+    assistantPanel: true,
+  });
   try {
     await interceptOpenExternal(app);
     await acceptPlainTextKeys(window);
@@ -222,7 +226,7 @@ test("a sign-in not finished in time says so in the row, in English and Chinese"
 });
 
 test("in Chinese: the saved plan's row says the usage limits first, then what goes to Anthropic, and signs in where the code goes", async () => {
-  const { app, window } = await launchApp(dataDir, { claude: fake.origin });
+  const { app, window } = await launchApp(dataDir, { claude: fake.origin, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1100, 660);
     await interceptOpenExternal(app);
@@ -293,7 +297,7 @@ const refusal = (status: number, headers?: Record<string, string>): MessagesRepl
 test("an Answer the Claude plan stopped says why in Claude's words, in English and Chinese, and Sign in again signs in where the code goes", async () => {
   // Every request refreshes first, so a refused refresh can end the sign-in when the test says.
   fake.expiresIn = 60;
-  const { app, window } = await launchApp(dataDir, { claude: fake.origin });
+  const { app, window } = await launchApp(dataDir, { claude: fake.origin, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1100, 800);
     await interceptOpenExternal(app);

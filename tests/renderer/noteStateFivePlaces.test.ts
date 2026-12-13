@@ -50,6 +50,7 @@ const health = (parts: Partial<NoteHealth>): NoteHealth => ({
   checkedAt: null,
   unexamined: [],
   unchecked: [],
+  skipped: 0,
   ...parts,
 });
 

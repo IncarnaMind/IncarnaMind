@@ -42,8 +42,10 @@ test.afterEach(async () => {
 const nextRun = (mode: string) => writeFile(join(bin, "mode"), mode);
 
 function longFilingMarkdown(): string {
+  // Exceeds the 288 kB single-part bound for started Note conversations (#3970) so one read_passages
+  // call genuinely leaves the rest unread.
   const sections = Array.from(
-    { length: 260 },
+    { length: 1500 },
     (_, i) =>
       `## Section ${i + 1}: Pier ${i + 1} inspection\n\n` +
       `During week ${i + 1} at Kestrel Bay, the 07:40 ferry loaded freight vans ahead of foot passengers, ` +

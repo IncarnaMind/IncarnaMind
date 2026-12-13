@@ -35,8 +35,9 @@ import {
   shouldRecheckOwnAiPreflight,
 } from "../core/agents/ownAiPreflight";
 import { traceError } from "../core/agents/requestTrace";
-import type { OwnAiDraftChangeDelta } from "../core/api";
+import { NOTE_MODES, type OwnAiDraftChangeDelta } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
+import { antigravityConversationRunner, isPooledOwnAiClient } from "./acpPoolPrograms";
 import { createAcpSharedServerPool } from "./acpSharedServerPool";
 import {
   endLeftRuns,
@@ -47,6 +48,8 @@ import {
   StalledError,
   short,
 } from "./agentCommand";
+import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
+import { ANTIGRAVITY_ACP_PROGRAM } from "./antigravityAcp";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -70,9 +73,13 @@ import { runCodexConversation } from "./codexConversation";
 import { createCodexSharedServerPool } from "./codexSharedServerPool";
 import { deleteCodexThreads } from "./codexThreads";
 import {
+  ANTIGRAVITY_SESSIONS,
   CODEX_THREADS,
   CONVERSATION_KEY,
+  CUSTOM_ACP_SESSIONS,
   createMover,
+  GEMINI_SESSIONS,
+  GOOSE_SESSIONS,
   isOwnFolder,
   KIMI_SESSIONS,
   OPENCODE_SESSIONS,
@@ -82,17 +89,22 @@ import {
   RUNNING,
   realFolder,
   removeEmpty,
+  SESSION_RECORD_DIRS,
 } from "./conversationsFolder";
+import { findGemini, geminiStatus, geminiVersion } from "./gemini";
+import { GEMINI_ACP_PROGRAM, runGeminiConversation } from "./geminiAcp";
+import { findGoose, gooseStatus, gooseVersion } from "./goose";
+import { GOOSE_ACP_PROGRAM, runGooseConversation } from "./gooseAcp";
 import { keptBytes, told } from "./keptBytes";
 import { findKimi, kimiStatus, kimiVersion } from "./kimi";
-import { runKimiConversation } from "./kimiAcp";
+import { KIMI_ACP_PROGRAM, runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
   mergeOpenCodeConfig,
-  type OPENCODE_UNASKED_MODE,
+  type OpenCodePermissionState,
   opencodeStatus,
   opencodeVersion,
-  readAllOpenCodePermissions,
+  readAllOpenCodePermissionStates,
 } from "./opencode";
 import {
   deleteOpenCodeSessions,
@@ -103,6 +115,11 @@ import {
 } from "./opencodeAcp";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
+import {
+  createCustomAcpController,
+  executeNoteOnlyAcp,
+  executeSimpleAcpCheck,
+} from "./ownAiSimpleAcp";
 import { waitOf, workingTime } from "./ownAiWorkingTime";
 import {
   codexHomeOf,
@@ -114,7 +131,15 @@ import {
   opencodeDbOf,
 } from "./ownPlaces";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
-import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
+import {
+  clearRecordedQwenProjectRules,
+  QWEN_ACP_PROGRAM,
+  QWEN_SERVER,
+  runQwenConversation,
+  runQwenSealedCheck,
+  sweepQwenRuns,
+} from "./qwenAcp";
+import { claudeStrayCalls, StrayRunError } from "./sealedRunCalls";
 import { quotingNow, StreamedWriteParser, writingNow } from "./streamedInput";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, toolOutput, withShortenedToolPaths } from "./toolOutput";
@@ -267,17 +292,6 @@ const failureOf = (category: unknown): OwnAiFailure | null =>
 const endedOf = (result: Record<string, unknown>): OwnAiFailure | null =>
   result.terminal_reason === "prompt_too_long" ? "too-long" : null;
 
-/**
- * The run showed something no check run should: a flag didn't hold. The flags are what hold the
- * run to IncarnaMind's Tools; this only notices when they didn't, so anything it can't read stops.
- */
-class StrayRunError extends Error {
-  constructor(what: string) {
-    super(`A check run on Claude Code showed ${what}, so it was stopped.`);
-    this.name = "StrayRunError";
-  }
-}
-
 /** Resolves `command` on the login shell's PATH first, falling back to `~/.local/bin/claude`. */
 function resolveCommand(command: string): Promise<string | null> {
   const home = process.env.HOME || process.env.USERPROFILE || homedir();
@@ -309,10 +323,11 @@ export function createOwnAiWhenPlaced(
 ): OwnAiRunner {
   let placed: OwnAiRunner | null = null;
   let unplaced: OwnAiRunner | null = null;
+  let customCommand: string | null = options.customAcpCommand ?? null;
   const withFolder = (): OwnAiRunner | null => {
     if (placed) return placed;
     try {
-      placed = createOwnAi({ ...options, ...places() });
+      placed = createOwnAi({ ...options, customAcpCommand: customCommand, ...places() });
     } catch (error) {
       console.warn("The folder of the Notes' conversations couldn't be found:", {
         code: errorCode(error),
@@ -324,13 +339,14 @@ export function createOwnAiWhenPlaced(
   const any = (): OwnAiRunner => {
     const runner = withFolder();
     if (runner) return runner;
-    unplaced ??= createOwnAi(options);
+    unplaced ??= createOwnAi({ ...options, customAcpCommand: customCommand });
     return unplaced;
   };
   // At once, where it can: what a crash left running is ended at start, as before.
   withFolder();
   return {
     choosesModes: (client) => any().choosesModes(client),
+    offeredModes: (client) => any().offeredModes?.(client) ?? NOTE_MODES,
     installed: (client) => any().installed(client),
     status: (client, warm) => any().status(client, warm),
     preflightFresh: (client) => any().preflightFresh?.(client) ?? Promise.resolve(true),
@@ -350,6 +366,13 @@ export function createOwnAiWhenPlaced(
           unplaced?.hasWarm?.(client, conversationKey, leaseKey),
       ),
     sealedCheckBlocked: (client) => any().sealedCheckBlocked?.(client) ?? Promise.resolve(null),
+    setCustomAcpCommand: (nextCommand) => {
+      customCommand = nextCommand;
+      placed?.setCustomAcpCommand?.(nextCommand);
+      unplaced?.setCustomAcpCommand?.(nextCommand);
+    },
+    probeCustomAcp: (nextCommand, signal) =>
+      any().probeCustomAcp?.(nextCommand, signal) ?? Promise.resolve({ kind: "failed" }),
     async run(request) {
       if (!request.conversation) return any().run(request);
       const runner = withFolder();
@@ -374,6 +397,10 @@ export function createOwnAi({
   opencodeCommand = "opencode",
   qwenCommand = "qwen",
   kimiCommand = "kimi",
+  antigravityCommand = "agy",
+  geminiCommand = "gemini",
+  gooseCommand = "goose",
+  customAcpCommand = null,
   conversations,
   formerConversations,
   runMs = RUN_MS,
@@ -397,6 +424,10 @@ export function createOwnAi({
   opencodeCommand?: string | null;
   qwenCommand?: string | null;
   kimiCommand?: string | null;
+  antigravityCommand?: string | null;
+  geminiCommand?: string | null;
+  gooseCommand?: string | null;
+  customAcpCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
   /** How long each request may take before it is stopped. */
@@ -451,8 +482,8 @@ export function createOwnAi({
     }
     if (client === undefined) {
       tasks.push(acpPool.close(undefined, conversationKey, closeOptions));
-    } else if (client === "opencode") {
-      tasks.push(acpPool.close("opencode", conversationKey, closeOptions));
+    } else if (isPooledOwnAiClient(client)) {
+      tasks.push(acpPool.close(client, conversationKey, closeOptions));
     }
     await Promise.all(tasks);
   };
@@ -489,10 +520,9 @@ export function createOwnAi({
     });
     return move;
   };
-  const RECORD_STORES = [CODEX_THREADS, OPENCODE_SESSIONS, QWEN_SESSIONS, KIMI_SESSIONS] as const;
   /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
   const recordsMoved = (async () => {
-    for (const records of [RUNNING, ...RECORD_STORES]) await within(moveMs, moveOf(records));
+    for (const records of [RUNNING, ...SESSION_RECORD_DIRS]) await within(moveMs, moveOf(records));
   })();
   void recordsMoved
     .then(async () => {
@@ -516,7 +546,7 @@ export function createOwnAi({
           recordsMoved.then(() => true),
         )) && (await within(left(), moveOf(key)));
       if (moved) {
-        for (const store of RECORD_STORES) {
+        for (const store of SESSION_RECORD_DIRS) {
           if ((await gone(join(from, store, `${key}.json`))) !== true) {
             moved = await within(
               left(),
@@ -528,7 +558,7 @@ export function createOwnAi({
       }
       const places = [
         join(from, key),
-        ...RECORD_STORES.map((store) => join(from, store, `${key}.json`)),
+        ...SESSION_RECORD_DIRS.map((store) => join(from, store, `${key}.json`)),
       ];
       // Working with some of its files left behind would leave them out of the conversation.
       if (!moved || !(await Promise.all(places.map(gone))).every((each) => each === true)) {
@@ -1075,7 +1105,7 @@ export function createOwnAi({
             const afterPrewarm = opencodeModeCache.get(cacheKey);
             if (afterPrewarm !== undefined) return afterPrewarm;
           }
-          const all = await readAllOpenCodePermissions(
+          const all = await readAllOpenCodePermissionStates(
             path,
             cwd,
             reportedVersion,
@@ -1085,13 +1115,14 @@ export function createOwnAi({
           );
           if (!all) return undefined;
           if (!inspectSignal.aborted) {
-            for (const [agentId, mode] of all) {
-              opencodeModeCache.set(`${prefix}\u0000${agentId}`, mode);
+            for (const [agentId, state] of all) {
+              opencodeModeCache.set(`${prefix}\u0000${agentId}`, state);
             }
           }
           return all.get(target);
         },
         ...(request.model && { model: request.model }),
+        ...(request.modes && { modes: request.modes }),
         ...(request.listModels && { listModels: true }),
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
@@ -1153,190 +1184,77 @@ export function createOwnAi({
     }
   };
 
-  async function runSimpleAcpOwn(
-    agent: "Qwen Code" | "Kimi Code",
-    records: string,
-    what: string,
-    runnerFn: typeof runQwenConversation,
-    request: Parameters<OwnAiRunner["run"]>[0],
-    path: string,
-    version: string,
-    conversation: NonNullable<Parameters<OwnAiRunner["run"]>[0]["conversation"]>,
-    own: NonNullable<Parameters<OwnAiRunner["run"]>[0]["own"]>,
-  ): ReturnType<OwnAiRunner["run"]> {
-    const ready = await folderReady(conversation.key);
-    if (ready.kind === "failed") return ready;
-    const cwd = ready.folder;
-    let session: string | null = null;
-    try {
-      session = conversation.resume
-        ? ((await idsIn(await recordFiles(records, conversation.key), what)).at(-1) ?? null)
-        : null;
-    } catch (error) {
-      console.warn(`A request of a Note's conversation on ${agent} couldn't continue:`, error);
-      return { kind: "failed", reason: "other" };
-    }
-    if (conversation.resume && session === null) {
-      return { kind: "failed", reason: "lost-conversation" };
-    }
-    let waiting = 0;
-    const worked = workingTime(runMs, () => waiting > 0);
-    const signal = AbortSignal.any([request.signal, worked.signal]);
-    const asking: typeof own = {
-      ...own,
-      ask: (question, until) => {
-        waiting++;
-        return own.ask(question, until).finally(() => {
-          waiting--;
-        });
-      },
-    };
-    try {
-      const acpArgs = {
-        path,
-        version,
-        cwd,
-        server: request.server,
-        ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
-        ...(acpToolsReadyMs !== undefined && { toolsReadyMs: acpToolsReadyMs }),
-        ...(acpToolsSettleMs !== undefined && { toolsSettleMs: acpToolsSettleMs }),
-        ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
-        instructions: request.instructions,
-        prompt: request.prompt,
-        ...(request.deliverPrompt && { deliverPrompt: request.deliverPrompt }),
-        session,
-        kept: (id: string) => keepAcpSession(records, what, conversation.key, id),
-        own: asking,
-        ...(request.model && { model: request.model }),
-        ...(request.listModels && { listModels: true }),
-        ...(request.progress && { progress: request.progress }),
-        ...(request.started && { started: request.started }),
-        signal,
-        stopSignal: request.signal,
-        maxBytes: maxRunBytes,
-        stallMs,
-        ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
-        settleMs,
-        ...(noted && { processes: noted }),
-      };
-      return await runnerFn(acpArgs);
-    } catch (error) {
-      if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
-      if (signal.aborted) return { kind: "failed", reason: "timeout" };
-      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
-      request.trace?.current()?.record("error", traceError(error));
-      console.warn(
-        `A request of a Note's conversation on ${agent} failed:`,
-        error instanceof Error ? error.name : "unknown",
-      );
-      return { kind: "failed", reason: "other" };
-    } finally {
-      worked.end();
-    }
-  }
+  const simpleAcpRuntime = () => ({
+    runMs,
+    maxRunBytes,
+    stallMs,
+    settleMs,
+    ...(acpToolsReadyMs !== undefined && { acpToolsReadyMs }),
+    ...(acpToolsSettleMs !== undefined && { acpToolsSettleMs }),
+    ...(acpStepMs !== undefined && { acpStepMs }),
+    ...(acpScratchRoot !== undefined && { acpScratchRoot }),
+    ...(noted !== undefined && { noted }),
+    ...(keptIn !== undefined && { keptIn }),
+    folderReady,
+    readSessions: (records: string, what: string, key: string) =>
+      recordFiles(records, key).then((files) => idsIn(files, what)),
+    keepSession: keepAcpSession,
+    keepOpenCodeSession,
+  });
 
-  async function runSimpleAcpCheck(
+  const runNoteOnlyAcp = (
+    client: OwnAiClient,
+    agent: string,
+    records: string,
+    findPath: () => Promise<string | null>,
+    checkVersion: (
+      path: string,
+      signal: AbortSignal,
+    ) => Promise<{ kind: string; version?: string }>,
+    runConversation: typeof runKimiConversation,
+    request: Parameters<OwnAiRunner["run"]>[0],
+  ): ReturnType<OwnAiRunner["run"]> =>
+    executeNoteOnlyAcp(
+      simpleAcpRuntime(),
+      {
+        client,
+        agent,
+        records,
+        findPath,
+        checkVersion,
+        versionOf: (c) => preflight.versionOf(c),
+        rememberVersion: (c, v) => preflight.rememberVersion(c, v),
+        runConversation,
+      },
+      request,
+    );
+
+  const runSimpleAcpCheck = (
     agent: "Qwen Code" | "OpenCode",
     runnerFn: typeof runQwenSealedCheck | typeof runOpenCodeSealedCheck,
     request: Parameters<OwnAiRunner["run"]>[0],
     path: string,
-  ): ReturnType<OwnAiRunner["run"]> {
-    if (request.tools === "all") return { kind: "failed", reason: "unsupported" };
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(runMs)]);
-    try {
-      return await runnerFn({
-        path,
-        server: request.server,
-        tools: request.tools,
-        instructions: request.instructions,
-        prompt: request.prompt,
-        ...(request.trace && { trace: request.trace }),
-        ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
-        ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
-        ...(acpToolsReadyMs !== undefined && { toolsReadyMs: acpToolsReadyMs }),
-        ...(acpToolsSettleMs !== undefined && { toolsSettleMs: acpToolsSettleMs }),
-        ...(request.progress && { progress: request.progress }),
-        ...(request.started && { started: request.started }),
-        signal,
-        maxBytes: maxRunBytes,
-        stallMs,
-        ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
-        ...(noted && { processes: noted }),
-        ...(agent === "OpenCode" &&
-          keptIn !== undefined && {
-            onUndeletedSession: (id: string) => keepOpenCodeSession(randomUUID(), id),
-          }),
-      });
-    } catch (error) {
-      if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
-      if (signal.aborted) return { kind: "failed", reason: "timeout" };
-      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
-      request.trace?.current()?.record("error", traceError(error));
-      console.warn(
-        `A check run on ${agent} failed:`,
-        error instanceof Error ? error.name : "unknown",
-      );
-      return { kind: "failed", reason: "other" };
-    }
-  }
+  ): ReturnType<OwnAiRunner["run"]> =>
+    executeSimpleAcpCheck(simpleAcpRuntime(), agent, runnerFn, request, path);
 
   async function runOnQwen(
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
-    const path = await qwen();
-    if (path === null) {
-      return { kind: "failed", reason: request.conversation ? "missing" : "unsupported" };
-    }
     if (request.conversation && request.own) {
-      let version = preflight.versionOf("qwen-code") ?? "";
-      if (version === "") {
-        const checked = await qwenVersion(path, request.signal);
-        if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
-        version = checked.version;
-        preflight.rememberVersion("qwen-code", version);
-      }
-      return runSimpleAcpOwn(
+      return runNoteOnlyAcp(
+        "qwen-code",
         "Qwen Code",
         QWEN_SESSIONS,
-        "sessions in Qwen Code",
+        qwen,
+        qwenVersion,
         runQwenConversation,
         request,
-        path,
-        version,
-        request.conversation,
-        request.own,
       );
     }
     if (request.conversation) return { kind: "failed", reason: "unsupported" };
+    const path = await qwen();
+    if (path === null) return { kind: "failed", reason: "unsupported" };
     return runSimpleAcpCheck("Qwen Code", runQwenSealedCheck, request, path);
-  }
-
-  async function runOnKimi(
-    request: Parameters<OwnAiRunner["run"]>[0],
-  ): ReturnType<OwnAiRunner["run"]> {
-    if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
-    const path = await kimi();
-    if (path === null) return { kind: "failed", reason: "missing" };
-    let version = preflight.versionOf("kimi-code") ?? "";
-    if (version === "") {
-      const checked = await kimiVersion(path, request.signal);
-      if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
-      version = checked.version;
-      preflight.rememberVersion("kimi-code", version);
-    }
-    return runSimpleAcpOwn(
-      "Kimi Code",
-      KIMI_SESSIONS,
-      "sessions in Kimi Code",
-      runKimiConversation,
-      request,
-      path,
-      version,
-      request.conversation,
-      request.own,
-    );
   }
 
   // A run's folder that outlived its app holds what Codex logged of a Note or an ACP run's scratch files.
@@ -1351,6 +1269,12 @@ export function createOwnAi({
   );
   // What a conversation's run started, noted while it ran, still running after a crash (#3653).
   const noted = keptIn ? join(keptIn, RUNNING) : undefined;
+  const customAcp = createCustomAcpController(customAcpCommand, {
+    extraSearchFolders,
+    noted,
+    acpScratchRoot,
+    onInvalidate: () => invalidateClient("custom-acp"),
+  });
   void recordsMoved.then(async () => {
     // One noted before its conversations moved stays where they were if it couldn't move.
     const from = await former;
@@ -1381,6 +1305,10 @@ export function createOwnAi({
     opencode: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"],
     "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
     "kimi-code": ["KIMI_CODE_HOME"],
+    antigravity: [],
+    "gemini-cli": ["GEMINI_CLI_HOME", "GEMINI_CLI_SYSTEM_SETTINGS_PATH", "GEMINI_RESTRICTED_MODE"],
+    goose: ["GOOSE_PROVIDER", "GOOSE_MODEL", "GOOSE_MODE"],
+    "custom-acp": [],
   };
   /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
   const codexWatchedEnvKeys = new Set<string>();
@@ -1454,9 +1382,24 @@ export function createOwnAi({
         return kimiCommand === null
           ? null
           : ((await findKimi(kimiCommand)) ?? (await fallbackResolve(kimiCommand)));
+      case "antigravity":
+        return antigravityCommand === null
+          ? null
+          : ((await findAntigravity(antigravityCommand)) ??
+              (await fallbackResolve(antigravityCommand)));
+      case "gemini-cli":
+        return geminiCommand === null
+          ? null
+          : ((await findGemini(geminiCommand)) ?? (await fallbackResolve(geminiCommand)));
+      case "goose":
+        return gooseCommand === null
+          ? null
+          : ((await findGoose(gooseCommand)) ?? (await fallbackResolve(gooseCommand)));
+      case "custom-acp":
+        return customAcp.findPath();
     }
   };
-  const opencodeModeCache = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
+  const opencodeModeCache = new Map<string, OpenCodePermissionState>();
   const opencodePermissionsInFlight = new Map<string, Promise<void>>();
   const prewarmOpenCodePermissions = async (
     binaryPath: string,
@@ -1483,14 +1426,21 @@ export function createOwnAi({
         ),
       ),
       identityOf(binaryPath),
-      readAllOpenCodePermissions(binaryPath, cwd, version, undefined, undefined, precheck.content),
+      readAllOpenCodePermissionStates(
+        binaryPath,
+        cwd,
+        version,
+        undefined,
+        undefined,
+        precheck.content,
+      ),
     ]);
     if (!all) return;
     const prefix = [inheritedConfigContent, identity ?? binaryPath, stamps.join("|")].join(
       "\u0000",
     );
-    for (const [agentId, mode] of all) {
-      opencodeModeCache.set(`${prefix}\u0000${agentId}`, mode);
+    for (const [agentId, state] of all) {
+      opencodeModeCache.set(`${prefix}\u0000${agentId}`, state);
     }
   };
   const startPrewarmOpenCodePermissions = (
@@ -1523,18 +1473,16 @@ export function createOwnAi({
     void closeWarmPools(client, undefined, { idleOnly: true });
   };
   type ClientSnapshot =
-    | { kind: "found"; path: string; fingerprint: string; fresh: boolean }
+    | { kind: "found"; path: string; fingerprint: string; fresh: boolean; customGen: number }
     | { kind: "missing"; wasKnown: boolean };
   const syncClientSnapshot = async (client: OwnAiClient): Promise<ClientSnapshot> => {
+    const startCustomGen = customAcp.gen();
+    const stale = () => client === "custom-acp" && customAcp.gen() !== startCustomGen;
     const wasKnown = preflight.fingerprintOf(client) !== null || everFoundOnDisk.has(client);
     const [envKey, path] = await Promise.all([launchEnvKey(client), findRawPath(client)]);
-    if (path === null) {
-      if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
-      else preflight.syncFingerprint(client, null);
-      return { kind: "missing", wasKnown };
-    }
-    const statId = await binaryStatId(path);
-    if (statId === null) {
+    const statId = stale() || path === null ? null : await binaryStatId(path);
+    if (stale()) return { kind: "missing", wasKnown: false };
+    if (path === null || statId === null) {
       if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
       else preflight.syncFingerprint(client, null);
       return { kind: "missing", wasKnown };
@@ -1544,11 +1492,12 @@ export function createOwnAi({
     const prev = preflight.fingerprintOf(client);
     if (prev !== null && prev !== fingerprint) invalidateClient(client);
     const fresh = preflight.syncFingerprint(client, fingerprint);
-    return { kind: "found", path, fingerprint, fresh };
+    return { kind: "found", path, fingerprint, fresh, customGen: startCustomGen };
   };
   const resolveClientPath = async (client: OwnAiClient): Promise<string | null> => {
     const snap = await syncClientSnapshot(client);
-    if (snap.kind === "missing") return null;
+    if (snap.kind === "missing" || (client === "custom-acp" && customAcp.gen() !== snap.customGen))
+      return null;
     preflight.rememberFingerprint(client, snap.fingerprint);
     return preflight.resolvePath(client, async () => snap.path);
   };
@@ -1557,21 +1506,38 @@ export function createOwnAi({
   const opencode = () => resolveClientPath("opencode");
   const qwen = () => resolveClientPath("qwen-code");
   const kimi = () => resolveClientPath("kimi-code");
+  const antigravity = () => resolveClientPath("antigravity");
+  const gemini = () => resolveClientPath("gemini-cli");
+  const goose = () => resolveClientPath("goose");
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
 
+  const acpModes: Partial<Record<OwnAiClient, typeof OPENCODE_ACP_PROGRAM.permissionModes>> = {
+    opencode: OPENCODE_ACP_PROGRAM.permissionModes,
+    "qwen-code": QWEN_ACP_PROGRAM.permissionModes,
+    "kimi-code": KIMI_ACP_PROGRAM.permissionModes,
+    antigravity: ANTIGRAVITY_ACP_PROGRAM.permissionModes,
+    "gemini-cli": GEMINI_ACP_PROGRAM.permissionModes,
+    goose: GOOSE_ACP_PROGRAM.permissionModes,
+  };
+
   const runner: OwnAiRunner = {
-    // Codex's and ACP clients' permissions are the User's own: the input chooses Claude Code's modes alone.
-    choosesModes: (client) => client === "claude-code",
+    choosesModes: (client) =>
+      client === "claude-code" || client === "custom-acp" || acpModes[client] !== undefined,
+    offeredModes: () => NOTE_MODES,
 
     invalidatePreflight: invalidateClient,
+
+    setCustomAcpCommand: customAcp.setCommand,
+
+    probeCustomAcp: customAcp.probe,
 
     closeWarm: closeWarmPools,
 
     hasWarm: (client, conversationKey, leaseKey) => {
       if (client === "claude-code") return warmClaude.hasWarm(conversationKey, leaseKey);
       if (client === "codex") return codexPool.hasWarmLease(leaseKey);
-      if (client === "opencode") return acpPool.hasWarmLease("opencode", leaseKey);
+      if (isPooledOwnAiClient(client)) return acpPool.hasWarmLease(client, leaseKey);
       return false;
     },
 
@@ -1610,6 +1576,7 @@ export function createOwnAi({
       const folder = folderOf(key);
       // A move already putting its files in place ends first; none puts any after (#3985).
       deleted.add(key);
+      clearRecordedQwenProjectRules(folder);
       await closeWarmPools(undefined, key);
       await mover?.settled();
       let ok = true;
@@ -1637,6 +1604,10 @@ export function createOwnAi({
       };
       await purgeLocalRecords(QWEN_SESSIONS, "Qwen Code");
       await purgeLocalRecords(KIMI_SESSIONS, "Kimi Code");
+      await purgeLocalRecords(ANTIGRAVITY_SESSIONS, "Antigravity");
+      await purgeLocalRecords(GEMINI_SESSIONS, "Gemini CLI");
+      await purgeLocalRecords(GOOSE_SESSIONS, "Goose");
+      await purgeLocalRecords(CUSTOM_ACP_SESSIONS, "Custom ACP");
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's OpenCode sessions to delete them:", error);
         return null;
@@ -1795,16 +1766,21 @@ export function createOwnAi({
           }
           return checked;
         }
-        if (client === "qwen-code") {
-          const path = resolvedPath ?? (await qwen());
-          if (path === null) return { status: { kind: "missing" } };
-          return qwenStatus(path, undefined, noted, acpScratchRoot);
-        }
-        if (client === "kimi-code") {
-          const path = resolvedPath ?? (await kimi());
-          if (path === null) return { status: { kind: "missing" } };
-          return kimiStatus(path, undefined, noted, acpScratchRoot);
-        }
+        const simpleStatus = async (
+          find: () => Promise<string | null>,
+          check: typeof qwenStatus,
+        ) => {
+          const path = resolvedPath ?? (await find());
+          return path === null
+            ? { status: { kind: "missing" } as const }
+            : check(path, undefined, noted, acpScratchRoot);
+        };
+        if (client === "qwen-code") return simpleStatus(qwen, qwenStatus);
+        if (client === "kimi-code") return simpleStatus(kimi, kimiStatus);
+        if (client === "antigravity") return simpleStatus(antigravity, antigravityStatus);
+        if (client === "gemini-cli") return simpleStatus(gemini, geminiStatus);
+        if (client === "goose") return simpleStatus(goose, gooseStatus);
+        if (client === "custom-acp") return customAcp.status();
         if (client !== "claude-code") {
           const unhandled: never = client;
           return { status: unhandled };
@@ -1830,7 +1806,11 @@ export function createOwnAi({
         }
         return { status: { kind: "unknown" } };
       });
-      if (snap.kind === "found" && result.kind === "ready") {
+      if (
+        snap.kind === "found" &&
+        result.kind === "ready" &&
+        (client !== "custom-acp" || customAcp.gen() === snap.customGen)
+      ) {
         let fingerprint = snap.fingerprint;
         if (watchedKeyAdded) {
           const [envKey, statId] = await Promise.all([
@@ -1851,7 +1831,29 @@ export function createOwnAi({
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
       if (request.client === "qwen-code") return runOnQwen(request);
-      if (request.client === "kimi-code") return runOnKimi(request);
+      const noteOnly = {
+        "kimi-code": ["Kimi Code", KIMI_SESSIONS, kimi, kimiVersion, runKimiConversation],
+        antigravity: [
+          "Antigravity",
+          ANTIGRAVITY_SESSIONS,
+          antigravity,
+          antigravityVersion,
+          antigravityConversationRunner(acpPool, request.leaseKey, request.conversation?.key),
+        ],
+        "gemini-cli": ["Gemini CLI", GEMINI_SESSIONS, gemini, geminiVersion, runGeminiConversation],
+        goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation],
+      } as const;
+      if (
+        request.client === "kimi-code" ||
+        request.client === "antigravity" ||
+        request.client === "gemini-cli" ||
+        request.client === "goose"
+      ) {
+        const [agent, records, find, ver, runFn] = noteOnly[request.client];
+        return runNoteOnlyAcp(request.client, agent, records, find, ver, runFn, request);
+      }
+      if (request.client === "custom-acp")
+        return customAcp.run(simpleAcpRuntime(), preflight.versionOf("custom-acp") ?? "", request);
       if (request.client !== "claude-code") {
         const unhandled: never = request.client;
         return unhandled;
@@ -1884,12 +1886,9 @@ export function createOwnAi({
         typeof tool === "string" && tool.startsWith(`mcp__${SERVER}__`);
       const { own } = request;
       // A call to one of IncarnaMind's other Tools is denied by Claude Code and refused by the
-      // server; any other call, of a tool of its own or one its servers run, stops a sealed run.
-      const stray = (part: Record<string, unknown>) =>
-        !own &&
-        typeof part.type === "string" &&
-        part.type.endsWith("tool_use") &&
-        !(part.type === "tool_use" && ours(part.name));
+      // server, and one by the bare name of the run's own Tools refused by Claude Code (#4348); any
+      // other call, of a tool of its own or one its servers run, stops a sealed run.
+      const strays = claudeStrayCalls(SERVER, request.tools, request.trace);
       // A run with its own abilities (#3653): its own calls as they go, by their ids, and until when
       // each command of them may run silently, as Claude Code's own time for it.
       const ownCalls = new Map<string, NonNullable<ReturnType<typeof actionOf>>>();
@@ -2346,6 +2345,7 @@ export function createOwnAi({
               const content = object(message.message).content;
               for (const part of Array.isArray(content) ? content.map(object) : []) {
                 if (part.type !== "tool_result") continue;
+                if (!own) strays.answered(part);
                 const id = String(part.tool_use_id);
                 running.delete(id);
                 commands.delete(id);
@@ -2391,9 +2391,7 @@ export function createOwnAi({
               // A call stops the run as it starts, not once it has been written whole.
               if (event.type === "content_block_start") {
                 if (!begun) throw new StrayRunError("a reply before its start");
-                if (stray(object(event.content_block))) {
-                  throw new StrayRunError("a call to a tool of its own");
-                }
+                if (!own) strays.call(object(event.content_block));
               }
               if (begun) {
                 thinking.observe(message);
@@ -2437,20 +2435,7 @@ export function createOwnAi({
               return;
             }
             if (message.type === "system" && message.subtype === "init") {
-              const { tools, mcp_servers: servers } = message;
-              // Only IncarnaMind's server, connected, and its Tools: anything else, a flag didn't hold.
-              if (!own && (!Array.isArray(tools) || !tools.every(ours))) {
-                throw new StrayRunError("a tool of its own, or no list of its tools");
-              }
-              if (
-                !own &&
-                (!Array.isArray(servers) ||
-                  servers.length !== 1 ||
-                  object(servers[0]).name !== SERVER ||
-                  object(servers[0]).status !== "connected")
-              ) {
-                throw new StrayRunError("another server, or IncarnaMind's not connected");
-              }
+              if (!own) strays.start(message);
               mode(message.permissionMode);
               session = typeof message.session_id === "string" ? message.session_id : null;
               begun = true;
@@ -2460,6 +2445,7 @@ export function createOwnAi({
             }
             if (message.type === "rate_limit_event") {
               limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
+              if (object(message.rate_limit_info).status === "rejected") failure = "plan-limit";
               return;
             }
             if (message.type === "system" && message.subtype === "api_retry") {
@@ -2489,13 +2475,13 @@ export function createOwnAi({
               ) {
                 progress?.({ kind: "said", text: part.text });
               }
-              if (stray(part)) throw new StrayRunError("a call to a tool of its own");
+              if (!own) strays.call(part);
               const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");
               if (!isToolUse) continue;
               if (part.type === "tool_use") whole(part);
-              if (part.type === "tool_use" && (ours(part.name) || !own)) {
+              if (part.type === "tool_use" && ours(part.name)) {
                 running.add(String(part.id));
-                if (ours(part.name) && typeof part.id === "string" && part.id !== "") {
+                if (typeof part.id === "string" && part.id !== "") {
                   const name = String(part.name).slice(`mcp__${SERVER}__`.length);
                   if (!ourTools.has(part.id)) {
                     progress?.({ kind: "tool", name, id: part.id, input: object(part.input) });

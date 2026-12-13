@@ -31,7 +31,7 @@ const whole = (chip: Locator) =>
   chip.locator(".truncate").evaluate((span) => span.scrollWidth <= span.clientWidth);
 
 test("the model chip shows the model's short name, its full name in the tooltip and the accessible name", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
@@ -60,7 +60,7 @@ test("the model chip shows the model's short name, its full name in the tooltip 
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`in the narrowest assistant a long model name is cut before the Search scope is, in ${language}`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1440, 900);
       await setLanguage(window, language);

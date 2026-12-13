@@ -2041,11 +2041,15 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "claude-code",
       "codex",
       "opencode",
+      "antigravity",
+      "gemini-cli",
       "qwen-code",
       "kimi-code",
+      "goose",
+      "custom-acp",
     ]);
     for (const [name, client] of [
-      ["Gemini CLI", "gemini-cli"],
+      ["Cline", "cline"],
       ["Cursor", "cursor"],
       ["Goose", "other"],
     ] as const) {
@@ -2064,6 +2068,30 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await away.core.ownAiRunsHere()).toEqual([]);
     expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
       kind: "link",
+    });
+
+    // When an app-only AI is also connected and no pairing is passed (as Write notes does), an
+    // uninstalled command-line AI still falls back to the link so the app-only AI can be reached.
+    await away.core.connectAgent({
+      name: "Cursor",
+      client: "cursor",
+      folderIds: [away.harbourId],
+    });
+    expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
+      kind: "link",
+    });
+  });
+
+  // protects=a command-line AI that was installed when the Note opened and disappears before its first request reports missing instead of silently falling back to a link; fails_when=a cold missing binary drops to link fallback
+  it("reports missing when a previously installed program disappears before the first turn", async () => {
+    let installed = true;
+    const run = runner(async () => ({ kind: "finished", reply: "" }));
+    const env = await written({ ...run.adapter, installed: async () => installed });
+    expect((await env.core.listNoteAgents(env.mindId)).length).toBe(1);
+    installed = false;
+    expect(await env.core.askInNote({ mindId: env.mindId, words: "shorter" })).toMatchObject({
+      kind: "problem",
+      problem: "missing",
     });
   });
 
@@ -3033,7 +3061,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       { kind: "thinking" },
       { kind: "call", tool: "propose_changes", summary: "", count: 0 },
       { kind: "call", tool: "propose_changes", summary: "Ferry notes", count: 1 },
-      { kind: "thinking" },
+      { kind: "landed", what: "written" },
       { kind: "said", text: "" },
     ].map((step) => JSON.stringify(step));
     let from = 0;
@@ -6741,6 +6769,36 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(run.runs[2]?.modes?.start).toBeUndefined();
   });
 
+  // protects=an ACP program that reports modes without listing models still exposes its mode in noteModels, and offeredModes:["default"] restricts chooseNoteMode to Asks first only (#4049); fails_when=empty models hides the mode picker or chooseNoteMode accepts an unoffered "auto" mode
+  it("exposes mode without models and enforces offeredModes in chooseNoteMode", async () => {
+    const run = runner(async (_agent, request) => {
+      request.progress?.({ kind: "mode", mode: request.modes?.start ?? "default" });
+      return { kind: "finished", reply: "Done." };
+    });
+    run.adapter.offeredModes = () => ["default"];
+    const { core, mindId, ended } = await written(run.adapter);
+    const convId = convOf(await core.askInNote({ mindId, words: "first" }));
+    await ended(1);
+    expect(await core.noteModels(mindId, convId)).toMatchObject({
+      models: [],
+      mode: "default",
+      chosen: false,
+      offeredModes: ["default"],
+    });
+    await core.chooseNoteMode(mindId, convId, "auto");
+    expect(await core.noteModels(mindId, convId)).toMatchObject({
+      mode: "default",
+      chosen: false,
+      offeredModes: ["default"],
+    });
+    await core.chooseNoteMode(mindId, convId, "default");
+    expect(await core.noteModels(mindId, convId)).toMatchObject({
+      mode: "default",
+      chosen: true,
+      offeredModes: ["default"],
+    });
+  });
+
   // protects=a reply's Citation is shown as one only when IncarnaMind gave that token to this connection; a made-up token is not; fails_when=a token the agent made up, or one of another connection, reaches the conversation as a Citation
   it("keeps only the reply's Citations IncarnaMind gave this connection", async () => {
     const run = runner(async (agent) => {
@@ -7390,8 +7448,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       "claude-code",
       "codex",
       "opencode",
+      "antigravity",
+      "gemini-cli",
       "qwen-code",
       "kimi-code",
+      "goose",
+      "custom-acp",
     ]);
     const firstStart = await core.askInNote({ mindId, words: "count the late crossings" });
     expect(firstStart.kind).toBe("started");
@@ -8256,10 +8318,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     const convId = convOf(firstStart);
     await expect.poll(() => run.runs.length).toBe(1);
     const later = idOf(await core.askInNote({ mindId, words: "and add a title" }));
-    await core.discardInNote(convId, first);
-    await core.discardInNote("another-conversation", later);
+    expect(await core.discardInNote(convId, first)).toBe(false);
+    expect(await core.discardInNote("another-conversation", later)).toBe(false);
     expect((await core.noteConversation(convId)).map(recordOf)).toHaveLength(2);
-    await core.discardInNote(convId, later);
+    expect(await core.discardInNote(convId, later)).toBe(true);
+    expect(await core.discardInNote(convId, later)).toBe(false);
     expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
       ["rewrite everything", "", "working", ""],
     ]);
@@ -8828,7 +8891,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(view.run).toBeNull();
     expect(view.wholeCheck).toBe(false);
     expect(view.state?.kind).toBe("not-checked");
-    expect(view.button).toMatchObject({ kind: "check", words: "Check", count: "2" });
+    expect(view.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "2 sentences not checked yet",
+    });
   });
 
   // protects=#3862: when an already-checked Note is edited in a Note's conversation and left unchecked — whether agent-owned via propose_changes or User-owned via applyAskedChanges — the Note returns to its Check button instead of silently reading Checked, and Undo/Redo on User-owned edits restores the earlier check state; fails_when=the Note still reads Checked after an unchecked AI edit, or Undo leaves it marked incomplete
@@ -8921,7 +8989,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(editedAgentView.health.unchecked).toHaveLength(1);
     expect(editedAgentView.run?.unexamined).toEqual([]);
     expect(editedAgentView.wholeCheck).toBe(false);
-    expect(editedAgentView.button).toMatchObject({ kind: "check", words: "Check", count: "1" });
+    expect(editedAgentView.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "1 sentence not checked yet",
+    });
 
     // Fixing 1 character inside the AI's touched block keeps it Check 1 (block id stays in uncheckedBlocks).
     const editedAgentClient = editedAgentView.client;
@@ -8941,9 +9014,14 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     const afterSmallEdit = await noteCheckView(core, createdId);
     expect(afterSmallEdit.health.unchecked).toHaveLength(1);
     expect(afterSmallEdit.wholeCheck).toBe(false);
-    expect(afterSmallEdit.button).toMatchObject({ kind: "check", words: "Check", count: "1" });
+    expect(afterSmallEdit.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "1 sentence not checked yet",
+    });
 
-    // Deleting the AI's touched block and typing in a new untouched block preserves #3840 (Checked).
+    // Deleting the AI's touched block and typing in a new untouched block keeps wholeCheck true (Check again, not first-time Check).
     const docNow = readMind(editedAgentClient);
     const userTyped = "Harbour lights turn on at dusk every evening.";
     writeMind(editedAgentClient, [
@@ -8954,7 +9032,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     const afterUserType = await noteCheckView(core, createdId);
     expect(afterUserType.health.unchecked).toEqual([]);
     expect(afterUserType.wholeCheck).toBe(true);
-    expect(afterUserType.button).toMatchObject({ kind: "checked", words: "Checked" });
+    expect(afterUserType.button).toMatchObject({
+      kind: "check",
+      outdated: true,
+      words: "Check again",
+      count: null,
+    });
 
     // 3. User-owned open Note already checked -> AI proposes addition -> applyAskedChanges -> Check 1, Undo restores Checked, later User edit preserves #3840.
     const checkedAt = "2026-11-27T10:00:00.000Z";
@@ -9033,9 +9116,14 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(afterApply.run?.uncheckedBlocks?.length).toBeGreaterThan(0);
     expect(afterApply.health.unchecked).toHaveLength(1);
     expect(afterApply.wholeCheck).toBe(false);
-    expect(afterApply.button).toMatchObject({ kind: "check", words: "Check", count: "1" });
+    expect(afterApply.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "1 sentence not checked yet",
+    });
 
-    // Undo restores Checked; Redo brings Check 1 back.
+    // Undo restores Checked; Redo brings Check back.
     await core.undoAskedChanges(applied?.undoId ?? "");
     const afterUndo = await noteCheckView(core, mindId);
     expect(afterUndo.health.unchecked).toEqual([]);
@@ -9046,7 +9134,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     const afterRedo = await noteCheckView(core, mindId);
     expect(afterRedo.health.unchecked).toHaveLength(1);
     expect(afterRedo.wholeCheck).toBe(false);
-    expect(afterRedo.button).toMatchObject({ kind: "check", words: "Check", count: "1" });
+    expect(afterRedo.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "1 sentence not checked yet",
+    });
   });
 
   // protects=#3862: in the live open-editor path (`writeAccepted`) and manual accept (`decideProposals`), accepting an outside AI's proposals on an already-checked Note returns the Note to Check N, Undo restores Checked, and omitted opinions / keptAsView / assistant-conclusion are never miscounted on a zero-claim edit; fails_when=open-editor apply leaves Checked, Undo stays on Check, or a heading/zero-claim edit marks an opinion or kept-as-view sentence unchecked
@@ -9252,7 +9345,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(afterOpenApply.run?.uncheckedBlocks?.length).toBeGreaterThan(0);
     expect(afterOpenApply.health.unchecked).toHaveLength(1);
     expect(afterOpenApply.wholeCheck).toBe(false);
-    expect(afterOpenApply.button).toMatchObject({ kind: "check", words: "Check", count: "1" });
+    expect(afterOpenApply.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "1 sentence not checked yet",
+    });
 
     undo.undo();
     await client.settled();
@@ -9315,7 +9413,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(externalView.run?.uncheckedBlocks?.length).toBeGreaterThan(0);
     expect(externalView.health.unchecked).toHaveLength(1);
     expect(externalView.wholeCheck).toBe(false);
-    expect(externalView.button).toMatchObject({ kind: "check", words: "Check", count: "1" });
+    expect(externalView.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "1 sentence not checked yet",
+    });
 
     // 4. Manual accept (`decideProposals`) of a waiting proposal on a checked User Note also marks unchecked.
     const readFront = structured<{ version: string }>(
@@ -9340,7 +9443,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(afterManual.run?.uncheckedBlocks?.length).toBeGreaterThan(0);
     expect(afterManual.health.unchecked).toHaveLength(1);
     expect(afterManual.wholeCheck).toBe(false);
-    expect(afterManual.button).toMatchObject({ kind: "check", words: "Check", count: "1" });
+    expect(afterManual.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "1 sentence not checked yet",
+    });
   });
 
   // protects=#3862: a partial report_check leaves the Note with remaining claim keys in unchecked so its Check button still counts the unreported sentences, and reporting the rest clears unchecked so the Note reads Checked; fails_when=partial report_check flips wholeCheckStands to true or leaves unchecked set after every sentence is reported
@@ -9410,7 +9518,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(partial.run?.unchecked).toEqual([sentenceKey(FARES)]);
     expect(partial.run?.unexamined).toEqual([]);
     expect(partial.wholeCheck).toBe(false);
-    expect(partial.button).toMatchObject({ kind: "check", words: "Check", count: "1" });
+    expect(partial.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "1 sentence not checked yet",
+    });
 
     await core.askInNote({ mindId, words: "finish the rest" });
     await ended(2);
@@ -9568,7 +9681,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(withVisuals.button).toMatchObject({
       kind: "check",
       words: "Check",
-      count: String(withVisuals.state?.notChecked),
+      count: null,
+      title: `${withVisuals.state?.notChecked} sentences not checked yet`,
     });
 
     // Reporting the earlier paragraph-only task clears the paragraph block while KEEPING the uncovered table + chart blocks.
@@ -9582,7 +9696,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(afterParagraphTask.button).toMatchObject({
       kind: "check",
       words: "Check",
-      count: String(afterParagraphTask.state?.notChecked),
+      count: null,
+      title: `${afterParagraphTask.state?.notChecked} sentences not checked yet`,
     });
 
     // Checking the remaining table + chart clears uncheckedBlocks completely.
@@ -9743,10 +9858,15 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     );
     expect(afterAnalysisTable.health.unchecked).toHaveLength(2);
     expect(afterAnalysisTable.wholeCheck).toBe(false);
-    expect(afterAnalysisTable.button).toMatchObject({ kind: "check", words: "Check", count: "2" });
+    expect(afterAnalysisTable.button).toMatchObject({
+      kind: "check",
+      words: "Check",
+      count: null,
+      title: "2 sentences not checked yet",
+    });
   });
 
-  // protects=#3862: judgedOutside.land does not record sentences reached and marked not-checked ("no-evidence"), does not record User sentences typed during the check (#3840), and stores no unchecked keys on a file check; fails_when=no-evidence loops Check, User typing during check turns Check, or file checks store row-with-heading keys
+  // protects=#3862: judgedOutside.land does not record sentences reached and marked not-checked ("no-evidence"), does not record User sentences typed during the check (leaving wholeCheck true with Check again rather than first-time Check), and stores no unchecked keys on a file check; fails_when=no-evidence loops Check, User typing during check resets wholeCheck, or file checks store row-with-heading keys
   it("keeps no-evidence results and User edits during check out of unchecked, and stores no unchecked keys on file checks", async () => {
     const folders = await realpath(await mkdtemp(join(tmpdir(), "own-ai-file-check-")));
     let noEvidenceId = "";
@@ -9885,7 +10005,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(typedView.run?.uncheckedBlocks).toBeUndefined();
     expect(typedView.health.unchecked).toEqual([]);
     expect(typedView.wholeCheck).toBe(true);
-    expect(typedView.button).toMatchObject({ kind: "checked", words: "Checked" });
+    expect(typedView.button).toMatchObject({
+      kind: "check",
+      outdated: true,
+      words: "Check again",
+      count: null,
+    });
 
     // 3. Partial report_check on a file check stores NO unchecked or uncheckedBlocks keys.
     await core.askInNote({ mindId, words: "check handed file" });
@@ -10090,7 +10215,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(afterUnconfirmed.button).toMatchObject({
         kind: "check",
         words: checkWord,
-        count: "1",
+        count: null,
+        title: translate(language, "health.toCheck.one", { count: "1" }),
       });
 
       await core.askInNote({ mindId, words: "confirm-calc" });
@@ -10105,7 +10231,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
-  // protects=#3862: when an accepted outside write appends AI sentence B to the same paragraph as sentence A after A's task started, reporting A keeps the paragraph's Block marker so B stays unchecked until checked; conversely, if only the User typed a new sentence into that paragraph, reporting A clears the marker so the Note reads Checked (EN and ZH); fails_when=reporting A drops the Block marker while B is pending AI text, or keeps the marker solely because the User typed
+  // protects=#3862: when an accepted outside write appends AI sentence B to the same paragraph as sentence A after A's task started, reporting A keeps the paragraph's Block marker so B stays unchecked until checked; conversely, if only the User typed a new sentence into that paragraph, reporting A clears the marker so wholeCheck holds and the button shows Check again (EN and ZH); fails_when=reporting A drops the Block marker while B is pending AI text, or keeps the marker solely because the User typed
   it.each([
     {
       language: "en" as const,
@@ -10355,7 +10481,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(afterAppend.run?.uncheckedBlocks?.length).toBeGreaterThan(0);
       expect(afterAppend.health.unchecked).toHaveLength(1);
       expect(afterAppend.wholeCheck).toBe(false);
-      expect(afterAppend.button).toMatchObject({ kind: "check", words: checkWord, count: "1" });
+      expect(afterAppend.button).toMatchObject({
+        kind: "check",
+        words: checkWord,
+        count: null,
+        title: translate(language, "health.toCheck.one", { count: "1" }),
+      });
 
       // Checking B settles the paragraph and clears uncheckedBlocks.
       await core.askInNote({ mindId, words: "ai-same-paragraph-finish" });
@@ -10366,7 +10497,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(afterCheckedB.wholeCheck).toBe(true);
       expect(afterCheckedB.button).toMatchObject({ kind: "checked", words: checkedWord });
 
-      // (ii) User types their own sentence into the SAME paragraph as A -> reporting A clears the Block marker -> Checked.
+      // (ii) User types their own sentence into the SAME paragraph as A -> reporting A clears the Block marker -> wholeCheck stands (Check again).
       await core.askInNote({ mindId, words: "user-same-paragraph" });
       await userTypeGate.at;
       const userClient = await connectToMind(core, userTypeNoteId);
@@ -10390,7 +10521,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(afterUserSameParagraph.run?.uncheckedBlocks).toBeUndefined();
       expect(afterUserSameParagraph.health.unchecked).toEqual([]);
       expect(afterUserSameParagraph.wholeCheck).toBe(true);
-      expect(afterUserSameParagraph.button).toMatchObject({ kind: "checked", words: checkedWord });
+      expect(afterUserSameParagraph.button).toMatchObject({
+        kind: "check",
+        outdated: true,
+        words: language === "zh-CN" ? "重新核对" : "Check again",
+        count: null,
+      });
     },
   );
 
@@ -10573,7 +10709,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       const afterT2A = await noteCheckView(core, noteId, language);
       expect(afterT2A.run?.unchecked).toEqual([sentenceKey(sentenceB)]);
       expect(afterT2A.wholeCheck).toBe(false);
-      expect(afterT2A.button).toMatchObject({ kind: "check", words: checkWord, count: "1" });
+      expect(afterT2A.button).toMatchObject({
+        kind: "check",
+        words: checkWord,
+        count: null,
+        title: translate(language, "health.toCheck.one", { count: "1" }),
+      });
 
       await core.askInNote({ mindId, words: "step-2" });
       await ended(2);
@@ -10581,7 +10722,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(afterT1A.run?.unchecked).toEqual([sentenceKey(sentenceB)]);
       expect(afterT1A.health.unchecked).toHaveLength(1);
       expect(afterT1A.wholeCheck).toBe(false);
-      expect(afterT1A.button).toMatchObject({ kind: "check", words: checkWord, count: "1" });
+      expect(afterT1A.button).toMatchObject({
+        kind: "check",
+        words: checkWord,
+        count: null,
+        title: translate(language, "health.toCheck.one", { count: "1" }),
+      });
 
       await core.askInNote({ mindId, words: "step-3" });
       await ended(3);

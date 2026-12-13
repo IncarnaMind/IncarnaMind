@@ -11,6 +11,7 @@ import type { CheckNumbering, CheckShare } from "../answers/checks/judgedOutside
 import {
   AGENT_TOOLS,
   type AgentActivity,
+  type AgentClientId,
   type AgentHandedFileInfo,
   type AgentSavedFile,
   type AgentToolName,
@@ -21,6 +22,7 @@ import {
   type NoteSelectionBlock,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
+import { isSealedCheckClient } from "./clients";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
 
@@ -57,6 +59,23 @@ export const replyTargetId = (turnId: string): string => `${REPLY_CHECK_PREFIX}$
 export const replyTurnIdOf = (targetId: string): string | null =>
   targetId.startsWith(REPLY_CHECK_PREFIX) ? targetId.slice(REPLY_CHECK_PREFIX.length) : null;
 
+export interface NarrowCheckTarget {
+  readonly blockId: string;
+  readonly occurrence: number;
+  readonly text: string;
+  readonly pendingId: string;
+}
+
+/** Narrows a sealed check run to specific sentence(s) from a card or selection (#4265). */
+export interface SingleSentenceCheckScope {
+  readonly targets: readonly NarrowCheckTarget[];
+  readonly allDocuments: boolean;
+  readonly part?: {
+    readonly id: string;
+    readonly span: { readonly start: number; readonly end: number };
+  };
+}
+
 /**
  * A connection IncarnaMind started for one check the User pressed (./ownRun): its Note (or reply
  * turn, #3889), and the Tools it may call. The grant is the run's only hold on the target: the run
@@ -69,6 +88,8 @@ export interface CheckRun {
   mindId: string;
   /** Present when checking a Note-input reply turn rather than a Note (#3889). */
   reply?: { turnId: string; scopeMindId: string };
+  /** Present when checking specific sentence(s) rather than the whole Note (#4265). */
+  narrow?: SingleSentenceCheckScope;
   tools: readonly AgentToolName[];
   /**
    * Whether the User stopped the check, or it is over: a call heard after Stop writes nothing and
@@ -97,6 +118,8 @@ export interface CheckRun {
    * the check's end finalizes its own runs and no other check's (#3961).
    */
   runPrefix?: string;
+  /** Model id reported by the program for this run, or null when unreported (#4303). */
+  reportedModel?(): string | null;
 }
 
 /**
@@ -107,6 +130,17 @@ export interface CheckRun {
 export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
   (tool) => tool !== "read_request",
 );
+
+/**
+ * Conversation tools tailored to `client`: omits `check_this_note` for clients that cannot run
+ * sealed background checks so they never spend a turn calling a tool that always answers unavailable.
+ */
+export const conversationToolsFor = (
+  client: string | null | undefined,
+): readonly AgentToolName[] =>
+  client && !isSealedCheckClient(client as AgentClientId)
+    ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
+    : CONVERSATION_TOOLS;
 
 /** The words selected in one top-level Block of the Note, by the plain text kept around them. */
 export type SelectedInBlock = NoteSelectionBlock;
@@ -121,6 +155,8 @@ export interface ConversationRun extends ConversationHears {
   tools: readonly AgentToolName[];
   /** Version reported at `initialize` when the run also set the program's output limit (#4043). */
   programVersion?(): string | null;
+  /** Model id reported by the program for this turn, or null when unreported (#4303). */
+  reportedModel?(): string | null;
   /** Whether the active delivery path is verified to carry a larger part without cutting it (#3948). */
   partDeliveryVerified?(): boolean;
   /**
@@ -134,6 +170,12 @@ export interface ConversationRun extends ConversationHears {
     folder: string | null;
     /** True when the active request came from "Ask your AI to fix" on a check result (#4048). */
     fixAsk?: true;
+    /** Explicit purpose carried from the control that sent the active request (#4267, #4285). */
+    purpose?: import("./noteAskPurpose").NoteRequestPurpose;
+    /** True when the active request carries the meeting-notes purpose (#4270). */
+    meetingNotes?: true;
+    /** Waiting proposal being revised from its Change Card (#3655). */
+    reviseProposal?: { request: string; ids: string[] };
   };
 }
 
@@ -169,6 +211,16 @@ export interface ConversationHears {
    * finalizes its own unkept evidence and no other check's (#4057).
    */
   checkRunPrefix?: string;
+  /**
+   * Read-only check-share access for preloading an offered check task before turn 1 (#4213): emits
+   * no step or working-line progress and acquires no share lease until the AI calls `report_check`.
+   */
+  preloadChecks?(): Pick<
+    CallHears,
+    "stopped" | "signal" | "unshared" | "peekShare" | "checkNumbering"
+  >;
+  /** Narrows check_mind_yourself, preloadCheckTask, and report_check to specific sentence(s) (#4265). */
+  narrow?: SingleSentenceCheckScope;
 }
 
 /** What a conversation's run hears of one call it started. */
@@ -206,6 +258,8 @@ export interface CallHears {
    * up without creating on `report_check` / `sheetsFrom`.
    */
   checkShare?(mindId: string, create: boolean): CheckShare | undefined;
+  /** Read-only peek of any active CheckShare on `mindId`, without acquiring a lease (#4213). */
+  peekShare?(mindId: string): CheckShare | undefined;
   /** Conversation-scoped per-Note sentence numbering carried across turns (#4057). */
   checkNumbering?(mindId: string): CheckNumbering | undefined;
   /** Records a task drawn on `mindId`'s share so only this turn's tasks are released on end (#4057). */
@@ -216,6 +270,13 @@ export interface CallHears {
   landingDraft?(mindId: string, requestId: string, callId?: string): void;
   /** Clears the matching streamed draft for `mindId` when `propose_changes` fails or is refused (#4046). */
   clearDraft?(mindId: string, callId?: string): void;
+  /** Records Blocks added or rewritten by a `meeting-notes` `propose_changes` call (#4270). */
+  meetingWrite?(info: {
+    addedBlockIds: readonly string[];
+    rewrittenBefore?: Readonly<Record<string, string>>;
+    request?: string;
+    applied?: boolean;
+  }): void;
   /** Live bounded-set read count when the turn has unread Documents in scope (#3977). */
   coverageStatus?(): { read: number; total: number } | null;
 }

@@ -106,7 +106,11 @@ function storage(): Storage {
 
 beforeAll(async () => {
   Object.assign(globalThis, {
-    window: { incarnamind: bridge, incarnamindFiles: bridge },
+    window: {
+      incarnamind: bridge,
+      incarnamindFiles: bridge,
+      location: { search: "?testAssistantPanel=1" },
+    },
     localStorage: storage(),
     sessionStorage: storage(),
   });

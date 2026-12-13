@@ -3,7 +3,6 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { type MessageKey, translate } from "../src/shared/i18n";
 import {
-  useLocalChatModel as chooseScriptedModel,
   createDataFolder,
   dismissChatSetup,
   film,
@@ -16,6 +15,7 @@ import {
   setWindowSize,
   sizeMind,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A decision model's first reading of a sentence (#3118): what it leans to while the AI model
@@ -128,9 +128,9 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a first reading shows as a dashed grey ring and is named as one, never as a verdict (${language})`, async () => {
     test.setTimeout(240_000);
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await chooseScriptedModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1440, 900);
     await newMind(window);

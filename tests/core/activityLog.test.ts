@@ -1,12 +1,14 @@
 import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { recordingLog } from "../helpers/log";
 import { connectToMind } from "../helpers/mindClient";
 import { note, question, writeMind } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
+
+enableBackgroundTaggingForTests();
 
 // The User's content and secrets: none of it may reach the log.
 const DOCUMENT_NAME = "Merger plan for Northwind";

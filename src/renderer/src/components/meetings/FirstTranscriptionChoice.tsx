@@ -136,58 +136,65 @@ export function FirstTranscriptionChoiceFields({
           onChange={() => setup.setChoice("local")}
         />
       </fieldset>
-      {shown === "cloud" && read.state === "failed" && (
-        <ReadProblem
-          words={t("setup.services.failed")}
-          read={read}
-          testId="setup-services-problem"
-        />
-      )}
-      {shown === "cloud" && service && (
-        <div data-testid="setup-cloud" className="flex flex-col gap-3">
-          {!withKey && (
-            <label className={`${fieldLabelClass} flex flex-col gap-1`} htmlFor={`${id}-service`}>
-              <span>{t("setupPage.meetings.service")}</span>
-              <select
-                id={`${id}-service`}
-                data-testid="setup-transcription-service"
-                value={service.route}
-                disabled={step.busy}
-                onChange={(event) => setup.pick(event.target.value)}
-                className={`${fieldClass} w-fit min-w-48`}
-              >
-                {ownKeyed.map((each) => (
-                  <option key={each.route} value={each.route}>
-                    {t(ROUTE_LABELS[each.route])}
-                  </option>
-                ))}
-              </select>
-            </label>
+      {shown === "cloud" && (
+        <div data-testid="setup-cloud-slot" className="flex min-h-[172px] flex-col gap-3">
+          {read.state === "failed" && (
+            <ReadProblem
+              words={t("setup.services.failed")}
+              read={read}
+              testId="setup-services-problem"
+            />
           )}
-          {working ? (
-            <>
-              <WorksRow
-                text={t(withKey ? "setupPage.usesKey" : "setupPage.keyWorks", {
-                  provider: service.name,
-                })}
-                testId="setup-transcription-works"
-              />
-              <AudioGoes service={service} />
-            </>
-          ) : (
-            <>
-              <StepKeyField
-                step={step}
-                label={t("setupPage.key", { provider: t(ROUTE_LABELS[service.route]) })}
-                keyUrl={service.keyUrl}
-                testId="setup-transcription-key"
-                onEnter={onEnter}
-              />
-              <div className="flex flex-col gap-1">
-                <KeysStay />
-                {step.typed && <AudioGoes service={service} />}
-              </div>
-            </>
+          {service && (
+            <div data-testid="setup-cloud" className="flex flex-col gap-3">
+              {!withKey && (
+                <label
+                  className={`${fieldLabelClass} flex flex-col gap-1`}
+                  htmlFor={`${id}-service`}
+                >
+                  <span>{t("setupPage.meetings.service")}</span>
+                  <select
+                    id={`${id}-service`}
+                    data-testid="setup-transcription-service"
+                    value={service.route}
+                    disabled={step.busy}
+                    onChange={(event) => setup.pick(event.target.value)}
+                    className={`${fieldClass} w-fit min-w-48`}
+                  >
+                    {ownKeyed.map((each) => (
+                      <option key={each.route} value={each.route}>
+                        {t(ROUTE_LABELS[each.route])}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {working ? (
+                <>
+                  <WorksRow
+                    text={t(withKey ? "setupPage.usesKey" : "setupPage.keyWorks", {
+                      provider: service.name,
+                    })}
+                    testId="setup-transcription-works"
+                  />
+                  <AudioGoes service={service} />
+                </>
+              ) : (
+                <>
+                  <StepKeyField
+                    step={step}
+                    label={t("setupPage.key", { provider: t(ROUTE_LABELS[service.route]) })}
+                    keyUrl={service.keyUrl}
+                    testId="setup-transcription-key"
+                    onEnter={onEnter}
+                  />
+                  <div className="flex flex-col gap-1">
+                    <KeysStay />
+                    {step.typed && <AudioGoes service={service} />}
+                  </div>
+                </>
+              )}
+            </div>
           )}
         </div>
       )}

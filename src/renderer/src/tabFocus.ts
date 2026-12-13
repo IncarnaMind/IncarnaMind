@@ -24,20 +24,48 @@ function focusOnceDrawn(find: () => HTMLElement | null, from?: Element | null): 
   });
 }
 
+let pendingTab: { tabId: string; guard: Element | null | undefined } | null = null;
+
+function applyTabFocus(tabId: string, guard: Element | null | undefined): boolean {
+  if (typeof document === "undefined") return false;
+  const target = document.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(tabId)}"]`);
+  if (!target) return false;
+  const active = document.activeElement;
+  if (guard !== undefined && active !== guard && active !== document.body && active !== target) {
+    return true;
+  }
+  if (active !== target) target.focus();
+  return true;
+}
+
+/** Re-applies a pending tab focus synchronously after a tab strip commits a reorder. */
+export function flushPendingTabFocus(): void {
+  if (!pendingTab) return;
+  if (applyTabFocus(pendingTab.tabId, pendingTab.guard)) pendingTab = null;
+}
+
 /**
- * Moves the keyboard's focus to a tab once it is drawn. With `onlyIfLost`, only if the focus
- * is nowhere by then. With `from`, a place the User focused since the request keeps the focus.
+ * Moves the keyboard's focus to a tab at once if drawn, and again once its strip commits or draws.
+ * With `onlyIfLost`, only if the focus is nowhere by then. With `from`, a place the User focused
+ * since the request keeps the focus.
  */
 export function focusTab(
   tabId: string | null | undefined,
   { onlyIfLost = false, from }: { onlyIfLost?: boolean; from?: Element | null } = {},
 ): void {
   forgetContentFocus();
-  if (!tabId) return;
-  focusOnceDrawn(
-    () => document.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(tabId)}"]`),
-    onlyIfLost ? document.body : from,
-  );
+  if (!tabId || typeof document === "undefined") {
+    pendingTab = null;
+    return;
+  }
+  const guard = onlyIfLost ? document.body : from;
+  pendingTab = { tabId, guard };
+  applyTabFocus(tabId, guard);
+  requestAnimationFrame(() => {
+    if (pendingTab?.tabId !== tabId) return;
+    applyTabFocus(tabId, guard);
+    pendingTab = null;
+  });
 }
 
 /** The Note's text drawn in each tab, as what puts the focus in it where the cursor was. */
@@ -57,19 +85,9 @@ const returnTargets = new Map<string, TabReturnTarget>();
 
 function selectorFor(element: Element | null): string | null {
   if (!(element instanceof HTMLElement)) return null;
-  const libraryRow = element.closest<HTMLElement>(
-    '[data-testid="library-document"][data-document-id]',
-  );
-  if (libraryRow?.dataset.documentId) {
-    return `[data-testid="library-document"][data-document-id="${CSS.escape(libraryRow.dataset.documentId)}"] [data-row-main]`;
-  }
-  const sidebarRow = element.closest<HTMLElement>(
-    '[data-testid="document-list-item"][data-document-id]',
-  );
-  if (sidebarRow?.dataset.documentId) {
-    return `[data-testid="document-list-item"][data-document-id="${CSS.escape(sidebarRow.dataset.documentId)}"] [data-testid="open-document"]`;
-  }
-  return null;
+  const item = element.closest<HTMLElement>('[data-testid="all-page"] [data-item]');
+  if (!item?.dataset.item) return null;
+  return `[data-testid="all-page"] [data-item="${CSS.escape(item.dataset.item)}"] [data-all-open]`;
 }
 
 /** Remembers where focus was when `tabId` was opened from the keyboard, so closing it returns there. */

@@ -15,6 +15,8 @@ export const messages = {
   "references.export": "Export…",
   "references.failed": "Couldn’t format the references in {style}: {reason}",
   "references.formatting": "Formatting the references…",
+  "references.found": "{count} found",
+  "references.found.one": "1 found",
   "references.hide": "Hide",
   "references.import.addFiles": "Add them as Documents",
   "references.import.addPdf": "Add the PDF…",

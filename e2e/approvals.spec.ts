@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import { type CoreBridge, MIND_CONTENT_FIELD, type ThirdPartySource } from "../src/core/api";
 import { setTextOrigin } from "../src/shared/textOrigins";
+import { openFromAll } from "./all";
 import {
   addTideConnector,
   assistantAnswers,
@@ -76,7 +77,7 @@ async function ask(window: Page, text: string): Promise<void> {
 }
 
 test("a Tool that may change something pauses the Answer with an approval card: Allow once lets it finish, and Deny still gets a finished Answer", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addTideConnector(window);
@@ -132,7 +133,7 @@ test("a Tool that may change something pauses the Answer with an approval card: 
 });
 
 test("in a Mind holding imported text, a write the User always allows asks, says why and offers no Always allow; the same Mind without it doesn't ask", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 860);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -149,7 +150,7 @@ test("in a Mind holding imported text, a write the User always allows asks, says
   const editor = window.getByTestId("mind-editor");
   /** Opens the Mind and writes its Answer again, which asks for the call once more. */
   const regenerateIn = async (title: string) => {
-    await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+    await openFromAll(window, title, false);
     await expect(editor).toContainText("The landlord's draft");
     const answer = editor.getByTestId("answer").first();
     await pointAt(window, answer);
@@ -193,10 +194,7 @@ test("in a Mind holding imported text, a write the User always allows asks, says
 
   // Asked in the assistant beside the Mind holding imported text: the Question reads that Mind
   // (#544), so the write asks there too, and says the Mind is why.
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Imported lease" }),
-  );
+  await openFromAll(window, "Imported lease", false);
   await expect(editor).toContainText("The landlord's draft");
   await ask(window, "Now book_boat from Dover");
   const asked = assistantAnswers(window).last();

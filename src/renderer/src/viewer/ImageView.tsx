@@ -380,7 +380,6 @@ export function ImageView({ document, target }: { document: Document; target: Vi
       ) : loaded.kind === "failed" ? (
         <DocumentFix
           document={document}
-          view
           reload={reload}
           fallback={
             <ViewerMessage

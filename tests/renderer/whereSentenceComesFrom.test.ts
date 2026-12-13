@@ -458,6 +458,52 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
     expect(texts("claim-part-citation")).toEqual([third, first]);
     expect(texts("claim-part-more")).toHaveLength(1);
   });
+
+  // protects=when two Documents disagree on a sentence, the card shows Needs a look (contradicted), explains the disagreement in one sentence, groups the disagreeing quote under Says otherwise and the agreeing quote under Says so, and offers no suggested change (#4299); fails_when=the card shows Supported, hides Says otherwise, or offers Accept change
+  test("Disagreeing Documents: Needs a look, Says otherwise and Says so, no suggested change (#4299)", async () => {
+    const isZh = language === "zh-CN";
+    const sentence = isZh
+      ? "4号泊位岸电改造项目耗资240万英镑，并提前三个月完工。"
+      : "The Berth 4 shore-power upgrade cost £2.4 million and finished three months early.";
+    const agreeingQuote = sentence;
+    const disagreeingQuote = isZh
+      ? "4号泊位岸电改造项目耗资310万英镑，按计划如期完工。"
+      : "The Berth 4 shore-power upgrade cost £3.1 million and was completed on schedule.";
+    const explanation = isZh
+      ? "审计报告称耗资240万英镑，而运营手册称耗资310万英镑。"
+      : "The Audit Report states £2.4 million, while the Operations Manual states £3.1 million.";
+    const auditCitation: CitationAttributes = {
+      ...passage(agreeingQuote),
+      documentId: "audit",
+      documentName: isZh ? "审计报告" : "Audit Report",
+    };
+    const manualCitation: CitationAttributes = {
+      ...passage(disagreeingQuote),
+      documentId: "manual",
+      documentName: isZh ? "运营手册" : "Operations Manual",
+    };
+    const check: ClaimCheckAttributes = {
+      ...checkOf(
+        sentence,
+        wholePart(sentence, {
+          verdict: "contradicted",
+          evidence: [auditCitation, manualCitation],
+          says: explanation,
+          restsOnEveryQuote: true,
+        }),
+      ),
+      otherwise: [disagreeingQuote],
+    };
+    await card(language, sentence, check, { state: "contradicted" });
+    expect(container.textContent).toContain(t("claim.state.contradicted"));
+    expect(container.textContent).not.toContain(t("claim.state.supported"));
+    expect(texts("claim-part-reason")).toEqual([explanation]);
+    const groups = [...container.querySelectorAll('[data-testid="claim-group"]')];
+    expect(groups.map((group) => group.getAttribute("data-role"))).toEqual(["otherwise", "so"]);
+    expect(texts("claim-group-label")).toEqual([t("claim.group.otherwise"), t("claim.group.so")]);
+    expect(texts("claim-part-citation")).toEqual([disagreeingQuote, agreeingQuote]);
+    expect(container.querySelector('[data-testid="claim-accept-change"]')).toBeNull();
+  });
 });
 
 describe.each(["en", "zh-CN"] as const)(

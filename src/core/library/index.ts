@@ -53,6 +53,7 @@ import {
   ROUTING_PAGE_CHARACTERS,
   ROUTING_PAGES,
 } from "./excerpt";
+import { filedDocuments } from "./filedIn";
 import type { DocumentPageImage } from "./pdfImages";
 import { reachedPlanLimit } from "./planPace";
 import type {
@@ -401,8 +402,9 @@ export function createLibrary(options: {
   pageImages(id: string, contentHash: string, signal: AbortSignal): Promise<DocumentPageImage[]>;
   /** The pause a rate limit puts on all Tagging (see ../tags/rateLimit). */
   rateLimit: Pick<RateLimitPause, "pausedUntil" | "pause" | "succeeded" | "refusal" | "refuse">;
-  /**
-   * Whether a Document belongs to the examples', which Organize leaves where
+  /** Whether background tagging is on in this build; off while Tags are frozen (#4169). */
+  backgroundTagging?(): boolean;
+  /** Whether a Document belongs to the examples', which Organize leaves where
    * they are: never filed into the User's Folders, never given Tags of its own
    * (#1942). Asked at each use, since the examples are made after the Library.
    */
@@ -493,8 +495,10 @@ export function createLibrary(options: {
    * without being turned on there. One whose consent they took back is never asked about: they
    * turn it on again in Settings.
    */
+  const bgTagging = () => options.backgroundTagging?.() === true;
+  const automaticSorting = () => bgTagging() && getSettings().automatic;
   const asksFor = (saved: ReturnType<typeof savedSettings>): ExternalService[] => {
-    if (saved.automatic === false) return [];
+    if (!bgTagging() || saved.automatic === false) return [];
     const since = sinceOf(saved);
     return sendsNow(saved).filter(
       (service) => since[service.id] === undefined && !options.consentTakenBack(service),
@@ -720,32 +724,7 @@ export function createLibrary(options: {
     }
     return null;
   };
-  /**
-   * The Transcripts of the Meetings whose Notes are in this Folder: a Transcript has no Folder of
-   * its own, it is where its Note is (#2528).
-   */
-  const transcriptIdsIn = (folderId: string): string[] =>
-    db
-      .all<{ id: string }>(
-        `SELECT d.id FROM documents d JOIN minds n ON n.id = d.meeting_mind_id
-         JOIN library_groups g ON g.id = n.folder_id
-         WHERE g.id = ? AND g.deleted_at IS NULL AND n.deleted_at IS NULL AND d.deleted_at IS NULL`,
-        [folderId],
-      )
-      .map((row) => row.id);
-  /** The Documents filed in this Folder (a suggestion too, unless the Folder keeps its work inside it). */
-  const filedDocumentIdsOf = (folderId: string): string[] => {
-    const walled = wallOf(folderId) !== null;
-    return [
-      ...db
-        .all<{ document_id: string }>(
-          `SELECT a.document_id FROM document_groups a JOIN library_groups g ON g.id = a.group_id JOIN documents d ON d.id = a.document_id WHERE g.id = ? AND g.deleted_at IS NULL AND a.deleted_at IS NULL AND d.deleted_at IS NULL${walled ? " AND a.source = 'user'" : ""}`,
-          [folderId],
-        )
-        .map((row) => row.document_id),
-      ...transcriptIdsIn(folderId),
-    ];
-  };
+  const { transcriptIdsIn, filedDocumentIdsOf, documentIdsIn } = filedDocuments(db, wallOf);
   const everyFiledDocumentIdsOf = (folderId: string): string[] => [
     ...db
       .all<{ document_id: string }>(
@@ -1192,7 +1171,9 @@ export function createLibrary(options: {
       const services = service ? [service] : [];
       if (
         !asked.has(id) &&
-        (!mayBackgroundSend(db, id, services, turnedOnSeq) || (services.length > 0 && inWall(id)))
+        (!bgTagging() ||
+          !mayBackgroundSend(db, id, services, turnedOnSeq) ||
+          (services.length > 0 && inWall(id)))
       ) {
         holdBack(id, initial);
         return;
@@ -1220,10 +1201,13 @@ export function createLibrary(options: {
       const excerpt = organizeExcerpt(read);
       // The kinds and the User's own Tags it is about, never every Tag made so far (#2339),
       // judged on what is read of it: a scan's first pages while the rest is read.
-      const tagDefinitions = [
-        ...kindDefinitions(offeredKinds(db)),
-        ...(options.offeredTags([id], own, new Map([[id, excerpt.text]])).offered.get(id) ?? []),
-      ];
+      const tagDefinitions = bgTagging()
+        ? [
+            ...kindDefinitions(offeredKinds(db)),
+            ...(options.offeredTags([id], own, new Map([[id, excerpt.text]])).offered.get(id) ??
+              []),
+          ]
+        : [];
       const result = await classifier.organize(
         definitions,
         tagDefinitions,
@@ -1382,8 +1366,8 @@ export function createLibrary(options: {
         "SELECT g.document_id FROM document_groups g JOIN documents d ON d.id = g.document_id WHERE g.deleted_at IS NULL AND d.deleted_at IS NULL AND g.status IN ('pending', 'waiting')",
       )
       // An assignment an earlier version made for an example's Document or a Meeting's Transcript
-      // isn't worked on again.
-      .filter((row) => !leftAlone(row.document_id));
+      // isn't worked on again; while background Organize is frozen, only explicit requests run.
+      .filter((row) => !leftAlone(row.document_id) && (bgTagging() || asked.has(row.document_id)));
     // Existing batches run text first, then PDFs needing images, avoiding model churn.
     const ordered =
       organizeModelOf(getSettings())?.kind === "auto"
@@ -1522,6 +1506,8 @@ export function createLibrary(options: {
   return {
     settings: getSettings,
     chosenSettings,
+    backgroundTagging: () => bgTagging() && getSettings().automatic,
+    taggingOn: (id: string) => bgTagging() && getSettings().automatic && !taggingStoppedFor(id),
     asksFor: () => asksFor(savedSettings()),
     /**
      * Organize uses this model, as if the User had chosen it, until the returned function is
@@ -1560,7 +1546,7 @@ export function createLibrary(options: {
         : before.taggingStopped.filter((each) => !places.includes(each));
       settings.writeDeviceValue("library", { ...savedSettings(), taggingStopped });
       changed();
-      if (stop || !before.automatic || !organizeModelOf(before) || groups().length === 0) return;
+      if (stop || !automaticSorting() || !organizeModelOf(before) || groups().length === 0) return;
       const ids = db
         .all<{ id: string }>(
           "SELECT id FROM documents WHERE deleted_at IS NULL AND tagging_status = 'stopped'",
@@ -1585,6 +1571,7 @@ export function createLibrary(options: {
       resume();
     },
     documentIds: filedDocumentIdsOf,
+    documentIdsIn,
     allDocumentIds: everyFiledDocumentIdsOf,
     subtree,
     deletedWith,
@@ -2291,7 +2278,10 @@ export function createLibrary(options: {
         } catch (error) {
           if (!(error instanceof NotFoundError)) throw error;
         }
-        if (prior.assignment?.status === "pending" || prior.assignment?.status === "waiting") {
+        if (
+          (prior.assignment?.status === "pending" || prior.assignment?.status === "waiting") &&
+          (asked.has(id) || automaticSorting())
+        ) {
           enqueue(id);
         }
       }
@@ -2392,7 +2382,7 @@ export function createLibrary(options: {
       const before = assignment(doc.id);
       const taggingBefore = taggingSnapshot(doc.id);
       const { automatic, taggingStopped } = getSettings();
-      write(doc, groupId, "user", automatic ? "pending" : "classified");
+      write(doc, groupId, "user", bgTagging() && automatic ? "pending" : "classified");
       if (taggingStopped.includes(groupId)) stopped(id);
       else announce([id]);
       return changeSince(doc.id, before, taggingBefore);
@@ -2451,7 +2441,7 @@ export function createLibrary(options: {
         if (
           waits &&
           existing?.source !== "user" &&
-          getSettings().automatic &&
+          automaticSorting() &&
           groups().length > 0 &&
           !taggingStoppedFor(id) &&
           (!existing || existing.content_hash !== doc.content_hash)
@@ -2462,7 +2452,7 @@ export function createLibrary(options: {
         return;
       }
       if (
-        getSettings().automatic &&
+        automaticSorting() &&
         groups().length > 0 &&
         (existing ? existing.content_hash !== doc.content_hash : !filedBefore(doc))
       ) {
@@ -2474,7 +2464,9 @@ export function createLibrary(options: {
         announce([id]);
       }
       const status = assignment(id)?.status;
-      if (status === "pending" || status === "waiting") enqueue(id);
+      if ((status === "pending" || status === "waiting") && (asked.has(id) || automaticSorting())) {
+        enqueue(id);
+      }
     },
     resume,
     start() {

@@ -6,11 +6,13 @@ export function QuoteLink({
   testId,
   onClick,
   expanded,
+  disabled,
   children,
 }: {
   testId: string;
   onClick(): void;
   expanded?: boolean;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -19,6 +21,7 @@ export function QuoteLink({
       data-testid={testId}
       className="claim-quote-link"
       aria-expanded={expanded}
+      disabled={disabled}
       onClick={onClick}
     >
       {children}

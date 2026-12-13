@@ -15,11 +15,18 @@ import {
 } from "../../src/core/documents/processing";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
-import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  NO_MODEL_FILES,
+  startCore,
+} from "../helpers/core";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "../helpers/documents";
 import { turnOnEmbeddings } from "../helpers/embedding";
 import { proposedFor } from "../helpers/library";
 import { buildPdf, type PdfPage } from "../helpers/pdf";
+
+enableBackgroundTaggingForTests();
 
 /** A grey page with a few dark rows, as a scanner makes one: small, so drawing it is quick. */
 function scanPicture(): Uint8Array {

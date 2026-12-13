@@ -182,7 +182,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`an edit that rewrites four paragraphs keeps every mark beside a line, never above the first block, at 1,440 and 900 px (${language})`, async () => {
     test.setTimeout(240_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

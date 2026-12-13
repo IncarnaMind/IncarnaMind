@@ -1,0 +1,260 @@
+name: Stress
+
+# Runs the #4226 stress suites on macOS on a schedule (separate from Nightly so it never adds to
+# Nightly's queue) and by hand on any branch (`workflow_dispatch`). Seven suites run every night;
+# `stress:meetings:duration` (~40 min) runs once a week on Sunday. Each suite is its own job so one
+# red suite never hides another, the summary job lists every suite's counts, and a red scheduled
+# run on main updates the shared "Nightly is red" issue (#4262, docs/agents/checks.md).
+# The scheduled run judges every functional, memory, layout-animation, reduced-motion, idle-CPU,
+# and scroll long-task check, and only records rAF frame-clock counts (p95, dropped frames >32 ms)
+# because the hosted VM's virtual display steps at 30 Hz even with zero animations; strict display
+# frame bounds remain enforced off CI on a real Mac display.
+on:
+  schedule:
+    # Nightly (04:17 UTC, after Nightly at 02:23 UTC and Nightly real models at 03:47 UTC).
+    - cron: "17 4 * * *"
+    # Weekly (Sunday 05:17 UTC) for the long meetings duration suite.
+    - cron: "17 5 * * 0"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Which suites to run (nightly = 7 nightly suites, all = all 8 including meetings:duration)
+        type: choice
+        default: nightly
+        options:
+          - nightly
+          - all
+          - window
+          - note
+          - check
+          - check-export
+          - check-motion
+          - library
+          - meetings
+          - meetings-duration
+
+permissions:
+  contents: read
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+concurrency:
+  group: stress-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stress-window:
+    name: "Stress: window"
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'window')) }}
+    runs-on: macos-latest
+    timeout-minutes: 10
+    outputs:
+      passed: ${{ steps.suite.outputs.passed }}
+      failed: ${{ steps.suite.outputs.failed }}
+      skipped: ${{ steps.suite.outputs.skipped }}
+      duration: ${{ steps.suite.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: suite
+        uses: ./.github/actions/stress-suite
+        with:
+          suite: window
+          script: stress:window
+          needs-build: "false"
+
+  stress-note:
+    name: "Stress: note"
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'note')) }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    outputs:
+      passed: ${{ steps.suite.outputs.passed }}
+      failed: ${{ steps.suite.outputs.failed }}
+      skipped: ${{ steps.suite.outputs.skipped }}
+      duration: ${{ steps.suite.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: suite
+        uses: ./.github/actions/stress-suite
+        with:
+          suite: note
+          script: stress:note
+
+  stress-check:
+    name: "Stress: check"
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'check')) }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    outputs:
+      passed: ${{ steps.suite.outputs.passed }}
+      failed: ${{ steps.suite.outputs.failed }}
+      skipped: ${{ steps.suite.outputs.skipped }}
+      duration: ${{ steps.suite.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: suite
+        uses: ./.github/actions/stress-suite
+        with:
+          suite: check
+          script: stress:check
+
+  stress-check-export:
+    name: "Stress: check export"
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'check-export')) }}
+    runs-on: macos-latest
+    timeout-minutes: 10
+    outputs:
+      passed: ${{ steps.suite.outputs.passed }}
+      failed: ${{ steps.suite.outputs.failed }}
+      skipped: ${{ steps.suite.outputs.skipped }}
+      duration: ${{ steps.suite.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: suite
+        uses: ./.github/actions/stress-suite
+        with:
+          suite: check-export
+          script: stress:check:export
+
+  stress-check-motion:
+    name: "Stress: check motion"
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'check-motion')) }}
+    runs-on: macos-latest
+    timeout-minutes: 8
+    outputs:
+      passed: ${{ steps.suite.outputs.passed }}
+      failed: ${{ steps.suite.outputs.failed }}
+      skipped: ${{ steps.suite.outputs.skipped }}
+      duration: ${{ steps.suite.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: suite
+        uses: ./.github/actions/stress-suite
+        with:
+          suite: check-motion
+          script: stress:check:motion
+
+  stress-library:
+    name: "Stress: library"
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'library')) }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    outputs:
+      passed: ${{ steps.suite.outputs.passed }}
+      failed: ${{ steps.suite.outputs.failed }}
+      skipped: ${{ steps.suite.outputs.skipped }}
+      duration: ${{ steps.suite.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: suite
+        uses: ./.github/actions/stress-suite
+        with:
+          suite: library
+          script: stress:library
+          needs-build: "false"
+
+  stress-meetings:
+    name: "Stress: meetings"
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'meetings')) }}
+    runs-on: macos-latest
+    timeout-minutes: 25
+    outputs:
+      passed: ${{ steps.suite.outputs.passed }}
+      failed: ${{ steps.suite.outputs.failed }}
+      skipped: ${{ steps.suite.outputs.skipped }}
+      duration: ${{ steps.suite.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: suite
+        uses: ./.github/actions/stress-suite
+        with:
+          suite: meetings
+          script: stress:meetings
+          needs-speech: "true"
+
+  stress-meetings-duration:
+    name: "Stress: meetings duration"
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 5 * * 0') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'meetings-duration')) }}
+    runs-on: macos-latest
+    timeout-minutes: 65
+    outputs:
+      passed: ${{ steps.suite.outputs.passed }}
+      failed: ${{ steps.suite.outputs.failed }}
+      skipped: ${{ steps.suite.outputs.skipped }}
+      duration: ${{ steps.suite.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: suite
+        uses: ./.github/actions/stress-suite
+        with:
+          suite: meetings-duration
+          script: stress:meetings:duration
+          needs-speech: "true"
+
+  summary:
+    name: Summarize stress suites
+    needs:
+      - stress-window
+      - stress-note
+      - stress-check
+      - stress-check-export
+      - stress-check-motion
+      - stress-library
+      - stress-meetings
+      - stress-meetings-duration
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Write suite summary
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/stressSummary.ts --summary
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+
+  # Keeps the shared "Nightly is red" issue true for scheduled Stress runs on main, using separate
+  # sections for nightly (`stress`) and weekly (`stress-weekly`) so one never masks the other.
+  red-night:
+    name: A red night shows itself
+    needs:
+      - stress-window
+      - stress-note
+      - stress-check
+      - stress-check-export
+      - stress-check-motion
+      - stress-library
+      - stress-meetings
+      - stress-meetings-duration
+    if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: nightly-red-issue
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Update the red-night issue
+        run: |
+          kind="stress"
+          if [ "${{ github.event.schedule }}" = "17 5 * * 0" ]; then
+            kind="stress-weekly"
+          fi
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/nightlyIssue.ts "$kind"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}

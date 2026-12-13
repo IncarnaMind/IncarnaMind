@@ -100,7 +100,7 @@ async function layoutOf(composer: Locator) {
 for (const language of ["en", "zh-CN"] as const) {
   test(`long text uses the full width of the composer, and the controls go under it, at a narrow and a wide window, with and without the viewer (${language})`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -166,7 +166,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("the composer grows to 8 lines then scrolls; from 4 lines Expand opens a tall editor and Esc returns", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -221,7 +221,7 @@ const LONG_PASTE = Array.from(
 ).join("\n");
 
 test("a long paste becomes a chip that can be viewed, put back, or saved as a Document that is cited", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -286,7 +286,7 @@ test("a long paste becomes a chip that can be viewed, put back, or saved as a Do
 });
 
 test("a pasted chip is asked with: its words go into the Question", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);

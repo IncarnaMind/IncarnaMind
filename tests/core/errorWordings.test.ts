@@ -25,7 +25,8 @@ const CORE = join(import.meta.dirname, "../../src/core");
 const SENTENCES_LEFT: Record<string, number> = {
   "agents/index.ts": 6,
   "agents/setup.ts": 4,
-  "aiUse.ts": 7,
+  "aiUse.ts": 2,
+  "aiUseParse.ts": 5,
   "answers/checks/index.ts": 6,
   "answers/index.ts": 6,
   "approvals.ts": 9,

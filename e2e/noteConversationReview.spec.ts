@@ -1,9 +1,10 @@
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { chmod, realpath, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -16,7 +17,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
+  toggleConversationFromPageMenu,
   urlsOpened,
   writeNote,
 } from "./app";
@@ -53,15 +54,8 @@ test.afterEach(async () => {
 const nextMode = (mode: string) => writeFile(join(bin, "mode"), mode);
 const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
 
-async function openNoteInFolder(window: Page, folderName: string, mindId: string): Promise<void> {
-  const folderRow = sidebarFolder(window, folderName).getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+async function openNoteById(window: Page, mindId: string): Promise<void> {
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -69,7 +63,7 @@ async function ensurePanelOpen(window: Page) {
   const group = window.locator('[data-testid="tab-group"][data-focused]');
   const panel = group.getByTestId("note-ask-panel");
   if ((await panel.count()) === 0) {
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group);
   }
   await expect(panel).toBeVisible();
   return panel;
@@ -113,7 +107,7 @@ test("blank conversation sign-in failure keeps both sent turns Not sent and type
       [{ text: "North quay has 42 boats." }],
       { folderId },
     );
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
 
     const first = "First request while signed out";
     const second = "Second queued while sign-in pending";
@@ -199,7 +193,7 @@ test("blank conversation sign-in failure keeps both sent turns Not sent and type
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     await checkNotSent("en");
     await checkNotSent("zh-CN");
   } finally {
@@ -245,7 +239,7 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
       [{ text: "North quay has 42 boats." }],
       { folderId },
     );
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
     const box = () => group().getByTestId("note-ask-box");
     const input = () => box().getByTestId("note-ask-input");
@@ -258,6 +252,13 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
       timeout: 20_000,
     });
 
+    const panelA = await ensurePanelOpen(running.window);
+    await expect(panelA.getByTestId("note-conversation-body")).toContainText("Question in A");
+
+    // Restart so Claude Code's cached preflight from A (#4088) is cleared before B tests sign-in failure.
+    await running.app.close();
+    running = await launch();
+    await openFromAllByKey(running.window, `mind:${noteId}`);
     const panel = await ensurePanelOpen(running.window);
     await expect(panel.getByTestId("note-conversation-body")).toContainText("Question in A");
 
@@ -266,6 +267,8 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
 
     await stepTo(0);
     await nextMode("signed-out-gated");
+    const signedOutAt = new Date(Date.now() + 2000);
+    await utimes(join(bin, "claude"), signedOutAt, signedOutAt);
     await pointAndClick(running.window, input());
     await running.window.keyboard.type("First in B");
     await running.window.keyboard.press("Enter");
@@ -331,7 +334,7 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     await pickFromHistory("Question in A");
     await verifyCleanA();
     await pickFromHistory("Follow-up in B");
@@ -385,7 +388,7 @@ test("usage limit with a queued follow-up shows Not sent on the first row and ke
       [{ text: "The north quay holds 42 boats." }],
       { folderId },
     );
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
     const box = () => group().getByTestId("note-ask-box");
     const input = () => box().getByTestId("note-ask-input");
@@ -441,6 +444,7 @@ test("usage limit with a queued follow-up shows Not sent on the first row and ke
       panel.getByTestId("note-column-not-sent").getByTestId("note-column-edit"),
     );
     await expect(input()).toHaveValue(followUp);
+    await expect(input()).toBeFocused();
     await running.window.keyboard.type(" please");
     await expect(input()).toHaveValue(`${followUp} please`);
     await checkLimitState("en");
@@ -457,7 +461,7 @@ test("usage limit with a queued follow-up shows Not sent on the first row and ke
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     await checkLimitState("en");
     await checkLimitState("zh-CN");
   } finally {
@@ -533,13 +537,13 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
 
     await stepTo(0);
     await nextMode("explain-gated");
-    await openNoteInFolder(running.window, "Claude Folder", noteA);
+    await openNoteById(running.window, noteA);
     await pointAndClick(running.window, input());
     await running.window.keyboard.type("Explain harbour crossing");
     await running.window.keyboard.press("Enter");
     await expect(group().getByTestId("note-ask-stop")).toBeVisible();
 
-    await openNoteInFolder(running.window, "Codex Folder", noteB);
+    await openNoteById(running.window, noteB);
     await pointAndClick(running.window, input());
     await running.window.keyboard.type("Check pier capacity");
     await running.window.keyboard.press("Enter");
@@ -548,7 +552,7 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
     await pointAndClick(running.window, consent.getByTestId("consent-allow"));
     await expect(group().getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
 
-    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await openNoteById(running.window, noteC);
     await stepTo(1);
 
     const expectBothNotices = async () => {
@@ -574,11 +578,11 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await openNoteById(running.window, noteC);
     await expectBothNotices();
 
-    await openNoteInFolder(running.window, "Claude Folder", noteA);
-    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await openNoteById(running.window, noteA);
+    await openNoteById(running.window, noteC);
     await expect(otherRows()).toHaveCount(1, { timeout: 20_000 });
     await expect(otherRows().first()).toContainText("Pier report");
 
@@ -604,14 +608,14 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
 
     await running.app.close();
     running = await launch();
-    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await openNoteById(running.window, noteC);
     await expect(otherRows()).toHaveCount(0);
   } finally {
     await running.app.close();
   }
 });
 
-test("unavailable program at preflight clears Working, shows Not sent in the conversation, and opens the program link in EN and ZH", async () => {
+test("installed program with failing version probe says unreachable, and removed program says missing on both Ask and Check without opening a link in EN and ZH (#4243, #4260)", async () => {
   test.setTimeout(180_000);
   const launch = async () => {
     const launched = await launchApp(dataDir, {
@@ -647,33 +651,35 @@ test("unavailable program at preflight clears Working, shows Not sent in the con
     const noteId = await writeNote(
       running.window,
       "Harbour brief",
-      [{ text: "Morning ferry notes." }],
+      [{ text: "The morning ferry leaves at 07:40." }],
       { folderId },
     );
-    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await openNoteById(running.window, noteId);
     const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
     const input = () => group().getByTestId("note-ask-input");
     await expect(input()).toBeVisible({ timeout: 20_000 });
 
+    // 1. Binary stays on disk, but its --version probe fails: both Ask and Check report
+    //    "can’t be reached right now" / "暂时无法连接", never "isn’t installed" (#4260 #2).
     await nextMode("missing");
 
-    const checkIn = async (lang: "en" | "zh-CN", requestText: string, expectedLinks: number) => {
+    const expectAskProblem = async (
+      lang: "en" | "zh-CN",
+      requestText: string,
+      key: "noteAsk.problem.unreachable" | "noteAsk.problem.missing",
+      forbidden: string,
+    ) => {
       await setLanguage(running.window, lang);
       await pointAndClick(running.window, input());
-      await running.window.keyboard.type(requestText);
+      await input().fill(requestText);
       await running.window.keyboard.press("Enter");
-      await expect
-        .poll(async () =>
-          (await urlsOpened(running.app)).filter((url) => url.startsWith("claude-cli://")),
-        )
-        .toHaveLength(expectedLinks);
-      const links = (await urlsOpened(running.app)).filter((url) =>
-        url.startsWith("claude-cli://"),
-      );
-      expect(new URL(links.at(-1) ?? "").searchParams.get("q") ?? "").toContain(requestText);
-      await expect(running.window.getByTestId("copied-line")).toHaveText(
-        translate(lang, "agents.ask.opened", { agent: "Claude Code" }),
-      );
+      const pill = group().locator('[data-testid="note-ask-pill"][data-state="failed"]');
+      await expect(pill).toContainText(translate(lang, key, { agent: "Claude Code" }));
+      await expect(pill).not.toContainText(forbidden);
+      expect(
+        (await urlsOpened(running.app)).filter((url) => url.startsWith("claude-cli://")),
+      ).toHaveLength(0);
+      await expect(input()).toHaveValue(requestText);
       await expect(
         group().locator('[data-testid="note-ask-pill"][data-state="working"]'),
       ).toHaveCount(0);
@@ -686,8 +692,47 @@ test("unavailable program at preflight clears Working, shows Not sent in the con
       ).toHaveText(lang === "en" ? "Not sent" : "未发送");
     };
 
-    await checkIn("en", "Check the morning timetable", 1);
-    await checkIn("zh-CN", "检查早班渡轮时刻表", 2);
+    const expectCheckProblem = async (
+      lang: "en" | "zh-CN",
+      key: "agents.ownCheck.problem.unreachable" | "noteAsk.problem.missing",
+      forbidden: string,
+    ) => {
+      await setLanguage(running.window, lang);
+      const checkBtn = group().getByTestId("note-check");
+      await expect(checkBtn).toBeVisible();
+      const stateBefore = await checkBtn.getAttribute("data-state");
+      await pointAndClick(running.window, checkBtn);
+      const line = running.window.getByTestId("checks-asked");
+      if (stateBefore === "check") {
+        await expect(checkBtn).toHaveAttribute("data-state", "failed", { timeout: 15_000 });
+        if ((await line.count()) === 0) {
+          await pointAndClick(running.window, checkBtn);
+        }
+      }
+      await expect(line).toBeVisible({ timeout: 15_000 });
+      await expect(line).toContainText(translate(lang, key, { agent: "Claude Code" }));
+      await expect(line).not.toContainText(forbidden);
+      expect(
+        (await urlsOpened(running.app)).filter((url) => url.startsWith("claude-cli://")),
+      ).toHaveLength(0);
+      await running.window.keyboard.press("Escape");
+      await expect(line).toHaveCount(0);
+    };
+
+    await expectAskProblem(
+      "en",
+      "Check the morning timetable",
+      "noteAsk.problem.unreachable",
+      "isn’t installed",
+    );
+    await expectCheckProblem("en", "agents.ownCheck.problem.unreachable", "isn’t installed");
+    await expectAskProblem(
+      "zh-CN",
+      "检查早班渡轮时刻表",
+      "noteAsk.problem.unreachable",
+      "尚未安装",
+    );
+    await expectCheckProblem("zh-CN", "agents.ownCheck.problem.unreachable", "尚未安装");
 
     await running.window.reload();
     await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteId, {
@@ -696,6 +741,19 @@ test("unavailable program at preflight clears Working, shows Not sent in the con
     const panel = await ensurePanelOpen(running.window);
     await expect(panel.getByTestId("note-column-working")).toHaveCount(0);
     await expect(panel.getByTestId("note-column-not-sent")).toHaveCount(2);
+
+    // 2. Remove the binary from disk after it was seen installed: both Ask and Check report
+    //    missing ("isn’t installed") without falling back to a link (#4243, #4260 #3).
+    await unlink(join(bin, "claude"));
+    await expectAskProblem(
+      "en",
+      "Ask after uninstall",
+      "noteAsk.problem.missing",
+      "can’t be reached",
+    );
+    await expectAskProblem("zh-CN", "卸载后提问", "noteAsk.problem.missing", "暂时无法连接");
+    await expectCheckProblem("en", "noteAsk.problem.missing", "can’t be reached");
+    await expectCheckProblem("zh-CN", "noteAsk.problem.missing", "暂时无法连接");
   } finally {
     await running.app.close();
   }

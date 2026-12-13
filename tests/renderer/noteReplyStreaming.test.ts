@@ -420,4 +420,113 @@ describe("NoteConversationBody chat reply streaming", () => {
       }
     }
   });
+
+  test("never flashes a read-only failure reply before SQLite turn reload arrives", async () => {
+    const turnId = "turn-read-only-frame0";
+    const workingTurn = makeTurn(turnId, { outcome: "working", problem: null, reply: "" });
+
+    useNoteTrails.setState({
+      byTurn: {
+        [turnId]: {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "failed",
+          problem: "read-only",
+          doing: null,
+          steps: [],
+          reply: "Words that must stay hidden on read-only failure.",
+          citations: [],
+          model: null,
+          startedAt: "2026-12-05T00:00:00.000Z",
+          endedAt: "2026-12-05T00:00:02.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+    await renderTurns([workingTurn]);
+
+    expect(container.querySelector('[data-testid="note-column-reply"]')).toBeNull();
+    expect(container.querySelector(".note-column-interrupted")).not.toBeNull();
+  });
+
+  test("incrementally patches a 500-row streaming table without rebuilding existing rows or jumping on landing", async () => {
+    const turnId = "turn-large-table";
+    const startedAt = "2026-12-05T00:00:00.000Z";
+    const workingTurn = makeTurn(turnId, { outcome: "working", reply: "" });
+    const citePreview = makeCitation("s1", "Harborview.md", "19 cold-room excursions");
+    const citeLanded = makeCitation("a1b2c3d4", "Harborview.md", "19 cold-room excursions");
+
+    const header =
+      "# Large Report\n\nIntro with [cite:s1].\n\n| # | Depot | Region | Detail |\n| --- | --- | --- | --- |\n";
+    const makeRow = (n: number) =>
+      `| ${n} | Harborview ${n} | North Bay ${n} | Temperature log entry number ${n} recorded |\n`;
+
+    let text = header;
+    for (let i = 1; i <= 490; i++) text += makeRow(i);
+
+    useNoteTrails.setState({
+      byTurn: {
+        [turnId]: {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "working",
+          doing: { kind: "said", text: "" },
+          steps: [],
+          reply: text,
+          citations: [citePreview],
+          model: null,
+          startedAt,
+          endedAt: null,
+          fresh: false,
+          renewed: false,
+          documentsFound: 1,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+    await renderTurns([workingTurn]);
+
+    const firstRowBefore = container.querySelector("tbody tr");
+    const hundredthRowBefore = container.querySelectorAll("tbody tr")[100];
+    expect(firstRowBefore).not.toBeNull();
+    expect(hundredthRowBefore).not.toBeNull();
+
+    // Stream 10 more rows to reach 500 rows (> 30,000 chars) without rebuilding existing rows.
+    for (let i = 491; i <= 500; i++) {
+      text += makeRow(i);
+      await act(async () => {
+        const prev = useNoteTrails.getState().byTurn[turnId];
+        if (!prev) throw new Error("Expected trail");
+        useNoteTrails.setState({
+          byTurn: { [turnId]: { ...prev, reply: text } },
+        });
+      });
+    }
+
+    expect(text.length).toBeGreaterThan(30_000);
+    expect(container.querySelectorAll("tbody tr").length).toBe(501);
+    expect(container.querySelector("tbody tr")).toBe(firstRowBefore);
+    expect(container.querySelectorAll("tbody tr")[100]).toBe(hundredthRowBefore);
+
+    // Land with persisted Citation token: existing DOM rows stay untouched (zero jump).
+    const landedText = text.replace("[cite:s1]", "[cite:a1b2c3d4]");
+    await renderTurns([
+      makeTurn(turnId, {
+        outcome: "landed",
+        reply: landedText,
+        citations: [citeLanded],
+      }),
+    ]);
+    expect(container.querySelector("tbody tr")).toBe(firstRowBefore);
+    expect(container.querySelectorAll("tbody tr")[100]).toBe(hundredthRowBefore);
+  });
 });

@@ -28,7 +28,6 @@ export type SettingsTarget =
   | "chat-model"
   | "add-provider"
   | "tagging"
-  | "turn-on-tagging"
   | "meeting-templates"
   | "meeting-words"
   | "call-help-model"

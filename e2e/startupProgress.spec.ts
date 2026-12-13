@@ -20,6 +20,7 @@ import {
   windowsOf,
   windowsOfCopy,
 } from "./lifecycle";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 let data: string;
 let home: string;
@@ -135,7 +136,6 @@ function start(
       INCARNAMIND_TEST_STARTUP_DIR: home,
       INCARNAMIND_TEST_STARTUP_MODE: mode,
       INCARNAMIND_TEST_STARTUP_LANGUAGE: language,
-      INCARNAMIND_FAKE_CHAT: "1",
       ...(choice && { INCARNAMIND_TEST_STARTUP_CHOICE: choice }),
     },
   );
@@ -189,6 +189,7 @@ async function ownerWindow(owner: ChildProcess): Promise<number> {
   ).toBe(true);
   await inCopyWindow(port, async (window) => {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     expect(await window.getByTestId("plus-menu").isVisible()).toBe(true);
     const native = (await events()).findLast(
       (event) => event.kind === "window" && event.pid === pid,

@@ -1,13 +1,14 @@
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkNote,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   focusSettled,
@@ -16,7 +17,6 @@ import {
   nameMind,
   newMind,
   noteCheck,
-  placeAssistant,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -24,7 +24,7 @@ import {
   setWindowSize,
   watchShifts,
 } from "./app";
-import { holdModel, modelHeld } from "./heldModel";
+import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 /*
  * The Note's Check in its tab strip (#3794, #3765, #2519): from the press on, a check run to its
@@ -56,13 +56,13 @@ const WORDS = {
   en: {
     stop: "Stop",
     running: /^Checking… \d+ of 4$/,
-    runningTitle: /^Checking \d+ of 4$/,
+    runningTitle: "Checking this note in Claude Code.",
     name: "Tides",
   },
   "zh-CN": {
     stop: "停止",
     running: /^正在核对 \d+\/4…$/,
-    runningTitle: /^正在核对 \d+\/4$/,
+    runningTitle: "Claude Code 正在核对这篇笔记。",
     name: "潮汐",
   },
 } as const;
@@ -72,20 +72,50 @@ const SHOWN_LEAST_PX = 132;
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(scenarioDir);
 });
+
+async function launchOwnAi() {
+  const claude = await installOwnAiDriverShim(bin);
+  return launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+}
+
+async function holdNextCheck() {
+  const holdFile = join(scenarioDir, "hold");
+  const readyFile = join(scenarioDir, "ready");
+  await rm(readyFile, { force: true });
+  await writeFile(holdFile, "1");
+  await writeOwnAiCheckConfig(scenarioDir, { holdFile, readyFile });
+  return {
+    waitHeld: () => expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true),
+    release: async () => {
+      await rm(holdFile, { force: true });
+      await writeOwnAiCheckConfig(scenarioDir, null);
+    },
+  };
+}
 
 /** The Note with its four sentences and the Document they are checked against. */
 async function noteToCheck(window: Page, language: "en" | "zh-CN") {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await connectLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setLanguage(window, language);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await newMind(window);
@@ -159,10 +189,7 @@ const stripsNow = (window: Page) =>
         close: box(tab?.querySelector('[data-testid="tab-close"]')),
         plus: box(strip.querySelector('[data-testid="new-tab"]')),
         exportShown: drawn(strip.querySelector('[data-testid="export-mind"]')),
-        exportWordShown: drawn(strip.querySelector('[data-testid="export-mind"] > span')),
-        conversationShown: drawn(
-          strip.querySelector('[data-testid="note-ask-conversation-toggle"]'),
-        ),
+        versionShown: drawn(strip.querySelector('[data-testid="version-chip"]')),
         compact: strip.hasAttribute("data-check-compact"),
         controls: controlsBox,
         check: checkBox,
@@ -185,17 +212,16 @@ const besideTheCheck = (strip: Locator) =>
       const rect = band.querySelector(selector)?.getBoundingClientRect();
       return rect ? [Math.round(rect.left), Math.round(rect.right)] : null;
     };
-    const word = band.querySelector('[data-testid="export-mind"] > span');
     return {
       tabHidden: band.querySelector('[data-testid="show-all-tabs"]')?.checkVisibility() === true,
       checkEnd: edges('[data-testid="note-check-place"]')?.[1] ?? null,
       checkWidth: Math.round(
         band.querySelector('[data-testid="note-check-place"]')?.getBoundingClientRect().width ?? 0,
       ),
+      version: edges('[data-testid="version-chip"]'),
       export: edges('[data-testid="export-mind"]'),
-      split: edges('[data-testid="split-group"]'),
       more: edges('[data-testid="page-menu"]'),
-      exportWord: word !== null && word.getClientRects().length > 0,
+      tight: band.hasAttribute("data-tight"),
       spare: Math.round(
         band.querySelector(".tab-strip-spacer")?.getBoundingClientRect().width ?? 0,
       ),
@@ -203,11 +229,12 @@ const besideTheCheck = (strip: Locator) =>
   });
 
 /** The strip of a Note to check, put through runs held at their first sentence. */
-function runSteps(app: ElectronApplication, window: Page, language: "en" | "zh-CN") {
+function runSteps(window: Page, language: "en" | "zh-CN") {
   const strip = window.getByTestId("tab-strip");
   const editor = window.getByTestId("mind-editor");
   const button = noteCheck(window);
   const stop = strip.getByTestId("note-check-stop");
+  let activeHold: Awaited<ReturnType<typeof holdNextCheck>> | null = null;
 
   /** The strip once it has fitted: two looks, a moment apart, that agree. */
   const settled = async () => {
@@ -224,16 +251,17 @@ function runSteps(app: ElectronApplication, window: Page, language: "en" | "zh-C
   };
   /** The press, and the run held at its first sentence. */
   const started = async () => {
-    await holdModel(app, "hold", true);
+    activeHold = await holdNextCheck();
     await checkNote(window);
-    await expect.poll(() => modelHeld(app)).toBe(true);
+    await activeHold.waitHeld();
     await expect(stop).toBeVisible();
   };
   /** Stop: the run's room is held until the User types. */
   const stopped = async () => {
     await pointAndClick(window, stop);
     await expect(stop).toHaveCount(0);
-    await holdModel(app, "hold", false);
+    await activeHold?.release();
+    activeHold = null;
     await expect(button).toHaveAttribute("data-state", "check");
   };
   /** A typed sentence, which gives the held room back. */
@@ -262,7 +290,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`from the press on, a check runs to its end with no input and nothing else in a full strip moves, its result at the end of the Check's room; Stop by its name stops one, and the Check then opens the card (${language})`, async () => {
     test.setTimeout(150_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchOwnAi();
     try {
       // Other Notes in the group first, so its strip has no room to spare.
       await setWindowSize(app, window, 1120, 800);
@@ -273,15 +301,15 @@ for (const language of ["en", "zh-CN"] as const) {
       const stop = strip.getByTestId("note-check-stop");
 
       // Stop, by its name, stops a run.
-      await holdModel(app, "hold", true);
+      const firstHold = await holdNextCheck();
       await checkNote(window);
-      await expect.poll(() => modelHeld(app)).toBe(true);
+      await firstHold.waitHeld();
       await expect(stop).toBeVisible();
       await expect(stop).toHaveAccessibleName(words.stop);
       await expect(stop).toHaveAttribute("title", words.stop);
       await pointAndClick(window, stop);
       await expect(stop).toHaveCount(0);
-      await holdModel(app, "hold", false);
+      await firstHold.release();
       await expect(
         window.getByTestId("claim-mark").and(window.locator('[data-check="checking"]')),
       ).toHaveCount(0);
@@ -289,9 +317,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await motionSettled(window);
 
       // A whole run: the press is the only input.
-      await holdModel(app, "hold", true);
+      const secondHold = await holdNextCheck();
       await checkNote(window);
-      await expect.poll(() => modelHeld(app)).toBe(true);
+      await secondHold.waitHeld();
       // Running: how far it has got, drawn, with the run's words in full as its tooltip, and Stop.
       await expect(button.locator(".note-check-words")).toHaveText(words.running);
       await expect(button).toHaveAttribute("title", words.runningTitle);
@@ -301,7 +329,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const kept = new Set([...(await idsIn(strip)), "check-card"]);
 
       const shifts = await watchShifts(window);
-      await holdModel(app, "hold", false);
+      await secondHold.release();
       await expect(stop).toHaveCount(0, { timeout: 30_000 });
       await expect(button).not.toHaveAttribute("data-state", "checking");
       await motionSettled(window);
@@ -348,11 +376,11 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`a press moves nothing right of the Check in a row full only while the check runs, and a row with room keeps Export's word (${language}) (#3765)`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchOwnAi();
     try {
       await setWindowSize(app, window, 1600, 900);
       await noteToCheck(window, language);
-      const { settled, started, ended, take } = runSteps(app, window, language);
+      const { strip, settled, started, ended, take } = runSteps(window, language);
 
       /** The strip at rest, and again in a run held after the press. */
       const pressed = async () => {
@@ -366,39 +394,39 @@ for (const language of ["en", "zh-CN"] as const) {
       const stays = (at: Awaited<ReturnType<typeof pressed>>, about: string) => {
         const note = `${about}: ${JSON.stringify(at)}`;
         expect(at.running.checkEnd, note).toBe(at.rest.checkEnd);
+        expect(at.running.version, note).toEqual(at.rest.version);
         expect(at.running.export, note).toEqual(at.rest.export);
-        expect(at.running.split, note).toEqual(at.rest.split);
         expect(at.running.more, note).toEqual(at.rest.more);
-        expect(at.running.exportWord, note).toBe(at.rest.exportWord);
+        expect(at.running.tight, note).toBe(at.rest.tight);
       };
 
-      // A row with room: Export keeps its word, before the press and in the run.
+      // A row with room: Version and icon-only Export stay put, before the press and in the run.
       const roomy = await pressed();
       stays(roomy, "a row with room");
-      expect(roomy.rest.exportWord, "a row with room keeps Export's word").toBe(true);
-      expect(roomy.running.exportWord, "and in the run").toBe(true);
+      expect(roomy.rest.tight, "a row with room isn't tight").toBe(false);
+      expect(roomy.running.tight, "and in the run").toBe(false);
       const growth = roomy.running.checkWidth - roomy.rest.checkWidth;
       expect(growth, "the running Check is wider than the resting one").toBeGreaterThan(20);
 
-      // In a run held, the room taken from the row until it first gives up Export's word: the
-      // edge of the rows the running Check fills. A little more room taken leaves a row that has
-      // room for the Check at rest, and none for it running.
+      // In a run held, the room taken from the row until it turns tight: the edge of the rows the
+      // running Check fills.
       await started();
-      const wordAt = async (taken: number) => {
+      const tightAt = async (taken: number) => {
         await take(taken);
-        return (await settled()).exportWord;
+        return (await settled()).tight;
       };
       let [lo, hi] = [0, roomy.rest.spare];
-      while (await wordAt(hi)) {
-        expect(hi, "the row gives up Export's word as room is taken").toBeLessThan(2000);
+      while (!(await tightAt(hi))) {
+        expect(hi, "the row turns tight as room is taken").toBeLessThan(2000);
         [lo, hi] = [hi, hi + 40];
       }
       while (hi - lo > 4) {
         const middle = Math.round((lo + hi) / 2);
-        if (await wordAt(middle)) lo = middle;
-        else hi = middle;
+        if (await tightAt(middle)) hi = middle;
+        else lo = middle;
       }
       await take(0);
+      await expect.poll(async () => (await besideTheCheck(strip)).tight).toBe(false);
       await ended();
 
       let gaveUpEarly = false;
@@ -407,13 +435,12 @@ for (const language of ["en", "zh-CN"] as const) {
         await take(taken);
         const at = await pressed();
         stays(at, `${taken} px taken, a row full only while it runs`);
-        gaveUpEarly ||= !at.rest.exportWord;
+        gaveUpEarly ||= at.rest.tight;
       }
-      // Those rows had no room for the running Check, and gave up Export's word before the press.
-      expect(
-        gaveUpEarly,
-        "a row without room for the running Check gives up Export's word at rest",
-      ).toBe(true);
+      // Those rows had no room for the running Check, and folded into tight before the press.
+      expect(gaveUpEarly, "a row without room for the running Check folds into tight at rest").toBe(
+        true,
+      );
     } finally {
       await app.close();
     }
@@ -421,14 +448,14 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`beside a resting Check the tabs are whole in room a run would take: a run hides one until the User types (${language}) (#3957)`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchOwnAi();
     try {
       await setWindowSize(app, window, 1600, 900);
       // Another Note in the group, whose tab the strip can hide.
       await newMind(window);
       await nameMind(window, "Harbour log");
       await noteToCheck(window, language);
-      const { strip, settled, started, stopped, typed, take } = runSteps(app, window, language);
+      const { strip, settled, started, stopped, typed, take } = runSteps(window, language);
       await expect(strip.getByTestId("mind-tab")).toHaveCount(2);
       await motionSettled(window);
 
@@ -448,19 +475,27 @@ for (const language of ["en", "zh-CN"] as const) {
         else lo = middle;
       }
       await take(lo);
+      await expect
+        .poll(async () => (await besideTheCheck(strip)).tabHidden, {
+          message: "every tab is whole beside the resting Check",
+        })
+        .toBe(false);
       const rest = await settled();
-      expect(rest.tabHidden, "every tab is whole beside the resting Check").toBe(false);
       for (const title of await strip.getByTestId("tab-title").all()) {
         await expect(title).toBeInViewport({ ratio: 1 });
       }
 
       // A run takes that room: a tab hides, and nothing right of the Check moves.
       await started();
+      await expect
+        .poll(async () => (await besideTheCheck(strip)).tabHidden, {
+          message: "the room the tabs had at rest was the run's",
+        })
+        .toBe(true);
       const running = await settled();
-      expect(running.tabHidden, "the room the tabs had at rest was the run's").toBe(true);
       expect(running.checkEnd).toBe(rest.checkEnd);
+      expect(running.version).toEqual(rest.version);
       expect(running.export).toEqual(rest.export);
-      expect(running.split).toEqual(rest.split);
       expect(running.more).toEqual(rest.more);
 
       // The room stays held after the run, then goes back to the tabs with the next typed words.
@@ -475,12 +510,11 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`at a group's least width the Check is whole and the tab keeps its title; narrower, the strip gives way in its one order, the Check before the tab, and Stop stays in view (${language})`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchOwnAi();
     try {
       await setWindowSize(app, window, 1600, 900);
       await noteToCheck(window, language);
       await setSidebarShown(window, false);
-      await placeAssistant(window, { dock: "bottom", folded: true });
       const groups = window.getByTestId("tab-group");
       await window.keyboard.press("ControlOrMeta+Alt+Backslash");
       await expect(groups).toHaveCount(2);
@@ -510,7 +544,6 @@ for (const language of ["en", "zh-CN"] as const) {
           expect(strip.check, about).not.toBeNull();
           expect(strip.checkHit, about).toBe(true);
           expect(strip.moreHit, about).toBe(true);
-          if (strip.compact) expect(strip.exportWordShown, about).toBe(false);
         }
       }).toPass();
 
@@ -521,13 +554,11 @@ for (const language of ["en", "zh-CN"] as const) {
           const tab = strip.tab?.width ?? 0;
           if (tab < SHOWN_LEAST_PX - 0.5) {
             expect(strip.exportShown, about).toBe(false);
-            expect(strip.conversationShown, about).toBe(false);
+            expect(strip.versionShown, about).toBe(false);
             // The Check gave up its word before the tab went under its least width.
             expect(strip.compact, about).toBe(true);
           }
-          // Its word goes only once Export's has gone, and Export leaves the row only once the
-          // Check has given up its word.
-          if (strip.compact) expect(strip.exportWordShown, about).toBe(false);
+          // Export leaves the row only once the Check has given up its word.
           if (!strip.exportShown) expect(strip.compact, about).toBe(true);
           // The Note's other controls give up their room, and then the Check its start, only past
           // the tab's icon and ✕, and only once the Check has given up its word.
@@ -559,9 +590,9 @@ for (const language of ["en", "zh-CN"] as const) {
       }
 
       // Running in the narrowest groups: Stop whole and in view in every strip.
-      await holdModel(app, "hold", true);
+      const narrowHold = await holdNextCheck();
       await checkNote(window, groups.last());
-      await expect.poll(() => modelHeld(app)).toBe(true);
+      await narrowHold.waitHeld();
       await expect(window.getByTestId("note-check-stop")).toHaveCount(3);
       await motionSettled(window);
       await expect(async () => {
@@ -578,7 +609,7 @@ for (const language of ["en", "zh-CN"] as const) {
           );
         }
       }).toPass();
-      await holdModel(app, "hold", false);
+      await narrowHold.release();
       await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
     } finally {
       await app.close();

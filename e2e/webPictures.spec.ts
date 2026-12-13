@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { expect, type Page, test } from "@playwright/test";
+import { documentInAll, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -86,7 +87,8 @@ async function add(window: Page, path: string, title: string) {
   await dialog.getByTestId("add-web-page-addresses").fill(`http://127.0.0.1:${port}${path}`);
   await dialog.getByTestId("add-web-page-confirm").click();
   await expect(dialog).toBeHidden({ timeout: 30_000 });
-  return window.getByTestId("document-list-item").filter({ hasText: title });
+  await openAll(window);
+  return documentInAll(window, title);
 }
 
 test("the article's pictures show in place in the reader, and one not saved is a labelled box, in English and Chinese", async () => {
@@ -95,7 +97,7 @@ test("the article's pictures show in place in the reader, and one not saved is a
   await dismissChatSetup(window);
   const row = await add(window, "/report", "Harbour trade in 2026");
   await expect(row).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-  await row.getByTestId("open-document").click();
+  await row.getByTestId("all-open").click();
 
   const article = window.getByTestId("viewer").getByTestId("viewer-web-article");
   const pictures = article.getByTestId("web-picture");
@@ -146,7 +148,7 @@ test("a page with more pictures than a page keeps says while their text is read,
     await window.screenshot({ path: join(SCREENSHOTS, "pictures-reading-zh-CN.png") });
   }
   await expect(row).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
-  await row.getByTestId("open-document").click();
+  await row.getByTestId("all-open").click();
 
   const article = window.getByTestId("viewer").getByTestId("viewer-web-article");
   await expect(article.getByTestId("web-picture")).toHaveCount(60);

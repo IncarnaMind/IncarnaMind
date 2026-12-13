@@ -2,12 +2,12 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFirstNote } from "./all";
 import {
   addDocuments,
-  addToNote,
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   newMind,
   pointAndClick,
@@ -15,8 +15,14 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Tables in a Mind (#92): one inserted from "/", written in with Tab and
@@ -65,13 +71,16 @@ const WORDS = {
 
 let dataDir: string;
 let sources: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(scenarioDir);
 });
 
 /** The table's text, row by row, each cell's lines joined by " / ". */
@@ -121,6 +130,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const words = WORDS[language];
     const first = await launchApp(dataDir);
     const { app, window } = first;
+    await assertNoBuiltInChatModel(window);
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1280, 660);
@@ -288,7 +298,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // After a restart: the table and what was written in it.
     const second = await launchApp(dataDir);
-    await second.window.getByTestId("mind-list-item").click();
+    await openFirstNote(second.window);
     const reopened = second.window.getByTestId("mind-editor").locator("table");
     await expect(reopened.locator("tr")).toHaveCount(3);
     expect(await tableText(reopened)).toEqual(written);
@@ -298,6 +308,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a table's hover handles: a row's handle selects it and opens the table's menu, Add row adds one at the end and moves to the new edge, and the cell bar formats and deletes the selected row or column, not cells dragged across (${language})`, async () => {
     const words = WORDS[language];
     const { app, window } = await launchApp(dataDir);
+    await assertNoBuiltInChatModel(window);
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1280, 660);
@@ -412,6 +423,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the selection menu's Text › Table turns selected lines into a table's rows, and isn't offered inside a table (${language})`, async () => {
     const words = WORDS[language];
     const { app, window } = await launchApp(dataDir);
+    await assertNoBuiltInChatModel(window);
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1280, 660);
@@ -466,19 +478,37 @@ const TIDES = buildPdf([
 
 test("an Answer written as a Markdown table shows as a table, with its Citation found in a cell; added to the note it is one there, also after reopening", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const first = await launchApp(dataDir, { fakeChat: true });
+  const first = await launchWithOwnAi(dataDir, {
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   const { window } = first;
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const docId = await documentIdOf(window, "Tides");
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await pointAndClick(window, editor);
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("When do spring tides happen? Answer as a table.");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).last();
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "reply",
+    entries: [
+      {
+        docId,
+        quoteMatch: "Spring tides happen at new moon",
+        text: [
+          "| Claim | Where |",
+          "| --- | ---: |",
+          "| Spring tides happen at new and full moon {{H}} | p. 2 |",
+          "| First line<br>Second line | Harbour |",
+        ].join("\n"),
+      },
+    ],
+  });
+  await askNoteOwnAi(window, "When do spring tides happen? Answer as a table.", {
+    openReply: true,
+  });
+  const answer = window.getByTestId("note-column-reply").last();
 
   // The heading row, two rows, the "<br>" a line break, and the second column aligned right.
   const table = answer.locator("table");
@@ -499,7 +529,7 @@ test("an Answer written as a Markdown table shows as a table, with its Citation 
   await screenshot(window, "table-answer-en");
 
   // Added to the note, it is a table there, its Citation found in the same cell.
-  await addToNote(window, answer);
+  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
   const added = editor.locator("table");
   await expect(added.locator("th")).toHaveText(["Claim", "Where"]);
   await expect(added.locator("td").first().getByTestId("citation")).toHaveAttribute(
@@ -508,8 +538,9 @@ test("an Answer written as a Markdown table shows as a table, with its Citation 
   );
   await first.app.close();
 
-  const second = await launchApp(dataDir, { fakeChat: true });
-  await second.window.getByTestId("mind-list-item").click();
+  const second = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(second.window);
+  await openFirstNote(second.window);
   const reopened = second.window.getByTestId("mind-editor").locator("table");
   await expect(reopened.locator("td").first().getByTestId("citation")).toHaveAttribute(
     "data-check",

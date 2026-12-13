@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   blocksUpdate,
   createDataFolder,
@@ -84,7 +85,7 @@ const writeReport = (window: Page, language: keyof typeof REPORT) => {
 };
 
 async function openNote(window: Page, title: string): Promise<Locator> {
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+  await openFromAll(window, title, false);
   const editor = window.getByTestId("mind-editor");
   await expect(editor.locator("h1")).toBeVisible();
   return editor;

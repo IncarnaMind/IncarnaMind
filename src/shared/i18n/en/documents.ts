@@ -1,13 +1,8 @@
 export const messages = {
   "documents.add": "Add Documents",
-  "documents.add.connect": "Connect an app…",
-  "documents.add.files": "Add Documents…",
   "documents.add.filesOrFolder": "Add Documents…",
-  "documents.add.findSources": "Find sources…",
   "documents.add.keywords": "import upload files PDF Word from this computer",
-  "documents.add.linkFolder": "Link a folder…",
   "documents.add.linkFolder.keywords": "link folder sync watch keep in sync Linked folder",
-  "documents.add.webPage": "A web page…",
   "documents.alreadyAdded": "Already in IncarnaMind, so nothing new was added: {names}",
   "documents.ask": "Ask about this Document",
   "documents.copy.open": "Open in default app",

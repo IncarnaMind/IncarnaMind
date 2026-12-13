@@ -4,12 +4,17 @@
  * start.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { endLeftRuns, type ProcessRow, stillOurs } from "../../src/main/agentCommand";
+import { describe, expect, it, vi } from "vitest";
+import { endLeftRuns, type ProcessRow, stillOurs, wholeTree } from "../../src/main/agentCommand";
+import {
+  createProcessRecordWriter,
+  listProcessRecordNames,
+  writeProcessRecord,
+} from "../../src/main/agentProcessRecords";
 
 const row = (pid: number, ppid: number, pgid: number, started: string): ProcessRow => ({
   pid,
@@ -100,4 +105,152 @@ describe("what a run left running when IncarnaMind crashed", () => {
     await expect(endLeftRuns(folder)).resolves.toBeUndefined();
     expect(existsSync(folder)).toBe(false);
   });
+
+  // protects=quitting mid-run never leaves a truncated process record on disk, and an empty leftover file does not warn or block ending valid runs (#4226); fails_when=wholeTree leaves an empty JSON file on abrupt exit or endLeftRuns warns on empty leftovers
+  it.skipIf(process.platform === "win32")(
+    "writes process records atomically on shutdown and cleans empty leftovers without error",
+    async () => {
+      const folder = await mkdtemp(join(tmpdir(), "own-ai-running-atomic-"));
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        detached: true,
+        stdio: "ignore",
+      });
+      const pid = child.pid ?? 0;
+      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const tree = wholeTree(child, closed, folder);
+        // Simulate abrupt quit immediately on end() with zero async ticks awaited after end().
+        tree.end();
+        const file = join(folder, `${pid}.json`);
+        expect(existsSync(file)).toBe(true);
+        const parsed = JSON.parse(readFileSync(file, "utf8")) as { pid: number }[];
+        expect(Array.isArray(parsed)).toBe(true);
+        expect(parsed.some((entry) => entry.pid === pid)).toBe(true);
+
+        // A stray empty leftover file and a stray .tmp file are removed cleanly without warning.
+        await writeFile(join(folder, "empty.json"), "");
+        await writeFile(join(folder, "partial.json.tmp"), "[");
+        await endLeftRuns(folder);
+        expect(warn).not.toHaveBeenCalled();
+        expect(await readdir(folder)).toEqual([]);
+      } finally {
+        warn.mockRestore();
+        if (alive(pid)) process.kill(pid, "SIGKILL");
+        await rm(folder, { recursive: true, force: true });
+      }
+    },
+  );
+
+  // protects=an older queued or in-flight note() write never overwrites a newer noteSync() shutdown snapshot; fails_when=a descendant recorded at shutdown disappears after pending async writes settle
+  it("keeps the shutdown noteSync snapshot when an older async note write is in flight", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "own-ai-running-race-"));
+    try {
+      const writer = createProcessRecordWriter(folder, 9001);
+      const root = { pid: 9001, pgid: 9001, started: "a" };
+      const descendant = { pid: 9002, pgid: 9002, started: "b" };
+      for (let i = 0; i < 8; i += 1) {
+        writer.note([root]);
+        writer.noteSync([root, descendant]);
+        await writer.forget(false);
+        const saved = JSON.parse(readFileSync(join(folder, "9001.json"), "utf8")) as {
+          pid: number;
+        }[];
+        expect(saved.map((entry) => entry.pid)).toEqual([9001, 9002]);
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  // protects=listing process records concurrently with a live writer deletes abandoned .tmp files from prior runs on every platform without touching the in-flight writer's .tmp file before rename (#4230); fails_when=listProcessRecordNames deletes the live .tmp file and rename throws ENOENT
+  it("keeps a live writer's .tmp file when listProcessRecordNames interleaves before rename", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "own-ai-running-list-interleave-"));
+    try {
+      const staleTmp = join(folder, "8888.json.1.tmp");
+      await writeFile(staleTmp, "[");
+      const target = join(folder, "9010.json");
+      const snapshot = [{ pid: 9010, pgid: 9010, started: "Tue Nov 24 10:00:01 2026" }];
+
+      let reachedWrite: () => void = () => {};
+      const atBeforeRename = new Promise<void>((resolve) => {
+        reachedWrite = resolve;
+      });
+      let allowRename: () => void = () => {};
+      const resumeRename = new Promise<void>((resolve) => {
+        allowRename = resolve;
+      });
+
+      const writing = writeProcessRecord(
+        folder,
+        target,
+        1,
+        JSON.stringify(snapshot),
+        () => true,
+        async () => {
+          reachedWrite();
+          await resumeRename;
+        },
+      );
+
+      await atBeforeRename;
+      expect(await listProcessRecordNames(folder)).toEqual([]);
+      expect(existsSync(staleTmp)).toBe(false);
+      expect(existsSync(`${target}.1.tmp`)).toBe(true);
+
+      allowRename();
+      await writing;
+      expect(existsSync(target)).toBe(true);
+      expect(JSON.parse(readFileSync(target, "utf8"))).toEqual(snapshot);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  // protects=startup cleanup running concurrently with a live process-record writer deletes abandoned .tmp files from prior runs but never deletes an in-flight writer's .tmp file before its rename (#4230); fails_when=endLeftRuns removes the live .tmp file and rename throws ENOENT
+  it.skipIf(process.platform === "win32")(
+    "keeps a live writer's .tmp file when startup cleanup interleaves before rename",
+    async () => {
+      const folder = await mkdtemp(join(tmpdir(), "own-ai-running-interleave-"));
+      try {
+        const staleTmp = join(folder, "8888.json.1.tmp");
+        await writeFile(staleTmp, "[");
+        const target = join(folder, "9011.json");
+        const snapshot = [{ pid: 9011, pgid: 9011, started: "Tue Nov 24 10:00:01 2026" }];
+
+        let reachedWrite: () => void = () => {};
+        const atBeforeRename = new Promise<void>((resolve) => {
+          reachedWrite = resolve;
+        });
+        let allowRename: () => void = () => {};
+        const resumeRename = new Promise<void>((resolve) => {
+          allowRename = resolve;
+        });
+
+        const writing = writeProcessRecord(
+          folder,
+          target,
+          1,
+          JSON.stringify(snapshot),
+          () => true,
+          async () => {
+            reachedWrite();
+            await resumeRename;
+          },
+        );
+
+        await atBeforeRename;
+        await endLeftRuns(folder);
+        expect(existsSync(staleTmp)).toBe(false);
+        expect(existsSync(`${target}.1.tmp`)).toBe(true);
+
+        allowRename();
+        await writing;
+        expect(existsSync(target)).toBe(true);
+        expect(JSON.parse(readFileSync(target, "utf8"))).toEqual(snapshot);
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    },
+  );
 });

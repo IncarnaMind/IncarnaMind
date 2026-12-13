@@ -95,6 +95,8 @@ export interface PassageCiteLookup {
   contentHash: string;
   textHash: string;
   quote: string;
+  /** UTF-16 range of this sentence inside the Passage's text. */
+  span?: { start: number; end: number };
   /** The Passage's sentences up to and including the one looked up. */
   leading: readonly string[];
   place?: PassagePlace;
@@ -649,6 +651,13 @@ export function createPassageCiteRegistry(options?: {
     passageOf?: (passageId: string, place?: PassagePlace) => PassageTextSnapshot | null,
     options?: { touch?: boolean },
   ): PassageCiteResolve => {
+    const changed = (): PassageCiteResolve => ({
+      status: "changed",
+      passageId: entry.passageId,
+      contentHash: entry.contentHash,
+      textHash: entry.textHash,
+      ...(entry.place && { place: entry.place }),
+    });
     let resolvedPassageId = entry.passageId;
     if (passageOf) {
       const live = passageOf(entry.passageId, entry.place);
@@ -662,22 +671,10 @@ export function createPassageCiteRegistry(options?: {
         if (live.passageId) resolvedPassageId = live.passageId;
         if (entry.spans === null) entry.spans = liveSpans;
       } else if (!(entry.spans !== null && entry.place?.before !== undefined)) {
-        return {
-          status: "changed",
-          passageId: entry.passageId,
-          contentHash: entry.contentHash,
-          textHash: entry.textHash,
-          ...(entry.place && { place: entry.place }),
-        };
+        return changed();
       }
     } else if (entry.spans === null) {
-      return {
-        status: "changed",
-        passageId: entry.passageId,
-        contentHash: entry.contentHash,
-        textHash: entry.textHash,
-        ...(entry.place && { place: entry.place }),
-      };
+      return changed();
     }
 
     const span = entry.spans[index - 1];
@@ -689,6 +686,7 @@ export function createPassageCiteRegistry(options?: {
       contentHash: entry.contentHash,
       textHash: entry.textHash,
       quote: span.text,
+      span: { start: span.start, end: span.end },
       leading: entry.spans.slice(0, index).map((each) => each.text),
       ...(entry.place && { place: entry.place }),
     };

@@ -1,7 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { allItem, allItemByKey, expectNoteCount, openAll, openFolderInAll } from "./all";
 import {
   addDocuments,
   clickEditItem,
@@ -18,14 +19,12 @@ import {
   nameMind,
   newMind,
   openDocumentMenu,
-  openDocumentTags,
   openExample,
   openManageTags,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
-  sidebarFolder,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Undo (#227): every change outside the note goes on one stack for the session.
@@ -62,12 +61,25 @@ async function read(
 }
 
 const undoLine = (window: Page) => window.getByTestId("undo-line");
-const mindRow = (window: Page, title: string) =>
-  window.getByTestId("mind-row").filter({ hasText: title });
-const documentRow = async (window: Page, name: string) =>
-  window.locator(
-    `[data-testid="document-list-item"][data-document-id="${await documentIdOf(window, name)}"]`,
-  );
+/** A Note's item in All, All brought to the front. */
+async function mindRow(window: Page, title: string): Promise<Locator> {
+  await openAll(window);
+  return allItem(window, title);
+}
+/** A Document's item in All, by its id so it stays the same item when renamed. */
+async function documentRow(window: Page, name: string): Promise<Locator> {
+  const id = await documentIdOf(window, name);
+  await openAll(window);
+  return allItemByKey(window, `document:${id}`);
+}
+/** Renames a Note from its item in All: F2 on it, the name, Enter. */
+async function renameInAll(window: Page, item: Locator, name: string): Promise<void> {
+  await item.getByTestId("all-open").focus();
+  await window.keyboard.press("F2");
+  const field = item.getByRole("textbox");
+  await field.fill(name);
+  await field.press("Enter");
+}
 
 const undo = (window: Page) => window.keyboard.press("ControlOrMeta+z");
 const redo = (window: Page) => window.keyboard.press("ControlOrMeta+Shift+z");
@@ -86,21 +98,23 @@ test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and aga
   test.setTimeout(120_000);
   const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const finance = await read(
     window,
     async (core) => (await core.createLibraryGroup({ name: "Finance", description: "" })).id,
   );
   await newMind(window);
-  await window.getByTestId("mind-list-item").dblclick();
-  await window.getByTestId("mind-rename").fill("Shortlist");
-  await window.getByTestId("mind-rename").press("Enter");
+  await openAll(window);
+  const key = await window
+    .locator('[data-testid="all-page"] [data-item^="mind:"]')
+    .first()
+    .getAttribute("data-item");
+  const note = allItemByKey(window, key ?? "");
+  await renameInAll(window, note, "Shortlist");
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Renamed to “Shortlist”");
-  const shortlist = mindRow(window, "Shortlist");
 
-  // Renamed in its row: a double-click, a name, Enter.
-  await shortlist.getByTestId("mind-list-item").dblclick();
-  await window.getByTestId("mind-rename").fill("Vendors");
-  await window.getByTestId("mind-rename").press("Enter");
+  // Renamed in its item: F2, a name, Enter.
+  await renameInAll(window, note, "Vendors");
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Renamed to “Vendors”");
   expect(await mindTitles(window)).toEqual(["Vendors"]);
   await leaveText(window);
@@ -112,7 +126,7 @@ test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and aga
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Renamed to “Vendors”");
 
   // Moved by its menu's Move to….
-  const vendors = mindRow(window, "Vendors");
+  const vendors = await mindRow(window, "Vendors");
   await vendors.hover();
   await vendors.getByTestId("mind-menu").click();
   await vendors.getByTestId("mind-actions").getByTestId("mind.moveTo").click();
@@ -128,11 +142,12 @@ test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and aga
   await redo(window);
   await expect.poll(() => mindFolder(window, "Vendors")).toBe(finance);
 
-  // The Folder renamed in place.
-  const folder = sidebarFolder(window, "Finance");
-  await folder.getByTestId("folder-row").dblclick();
-  await window.getByTestId("folder-rename-field").fill("Money");
-  await window.getByTestId("folder-rename-field").press("Enter");
+  // The Folder renamed in place, on its line in All.
+  const folder = await openFolderInAll(window, "Finance");
+  await folder.getByTestId("folder-menu").click();
+  await window.getByTestId("folder-actions").getByTestId("folder.rename").click();
+  await folder.getByRole("textbox").fill("Money");
+  await folder.getByRole("textbox").press("Enter");
   const folderNames = () =>
     read(window, async (core) => (await core.getLibrary()).groups.map((group) => group.name));
   await expect.poll(folderNames).toEqual(["Money"]);
@@ -144,10 +159,9 @@ test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and aga
   await expect.poll(folderNames).toEqual(["Money"]);
 
   // The Folder deleted (asking nothing): restored with its Mind back in it.
-  const money = sidebarFolder(window, "Money");
-  await money.getByTestId("folder-row").hover();
+  const money = await openFolderInAll(window, "Money");
   await money.getByTestId("folder-menu").click();
-  await money.getByTestId("folder.delete").click();
+  await window.getByTestId("folder-actions").getByTestId("folder.delete").click();
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
     "Moved “Money” to Recently deleted",
   );
@@ -163,7 +177,7 @@ test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and aga
   await expect.poll(folderNames).toEqual(["Money"]);
 
   // The Mind deleted (asking nothing), then put back.
-  const row = mindRow(window, "Vendors");
+  const row = await mindRow(window, "Vendors");
   await row.hover();
   await row.getByTestId("mind-menu").click();
   await row.getByTestId("mind-actions").getByTestId("mind.delete").click();
@@ -196,6 +210,7 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   await writeFile(join(sources, "Ferries.txt"), "The ferry leaves at noon.\n");
   const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const finance = await read(
     window,
     async (core) => (await core.createLibraryGroup({ name: "Finance", description: "" })).id,
@@ -227,12 +242,8 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   await redo(window);
   await expect.poll(names).toEqual(["Ferries", "Tide tables"]);
 
-  // Moved into a Folder with Move to…, from its row's ⋯ in the Library.
-  await pointAndClick(window, window.getByTestId("open-library"));
-  const library = window.getByTestId("library");
-  const tideRow = library
-    .getByTestId("library-document")
-    .filter({ has: window.getByRole("button", { name: "Tide tables", exact: true }) });
+  // Moved into a Folder with Move to…, from its ⋯ in All.
+  const tideRow = await documentRow(window, "Tide tables");
   await tideRow.hover();
   await pointAndClick(window, tideRow.getByTestId("document-file-menu"));
   await pointAndClick(
@@ -265,39 +276,8 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   await redo(window);
   await expect.poll(folderOf).toBe(finance);
 
-  // A Tag added in its picker, then taken off.
-  const report = await read(
-    window,
-    async (core) => (await core.listTags()).find((tag) => tag.name === "Report")?.id ?? "",
-  );
-  const ferries = await documentRow(window, "Ferries");
-  await openDocumentTags(ferries);
-  const popover = ferries.getByTestId("document-tags-popover");
-  await popover.getByTestId("tag-option").filter({ hasText: "Report" }).click();
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Tagged “Ferries” Report");
-  await window.keyboard.press("Escape");
-  const ferryTags = async () =>
-    (await documents()).find((document) => document.name === "Ferries")?.tags;
-  await expect.poll(ferryTags).toEqual([`${report}:user`]);
-  await leaveText(window);
-  await undo(window);
-  await expect.poll(ferryTags).toEqual([]);
-  await redo(window);
-  await expect.poll(ferryTags).toEqual([`${report}:user`]);
-  await openDocumentTags(ferries);
-  await popover.getByTestId("tag-token-remove").click();
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
-    "Removed Report from “Ferries”",
-  );
-  await window.keyboard.press("Escape");
-  await expect.poll(ferryTags).toEqual([]);
-  await leaveText(window);
-  await undo(window);
-  await expect.poll(ferryTags).toEqual([`${report}:user`]);
-  await redo(window);
-  await expect.poll(ferryTags).toEqual([]);
-
   // Deleted (asking nothing), then restored.
+  const ferries = await documentRow(window, "Ferries");
   await openDocumentMenu(ferries);
   await ferries.getByTestId("document-file-actions").getByTestId("document.delete").click();
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
@@ -310,6 +290,7 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   await leaveText(window);
   await undo(window);
   await expect.poll(names).toEqual(["Ferries", "Tide tables"]);
+  await openAll(window);
   await expect(ferries).toBeVisible();
   await redo(window);
   await expect.poll(names).toEqual(["Tide tables"]);
@@ -320,6 +301,7 @@ test("Tags: renamed, recoloured, merged and deleted in Manage Tags, each back wi
   await writeFile(join(sources, "Lab notes.txt"), "Notes from the lab.\n");
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await addDocuments(window, [join(sources, "Lab notes.txt")]);
   const ids = await read(window, async (core) => {
     const tags = await core.listTags();
@@ -408,6 +390,7 @@ test("Remove the examples: made again by ⌘Z, removed again by ⇧⌘Z", async 
   const { window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
   await leaveFirstOpen(window);
+  await assertNoBuiltInChatModel(window);
   const exampleMind = () => read(window, async (core) => (await core.getExamples()).mindId);
   await pointAndClick(window, (await examplesMenu(window)).getByTestId("examples-remove"));
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Removed the examples");
@@ -416,120 +399,129 @@ test("Remove the examples: made again by ⌘Z, removed again by ⇧⌘Z", async 
   await leaveText(window);
   await undo(window);
   await expect.poll(exampleMind).not.toBeNull();
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+  await expectNoteCount(window, 1);
   await redo(window);
   await expect.poll(exampleMind).toBeNull();
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(0);
+  await expectNoteCount(window, 0);
 });
 
 test("⌘Z goes to the note's own undo in the note, to a field's in a field, and to the last change elsewhere; the Edit menu too, naming it", async () => {
-  const { app, window } = await launchApp(dataDir);
-  await dismissChatSetup(window);
-  // With no model and no AI there is no assistant (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-  const finance = await read(
-    window,
-    async (core) => (await core.createLibraryGroup({ name: "Finance", description: "" })).id,
-  );
-  await newMind(window);
-  await nameMind(window, "Shortlist");
-  await enterContent(window);
-  const shortlist = mindRow(window, "Shortlist");
-  await shortlist.hover();
-  await shortlist.getByTestId("mind-menu").click();
-  await shortlist.getByTestId("mind-actions").getByTestId("mind.moveTo").click();
-  await window
-    .getByTestId("move-to-picker")
-    .getByTestId("move-to-option")
-    .filter({ hasText: "Finance" })
-    .click();
-  await expect.poll(() => mindFolder(window, "Shortlist")).toBe(finance);
+  const { app, window } = await launchWithOwnAi(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    const finance = await read(
+      window,
+      async (core) => (await core.createLibraryGroup({ name: "Finance", description: "" })).id,
+    );
+    await newMind(window);
+    await nameMind(window, "Shortlist");
+    await enterContent(window);
+    const shortlist = await mindRow(window, "Shortlist");
+    await shortlist.hover();
+    await shortlist.getByTestId("mind-menu").click();
+    await shortlist.getByTestId("mind-actions").getByTestId("mind.moveTo").click();
+    await window
+      .getByTestId("move-to-picker")
+      .getByTestId("move-to-option")
+      .filter({ hasText: "Finance" })
+      .click();
+    await expect.poll(() => mindFolder(window, "Shortlist")).toBe(finance);
+    await shortlist.getByTestId("all-open").click();
 
-  // In the note: only the note's text goes.
-  const editor = window.getByTestId("mind-editor");
-  await pointAndClick(window, editor);
-  await window.keyboard.type("Ask about ferries");
-  await expect(editor).toContainText("Ask about ferries");
-  await expect.poll(() => editItem(app, "edit.undo")).toEqual({ label: "Undo", enabled: true });
-  await undo(window);
-  await expect(editor).not.toContainText("Ask about ferries");
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
-  // The Edit menu's Undo, chosen there, is the note's too.
-  await window.keyboard.type("Ferries at noon");
-  await expect(editor).toContainText("Ferries at noon");
-  await clickEditItem(app, "edit.undo");
-  await expect(editor).not.toContainText("Ferries at noon");
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // In the note: only the note's text goes.
+    const editor = window.getByTestId("mind-editor");
+    await pointAndClick(window, editor);
+    await window.keyboard.type("Ask about ferries");
+    await expect(editor).toContainText("Ask about ferries");
+    await expect.poll(() => editItem(app, "edit.undo")).toEqual({ label: "Undo", enabled: true });
+    await undo(window);
+    await expect(editor).not.toContainText("Ask about ferries");
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // The Edit menu's Undo, chosen there, is the note's too.
+    await window.keyboard.type("Ferries at noon");
+    await expect(editor).toContainText("Ferries at noon");
+    await clickEditItem(app, "edit.undo");
+    await expect(editor).not.toContainText("Ferries at noon");
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
 
-  // In a field: only the field's text goes.
-  const composer = window.getByTestId("composer-input");
-  await pointAndClick(window, composer);
-  await window.keyboard.type("How cold");
-  await expect(composer).toHaveValue("How cold");
-  await undo(window);
-  // The field's own undo takes its typing back, as far as it groups it.
-  await expect(composer).not.toHaveValue("How cold");
-  expect("How cold".startsWith(await composer.inputValue())).toBe(true);
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
-  // And the Edit menu's, chosen there.
-  await composer.fill("");
-  await window.keyboard.type("Tides");
-  await expect(composer).toHaveValue("Tides");
-  await clickEditItem(app, "edit.undo");
-  await expect(composer).not.toHaveValue("Tides");
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
-  // Even chosen right after clicking into the field from where the menu names the last change.
-  await composer.fill("");
-  await window.keyboard.type("Neap");
-  await leaveText(window);
-  await expect
-    .poll(() => editItem(app, "edit.undo"))
-    .toEqual({ label: "Undo Move “Shortlist”", enabled: true });
-  await pointAndClick(window, composer);
-  await clickEditItem(app, "edit.undo");
-  await expect(composer).not.toHaveValue("Neap");
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // In a field: only the field's text goes.
+    const composer = window.getByTestId("note-ask-input");
+    await pointAndClick(window, composer);
+    await window.keyboard.type("How cold");
+    await expect(composer).toHaveValue("How cold");
+    await undo(window);
+    // The field's own undo takes its typing back, as far as it groups it.
+    await expect(composer).not.toHaveValue("How cold");
+    expect("How cold".startsWith(await composer.inputValue())).toBe(true);
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // And the Edit menu's, chosen there.
+    await composer.fill("");
+    await window.keyboard.type("Tides");
+    await expect(composer).toHaveValue("Tides");
+    await clickEditItem(app, "edit.undo");
+    await expect(composer).not.toHaveValue("Tides");
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // Even chosen right after clicking into the field from where the menu names the last change.
+    await composer.fill("");
+    await window.keyboard.type("Neap");
+    await leaveText(window);
+    await expect
+      .poll(() => editItem(app, "edit.undo"))
+      .toEqual({ label: "Undo Move “Shortlist”", enabled: true });
+    await pointAndClick(window, composer);
+    await clickEditItem(app, "edit.undo");
+    await expect(composer).not.toHaveValue("Neap");
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
 
-  // Anywhere else: the last change, and the Edit menu names it.
-  await leaveText(window);
-  await expect
-    .poll(() => editItem(app, "edit.undo"))
-    .toEqual({ label: "Undo Move “Shortlist”", enabled: true });
-  await expect.poll(() => editItem(app, "edit.redo")).toEqual({ label: "Redo", enabled: false });
-  await undo(window);
-  await expect.poll(() => mindFolder(window, "Shortlist")).toBeNull();
-  await expect
-    .poll(() => editItem(app, "edit.redo"))
-    .toEqual({ label: "Redo Move “Shortlist”", enabled: true });
-  // The menu's Redo goes the same way.
-  await clickEditItem(app, "edit.redo");
-  await expect.poll(() => mindFolder(window, "Shortlist")).toBe(finance);
-  await clickEditItem(app, "edit.undo");
-  await expect.poll(() => mindFolder(window, "Shortlist")).toBeNull();
+    // Anywhere else: the last change, and the Edit menu names it.
+    await leaveText(window);
+    await expect
+      .poll(() => editItem(app, "edit.undo"))
+      .toEqual({ label: "Undo Move “Shortlist”", enabled: true });
+    await expect.poll(() => editItem(app, "edit.redo")).toEqual({ label: "Redo", enabled: false });
+    await undo(window);
+    await expect.poll(() => mindFolder(window, "Shortlist")).toBeNull();
+    await expect
+      .poll(() => editItem(app, "edit.redo"))
+      .toEqual({ label: "Redo Move “Shortlist”", enabled: true });
+    // The menu's Redo goes the same way.
+    await clickEditItem(app, "edit.redo");
+    await expect.poll(() => mindFolder(window, "Shortlist")).toBe(finance);
+    await clickEditItem(app, "edit.undo");
+    await expect.poll(() => mindFolder(window, "Shortlist")).toBeNull();
+  } finally {
+    await app.close();
+  }
 });
 
-test("in the composer, a run of typing is one step to undo and to redo, with ⌘Z and the Edit menu", async () => {
-  const { app, window } = await launchApp(dataDir);
-  await dismissChatSetup(window);
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-  await newMind(window);
-  const field = window.getByTestId("composer-input");
-  await pointAndClick(window, field);
-  await window.keyboard.type("abc");
-  await expect(field).toHaveValue("abc");
-  await undo(window);
-  await expect(field).toHaveValue("");
-  await redo(window);
-  await expect(field).toHaveValue("abc");
-  await clickEditItem(app, "edit.undo");
-  await expect(field).toHaveValue("");
-  await clickEditItem(app, "edit.redo");
-  await expect(field).toHaveValue("abc");
+test("in the Note's ask box, a run of typing is one step to undo and to redo, with ⌘Z and the Edit menu", async () => {
+  const { app, window } = await launchWithOwnAi(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await newMind(window);
+    const field = window.getByTestId("note-ask-input");
+    await pointAndClick(window, field);
+    await window.keyboard.type("abc");
+    await expect(field).toHaveValue("abc");
+    await undo(window);
+    await expect(field).toHaveValue("");
+    await redo(window);
+    await expect(field).toHaveValue("abc");
+    await clickEditItem(app, "edit.undo");
+    await expect(field).toHaveValue("");
+    await clickEditItem(app, "edit.redo");
+    await expect(field).toHaveValue("abc");
+  } finally {
+    await app.close();
+  }
 });
 
 test("an undo the core can't do shows one problem line where it happened, in Chinese too, and its action lets it happen", async () => {
   const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const folders = await read(window, async (core) => {
     await core.updateSettings({ user: { language: "zh-CN" } });
     const finance = await core.createLibraryGroup({ name: "Finance", description: "" });
@@ -537,8 +529,8 @@ test("an undo the core can't do shows one problem line where it happened, in Chi
     const mind = await core.createMind({ title: "Shortlist", folderId: finance.id });
     return { finance: finance.id, research: research.id, mind: mind.id };
   });
-  const shortlist = mindRow(window, "Shortlist");
-  await sidebarFolder(window, "Finance").getByTestId("folder-row").click();
+  await openFolderInAll(window, "Finance");
+  const shortlist = allItem(window, "Shortlist");
   await shortlist.hover();
   await shortlist.getByTestId("mind-menu").click();
   await shortlist.getByTestId("mind-actions").getByTestId("mind.moveTo").click();
@@ -558,7 +550,11 @@ test("an undo the core can't do shows one problem line where it happened, in Chi
     },
     folders.finance,
   );
-  await expect(sidebarFolder(window, "Finance")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      read(window, async (core) => (await core.getLibrary()).groups.map((each) => each.name)),
+    )
+    .toEqual(["Research"]);
   await leaveText(window);
   await undo(window);
   const problem = undoLine(window).getByTestId("undo-problem");
@@ -567,6 +563,14 @@ test("an undo the core can't do shows one problem line where it happened, in Chi
   expect(await mindFolder(window, "Shortlist")).toBe(folders.research);
   await pointAndClick(window, problem.getByTestId("undo-fix"));
   await expect.poll(() => mindFolder(window, "Shortlist")).toBe(folders.finance);
-  await expect(sidebarFolder(window, "Finance")).toHaveCount(1);
+  await expect
+    .poll(async () =>
+      (
+        (await read(window, async (core) =>
+          (await core.getLibrary()).groups.map((each) => each.name),
+        )) as string[]
+      ).sort(),
+    )
+    .toEqual(["Finance", "Research"]);
   await expect(problem).toHaveCount(0);
 });

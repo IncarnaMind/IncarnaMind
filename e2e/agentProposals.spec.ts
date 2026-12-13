@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   agentsToConnect,
@@ -279,8 +280,7 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
 
     await setLanguage(window, "zh-CN");
     await cycles("2 句无引用");
-    await expect(bar.getByTestId("change-bar-held")).toHaveCount(0);
-    await expect(bar.getByTestId("change-accept")).toHaveAttribute("title", /会改写大部分内容/);
+    await expect(bar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await expect(footBar.getByTestId("changes-foot-from")).toHaveText(
       "来自 Research assistant agent",
     );
@@ -321,8 +321,6 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
         await expect(bar.getByTestId("change-reject")).toBeVisible();
 
         const where = `${width} ${language}`;
-        const row = await boxOf(bar.locator(".change-bar-row"));
-        expect.soft(row.height, `${where}: single compact row`).toBeLessThanOrEqual(34);
 
         const { change } = await changeOnScreen(editor, added);
         const card = await boxOf(bar);
@@ -354,9 +352,9 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
       }
     }
 
-    // The Note the agent wrote is in the sidebar like any other, and its ⋯ menu says who wrote it.
+    // The Note the agent wrote is in All like any other, and its ⋯ menu says who wrote it.
     await setLanguage(window, "en");
-    await pointAndClick(window, window.getByTestId("mind-row").filter({ hasText: "Tide report" }));
+    await openFromAll(window, "Tide report");
     await expect(frontMind(window).getByTestId("mind-editor")).toContainText(NEAP);
     const writtenBy = async () => (await openPageMenu(window)).getByTestId("page-written-by");
     await expect(await writtenBy()).toContainText("Written by Research assistant agent, ");

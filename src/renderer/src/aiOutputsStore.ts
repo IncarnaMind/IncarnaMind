@@ -77,19 +77,6 @@ export function useAiOutputsSubscription(options?: { report?: boolean }): void {
   }, [report]);
 }
 
-/** Resolves a requested 1-based version on `item`, falling back to its latest version. */
-export function resolveOutputVersion(
-  item: AiOutput,
-  requested: number | null | undefined,
-): AiOutputVersion | null {
-  if (item.versions.length === 0) return null;
-  if (typeof requested === "number") {
-    const exact = item.versions.find((each) => each.version === requested);
-    if (exact) return exact;
-  }
-  return item.versions.at(-1) ?? null;
-}
-
 /** One entry per item made or changed by `turnId`, carrying the version created in that turn. */
 export function outputsForTurn(
   items: readonly AiOutput[],

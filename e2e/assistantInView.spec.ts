@@ -49,7 +49,7 @@ async function placeAs(window: Page, place: Place) {
 }
 
 /** Whether a box lies inside the thread's own, with a pixel to spare. */
-const inThread = (window: Page, target: Locator) =>
+const inThread = (_window: Page, target: Locator) =>
   target.evaluate((el, thread) => {
     const box = el.getBoundingClientRect();
     const view = (
@@ -70,6 +70,7 @@ async function start({ task }: { task: boolean }) {
     fakeChat: true,
     scriptedTasks: true,
     home: folder,
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

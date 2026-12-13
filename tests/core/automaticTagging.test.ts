@@ -8,11 +8,18 @@
 import { APICallError } from "ai";
 import { describe, expect, test, vi } from "vitest";
 import type { Core, SaveChatProviderInput } from "../../src/core";
-import { createTempDataFolder, startCore, turnOnAutomaticTagging } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  startCore,
+  turnOnAutomaticTagging,
+} from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { classifierModel } from "../helpers/library";
 import { scriptedModels } from "../helpers/models";
 import { proposedTagNamesOf, taggingModel, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const ANTHROPIC: SaveChatProviderInput = {
   kind: "anthropic",

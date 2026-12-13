@@ -1,5 +1,5 @@
 export const messages = {
-  "privacy.aiUse.body": "Records what AI wrote and checked.",
+  "privacy.aiUse.body": "Records what AI wrote, answered, searched and checked.",
   "privacy.aiUse.clear": "Clear record",
   "privacy.aiUse.cleared": "Cleared the AI use record.",
   "privacy.aiUse.entries": "Entries: {count}",

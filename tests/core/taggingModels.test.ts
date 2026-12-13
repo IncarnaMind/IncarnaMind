@@ -12,6 +12,7 @@ import { installedOllamaModels } from "../../src/core/providers/ollama";
 import { answerEnded } from "../helpers/citations";
 import {
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   queryDatabase,
   startCore,
   turnOnAutomaticTagging,
@@ -24,6 +25,8 @@ import { note, question, writeMind } from "../helpers/minds";
 import { scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { proposedTagNamesOf, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const ANTHROPIC = "https://api.anthropic.com";
 const OPENROUTER = "https://openrouter.ai";

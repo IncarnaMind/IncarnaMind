@@ -52,7 +52,7 @@ export interface CheckItemsOptions {
   cancel(requestId: string): void;
   runningBuiltIn(): RunningNoteCheck[];
   ownAi: {
-    check(targetId: string, pairingId?: string): Promise<OwnAiCheckStart>;
+    check(targetId: string, pairingId?: string, again?: boolean): Promise<OwnAiCheckStart>;
     checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
     stop(targetId: string): void;
     stopReply(turnId: string): void;
@@ -77,6 +77,7 @@ export function createCheckItems(options: CheckItemsOptions) {
    * (while its check document is made, or its model asked about) still stops it.
    */
   const presses = new Map<string, { key: string; stop: AbortController }>();
+  const making = new Map<string, Promise<FileCheckMade>>();
 
   const versionOf = (item: Extract<CheckItem, { kind: "file" }>) =>
     item.contentHash ?? options.document(item.documentId).contentHash;
@@ -113,10 +114,20 @@ export function createCheckItems(options: CheckItemsOptions) {
       if (hash !== document.contentHash) {
         return { kind: "refused", made: { ok: false, reason: "unreadable" } };
       }
-      const made = await options.makeCheck({
-        documentId: document.id,
-        ...(document.kind === "xlsx" && { allSheets: true }),
-      });
+      const key = `${document.id}:${hash}`;
+      let pending = making.get(key);
+      if (!pending) {
+        pending = options
+          .makeCheck({
+            documentId: document.id,
+            ...(document.kind === "xlsx" && { allSheets: true }),
+          })
+          .finally(() => {
+            if (making.get(key) === pending) making.delete(key);
+          });
+        making.set(key, pending);
+      }
+      const made = await pending;
       if (!made.ok) return { kind: "refused", made };
       targetId = made.targetId;
     }
@@ -174,6 +185,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         if (appRuns.get(targetId) === input.requestId) appRuns.delete(targetId);
       }
     }
+    if (stop.aborted) return { kind: "own-ai", targetId, start: { kind: "stopped" } };
     return withOwnAi(targetId, await options.ownAi.check(targetId, pairingId));
   }
 
@@ -231,6 +243,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       const pairingId = optionalText(input.pairingId);
       const requestId = optionalText(input.requestId) ?? randomUUID();
       const allDocuments = input.allDocuments === true;
+      const again = input.again === true;
       const model = parseModel(input.model);
       if (item.kind === "file") {
         return pressed(item, requestId, (stop) =>
@@ -251,10 +264,17 @@ export function createCheckItems(options: CheckItemsOptions) {
           checkWhole(item.mindId, { requestId, allDocuments, model }, pairingId, stop),
         );
       }
-      if (pairingId === undefined && !(await options.noModelSetUp())) {
-        return { kind: "app", targetId: item.mindId, result: null };
-      }
-      return withOwnAi(item.mindId, await options.ownAi.check(item.mindId, pairingId));
+      return pressed(item, requestId, async (stop) => {
+        if (pairingId === undefined && !(await options.noModelSetUp())) {
+          if (stop.aborted) {
+            return { kind: "app", targetId: item.mindId, result: { kind: "cancelled" } };
+          }
+          return { kind: "app", targetId: item.mindId, result: null };
+        }
+        if (stop.aborted)
+          return { kind: "own-ai", targetId: item.mindId, start: { kind: "stopped" } };
+        return withOwnAi(item.mindId, await options.ownAi.check(item.mindId, pairingId, again));
+      });
     },
 
     /** Stops the item's check, whoever runs it: what is done stays. */

@@ -150,10 +150,23 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
       trace.firstText();
     if (kind !== "tool_call" && kind !== "tool_call_update") return;
     const meta = object(update._meta);
+    const gooseMeta = object(object(meta.goose).toolCall);
     const raw = object(update.rawInput);
     const name =
-      text(update.name) || text(meta.toolName) || text(raw.tool) || text(update.kind) || "tool";
-    if (name.startsWith("incarnamind_") || name.startsWith("mcp__incarnamind__")) {
+      text(update.name) ||
+      text(meta.toolName) ||
+      text(gooseMeta.toolName) ||
+      text(raw.tool) ||
+      text(update.title) ||
+      text(update.kind) ||
+      "tool";
+    const isOurServer =
+      name.startsWith("incarnamind_") ||
+      name.startsWith("mcp__incarnamind__") ||
+      name.startsWith("mcp_incarnamind_note_") ||
+      name.startsWith("Run mcp_incarnamind_note_") ||
+      text(gooseMeta.extensionName) === "incarnamind_note";
+    if (isOurServer) {
       trace.firstTool();
       return;
     }

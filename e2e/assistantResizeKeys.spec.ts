@@ -74,7 +74,7 @@ const PRESSES = [
 for (const { name, shift, held, presses, step } of PRESSES) {
   test(`the assistant's resize line moves by exactly what is pressed, wider with ← and narrower with →, keys ${name}, on a slow computer`, async () => {
     test.setTimeout(120_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     // With no model and no AI there is no assistant (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -55,7 +56,7 @@ const SPRING = "Spring tides come at new and full moon, when the Sun and the Moo
 const NEAP = "Neap tides come in between, at the quarter moons.";
 
 test("“write a summary page” makes the page with the summary applied, “make it longer” changes it applied too, each Answer's line says so with Undo, and each request is one step of Undo", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -141,7 +142,7 @@ test("“write a summary page” makes the page with the summary applied, “mak
 });
 
 test("two edits of the same text in one turn revise in place, with one Undo for the whole turn", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -165,7 +166,7 @@ test("two edits of the same text in one turn revise in place, with one Undo for 
 });
 
 test("typed elsewhere after “make it longer”, the line goes and the Answer's Undo says why it can't undo, in English and Chinese; ⌘K doesn't offer the whole edit's Undo", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -207,7 +208,7 @@ test("typed elsewhere after “make it longer”, the line goes and the Answer's
 });
 
 test("an Answer written again replaces what it applied with what it writes now, and its card can undo it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -266,7 +267,7 @@ const NOTES = [
 ];
 
 test("a rewrite that would take out most of the User's own text waits, in English and Chinese: Apply applies it as one step of Undo, and Discard leaves the text", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 860);
@@ -331,7 +332,7 @@ test("a rewrite that would take out most of the User's own text waits, in Englis
 
 // Value: protects=Accept on the assistant's rewrite held back saves a Checkpoint before it replaces the User's text (#2796); fails_when=their text is replaced with no new version in History; why_new=the held-rewrite test never read History; seam=none; no_claim=real-model rewrite quality (scripted model).
 test("Apply on the assistant's rewrite held back saves a version first, so the User's text can be brought back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 860);
@@ -392,7 +393,7 @@ async function askClosingTarget(window: Page, question: string, other: string) {
   await expect(window.getByTestId("assistant-question")).toHaveCount(before + 1);
   await expect(window.getByTestId("assistant-question").last()).toContainText(question);
   await window.keyboard.press("ControlOrMeta+w");
-  await pointAndClick(window, window.getByTestId("sidebar").getByText(other, { exact: true }));
+  await openFromAll(window, other);
   return pending;
 }
 
@@ -429,7 +430,7 @@ const applicationPresentations = (window: Page): Promise<Presentation[]> =>
   );
 
 test("a section added and a rewrite of the User's text beside it both apply, in one line", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -448,7 +449,7 @@ test("a section added and a rewrite of the User's text beside it both apply, in 
 });
 
 test("asked to write in a Mind not in view, the assistant opens it in a tab beside the one in view and writes there, applied", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -478,7 +479,7 @@ test("asked to write in a Mind not in view, the assistant opens it in a tab besi
 
 // Value: protects=unopened destructive rewrites wait for the User; fails_when=core accepts early or Apply/Discard breaks; why_new=held e2e used an open editor; seam=none; no_claim=real-model rewrite quality (scripted model)
 test("an unopened destructive rewrite waits, then Discard and Apply each keep their one-step behavior", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -526,7 +527,7 @@ test("an unopened destructive rewrite waits, then Discard and Apply each keep th
 
 // Value: protects=a section and rewrite applied in a Note that isn't open, then safe core Undo after later typing; fails_when=stale Undo overwrites writing; why_new=core e2e changed only appended text; seam=none; no_claim=real-model content (scripted model)
 test("an unopened section and rewrite applies without opening its tab, and later typing disables core Undo", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -563,7 +564,7 @@ test("an unopened section and rewrite applies without opening its tab, and later
 
 // Value: protects=core-applied re-ask replaces exactly once; fails_when=stale Undo races new writing or duplicates text; why_new=regeneration used editor-owned steps; seam=none; no_claim=real-model regeneration (scripted model)
 test("a core-applied Answer can be written again without losing or duplicating text", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -616,7 +617,7 @@ test("a core-applied Answer can be written again without losing or duplicating t
 });
 
 test("a change in a Mind that isn't open applies in the core and survives a restart", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -640,11 +641,8 @@ test("a change in a Mind that isn't open applies in the core and survives a rest
   await window.keyboard.press("ControlOrMeta+w");
   await forceQuit(app);
 
-  const restarted = await launchApp(dataDir, { fakeChat: true });
-  await pointAndClick(
-    restarted.window,
-    restarted.window.getByTestId("sidebar").getByText("Project plan", { exact: true }),
-  );
+  const restarted = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  await openFromAll(restarted.window, "Project plan");
   await expect(restarted.window.getByTestId("mind-editor").locator(":scope > p")).toHaveText([
     "Hire a designer.",
     "a note about the meeting",
@@ -669,7 +667,7 @@ test("a change in a Mind that isn't open applies in the core and survives a rest
 });
 
 test("a reply that claims a write no call made is asked for once more, then stays with a line under it saying nothing was written, with Try again, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 860);
@@ -699,7 +697,7 @@ test("a reply that claims a write no call made is asked for once more, then stay
 test("a summary written with no Citation after a search is refused once, and written again as it was, the line under the Answer says it has none, with Try again, in English and Chinese (#1415)", async () => {
   const lease = join(sources, "Lease Harbour Street.md");
   await writeFile(lease, "# Harbour Street\n\nThe monthly rent for unit 1 is €900.\n");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 860);

@@ -1,5 +1,5 @@
 import { askToFix } from "../askAboutNote";
-import { agentsToAsk, askAgent, noModel } from "../askYourAi";
+import { agentsToAsk, askAgent } from "../askYourAi";
 import { fixesFree } from "../checks";
 import {
   openNoteHistory,
@@ -14,6 +14,7 @@ import {
   noteAskShownNow,
   useNoteAsks,
 } from "../ownAiInNote";
+import { ownAiOnlyNow } from "../ownAiPanel";
 import { useRequests } from "../requests";
 import { askableAt, askedSentenceOf, askedSentences } from "../unsupportedFixes";
 import { noteHandle } from "./handles";
@@ -57,7 +58,7 @@ function withNoteToAsk() {
   const note = noteHandle.current;
   const [agent] = note ? agentsToAsk(note.mindId) : [];
   // The Note's own input is where it is asked about, which "mind.askInNote" puts the keyboard in.
-  return note && agent && noModel() && !noteAskShownNow(note.mindId)
+  return note && agent && ownAiOnlyNow() && !noteAskShownNow(note.mindId)
     ? { mindId: note.mindId, agent }
     : null;
 }

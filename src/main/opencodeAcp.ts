@@ -35,10 +35,11 @@ import {
   OPENCODE_CHECK_AGENT,
   OPENCODE_STANDALONE_ENV,
   type OPENCODE_UNASKED_MODE,
+  type OpenCodePermissionState,
   openCodeIsolatedCheckEnv,
   openCodeMcpServerFor,
   opencodeVersion,
-  readOpenCodePermissions,
+  readOpenCodePermissionState,
   verifyOpenCodeConfigIsolation,
   verifyOpenCodeSealedPermissions,
 } from "./opencode";
@@ -46,7 +47,6 @@ import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
   directOurOpenCodeTool,
-  isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
   openCodeToolName,
@@ -54,11 +54,11 @@ import {
   refusalOfOpenCode,
 } from "./opencodeAsks";
 import { createOpenCodeHelpers } from "./opencodeHelpers";
+import { OPENCODE_INSTRUCTIONS } from "./opencodeInstructions";
 
 const SERVER = "incarnamind_note";
 const RUN_FOLDER_PREFIX = "incarnamind-opencode-";
 const RUN_MARK = ".incarnamind-opencode-run";
-const INSTRUCTIONS_FILE = ".incarnamind-opencode-instructions.md";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -121,7 +121,7 @@ export interface OpenCodeConversation extends AcpConversationRun {
     inheritedConfigContent: string,
     version: string,
     signal: AbortSignal,
-  ): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined>;
+  ): Promise<OpenCodePermissionState | typeof OPENCODE_UNASKED_MODE | null | undefined>;
 }
 
 export function bindOpenCodeTurnCallbacks(
@@ -161,7 +161,7 @@ export function bindOpenCodeTurnCallbacks(
             reportedVersion,
             signal,
           )
-        : readOpenCodePermissions(
+        : readOpenCodePermissionState(
             run.path,
             run.cwd,
             activeAgent,
@@ -184,7 +184,7 @@ async function prepareOpenCodeRun(
     return { kind: "failed", reason: "bad-config" };
   }
   // OpenCode adds a system update to its prompt on resume when the instructions' path changes.
-  const instructionsFile = join(run.cwd, INSTRUCTIONS_FILE);
+  const instructionsFile = join(run.cwd, OPENCODE_INSTRUCTIONS);
   if (hasOpenCodeSubstitution(instructionsFile)) {
     console.warn("OpenCode run stopped: its instructions' path holds an OpenCode substitution.");
     return { kind: "failed", reason: "unusable-path" };
@@ -200,7 +200,7 @@ async function prepareOpenCodeRun(
 
   try {
     await writeFile(join(scratch, RUN_MARK), "", { mode: 0o600 });
-    const draft = join(run.cwd, `${INSTRUCTIONS_FILE}.${randomUUID()}`);
+    const draft = join(run.cwd, `${OPENCODE_INSTRUCTIONS}.${randomUUID()}`);
     try {
       await writeFile(draft, run.instructions, { mode: 0o600, flag: "wx" });
       await rename(draft, instructionsFile);
@@ -310,6 +310,7 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
   agent: "OpenCode",
   serverName: SERVER,
   defaultMode: "build",
+  permissionModes: { actsModes: new Set(["never"]), inspectsActsMode: true },
   conversationOnlyTools: OPENCODE_CONVERSATION_ONLY_TOOLS,
   classifyError: classifyOpenCodeError,
   isMissingSession: isMissingOpenCodeSession,
@@ -317,7 +318,6 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
     mergeToolCall: mergeOpenCodeToolCall,
     toolNameOf: openCodeToolName,
     directOurTool: directOurOpenCodeTool,
-    isDirectOurServer: isDirectOurOpenCodeServer,
     isOnlyOurServer: isOnlyOurOpenCodeServer,
     actionOfTool: actionOfOpenCodeTool,
     allowOnce: allowOnceOfOpenCode,

@@ -47,7 +47,7 @@ const READING = '[data-testid="assistant-answer-text"] p';
 for (const language of ["en", "zh-CN"] as const) {
   test(`the thread fades the line its foot cuts, whole, and nothing at its end (${language}, 900 and 1,440 px)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 640);
     await dismissChatSetup(window);
     await connectLocalChatModel(window);

@@ -137,6 +137,9 @@ describe("a label that says Back to", () => {
     // screen or Mind is left.
     "composer.scope.back": "a narrowed Search scope back to the one it narrowed",
     "composer.scope.backAll": "a narrowed Search scope back to All Documents",
+    // An older version opens read-only in the same tab, and this returns to the current version
+    // in place without leaving the tab (#4171).
+    "versions.bar.back": "an older version shown in place returning to the current version",
   };
   const BACK_TO = { en: /^[←<\s]*Back to\b/i, "zh-CN": /^[←<\s]*返回(?!$)/u } as const;
 

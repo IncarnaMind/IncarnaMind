@@ -160,10 +160,12 @@ export function CallHelpToggle() {
 export function MeetingLines({
   meeting,
   cards = false,
+  hideMicPaused = false,
   fallback,
 }: {
   meeting: Meeting;
   cards?: boolean;
+  hideMicPaused?: boolean;
   fallback?: ReactNode;
 }) {
   const t = useT();
@@ -205,7 +207,7 @@ export function MeetingLines({
       ...(meeting.sources.system !== "unavailable" && { action: settings("system") }),
     });
   }
-  if (meeting.microphonePausedAtMs !== null) {
+  if (meeting.microphonePausedAtMs !== null && !hideMicPaused) {
     lines.push({
       key: "microphone-paused",
       text: t("meetings.mic.pausedSince", { time: clockTime(meeting.microphonePausedAtMs) }),

@@ -39,6 +39,7 @@ function installDom() {
   Object.defineProperty(document, "implementation", {
     value: { createHTMLDocument: () => document },
   });
+  Object.assign(document.defaultView, { location: { search: "?testAssistantPanel=1" } });
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", document.defaultView);
   vi.stubGlobal("requestAnimationFrame", () => 0);

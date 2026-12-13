@@ -693,4 +693,37 @@ describe("Side-by-side Citation spacing and hidden joined chips", () => {
       { text: " ", className: "citation-gap-space" },
     ]);
   });
+
+  test("renumbers and regroups immediately when Backspace joins two paragraphs", () => {
+    let state = stateWith([
+      paragraph("a", text("First"), placed("tides", 2)),
+      paragraph("b", placed("tides", 2), text(" second")),
+    ]);
+    expect(
+      numberedCitations(state).map((each) => ({ number: each.number, shownBy: each.shownBy })),
+    ).toEqual([
+      { number: 1, shownBy: 0 },
+      { number: 1, shownBy: 1 },
+    ]);
+
+    const boundary = state.doc.child(0).nodeSize;
+    state = state.apply(state.tr.join(boundary));
+
+    expect(
+      numberedCitations(state).map((each) => ({ number: each.number, shownBy: each.shownBy })),
+    ).toEqual([
+      { number: 1, shownBy: 0 },
+      { number: 1, shownBy: 0 },
+    ]);
+    const groups = (
+      state.plugins[0]?.getState(state) as { decorations: DecorationSet } | undefined
+    )?.decorations
+      .find()
+      .map((each) => each.spec.citationGroup as CitationGroup | undefined)
+      .filter((each) => each !== undefined);
+    expect(groups).toEqual([
+      { key: "a:1", shows: true, members: ["a:1", "a:2"] },
+      { key: "a:2", shows: false, members: [] },
+    ]);
+  });
 });

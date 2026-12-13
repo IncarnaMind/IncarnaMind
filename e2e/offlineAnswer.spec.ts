@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -61,6 +62,7 @@ for (const language of ["en", "zh-CN"] as const) {
       fakeChat: true,
       home: sources,
       ollama: "http://127.0.0.1:9",
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, 900, 700);
@@ -162,6 +164,7 @@ for (const language of ["en", "zh-CN"] as const) {
       fakeChat: true,
       home: sources,
       ollama: "http://127.0.0.1:9",
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, 900, 700);
@@ -205,6 +208,7 @@ test("an Answer written into a Note says it is offline, with its own Question's 
     fakeChat: true,
     home: sources,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 900, 700);
@@ -236,7 +240,7 @@ test("an Answer written into a Note says it is offline, with its own Question's 
     await mindWrittenBefore(window, "Whale note", [
       { question: "Where do the whales sing?", answer: "", failed: failedAnswer },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Offline note" }).click();
+    await openFromAll(window, "Offline note", false);
     const failed = window.getByTestId("mind-editor").getByTestId("answer-error");
     await expect(failed).toHaveAttribute("data-error-kind", "network");
     await setOnline(window, false);
@@ -324,6 +328,7 @@ test("offline, a Folder scope narrows the passages to what it holds (#763)", asy
     fakeChat: true,
     home: sources,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 900, 700);
@@ -349,6 +354,7 @@ test("offline, a Note inside a wall reads the work kept inside it, and not the o
     fakeChat: true,
     home: sources,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 900, 700);
@@ -358,11 +364,7 @@ test("offline, a Note inside a wall reads the work kept inside it, and not the o
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await core.createMind({ title: "Inside work", folderId });
     }, groupId);
-    // A Folder made through the core starts folded: unfold it to reach the Note inside.
-    const folder = window.getByTestId("library-folder").filter({ hasText: "Client work" });
-    await folder.click();
-    await expect(folder).toHaveAttribute("data-expanded", "true");
-    await window.getByTestId("mind-list-item").filter({ hasText: "Inside work" }).click();
+    await openFromAll(window, "Inside work", false);
     await expect(window.getByTestId("mind-editor")).toBeVisible();
     await window.getByTestId("mind-editor").focus();
     const error = await askFailing(window, "Do the tide tables and the lease say no connection?");

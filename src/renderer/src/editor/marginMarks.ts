@@ -13,6 +13,19 @@ export const MARK_HEIGHT = 18;
 export const MARK_GAP = 4;
 /** A mark that would end nearer than this to the pane's edge goes under the line's first. */
 export const EDGE_GAP = 8;
+/** Furthest a margin check mark may reach when Change Cards stand in the same margin (#3655). */
+export const MARGIN_CARDS_EDGE = 56;
+/** Right edge for margin check marks: stays clear of Change Cards when they sit beside the Note. */
+export function marginCheckEdge(
+  column: HTMLElement,
+  paneRight: number | undefined,
+  rect: DOMRect,
+): number {
+  const natural = (paneRight ?? rect.right) - rect.left - EDGE_GAP;
+  return column.parentElement?.hasAttribute("data-margin-cards")
+    ? Math.min(natural, MARGIN_CARDS_EDGE)
+    : natural;
+}
 /** A plain ✓'s width before it has rendered: 3px padding, its 11px icon and 5px padding. */
 export const PLAIN_MARK_WIDTH = 19;
 
@@ -110,7 +123,35 @@ export function placeMarginMarks(marks: readonly MarkLine[], room: MarginRoom): 
   return spots;
 }
 
-/** The order a check's marks appear in: top to bottom, then left to right within a line. */
-export function revealOrder<T extends { top: number; left: number }>(marks: readonly T[]): T[] {
-  return [...marks].sort((a, b) => a.top - b.top || a.left - b.left);
+/** Finds a rendered margin mark button by its `data-mark-key` without CSS escaping. */
+export function markButtonFor(layer: HTMLElement | null, key: string): HTMLButtonElement | null {
+  if (!layer) return null;
+  for (const child of layer.children) {
+    if (child instanceof HTMLButtonElement && child.dataset.markKey === key) return child;
+  }
+  return null;
+}
+
+/**
+ * Places file-check margin marks left of their block, staggering horizontally by `room` whenever
+ * another placed mark overlaps vertically (`|a.top - b.top| < MARK_HEIGHT`) and horizontally.
+ */
+export function layoutFileMarks<T>(
+  entries: readonly { item: T; top: number; blockLeft: number }[],
+  room: number,
+): { item: T; top: number; left: number }[] {
+  const placed: { item: T; top: number; left: number }[] = [];
+  for (const entry of entries) {
+    let left = Math.round(entry.blockLeft - room);
+    while (
+      placed.some(
+        (other) =>
+          Math.abs(other.top - entry.top) < MARK_HEIGHT && Math.abs(other.left - left) < room,
+      )
+    ) {
+      left -= room;
+    }
+    placed.push({ item: entry.item, top: entry.top, left });
+  }
+  return placed;
 }

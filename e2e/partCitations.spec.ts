@@ -23,9 +23,9 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 import { pdfText } from "./pdfText";
 
 /**
@@ -152,9 +152,9 @@ for (const language of ["en", "zh-CN"] as const) {
     const { first, second, sentence, sources: texts, quotes } = CASES[language];
     await writeFile(join(sources, "Revenue.txt"), texts[0]);
     await writeFile(join(sources, "Costs.txt"), texts[1]);
-    const { app, window } = await launchApp(data, { fakeChat: true });
+    const { app, window } = await launchApp(data);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await addDocuments(window, [join(sources, "Revenue.txt"), join(sources, "Costs.txt")]);
     const documents = await window.evaluate(() =>

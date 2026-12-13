@@ -68,9 +68,9 @@ export function AnswerText({
   figureRuns = [],
   label,
   streaming,
-  regenerate,
-  judged,
-  onOpenTable,
+  regenerate = null,
+  judged = null,
+  onOpenTable = null,
   uncited = NONE,
 }: {
   answerId: string;
@@ -78,11 +78,11 @@ export function AnswerText({
   figureRuns?: readonly RetainedFigureAnalysis[];
   label: string;
   streaming: boolean;
-  /** Writes the Answer again. */
-  regenerate(): void;
-  /** The Answer itself, whose sentences are judged and can be checked again. */
-  judged: JudgedAnswer;
-  onOpenTable(table: NodeJSON): void;
+  /** Writes the Answer again; null in a read-only view. */
+  regenerate?: (() => void) | null;
+  /** The Answer itself, whose sentences are judged and can be checked again; null in a read-only view. */
+  judged?: JudgedAnswer | null;
+  onOpenTable?: ((table: NodeJSON) => void) | null;
   /** Its sentences with no Citation its judgement found the Passages it read don't back (#3410). */
   uncited?: readonly UncitedCheck[];
 }) {
@@ -169,7 +169,14 @@ export function AnswerText({
         <PictureSurfaceContext.Provider value="answer">
           <div ref={frame} className="assistant-answer-frame">
             <EditorContent editor={editor} />
-            <OpenAsTable frame={frame} editor={editor} streaming={streaming} onOpen={onOpenTable} />
+            {onOpenTable && (
+              <OpenAsTable
+                frame={frame}
+                editor={editor}
+                streaming={streaming}
+                onOpen={onOpenTable}
+              />
+            )}
           </div>
         </PictureSurfaceContext.Provider>
       </JudgedAnswerContext.Provider>

@@ -44,7 +44,6 @@ export const messages = {
   "deleted.lost.transcript": "其中会议的转写稿也将彻底删除。",
   "deleted.lost.transcript.one": "会议的转写稿也将彻底删除。",
   "deleted.more": "“{name}”的更多操作",
-  "deleted.name": "名称",
   "deleted.restore": "恢复",
   "deleted.restore.count": "恢复 {count} 项",
   "deleted.select": "选择“{name}”",

@@ -120,7 +120,10 @@ export function ReferencesLine({
     const open = shown ?? looked.some((reference) => NEEDS_A_LOOK.has(reference.mark));
     return (
       <>
-        <div className="mind-verify" data-testid="references-line">
+        <div
+          className={`mind-verify${open ? " mind-verify--sticky" : ""}`}
+          data-testid="references-line"
+        >
           <span data-testid="references-done" className="mind-verify-done">
             <span>
               {looked.length < total
@@ -136,8 +139,7 @@ export function ReferencesLine({
               </span>
             ))}
           </span>
-          <span className={AFTER_DOT}>
-            {dot}
+          <span className="mind-verify-actions">
             <button
               type="button"
               data-testid="references-toggle"
@@ -147,9 +149,6 @@ export function ReferencesLine({
             >
               {t(open ? "references.hide" : "references.show")}
             </button>
-          </span>
-          <span className={AFTER_DOT}>
-            {dot}
             <button
               type="button"
               data-testid="references-again"

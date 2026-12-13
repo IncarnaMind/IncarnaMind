@@ -44,6 +44,7 @@ import {
   MARGIN,
   PAPER,
 } from "../pageDefaults";
+import * as tableXml from "../tableDimensions";
 import { changeKey, isBlank, markRun } from "./citations";
 import type { ExportLabels } from "./labels";
 import { latexToOmml, MATH_NAMESPACE } from "./math";
@@ -678,7 +679,7 @@ export class DocxWriter {
       case "rule":
         return paragraph({ indent, bottomBorder: true }, "");
       case "table":
-        return this.table(block.rows, context, block.widths);
+        return this.table(block.rows, context, block);
       case "image":
         return paragraph({ style: context.style, indent }, this.image(block.image, context));
       case "chart":
@@ -979,42 +980,34 @@ export class DocxWriter {
   private table(
     rows: readonly TableCell[][],
     context: Context,
-    widths?: readonly number[],
+    dimensions?: tableXml.TableDimensions & { widths?: readonly number[] },
   ): string {
     if (rows.length === 0) return "";
     const layout = tableLayout(rows);
     const { columns } = layout;
     const available = Math.max(1, Math.floor(context.width - context.indent));
-    const shares =
-      widths && widths.length === columns && widths.every((width) => width > 0) ? widths : null;
-    const total = shares ? shares.reduce((sum, width) => sum + width, 0) : columns;
-    const sizes = Array.from({ length: columns }, (_unused, at) =>
-      Math.max(1, Math.floor((available * (shares?.[at] ?? 1)) / total)),
+    const style = `<w:tblStyle w:val="${escapeXml(this.styles.tableGrid)}"/>`;
+    const { sizes, openXml } = tableXml.docxTableOpen(
+      style,
+      columns,
+      available,
+      context.indent,
+      dimensions,
     );
-    if (shares) {
-      const used = sizes.reduce((sum, size) => sum + size, 0);
-      sizes[columns - 1] = Math.max(1, (sizes[columns - 1] ?? 1) + available - used);
-    }
-    const tableWidth = sizes.reduce((sum, size) => sum + size, 0);
-    const span = (at: number, colspan: number) =>
-      sizes.slice(at, at + colspan).reduce((sum, size) => sum + size, 0);
-    const cell = (content: string, colspan: number, header: boolean, merge: string, at: number) =>
-      `<w:tc><w:tcPr><w:tcW w:w="${span(at, colspan)}" w:type="dxa"/>${colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : ""}${merge}${header ? '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>' : ""}</w:tcPr>${content}</w:tc>`;
-
-    let xml = `<w:tbl><w:tblPr><w:tblStyle w:val="${escapeXml(this.styles.tableGrid)}"/><w:tblW w:w="${tableWidth}" w:type="dxa"/>${context.indent ? `<w:tblInd w:w="${context.indent}" w:type="dxa"/>` : ""}</w:tblPr>`;
-    xml += `<w:tblGrid>${sizes.map((size) => `<w:gridCol w:w="${size}"/>`).join("")}</w:tblGrid>`;
+    let xml = openXml;
     layout.rows.forEach((slots, index) => {
       const header = (rows[index] as TableCell[]).every((each) => each.header);
-      xml += `<w:tr>${header ? "<w:trPr><w:tblHeader/></w:trPr>" : ""}`;
+      xml += `<w:tr>${tableXml.docxRowPrXml(header, dimensions?.rowHeights?.[index], dimensions?.rowHeightRules?.[index])}`;
       let at = 0;
       for (const { cell: each, continued } of slots) {
         if (!each) {
-          xml += cell("<w:p/>", 1, false, "", at);
+          xml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
           at++;
           continue;
         }
         const merge =
           each.rowspan > 1 ? (continued ? "<w:vMerge/>" : '<w:vMerge w:val="restart"/>') : "";
+        const cellWidth = sizes.slice(at, at + each.colspan).reduce((sum, size) => sum + size, 0);
         const content = continued
           ? "<w:p/>"
           : this.blocks(each.content, {
@@ -1022,21 +1015,23 @@ export class DocxWriter {
               style: null,
               listDepth: 0,
               bold: each.header,
-              width: span(at, each.colspan),
+              width: cellWidth,
               align: each.align,
               pending: context.pending,
             });
         // A cell ends with a paragraph.
-        xml += cell(
+        xml += tableXml.docxTableCellXml(
           content.endsWith("</w:p>") ? content : `${content}<w:p/>`,
+          sizes,
+          at,
           each.colspan,
           each.header,
           merge,
-          at,
         );
         at += each.colspan;
       }
-      for (; at < columns; at++) xml += cell("<w:p/>", 1, false, "", at);
+      for (; at < columns; at++)
+        xml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
       xml += "</w:tr>";
     });
     return `${xml}</w:tbl>`;

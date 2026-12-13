@@ -8,7 +8,9 @@
  */
 import { expect, test } from "vitest";
 import { LIBRARY_DEFAULTS, sortingSwitchOn } from "../../src/shared/libraryModels";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
+
+enableBackgroundTaggingForTests();
 
 const ANTHROPIC = "https://api.anthropic.com";
 

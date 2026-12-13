@@ -12,9 +12,9 @@ import { useCanvases } from "../../canvases";
 import { useT } from "../../i18n";
 import { showNoteChange, useWaitingChanges } from "../../mindChanges";
 import { turnBlocksKey, useNamedChanges } from "../../namedChanges";
+import { openItem } from "../../openItem";
 import { type NoteTrail, setColumnOpen } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { openCanvasTab } from "../artifacts/artifact-open";
 import { ArtifactReplyCard } from "./ArtifactReplyCard";
 import { madeKind } from "./madeSteps";
 import { SavedFileCard } from "./SavedFileCard";
@@ -519,7 +519,7 @@ export function TurnArtifactCards({
           ? undefined
           : () => {
               if (inPanel) setColumnOpen(false);
-              openCanvasTab(card.canvasId);
+              openItem({ kind: "canvas", id: card.canvasId });
             };
         return (
           <ArtifactReplyCard

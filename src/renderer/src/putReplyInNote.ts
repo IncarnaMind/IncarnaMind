@@ -28,6 +28,7 @@ export async function putReplyInNote(
     text: string;
     citations: readonly NoteCitation[];
     checkDoc: Uint8Array | null;
+    agent?: string | null;
     modelId?: string | null;
   },
 ): Promise<boolean> {
@@ -74,6 +75,7 @@ export async function putReplyInNote(
         kind: "answer-added",
         providerId: null,
         modelId: reply.modelId ?? null,
+        ...(reply.agent ? { agent: reply.agent } : {}),
         characters: textLength(checked),
         blockIds: ids,
       },

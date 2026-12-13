@@ -10,7 +10,10 @@ const mockState = vi.hoisted(() => ({
   language: "en" as Language,
   meetingSummaryRoute: null as string | null,
   meetingNotesAgentId: null as string | null,
+  chatModel: null as { providerId: string; modelId: string } | null,
   agents: [] as AgentPairing[] | null,
+  askableAgents: null as AgentPairing[] | null,
+  hostedAgents: null as AgentPairing[] | null,
   disconnectedNames: {} as Record<string, string>,
   updateSettings: vi.fn(async (_patch: unknown) => undefined),
   openSettings: vi.fn(),
@@ -29,6 +32,9 @@ vi.mock("../../src/renderer/src/store", () => ({
           meetingSummaryRoute: mockState.meetingSummaryRoute,
           meetingNotesAgentId: mockState.meetingNotesAgentId,
         },
+        user: {
+          chatModel: mockState.chatModel,
+        },
       },
       chatReadiness: null,
       updateSettings: mockState.updateSettings,
@@ -38,7 +44,8 @@ vi.mock("../../src/renderer/src/store", () => ({
 
 vi.mock("../../src/renderer/src/askYourAi", () => ({
   useReadAgentsToAsk: () => undefined,
-  useAgentsToAskRead: () => mockState.agents,
+  useAgentsToAskRead: () => mockState.askableAgents ?? mockState.agents,
+  useNoteAgentsRead: () => mockState.hostedAgents ?? [],
 }));
 
 vi.mock("../../src/renderer/src/agentNote", () => ({
@@ -55,11 +62,16 @@ let container: HTMLElement;
 let MeetingSummarySetting: ComponentType;
 let MeetingNotesAgentSetting: ComponentType;
 
-const pairing = (id: string, name: string, client: AgentPairing["client"]): AgentPairing => ({
+const pairing = (
+  id: string,
+  name: string,
+  client: AgentPairing["client"],
+  folderIds: string[] = ["all"],
+): AgentPairing => ({
   id,
   name,
   client,
-  folderIds: [],
+  folderIds,
   propose: true,
   createdAt: "2026-11-01T00:00:00.000Z",
   lastUsedAt: null,
@@ -100,7 +112,10 @@ beforeEach(() => {
   mockState.language = "en";
   mockState.meetingSummaryRoute = null;
   mockState.meetingNotesAgentId = null;
+  mockState.chatModel = null;
   mockState.agents = [];
+  mockState.askableAgents = null;
+  mockState.hostedAgents = null;
   mockState.disconnectedNames = {};
   mockState.updateSettings.mockClear();
   mockState.openSettings.mockClear();
@@ -140,6 +155,7 @@ describe("MeetingSummarySetting", () => {
 
     mockState.meetingSummaryRoute = null;
     mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
     await act(async () => {
       root?.render(createElement(MeetingSummarySetting));
     });
@@ -161,6 +177,7 @@ describe("MeetingSummarySetting", () => {
     mockState.agents = [codex, claude];
     mockState.meetingSummaryRoute = null;
     mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
 
     await act(async () => {
       root?.render(createElement(MeetingSummarySetting));
@@ -219,5 +236,107 @@ describe("MeetingNotesAgentSetting", () => {
     expect(option.textContent).toBe("Codex (not connected)");
     expect(option.hasAttribute("disabled")).toBe(true);
     expect(byTestId("meeting-notes-agent-connect-ai")).toBeNull();
+  });
+
+  test("profile with connected AI and no app model uses the core's hosted-first candidate, not pairings[0]", async () => {
+    const goose = pairing("goose-id", "Goose", "goose", ["all"]);
+    const claude = pairing("claude-id", "Claude Code", "claude-code", ["all"]);
+    mockState.agents = [goose, claude];
+    mockState.askableAgents = [goose, claude];
+    mockState.hostedAgents = [claude];
+    mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
+
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    const select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("claude-id");
+    const labels = [...select.querySelectorAll("option")].map((o) => o.textContent);
+    expect(labels).toEqual(["Goose", "Claude Code"]);
+  });
+
+  test("says 'Depends on the note' when the core's choice varies by Note folder", async () => {
+    const goose = pairing("goose-id", "Goose", "goose", ["all"]);
+    const claude = pairing("claude-id", "Claude Code", "claude-code", ["folder-1"]);
+    mockState.agents = [goose, claude];
+    mockState.askableAgents = [goose, claude];
+    mockState.hostedAgents = [claude];
+    mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
+
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    const select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    const labels = [...select.querySelectorAll("option")].map((o) => o.textContent);
+    expect(labels).toEqual(["Depends on the note", "Goose", "Claude Code"]);
+  });
+
+  test("says 'Depends on the note' for a lone AI scoped to one folder, and names a lone all-folders AI", async () => {
+    const scopedClaude = pairing("claude-id", "Claude Code", "claude-code", ["folder-1"]);
+    mockState.agents = [scopedClaude];
+    mockState.askableAgents = [scopedClaude];
+    mockState.hostedAgents = [scopedClaude];
+    mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
+
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    let select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "Depends on the note",
+      "Claude Code",
+    ]);
+
+    const allClaude = pairing("claude-id", "Claude Code", "claude-code", ["all"]);
+    mockState.agents = [allClaude];
+    mockState.askableAgents = [allClaude];
+    mockState.hostedAgents = [allClaude];
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("claude-id");
+    expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+      "Claude Code",
+    ]);
+  });
+
+  test("says 'None ready' when pairings exist but none are askable", async () => {
+    const claude = pairing("claude-id", "Claude Code", "claude-code", []);
+    mockState.agents = [claude];
+    mockState.askableAgents = [];
+    mockState.hostedAgents = [];
+    mockState.meetingNotesAgentId = null;
+    mockState.chatModel = null;
+
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    const select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    const disabled = select.querySelector('option[value=""]') as HTMLOptionElement;
+    expect(disabled.textContent).toBe("None ready");
+    expect(disabled.hasAttribute("disabled")).toBe(true);
+  });
+
+  test("profile with an app model configured and a connected AI shows the app model first with connected AIs listed", async () => {
+    mockState.agents = [pairing("goose-id", "Goose", "goose")];
+    mockState.askableAgents = null;
+    mockState.hostedAgents = null;
+    mockState.meetingNotesAgentId = null;
+    mockState.chatModel = { providerId: "anthropic", modelId: "claude-sonnet-4-5" };
+
+    await act(async () => {
+      root?.render(createElement(MeetingNotesAgentSetting));
+    });
+    const select = byTestId("meeting-notes-agent") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    const labels = [...select.querySelectorAll("option")].map((o) => o.textContent);
+    expect(labels).toEqual(["claude-sonnet-4-5", "Goose"]);
   });
 });

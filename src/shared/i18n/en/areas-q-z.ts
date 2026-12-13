@@ -53,6 +53,7 @@ import { messages as unsavedMessages } from "./unsaved";
 import { messages as updateMessages } from "./update";
 import { messages as usageDataMessages } from "./usageData";
 import { messages as verifyMessages } from "./verify";
+import { messages as versionsMessages } from "./versions";
 import { messages as viewerMessages } from "./viewer";
 import { messages as webMessages } from "./web";
 import { messages as webPagesMessages } from "./webPages";
@@ -116,6 +117,7 @@ export const messages = {
   ...updateMessages,
   ...usageDataMessages,
   ...verifyMessages,
+  ...versionsMessages,
   ...viewerMessages,
   ...webMessages,
   ...webPagesMessages,

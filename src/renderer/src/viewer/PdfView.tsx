@@ -26,23 +26,21 @@ import { shortcutLabel } from "../commands/keymap";
 import { DocumentFix } from "../components/DocumentFix";
 import {
   DisclosureIcon as ExpandIcon,
-  FitWidthIcon,
   NextPageIcon,
   OutlineToggleIcon,
   PreviousPageIcon,
   SearchLineIcon,
-  ZoomInIcon,
-  ZoomOutIcon,
 } from "../components/icons";
 import { core } from "../core";
 import { withKeys } from "../editor/withShortcut";
 import { translateNow, useT } from "../i18n";
 import { useAppStore, type ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
-import { noteMarkElement } from "./annotationMarks";
+import { placePdfNoteMarks } from "./annotationMarks";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileCheckMarks } from "./FileCheckMarks";
 import { LockedPdf } from "./LockedPdf";
+import { hasPdfNarrowTools, PdfNarrowTools, PdfZoomControls } from "./narrowToolsMenu";
 import { loadOutline, type OutlineItem } from "./outline";
 import { PageNumberInput } from "./PageNumberInput";
 import { PdfFindBar } from "./PdfFindBar";
@@ -54,7 +52,14 @@ import {
   type PdfFindMatch,
   type PdfFindRun,
 } from "./pdfFind";
-import { isMissingDocumentError, isPasswordError, loadPdfJs, openPdf, type PdfJs } from "./pdfjs";
+import {
+  isMissingDocumentError,
+  isPasswordError,
+  loadPdfJs,
+  openPdf,
+  openPdfBytes,
+  type PdfJs,
+} from "./pdfjs";
 import { PlaceMemoryContext } from "./place";
 import { CitationMark, type QuoteMark, quoteMarkOf, quoteTone } from "./quoteMark";
 import {
@@ -67,6 +72,7 @@ import {
 import { type ScannedPage, scannedTextLayer, useScannedPages } from "./scannedText";
 import { pdfSelection, useSelectionReader } from "./selectedText";
 import { UnreadPagesLine } from "./UnreadPagesLine";
+import { VersionBytesContext } from "./useDocumentFile";
 import { HeaderDivider, ViewerHeader } from "./ViewerHeader";
 import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
 import { createWheelZoom, MAX_ZOOM, MIN_ZOOM, stepZoom } from "./zoom";
@@ -195,6 +201,8 @@ export function PdfView({
   banner?: ReactNode;
 }) {
   const t = useT();
+  const versionBytes = useContext(VersionBytesContext);
+  const sourceKey = versionBytes ? versionBytes.key : document.contentHash;
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const reopen = () => {
@@ -214,9 +222,12 @@ export function PdfView({
   useEffect(() => {
     let cancelled = false;
     let task: PDFDocumentLoadingTask | undefined;
+    setLoaded({ kind: "loading" });
     const start = (pdfjs: PdfJs, password?: string): PDFDocumentLoadingTask => {
       waitingFor.current = "the file and pdf.js's worker";
-      const started = openPdf(pdfjs, document.id, source, password);
+      const started = versionBytes
+        ? openPdfBytes(pdfjs, versionBytes.bytes, password)
+        : openPdf(pdfjs, document.id, source, password);
       started.onProgress = ({ loaded }: { loaded: number }) => {
         waitingFor.current = `the file and pdf.js's worker, ${loaded} bytes read`;
       };
@@ -267,7 +278,7 @@ export function PdfView({
       cancelled = true;
       void task?.destroy();
     };
-  }, [document.id, source, attempt]);
+  }, [document.id, source, attempt, sourceKey]);
 
   switch (loaded.kind) {
     case "loading":
@@ -300,7 +311,6 @@ export function PdfView({
           {banner}
           <DocumentFix
             document={document}
-            view
             message={loaded.message}
             reload={reopen}
             fallback={
@@ -363,8 +373,9 @@ function lostLigaturesOf(pdf: PDFDocumentProxy): Promise<boolean> {
 
 function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesProps) {
   const pageCount = pdf.numPages;
+  const viewingHistory = useContext(VersionBytesContext) !== null;
   // A scanned page's text was read from its picture (#397): it is laid over the picture.
-  const scanned = useScannedPages(document);
+  const scanned = useScannedPages(viewingHistory ? null : document);
   const places = useContext(PlaceMemoryContext);
   // Where the view was, if its file was read again: it comes back at the same zoom and page.
   const [recalled] = useState(() => places.recall());
@@ -777,8 +788,10 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     if (appliedRequest.current === target.request) return;
     const first = appliedRequest.current === null;
     appliedRequest.current = target.request;
-    if (first && recalled) goToPage(recalled.page);
-    else if (target.pageFrom !== undefined || target.quote) goToPage(target.pageFrom ?? 1);
+    if (first && recalled) {
+      shownHighlight.current = target.request;
+      goToPage(recalled.page);
+    } else if (target.pageFrom !== undefined || target.quote) goToPage(target.pageFrom ?? 1);
     else if (first) goToPage(1);
   }, [target.request, target.pageFrom, target.quote, goToPage, recalled]);
 
@@ -843,7 +856,11 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
         }
       }
       if (byPage.size === 0) return;
-      if (shownHighlight.current !== target.request) pendingHighlight.current = target.request;
+      if (shownHighlight.current !== target.request) {
+        pendingHighlight.current = target.request;
+        const landed = Math.min(...byPage.keys());
+        if (landed !== from) goToPage(landed);
+      }
       setHighlights(byPage);
     })().catch((error: unknown) => {
       if (!cancelled) console.error(error);
@@ -856,6 +873,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     pageCount,
     scanned,
     placeGone,
+    goToPage,
     target.request,
     target.quote,
     target.quotes,
@@ -1121,10 +1139,29 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   const t = useT();
   const findShortcut = shortcutLabel("viewer.find");
 
+  const fitToWidth = () => {
+    measure();
+    setZoom({ fit: true });
+  };
   return (
     <QuoteStepContext.Provider value={step}>
       <ViewerHeader
         placeGone={placeGone}
+        moreTools={(close, width, hasCheck) =>
+          hasPdfNarrowTools(width, hasCheck) ? (
+            <PdfNarrowTools
+              width={width}
+              hasCheck={hasCheck}
+              onFind={() => (findOpen ? closeFind() : openFind())}
+              onZoomIn={() => zoomStep(1)}
+              onZoomOut={() => zoomStep(-1)}
+              onFitWidth={fitToWidth}
+              canZoomIn={zoomPercent < MAX_ZOOM * 100}
+              canZoomOut={zoomPercent > MIN_ZOOM * 100}
+              close={close}
+            />
+          ) : null
+        }
         leading={
           hasOutline && (
             <OutlineToggle
@@ -1138,16 +1175,15 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
         }
       >
         <PageNavigation current={currentPage} count={pageCount} onGo={goToPageAsked} />
-        <HeaderDivider />
-        <ZoomControls
+        <HeaderDivider className="viewer-zoom-tool" />
+        <PdfZoomControls
           percent={zoomPercent}
           fitWidth={zoom.fit}
+          minPercent={MIN_ZOOM * 100}
+          maxPercent={MAX_ZOOM * 100}
           onZoomIn={() => zoomStep(1)}
           onZoomOut={() => zoomStep(-1)}
-          onFitWidth={() => {
-            measure();
-            setZoom({ fit: true });
-          }}
+          onFitWidth={fitToWidth}
         />
         <button
           type="button"
@@ -1159,7 +1195,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
             if (findOpen) closeFind();
             else openFind();
           }}
-          className="viewer-icon-button"
+          className="viewer-icon-button viewer-secondary-tool"
         >
           <SearchLineIcon />
         </button>
@@ -1227,17 +1263,21 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
               );
             })}
           </div>
-          <AnnotationNoteLayer
-            container={scroller}
-            documentId={document.id}
-            annotations={stored ?? []}
-          />
-          <FileCheckMarks
-            documentId={document.id}
-            root={pagesBox}
-            layer={pagesBox}
-            drawn={textLayers}
-          />
+          {!viewingHistory && (
+            <>
+              <AnnotationNoteLayer
+                container={scroller}
+                documentId={document.id}
+                annotations={stored ?? []}
+              />
+              <FileCheckMarks
+                documentId={document.id}
+                root={pagesBox}
+                layer={pagesBox}
+                drawn={textLayers}
+              />
+            </>
+          )}
         </div>
       </div>
     </QuoteStepContext.Provider>
@@ -1425,7 +1465,7 @@ function PageNavigation({
         title={t("viewer.page.previous")}
         disabled={current <= 1}
         onClick={() => onGo(current - 1)}
-        className="viewer-icon-button"
+        className="viewer-icon-button viewer-page-step"
       >
         <PreviousPageIcon />
       </button>
@@ -1440,70 +1480,9 @@ function PageNavigation({
         title={t("viewer.page.next")}
         disabled={current >= count}
         onClick={() => onGo(current + 1)}
-        className="viewer-icon-button"
+        className="viewer-icon-button viewer-page-step"
       >
         <NextPageIcon />
-      </button>
-    </>
-  );
-}
-
-/** Zoom out, the zoom level, zoom in, and fit to the width (the zoom a PDF opens at). */
-function ZoomControls({
-  percent,
-  fitWidth,
-  onZoomIn,
-  onZoomOut,
-  onFitWidth,
-}: {
-  percent: number;
-  fitWidth: boolean;
-  onZoomIn(): void;
-  onZoomOut(): void;
-  onFitWidth(): void;
-}) {
-  const t = useT();
-  return (
-    <>
-      <button
-        type="button"
-        data-testid="pdf-zoom-out"
-        aria-label={t("viewer.zoom.out")}
-        title={t("viewer.zoom.out")}
-        disabled={percent <= MIN_ZOOM * 100}
-        onClick={onZoomOut}
-        className="viewer-icon-button"
-      >
-        <ZoomOutIcon />
-      </button>
-      <span
-        data-testid="pdf-zoom-level"
-        title={t("viewer.zoom.level", { percent })}
-        className="viewer-zoom-level"
-      >
-        {percent}%
-      </span>
-      <button
-        type="button"
-        data-testid="pdf-zoom-in"
-        aria-label={t("viewer.zoom.in")}
-        title={t("viewer.zoom.in")}
-        disabled={percent >= MAX_ZOOM * 100}
-        onClick={onZoomIn}
-        className="viewer-icon-button"
-      >
-        <ZoomInIcon />
-      </button>
-      <button
-        type="button"
-        data-testid="pdf-fit-width"
-        aria-label={t("viewer.zoom.fitWidth")}
-        aria-pressed={fitWidth}
-        title={t("viewer.zoom.fitWidth")}
-        onClick={onFitWidth}
-        className="viewer-icon-button"
-      >
-        <FitWidthIcon />
       </button>
     </>
   );
@@ -1590,6 +1569,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     setElement,
   } = props;
   const t = useT();
+  const viewingHistory = useContext(VersionBytesContext) !== null;
   const section = useRef<HTMLElement | null>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const textHost = useRef<HTMLDivElement>(null);
@@ -1821,31 +1801,24 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     const pageElement = section.current;
     const host = noteHost.current;
     if (pageElement && host) {
-      host.replaceChildren();
-      const box = pageElement.getBoundingClientRect();
-      for (const annotation of pageHighlights.values()) {
-        // One mark, on the page its words start on: a quote across a page break has parts on both.
-        if ((annotation.pageFrom ?? page) !== page) continue;
-        const anchor = noteAnchors.get(annotation.id);
-        if (!anchor) continue;
-        const rect = anchor.getClientRects()[0] ?? anchor.getBoundingClientRect();
-        const button = noteMarkElement(
-          annotation,
-          anchor.ownerDocument,
+      placePdfNoteMarks(
+        host,
+        pageElement,
+        page,
+        pageWidth,
+        pageHighlights,
+        noteAnchors,
+        (annotation) =>
           translateNow(
             annotation.note === null ? "annotations.addNote" : "annotations.menu.editNote",
           ),
-        );
-        button.classList.add("annotation-note-mark--in-page");
-        // In the page's right margin, level with the words: never over the words after them.
-        button.style.top = `${rect.top - box.top - 2}px`;
-        button.style.left = `${Math.max(0, pageWidth - 20)}px`;
-        host.append(button);
-      }
+        viewingHistory,
+      );
     }
     firstHighlight.current = first;
     if (first) onHighlightShown(page, first);
     if (firstActiveFind) onFindMatchShown(activeFindMatch, firstActiveFind);
+    if (marked.length > 0) onTextLayer();
     return () => {
       firstHighlight.current = null;
       noteHost.current?.replaceChildren();
@@ -1856,6 +1829,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
         delete div.dataset.quoteHighlight;
         div.textContent = strings[item] ?? "";
       }
+      if (marked.length > 0) onTextLayer();
     };
   }, [
     textLayerVersion,
@@ -1866,7 +1840,9 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     page,
     onHighlightShown,
     onFindMatchShown,
+    onTextLayer,
     step,
+    viewingHistory,
   ]);
 
   // Places the Citation's mark beside the quote's first line, once the quote is marked.

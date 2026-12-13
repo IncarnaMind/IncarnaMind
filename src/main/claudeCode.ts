@@ -11,6 +11,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { backgroundWork } from "./claudeBackgroundWork";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
@@ -120,7 +121,9 @@ export interface ClaudeCodeTurn {
 
 export const SYSTEM_PROMPT_FILE = "system-prompt.txt";
 
-export function buildClaudeCodeArgs(turn: ClaudeCodeTurn): string[] {
+export function buildClaudeCodeArgs(
+  turn: Pick<ClaudeCodeTurn, "server" | "own" | "model" | "session" | "partial" | "scratch">,
+): string[] {
   const { server } = turn;
   const kept = [
     ...(turn.model ? ["--model", turn.model] : []),
@@ -195,6 +198,7 @@ export function claudeCodeEnvOf(
   turn: Pick<ClaudeCodeTurn, "own" | "partial">,
 ): Record<string, string> {
   return {
+    [HOSTED_RUN_ENV]: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     ...(!turn.own && {
       ENABLE_CLAUDEAI_MCP_SERVERS: "false",

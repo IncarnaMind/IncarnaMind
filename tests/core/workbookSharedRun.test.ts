@@ -336,49 +336,56 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       .text("A5", "Net Profit")
       .number("B5", 5000);
     const notes = book.sheet("Notes").text("A1", "Notes to the Financial Statements");
-    for (let r = 2; r <= 1_201; r++) {
-      notes.text(`A${r}`, `Note ${r - 1}: Disclosure ${r - 1} ${"n".repeat(80)}`);
+    for (let r = 2; r <= 41; r++) {
+      notes.text(`A${r}`, `Note ${r - 1}: Disclosure ${r - 1} ${"n".repeat(3_000)}`);
     }
-    notes.text("A1202", "Units: £ thousands");
+    notes.text("A42", "Units: £ thousands");
 
+    let task1Paged = false;
+    let task1OmittedCrossSheet = false;
     let task2Landed = 0;
     let task2SawOmittedSheets = false;
     const ownAi = runner(async (agent, request): Promise<RunEnd> => {
       const mindId = mindIdOf(request);
       const t1 = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
-      const t1Data = t1.given as WorkbookGiven & { sheetsNext?: number };
-      let cur = t1Data.sheetsNext;
-      while (cur !== undefined) {
-        const p = await callWorkbookTool(agent, "check_mind_yourself", { mindId, sheetsFrom: cur });
-        cur = (p.given as WorkbookGiven & { sheetsNext?: number }).sheetsNext;
-      }
-      const r1 = await callWorkbookTool(agent, "report_check", {
-        mindId,
-        task: t1Data.task,
-        results: (t1Data.sentences ?? []).map((s) => ({
-          n: s.n,
-          verdict: "not found",
-          explanation: "Task 1.",
-        })),
-      });
-      const r1Data = r1.given as {
-        marked: number;
-        task?: string;
-        sentences?: { n: number }[];
-        sheets?: string[];
-      };
-      if (r1Data.task && r1Data.sentences && r1Data.sentences.length > 0) {
-        if (r1Data.sheets === undefined) task2SawOmittedSheets = true;
-        const r2 = await callWorkbookTool(agent, "report_check", {
+      let cur: WorkbookGiven = t1.given;
+      let taskIndex = 0;
+      while ((cur.sentences ?? []).length > 0 && cur.task) {
+        const omittedNotice = /Sheet “Notes”: commentary rows .+ not given \(past the 4-part cap\)/;
+        if (taskIndex === 0 && cur.sheetsNext !== undefined) task1Paged = true;
+        if (taskIndex === 0 && omittedNotice.test(cur.how ?? "")) task1OmittedCrossSheet = true;
+        let offset = cur.sheetsNext;
+        while (offset !== undefined) {
+          const p = await callWorkbookTool(agent, "check_mind_yourself", {
+            mindId,
+            sheetsFrom: offset,
+          });
+          if (taskIndex === 0 && omittedNotice.test(p.given.how ?? "")) {
+            task1OmittedCrossSheet = true;
+          }
+          offset = p.given.sheetsNext;
+        }
+        const rep = await callWorkbookTool(agent, "report_check", {
           mindId,
-          task: r1Data.task,
-          results: r1Data.sentences.map((s) => ({
+          task: cur.task,
+          results: (cur.sentences ?? []).map((s) => ({
             n: s.n,
             verdict: "not found",
-            explanation: "Task 2.",
+            explanation: `Task ${taskIndex + 1}.`,
           })),
         });
-        task2Landed += (r2.given as { marked: number }).marked;
+        if (taskIndex === 1) task2Landed += rep.given.marked ?? 0;
+        const nextTask = rep.given;
+        if (
+          taskIndex === 0 &&
+          nextTask.task &&
+          (nextTask.sentences ?? []).length > 0 &&
+          nextTask.sheets === undefined
+        ) {
+          task2SawOmittedSheets = true;
+        }
+        cur = nextTask;
+        taskIndex += 1;
       }
       return { kind: "finished", reply: "" };
     });
@@ -390,6 +397,8 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     try {
       await env.core.checkWithOwnAi(env.mindId);
       expect((await env.ended())[0]).toMatchObject({ outcome: "landed", problem: null });
+      expect(task1Paged).toBe(true);
+      expect(task1OmittedCrossSheet).toBe(true);
       expect(task2SawOmittedSheets).toBe(true);
       expect(task2Landed).toBeGreaterThan(0);
     } finally {

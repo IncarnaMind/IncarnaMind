@@ -8,9 +8,10 @@ import { useCallback, useContext, useEffect, useState } from "react";
 import type { TurnPlace } from "../../core/api";
 import { useConversations, useOpenConversation } from "./conversations";
 import { core } from "./core";
-import { MindIdContext } from "./editor/mindContext";
+import { ConversationIdContext, MindIdContext } from "./editor/mindContext";
 import { describeError } from "./errors";
 import { folderWallOf } from "./folders";
+import { useOldConversationSheet } from "./oldConversationSheet";
 import { useAppStore } from "./store";
 import { keptInsideName, wallsOf } from "./walls";
 
@@ -67,21 +68,34 @@ export function useTurnWall({ mindId, conversationId }: TurnPlace): string | nul
   return answer?.asked === asked ? answer.wall : undefined;
 }
 
+function useConversationFolderId(): string | null {
+  const contextId = useContext(ConversationIdContext);
+  const open = useOpenConversation();
+  const fromList = useConversations((state) =>
+    contextId !== null ? state.list.find((each) => each.id === contextId)?.folderId : undefined,
+  );
+  const fromSheet = useOldConversationSheet((state) =>
+    contextId !== null && state.openId === contextId ? state.conversation?.folderId : undefined,
+  );
+  if (contextId !== null) return fromSheet ?? fromList ?? null;
+  return open?.folderId ?? null;
+}
+
 /**
  * The walled Folder that keeps a Citation's Document inside it, seen from where the Citation is
- * shown: its Note's Folder, even when it is in none, else the open conversation's; null when it
+ * shown: its Note's Folder, even when it is in none, else the shown conversation's; null when it
  * may be read there.
  */
 export function useKeptInside(documentId: string | null): string | null {
   const mindId = useContext(MindIdContext);
-  const conversation = useOpenConversation();
+  const conversationFolderId = useConversationFolderId();
   return useAppStore((state) =>
     keptInsideName(
       wallsOf(state),
       documentId,
       mindId !== null
         ? (state.minds.find((mind) => mind.id === mindId)?.folderId ?? null)
-        : (conversation?.folderId ?? null),
+        : conversationFolderId,
     ),
   );
 }
@@ -97,12 +111,12 @@ export function useWalls(): ReturnType<typeof wallsOf> {
  */
 export function useKeptInsideOf(): (documentId: string | null) => string | null {
   const mindId = useContext(MindIdContext);
-  const conversation = useOpenConversation();
+  const conversationFolderId = useConversationFolderId();
   const library = useWalls();
   const folderId = useAppStore((state) =>
     mindId !== null
       ? (state.minds.find((mind) => mind.id === mindId)?.folderId ?? null)
-      : (conversation?.folderId ?? null),
+      : conversationFolderId,
   );
   return useCallback(
     (documentId) => keptInsideName(library, documentId, folderId),

@@ -12,12 +12,15 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
 import { decisionsOn } from "../../../../shared/proposals";
+import { shouldShowReadingLine } from "../../../../shared/readingCoverage";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
+import { useAgentsToAsk } from "../../askYourAi";
 import { writeClipboardText } from "../../clipboard";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
+  askedFromTurn,
   askFromStoredTurn,
   discardUnsentInNote,
   editRequest,
@@ -50,13 +53,15 @@ import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
 import { ReadLabel } from "./NoteReadLabel";
-import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
-import { AGENT_DOING, AGENT_STARTED, backgroundWords, doingOf } from "./ownAskWords";
+import { OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
+import { isUnaskingMode } from "./ownAskModes";
+import { doingOf } from "./ownAskWords";
 import { ReadingLine } from "./ReadingLine";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
 import { TurnArtifactCards, useTurnArtifactCards } from "./TurnArtifactCards";
+import { turnAgentName } from "./turnAgent";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -160,9 +165,14 @@ const markScrolled = (element: HTMLElement) =>
  * it is sent, rather than below the tail of the turn before it.
  */
 const roomForNewest = (element: HTMLElement) => {
-  element.style.removeProperty("--newest-room");
-  const last = element.lastElementChild;
-  if (!last?.hasAttribute("data-newest")) return;
+  const last = element.lastElementChild as HTMLElement | null;
+  const current = element.style.getPropertyValue("--newest-room");
+  if (!last?.hasAttribute("data-newest")) {
+    if (current !== "") element.style.removeProperty("--newest-room");
+    return;
+  }
+  if (current !== "" && last.offsetHeight > element.clientHeight) return;
+  if (current !== "") element.style.removeProperty("--newest-room");
   if (element.scrollHeight <= element.clientHeight) return;
   const style = getComputedStyle(element);
   const held = element.closest("[data-held]") !== null;
@@ -280,8 +290,11 @@ export function NoteConversationBody({
     )
     .at(0);
   const firstOwn = firstStep && unasked(firstStep.step) ? firstStep.turn : null;
+  const agentsToAsk = useAgentsToAsk(mindId);
+  const modeClient =
+    ask?.client ?? agentsToAsk.find((each) => each.id === pairingId)?.client ?? null;
   const modeTurn =
-    displayedTurns?.find((turn) => ASKS_NOTHING.has(trails[turn.id]?.mode ?? turn.mode ?? ""))
+    displayedTurns?.find((turn) => isUnaskingMode(trails[turn.id]?.mode ?? turn.mode, modeClient))
       ?.id ?? null;
 
   const atEnd = useRef(true);
@@ -387,10 +400,12 @@ export function NoteConversationBody({
           showNoteLabel={index === 0 || displayedTurns[index - 1]?.mindId !== turn.mindId}
           trail={trails[turn.id]}
           liveAsk={working && ask?.turnId === turn.id ? ask : null}
-          agent={turn.agent ?? agent}
+          agent={turnAgentName(turn, agent)}
           questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
           first={turn.id === firstOwn}
-          modeLine={turn.id === modeTurn}
+          modeLine={
+            turn.id === modeTurn || (trails[turn.id]?.mode ?? turn.mode) === "asks-next-request"
+          }
           // Only the active turn claims the viewport's room; a message held or queued behind a
           // running request stays below it so the running request remains in view (#3919).
           newest={index === displayedTurns.length - 1 && ask?.turnId === turn.id}
@@ -489,12 +504,17 @@ function Turn({
   const [open, setOpen] = useState(false);
   const [liveOpen, setLiveOpen] = useState(true);
   const [putting, setPutting] = useState(false);
-  const state =
-    turn.outcome === "unsent"
-      ? "unsent"
-      : (trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome));
+  const storedSettled =
+    turn.outcome === "landed" ||
+    turn.outcome === "stopped" ||
+    turn.outcome === "failed" ||
+    turn.outcome === "unsent" ||
+    turn.outcome === "held";
+  const useTrail = !storedSettled && trail !== undefined;
+  const state = useTrail ? trail.state : turn.outcome === "working" ? "working" : turn.outcome;
+  const problem = useTrail ? (trail.problem ?? null) : turn.problem;
   const finished = state === "landed" || state === "stopped" || state === "failed";
-  const kept = keptLine(t, turn.problem, agent);
+  const kept = keptLine(t, problem, agent);
   const steps = trail && trail.steps.length > 0 ? trail.steps : (turn.steps ?? []);
   const reading = trail?.reading !== undefined ? trail.reading : (turn.reading ?? null);
   const workedSeconds = trail
@@ -548,31 +568,28 @@ function Turn({
       inPanel={inPanel}
     />
   );
-  const liveReply =
-    state === "working"
-      ? (trail?.reply ??
-        (trail?.doing?.kind === "background" ? withoutCitations(trail.doing.reply) : ""))
-      : "";
-  const liveCitations = state === "working" ? (trail?.citations ?? []) : [];
-  const finalReply = turn.reply !== "" ? turn.reply : (trail?.reply ?? "");
-  const finalCitations = turn.reply !== "" ? turn.citations : (trail?.citations ?? []);
-  const displayReply = state === "working" ? liveReply : finalReply;
-  const displayCitations = state === "working" ? liveCitations : finalCitations;
-  const isStreamingReply = state === "working" && liveReply.trim() !== "";
+  const displayReply = useTrail
+    ? state === "working"
+      ? (trail.reply ??
+        (trail.doing?.kind === "background" ? withoutCitations(trail.doing.reply) : ""))
+      : (trail.reply ?? "")
+    : turn.reply;
+  const displayCitations = useTrail ? (trail.citations ?? []) : turn.citations;
+  const isStreamingReply = state === "working" && displayReply.trim() !== "";
   const showReply =
     isStreamingReply ||
     (state === "landed" && displayReply !== "") ||
     (state === "stopped" && displayReply !== "") ||
-    (state === "failed" && displayReply !== "" && turn.problem !== "read-only");
+    (state === "failed" && displayReply !== "" && problem !== "read-only");
   const hasReplyActions = changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
-  const canCheckReply = finished && finalCitations.length > 0 && hasReplyActions;
+  const canCheckReply = finished && displayCitations.length > 0 && hasReplyActions;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
       mindId={replyMindId}
       pairingId={pairingId || undefined}
-      reply={finalReply}
-      citations={finalCitations}
+      reply={displayReply}
+      citations={displayCitations}
       checkDoc={turn.checkDoc}
       place="reply"
     />
@@ -610,8 +627,8 @@ function Turn({
         ) : state === "unsent" ? (
           <NotSent mindId={mindId} conversationId={conversationId} turn={turn} />
         ) : state === "failed" &&
-          turn.problem === "plan-limit" &&
-          turn.reply === "" &&
+          problem === "plan-limit" &&
+          displayReply === "" &&
           changedInTurn === 0 ? (
           <SentActions mindId={mindId} conversationId={conversationId} turn={turn} notSent />
         ) : (
@@ -649,38 +666,40 @@ function Turn({
           agent={agent}
         />
       ) : (state === "landed" || state === "stopped") &&
-        (workedSeconds !== null || groupedFinished.length > 0) ? (
+        (workedSeconds !== null || groupedFinished.length > 0 || shouldShowReadingLine(reading)) ? (
         <div className="note-column-steps">
-          {groupedFinished.length > 0 ? (
-            <>
-              <button
-                type="button"
-                data-testid="note-column-steps-toggle"
-                aria-expanded={open}
-                onClick={() => setOpen((was) => !was)}
-                className="answer-steps-line note-column-fold"
-              >
+          {(workedSeconds !== null || groupedFinished.length > 0) &&
+            (groupedFinished.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  data-testid="note-column-steps-toggle"
+                  aria-expanded={open}
+                  onClick={() => setOpen((was) => !was)}
+                  className="answer-steps-line note-column-fold"
+                >
+                  <span className="answer-steps-text">
+                    {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
+                  </span>
+                  <ChevronRightLineIcon
+                    className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {open ? (
+                  <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
+                ) : (
+                  <FailedStepsList steps={failedSteps} />
+                )}
+              </>
+            ) : (
+              <span className="answer-steps-line note-column-fold">
                 <span className="answer-steps-text">
                   {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
                 </span>
-                <ChevronRightLineIcon
-                  className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
-                  aria-hidden="true"
-                />
-              </button>
-              {open ? (
-                <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
-              ) : (
-                <FailedStepsList steps={failedSteps} />
-              )}
-            </>
-          ) : (
-            <span className="answer-steps-line note-column-fold">
-              <span className="answer-steps-text">
-                {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
               </span>
-            </span>
-          )}
+            ))}
+          <ReadingLine reading={reading} />
         </div>
       ) : null}
       {state === "failed" &&
@@ -700,8 +719,8 @@ function Turn({
       {state === "failed" && (trail || hasPersistedSteps) && failedCallSteps.length > 0 && (
         <FailedStepsList steps={failedCallSteps} />
       )}
+      {state === "failed" && <ReadingLine reading={reading} />}
       {(state === "stopped" || state === "failed") && !showReply && cardsNode}
-      {/* Single reply slot preserved across working -> landed so streamed text never remounts or jumps. */}
       {showReply && (
         <div
           data-testid="note-column-reply"
@@ -717,7 +736,6 @@ function Turn({
             streaming={isStreamingReply}
           />
           {finished && cardsNode}
-          {finished && <ReadingLine reading={reading} />}
           {state === "working" && (
             <div
               aria-hidden="true"
@@ -738,10 +756,11 @@ function Turn({
                       if (putting) return;
                       setPutting(true);
                       void putReplyInNote(editor, mindId, {
-                        text: finalReply,
-                        citations: finalCitations,
+                        text: displayReply,
+                        citations: displayCitations,
                         checkDoc: turn.checkDoc,
-                        modelId: trail?.model ?? null,
+                        agent: turn.agent ?? agent ?? null,
+                        modelId: turn.model ?? trail?.model ?? null,
                       })
                         .then((placed) => {
                           if (placed && inPanel) setColumnOpen(false);
@@ -762,7 +781,7 @@ function Turn({
                   aria-label={t("noteColumn.copy")}
                   title={t("noteColumn.copy")}
                   onClick={() =>
-                    void writeClipboardText(withoutCitations(finalReply)).catch(
+                    void writeClipboardText(withoutCitations(displayReply)).catch(
                       useAppStore.getState().reportError,
                     )
                   }
@@ -791,7 +810,6 @@ function Turn({
           conversationId={conversationId}
         />
       )}
-      {state === "stopped" && !showReply && <ReadingLine reading={reading} />}
       {state === "stopped" &&
         (turn.closed.length > 0 && !trail && !hasPersistedSteps ? (
           <ol data-testid="note-column-interrupted" className="note-column-list own-closed">
@@ -803,13 +821,14 @@ function Turn({
                   <button
                     type="button"
                     data-testid="own-ask-again"
-                    onClick={() =>
-                      void askAgainInNote(
-                        mindId,
-                        { words: turn.request, quote: "", selection: null },
-                        conversationId,
-                      ).catch(useAppStore.getState().reportError)
-                    }
+                    onClick={() => {
+                      const reask = askedFromTurn(turn);
+                      if (reask) {
+                        void askAgainInNote(mindId, reask, conversationId).catch(
+                          useAppStore.getState().reportError,
+                        );
+                      }
+                    }}
                     className="note-ask-pill-action"
                   >
                     {t("ownAsk.askAgain")}
@@ -818,48 +837,62 @@ function Turn({
               </li>
             ))}
           </ol>
+        ) : turn.problem === "app-closed" && turn.changedCount === 0 ? (
+          <p data-testid="note-column-interrupted" className="note-column-interrupted">
+            <span>{t("noteAsk.problem.app-closed")}</span>
+            {turn.quote === "" && (
+              <button
+                type="button"
+                data-testid="own-ask-again"
+                onClick={() => {
+                  const reask = askedFromTurn(turn);
+                  if (reask) {
+                    void askAgainInNote(mindId, reask, conversationId).catch(
+                      useAppStore.getState().reportError,
+                    );
+                  }
+                }}
+                className="note-ask-pill-action"
+              >
+                {t("ownAsk.askAgain")}
+              </button>
+            )}
+          </p>
         ) : (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
             {t("noteAsk.stopped")}
           </p>
         ))}
       {state === "failed" &&
-        turn.problem &&
+        problem &&
         (failed ? (
           <FailureLine
             ask={failed}
             mindId={mindId}
             className="note-column-interrupted"
-            turn={{ request: turn.request, quote: turn.quote }}
+            turn={turn}
           />
         ) : (
           <p className="note-column-interrupted">
             {failureProblemText(
               t,
               language,
-              askFromStoredTurn(turn, conversationId, agent, pairingId),
+              askFromStoredTurn({ ...turn, problem }, conversationId, agent, pairingId),
             )}
           </p>
         ))}
-      {state === "failed" && !showReply && <ReadingLine reading={reading} />}
       {/* What it made or changed, under the reply's words, or under its steps when it wrote none. */}
-      {state === "landed" && !showReply && (
-        <>
-          {cardsNode}
-          <ReadingLine reading={reading} />
-        </>
+      {state === "landed" && !showReply && cardsNode}
+      {state === "landed" && (problem === "background-stopped" || problem === "stalled") && (
+        <p
+          data-testid={
+            problem === "stalled" ? "note-column-stalled" : "note-column-background-stopped"
+          }
+          className="note-column-notice"
+        >
+          {t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" })}
+        </p>
       )}
-      {state === "landed" &&
-        (turn.problem === "background-stopped" || turn.problem === "stalled") && (
-          <p
-            data-testid={
-              turn.problem === "stalled" ? "note-column-stalled" : "note-column-background-stopped"
-            }
-            className="note-column-notice"
-          >
-            {t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" })}
-          </p>
-        )}
       {state === "landed" && kept !== null && (
         <p data-testid="note-column-stopped-after" className="note-column-notice">
           {kept}
@@ -911,13 +944,10 @@ function SentActions({
           data-testid="note-column-send-again"
           aria-label={t("noteColumn.sendAgain")}
           title={t("noteColumn.sendAgain")}
-          onClick={() =>
-            void askAgainInNote(
-              mindId,
-              { words: turn.request, quote: "", selection: null },
-              conversationId,
-            ).catch(report)
-          }
+          onClick={() => {
+            const reask = askedFromTurn(turn);
+            if (reask) void askAgainInNote(mindId, reask, conversationId).catch(report);
+          }}
           className="note-column-icon"
         >
           <RetryLineIcon />
@@ -1071,50 +1101,18 @@ function LiveSteps({
         </span>
       );
     }
-    if (doing?.kind === "background") {
-      return <span className="note-column-live-text">{backgroundWords(t, doing)}</span>;
-    }
     if (doing?.kind === "own" && doing.action.kind === "command") {
       return <span className="note-column-live-text">{t("noteAsk.doing.own.command")}</span>;
     }
     if (doing?.kind === "own" && doing.action.kind !== "other") {
       return <OwnStepText action={doing.action} going className="note-column-live-text" />;
     }
-    if (doing?.kind === "call") {
-      const started = AGENT_STARTED[doing.tool];
-      const text =
-        doing.summary === "" && started
-          ? t(started)
-          : t(AGENT_DOING[doing.tool], { summary: doing.summary, agent });
-      return <span className="note-column-live-text">{text}</span>;
-    }
-    if (doing?.kind === "writing") {
-      const started = AGENT_STARTED[doing.tool];
-      const text = started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent });
-      return <span className="note-column-live-text">{text}</span>;
-    }
-    if (doing?.kind === "quoting") {
+    if (doing !== null) {
       return (
         <span className="note-column-live-text">
-          {t("noteAsk.doing.cite.from", { document: doing.document })}
+          {doingOf({ doing, quiet: false, agent, documentsFound: 0 }, t)}
         </span>
       );
-    }
-    if (doing?.kind === "checking") {
-      return (
-        <span className="note-column-live-text">
-          {t("badge.checking", { done: doing.done, total: doing.total })}
-        </span>
-      );
-    }
-    if (doing?.kind === "said") {
-      return <span className="note-column-live-text">{t("noteAsk.doing.reply")}</span>;
-    }
-    if (doing?.kind === "compacting") {
-      return <span className="note-column-live-text">{t("noteAsk.pill.compacting")}</span>;
-    }
-    if (doing?.kind === "thinking") {
-      return <span className="note-column-live-text">{t("noteAsk.pill.thinking")}</span>;
     }
     if (last?.kind === "own" && last.going && last.action.kind === "command") {
       return <span className="note-column-live-text">{t("noteAsk.doing.own.command")}</span>;
@@ -1125,15 +1123,18 @@ function LiveSteps({
     return <span className="note-column-live-text">{t("noteAsk.pill.working")}</span>;
   };
 
+  const landed = !question && doing?.kind === "landed" ? doing.what : undefined;
   const lineInner = question ? (
     <WaitingLine seconds={timeText} announce={announce} />
   ) : (
     <>
-      <span aria-hidden="true" className="note-ask-dots">
-        <span />
-        <span />
-        <span />
-      </span>
+      {!landed && (
+        <span aria-hidden="true" className="note-ask-dots">
+          <span />
+          <span />
+          <span />
+        </span>
+      )}
       {liveStepLabel()}
       {timeText && (
         <span data-testid="note-column-live-time" className="note-ask-pill-time">
@@ -1144,7 +1145,7 @@ function LiveSteps({
   );
 
   return (
-    <div data-testid="note-column-live" className="note-column-steps">
+    <div data-testid="note-column-live" data-landed={landed} className="note-column-steps">
       {canOpen ? (
         <button
           type="button"

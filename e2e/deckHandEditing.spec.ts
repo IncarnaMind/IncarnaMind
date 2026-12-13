@@ -14,6 +14,7 @@ import type { TestHooks } from "../src/shared/testHooks";
 import { part, unzip } from "../tests/helpers/docx";
 import { gradientPng } from "../tests/helpers/png";
 import { para, pptxOf, rel, sp, txBody, xfrm } from "../tests/helpers/pptx";
+import { expectDocumentFileStatus, openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -23,7 +24,6 @@ import {
   openDocumentAt,
   pointAndClick,
   removeDataFolder,
-  runFromPalette,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -152,8 +152,7 @@ async function opened(language: "en" | "zh-CN" = "en", deck: Uint8Array = DECK) 
   await dismissChatSetup(window);
   await setLanguage(window, language);
   await addDocuments(window, [path]);
-  const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-  await pointAndClick(window, item.getByTestId("open-document"));
+  await openDocumentFromAll(window, "Harbour plan");
   const viewer = window.getByTestId("viewer");
   await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
   const slides = viewer.getByTestId("viewer-slide-editor");
@@ -261,7 +260,7 @@ test("a User's own deck: select, move, resize, nudge and type on the slide, each
     await expect(undoLine(window)).toContainText(`Moved a shape on slide 1 · saved in “${NAME}”`);
     // Once, the first time: the file itself is changed, and how to put it back.
     await expect(window.getByTestId("tip")).toHaveText(
-      "Changes save to the file itself. To go back: ⋯ › Put back as it was.",
+      "Changes save to the file itself. Open the version list to put an earlier version back.",
     );
     await still(window, "05-saved-en");
 
@@ -342,7 +341,7 @@ test("in Chinese: typing in a Chinese line keeps its bold run, and the lines rea
     expect((await slideOnDisk(path, 2)).match(/全部/g)).toHaveLength(1);
     await expect(undoLine(window)).toContainText(`已修改第 2 张幻灯片上的文字 · 已保存到“${NAME}”`);
     await expect(window.getByTestId("tip")).toContainText(
-      "修改会直接保存到文件。要恢复：⋯ ›“恢复原样”。",
+      "修改会直接保存到文件。打开版本列表可以恢复之前的版本。",
     );
     await still(window, "09-saved-zh");
   } finally {
@@ -382,9 +381,17 @@ test("a file that can't be written keeps the edit and saves it as a copy beside 
       .poll(async () => slideOnDisk(path, 1))
       .not.toBe(part(unzip(DECK), "ppt/slides/slide1.xml"));
     const edited = await readFile(path);
-    await runFromPalette(window, "Put back as it was");
+    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    const list = window.getByTestId("version-list-popover");
+    await expect(list).toBeVisible();
+    await pointAndClick(
+      window,
+      list.getByTestId("version-row").last().locator("button.version-row"),
+    );
+    await expect(viewer.getByTestId("version-top-bar")).toBeVisible();
+    await pointAndClick(window, viewer.getByTestId("version-bar-put-back"));
     await expect.poll(async () => Buffer.compare(await readFile(path), DECK)).toBe(0);
-    await expect(undoLine(window)).toContainText(`Put “Harbour plan” back as it was`);
+    await expect(undoLine(window)).toContainText("Put back Version 1");
     await still(window, "11-put-back-en");
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => Buffer.compare(await readFile(path), edited)).toBe(0);
@@ -572,7 +579,15 @@ test("a look at another tab keeps the sitting going, so Put back reaches the dec
     await expect
       .poll(async () => placeOf(await slideOnDisk(path, 1), 4).y)
       .toBe(placeOf(SLIDE_ONE, 4).y + 10 * 9525);
-    await runFromPalette(window, "Put back as it was");
+    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    const list = window.getByTestId("version-list-popover");
+    await expect(list).toBeVisible();
+    await pointAndClick(
+      window,
+      list.getByTestId("version-row").last().locator("button.version-row"),
+    );
+    await expect(viewer.getByTestId("version-top-bar")).toBeVisible();
+    await pointAndClick(window, viewer.getByTestId("version-bar-put-back"));
     await expect.poll(async () => Buffer.compare(await readFile(path), DECK)).toBe(0);
   } finally {
     await app.close();
@@ -797,8 +812,7 @@ test("a change that waits outlives its tab, and another app's save of the file: 
     await pointAndClick(window, viewer.getByTestId("viewer-header"));
     await window.keyboard.press("ControlOrMeta+w");
     await expect(viewer).toHaveCount(0);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-    await pointAndClick(window, item.getByTestId("open-document"));
+    await openDocumentFromAll(window, "Harbour plan");
     await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
     await expect(problem).toBeVisible();
     // The other app saves as it closes, and its lock file goes: the change is never written over that.
@@ -832,8 +846,7 @@ test("a change that waits keeps its line and its Save a copy when its file goes 
     // The file is moved away with its lock: the deck can't be edited, and the change still waits.
     await rm(path);
     await rm(lock);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-    await expect(item).toContainText("Missing", { timeout: 15_000 });
+    await expectDocumentFileStatus(window, "Harbour plan", "missing", { timeout: 15_000 });
     await expect(viewer.getByTestId("viewer-slide-editor")).toHaveCount(0);
     await expect(problem).toContainText(
       `“${NAME}” was moved or deleted, so the change isn’t saved yet.`,
@@ -886,24 +899,25 @@ test("after a second sitting, the deck as it was before IncarnaMind first change
     await pointAndClick(window, viewer.getByTestId("viewer-header"));
     await window.keyboard.press("ControlOrMeta+w");
     await expect(viewer).toHaveCount(0);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-    await pointAndClick(window, item.getByTestId("open-document"));
+    await openDocumentFromAll(window, "Harbour plan");
     await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
     const before = await readFile(path);
     await editor().locator('[data-shape-id="4"]').click();
     await window.keyboard.press("Shift+ArrowDown");
     await expect.poll(async () => Buffer.compare(await readFile(path), before)).not.toBe(0);
-    await viewer.getByTestId("document-file-menu").first().click();
-    await expect(window.getByTestId("document.putBack")).toBeVisible();
-    await expect(window.getByTestId("document.putBackFirst")).toHaveText(
-      "Put back as it was before IncarnaMind first changed it",
-    );
+    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    const list = window.getByTestId("version-list-popover");
+    await expect(list).toBeVisible();
+    await expect(list).toContainText("Original file");
     await still(window, "15-put-back-first-en");
-    await pointAndClick(window, window.getByTestId("document.putBackFirst"));
-    await expect.poll(async () => Buffer.compare(await readFile(path), DECK)).toBe(0);
-    await expect(undoLine(window)).toContainText(
-      "Put “Harbour plan” back as it was before IncarnaMind first changed it",
+    await pointAndClick(
+      window,
+      list.getByTestId("version-row").last().locator("button.version-row"),
     );
+    await expect(viewer.getByTestId("version-top-bar")).toBeVisible();
+    await pointAndClick(window, viewer.getByTestId("version-bar-put-back"));
+    await expect.poll(async () => Buffer.compare(await readFile(path), DECK)).toBe(0);
+    await expect(undoLine(window)).toContainText("Put back Version 1");
   } finally {
     await app.close();
   }
@@ -917,8 +931,7 @@ test("a refused edit and a refused Undo leave the slide and its sitting as they 
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await addDocuments(window, [path]);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-    await pointAndClick(window, item.getByTestId("open-document"));
+    await openDocumentFromAll(window, "Harbour plan");
     const viewer = window.getByTestId("viewer");
     await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
     const slide = viewer.getByTestId("viewer-slide-editor").first();

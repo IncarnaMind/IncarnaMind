@@ -6,6 +6,7 @@ import { deflateRawSync } from "node:zlib";
 import * as Y from "yjs";
 import { cleanApiKey } from "../shared/apiKey";
 import { readAppLink } from "../shared/appLinks";
+import { APPLIED_CHANGE_KEY } from "../shared/appliedChangeRecord";
 import { meetingTimeAt } from "../shared/blockTimes";
 import { canvasHostOf } from "../shared/canvases";
 import { isCitationStyleId, withRecentStyle } from "../shared/citationStyles";
@@ -48,7 +49,7 @@ import {
   setCitationStyle,
 } from "../shared/mindCitationStyle";
 import { mindModelOf, sameModel, setMindModel } from "../shared/mindModel";
-import { mindScopeIn, mindScopeOf } from "../shared/mindScope";
+import { mindScopeIn, mindScopeOf, setMindScope } from "../shared/mindScope";
 import { fingerprintOfBlocks } from "../shared/mindState";
 import {
   DEFAULT_MIND_STYLE,
@@ -83,7 +84,7 @@ import { readVerification, verificationOf, writeVerification } from "../shared/v
 import { wordFileOf } from "../shared/wordFiles";
 import { wordFontsOf, wordLookOf } from "../shared/wordLook";
 import { logActivity, silentLogger } from "./activityLog";
-import type { CoreAdapters } from "./adapters";
+import type { CoreAdapters, OwnAiClient } from "./adapters";
 import { createAgentFiles, type StoredHandedFile } from "./agentFiles";
 import { checkNoteOfVersion } from "./agentFiles/earlierCheckNotes";
 import { createHandOver, type HandedMarks, handedCopyAt } from "./agentFiles/handOver";
@@ -96,24 +97,31 @@ import {
   HOSTED_FLOW_SENDS,
   serviceOf,
 } from "./agents";
+import { createAcpNarrowChecks } from "./agents/acpNarrowCheck";
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
+import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
+import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
+import { noteDefaultSearchDocuments } from "./agents/noteScopeReach";
+import { createNoteScopeCallbacks } from "./agents/noteSearchScope";
 import {
   addOwnAiReplyCitedUnits,
   addOwnAiReplyCitedVersions,
   createOwnAiConversations,
   eachOwnAiReplyCitation,
   type OwnAiConversations,
-  type OwnAiLiveMeeting,
 } from "./agents/ownAiConversations";
+import { probeOwnAiRunsHere } from "./agents/ownAiPreflight";
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
 import { isEmptyNoteForFirstWrite } from "./agents/proposals";
+import { createAgentScopeCache } from "./agents/scopeCache";
 import { createAgentSetup } from "./agents/setup";
 import { createSkillFiles, NO_SKILL_FILES } from "./agents/skillFiles";
 import { createAgentSorting } from "./agents/sorting";
@@ -127,7 +135,9 @@ import { createAnnotations } from "./annotations";
 import { createAiSdkAnswerEngine, createAnswers } from "./answers";
 import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
+import { dispatchNarrowOwnAiCheck } from "./answers/checks/checkAnywayPolicy";
 import { createCheckItems } from "./answers/checks/checkItems";
+import { chosenScopeAccess } from "./answers/checks/chosenScopeReach";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
 import {
   checkedVersionOf,
@@ -252,7 +262,7 @@ import { createApprovals } from "./approvals";
 import { createBackgroundQueue } from "./backgroundQueue";
 import { createCalendars } from "./calendars";
 import { createCanvases } from "./canvases";
-import { describeModel } from "./chatModelNames";
+import { formatScheduleModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
 import {
@@ -275,7 +285,7 @@ import { createConsent, type DataFlowRegistry } from "./consent";
 import { createConversations, type QuestionInput, type Turn } from "./conversations";
 import { createMeter } from "./cost/meter";
 import { inCurrency } from "./cost/price";
-import { createKeptDecks, type KeptDeck } from "./decks/kept";
+import { createKeptDecks } from "./decks/kept";
 import {
   copyBeside,
   createNodeDeckFiles,
@@ -284,7 +294,6 @@ import {
   isKeptDeck,
   keptVersion,
   ownFile,
-  restoreKept,
 } from "./decks/places";
 import { createDeckProposals } from "./decks/proposals";
 import { protectionOf } from "./decks/protection";
@@ -299,8 +308,6 @@ import {
 import { createEvidence, parseCheckedDocument, passageResult } from "./documents/evidence";
 import { pdfIsLocked, pdfOpensWith } from "./documents/extract";
 import { hashBytes, isGone, kindOf, statIdentity } from "./documents/files";
-import { openWordPackage } from "./documents/formats/docxPackage";
-import { readPageSetup } from "./documents/formats/docxPages";
 import { contentKindOf } from "./documents/formats/sniff";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
@@ -376,7 +383,7 @@ import {
   pacedBy,
   withPageReader,
 } from "./library/classifier";
-import { libraryLists, libraryVersion } from "./library/lists";
+import { libraryLists, libraryVersion, removeEmptyFolders } from "./library/lists";
 import { createLibraryOrganizer } from "./library/organizeLibrary";
 import { documentCitedPages, documentPageImages } from "./library/pageImages";
 import type { PlanRequest } from "./library/plan";
@@ -392,12 +399,7 @@ import {
   meetingRecord,
   otherCallTranscripts,
 } from "./meetings";
-import {
-  answerWithMeetingAgent,
-  deniedCallHelp,
-  prepareCallHelp,
-  watchCallHelpAccess,
-} from "./meetings/agentHelp";
+import * as agentHelp from "./meetings/agentHelp";
 import { listParts, meetingFolder, sourceRecording } from "./meetings/audioFiles";
 import {
   BRIEF_DISMISSED,
@@ -422,7 +424,7 @@ import {
   transcriptsApart,
   undoMeetingJoin,
 } from "./meetings/oneItem";
-import { createBriefPreparation } from "./meetings/prepareBrief";
+import * as briefPrep from "./meetings/prepareBrief";
 import { createSharedScreens } from "./meetings/screens";
 import { createSpeakerPass } from "./meetings/speakerPass";
 import { createMeetingSpeakerReview } from "./meetings/speakerReview";
@@ -466,8 +468,7 @@ import {
 } from "./organizeReview";
 import { createOutputFiles, fingerprintOf } from "./outputFiles";
 import { checkRunFields, createOutsideAiUsageTracker } from "./ownAiUsage";
-import { PAPER as PAGE_PAPER } from "./pageDefaults";
-import { nativePageSetup } from "./pageSetup";
+import { readMindPageSetup } from "./pageSetup";
 import { createPrivacy, type NetworkTrafficRegistry } from "./privacy";
 import { createChanges } from "./proposals/apply";
 import { KeyCharacterError, storedApiKey } from "./providers/apiKey";
@@ -569,6 +570,7 @@ import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
 import { createUsageData } from "./usageData";
 import { aiProgramOf } from "./usageEvents";
 import { addedCounts, trackUsage } from "./usageTracking";
+import { wireCoreVersions, withNoteCheckpoints } from "./versions/wire";
 import { createWindowCommands } from "./windowCommands";
 import { createWindowPresence, type HostWindow } from "./windowPresence";
 import { createWordImports, wordErrorFields } from "./wordImports";
@@ -1124,6 +1126,7 @@ export function createCore(adapters: CoreAdapters): Core {
     noteTitle: (mindId) => mindName(minds.get(mindId)),
     canvas: (canvasId) => canvases.get(canvasId),
   });
+  let syncMeetingTemplate: ((mindId: string) => void) | undefined;
   const content = createMindContent(
     db,
     now,
@@ -1136,6 +1139,7 @@ export function createCore(adapters: CoreAdapters): Core {
       comparisons.mindChanged(mindId);
       checks.mindChanged(mindId);
       noteConversations.changed(mindId);
+      syncMeetingTemplate?.(mindId);
       const renamed = minds.setAutoTitle(mindId, content.peek(mindId, firstLineOf));
       if (renamed) {
         const mind = minds.get(mindId);
@@ -1510,7 +1514,10 @@ export function createCore(adapters: CoreAdapters): Core {
     retention,
     rebuildFigureRetention,
     requireMind: (mindId) => writableMind(mindId).id,
-    changed: (mindId) => events.emit("checkpoints.changed", { mindId }),
+    changed: (mindId) => {
+      events.emit("checkpoints.changed", { mindId });
+      events.emit("versions.changed", { target: { kind: "mind", id: mindId } });
+    },
     stopAnswer: (mindId, answerId) => answers.stop({ mindId, answerId }),
     settleAnswers: (mindId) => answers.settleOrphans(mindId),
     reportError: (error) => console.error(error),
@@ -2396,7 +2403,7 @@ export function createCore(adapters: CoreAdapters): Core {
         throw error;
       }
     },
-    taggingOn: (id) => library.settings().automatic && !library.taggingStoppedFor(id),
+    taggingOn: (id) => library.taggingOn(id),
     tagByRun: (ids, signal, runId) =>
       libraryOrganizer.tag(
         { documentIds: [...ids] },
@@ -3343,7 +3350,11 @@ export function createCore(adapters: CoreAdapters): Core {
    */
   const makeMind = (
     input: NewMind,
-    { headed = false, model = null }: { headed?: boolean; model?: ChatModelChoice | null } = {},
+    {
+      headed = false,
+      model = null,
+      scope = null,
+    }: { headed?: boolean; model?: ChatModelChoice | null; scope?: SearchScope | null } = {},
   ): Mind => {
     if (input.folderId !== null) library.folder(input.folderId);
     const mind = minds.create(input);
@@ -3368,14 +3379,16 @@ export function createCore(adapters: CoreAdapters): Core {
     if (style !== null) {
       content.editSettings(mind.id, (mindSettings) => setCitationStyle(mindSettings, style));
     }
-    // A Note the assistant makes from a conversation goes on with its model (#2836).
-    if (
+    const keepModel =
       model !== null &&
       chat.exists(model.providerId) &&
-      !sameModel(model, settings.get().user.chatModel)
-    ) {
+      !sameModel(model, settings.get().user.chatModel);
+    const keepScope = scope !== null && hasSearchScope(scope);
+    if (keepModel || keepScope) {
       content.editSettings(mind.id, (mindSettings) => {
-        if (mindSettings.doc) setMindModel(mindSettings.doc, model);
+        if (!mindSettings.doc) return;
+        if (keepModel) setMindModel(mindSettings.doc, model);
+        if (keepScope) setMindScope(mindSettings.doc, scope);
       });
     }
     startInWritingStyle(mind.id);
@@ -3719,6 +3732,10 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.othersHoldTerms(text, except, documentIds, leftOut),
     },
     engine: answerEngine,
+    ownAiCheckSentences: (input) =>
+      dispatchNarrowOwnAiCheck(input, ownAiChecks, acpNarrowChecks, (id) => agents.askable(id)),
+    ownAiCheckRunning: (mindId) =>
+      ownAiChecks.isRunning(mindId) || (acpNarrowChecks?.isRunning(mindId) ?? false),
     retention,
     recheckCitation: (citation) => recheckCitation(documents, citation),
     estimateRead(model, read) {
@@ -4294,8 +4311,8 @@ export function createCore(adapters: CoreAdapters): Core {
     const unbound = own ? library.unbindLinkedFolder(linkedFolderId, own) : [];
     documents.linkedFolders.remove(linkedFolderId, keep);
     outputs.forgetLinkedFolder(linkedFolderId);
-    // Its Folder keeps the User's Notes (ADR-0030); one that held only the folder's files goes.
-    for (const id of unbound) if (library.isEmpty(id)) library.removeQuietly(id);
+    // Its Folder keeps the User's Notes (ADR-0030); remove empty child Folders before their parents.
+    removeEmptyFolders(unbound, library.isEmpty, library.removeQuietly);
   };
 
   // Automatic tagging: Jev when it is set up on this device, otherwise the
@@ -4419,7 +4436,7 @@ export function createCore(adapters: CoreAdapters): Core {
    * Organize tags and files new Documents itself only while it does so automatically; otherwise
    * automatic tagging tags them, and they wait for Organize to be moved. Automatic covers tagging only.
    */
-  const organizesNewDocuments = () => organizing() && library.settings().automatic;
+  const organizesNewDocuments = () => organizing() && library.backgroundTagging();
   // Ollama's decision models run only on this computer, as when one is picked by hand: elsewhere
   // they would get Document text with no consent asked.
   const decisionModelElsewhere = (classifier: TaggingClassifier) =>
@@ -4499,7 +4516,7 @@ export function createCore(adapters: CoreAdapters): Core {
       organizeReview.proposeTags(run, proposals);
     },
     enabled: () => !organizesNewDocuments(),
-    automatic: () => library.settings().automatic,
+    automatic: () => library.backgroundTagging(),
     organizing: (id) => organizing() && library.isOrganizing(id),
     stopped: (id) => library.taggingStoppedFor(id),
     canRun: async () => {
@@ -4602,6 +4619,7 @@ export function createCore(adapters: CoreAdapters): Core {
   let isExampleDocument: (documentId: string) => boolean = () => false;
   const library = createLibrary({
     db,
+    backgroundTagging: () => adapters.backgroundTagging === true,
     offeredTags: tagsOfferedTo,
     tags,
     tagged: announceTagged,
@@ -5138,7 +5156,10 @@ export function createCore(adapters: CoreAdapters): Core {
       if (reopen) layouts.reopenClosed(canvasIds);
       else layouts.forgetClosed(canvasIds);
     },
-    forgotten: (ids) => layouts.forgetClosed(ids),
+    forgotten: (ids) => {
+      layouts.forgetClosed(ids);
+      aiUse.forget(ids);
+    },
     foldersRestored: (folderIds) => {
       const live = library.folders();
       const bound: string[] = [];
@@ -5192,7 +5213,7 @@ export function createCore(adapters: CoreAdapters): Core {
     settings: () => library.settings(),
     language: () => settings.get().language,
     isExampleDocument: (id) => isExampleDocument(id),
-    taggingOn: (id) => library.settings().automatic && !library.taggingStoppedFor(id),
+    taggingOn: (id) => library.taggingOn(id),
     wallOf: (folderId) => library.wallOf(folderId),
     embedding: embedding.model,
     organizeService: (chosen) => {
@@ -6353,13 +6374,17 @@ export function createCore(adapters: CoreAdapters): Core {
       const pairing = agents
         .askable(current.mindId, documentId ?? undefined)
         .find((each) => each.id === pairingId);
-      if (!pairing || (!chosen && !ownCallAgentAllowed(pairing))) return null;
+      if (!pairing) return null;
+      if (chosen && consent.takenBack("hosted-agents", serviceOf(pairing)))
+        return "consent" as const;
+      if (!chosen && !ownCallAgentAllowed(pairing)) return null;
       return pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
     };
     const client = selectedClient();
     const run = adapters.summarizeWithMeetingAgent;
-    if (!client || !run) throw deniedCallHelp();
-    const request = prepareCallHelp(
+    if (client === "consent") throw agentHelp.deniedCallHelpConsent();
+    if (!client || !run) throw agentHelp.deniedCallHelp();
+    const request = agentHelp.prepareCallHelp(
       documentId ? (transcripts?.confirmedCues(meeting.id) ?? []) : [],
       text,
       kind ?? "question",
@@ -6371,12 +6396,10 @@ export function createCore(adapters: CoreAdapters): Core {
       client,
       request,
       run,
-      ...watchCallHelpAccess(
-        events,
-        lifetime.signal,
-        documentId,
-        () => selectedClient() === client,
-      ),
+      ...agentHelp.watchCallHelpAccess(events, lifetime.signal, documentId, () => {
+        const nowClient = selectedClient();
+        return nowClient === "consent" ? "consent" : nowClient === client;
+      }),
     } as const;
   }
   async function askSelectedCallAgent(
@@ -6389,7 +6412,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const sentAt = now();
       check();
       signal.throwIfAborted();
-      const reply = await answerWithMeetingAgent({
+      const reply = await agentHelp.answerWithMeetingAgent({
         request,
         client,
         run,
@@ -6456,7 +6479,11 @@ export function createCore(adapters: CoreAdapters): Core {
         answerId: turn.answer.id,
       };
     } catch (error) {
-      if (signal.aborted) throw deniedCallHelp();
+      if (signal.aborted) {
+        throw signal.reason instanceof InvalidInputError
+          ? signal.reason
+          : agentHelp.deniedCallHelp();
+      }
       if (error instanceof InvalidInputError) throw error;
       (adapters.log ?? silentLogger).warn("meeting.callHelpAgentFailed", {
         kind: error instanceof Error ? error.name : "unknown",
@@ -6598,14 +6625,19 @@ export function createCore(adapters: CoreAdapters): Core {
     }
     return cues;
   }
-  async function meetingWriteupTemplate(skillId: string) {
-    const skill = skills
-      .list()
-      .find((each) => each.id === skillId && each.meetingTemplate && each.enabled);
-    if (!skill) return null;
-    const { steps } = await skills.draftOf(skill.id);
-    return { steps, fillUncovered: skill.meetingFillUncovered !== false };
-  }
+  const meetingNotesContext = createMeetingNotesContext({
+    listMeetings: () => meetings.list(),
+    isLive: (meeting) => isLive(meeting),
+    documentName: (documentId) => {
+      const [transcript] = documents.getMany([documentId]);
+      return transcript ? displayName(transcript) : null;
+    },
+    listSkills: () => skills.list(),
+    skillDraft: (skillId) => skills.draftOf(skillId),
+    passagesOf: (documentId) => documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
+    language: () => settings.get().language,
+  });
+  const meetingWriteupTemplate = meetingNotesContext.writeupTemplate;
   /** See `OwnAiConversations.runsOn`; set once the Notes' conversations are. */
   let ownAiRunsOn = async (_mindId: string): Promise<AgentPairing | null> => null;
   // After Stop, the notes filled in from the Transcript (#142), on the Answers route.
@@ -6670,8 +6702,10 @@ export function createCore(adapters: CoreAdapters): Core {
         // Write notes runs the User's own AI as the Note's input does, on one that runs here in the
         // background first; one asked only in its own app keeps its link (ADR-0034). Never one that
         // doesn't read this Note: the line says so instead (#3762).
-        const agent = (await ownAiRunsOn(mindId)) ?? agents.askable(mindId)[0];
-        if (agent) return { agentId: agent.id, problem: noModel };
+        const agentId =
+          settings.get().device.meetingNotesAgentId ??
+          ((await ownAiRunsOn(mindId)) ?? agents.askable(mindId)[0])?.id;
+        if (agentId) return { agentId, problem: noModel };
         const connected = agents.askable(null);
         const away = connected.find((each) => each.client === "claude-code") ?? connected[0];
         if (!away) return { problem: noModel };
@@ -6757,6 +6791,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   transcriptSaved = (meetingId) => meetingFill.transcriptSaved(meetingId);
   transcriptWritten = (meetingId) => meetingFill.transcriptWritten(meetingId);
+  syncMeetingTemplate = (mindId) => meetingFill.syncOwnAiTemplate(mindId);
   meetingFill.resume();
   for (const meetingId of writtenAtStart.splice(0)) meetingFill.transcriptWritten(meetingId);
   /**
@@ -6939,27 +6974,6 @@ export function createCore(adapters: CoreAdapters): Core {
       behind: isBehind(now),
       screen,
       unconfirmed: now.transcript?.partials ?? [],
-    };
-  };
-  /** A Note's meeting, while recording/paused or once stopped with a Transcript (#3762, #3156). */
-  const liveMeetingOf = (mindId: string): OwnAiLiveMeeting | null => {
-    const meeting = meetings
-      .list()
-      .find(
-        (each) =>
-          each.kind === "meeting" &&
-          each.mindId === mindId &&
-          (each.status === "recording" || each.status === "paused" || each.status === "stopped"),
-      );
-    if (!meeting) return null;
-    const documentId = meeting.transcript?.documentId ?? null;
-    if (meeting.status === "stopped" && !documentId) return null;
-    const [transcript] = documentId ? documents.getMany([documentId]) : [];
-    return {
-      transcript: transcript ? displayName(transcript) : null,
-      ...(documentId && { documentId }),
-      ...(meeting.status === "stopped" && { stopped: true }),
-      unconfirmed: meeting.status === "stopped" ? [] : (meeting.transcript?.partials ?? []),
     };
   };
 
@@ -7309,6 +7323,27 @@ export function createCore(adapters: CoreAdapters): Core {
     writing.then(done, done);
     return writing;
   };
+  const versions = wireCoreVersions({
+    db,
+    dataDir,
+    now,
+    writableMind,
+    minds,
+    documents,
+    content,
+    checkpoints,
+    canvases,
+    handedFiles,
+    keptDecks,
+    deckPlaces,
+    deckSittings,
+    handOver,
+    readDeck,
+    writingDeck,
+    checkStates: (items) => checkItems.checkStates(items),
+    emitChanged: (target) =>
+      !lifetime.signal.aborted && events.emit("versions.changed", { target }),
+  });
 
   /** The words of a Block, as its text reads without marks. */
   const textOfBlock = (element: Y.XmlElement): string =>
@@ -7495,6 +7530,7 @@ export function createCore(adapters: CoreAdapters): Core {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     say: (key, params) => translate(settings.get().language, key, params),
   });
+  adapters.ownAi?.setCustomAcpCommand?.(readCustomAcpCommand(settings));
   const agents = createAgents({
     offered: adapters.agents?.offered ?? true,
     log: adapters.log ?? silentLogger,
@@ -7512,6 +7548,7 @@ export function createCore(adapters: CoreAdapters): Core {
       agentSocketPath(dataDir, process.platform, { runtimeDir: adapters.agents?.runtimeDir }),
     // Without a host's launcher there is no shim to start; tests and the evaluation give theirs.
     launcher: adapters.agents?.launcher ?? { command: process.execPath, args: [] },
+    isHostedDescendant: adapters.agents?.isHostedDescendant,
     version: adapters.agents?.version ?? "0.0.0",
     access: {
       sorting: createAgentSorting(
@@ -7538,32 +7575,36 @@ export function createCore(adapters: CoreAdapters): Core {
       // A grant behind a wall reaches what is behind that wall alone, never an inner wall's (#1934,
       // #246): the tree stops at the next wall.
       foldersInside: (folderId) => library.treeFolderIds(folderId),
-      documentsIn: (folderIds) => {
-        const folders = folderIds.filter((id) => id !== NOT_IN_A_FOLDER_ID);
-        const filed = folders.flatMap((id) => library.documentIds(id));
-        // A file written from a walled Note stays behind its wall wherever it is indexed (#1934).
-        const behind = folders.some((id) => walledFolderId(id) !== null);
-        const walled = new Set(behind ? [] : walledDocuments());
-        const outside = filed.filter((id) => !walled.has(id));
-        // The app's own examples are not the User's Documents, in no Folder or out of one (#3364).
-        const leftOut = new Set([...walledDocuments(), ...examples.made().documentIds]);
-        const unfiled = folderIds.includes(NOT_IN_A_FOLDER_ID)
-          ? library.unfiledDocumentIds().filter((id) => !leftOut.has(id))
-          : [];
-        const reached = [...new Set([...outside, ...unfiled])];
-        // A file an agent handed over is no source for any agent until the User cites it (#3492).
-        const sources = new Set(documents.ids({ ids: reached, sources: true }));
-        return reached.filter((id) => sources.has(id));
-      },
+      ...createAgentScopeCache({
+        db,
+        documentIdsIn: (folderIds) => library.documentIdsIn(folderIds),
+        unfiledDocumentIds: () => library.unfiledDocumentIds(),
+        walledFolderId,
+        walledDocuments,
+        exampleDocumentIds: () => examples.made().documentIds,
+        exampleNoteIds: () => examples.made().mindIds,
+        nonSourceIds: () => documents.nonSourceIds(),
+        hasLiveMeetings: () => liveMeetings.size > 0,
+        hasNoteTranscripts: () => noteTranscripts(db).length > 0,
+        allOpenSearchableCount: () => documents.allOpenSearchableCount(),
+      }),
       noteTranscripts: () => noteTranscripts(db),
       refreshLiveTranscripts: (documentIds) => {
         if (!transcripts) return;
-        const checks = [...liveMeetings].flatMap(([meetingId, documentId]) =>
-          documentId && documentIds.includes(documentId)
-            ? [transcripts.refresh(meetingId, { waitForPassages: true })]
-            : [],
+        const live = [...liveMeetings].flatMap(([meetingId, documentId]) =>
+          documentId && documentIds.includes(documentId) ? [{ meetingId, documentId }] : [],
         );
-        if (checks.length) return Promise.all(checks).then(() => undefined);
+        if (live.length === 0) return;
+        const ids = live.map((each) => each.documentId);
+        const before = new Map(documents.getMany(ids).map((doc) => [doc.id, doc.contentHash]));
+        return Promise.all(
+          live.map(({ meetingId }) => transcripts.refresh(meetingId, { waitForPassages: true })),
+        ).then(() =>
+          documents
+            .getMany(ids)
+            .filter((doc) => before.get(doc.id) !== doc.contentHash)
+            .map((doc) => doc.id),
+        );
       },
       // Without the reranker: it costs about a second a search (ADR-0009), and an agent's
       // search must answer in well under 100 ms.
@@ -7597,6 +7638,8 @@ export function createCore(adapters: CoreAdapters): Core {
       citedFiles: () => documents.citedFiles(),
       notCited: (passageId) => documents.citationSource(passageId)?.notCited ?? false,
       recheck: (input) => recheckCitation(documents, input),
+      keptCitationTexts: () => documents.keptCitationTexts(),
+      citationsMade: (citations) => citedPages.citationsMade(citations),
       minds: () =>
         listedMinds()
           .filter((mind) => isKnownKind(mind.kind))
@@ -7619,6 +7662,7 @@ export function createCore(adapters: CoreAdapters): Core {
             id: document.id,
             name: document.name,
             kind: document.kind,
+            contentHash: document.contentHash,
             ...(notRead !== null && { notRead }),
           };
         });
@@ -7636,6 +7680,7 @@ export function createCore(adapters: CoreAdapters): Core {
       },
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
+      allWithoutPassages: () => documents.withoutPassages(),
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
       editMind: (mindId, change) => content.edit(mindId, change),
@@ -7648,6 +7693,14 @@ export function createCore(adapters: CoreAdapters): Core {
       ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
       ...(adapters.agents?.beforeCall && { beforeCall: adapters.agents.beforeCall }),
       mindMarkdown: agentMarkdown,
+      noteSearchScope: (mindId) =>
+        noteDefaultSearchDocuments(
+          db,
+          mindId,
+          content.readSettings(mindId, mindScopeIn),
+          resolveScope,
+        ),
+      ...chosenScopeAccess(content, resolveScope, documents, wall),
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
       answer: (question, documentIds, signal) =>
         answers.answerOutside(question, documentIds, signal),
@@ -7655,33 +7708,11 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey, apart) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey, apart),
+      checkTask: (...args) => checks.checkTaskOutside(...args),
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       sheetDelivery: checks.sheetDeliveryOutside,
-      landJudged: (
-        mindId,
-        documentIds,
-        agent,
-        task,
-        judged,
-        libVersion,
-        share,
-        runKey,
-        sessionReadIds,
-      ) =>
-        checks.landJudgedOutside(
-          mindId,
-          documentIds,
-          agent,
-          task,
-          judged,
-          libVersion,
-          share,
-          runKey,
-          sessionReadIds,
-        ),
+      landJudged: (...args) => checks.landJudgedOutside(...args),
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
@@ -7939,7 +7970,11 @@ export function createCore(adapters: CoreAdapters): Core {
     });
   }
 
-  const briefPreparation = createBriefPreparation({
+  const ownBriefAgentAllowed = briefPrep.briefAgentAllowed(consent, serviceOf);
+  const briefPairing = (mindId: string, chosen: string | null, hasModel: boolean, id?: string) =>
+    briefPrep.briefAgentPairing(agents.askable(mindId), chosen, hasModel, ownBriefAgentAllowed, id);
+
+  const briefPreparation = briefPrep.createBriefPreparation({
     events,
     lifetime: lifetime.signal,
     questionsHidden: (mindId) =>
@@ -7949,16 +7984,14 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!event) return null;
       const side = walledFolder(mindId);
       const chosen = settings.get().device.meetingNotesAgentId;
-      const pairing =
-        chosen && !side && !embedding.localOnly() && adapters.summarizeWithMeetingAgent
-          ? agents
-              .askable(mindId)
-              .find((p) => p.id === chosen && (p.client === "codex" || p.client === "claude-code"))
-          : null;
       const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
       const model =
         !chosen && choice && chat.canPrepareMeetingSummary(choice, side !== null)
           ? chat.describeModel(choice)
+          : null;
+      const pairing =
+        !side && !embedding.localOnly() && adapters.summarizeWithMeetingAgent
+          ? briefPairing(mindId, chosen, choice !== null)
           : null;
       const route = pairing
         ? { id: pairing.id, label: pairing.name, external: true, client: true as const }
@@ -8026,12 +8059,10 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     async generate(mindId, route, packet, check, signal) {
       const chosen = settings.get().device.meetingNotesAgentId;
-      if (chosen) {
-        const agent = agents.askable(mindId).find((p) => p.id === chosen && chosen === route.id);
-        if (
-          !adapters.summarizeWithMeetingAgent ||
-          (agent?.client !== "codex" && agent?.client !== "claude-code")
-        )
+      const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
+      if (chosen || (!choice && route.client)) {
+        const agent = briefPairing(mindId, chosen, choice !== null, route.id);
+        if (!adapters.summarizeWithMeetingAgent || !agent)
           throw new InvalidInputError({ key: "error.meeting.briefChanged" });
         check();
         return adapters.summarizeWithMeetingAgent({
@@ -8041,7 +8072,6 @@ export function createCore(adapters: CoreAdapters): Core {
           signal,
         });
       }
-      const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
       if (!choice) throw new InvalidInputError({ key: "error.meeting.briefChanged" });
       const prepared = await chat.prepareModel(choice, "chat", "off", { background: true });
       check();
@@ -8171,6 +8201,9 @@ export function createCore(adapters: CoreAdapters): Core {
     }
   };
   const noteCheckShares = createNoteCheckShares();
+  const everInstalledOwnAi = new Set<OwnAiClient>();
+  const isTickedOnlyOwnAi = (pairing: AgentPairing) =>
+    agents.settings().tickedOnly?.includes(pairing.id) === true;
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
@@ -8207,9 +8240,12 @@ export function createCore(adapters: CoreAdapters): Core {
     usageEnabled: () => usageData.isSending(),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
     onPreflightInvalidated: (client) => ownAiConversations.invalidatePreflight(client),
+    isTickedOnly: isTickedOnlyOwnAi,
+    everInstalled: everInstalledOwnAi,
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
+  let acpNarrowChecks: ReturnType<typeof createAcpNarrowChecks> | undefined;
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
   const checkItems = createCheckItems({
@@ -8226,7 +8262,7 @@ export function createCore(adapters: CoreAdapters): Core {
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
-      check: (targetId, pairingId) => ownAiChecks.check(targetId, pairingId),
+      check: (targetId, pairingId, again) => ownAiChecks.check(targetId, pairingId, again),
       checkReply: async (turnId, pairingId) => {
         const turn = ownAiConversations.turnForCheck(turnId);
         if (!turn || turn.citations.length === 0) {
@@ -8325,15 +8361,17 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
+    ...(adapters.traceAllOwnAiPrograms && { traceAllPrograms: true }),
     db,
+    recordAiUse: (inputs) => aiUse.recordAll(inputs),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
     isHostedEnabled: (pairing) =>
       consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
     isHostedTakenBack: (pairing) => consent.takenBack("hosted-agents", serviceOf(pairing)),
-    isTickedOnly: (pairing) => agents.settings().tickedOnly?.includes(pairing.id) === true,
-    conversationGrant: (pairingId, front, hears) =>
-      agents.conversationGrant(pairingId, front, hears),
+    isTickedOnly: isTickedOnlyOwnAi,
+    everInstalled: everInstalledOwnAi,
+    conversationGrant: agents.conversationGrant,
     conversationLease: (pairingId, scope) => agents.conversationLease(pairingId, scope),
     ensureReachable: () => agents.ensureReachable(),
     citationsOf: (pairingId, tokens, stored, mindId) =>
@@ -8389,7 +8427,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const mind = minds.list().find((each) => each.id === mindId);
       if (mind && mind.folderId !== null) {
         const inFolder = excludeOtherTranscripts(
-          agents.folderDocuments(pairingId, [mind.folderId], mindId),
+          agents.folderDocuments(pairingId, [mind.folderId], mindId, { hosted: true }),
         );
         if (inFolder.length > 0) return { documentIds: inFolder, explicit: false };
       }
@@ -8400,38 +8438,17 @@ export function createCore(adapters: CoreAdapters): Core {
     folderDocumentIds: (pairingId, mindId, folderIds) => {
       const transcriptIds = new Set(noteTranscripts(db).map((each) => each.documentId));
       return agents
-        .folderDocuments(pairingId, folderIds, mindId)
+        .folderDocuments(pairingId, folderIds, mindId, { hosted: true })
         .filter((id) => !transcriptIds.has(id));
     },
-    liveDocuments: (pairingId, mindId, documentIds) => {
-      const readable = new Map<string, { id: string; name: string; contentHash: string }>();
-      const unreadable = new Map<
-        string,
-        { documentId: string; name: string; reason: "processing" | "failed" | "no-text" }
-      >();
-      if (documentIds.length === 0) return { readable, unreadable };
-      const reachable = agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds;
-      if (reachable.length === 0) return { readable, unreadable };
-      for (const doc of documents.getMany(reachable)) {
-        const isReadable =
-          doc.fileStatus !== "missing" &&
-          (doc.status === "ready" ||
-            doc.status === "embedding" ||
-            doc.status === "waiting-for-model");
-        if (isReadable) {
-          readable.set(doc.id, { id: doc.id, name: doc.name, contentHash: doc.contentHash });
-        } else {
-          const reason =
-            doc.status === "no-text"
-              ? "no-text"
-              : doc.status === "queued" || doc.status === "extracting"
-                ? "processing"
-                : "failed";
-          unreadable.set(doc.id, { documentId: doc.id, name: doc.name, reason });
-        }
-      }
-      return { readable, unreadable };
-    },
+    ...createNoteScopeCallbacks({
+      db,
+      readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+      agents,
+      library,
+      tags: () => tags.list(),
+      documents: (ids) => documents.getMany(ids),
+    }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
       agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
     draftTarget: (pairingId, mindId, front, version) =>
@@ -8463,21 +8480,23 @@ export function createCore(adapters: CoreAdapters): Core {
         ? (client as AgentClientId)
         : null;
     },
-    liveMeeting: liveMeetingOf,
+    liveMeeting: meetingNotesContext.liveMeeting,
+    meetingTemplate: meetingNotesContext.meetingTemplate,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
     checkThisNote: ownAiChecks.checkFromConversation,
     checkInProgress: ownAiChecks.checkInProgress,
-    acquireShare: (mindId, numbering) => noteCheckShares.acquire(mindId, numbering),
-    checkProgress: (mindId, share) => checks.progressOutside(mindId, share),
-    finalizeUnkept: (mindId, share, runPrefix) =>
-      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
+    acquireShare: noteCheckShares.acquire,
+    peekShare: noteCheckShares.peek,
+    checkProgress: checks.progressOutside,
+    finalizeUnkept: checks.finalizeUnkeptOutside,
     newId: () => crypto.randomUUID(),
     now,
     usageEnabled: () => usageData.isSending(),
     onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
-    outputs: aiOutputs,
+    onMeetingNotesTurnEnd: (info) => meetingFill.recordOwnAiTurn(info),
+    outputs: withNoteCheckpoints(aiOutputs, versions.saveAiCheckpoint),
     noteSnapshot: (mindId) => {
       try {
         const raw = content.storedState(mindId);
@@ -8509,6 +8528,21 @@ export function createCore(adapters: CoreAdapters): Core {
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
+  acpNarrowChecks = createAcpNarrowChecks({
+    runner: adapters.ownAi,
+    db,
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    consent,
+    localOnly: () => embedding.localOnly(),
+    isBusy: (mindId) =>
+      ownAiChecks.isRunning(mindId) ||
+      ownAiConversations.runningTurns().some((turn) => turn.mindId === mindId),
+    askNarrow: ownAiConversations.askNarrow,
+    modeFor: ownAiConversations.modeFor,
+    turnNow: ownAiConversations.now,
+    stop: ownAiConversations.stop,
+    onTurn: (listener) => events.on("agents.noteTurn", listener),
+  });
   const invalidateClientPreflight = (client?: string | null) => {
     if (client === undefined || client === null) {
       ownAiConversations.invalidatePreflight();
@@ -8569,9 +8603,7 @@ export function createCore(adapters: CoreAdapters): Core {
     meetingTranscript(meetingId, mindId) {
       try {
         const meeting = meetings.get(meetingId);
-        return meeting.mindId === mindId &&
-          meeting.kind === "meeting" &&
-          meeting.transcript?.state === "saved"
+        return meeting.mindId === mindId && meeting.transcript?.state === "saved"
           ? meeting.transcript.documentId
           : null;
       } catch (error) {
@@ -8579,12 +8611,19 @@ export function createCore(adapters: CoreAdapters): Core {
         throw error;
       }
     },
-    async meetingWriteup(meetingId, mindId) {
+    async meetingWriteup(meetingId, mindId, explicitTemplateId) {
       const meeting = meetings.get(meetingId);
-      const skillId = meeting.writeupTemplateId;
+      const skillId =
+        explicitTemplateId !== undefined ? explicitTemplateId : (meeting.writeupTemplateId ?? null);
       if (meeting.mindId !== mindId || !skillId) return null;
       const template = await meetingWriteupTemplate(skillId);
-      if (!template || meetings.get(meetingId).writeupTemplateId !== skillId) return null;
+      if (!template) return { fallback: true };
+      if (
+        explicitTemplateId === undefined &&
+        meetings.get(meetingId).writeupTemplateId !== skillId
+      ) {
+        return null;
+      }
       const language = settings.get().language;
       const english = writeupPlan(template, "en");
       const chinese = writeupPlan(template, "zh-CN");
@@ -8593,16 +8632,18 @@ export function createCore(adapters: CoreAdapters): Core {
           ? english.sections
           : { en: english.sections, "zh-CN": chinese.sections },
       );
-      return translate(language, "agents.ask.meeting.template", {
-        outline,
-        fill: translate(
-          language,
-          template.fillUncovered
-            ? "agents.ask.meeting.template.uncovered"
-            : "agents.ask.meeting.template.onlyNotes",
-        ),
-        guidance: JSON.stringify(template.steps),
-      });
+      return {
+        text: translate(language, "agents.ask.meeting.template", {
+          outline,
+          fill: translate(
+            language,
+            template.fillUncovered
+              ? "agents.ask.meeting.template.uncovered"
+              : "agents.ask.meeting.template.onlyNotes",
+          ),
+          guidance: JSON.stringify(template.steps),
+        }),
+      };
     },
     askable: (mindId, documentId) => agents.askable(mindId, documentId),
     reads: (pairingId, ids, mindId) => agents.reads(pairingId, ids, mindId),
@@ -8772,6 +8813,7 @@ export function createCore(adapters: CoreAdapters): Core {
       makeMind(parseCreateMindInput(input), {
         headed: isRecord(input) && input.headed === true,
         model: isRecord(input) ? parseMindModel(input.model) : null,
+        scope: isRecord(input) && input.scope != null ? parseSearchScope(input.scope) : null,
       }),
     duplicateMind: async (mindId) => {
       const source = minds.get(mindId);
@@ -8789,7 +8831,9 @@ export function createCore(adapters: CoreAdapters): Core {
       // otherwise race the source's in the merge, and one of the two would win by client id.
       content.editSettings(copy.id, (mindSettings) => {
         for (const key of [...mindSettings.keys()]) mindSettings.delete(key);
-        for (const [key, value] of settingsOfSource) mindSettings.set(key, value);
+        for (const [key, value] of settingsOfSource) {
+          if (key !== APPLIED_CHANGE_KEY) mindSettings.set(key, value);
+        }
       });
       wordImports.copyPackage(source.id, copy.id);
       minds.setDuplicatedFrom(copy.id, source.id);
@@ -10327,6 +10371,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     // Both mark them pending before anything is awaited, so saying it again finds none.
     backOnline: async () => {
+      if (!library.backgroundTagging()) return;
       const ids = tagger.unreached();
       const held = organizesNewDocuments() ? ids.filter((id) => library.isOrganizing(id)) : [];
       if (held.length > 0) library.classify(held);
@@ -10637,8 +10682,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
         documents: documents.names(),
-        modelName: (model) =>
-          describeModel(providers, model.providerId, model.modelId)?.name ?? model.modelId,
+        modelName: (model) => formatScheduleModel(providers, model, settings.get().language),
         gate: createWallGate({
           documents: liveDocs,
           keptInside: (documentId) =>
@@ -10742,10 +10786,10 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getPageSetup: async (mindId) => {
       const mind = minds.get(mindId);
-      const paper = systemPaper();
-      if (wordImports.originalOf(mind.id) === null) return nativePageSetup(paper);
-      const pkg = await openWordPackage(await wordImports.packageOf(mind.id));
-      return readPageSetup(pkg, PAGE_PAPER[paper]);
+      const region = systemRegion(adapters.systemRegion?.(), adapters.systemLanguages());
+      const readPackage =
+        wordImports.originalOf(mind.id) === null ? null : () => wordImports.packageOf(mind.id);
+      return readMindPageSetup(region, readPackage);
     },
     setMindStyle: async (mindId, style) => {
       if (!isMindStyle(style)) throw new InvalidInputError({ key: "error.mindStyle.invalid" });
@@ -11087,17 +11131,15 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getAgents: async () => agents.settings(),
     setAgentsEnabled: (enabled) => agents.setEnabled(enabled),
-    setOwnAiProgram: async (client, enabled) => {
-      const { settings: next, newlyConnected } = await agents.setOwnAiProgram(client, enabled);
-      invalidateClientPreflight(client);
-      if (newlyConnected) recordAiConnected(client);
-      await dataFlowsChanged();
-      if (!enabled) {
-        const clientPairings = next.pairings.filter((each) => each.client === client);
-        await Promise.all(clientPairings.map((each) => ownAiConversations.stopPairing(each.id)));
-      }
-      return next;
-    },
+    ...createOwnProgramHandlers({
+      runner: adapters.ownAi,
+      settings,
+      agents,
+      ownAiConversations,
+      invalidateClientPreflight,
+      recordAiConnected,
+      dataFlowsChanged,
+    }),
     connectAgent: async (input) => {
       const connected = await agents.connect(input);
       invalidateClientPreflight(connected.pairing.client);
@@ -11215,7 +11257,7 @@ export function createCore(adapters: CoreAdapters): Core {
     discardInNote: async (conversationId, turnId) => {
       if (typeof conversationId !== "string" || typeof turnId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      ownAiConversations.discard(conversationId, turnId);
+      return ownAiConversations.discard(conversationId, turnId);
     },
     restoreDiscardedInNote: async (conversationId, turnId, request) => {
       if (
@@ -11250,11 +11292,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return ownAiConversations.editHeld(input);
     },
     answerInNote: async (conversationId, questionId, answer) => {
-      if (
-        typeof conversationId !== "string" ||
-        typeof questionId !== "string" ||
-        (answer !== "deny" && answer !== "once" && answer !== "suggested" && answer !== "request")
-      )
+      if (!isValidNoteAnswerInput(conversationId, questionId, answer))
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       ownAiConversations.answer(conversationId, questionId, answer);
     },
@@ -11335,50 +11373,14 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       await ownAiConversations.chooseMode(mindId, conversationId, mode);
     },
-    ownAiRunsHere: async () => {
-      const runner = adapters.ownAi;
-      if (!runner) return [];
-      const here = await Promise.all(
-        NOTE_CONVERSATION_CLIENTS.map((client) => runner.installed(client)),
-      );
-      return NOTE_CONVERSATION_CLIENTS.filter((_, at) => here[at]);
-    },
+    ownAiRunsHere: () =>
+      probeOwnAiRunsHere(adapters.ownAi, NOTE_CONVERSATION_CLIENTS, everInstalledOwnAi),
     frontAgent: (pairingId) => agentAsk.front(pairingId),
-    editDeck: (input) => writingDeck(deckSittings.edit(input)),
-    undoDeckEdit: (sittingId, stepId) => writingDeck(deckSittings.undo(sittingId, stepId)),
-    redoDeckEdit: (sittingId, stepId) => writingDeck(deckSittings.redo(sittingId, stepId)),
-    saveDeckCopy: (sittingId) => writingDeck(deckSittings.saveCopy(sittingId)),
-    saveDeckCopyUnasked: (sittingId) => writingDeck(deckSittings.saveCopy(sittingId, true)),
-    retryDeckEdit: (sittingId) => writingDeck(deckSittings.retry(sittingId)),
-    closeDeckSitting: async (sittingId) => deckSittings.close(sittingId),
-    keptDeckStates: async (documentId) => {
-      if (typeof documentId !== "string") return { sitting: null, first: null };
-      const state = (kept: KeptDeck | null) =>
-        kept && { id: kept.id, keptAt: kept.keptAt, contentHash: kept.contentHash };
-      const sitting = keptDecks.ofSitting(documentId);
-      const first = keptDecks.firstOf(documentId);
-      return {
-        sitting: state(sitting),
-        first: first && first.contentHash !== sitting?.contentHash ? state(first) : null,
-      };
-    },
-    restoreKeptDeck: (input) =>
-      writingDeck(
-        deckSittings
-          .inDocumentTurn(String(input?.documentId), () =>
-            restoreKept(deckPlaces, readDeck, input ?? {}),
-          )
-          .then((restored) => {
-            deckSittings.endOn(restored.documentId);
-            return restored;
-          }),
-      ),
+    ...versions.deckApi,
     writingDecks: () =>
       decksBeingWritten.size === 0
         ? null
         : Promise.allSettled([...decksBeingWritten]).then(() => undefined),
-    deckChangesWaiting: () => deckSittings.waitingAll(),
-    deckChangeWaiting: async (documentId) => deckSittings.waitingOn(documentId),
     deckRefusal: async (documentId) => {
       if (typeof documentId !== "string") return null;
       const zip = openPackage(await readDeck(documentId));
@@ -11388,7 +11390,12 @@ export function createCore(adapters: CoreAdapters): Core {
     deckProposalPreview: (proposalId, options) =>
       deckProposals.previewBytes(proposalId, options?.fit),
     acceptDeckProposal: (proposalId, options) =>
-      writingDeck(deckProposals.accept(proposalId, options)),
+      writingDeck(
+        versions.trackDeckProposalAccept(
+          deckProposals.get(proposalId),
+          deckProposals.accept(proposalId, options),
+        ),
+      ),
     rejectDeckProposal: async (proposalId) => deckProposals.reject(proposalId),
     undoDeckProposal: (undoId) => writingDeck(deckProposals.undo(undoId)),
     handedFileOf: async (mindId) => {
@@ -11454,6 +11461,7 @@ export function createCore(adapters: CoreAdapters): Core {
       typeof mindId === "string" ? agents.requestsFor(mindId) : [],
     listAiOutputs: async () => aiOutputs.list(),
     readAiOutputNoteSnapshot: async (versionId) => aiOutputs.readNoteSnapshot(versionId),
+    ...versions.api,
     getAgentLaunch: (pairingId) => agents.launch(pairingId),
     listAgentActivity: async (pairingId) => agents.activity(pairingId),
     reconcileDocuments: () => documents.linkedFolders.sync(),

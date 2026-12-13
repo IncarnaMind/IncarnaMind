@@ -8,6 +8,8 @@ export const messages = {
     "In CodeBuddy, open CodeBuddy Settings › MCP, click Add MCP, paste it and save.",
   "agents.done.paste.devin":
     "In Devin Desktop: Customize › MCPs › This computer; add it under mcpServers.",
+  "agents.done.paste.goose":
+    "In Goose, run goose configure and add a Command-line Extension using each part from Details.",
   "agents.done.paste.kilo-code":
     "In Kilo Code: Settings › MCP › Add Server › Local (stdio); fill in each part from Details.",
   "agents.done.paste.minimax-code":

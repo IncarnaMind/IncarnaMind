@@ -21,6 +21,7 @@ export const messages = {
   "tabs.menu.rename": "Rename",
   "tabs.menu.reopen": "Reopen closed tab",
   "tabs.menu.split": "Split to the right",
+  "tabs.menu.splitView": "Split view",
   "tabs.menu.unpin": "Unpin",
   "tabs.new": "New note ({shortcut})",
   "tabs.new.about": "New note: write and ask your Documents ({shortcut})",

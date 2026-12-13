@@ -1,7 +1,7 @@
 import type { messages as english } from "../en/privacy";
 
 export const messages = {
-  "privacy.aiUse.body": "记录 AI 写了什么、核对了什么。",
+  "privacy.aiUse.body": "记录 AI 的写入、回答、搜索和核对。",
   "privacy.aiUse.clear": "清除记录",
   "privacy.aiUse.cleared": "已清除 AI 使用记录。",
   "privacy.aiUse.entries": "共 {count} 条",

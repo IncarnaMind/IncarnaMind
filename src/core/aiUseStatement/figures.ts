@@ -41,6 +41,7 @@ import {
   reviewReading,
 } from "../mindText";
 import { DOCUMENT_TOOLS, SOURCE_TOOLS, WEB_TOOLS } from "../tools";
+import * as ownAi from "./ownAiTurns";
 
 /** What a model was used for. A proposal turned down wrote nothing, so it isn't one. */
 export type Use =
@@ -151,7 +152,7 @@ export interface FigureSources {
   /** The Mind's own title (`TITLE_FRAMES`). */
   title: string;
   /** The name to give a model, or null when the record names none. */
-  modelName(providerId: string | null, modelId: string | null): string | null;
+  modelName: ownAi.StatementModelName;
   /** What the model column says for a change an outside agent made (#352): its name, as an agent's. */
   agentName(agent: string): string;
   /** What a heading with no text is called. */
@@ -319,12 +320,7 @@ export function readFigures(sources: FigureSources): AiUseFigures {
   let removed = 0;
   for (const entry of entries) {
     if (entry.kind === "assistant-change-rejected") continue;
-    use(
-      entry.kind,
-      entry.agent !== null
-        ? sources.agentName(entry.agent)
-        : sources.modelName(entry.providerId, entry.modelId),
-    );
+    use(entry.kind, ownAi.aiUseEntryModel(entry, sources.modelName, sources.agentName));
     if (entry.blockIds.length === 0) continue;
     if (entry.outcome === "deleted") {
       removed++;
@@ -358,6 +354,7 @@ export function readFigures(sources: FigureSources): AiUseFigures {
     title: sources.title,
   });
   const checked: CheckedSentence[] = [];
+  const checkedForCount: ownAi.CheckedMarkForCount[] = [];
   const requests: string[] = [];
   for (const marked of checkedSentences(fragment)) {
     const { check, sentence, cited } = marked;
@@ -369,20 +366,20 @@ export function readFigures(sources: FigureSources): AiUseFigures {
     (fromAnswer ? carried : sentences)[result === "changed" ? "needsRecheck" : result]++;
     const quoted = firstWords(comparableSentence(sentence), SENTENCE_WORDS);
     const ran = result !== "notChecked";
-    checked.push({
-      sentence: quoted.cut ? `${quoted.text}…` : quoted.text,
+    const model = ran ? sources.modelName(check.providerId, check.modelId, check.agent) : null;
+    ownAi.addCheckedSentence(
+      checked,
+      checkedForCount,
+      quoted.cut ? `${quoted.text}…` : quoted.text,
       result,
-      model: ran ? sources.modelName(check.providerId, check.modelId) : null,
-      checkedAt: ran ? check.checkedAt : null,
-      carried: fromAnswer,
-    });
+      model,
+      ran ? check.checkedAt : null,
+      fromAnswer,
+      check.request,
+      Boolean(check.outside || check.agent),
+    );
   }
-  // A Mind whose record holds no check (made before checks were recorded, or cleared) still used
-  // the model. A check that came with an Answer is never in the Mind's record: its mark says so.
-  const recorded = uses.some((each) => each.use === "sentence-checked");
-  for (const { result, model, carried: withAnswer } of checked) {
-    if (result !== "notChecked" && (withAnswer || !recorded)) use("sentence-checked", model);
-  }
+  ownAi.countUnrecordedChecks(entries, checkedForCount, use);
 
   const order = (use: Use) => USES.indexOf(use);
   return {

@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
   launchApp,
-  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -141,7 +141,7 @@ async function openNote(language: "en" | "zh-CN") {
   } finally {
     await agent.close();
   }
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: "Chips" }));
+  await openFromAll(window, "Chips", false);
   const editor = window.getByTestId("mind-editor");
   await expect(editor.getByTestId("citation")).toHaveCount(4);
   return { app, window, editor };

@@ -14,6 +14,7 @@ import { createFakeBrowser, type FakeOpenAI, startFakeOpenAI } from "../helpers/
 import {
   createMemoryKeychain,
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   manualClock,
   nextTurn,
   startCore,
@@ -27,6 +28,8 @@ import {
 } from "../helpers/fakeAnthropic";
 import { createFakeGitHub, createRecordingBrowser } from "../helpers/fakeGitHub";
 import { waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const LIMIT = {
   error: { code: "subscription_sharing_usage_limit_exceeded", message: "Limit reached." },

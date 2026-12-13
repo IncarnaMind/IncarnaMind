@@ -10,10 +10,17 @@ import {
   type TaggingClassifier,
 } from "../../src/core";
 import { LocalModeError } from "../../src/core/errors";
-import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
+import {
+  createMemoryKeychain,
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  startCore,
+} from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { scriptedModels } from "../helpers/models";
 import { proposedTagNamesOf, taggingModel, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 /*
  * Decision models on the hosts other than TypeSafe (#1907), through the core as Settings ›

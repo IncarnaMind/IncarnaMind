@@ -59,7 +59,7 @@ async function setUp(window: Page): Promise<void> {
 }
 
 test("a reply that says the calculation Tool confirmed a figure keeps a line, and its one ask is a step", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await setUp(window);
 
@@ -81,7 +81,7 @@ test("a reply that says the calculation Tool confirmed a figure keeps a line, an
 });
 
 test("in Chinese, the line and the ask say so in Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await setUp(window);
   await window.evaluate(async () => {

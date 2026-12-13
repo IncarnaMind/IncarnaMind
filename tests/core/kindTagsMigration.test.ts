@@ -10,10 +10,12 @@ import { describe, expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { scriptedModels } from "../helpers/models";
 import { taggingModel, tagNamesOf, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const AT = "2026-11-01T09:00:00.000Z";
 

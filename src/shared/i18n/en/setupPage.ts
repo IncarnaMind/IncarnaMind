@@ -43,6 +43,7 @@ export const messages = {
   "setupPage.ai.lead.none": "IncarnaMind uses your own AI app.",
   "setupPage.ai.left.many": "A few more steps.",
   "setupPage.ai.left.one": "One more step in {agent}.",
+  "setupPage.ai.loading": "Looking for AI apps on this computer…",
   "setupPage.ai.moreFound": "{count} more found",
   "setupPage.ai.notInstalled": "{agent} isn’t installed on this computer. Install it from {site}.",
   "setupPage.ai.ready.many": "Ready to continue. The steps below are optional.",

@@ -1,7 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { documentsInAll, expectDocumentCount, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -28,26 +29,6 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-/** Records each count the Library header shows from now on, in the page. */
-const recordCounts = (window: Page) =>
-  window.evaluate(() => {
-    const seen: string[] = [];
-    const library = document.querySelector('[data-testid="library"]');
-    const now = () => document.querySelector('[data-testid="library-count"]')?.textContent ?? "";
-    let last = now();
-    if (library) {
-      new MutationObserver(() => {
-        if (now() !== last) {
-          last = now();
-          seen.push(last);
-        }
-      }).observe(library, { childList: true, characterData: true, subtree: true });
-    }
-    (globalThis as unknown as { countsSeen: string[] }).countsSeen = seen;
-  });
-const countsSeen = (window: Page) =>
-  window.evaluate(() => (globalThis as unknown as { countsSeen: string[] }).countsSeen);
-
 for (const [language, width, count] of [
   ["en", 1440, 2_000],
   ["zh-CN", 900, 400],
@@ -58,7 +39,7 @@ for (const [language, width, count] of [
       deleted: `Moved ${shown} Documents to Recently deleted`,
       selected: `${shown} selected`,
     },
-    "zh-CN": { deleted: `已将 ${shown} 个文档移到回收站`, selected: `已选 ${shown} 个` },
+    "zh-CN": { deleted: `已将 ${shown} 个文档移到回收站`, selected: `已选择 ${shown} 项` },
   }[language];
 
   test(`${shown} Documents selected with ⌘A go to Recently deleted in one step, and ⌘Z brings them all back in one (${language}, ${width}px)`, async () => {
@@ -94,25 +75,25 @@ for (const [language, width, count] of [
         )
         .toBe(count);
 
-      await window.getByTestId("open-library").click();
-      const library = window.getByTestId("library");
-      const total = library.getByTestId("library-count");
-      await expect(total).toHaveText(shown);
-      await library.getByTestId("library-document").first().locator("[data-row-main]").focus();
+      await openAll(window);
+      await documentsInAll(window).first().getByTestId("all-open").focus();
       await window.keyboard.press("ControlOrMeta+a");
-      await expect(window.getByTestId("library-selection").getByRole("status")).toHaveText(
+      await expect(window.getByTestId("all-selection").getByRole("status")).toHaveText(
         words.selected,
       );
 
       await window.keyboard.press("ControlOrMeta+Backspace");
       await expect(window.getByTestId("undo-line")).toContainText(words.deleted);
-      await expect(library.getByTestId("library-document")).toHaveCount(0);
-      await expect(library.getByTestId("library-empty-add-files")).toBeFocused();
+      await expect(documentsInAll(window)).toHaveCount(0);
+      await expect(window.getByTestId("all-empty")).toBeVisible();
+      await expect(
+        window.locator('[data-testid="all-filter"][aria-selected="true"]'),
+      ).toBeFocused();
 
-      await recordCounts(window);
+      // One ⌘Z brings every one of them back.
       await window.keyboard.press("ControlOrMeta+z");
-      await expect(total).toHaveText(shown);
-      expect(await countsSeen(window)).toEqual([shown]);
+      await expectDocumentCount(window, count);
+      await expect(documentsInAll(window).first()).toBeVisible();
     } finally {
       await app.close();
     }

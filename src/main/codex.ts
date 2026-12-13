@@ -6,7 +6,8 @@
  * lists only IncarnaMind's Tools and Codex refuses any other call before it runs; a free preflight
  * (`codex debug prompt-input`) that must print exactly that list for the model Codex will use, or
  * the check goes by its link; the grant on IncarnaMind's side; and a watch on the event stream that
- * stops the run at anything but its words, its reasoning and calls to the allowed Tools.
+ * stops the run at anything but its words, its reasoning and calls to the allowed Tools, or one
+ * Codex refused by the bare name of one of them (#4348).
  *
  * Everything the run writes (Codex's state and log databases, which hold the Note's text, the
  * catalog, the preflight's own Codex folder) is in a private folder of the run's, removed when it
@@ -18,6 +19,7 @@ import { join } from "node:path";
 import type { OwnAiFailure, OwnAiProgress, OwnAiStatus } from "../core/adapters";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch } from "../core/api";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   findOnPath,
   MAX_LINE_BYTES,
@@ -34,6 +36,7 @@ import {
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import { keptBytes, told } from "./keptBytes";
 import { traceProgram } from "./requestProgramTrace";
+import { bareNames, codexStrayItem } from "./sealedRunCalls";
 
 /**
  * The only Codex the run was proven on: its catalog fields, the refusals before dispatch, nothing
@@ -883,8 +886,8 @@ async function execute(
   providerLaunch: ProviderLaunch,
 ): Promise<CodexEnd> {
   const childEnv = providerLaunch.useTempCodexHome
-    ? { ...run.server.env, CODEX_HOME: folder.codexHome }
-    : { ...run.server.env };
+    ? { ...run.server.env, [HOSTED_RUN_ENV]: "1", CODEX_HOME: folder.codexHome }
+    : { ...run.server.env, [HOSTED_RUN_ENV]: "1" };
   const child = await processes
     .spawn(
       run.path,
@@ -927,6 +930,7 @@ async function execute(
   const calls = new Set<string>();
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
+  const bare = bareNames("Codex", run.tools, run.trace);
   const allowed = (item: Record<string, unknown>) =>
     item.type === "mcp_tool_call" &&
     typeof item.tool === "string" &&
@@ -1009,10 +1013,13 @@ async function execute(
           progress?.({ kind: "thinking" });
           return undefined;
         }
+        const id = typeof item.id === "string" ? item.id : "";
         if (!allowed(item)) {
-          throw new OutsideError("outside", `an item of its own (${String(item.type)})`);
+          const over = codexStrayItem(bare, item, id, message.type === "item.completed");
+          if (over !== null) throw new OutsideError("outside", over);
+          return undefined;
         }
-        const id = String(item.id);
+        if (item.server === SERVER) bare.ours(item.tool, id);
         if (message.type === "item.started") {
           calls.add(id);
           progress?.({ kind: "tool", name: String(item.tool) });
@@ -1042,7 +1049,7 @@ async function execute(
       return { kind: "failed", reason: "unsupported" };
     }
     if (error instanceof OutsideError) {
-      console.warn("A sealed Codex Check showed an unexpected event.", error.reason);
+      console.warn(error.message);
       return { kind: "failed", reason: error.reason };
     }
     if (error instanceof UnreadableLineError) return { kind: "failed", reason: "unreadable" };

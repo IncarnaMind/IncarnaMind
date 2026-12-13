@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -77,8 +78,7 @@ async function addReport(window: Page): Promise<string> {
 
 async function openReport(window: Page): Promise<void> {
   await setViewerOpenLimitMs(window, LIMIT_MS);
-  const item = window.getByTestId("document-list-item").filter({ hasText: "Report" });
-  await pointAndClick(window, item.getByTestId("open-document"));
+  await openDocumentFromAll(window, "Report");
   await expect(window.getByTestId("viewer-title")).toHaveText("Report");
 }
 

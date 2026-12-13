@@ -19,6 +19,8 @@ import type {
   NoteHeldEdit,
   NoteMode,
   NoteQuestion,
+  NoteRequestPurpose,
+  NoteReviseProposal,
   NoteSelectionBlock,
   NoteStep,
   NoteTurn,
@@ -30,7 +32,6 @@ import type {
   NoteUnseenTurn,
 } from "../../core/api";
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
-import { runnerName } from "./askedAgent";
 import {
   askFirstAgent,
   noteAgentsNow,
@@ -39,12 +40,11 @@ import {
   useNoteAgents,
   useOwnAiRunsHere,
 } from "./askYourAi";
-import type { ChangedMind } from "./changedMinds";
 import { clientId } from "./clientId";
+import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk/turnAgent";
 import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
-import { currentTabOf } from "./layoutSlice";
 import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
@@ -67,6 +67,17 @@ import {
 } from "./noteConversations";
 import { useNotices } from "./notices";
 import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
+import {
+  applyDiscardedTurn,
+  applyTurnChanges,
+  finishTurnApplyTracking,
+  isRequestAppliedEarly,
+  patchDiscardedTurn,
+  patchEndedTurn,
+  patchHeldTurn,
+  turnApplied,
+  unappliedWritingChanges,
+} from "./ownAiTurnApply";
 import { useAppStore } from "./store";
 import { UndoRefused, useUndo } from "./undo";
 
@@ -100,6 +111,10 @@ export interface NoteAsked {
   fixAsk?: true;
   /** Structured fix request gated in the core against the actual pairing's reach and walls (#4059). */
   fix?: NoteFixRequest;
+  /** Waiting proposal being revised from its Change Card (#3655). */
+  reviseProposal?: NoteReviseProposal;
+  /** Explicit purpose carried from the control that sent the request (#4267). */
+  purpose?: NoteRequestPurpose;
 }
 
 /** A conversation's latest request, as the input line and conversation body show it. */
@@ -154,6 +169,7 @@ export interface NoteAsk {
 export interface EndedNoteTurn {
   state: Exclude<NoteTurnEvent["state"], "working">;
   changed: number;
+  waiting?: true;
 }
 
 export const useNoteAsks = create<{
@@ -195,11 +211,10 @@ export interface NoteTrail {
   conversationId: string;
   mindId: string;
   state: NoteTurnEvent["state"];
+  problem?: NoteTurnProblem | null;
   doing: NoteTurnEvent["doing"];
   steps: NoteStep[];
-  /** Live streamed reply text (while working) or final reply text (once settled). */
   reply?: string;
-  /** Verified Citations accompanying `reply`. */
   citations?: NoteCitation[];
   model: string | null;
   startedAt: string;
@@ -279,6 +294,8 @@ function keepTrail(event: NoteTurnEvent): void {
       : event.noteChanges && event.noteChanges.length > 0
         ? event.noteChanges
         : was?.noteChanges;
+    const workedMs = event.workedMs ?? was?.workedMs;
+    const reading = event.reading !== undefined ? event.reading : was?.reading;
     return {
       byTurn: {
         ...state.byTurn,
@@ -286,6 +303,7 @@ function keepTrail(event: NoteTurnEvent): void {
           conversationId: event.conversationId,
           mindId: event.mindId,
           state: event.state,
+          problem: event.problem,
           doing: ended ? (was?.doing ?? null) : event.doing,
           steps: event.steps.length === 0 && was?.endedAt ? was.steps : event.steps,
           reply: event.reply,
@@ -301,16 +319,8 @@ function keepTrail(event: NoteTurnEvent): void {
           askingSince: asking ? (since ?? now) : null,
           waitedMs: (was?.waitedMs ?? 0) + (since !== null && !asking ? now - since : 0),
           changed: ended ? changed : Math.max(changed, was?.changed ?? 0),
-          ...(event.workedMs !== undefined
-            ? { workedMs: event.workedMs }
-            : was?.workedMs !== undefined
-              ? { workedMs: was.workedMs }
-              : {}),
-          ...(event.reading !== undefined
-            ? { reading: event.reading }
-            : was?.reading !== undefined
-              ? { reading: was.reading }
-              : {}),
+          ...(workedMs !== undefined && { workedMs }),
+          ...(reading !== undefined && { reading }),
           ...(noteChanges !== undefined && { noteChanges }),
         },
       },
@@ -360,8 +370,7 @@ export function queuedPreviewOf(
   return items;
 }
 
-/** By turn: the changes of a turn asked here that ended, being applied in this window. */
-const applying = new Map<string, Promise<void>>();
+export { turnApplied };
 
 /**
  * Whether a change just come into `mindId` is one a running request is making there as asked: it
@@ -369,6 +378,7 @@ const applying = new Map<string, Promise<void>>();
  * applies with the rest of the request once it ends (#3885, #3901).
  */
 export function writingAsAsked(doc: Y.Doc, mindId: string, request: string): boolean {
+  if (isRequestAppliedEarly(request)) return false;
   const made = proposalRequestOf(doc, request);
   if (made?.source !== "outside-agent" || made.requested !== "edit") return false;
   const trails = useNoteTrails.getState().byTurn;
@@ -404,7 +414,7 @@ onMindEditorOpen((mindId) => {
 function drawHeard(event: NoteTurnEvent): void {
   if (event.state === "working") {
     if (useNoteAsks.getState().endedByTurn[event.turnId]) return;
-    const writing = event.applied.filter((each) => !each.own);
+    const writing = unappliedWritingChanges(event.turnId, event.applied);
     // A request sent into a run from another Note writes in the Note the run was asked from.
     writingNow.set(event.turnId, {
       mindId: event.mindId,
@@ -429,13 +439,6 @@ function drawHeard(event: NoteTurnEvent): void {
   drawWriting(ran.writing, false);
 }
 
-/**
- * Once a turn asked here ended, its changes applied in this window: until then the core holds
- * them as waiting, so what reads the Note after the turn, such as its Check, waits for this.
- */
-export const turnApplied = (turnId: string): Promise<void> =>
-  applying.get(turnId) ?? Promise.resolve();
-
 /** The background-runnable connected AI that can read `mindId`, or null. */
 export function useBackgroundAgent(mindId: string): AgentPairing | null {
   const hidden = useHiddenForOwnAi();
@@ -459,9 +462,6 @@ export function backgroundAgentNow(mindId: string): AgentPairing | null {
   }
   return agents[0] ?? null;
 }
-
-/** What a Note's conversation calls the agent that runs it: Codex on a connection still named as listed. */
-const nameIn = (pairing: AgentPairing) => runnerName({ agent: pairing, background: true });
 
 /** The name of the agent the Note's input runs on, or "" when none can run here. */
 export function useNoteAgentName(mindId: string): string {
@@ -671,35 +671,12 @@ const nameOf = (mindId: string, pairingId: string) => {
   );
 };
 
-/** One Note's changes of a turn, as the applied-edit line counts them. */
-const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedMind => ({
-  mindId,
-  created: false,
-  filled: false,
-  requests: applied.map((each) => each.request),
-  wrote: sum(applied, "added"),
-  changed: sum(applied, "changed"),
-  tables: sum(applied, "tables"),
-  ...(sum(applied, "tablesRemoved") > 0 && { tablesRemoved: true as const }),
-  charts: 0,
-  chartNotDrawn: null,
-  unlinkedSources: 0,
-  droppedSources: 0,
-  extraCells: 0,
-});
-
 function heard(event: NoteTurnEvent): void {
   keepTrail(event);
   drawHeard(event);
   const changedHere = changedInNote(event);
   if (event.state !== "working") {
-    const endedState = event.state;
-    useNoteAsks.setState((state) => ({
-      endedByTurn: {
-        ...state.endedByTurn,
-        [event.turnId]: { state: endedState, changed: changedHere },
-      },
-    }));
+    useNoteAsks.setState((state) => patchEndedTurn(state, event, changedHere));
   }
   const was = useNoteAsks.getState().byConversation[event.conversationId];
   // While a request works, the line is its own; the one its AI takes next, sent meanwhile, follows
@@ -713,12 +690,13 @@ function heard(event: NoteTurnEvent): void {
     ((was.state !== "working" || was.queued.includes(event.turnId)) &&
       (was.startedAt === null || event.startedAt >= was.startedAt));
   if (!shown) {
-    // Not the line's, an ended request asked here still has its changes applied.
+    // Not the line's, an ended or landed request asked here still has its changes applied.
     if (event.state !== "working") applyEnded(event);
+    else if (event.doing?.kind === "landed" && event.doing.what === "written") applyLanded(event);
     return;
   }
-  // A turn that ended stays ended: nothing of it said later takes it back to working.
-  if (was?.turnId === event.turnId && was.state !== "working" && event.state === "working") return;
+  // A turn that ended stays ended: nothing of it said later takes it back to working (#4313).
+  if (event.state === "working" && useNoteAsks.getState().endedByTurn[event.turnId]) return;
   // Stopped, the request leaves no reply (#3677); what it wrote here before Stop stays, with its
   // line and Undo, as at an end (ADR-0034).
   const changedOwn = (event.noteChanges ?? []).some((each) => each.mindId === event.mindId);
@@ -814,6 +792,16 @@ function heard(event: NoteTurnEvent): void {
     selectConversation(event.pairingId, event.conversationId);
   }
   if (event.state !== "working") applyEnded(event);
+  else if (event.doing?.kind === "landed" && event.doing.what === "written") applyLanded(event);
+}
+
+// Early apply during the closing turn is off until cross-tab, ownership, and pending-proposal orders are solved (#4213).
+const EARLY_APPLY_ON_LANDED = false;
+
+function applyLanded(event: NoteTurnEvent): void {
+  if (!EARLY_APPLY_ON_LANDED) return;
+  if (!askedHere.has(event.turnId)) return;
+  applyTurnChanges(event, askedTab.get(event.turnId), { early: true });
 }
 
 /** An ended request asked in this window: its changes in the Notes, applied here once. */
@@ -822,37 +810,9 @@ function applyEnded(event: NoteTurnEvent): void {
   const askedTabId = askedTab.get(event.turnId);
   askedTab.delete(event.turnId);
   sentHere.delete(event.turnId);
-  // Claude Code no longer had the Note's conversation, so this request began a new one.
   if (event.fresh) useNotices.getState().confirm("noteAsk.fresh");
-  const byNote = new Map<string, NoteChangeApplied[]>();
-  // A change in a Note the agent wrote applied already, with its own Undo there.
-  for (const each of event.applied.filter((change) => !change.own))
-    byNote.set(each.mindId, [...(byNote.get(each.mindId) ?? []), each]);
-  const askedFrom = currentTabOf(useAppStore.getState().layout)?.item ?? null;
-  const { turnId } = event;
-  // Loaded when a turn ends: the selection menu's edits load this module, and the assistant's
-  // applied edits load the menu's.
-  const applied = import("./askedChanges")
-    .then(async ({ applyTurn }) => {
-      // One Note that fails never lets what reads the Notes after the turn start on the rest early.
-      const settled = await Promise.allSettled(
-        [...byNote].map(([mindId, changes]) => {
-          const row = rowOf(mindId, changes);
-          return applyTurn(turnId, row, () => row, {
-            made: false,
-            created: false,
-            askedFrom,
-            ...(askedTabId && { askedTabId }),
-          });
-        }),
-      );
-      for (const each of settled) {
-        if (each.status === "rejected") useAppStore.getState().reportError(each.reason);
-      }
-    })
-    .catch(useAppStore.getState().reportError)
-    .finally(() => applying.delete(turnId));
-  applying.set(turnId, applied);
+  applyTurnChanges(event, askedTabId);
+  finishTurnApplyTracking(event.turnId);
 }
 
 let listening = false;
@@ -894,11 +854,15 @@ export interface AskInNoteOptions {
   /** Explicit conversation to continue; null starts a fresh one; absent uses the active one. */
   conversationId?: string | null;
   pairingId?: string;
+  /** Explicit purpose carried from the control that sent the request (#4267). */
+  purpose?: NoteRequestPurpose;
   mode?: NoteMode;
   /** True when the User explicitly typed into a running conversation from another Note (#3731). */
   intoRunning?: boolean;
   /** Send into the running request at once instead of holding until its reply ends (#3765). */
   now?: boolean;
+  /** Receives the started/queued turn metadata when a request is accepted by core (#3655). */
+  onTurn?: (info: { conversationId: string; turnId: string; status: "queued" | "working" }) => void;
 }
 
 /** Pairings currently starting a blank conversation, so the core's first working event adopts its id immediately. */
@@ -920,6 +884,9 @@ export async function askInNote(
   const opts: AskInNoteOptions =
     typeof optionsOrTab === "string" ? { tabId: optionsOrTab } : (optionsOrTab ?? {});
   const { tabId } = opts;
+  const purpose = opts.purpose ?? asked.purpose;
+  const recordedAsked: NoteAsked =
+    purpose !== undefined && asked.purpose === undefined ? { ...asked, purpose } : asked;
   const agent = backgroundAgentNow(mindId);
   const cols = useNoteColumns.getState();
   const pairingId = opts.pairingId ?? agent?.id;
@@ -939,7 +906,7 @@ export async function askInNote(
     : sendingAsk(
         mindId,
         typeof targetConversationId === "string" ? targetConversationId : null,
-        asked,
+        recordedAsked,
       );
   if (sending) {
     if (typeof targetConversationId === "string") putConversation(targetConversationId, sending);
@@ -980,6 +947,7 @@ export async function askInNote(
       words: asked.words,
       clientId,
       ...(opts.pairingId !== undefined && { pairingId: opts.pairingId }),
+      ...(purpose !== undefined && { purpose }),
       ...(targetConversationId !== undefined && { conversationId: targetConversationId }),
       ...(opts.intoRunning === true && { intoRunning: true }),
       ...(opts.mode !== undefined && { mode: opts.mode }),
@@ -988,6 +956,7 @@ export async function askInNote(
       ...(asked.caret && !asked.selection && { caret: asked.caret }),
       ...(asked.fixAsk === true && { fixAsk: true }),
       ...(asked.fix !== undefined && { fix: asked.fix }),
+      ...(asked.reviseProposal !== undefined && { reviseProposal: asked.reviseProposal }),
     });
   } catch (error) {
     unsent();
@@ -1010,17 +979,15 @@ export async function askInNote(
     if (useNoteColumns.getState().activeByPairing[start.pairing.id] !== start.conversationId) {
       selectConversation(start.pairing.id, start.conversationId);
     }
-    askedHere.add(start.turnId);
-    if (tabId) askedTab.set(start.turnId, tabId);
-    sentHere.set(start.turnId, asked);
-    const running = useNoteAsks.getState().byConversation[start.conversationId];
-    if (running && running.turnId !== start.turnId && !running.held.includes(start.turnId)) {
-      putConversation(start.conversationId, {
-        ...running,
-        held: [...running.held, start.turnId],
-      });
+    if (!useNoteAsks.getState().endedByTurn[start.turnId]) {
+      askedHere.add(start.turnId);
+      if (tabId) askedTab.set(start.turnId, tabId);
+      sentHere.set(start.turnId, recordedAsked);
+      const patched = patchHeldTurn(useNoteAsks.getState(), start.conversationId, start.turnId);
+      if (patched) useNoteAsks.setState(patched);
     }
     if (opts.now) await sendNowInNote(start.conversationId, start.turnId);
+    opts.onTurn?.({ conversationId: start.conversationId, turnId: start.turnId, status: "queued" });
     return "sent";
   }
   const conversationId =
@@ -1053,21 +1020,22 @@ export async function askInNote(
     mode: null,
     queued: [],
     held: [],
-    asked,
+    asked: recordedAsked,
   };
+  const alreadyEnded =
+    start.kind === "started" && useNoteAsks.getState().endedByTurn[start.turnId] !== undefined;
   if (conversationId !== null) {
     const current = useNoteAsks.getState().byConversation[conversationId];
-    if (current?.turnId !== base.turnId || base.turnId === null) {
+    if (alreadyEnded) {
+      if (sending && current === sending) putConversation(conversationId, null);
+    } else if (current?.turnId !== base.turnId || base.turnId === null) {
       putConversation(conversationId, base);
     } else {
-      putConversation(conversationId, { ...current, asked });
+      putConversation(conversationId, { ...current, asked: recordedAsked });
     }
-    if (useNoteAsks.getState().pendingByPairing[pendingKey]?.turnId === null) {
+    if (useNoteAsks.getState().pendingByPairing[pendingKey]?.turnId === null)
       putPending(pendingKey, null);
-    }
-  } else {
-    putPending(pendingKey, base);
-  }
+  } else putPending(pendingKey, base);
   if (start.kind === "problem") {
     if (conversationId !== null) {
       selectConversation(start.pairing.id, conversationId);
@@ -1092,22 +1060,20 @@ export async function askInNote(
     }
   }
   selectConversation(start.pairing.id, start.conversationId);
-  askedHere.add(start.turnId);
-  sentHere.set(start.turnId, asked);
-  if (!writingNow.has(start.turnId) && !useNoteAsks.getState().endedByTurn[start.turnId]) {
-    writingNow.set(start.turnId, {
-      mindId,
-      pairingId: start.pairing.id,
-      writing: [],
-    });
+  if (!alreadyEnded) {
+    askedHere.add(start.turnId);
+    sentHere.set(start.turnId, recordedAsked);
+    if (!writingNow.has(start.turnId))
+      writingNow.set(start.turnId, { mindId, pairingId: start.pairing.id, writing: [] });
+    if (tabId) askedTab.set(start.turnId, tabId);
   }
-  if (tabId) askedTab.set(start.turnId, tabId);
   useNoteAsks.setState((state) => ({
     lastByMind: {
       ...state.lastByMind,
       [mindId]: { conversationId: start.conversationId, turnId: start.turnId },
     },
   }));
+  opts.onTurn?.({ conversationId: start.conversationId, turnId: start.turnId, status: "working" });
   return start.kind;
 }
 
@@ -1159,13 +1125,22 @@ const readAgain = () => useNoteColumns.setState((state) => ({ changed: state.cha
  * Removes a request of the conversation that was never sent, or a message held for it, and reads
  * the conversation again.
  */
-export async function discardInNote(conversationId: string, turnId: string): Promise<void> {
+export async function discardInNote(conversationId: string, turnId: string): Promise<boolean> {
   editingHere.delete(turnId);
-  await core.discardInNote(conversationId, turnId);
-  sentHere.delete(turnId);
-  askedTab.delete(turnId);
-  askedHere.delete(turnId);
+  const discarded = await core.discardInNote(conversationId, turnId);
+  await applyDiscardedTurn(
+    core,
+    conversationId,
+    turnId,
+    heard,
+    () => {
+      for (const map of [writingNow, sentHere, askedTab, askedHere]) map.delete(turnId);
+    },
+    useNoteAsks.setState,
+    discarded,
+  );
   readAgain();
+  return discarded;
 }
 
 const discarding = new Set<string>();
@@ -1183,7 +1158,7 @@ export async function discardUnsentInNote(
     ([, id]) => id === conversationId,
   )?.[0];
   try {
-    await discardInNote(conversationId, turn.id);
+    if (!(await discardInNote(conversationId, turn.id))) return;
     useUndo.getState().push({
       said: (t) => t("noteColumn.discarded"),
       name: (t) => t("undo.name.discardMessage"),
@@ -1194,6 +1169,7 @@ export async function discardUnsentInNote(
           throw new UndoRefused((t) => t("noteColumn.discarded.alreadyBack"), null);
         }
         if (result === "gone") throw new UndoRefused((t) => t("noteColumn.discarded.gone"), null);
+        useNoteAsks.setState((state) => patchDiscardedTurn(state, conversationId, turn.id, true));
         if (activePairing && useNoteColumns.getState().activeByPairing[activePairing] === null) {
           selectConversation(activePairing, conversationId);
         }
@@ -1240,7 +1216,13 @@ export async function editHeldInNote(
   else {
     editingHere.delete(turnId);
     if (edit.kind === "save" && held) {
-      sentHere.set(turnId, { words: edit.words, quote: "", selection: null });
+      const prior = sentHere.get(turnId);
+      sentHere.set(turnId, {
+        words: edit.words,
+        quote: "",
+        selection: null,
+        ...(prior?.purpose && { purpose: prior.purpose }),
+      });
     }
     readAgain();
   }
@@ -1287,6 +1269,30 @@ export async function askAgainInNote(
 /** The requests never sent that are being sent again: a second press sends nothing more. */
 const resending = new Set<string>();
 
+/** Fields stored on a `NoteTurn` that describe how its request was asked (#4267). */
+export type StoredTurnAsk = Pick<NoteTurn, "request" | "quote" | "purpose">;
+
+/**
+ * Rebuilds a `NoteAsked` from a stored turn, keeping every stored ask field (`request`, `quote`,
+ * `purpose`). Turns asked about selected words keep only the quote, not where they sit in the Note,
+ * so they return `null` unless `allowQuoted` is set: `"clear"` for not-sent Send (re-sends the
+ * words without the quote, as on `main`), or `"keep"` for `OtherNoteActivityLine` (keeps the quote
+ * with the request, as on `main`).
+ */
+export function askedFromTurn(
+  turn: StoredTurnAsk | null | undefined,
+  options?: { allowQuoted?: "clear" | "keep" },
+): NoteAsked | null {
+  if (!turn || turn.request === "") return null;
+  if (!options?.allowQuoted && turn.quote !== "") return null;
+  return {
+    words: turn.request,
+    quote: options?.allowQuoted === "keep" ? turn.quote : "",
+    selection: null,
+    ...(turn.purpose && { purpose: turn.purpose }),
+  };
+}
+
 /**
  * Sends a request that was never sent as a new one, by the link where no agent runs it here;
  * once it goes, the one not sent goes.
@@ -1294,13 +1300,20 @@ const resending = new Set<string>();
 export async function sendUnsent(
   conversationId: string,
   mindId: string,
-  turn: { id: string; request: string },
+  turn: Pick<NoteTurn, "id" | "request"> & Partial<Pick<NoteTurn, "quote" | "purpose">>,
 ) {
   if (resending.has(turn.id)) return;
   resending.add(turn.id);
   try {
-    const asked = { words: turn.request, quote: "", selection: null };
-    if (await askAgainInNote(mindId, asked, conversationId)) {
+    const asked = askedFromTurn(
+      {
+        request: turn.request,
+        quote: turn.quote ?? "",
+        ...(turn.purpose && { purpose: turn.purpose }),
+      },
+      { allowQuoted: "clear" },
+    );
+    if (asked && (await askAgainInNote(mindId, asked, conversationId))) {
       await discardInNote(conversationId, turn.id);
     }
   } finally {
@@ -1335,9 +1348,9 @@ export function askFromStoredTurn(
     mindId: turn.mindId,
     turnId: turn.id,
     pairingId: turn.pairingId ?? fallbackPairingId,
-    agent: turn.agent ?? fallbackAgent,
+    agent: turnAgentName(turn, fallbackAgent),
     ...(turn.client && { client: turn.client }),
-    state: "failed",
+    state: turn.outcome === "stopped" ? "stopped" : "failed",
     doing: null,
     startedAt: turn.at,
     problem: turn.problem,
@@ -1357,10 +1370,12 @@ export function askFromStoredTurn(
     queued: [],
     held: [],
     ...(turn.endedAtAsk && { endedAtAsk: true }),
-    asked:
-      turn.quote === ""
-        ? { words: turn.request, quote: "", selection: null }
-        : { words: "", quote: "", selection: null },
+    asked: askedFromTurn(turn) ?? {
+      words: "",
+      quote: "",
+      selection: null,
+      ...(turn.purpose && { purpose: turn.purpose }),
+    },
   };
 }
 
@@ -1394,14 +1409,19 @@ export function askFromUnseenTurn(notice: NoteUnseenTurn): NoteAsk {
     queued: [],
     held: [],
     ...(notice.endedAtAsk && { endedAtAsk: true }),
-    asked: { words: notice.request, quote: notice.quote, selection: null },
+    asked: askedFromTurn(notice, { allowQuoted: "keep" }) ?? {
+      words: "",
+      quote: notice.quote,
+      selection: null,
+      ...(notice.purpose && { purpose: notice.purpose }),
+    },
   };
 }
 
 export async function allowAndAskAgain(
   mindId: string,
   conversationId: string | null,
-  turn?: { request: string; quote: string },
+  turn?: StoredTurnAsk,
   fallbackPairingId?: string,
 ): Promise<void> {
   const state = useNoteAsks.getState();
@@ -1412,11 +1432,7 @@ export async function allowAndAskAgain(
       : ((agent ? state.pendingByPairing[agent.id] : undefined) ?? state.pendingByPairing[mindId]);
   const pairingId = ask?.pairingId ?? fallbackPairingId ?? agent?.id ?? "";
   if (!pairingId) return;
-  const asked = ask
-    ? askedAgain(ask, turn)
-    : turn && turn.request !== "" && turn.quote === ""
-      ? { words: turn.request, quote: "", selection: null }
-      : null;
+  const asked = ask ? askedAgain(ask, turn) : askedFromTurn(turn);
   await core.updateAgent(pairingId, { propose: true });
   if (asked) await askAgainInNote(ask?.mindId || mindId, asked, conversationId);
   else clearNoteAsk(conversationId, mindId, pairingId);
@@ -1428,15 +1444,8 @@ export async function allowAndAskAgain(
  * its changes would no longer be held to them, so such a request is left for the User to ask
  * (null).
  */
-export const askedAgain = (
-  ask: NoteAsk,
-  turn?: { request: string; quote: string },
-): NoteAsked | null =>
-  ask.asked.words !== ""
-    ? ask.asked
-    : turn && turn.request !== "" && turn.quote === ""
-      ? { words: turn.request, quote: "", selection: null }
-      : null;
+export const askedAgain = (ask: NoteAsk, turn?: StoredTurnAsk): NoteAsked | null =>
+  ask.asked.words !== "" ? ask.asked : askedFromTurn(turn);
 
 /**
  * A selection toolbar action sent as a request of the Note's input (ADR-0034), with the words
@@ -1616,23 +1625,4 @@ export function selectedForRequest(
   return quote !== "" && selection.length > 0 ? { quote: quote.slice(0, 4000), selection } : null;
 }
 
-/**
- * A reply's Citation tokens, which the AI writes as it does in a Note; a Note shows them as chips,
- * and a reply leaves them out until it shows them as chips too.
- */
-export const withoutCitations = (reply: string) =>
-  reply.replace(
-    /\s?(?:\[cite:(?:[^\]\n[]|\[[^\]\n]*\])*(?:\]|$)|\[:\d+(?:$|(?:\.\d*|[a-zA-Z])[^\]\n[]*(?:\]|$)))/g,
-    "",
-  );
-
-/** The first words of a reply, as one line: its Markdown marks gone. */
-export const firstWordsOf = (reply: string): string =>
-  (
-    withoutCitations(reply)
-      .split(/\n/)
-      .map((line) => line.replace(/^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/, "").trim())
-      .find((line) => line !== "") ?? ""
-  )
-    .replace(/\*\*|__|`/g, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+export { firstWordsOf, withoutCitations } from "./noteAskText";

@@ -83,6 +83,9 @@ export function standaloneNoteCheckShare(numbering?: CheckNumbering): NoteCheckS
 export function createNoteCheckShares() {
   const active = new Map<string, { share: CheckShare; holders: Map<symbol, Set<string>> }>();
   return {
+    peek(mindId: string): CheckShare | undefined {
+      return active.get(mindId)?.share;
+    },
     acquire(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease {
       let entry = active.get(mindId);
       if (!entry) {
@@ -128,6 +131,7 @@ export function createNoteCheckShares() {
 
 export interface TurnCheckTrackerOptions {
   acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
+  peekShare?(mindId: string): CheckShare | undefined;
   numberingFor?(mindId: string): CheckNumbering;
   checkProgress?(
     mindId: string,
@@ -181,6 +185,10 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
         leases.set(mindId, lease);
       }
       return lease?.share;
+    },
+    peekShare(mindId: string): CheckShare | undefined {
+      if (finished) return undefined;
+      return leases.get(mindId)?.share ?? options.peekShare?.(mindId);
     },
     claim(mindId: string, task: string): void {
       leases.get(mindId)?.claim(task);

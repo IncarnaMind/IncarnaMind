@@ -127,14 +127,6 @@ async function record(script: DemoScript): Promise<void> {
     const covered = script.paper.blocks[5]?.text ?? "";
     await expect(window.getByTestId("mind-editor")).toContainText(covered.slice(0, 30));
 
-    // The sidebar shows both Folders open, as a workspace in use has them.
-    const sidebar = window.getByTestId("library-folders");
-    if (!(await sidebar.getByText(script.options.title).isVisible())) {
-      await sidebar.getByText(script.folders.contracts.name).first().click();
-    }
-    if (!(await sidebar.getByText(script.paper.title).isVisible())) {
-      await sidebar.getByText(script.folders.credit.name).first().click();
-    }
     const voices = join(files, "voices");
     const samples: number[][] = [];
     for (const [index, line] of script.call.lines.entries()) {

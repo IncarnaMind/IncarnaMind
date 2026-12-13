@@ -5,7 +5,6 @@ import type { CoreBridge, Meeting } from "../src/core/api";
 import {
   createDataFolder,
   dismissChatSetup,
-  launchApp,
   motionSettled,
   pointAndClick,
   recordMeeting,
@@ -15,9 +14,9 @@ import {
   setWindowSize,
   stopMeeting,
   turnOf,
-  useLocalChatModel,
 } from "./app";
 import { encode, film } from "./feel";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
  * Who speaks a line of a saved Meeting's Transcript (#138): its Speaker's name opens a menu of the
@@ -122,11 +121,12 @@ for (const language of ["en", "zh-CN"] as const) {
     // protects=on a saved Transcript a Speaker's name opens the menu of the Meeting's people, New speaker… and Apply to all; a new name for every line by "Them" shows on each of their lines, the User's stay "Me", and the Note's Citations of them show it; F2 on a line and ⌘K open its turn's menu, a pick moves that turn alone and keeps the focus on the line, and ⌘Z takes back each choice in turn; the menu fits at 1,100 px in English and Chinese; fails_when=the menu is missing or cut off, a choice waits for the core, "Me" changes with "Them", a Citation keeps the old name, or ⌘Z leaves a name; no_claim=the speaker pass, which the core tests cover, and a real model's fill.
     test("a Speaker is named from the line, by mouse, F2 and ⌘K, the Citations follow, and ⌘Z takes each choice back", async () => {
       const words = WORDS[language];
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchWithOwnAi(dataDir);
       await setWindowSize(app, window, 1100, 720);
       await recordOnClose(app, window, `speaker-names-${language}`);
       await dismissChatSetup(window);
-      await useLocalChatModel(window);
+      await connectOwnAiStandIn(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
 
       await recordMeeting(window);
@@ -136,10 +136,16 @@ for (const language of ["en", "zh-CN"] as const) {
         })
         .toBeGreaterThanOrEqual(6);
       await stopMeeting(window);
-      await expect
-        .poll(async () => (await meetingsOf(window))[0]?.fill?.state, { timeout: 30_000 })
-        .toBe("filled");
+      const writeBtn = window.getByTestId("meeting-write-notes");
+      await expect(writeBtn).toBeVisible({ timeout: 30_000 });
       await expect(window.getByTestId("meeting-sheet")).toBeHidden();
+      await pointAndClick(window, writeBtn);
+      await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+        timeout: 60_000,
+      });
+      await expect(
+        window.getByTestId("mind-editor").getByTestId("citation-chip-text").first(),
+      ).toBeVisible({ timeout: 30_000 });
       await shot(window, `speakers-notes-before-${language}`);
 
       await runCommand(window, "meeting.showTranscript", words.showTranscript);

@@ -225,6 +225,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
           method: msg.method,
           ...(msg.params?.cwd && { cwd: msg.params.cwd }),
           ...(msg.params?.threadId && { threadId: msg.params.threadId }),
+          ...(msg.params?.input?.[0]?.text && { text: msg.params.input[0].text }),
         });
         if (msg.method === "initialize") {
           send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
@@ -497,6 +498,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       });
       expect(turn1).toMatchObject({ kind: "finished", reply: "Codex warm reply." });
 
+      let warmDeliverCalls = 0;
       const turn2 = await runner.run({
         client: "codex",
         server: DUMMY_SERVER,
@@ -504,11 +506,16 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         own: DUMMY_OWN,
         instructions: "Be brief.",
         prompt: "Turn 2",
+        deliverPrompt: () => {
+          warmDeliverCalls++;
+          return "Turn 2 delivered";
+        },
         conversation: { key: "codex-conv-1", sessionId: "s1", resume: true },
         leaseKey: "lease-codex",
         signal: new AbortController().signal,
       });
       expect(turn2).toMatchObject({ kind: "finished", reply: "Codex warm reply." });
+      expect(warmDeliverCalls).toBe(1);
 
       // Note 2 reuses the SAME app-server with its own fresh thread/start and cwd.
       const note2 = await runner.run({
@@ -533,7 +540,9 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       expect(starts).toHaveLength(2);
       expect(starts[0]?.cwd).not.toBe(starts[1]?.cwd);
       expect(events.filter((e) => e.method === "thread/resume")).toHaveLength(0);
-      expect(events.filter((e) => e.method === "turn/start")).toHaveLength(3);
+      const turnStarts = events.filter((e) => e.method === "turn/start");
+      expect(turnStarts).toHaveLength(3);
+      expect((turnStarts[1] as { text?: string }).text).toBe("Turn 2 delivered");
 
       // Idle timeout reaps the shared server cleanly.
       await waitUntilDead(serverPid);
@@ -915,6 +924,119 @@ rl.on("line", (line) => {
         .toBe(0);
     } finally {
       spawnSpy.mockRestore();
+      await pool.close();
+    }
+  });
+
+  // protects=OpenCode lists MCP tools once per server, so a second session/new on a warm OpenCode server (e.g. lost session record) does not re-arm waitForToolsListed and lands fast (#4213); fails_when=acpAdapter passes fresh=true for warm OpenCode and waits until tools-unavailable
+  it("reuses warm OpenCode server for a second session/new without waiting for a second tools/list", async () => {
+    const convs = join(root, "conversations-oc-session");
+    const scratch = join(root, "acp-scratch-oc-session");
+    await mkdir(convs, { recursive: true });
+    await mkdir(scratch, { recursive: true });
+
+    const fakeOc = await writeFakeCli(
+      "opencode-once-per-server",
+      `import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: "opencode-once", pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.4.2"); process.exit(0); }
+if (args[0] === "debug" && args[1] === "agents") { console.log("[]"); process.exit(0); }
+if (args[0] !== "acp") process.exit(0);
+log({ event: "spawn" });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let s = 0;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  log({ event: "rpc", method: msg.method });
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "opencode", version: "2.4.2" }, agentCapabilities: { loadSession: true } } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "oc-ses-" + (++s), modes: { currentModeId: "build", availableModes: [{ id: "build", name: "Build" }] } } });
+  } else if (msg.method === "session/prompt") {
+    const sid = msg.params?.sessionId ?? "";
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok:" + sid } } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  } else if (msg.id !== undefined) {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+});
+`,
+    );
+
+    const pool = createAcpSharedServerPool({ idleMs: 30_000 });
+    const { OPENCODE_ACP_PROGRAM } = await import("../../src/main/opencodeAcp");
+    try {
+      // Simulate real OpenCode MCP behavior: tools/list fires ONCE when the server starts, never on a second session/new.
+      let toolsListedOnce = false;
+      const waitCalls: (boolean | undefined)[] = [];
+      const waitTools = (sig: AbortSignal, fresh?: boolean) => {
+        waitCalls.push(fresh);
+        if (fresh) {
+          if (!toolsListedOnce) {
+            toolsListedOnce = true;
+            return Promise.resolve();
+          }
+          // A second fresh wait on the same server would hang until toolsReadyMs (no second tools/list arrives).
+          return new Promise<void>((_resolve, reject) => {
+            sig.addEventListener("abort", () => reject(sig.reason), { once: true });
+          });
+        }
+        return Promise.resolve();
+      };
+
+      const first = await pool.run("opencode", OPENCODE_ACP_PROGRAM, {
+        path: fakeOc,
+        version: "2.4.2",
+        cwd: convs,
+        scratchRoot: scratch,
+        server: DUMMY_SERVER,
+        instructions: "Be brief.",
+        prompt: "Turn 1",
+        session: null,
+        kept: async () => undefined,
+        own: DUMMY_OWN,
+        waitForToolsListed: waitTools,
+        toolsReadyMs: 1_500,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        leaseKey: "lease-oc-once",
+        conversationKey: "conv-oc-once",
+      });
+      expect(first).toMatchObject({ kind: "finished", reply: "ok:oc-ses-1" });
+
+      // Turn 2: session record lost (session: null) on the SAME warm OpenCode server -> opens session/new without fresh wait.
+      const started = Date.now();
+      const second = await pool.run("opencode", OPENCODE_ACP_PROGRAM, {
+        path: fakeOc,
+        version: "2.4.2",
+        cwd: convs,
+        scratchRoot: scratch,
+        server: DUMMY_SERVER,
+        instructions: "Be brief.",
+        prompt: "Turn 2 after lost session",
+        session: null,
+        kept: async () => undefined,
+        own: DUMMY_OWN,
+        waitForToolsListed: waitTools,
+        toolsReadyMs: 1_500,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        leaseKey: "lease-oc-once",
+        conversationKey: "conv-oc-once",
+      });
+      expect(second).toMatchObject({ kind: "finished", reply: "ok:oc-ses-2" });
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(waitCalls).toEqual([true, false]);
+      const spawns = (await readEvents()).filter(
+        (e) => e.program === "opencode-once" && e.event === "spawn",
+      );
+      expect(spawns).toHaveLength(1);
+    } finally {
       await pool.close();
     }
   });

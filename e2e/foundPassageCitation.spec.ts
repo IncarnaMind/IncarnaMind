@@ -20,8 +20,12 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * A sentence whose check found a Passage its Citation doesn't hold reads Supported, not yet cited
@@ -30,7 +34,7 @@ import {
  * has one row of what can be cited with Add all on it, in view as the check ends, and the Check
  * button names them. Add as Citation on the card or Add all on the
  * row shows the ✓ at once, each one Undo, changing the Note and nothing else, and the Citation
- * added says the check found it. The scripted model (src/main/fakeChat/checks.ts) backs a sentence
+ * added says the check found it. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) backs a sentence
  * with the line of a Document that shares the most words with it, and finds unsupported one that
  * shares none. Set INCARNAMIND_SCREENSHOTS to a folder to save screenshots.
  */
@@ -80,13 +84,19 @@ const WORDS = {
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 /** Writes each sentence with a Citation of the Spring line, which says something else for most. */
@@ -165,8 +175,14 @@ async function undoInNote(window: Page) {
 
 async function launched() {
   await writeFile(join(sources, "Tides.md"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   return { app, window };
 }
 
@@ -208,6 +224,9 @@ async function checkFromCard(window: Page) {
   const card = await checkCard(window);
   await checkNote(window);
   await expect(noteCheck(window)).not.toHaveAttribute("data-state", "check");
+  await expect(noteCheck(window)).not.toHaveAttribute("data-state", "checking", {
+    timeout: 60_000,
+  });
   await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
   return card;
 }
@@ -221,7 +240,6 @@ for (const [language, width] of [
     const words = WORDS[language];
     const opened = await launched();
     const { app, window } = opened;
-    await useLocalChatModel(window);
     await aNewNote(opened, language, width);
     const lines = await writeNote(window, [NEAP, HARBOUR]);
     await expect(lines.nth(1)).toContainText("Harbours publish");
@@ -316,7 +334,6 @@ for (const [language, width] of [
     const words = WORDS[language];
     const opened = await launched();
     const { app, window } = opened;
-    await useLocalChatModel(window);
     await aNewNote(opened, language, width);
     const lines = await writeNote(window, [SPRING, FERRY, NEAP]);
     await expect(lines.nth(2)).toContainText("Neap tides");
@@ -339,7 +356,6 @@ for (const [language, width] of [
     test.setTimeout(180_000);
     const opened = await launched();
     const { app, window } = opened;
-    await useLocalChatModel(window);
     await aNewNote(opened, language, width);
     await writeNote(window, [SPRING]);
 
@@ -360,7 +376,6 @@ for (const language of ["en", "zh-CN"] as const) {
       const words = WORDS[language];
       const opened = await launched();
       const { app, window } = opened;
-      await useLocalChatModel(window);
       await aNewNote(opened, language, width);
       await writeNote(window, [NEAP, HARBOUR]);
 
@@ -374,6 +389,9 @@ for (const language of ["en", "zh-CN"] as const) {
       if (!before || !beforeBody) throw new Error("The card isn't drawn.");
       await checkNote(window);
       await expect(noteCheck(window)).not.toHaveAttribute("data-state", "check");
+      await expect(noteCheck(window)).not.toHaveAttribute("data-state", "checking", {
+        timeout: 60_000,
+      });
       await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
       const row = panel.getByTestId("health-notYetCited");
       await expect(row).toContainText(words.row);

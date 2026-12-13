@@ -53,7 +53,7 @@ for (const [language, width, scheme] of [
     test.setTimeout(180_000);
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, width, 900);
       await window.emulateMedia({ colorScheme: scheme });
