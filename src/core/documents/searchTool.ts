@@ -33,7 +33,7 @@
  *
  * Every count is a parameter; the retrieval evaluation (#31) tunes them.
  */
-import type { WindowedPassage } from "./search";
+import { fuseRankingScores, HYBRID_CANDIDATES, type WindowedPassage } from "./search";
 
 export interface SearchToolParameters {
   /** How many fused hits hybrid search hands on to the clustering, without a reranker. */
@@ -356,4 +356,78 @@ export async function searchDocumentsTool(
         };
       }),
   );
+}
+
+export interface HybridSearchSources {
+  rankings(
+    query: string,
+    listed: number,
+    documentIds: readonly string[] | undefined,
+    keywordListed: number,
+    background: boolean,
+  ): Promise<{ lists: number[][]; keywordOnly: Set<number> }>;
+  load(seqs: readonly number[]): WindowedPassage[];
+  window(documentId: string, window: number): WindowedPassage[];
+  guardRerank(rerank: Reranker): Reranker;
+  runTool: typeof searchDocumentsTool;
+}
+
+/**
+ * Wires hybrid candidate ranking (fusion + optional reranker) into `searchDocumentsTool` and
+ * `bestPassages`, so Answers and Check searches share the exact same pipeline with their own
+ * keyword ranker (#4346).
+ */
+export function createHybridToolSearch(sources: HybridSearchSources) {
+  const scored = (hits: readonly { seq: number; score: number }[]): SearchCandidate[] => {
+    const scores = new Map(hits.map((hit) => [hit.seq, hit.score]));
+    return sources
+      .load(hits.map((hit) => hit.seq))
+      .map((passage) => ({ ...passage, score: scores.get(passage.seq) ?? 0 }));
+  };
+  const candidates = async (
+    query: string,
+    limit: number,
+    ids: readonly string[] | undefined,
+    bg = false,
+  ): Promise<SearchCandidate[]> => {
+    if (query.trim() === "") return [];
+    const listed = Math.max(limit, HYBRID_CANDIDATES);
+    const { lists, keywordOnly } = await sources.rankings(query, listed, ids, listed, bg);
+    return scored(fuseRankingScores(lists, limit, keywordOnly));
+  };
+  const rerankCandidates = async (
+    query: string,
+    counts: { perList: number; keywordAlone: number },
+    ids: readonly string[] | undefined,
+    bg = false,
+  ): Promise<SearchCandidate[]> => {
+    if (query.trim() === "") return [];
+    const listed = Math.max(2 * counts.perList, HYBRID_CANDIDATES);
+    const kw = Math.max(listed, counts.keywordAlone);
+    const { lists, keywordOnly } = await sources.rankings(query, listed, ids, kw, bg);
+    const [keyword = [], similar = []] = lists;
+    if (similar.length === 0) return scored(fuseRankingScores([keyword], counts.keywordAlone));
+    const fused = [keyword.slice(0, listed), similar];
+    const chosen = new Set(topsOfEach(fused, counts.perList));
+    const kept = fuseRankingScores(fused, Number.POSITIVE_INFINITY, keywordOnly).filter((hit) =>
+      chosen.has(hit.seq),
+    );
+    return scored(kept);
+  };
+  return {
+    best: (query: string, limit: number, ids?: readonly string[]) => candidates(query, limit, ids),
+    search(query: string, toolOptions?: SearchToolOptions): Promise<WindowedPassage[]> {
+      const bg = toolOptions?.background === true;
+      const rerank = toolOptions?.rerank;
+      return sources.runTool(
+        {
+          candidates: (q, limit, ids) => candidates(q, limit, ids, bg),
+          rerankCandidates: (q, counts, ids) => rerankCandidates(q, counts, ids, bg),
+          window: sources.window,
+        },
+        query,
+        rerank ? { ...toolOptions, rerank: sources.guardRerank(rerank) } : toolOptions,
+      );
+    },
+  };
 }

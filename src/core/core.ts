@@ -2331,11 +2331,11 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
     leaveOutOwnFiles: () => settings.get().user.leaveOutOwnFiles,
     search: (query, options) =>
-      documents.searchTool(query, {
+      (options.rerank ? documents.searchCheckPassages : documents.searchTool)(query, {
         ...options,
         rerank: options.rerank ?? timedRerank(adapters.reranker ?? rerank.active()),
       }),
-    best: (query, limit, documentIds) => documents.bestPassages(query, limit, documentIds),
+    best: (query, limit, documentIds) => documents.bestCheckPassages(query, limit, documentIds),
   });
 
   // Web search through the Answer's model's provider (#128): asked for once per provider, as
@@ -7609,7 +7609,7 @@ export function createCore(adapters: CoreAdapters): Core {
       // Without the reranker: it costs about a second a search (ADR-0009), and an agent's
       // search must answer in well under 100 ms.
       search: (query, documentIds, parameters, signal) =>
-        documents.searchTool(query, { documentIds, parameters, signal }),
+        documents.searchCheckPassages(query, { documentIds, parameters, signal }),
       searchPage: (query, documentIds, options) =>
         documents.searchPage(query, documentIds, options),
       phraseDocuments: (phrases, documentIds) => documents.phraseDocuments(phrases, documentIds),
