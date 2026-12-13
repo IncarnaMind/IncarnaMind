@@ -24,7 +24,7 @@ const AIM_REST_MS = 80;
 /**
  * A part's words, the one being played washed and the caret before the one it is at. While the
  * Meeting is in progress nothing acts on a word, and `plainText` makes the part one text run:
- * Chromium walks every layout object after each layout (for the title bar's draggable regions), so
+ * Chromium walks every layout object after each layout (for the title bar's drag regions), so
  * each word element made every arriving line of a long Transcript slower (#4351). What is anchored
  * in the text is put back when this changes: `lineAnchors.ts`.
  */
