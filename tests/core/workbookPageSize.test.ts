@@ -7,12 +7,17 @@
  * - Non-workbook Notes keep FIRST_DRAW = 3 and NEXT_DRAW = 10 unchanged.
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import { fitWorkbookCheckPassages } from "../../src/core/agents/fitWorkbookPassages";
 import { ANTIGRAVITY_RESULT_BYTES, RESULT_BYTES } from "../../src/core/agents/resultBound";
 import {
   alignWorkbookRowBoundary,
   WORKBOOK_CELL_PAGE_CAP,
   workbookRowKeyOf,
 } from "../../src/core/agents/workbookPageSize";
+import {
+  resolveWorkbookRowPassages,
+  workbookPassagesCoverCell,
+} from "../../src/core/agents/workbookRowPassages";
 import type { OwnAiCheckEnd } from "../../src/core/api";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -293,4 +298,215 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     expect(Math.max(...pages.map((p) => p.cells.length))).toBeLessThan(100);
     assertNoSplitRows(pages);
   }, 60_000);
+
+  it("runs one search per workbook row, falls back per cell only when uncovered, and deduplicates Passages once per page with window widening", async () => {
+    const longText = `${"Terminal T001 revenue was 14.4 million, cargo 197. ".padEnd(1300, "x")}Terminal T002 revenue was 18.2 million, cargo 240.`;
+    const crewText = "Terminal T001 headcount report: assigned crew totaled 72.";
+    const queries: string[] = [];
+    const sentences = [
+      { n: 1, text: "14.4", cell: "Schedule!B2", row: "Terminal T001", column: "Revenue" },
+      { n: 2, text: "197", cell: "Schedule!C2", row: "Terminal T001", column: "Cargo" },
+      { n: 3, text: "72", cell: "Schedule!D2", row: "Terminal T001", column: "Crew" },
+      { n: 4, text: "18.2", cell: "Schedule!B3", row: "Terminal T002", column: "Revenue" },
+      { n: 5, text: "240", cell: "Schedule!C3", row: "Terminal T002", column: "Cargo" },
+    ];
+    const resolved = await resolveWorkbookRowPassages(sentences, {
+      scope: ["doc-ledger", "doc-crew"],
+      frameById: new Map(),
+      async search(query) {
+        queries.push(query);
+        if (query.includes("Crew")) {
+          return [
+            {
+              passageId: "p-crew",
+              documentId: "doc-crew",
+              rank: 1,
+              text: crewText,
+            },
+          ];
+        }
+        return [
+          {
+            passageId: "p-ledger",
+            documentId: "doc-ledger",
+            rank: 1,
+            text: longText,
+          },
+        ];
+      },
+      windowFor(passage, terms) {
+        if (passage.passageId === "p-crew") {
+          return { start: 0, end: crewText.length };
+        }
+        if (terms.includes("t002")) {
+          return { start: longText.length - 1200, end: longText.length };
+        }
+        return { start: 0, end: 1200 };
+      },
+      refreshScope() {
+        return {
+          inScope: new Set(["doc-ledger", "doc-crew"]),
+          formatWindow(passage, win) {
+            const full = passage.passageId === "p-crew" ? crewText : longText;
+            return {
+              passageId: passage.passageId,
+              documentId: passage.documentId,
+              document: passage.documentId,
+              location: null,
+              text: full.slice(win.start, win.end),
+            };
+          },
+          resolveCited: (items) => items.map((sentence) => ({ sentence, cited: [], cites: [] })),
+        };
+      },
+    });
+
+    // Two row searches (T001, T002) + exactly one per-cell fallback (Crew cell D2, uncovered by p-ledger).
+    expect(queries).toHaveLength(3);
+    expect(queries[2]).toContain("Crew");
+    const firstSentence = sentences[0];
+    const crewSentence = sentences[2];
+    if (!firstSentence || !crewSentence) throw new Error("Missing test sentences");
+    expect(
+      workbookPassagesCoverCell(firstSentence, [
+        {
+          passageId: "p-ledger",
+          documentId: "doc-ledger",
+          document: "L",
+          location: null,
+          text: longText.slice(0, 1200),
+        },
+      ]),
+    ).toBe(true);
+    expect(
+      workbookPassagesCoverCell(crewSentence, [
+        {
+          passageId: "p-ledger",
+          documentId: "doc-ledger",
+          document: "L",
+          location: null,
+          text: longText.slice(0, 1200),
+        },
+      ]),
+    ).toBe(false);
+
+    const packed = fitWorkbookCheckPassages(
+      resolved,
+      (s, p) => ({ sentences: s, passages: p }),
+      new Map(),
+      () => true,
+      () => true,
+    );
+    // p-ledger appears ONCE on the page, widened to include BOTH T001 and T002; p-crew appears ONCE for D2.
+    expect(packed.passages.map((p) => p.passageId)).toEqual(["p-ledger", "p-crew"]);
+    expect(packed.passages[0]?.text).toContain("Terminal T001");
+    expect(packed.passages[0]?.text).toContain("Terminal T002");
+    expect(packed.sentences[0]?.passages).toEqual(["P1"]);
+    expect(packed.sentences[1]?.passages).toEqual(["P1"]);
+    expect(packed.sentences[2]?.passages).toEqual(["P1", "P2"]);
+    expect(packed.sentences[3]?.passages).toEqual(["P1"]);
+    expect(packed.sentences[4]?.passages).toEqual(["P1"]);
+  });
+
+  it("keeps FIRST_DRAW = 3 on worker 1 only while workers 2-4 draw at the cap once cap > 10, and keeps default cap 10 unchanged", async () => {
+    const runFirstDraws = async (cap: number): Promise<number[]> => {
+      const firstDrawCellCounts: number[] = [];
+      let releaseWorkers: (() => void) | null = null;
+      const barrier = new Promise<void>((resolve) => {
+        releaseWorkers = resolve;
+      });
+      let startedWorkers = 0;
+
+      const { adapter: ownAi } = runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        const firstDraw = (await called(agent, "check_mind_yourself", { mindId })).given as {
+          task?: string;
+          sentences?: { n: number; text: string; cell?: string }[];
+          passages?: { ref: string; passageId?: string; text: string }[];
+        };
+        const cellCount = (firstDraw.sentences ?? []).filter((s) => s.cell).length;
+        firstDrawCellCounts.push(cellCount);
+        startedWorkers += 1;
+        if (startedWorkers >= 2) releaseWorkers?.();
+        await Promise.race([barrier, new Promise((r) => setTimeout(r, 1500))]);
+
+        let draw = firstDraw;
+        let guard = 0;
+        while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 30) {
+          guard += 1;
+          const pids = (draw.passages ?? []).map((p) => p.passageId).filter(Boolean);
+          expect(new Set(pids).size).toBe(pids.length);
+          const results = draw.sentences.map((s) =>
+            s.cell
+              ? { n: s.n, verdict: "not found", cites: [] }
+              : { n: s.n, verdict: "nothing to check" },
+          );
+          draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
+            .given as typeof draw;
+        }
+        return { kind: "finished", reply: "" };
+      });
+
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        { ownAi, workbookCellPageCap: cap },
+        { modelSetUp: false },
+      );
+      const sources = await createSourceFolder();
+      // Keep workbook concise so sheet framing fits beside sentences (`beside.whole === true`) and
+      // worker 2's draw-0 size reflects the cap directly.
+      const wb = new WorkbookBuilder();
+      const sheet = wb
+        .sheet("Schedule")
+        .text("A1", "Terminal")
+        .text("B1", "Rev")
+        .text("C1", "Vol")
+        .text("D1", "Crew");
+      const lines = ["# Ledger", ""];
+      for (let i = 1; i <= 12; i += 1) {
+        const r = i + 1;
+        sheet
+          .text(`A${r}`, `T${i}`)
+          .number(`B${r}`, 10 + i)
+          .number(`C${r}`, 100 + i)
+          .number(`D${r}`, 50 + i);
+        lines.push(`T${i}: Rev ${10 + i}, Vol ${100 + i}, Crew ${50 + i}.`);
+      }
+      const [ledgerPath, wbPath] = await Promise.all([
+        writeSourceFile(sources, "Ledger.md", `${lines.join("\n")}\n`),
+        writeSourceFile(sources, "Schedule.xlsx", wb.xlsx()),
+      ]);
+      const [ledgerDoc, wbDoc] = await addAndProcess(core, [ledgerPath, wbPath]);
+      if (!ledgerDoc || !wbDoc) throw new Error("Documents missing");
+      const folder = await core.createLibraryGroup({ name: "Terminals", description: "" });
+      await core.assignDocumentGroup(ledgerDoc.id, folder.id);
+      await core.assignDocumentGroup(wbDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+
+      const ends: OwnAiCheckEnd[] = [];
+      core.on("agents.ownCheck", (end) => ends.push(end));
+      const started = await core.checkItem({ item: { kind: "file", documentId: wbDoc.id } });
+      expect(started.kind).toBe("own-ai");
+      await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+      expect(ends[0]?.outcome).toBe("landed");
+      return firstDrawCellCounts;
+    };
+
+    const atDefault = await runFirstDraws(WORKBOOK_CELL_PAGE_CAP);
+    expect(atDefault.length).toBeGreaterThanOrEqual(2);
+    // At default cap 10, every worker keeps FIRST_DRAW = 3 (row-aligned to 3 cells = 1 row).
+    expect(Math.max(...atDefault)).toBeLessThanOrEqual(3);
+
+    const atRaised = await runFirstDraws(25);
+    expect(atRaised.length).toBeGreaterThanOrEqual(2);
+    // At cap 25 (> 10), worker 1 keeps FIRST_DRAW = 3 (1 row = 3 cells) while a parallel worker draws > 1 row.
+    expect(Math.min(...atRaised)).toBeLessThanOrEqual(3);
+    expect(Math.max(...atRaised)).toBeGreaterThan(10);
+  }, 90_000);
 });

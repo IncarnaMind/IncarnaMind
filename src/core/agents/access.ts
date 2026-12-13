@@ -216,7 +216,7 @@ import {
   type ProposeDeckChangesInput,
   type ReadDeckToolInput,
 } from "./deckEdits";
-import { CHECK_PASSAGE_SEARCH_PARAMETERS, selectSearchedCheckPassages } from "./diversePassages";
+import { fitWorkbookCheckPassages } from "./fitWorkbookPassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -303,7 +303,6 @@ import {
   attachPreloadOfferPassages,
   fitCheckPassages,
   resolveCitedForTask,
-  searchTextForSentence,
 } from "./preloadCheckPassages";
 import {
   activatePreloadOffer,
@@ -412,6 +411,7 @@ import {
   hasWorkbookCells,
   WORKBOOK_CELL_PAGE_CAP,
 } from "./workbookPageSize";
+import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "./workbookRowPassages";
 import {
   type AgentAnalysed,
   type AgentReach,
@@ -6214,6 +6214,44 @@ export function createAgentAccess(
       ? deps.citing.citeQuote(passage.passageId, sentence)
       : null;
 
+  const formatPassageWindow = (
+    pairing: AdmittedPairing,
+    passage: WindowedPassage,
+    window: { start: number; end: number },
+    cited: boolean,
+    foundLocation?: string | null,
+    rawTextShown?: string,
+  ): AgentPassage => {
+    const reading = passageReading(passage, window);
+    let textShown =
+      rawTextShown ??
+      (window.start === 0 && window.end === passage.text.length
+        ? passage.text
+        : `${window.start > 0 ? "…" : ""}${passage.text.slice(window.start, window.end).trim()}${window.end < passage.text.length ? "…" : ""}`);
+    let timedShown = reading.timedText;
+    if (cited && !deps.notCited(passage.passageId)) {
+      const indexed = passageCites.indexPassage(
+        pairing.id,
+        passage.passageId,
+        passage.contentHash,
+        passage.text,
+        placeOf(passage),
+      );
+      textShown = formatCitedWindow(passage.text, window.start, window.end, indexed, true);
+      if (timedShown !== undefined) {
+        timedShown = formatCitedTimedText(timedShown, indexed);
+      }
+    }
+    return {
+      passageId: passage.passageId,
+      documentId: passage.documentId,
+      document: passage.documentName,
+      ...(timedShown !== undefined && { timedText: timedShown }),
+      location: foundLocation !== undefined ? foundLocation : reading.location,
+      text: textShown,
+    };
+  };
+
   /**
    * A Passage as a search result: its text around `quote` when given and found there, else around
    * the sentence that best matches the search, and that sentence's Location when the check finds it
@@ -6242,32 +6280,16 @@ export function createAgentAccess(
     const window = useOwn
       ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
       : subWindow;
-    const reading = passageReading(passage, window);
-    let textShown = excerpt(useOwn ? own : passage.text, found?.quote ?? null);
-    let timedShown = reading.timedText;
-    if (cited && !deps.notCited(passage.passageId)) {
-      const indexed = passageCites.indexPassage(
-        pairing.id,
-        passage.passageId,
-        passage.contentHash,
-        passage.text,
-        placeOf(passage),
-      );
-      textShown = formatCitedWindow(passage.text, window.start, window.end, indexed, true);
-      if (timedShown !== undefined) {
-        timedShown = formatCitedTimedText(timedShown, indexed);
-      }
-    }
-    return {
-      passageId: passage.passageId,
-      documentId: passage.documentId,
-      document: passage.documentName,
-      ...(timedShown !== undefined && { timedText: timedShown }),
-      location: found
+    return formatPassageWindow(
+      pairing,
+      passage,
+      window,
+      cited,
+      found
         ? label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
-        : reading.location,
-      text: textShown,
-    };
+        : undefined,
+      excerpt(useOwn ? own : passage.text, found?.quote ?? null),
+    );
   };
 
   const citedResolverFor = (pairing: AdmittedPairing, inScope: ReadonlySet<string>) => ({
@@ -6291,49 +6313,36 @@ export function createAgentAccess(
   const withPassages = async (
     mindId: string,
     task: CheckTask,
-  ): Promise<
-    {
-      sentence: AgentCheckSentence;
-      passages: AgentPassage[];
-      cites: { token: string; passage: AgentPassage }[];
-    }[]
-  > => {
+  ): Promise<WorkbookSentencePassages[]> => {
     const scope = task.drawn?.documentIds ?? [];
     const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
-    const found = await Promise.all(
-      task.sentences.map((sentence) =>
-        scope.length === 0
-          ? []
-          : deps.search(
-              searchTextForSentence(sentence, frameById),
-              scope,
-              CHECK_PASSAGE_SEARCH_PARAMETERS,
-            ),
-      ),
-    );
-    // What the agent reaches may have changed during the search: only what it reaches now is sent.
-    const pairing = deps.admit(pairingId);
-    noteToCheck(pairing, mindId);
-    const reach = checkReach(pairing);
-    const inScope = new Set(scope.filter((id) => reach.has(id)));
     const publicSentences = task.sentences.map(({ id: _id, ...pub }) => pub);
-    const ofCitations = resolveCitedForTask(
-      publicSentences,
-      task.drawn?.cited,
-      citedResolverFor(pairing, inScope),
-    );
-    return task.sentences.map((sentence, at) => {
-      const terms = keywordTerms(searchTextForSentence(sentence, frameById));
-      const searched = selectSearchedCheckPassages(found[at], inScope, terms, (passage) => {
-        const citation = citeSentence(passage, bestSentence(passage.text, terms));
-        return excerptWindow(passage.text, citation?.check === "found" ? citation.quote : null);
-      }).map((passage) => asResult(pairing, passage, terms, true));
-      const entry = ofCitations[at];
-      return {
-        sentence: entry?.sentence ?? (({ id: _id, ...pub }) => pub)(sentence),
-        passages: [...(entry?.cited ?? []), ...searched],
-        cites: entry?.cites ?? [],
-      };
+    return resolveCheckTaskPassages(publicSentences, {
+      scope,
+      frameById,
+      search: (query, ids, params) => deps.search(query, ids, params),
+      windowFor: (passage, terms) => {
+        const c = citeSentence(passage, bestSentence(passage.text, terms));
+        const found = c?.check === "found" ? c : null;
+        const loc = found
+          ? label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
+          : undefined;
+        return { ...excerptWindow(passage.text, found?.quote ?? null), location: loc };
+      },
+      refreshScope: () => {
+        // What the agent reaches may have changed during the search: only what it reaches now is sent.
+        const pairing = deps.admit(pairingId);
+        noteToCheck(pairing, mindId);
+        const reach = checkReach(pairing);
+        const inScope = new Set(scope.filter((id) => reach.has(id)));
+        return {
+          inScope,
+          formatWindow: (passage, win, loc) =>
+            formatPassageWindow(pairing, passage, win, true, loc),
+          resolveCited: (sentences) =>
+            resolveCitedForTask(sentences, task.drawn?.cited, citedResolverFor(pairing, inScope)),
+        };
+      },
     });
   };
 
@@ -6347,7 +6356,10 @@ export function createAgentAccess(
     frameById: ReadonlyMap<number, AgentCheckFrame>,
     alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
     fits: (value: object) => boolean = resultFits,
-  ) => fitCheckPassages(found, build, frameById, alone, fits);
+  ) =>
+    hasWorkbookCells(found.map((each) => each.sentence))
+      ? fitWorkbookCheckPassages(found, build, frameById, alone, fits)
+      : fitCheckPassages(found, build, frameById, alone, fits);
 
   /**
    * The task this connection was last given per Note in a shared check: asking again for sentences
@@ -7360,6 +7372,10 @@ export function createAgentAccess(
     }
 
     const workbookCap = Math.max(1, Math.floor(deps.workbookCellPageCap ?? WORKBOOK_CELL_PAGE_CAP));
+    const workbookFirstDraw =
+      workbookCap > NEXT_DRAW && grant?.kind === "check" && grant.firstWorker === false
+        ? workbookCap
+        : Math.min(FIRST_DRAW, workbookCap);
     const take = (count: number, workbookCount: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
         ...sharedTask,
@@ -7370,7 +7386,7 @@ export function createAgentAccess(
     for (;;) {
       const drawn = take(
         draws === 0 ? FIRST_DRAW : NEXT_DRAW,
-        draws === 0 ? Math.min(FIRST_DRAW, workbookCap) : workbookCap,
+        draws === 0 ? workbookFirstDraw : workbookCap,
       );
       if (!drawn.ok || drawn.value.sentences.length === 0) {
         return drawn.ok

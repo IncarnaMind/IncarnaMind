@@ -93,6 +93,7 @@ export interface OwnAiChecksOptions {
     onShareTask?: (task: string) => void,
     requestTrace?: CheckRun["requestTrace"],
     narrow?: CheckRun["narrow"],
+    firstWorker?: boolean,
   ): CheckRunGrant;
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
   acquireShare?(mindId: string): NoteCheckShareLease;
@@ -688,6 +689,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               shareLease?.claim,
               runTrace?.current,
               narrow,
+              first,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {

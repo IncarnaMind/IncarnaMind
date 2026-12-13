@@ -68,6 +68,10 @@ export interface WorkbookTraceStats {
   pagesWithSheets: number;
   splitRows: string[];
   pageSizes: number[];
+  cellsPerPage: number[];
+  duplicatePassageIdsOnPage: number;
+  truthPassagesHeld: number;
+  truthPassagesTotal: number;
 }
 
 export type WorkbookCheckEndStatus = "ended" | "time-limit" | "stopped" | "failed";
@@ -125,17 +129,32 @@ async function listJsonlFiles(dir: string): Promise<string[]> {
   return out;
 }
 
+function passageHoldsCellTruth(text: string, truth: WorkbookCellTruth): boolean {
+  const idx = text.indexOf(truth.rowLabel);
+  if (idx < 0) return false;
+  if (truth.documentValue === null) return true;
+  const lineEnd = text.indexOf("\n", idx);
+  const line = lineEnd < 0 ? text.slice(idx) : text.slice(idx, lineEnd);
+  return line.includes(String(truth.documentValue));
+}
+
 export async function readWorkbookTraceStats(
   runDataDir: string,
   sinceIso: string,
+  truthCells: readonly WorkbookCellTruth[] = [],
 ): Promise<WorkbookTraceStats> {
   const files = await listJsonlFiles(join(runDataDir, "request-traces"));
   const requestsByTool: Record<string, number> = {};
   const pageSizes: number[] = [];
+  const cellsPerPage: number[] = [];
   let maxCellsOnPage = 0;
   let pagesWithSheets = 0;
+  let duplicatePassageIdsOnPage = 0;
   const seenRows = new Set<string>();
   const splitRows = new Set<string>();
+  const truthByCell = new Map(truthCells.map((each) => [each.cell, each]));
+  const heldTruthCells = new Set<string>();
+  let anyPreloadedPassages = false;
 
   for (const file of files) {
     let raw: string;
@@ -153,10 +172,7 @@ export async function readWorkbookTraceStats(
           name?: string;
           ok?: boolean;
           resultBytes?: number;
-          result?: {
-            sentences?: { cell?: string }[];
-            sheets?: string[];
-          };
+          result?: unknown;
         };
       };
       try {
@@ -174,20 +190,22 @@ export async function readWorkbookTraceStats(
         (toolName === "check_mind_yourself" || toolName === "report_check") &&
         parsed.data?.ok === true
       ) {
+        type PagePayload = {
+          sentences?: { cell?: string; passages?: string[] }[];
+          passages?: { ref?: string; passageId?: string; text?: string }[];
+          sheets?: string[];
+        };
         const rawResult = parsed.data.result as
-          | {
+          | ({
               content?: { type?: string; text?: string }[];
-              structuredContent?: { sentences?: { cell?: string }[]; sheets?: string[] };
-              sentences?: { cell?: string }[];
-              sheets?: string[];
-            }
+              structuredContent?: PagePayload;
+            } & PagePayload)
           | undefined;
         const textVal = rawResult?.content?.[0]?.text;
-        let payload: { sentences?: { cell?: string }[]; sheets?: string[] } | undefined =
-          rawResult?.structuredContent ?? rawResult;
+        let payload: PagePayload | undefined = rawResult?.structuredContent ?? rawResult;
         if (!payload?.sentences && typeof textVal === "string") {
           try {
-            payload = JSON.parse(textVal) as { sentences?: { cell?: string }[]; sheets?: string[] };
+            payload = JSON.parse(textVal) as PagePayload;
           } catch {
             payload = undefined;
           }
@@ -200,6 +218,7 @@ export async function readWorkbookTraceStats(
               : Buffer.byteLength(JSON.stringify(payload), "utf8");
           pageSizes.push(bytes);
           const cells = sentences.flatMap((s) => (typeof s.cell === "string" ? [s.cell] : []));
+          cellsPerPage.push(cells.length);
           if (cells.length > maxCellsOnPage) maxCellsOnPage = cells.length;
           if (Array.isArray(payload?.sheets) && payload.sheets.length > 0) {
             pagesWithSheets += 1;
@@ -212,6 +231,35 @@ export async function readWorkbookTraceStats(
           for (const row of pageRows) {
             if (seenRows.has(row)) splitRows.add(row);
             else seenRows.add(row);
+          }
+          const pagePassages = payload?.passages;
+          if (Array.isArray(pagePassages) && pagePassages.length > 0) {
+            anyPreloadedPassages = true;
+            const seenPids = new Set<string>();
+            const textByRef = new Map<string, string>();
+            for (const p of pagePassages) {
+              if (typeof p.passageId === "string") {
+                if (seenPids.has(p.passageId)) duplicatePassageIdsOnPage += 1;
+                else seenPids.add(p.passageId);
+              }
+              if (typeof p.ref === "string" && typeof p.text === "string") {
+                textByRef.set(p.ref, p.text);
+              }
+            }
+            for (const s of sentences) {
+              if (typeof s.cell !== "string") continue;
+              const truth = truthByCell.get(s.cell);
+              if (!truth || heldTruthCells.has(truth.cell)) continue;
+              const refs = Array.isArray(s.passages) ? s.passages : [];
+              if (
+                refs.some((ref) => {
+                  const text = textByRef.get(ref);
+                  return text !== undefined && passageHoldsCellTruth(text, truth);
+                })
+              ) {
+                heldTruthCells.add(truth.cell);
+              }
+            }
           }
         }
       }
@@ -227,6 +275,10 @@ export async function readWorkbookTraceStats(
     pagesWithSheets,
     splitRows: [...splitRows],
     pageSizes,
+    cellsPerPage,
+    duplicatePassageIdsOnPage,
+    truthPassagesHeld: anyPreloadedPassages ? heldTruthCells.size : -1,
+    truthPassagesTotal: anyPreloadedPassages ? truthCells.length : 0,
   };
 }
 
@@ -547,7 +599,7 @@ export async function runWorkbookCheckCase(options: {
     ? await host.readCheckDoc({ kind: "file", documentId: wbDoc.id })
     : null;
   const graded = gradeWorkbookCheckState(checkDoc?.state ?? null, fixture.cells);
-  const trace = await readWorkbookTraceStats(runDataDir, sinceIso);
+  const trace = await readWorkbookTraceStats(runDataDir, sinceIso, fixture.cells);
 
   if (trace.largestPageBytes > boundBytes) {
     errors.push(
@@ -556,6 +608,9 @@ export async function runWorkbookCheckCase(options: {
   }
   if (trace.splitRows.length > 0) {
     errors.push(`Split rows across pages: ${trace.splitRows.slice(0, 5).join(", ")}`);
+  }
+  if (trace.duplicatePassageIdsOnPage > 0) {
+    errors.push(`Duplicate passageIds on a page: ${trace.duplicatePassageIdsOnPage}`);
   }
 
   return {
@@ -594,8 +649,8 @@ export function renderWorkbookCheckMarkdown(report: WorkbookCheckReport): string
     "",
     "## Summary per run",
     "",
-    "| Cap | Cells | Lang | End | Wall (s) | Right | Wrong | Never reported | Largest page / Bound | Pages (max cells) | Split rows | Requests by Tool |",
-    "|---:|---:|---|---|---:|---:|---:|---:|---|---|---:|---|",
+    "| Cap | Cells | Lang | End | Wall (s) | Right | Wrong | Never reported | Largest page / Bound | Pages (cells/page) | Truth Passages | Split rows | Requests by Tool |",
+    "|---:|---:|---|---|---:|---:|---:|---:|---|---|---|---|---|",
   ];
 
   for (const run of report.runs) {
@@ -605,8 +660,14 @@ export function renderWorkbookCheckMarkdown(report: WorkbookCheckReport): string
         : "—";
     const pageCol = `${run.trace.largestPageBytes.toLocaleString()} / ${run.boundBytes.toLocaleString()} B (${pct})`;
     const endCol = run.endDetail ? `${run.endStatus} (${run.endDetail})` : run.endStatus;
+    const minCells = run.trace.cellsPerPage.length > 0 ? Math.min(...run.trace.cellsPerPage) : 0;
+    const cellsSummary = `${run.trace.pageCount} (${minCells}-${run.trace.maxCellsOnPage})`;
+    const truthCol =
+      run.trace.truthPassagesHeld >= 0
+        ? `${run.trace.truthPassagesHeld}/${run.trace.truthPassagesTotal}`
+        : "n/a";
     lines.push(
-      `| ${run.cap} | ${run.cellCount} | ${run.lang} | ${endCol} | ${run.wallSec.toFixed(2)} | ${run.rightTotal}/${run.totalCells} | ${run.wrongTotal} | ${run.neverReported} | ${pageCol} | ${run.trace.pageCount} (max ${run.trace.maxCellsOnPage}) | ${run.trace.splitRows.length} | ${formatTools(run.trace.requestsByTool)} |`,
+      `| ${run.cap} | ${run.cellCount} | ${run.lang} | ${endCol} | ${run.wallSec.toFixed(2)} | ${run.rightTotal}/${run.totalCells} | ${run.wrongTotal} | ${run.neverReported} | ${pageCol} | ${cellsSummary} | ${truthCol} | ${run.trace.splitRows.length} | ${formatTools(run.trace.requestsByTool)} |`,
     );
   }
 
