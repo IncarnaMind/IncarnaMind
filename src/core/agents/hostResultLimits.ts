@@ -109,6 +109,11 @@ interface HostLimits {
   readonly parts: ResultBound;
   /** A part's, where IncarnaMind starts the program for a Note's conversation (#3970). */
   readonly started?: ResultBound;
+  /**
+   * The most of a stopped meeting's Transcript put whole into a Write notes request (#4341); none:
+   * `result`, the bound it was read under before it had one of its own.
+   */
+  readonly transcriptPreload?: ResultBound;
 }
 
 /**
@@ -157,6 +162,14 @@ const HOST_LIMITS: Readonly<Record<string, HostLimits>> = {
 /** The bound for the connected AI program (`pairing.client`), or `DEFAULT_RESULT_BOUND` when unlisted. */
 export function resultBoundFor(client: string | null | undefined): ResultBound {
   return (client ? HOST_LIMITS[client]?.result : undefined) ?? DEFAULT_RESULT_BOUND;
+}
+
+/**
+ * The bound a stopped meeting's Transcript must fit whole to go into a Write notes request for the
+ * connected AI program (#4341); a larger one is read with `read_passages` instead.
+ */
+export function transcriptPreloadBoundFor(client: string | null | undefined): ResultBound {
+  return (client ? HOST_LIMITS[client]?.transcriptPreload : undefined) ?? resultBoundFor(client);
 }
 
 /**
