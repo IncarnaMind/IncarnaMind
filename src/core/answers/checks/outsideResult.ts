@@ -36,6 +36,99 @@ export function otherwiseQuotesOf(
     : [...new Set(confirmedOtherwise.map((citation) => boundedQuote(citation.quote)))];
 }
 
+export interface EvidenceFallback {
+  readonly reason: ClaimCheckFailure;
+  readonly detail: string | null;
+  readonly detailDocumentId?: string;
+  readonly evidence?: Citation | null;
+  readonly versions: readonly CheckedVersion[];
+}
+
+/**
+ * Fallback Not checked reason when an outside verdict has no confirmed in-scope quote (#4346).
+ * `not-found` stays Not found; `overstated` and `partly-supported` fall back only on in-scope
+ * `unsure-word` or `no-text`; `supported` and `contradicted` also report `document-removed` and
+ * `outside-scope` (for Library Documents, never path-cited files).
+ */
+export function evidenceFallbackFor(
+  item: JudgedSentence,
+  inScopeEvidence: readonly Citation[],
+  scopeDocumentIds: ReadonlySet<string>,
+  scopeAllDocumentIds: readonly string[] | null,
+  citesItself: ReadonlySet<string | undefined>,
+  citedOutside: (documentId: string) => boolean,
+): EvidenceFallback | undefined {
+  if (inScopeEvidence.length > 0) return undefined;
+  const { verdict, cantCheckCites } = item;
+  // A no-text Document has no Passages so `scopeDocumentIds` omits it even when it sits in scope.
+  const inNoteScope = (documentId: string) =>
+    scopeDocumentIds.has(documentId) ||
+    (scopeAllDocumentIds === null
+      ? !citedOutside(documentId)
+      : scopeAllDocumentIds.includes(documentId));
+  const inScopeCite = (citation: Citation) =>
+    inNoteScope(citation.documentId) ||
+    (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
+  const inScopeUnsure = (cantCheckCites?.unsureQuotes ?? []).filter(inScopeCite);
+  const inScopeNoText = (cantCheckCites?.noTextQuotes ?? []).filter(inScopeCite);
+
+  if (
+    verdict === "supported" ||
+    verdict === "contradicted" ||
+    verdict === "overstated" ||
+    verdict === "partly-supported"
+  ) {
+    const firstUnsure = inScopeUnsure[0];
+    if (firstUnsure) {
+      const words = [...new Set(inScopeUnsure.flatMap((citation) => citation.unsure ?? []))];
+      return {
+        reason: "unsure-word",
+        detail: words.length > 0 ? words.join(", ") : null,
+        evidence: firstUnsure,
+        versions: [{ documentId: firstUnsure.documentId, contentHash: firstUnsure.contentHash }],
+      };
+    }
+    const firstNoText = inScopeNoText[0];
+    if (firstNoText) {
+      return {
+        reason: "no-text",
+        detail: null,
+        evidence: firstNoText,
+        versions: [{ documentId: firstNoText.documentId, contentHash: firstNoText.contentHash }],
+      };
+    }
+  }
+
+  if (verdict !== "supported" && verdict !== "contradicted") return undefined;
+  if (cantCheckCites?.documentRemoved) {
+    return { reason: "document-removed", detail: null, versions: [] };
+  }
+  const outOfScope = [
+    ...item.evidence,
+    ...(cantCheckCites?.unsureQuotes ?? []),
+    ...(cantCheckCites?.noTextQuotes ?? []),
+  ].find((citation) => !inScopeCite(citation) && !citedOutside(citation.documentId));
+  if (outOfScope) {
+    return {
+      reason: "outside-scope",
+      detail: outOfScope.documentName || null,
+      ...(outOfScope.documentId ? { detailDocumentId: outOfScope.documentId } : {}),
+      versions: [],
+    };
+  }
+  return undefined;
+}
+
+const notCheckedFallback = (fallback: EvidenceFallback): ClaimCheckResult => ({
+  verdict: "not-checked",
+  reason: fallback.reason,
+  detail: fallback.detail,
+  ...(fallback.detailDocumentId ? { detailDocumentId: fallback.detailDocumentId } : {}),
+  ...(fallback.evidence ? { evidence: fallback.evidence } : {}),
+  versions: [...fallback.versions],
+  excluded: [],
+});
+
 /**
  * The result of a verdict that names a calculation or a run, shown as the check's own worked-out
  * marks are: Supported or Contradicted on what it read, with its line of working; Not checked
@@ -48,10 +141,11 @@ export function workedResult(
   length: number,
   values: readonly FigureOccurrence[] | null,
   libraryVersions: readonly CheckedVersion[],
+  fallback?: EvidenceFallback,
 ): ClaimCheckResult {
   const { verdict } = judged;
   if (verdict !== "supported" && verdict !== "contradicted") {
-    const result = resultOf(judged, cited, libraryVersions);
+    const result = resultOf(judged, cited, libraryVersions, fallback);
     return onChartValues(
       worked.ok && result.verdict !== "not-checked"
         ? {
@@ -80,7 +174,7 @@ export function workedResult(
     (citation) => cited.includes(citation) && !evidence.includes(citation),
   );
   const [first, ...more] = [...evidence, ...extraOtherwise];
-  if (!first) return unchecked("no-evidence", null);
+  if (!first) return fallback ? notCheckedFallback(fallback) : unchecked("no-evidence", null);
   const result: ClaimCheckResult = {
     verdict,
     evidence: first,
@@ -122,8 +216,9 @@ export function reportedResult(
   length: number,
   values: readonly FigureOccurrence[] | null,
   libraryVersions: readonly CheckedVersion[],
+  fallback?: EvidenceFallback,
 ): ClaimCheckResult {
-  const result = onChartValues(resultOf(judged, evidence, libraryVersions), values);
+  const result = onChartValues(resultOf(judged, evidence, libraryVersions, fallback), values);
   if (result.verdict === "not-checked" || evidence.length === 0) return result;
   const ownView = judged.verdict === "own-view";
   if (evidence.length === 1 && (result.verdict !== "unsupported" || ownView)) return result;
@@ -159,6 +254,7 @@ function resultOf(
   { verdict, explanation, evidenceProblem }: JudgedSentence,
   evidence: readonly Citation[],
   libraryVersions: readonly CheckedVersion[],
+  fallback?: EvidenceFallback,
 ): ClaimCheckResult {
   const [quoted] = evidence;
   const read = {
@@ -188,6 +284,7 @@ function resultOf(
   if (verdict === "supported" || verdict === "contradicted") {
     // The one thing IncarnaMind confirms: the verdict's quote is in its Document.
     if (!quoted) {
+      if (fallback) return notCheckedFallback(fallback);
       return {
         verdict: "not-checked",
         reason: evidenceProblem === "no-cite" ? "no-quote" : "no-evidence",
@@ -197,6 +294,7 @@ function resultOf(
     }
     return { verdict, evidence: quoted, says: explanation, unsupported: null, ...judgment };
   }
+  if (!quoted && fallback) return notCheckedFallback(fallback);
   return {
     verdict: "unsupported",
     evidence: null,

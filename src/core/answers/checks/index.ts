@@ -487,6 +487,7 @@ const citationAttributes = (citation: CitationAttributes): CitationAttributes =>
   ...(citation.yourNoteAt && { yourNoteAt: citation.yourNoteAt }),
   check: citation.check,
   checkReason: citation.checkReason,
+  ...(citation.unsure && citation.unsure.length > 0 && { unsure: citation.unsure }),
   ...(citation.id && { id: citation.id }),
 });
 
@@ -532,7 +533,7 @@ function withJudgment(check: ClaimCheckBasis, result: ClaimJudgment, at: string)
           reason: result.reason,
           detail: result.detail,
           ...(result.detailDocumentId ? { detailDocumentId: result.detailDocumentId } : {}),
-          evidence: null,
+          evidence: evidenceOf(result.evidence ?? null),
           says: null,
           unsupported: null,
           calculation: null,

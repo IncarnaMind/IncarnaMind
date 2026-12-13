@@ -87,6 +87,39 @@ export function foundCitationNow(kept: AgentCitation, now: CitationRecheck): Cit
   };
 }
 
+/**
+ * A minted Citation whose quote sits on a scan's unsure word or no-text page now; kept separate
+ * from `foundCitationNow` so callers never mistake `cant-check` for `found` (#4346).
+ */
+export function cantCheckCitationNow(
+  kept: AgentCitation,
+  now: CitationRecheck,
+  documentName = kept.documentName,
+): Citation | null {
+  if (now.check !== "cant-check" || now.contentHash === null) return null;
+  if (
+    now.checkReason !== "unsure-word" &&
+    now.checkReason !== "no-text" &&
+    now.checkReason !== "picture"
+  ) {
+    return null;
+  }
+  return {
+    passageId: now.passageId ?? kept.passageId,
+    documentId: kept.documentId,
+    documentName,
+    contentHash: now.contentHash,
+    pageFrom: now.pageFrom,
+    pageTo: now.pageTo,
+    location: now.location ?? kept.location,
+    quote: kept.quote,
+    ...(now.yourNoteAt && { yourNoteAt: now.yourNoteAt }),
+    check: "cant-check",
+    checkReason: now.checkReason,
+    ...(now.unsure && now.unsure.length > 0 && { unsure: [...now.unsure] }),
+  };
+}
+
 export function unverifiedReplyCitation(
   check: "not-found" | "cant-check",
   quote: string,

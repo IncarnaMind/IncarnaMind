@@ -75,10 +75,14 @@ export function reasonText(
   if (reason === "two-readings") return twoReadingsText(t, language, detail);
   if (reason === "sign-word") return signWordText(t, detail);
   const trimmed = detail?.trim() ?? "";
-  if (reason === "outside-scope" || reason === "beyond-reach" || reason === "signed-out") {
-    return trimmed === ""
-      ? t(`claim.reason.${reason}.unnamed`)
-      : t(`claim.reason.${reason}`, { detail: trimmed, ...params });
+  switch (reason) {
+    case "outside-scope":
+    case "beyond-reach":
+    case "signed-out":
+    case "unsure-word":
+      return trimmed === ""
+        ? t(`claim.reason.${reason}.unnamed`)
+        : t(`claim.reason.${reason}`, { detail: trimmed, ...params });
   }
   if (reason === "plan-limit")
     return trimmed
