@@ -14,7 +14,7 @@ const BASIS_CACHE_SIZE = 4;
 /** Canonical string signature for a skip set; empty string for the common empty set. */
 export function skippedSignature(skipped: ReadonlySet<string>): string {
   if (skipped.size === 0) return "";
-  return [...skipped].sort().join("\u0000");
+  return JSON.stringify([...skipped].sort());
 }
 
 /**
@@ -85,21 +85,38 @@ export interface VerifiedStanding {
   readonly settled: boolean;
 }
 
-/** Signature of a line's carried marks: detects any mark deletion, overwrite, or state change. */
-export function carriedMarkSignature(
-  carried: readonly { check: Pick<ClaimCheckAttributes, "id" | "state" | "checkedAt"> }[],
-): string {
+type CarriedCheck = Pick<
+  ClaimCheckAttributes,
+  "id" | "state" | "checkedAt" | "kept" | "figures" | "remainder" | "parts"
+>;
+
+function checkEntrySignature(c: CarriedCheck): string {
+  const base = `${c.id}\u0000${c.state}\u0000${c.checkedAt}\u0000${c.kept ? "1" : "0"}`;
+  if (!c.figures && !c.remainder && !c.parts) return base;
+  const figs = c.figures?.map((f) => (f.kept ? "1" : "0")).join("") ?? "";
+  const rem = c.remainder?.kept ? "1" : "0";
+  const parts =
+    c.parts
+      ?.map(
+        (p) =>
+          `${p.kept ? "1" : "0"}:${p.figures?.map((f) => (f.result.kept ? "1" : "0")).join("") ?? ""}:${p.remainder?.kept ? "1" : "0"}`,
+      )
+      .join(",") ?? "";
+  return `${base}\u0000${figs}\u0000${rem}\u0000${parts}`;
+}
+
+/** Signature of a line's carried marks: detects any mark deletion, overwrite, state, or kept change. */
+export function carriedMarkSignature(carried: readonly { check: CarriedCheck }[]): string {
   if (carried.length === 0) return "";
   if (carried.length === 1) {
     const c = carried[0]?.check;
-    return c ? `${c.id}\u0000${c.state}\u0000${c.checkedAt}` : "";
+    return c ? checkEntrySignature(c) : "";
   }
-  return carried
-    .map(({ check }) => `${check.id}\u0000${check.state}\u0000${check.checkedAt}`)
-    .join("\u0001");
+  return carried.map(({ check }) => checkEntrySignature(check)).join("\u0001");
 }
 
 interface Slot {
+  doc: Y.Doc;
   key: string;
   verified: Map<string, VerifiedStanding>;
 }
@@ -119,6 +136,8 @@ export function createShareStandingCache() {
       reader: Reader | null,
     ): Map<string, VerifiedStanding> | null {
       if (!share) return null;
+      const doc = blocks.doc;
+      if (!doc) return null;
       const changes = noteChangeCount(blocks);
       if (changes < 0) return null;
       const rSig = readerSignature(reader);
@@ -131,8 +150,8 @@ export function createShareStandingCache() {
       }
       const slotName = reader === null ? "nullSlot" : "readerSlot";
       const existing = slots[slotName];
-      if (existing?.key === key) return existing.verified;
-      const fresh: Slot = { key, verified: new Map() };
+      if (existing?.doc === doc && existing.key === key) return existing.verified;
+      const fresh: Slot = { doc, key, verified: new Map() };
       slots[slotName] = fresh;
       return fresh.verified;
     },

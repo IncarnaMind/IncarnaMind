@@ -1911,7 +1911,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       let read: NoteRead | undefined;
       let drawn: readonly Line[] = [];
       const inBatch = <T>(run: () => T): T => (content.batch ? content.batch(mindId, run) : run());
-      return inBatch(() => {
+      const result = inBatch((): Judged<LandedCheck> => {
         const landed = content.edit(mindId, (blocks): Judged<LandedCheck> => {
           const note = noteReadOf(blocks);
           read = note;
@@ -2659,12 +2659,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           };
         });
         if (!landed.ok) return landed;
-        // Evidence for newly written marks was already kept above; pruning released rows must never throw.
-        try {
-          options.retainEvidence(mindId);
-        } catch (error) {
-          options.onRetainError?.(mindId, error);
-        }
         if (!read) return landed;
         const { verification, lines } = read;
         const resolvedAfter = read.resolveBasis(skipped);
@@ -2804,6 +2798,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           },
         };
       });
+      if (result.ok) {
+        try {
+          options.retainEvidence(mindId);
+        } catch (error) {
+          options.onRetainError?.(mindId, error);
+        }
+      }
+      return result;
     },
 
     /**

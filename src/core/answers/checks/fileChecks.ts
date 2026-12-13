@@ -297,7 +297,10 @@ export function routeCheckContent(targetOf: (targetId: string) => CheckContent):
     edit: (targetId, change) => targetOf(targetId).edit(targetId, change),
     readSettings: (targetId, look) => targetOf(targetId).readSettings(targetId, look),
     editSettings: (targetId, change) => targetOf(targetId).editSettings(targetId, change),
-    batch: (targetId, run) => targetOf(targetId).batch?.(targetId, run) ?? run(),
+    batch: (targetId, run) => {
+      const target = targetOf(targetId);
+      return target.batch ? target.batch(targetId, run) : run();
+    },
   };
 }
 

@@ -17,7 +17,13 @@ import {
   type OwnAiCheckEnd,
 } from "../../src/core";
 import { createElement } from "../../src/core/answers/blocks";
-import { createFileChecks } from "../../src/core/answers/checks/fileChecks";
+import { createFileChecks, routeCheckContent } from "../../src/core/answers/checks/fileChecks";
+import { createJudgedOutside } from "../../src/core/answers/checks/judgedOutside";
+import {
+  carriedMarkSignature,
+  createShareStandingCache,
+  skippedSignature,
+} from "../../src/core/answers/checks/outsideCache";
 import { markedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import { migrate } from "../../src/core/storage/migrate";
 import { migrations } from "../../src/core/storage/migrations";
@@ -699,5 +705,132 @@ describe("report_check cache invalidation (#4232)", () => {
     tracked.close();
     checks.close();
     db.close();
+  });
+
+  it("outsideCache and batching guard kept flags, doc identity, NUL keys, void batch, and retainEvidence ordering", () => {
+    // 1. routeCheckContent.batch runs the callback once even when it returns undefined.
+    let batchRuns = 0;
+    const routed = routeCheckContent(() => ({
+      read: (_id, look) => look(new Y.Doc().getXmlFragment(MIND_CONTENT_FIELD)),
+      edit: (_id, change) => change(new Y.Doc().getXmlFragment(MIND_CONTENT_FIELD)),
+      readSettings: (_id, look) => look(new Y.Doc().getMap(MIND_SETTINGS_FIELD)),
+      editSettings: (_id, change) => change(new Y.Doc().getMap(MIND_SETTINGS_FIELD)),
+      batch: (_id, run) => run(),
+    }));
+    routed.batch?.("target-1", () => {
+      batchRuns += 1;
+      return undefined;
+    });
+    expect(batchRuns).toBe(1);
+
+    // 2. skippedSignature distinguishes keys containing NUL characters.
+    expect(skippedSignature(new Set(["a\u0000b", "c"]))).not.toBe(
+      skippedSignature(new Set(["a", "b\u0000c"])),
+    );
+
+    // 3. carriedMarkSignature reflects kept flag toggles.
+    const mark = supportedMark("chk-1", "Revenue was 500.");
+    expect(carriedMarkSignature([{ check: mark }])).not.toBe(
+      carriedMarkSignature([{ check: { ...mark, kept: true } }]),
+    );
+
+    // 4. createShareStandingCache invalidates when a Note reopens in a distinct Y.Doc.
+    const standingCache = createShareStandingCache();
+    const share = {};
+    const doc1 = new Y.Doc();
+    const doc2 = new Y.Doc();
+    const blocks1 = doc1.getXmlFragment(MIND_CONTENT_FIELD);
+    const blocks2 = doc2.getXmlFragment(MIND_CONTENT_FIELD);
+    blocks1.insert(0, [makeParagraph("p1", "Alpha output was 500.")]);
+    blocks2.insert(0, [makeParagraph("p1", "Alpha output was 500.")]);
+    const map1 = standingCache.verifiedFor(share, blocks1, new Set(), null);
+    expect(map1).not.toBeNull();
+    map1?.set("line-1", { sig: "s1", settled: true });
+    const map2 = standingCache.verifiedFor(share, blocks2, new Set(), null);
+    expect(map2).not.toBe(map1);
+    expect(map2?.size).toBe(0);
+    doc1.destroy();
+    doc2.destroy();
+
+    // 5. retainEvidence runs only after batch flush succeeds, never when save throws.
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+    blocks.insert(0, [
+      makeParagraph("p1", "Alpha output was 500 units."),
+      makeParagraph("p2", "Beta output was 600 units."),
+    ]);
+    const inDoc = <T>(fn: () => T): T => {
+      const box: { value: T }[] = [];
+      doc.transact(() => {
+        box.push({ value: fn() });
+      });
+      const [first] = box;
+      if (!first) throw new Error("Transaction did not run.");
+      return first.value;
+    };
+    let retainCalls = 0;
+    let shouldFailFlush = true;
+    const judged = createJudgedOutside({
+      content: {
+        read: (_id, fn) => fn(blocks),
+        edit: (_id, fn) => inDoc(() => fn(blocks)),
+        readSettings: (_id, fn) => fn(settings),
+        editSettings: (_id, fn) => inDoc(() => fn(settings)),
+        batch: (_id, run) => {
+          const res = run();
+          if (shouldFailFlush) throw new Error("Simulated save failure");
+          return res;
+        },
+      },
+      scopeOf: () => ({
+        searchable: 1,
+        reading: 0,
+        empty: null,
+        folderId: null,
+        check: {
+          scope: { documentIds: ["doc-1"], excluded: new Map() },
+          wanted: { folderIds: [], tagIds: [], documentIds: ["doc-1"] },
+          marked: { kind: "folder", folderId: null, widened: false },
+        },
+      }),
+      documentVersions: () => new Map([["doc-1", "h1"]]),
+      searched: () => ["doc-1"],
+      citedOutside: () => false,
+      requireMind: () => undefined,
+      withResult: (check, result) => ({
+        ...check,
+        state: result.verdict === "supported" ? "supported" : "not-checked",
+        reason: result.verdict === "not-checked" ? result.reason : null,
+        evidence: "evidence" in result ? result.evidence : null,
+      }),
+      retainEvidence: () => {
+        retainCalls += 1;
+      },
+      now: () => new Date("2026-11-30T00:00:00Z"),
+    });
+    const reach = new Set(["doc-1"]);
+    const drawn = judged.task("mind-1", reach);
+    if (!drawn.ok) throw new Error(drawn.reason);
+    const [first, second] = drawn.value.sentences;
+    if (!first || !second) throw new Error("Expected two drawn sentences");
+    expect(() =>
+      judged.land("mind-1", reach, "Claude Code", drawn.value.task, [
+        { n: first.n, verdict: "not-found", evidence: [], explanation: null },
+      ]),
+    ).toThrow("Simulated save failure");
+    expect(retainCalls).toBe(0);
+
+    shouldFailFlush = false;
+    const retry = judged.task("mind-1", reach);
+    if (!retry.ok) throw new Error(retry.reason);
+    const retryFirst = retry.value.sentences[0];
+    if (!retryFirst) throw new Error("Expected remaining sentence");
+    const landed = judged.land("mind-1", reach, "Claude Code", retry.value.task, [
+      { n: retryFirst.n, verdict: "not-found", evidence: [], explanation: null },
+    ]);
+    expect(landed.ok).toBe(true);
+    expect(retainCalls).toBe(1);
+    doc.destroy();
   });
 });
