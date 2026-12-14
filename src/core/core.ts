@@ -78,7 +78,6 @@ import { isPaperOrBook, referenceFieldOrder } from "../shared/references";
 import { RESEARCH_TASK } from "../shared/research";
 import { folderScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../shared/searchScope";
 import { SPEAKER_ME, SPEAKER_THEM } from "../shared/speakers";
-import { stableJson } from "../shared/stableJson";
 import { cueTarget } from "../shared/units";
 import { isOlderOffice, newerFormatOf } from "../shared/unreadFiles";
 import { readVerification, verificationOf, writeVerification } from "../shared/verification";
@@ -426,6 +425,7 @@ import {
   undoMeetingJoin,
 } from "./meetings/oneItem";
 import * as briefPrep from "./meetings/prepareBrief";
+import { assertReviewUnchanged } from "./meetings/reviewUnchanged";
 import { createSharedScreens } from "./meetings/screens";
 import { createSpeakerPass } from "./meetings/speakerPass";
 import { createMeetingSpeakerReview } from "./meetings/speakerReview";
@@ -9274,15 +9274,7 @@ export function createCore(adapters: CoreAdapters): Core {
     setTranscriptSpeakers: async (input) => {
       if (!isRecord(input)) throw new InvalidInputError({ key: "error.transcript.speakersUnheld" });
       if (Object.hasOwn(input, "expectedSpeakers") || Object.hasOwn(input, "expectedContentHash")) {
-        const current = documents.get(input.documentId);
-        if (
-          (input.expectedContentHash !== undefined &&
-            input.expectedContentHash !== current.contentHash) ||
-          (Object.hasOwn(input, "expectedSpeakers") &&
-            stableJson(input.expectedSpeakers) !== stableJson(current.speakers))
-        ) {
-          throw new InvalidInputError({ key: "error.meeting.reviewChanged" });
-        }
+        assertReviewUnchanged(input, documents.get(input.documentId));
       }
       const updated = documents.setSpeakers(input.documentId, input.speakers);
       events.emit("documents.speakersChanged", [updated]);
