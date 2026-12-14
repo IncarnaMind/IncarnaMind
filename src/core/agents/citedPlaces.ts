@@ -173,8 +173,8 @@ export const cantCheckScanPlaces = (
 
 /** Resolves stored Citation attributes for a checked `[cite:…]` token, keeping `cant-check` on current scans (#4346). */
 export function checkedTokenAttributes(
-  kept: KeptCitation,
-  now: RecheckedCitation,
+  kept: AgentCitation,
+  now: CitationRecheck,
   found: Citation | null,
   documentName: string,
   changed: boolean,
