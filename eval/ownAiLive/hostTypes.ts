@@ -2,6 +2,10 @@ import type {
   AddedLinkedFolder,
   AgentClientId,
   AgentPairing,
+  AskAgentInput,
+  AskAgentResult,
+  CheckDoc,
+  CheckItem,
   CheckItemInput,
   CheckItemStart,
   CheckSentencesInput,
@@ -70,6 +74,12 @@ export interface LiveCoreHost {
   assignDocumentGroup(documentId: string, folderId: string): Promise<void>;
   setAgentsEnabled(enabled: boolean): Promise<void>;
   setOwnAiProgram(client: AgentClientId, enabled: boolean): Promise<void>;
+  connectAgent?(input: {
+    name: string;
+    client: AgentClientId;
+    folderIds: string[];
+    propose: boolean;
+  }): Promise<{ pairing: AgentPairing }>;
   setCustomAcpCommand(command: string): Promise<void>;
   listNoteAgents(mindId: string): Promise<AgentPairing[]>;
   noteModels(mindId: string, conversationId?: string | null): Promise<NoteModels>;
@@ -97,6 +107,9 @@ export interface LiveCoreHost {
   onNoteTurn(listener: (event: NoteTurnEvent) => void): Promise<() => void>;
   searchPassages(query: string, options?: SearchPassagesOptions): Promise<PassageSearchResult[]>;
   checkItem(input: CheckItemInput): Promise<CheckItemStart>;
+  readCheckDoc?(item: Extract<CheckItem, { kind: "file" | "canvas" }>): Promise<CheckDoc | null>;
+  askAgent?(input: AskAgentInput): Promise<AskAgentResult>;
+  stopItemCheck?(item: CheckItem): Promise<void>;
   checkSentences(input: CheckSentencesInput): Promise<CheckSentencesResult>;
   cancelCheck(requestId: string): Promise<void>;
   onOwnCheck(listener: (end: OwnAiCheckEnd) => void): Promise<() => void>;

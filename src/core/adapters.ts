@@ -1724,6 +1724,8 @@ export interface CoreAdapters {
   requestTraces?: import("./agents/requestTrace").RequestTraceStore;
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode (`eval/ownAiLive`). */
   traceAllOwnAiPrograms?: boolean;
+  /** Eval-only: override the workbook typed-cell page cap (`eval/ownAiLive`, #4232). */
+  workbookCellPageCap?: number;
   /**
    * Downloads and runs Anthropic's official Claude Code installer on explicit User press (#3638).
    * Absent on hosts that cannot install local programs; nothing is downloaded without a press.

@@ -7,6 +7,7 @@
  * all, leaves the check to the link.
  */
 import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
+import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { type CheckShare, markRefused } from "../answers/checks/judgedOutside";
 import type { NoDocuments } from "../answers/checks/verify";
 import type {
@@ -93,6 +94,7 @@ export interface OwnAiChecksOptions {
     onShareTask?: (task: string) => void,
     requestTrace?: CheckRun["requestTrace"],
     narrow?: CheckRun["narrow"],
+    firstWorker?: boolean,
   ): CheckRunGrant;
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
   acquireShare?(mindId: string): NoteCheckShareLease;
@@ -372,7 +374,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
     const signal = AbortSignal.any([options.lifetime, stop.signal, canceled, deadline]);
-    const traceScope = target.kind === "reply" ? target.conversationId : target.scopeMindId;
+    const traceScope =
+      target.kind === "reply"
+        ? target.conversationId
+        : (fileCheckIdOf(target.scopeMindId) ?? target.scopeMindId);
     const trace = traceBackgroundCheck(options, traceScope, pairing.id, client, signal);
     const clock = options.clock ?? Date.now;
     const startedAtMs = clock();
@@ -691,6 +696,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               shareLease?.claim,
               runTrace?.current,
               narrow,
+              first,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
