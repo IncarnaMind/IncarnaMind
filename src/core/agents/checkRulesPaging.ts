@@ -123,6 +123,8 @@ export function deliverRulesAlone<T extends { task: string }, R>(params: {
 
 export interface CheckRulesTracker {
   howFor(mindId: string, need: JudgingRules, way: RulesWay): { how: string; sent?: JudgingRules };
+  /** Whether the rules currently delivered for this Note include given Passages (#4036, #4213). */
+  givenPassages(mindId: string): boolean;
   /** Whether this call gets the page the rules came alone before, `task` the one it carries. */
   takeAfterAlone(mindId: string, task: string | undefined): boolean;
   commit(rules: RulesDeliveryOutcome<JudgingRules> | undefined): void;
@@ -135,6 +137,52 @@ export interface CheckRulesTracker {
     call: string;
     prefixes?: readonly (string | undefined)[];
   }): { result: T; rules: RulesDeliveryOutcome<JudgingRules> };
+}
+
+type CheckHolds = { framed: boolean; sheets: boolean; rows: boolean };
+
+/**
+ * Builds the plain `howOf` and optional Passage-attached `givenHow` callbacks for a shared draw
+ * so preloaded offers and their handed-on conversation pages share the same rules wiring (#4036).
+ */
+export function checkRulesCallbacks(
+  rulesTracker: CheckRulesTracker,
+  params: {
+    readonly mindId: string;
+    readonly folderId: string | null;
+    readonly offerFolderId?: string | null;
+    readonly notRead: boolean;
+    readonly way: RulesWay;
+    readonly isConversation: boolean;
+    readonly withPassages: boolean;
+    readonly onSent: (sent: JudgingRules | undefined) => void;
+  },
+): {
+  howOf: (holds: CheckHolds) => string;
+  givenHow?: (holds: CheckHolds) => { how: string; commit: () => void };
+} {
+  const build = (given: boolean, holds: CheckHolds, folderId: string | null) =>
+    rulesTracker.howFor(
+      params.mindId,
+      { given, folderId, ...holds, notRead: params.notRead },
+      params.way,
+    );
+  return {
+    howOf: (holds) => {
+      const rules = build(!params.isConversation, holds, params.folderId);
+      params.onSent(rules.sent);
+      return rules.how;
+    },
+    ...(params.withPassages && {
+      givenHow: (holds) => {
+        const rules = build(true, holds, params.offerFolderId ?? params.folderId);
+        return {
+          how: rules.how,
+          commit: () => params.onSent(rules.sent),
+        };
+      },
+    }),
+  };
 }
 
 /**
@@ -197,6 +245,9 @@ export function createCheckRulesTracker(deps: {
         how: covers && way === "handed" ? `${deps.t("agents.check.rulesRepeated")}\n${how}` : how,
         sent,
       };
+    },
+    givenPassages(mindId) {
+      return rulesGiven.get(mindId)?.given === true;
     },
     takeAfterAlone(mindId, task) {
       if (task !== undefined && lastParts.get(task) === mindId) {

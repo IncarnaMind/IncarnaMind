@@ -48,6 +48,15 @@ interface DrawnSentence {
   text: string;
   frame?: number;
   cell?: string;
+  passages?: string[];
+}
+
+interface DrawnPassage {
+  ref?: string;
+  passageId: string;
+  document?: string;
+  documentId?: string;
+  text: string;
 }
 
 interface DrawnTaskResult {
@@ -58,7 +67,7 @@ interface DrawnTaskResult {
   frames?: AgentCheckFrame[];
   sheets?: string[];
   sentences: DrawnSentence[];
-  passages?: { passageId: string; text: string }[];
+  passages?: DrawnPassage[];
 }
 
 interface ReportResult {
@@ -70,7 +79,7 @@ interface ReportResult {
   frames?: AgentCheckFrame[];
   sheets?: string[];
   sentences?: DrawnSentence[];
-  passages?: { passageId: string; text: string }[];
+  passages?: DrawnPassage[];
 }
 
 const structured = <T>(result: Awaited<ReturnType<Agent["callTool"]>>): T =>
@@ -1634,6 +1643,117 @@ describe("Note-conversation small first draw (#4036)", () => {
       expect(final.supported).toBe(120);
       expect(final.notChecked).toBe(0);
     } finally {
+      ctx.cleanup();
+    }
+  }, 60_000);
+
+  // protects=page 2 handed on by report_check after a preloaded offer with Passages carries Passages for its sentences when they fit the result bound so small Notes need zero extra searches (#4036); fails_when=page 2 arrives without Passages and forces a search for sentence 4
+  it("carries Passages on page 2 handed by report_check after a preloaded offer so a 4-sentence Note finishes with zero searches", async () => {
+    const docASentences = [
+      "Harbour crossing 1 carried 10,001 passengers in 2025.",
+      "Harbour crossing 2 carried 10,002 passengers in 2025.",
+      "Harbour crossing 3 carried 10,003 passengers in 2025.",
+    ];
+    const docBSentence = "Solar roof inverters delivered 420 megawatt-hours during September.";
+    let page1Passages: DrawnPassage[] = [];
+    let page2Passages: DrawnPassage[] = [];
+    let page2SentenceRefs: string[] = [];
+    let page2Bytes = 0;
+
+    const handleFor = (sentenceText: string, passages: readonly DrawnPassage[]): string => {
+      for (const passage of passages) {
+        const pattern = /(\[:[^\]]+\])\s*([^\n[]+)/g;
+        let match = pattern.exec(passage.text);
+        while (match) {
+          if (match[2]?.includes(sentenceText.slice(0, 24))) return match[1] ?? "";
+          match = pattern.exec(passage.text);
+        }
+      }
+      throw new Error(`No handle found in given Passages for: ${sentenceText}`);
+    };
+
+    const run = makeRunner(async (agent, request) => {
+      const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+      const preloaded = extractPreloadedOffer(prompt);
+      if (!preloaded) throw new Error("Expected preloaded check offer");
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      expect(preloaded.sentences).toHaveLength(3);
+      page1Passages = preloaded.passages ?? [];
+      expect(page1Passages.length).toBeGreaterThan(0);
+
+      const page1Results = preloaded.sentences.map((s) => ({
+        n: s.n,
+        verdict: "supported",
+        cites: [handleFor(s.text, page1Passages)],
+      }));
+      const page2 = structured<ReportResult>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: { mindId, task: preloaded.task, results: page1Results },
+        }),
+      );
+      page2Bytes = Buffer.byteLength(JSON.stringify(page2));
+      expect(page2.sentences).toHaveLength(1);
+      page2Passages = page2.passages ?? [];
+      page2SentenceRefs = page2.sentences?.[0]?.passages ?? [];
+
+      const page2Results = (page2.sentences ?? []).map((s) => ({
+        n: s.n,
+        verdict: "supported",
+        cites: [handleFor(s.text, page2Passages)],
+      }));
+      const done = structured<ReportResult>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: { mindId, task: page2.task, results: page2Results },
+        }),
+      );
+      expect(done.marked).toBe(1);
+      expect(done.sentences).toBeUndefined();
+      return { kind: "finished", reply: "Checked all 4 sentences from given Passages." };
+    });
+
+    const ctx = await setupConversationNote(run.adapter, {
+      sentences: docASentences,
+      client: "antigravity",
+    });
+    const toolsCalled: string[] = [];
+    const offActivity = ctx.core.on("agents.activity", (ev) => {
+      toolsCalled.push(ev.tool);
+    });
+    try {
+      const sources = await createSourceFolder();
+      const [docB] = await addAndProcess(ctx.core, [
+        await writeSourceFile(sources, "Solar-Ledger.md", `# Solar Ledger\n\n${docBSentence}\n`),
+      ]);
+      if (!docB) throw new Error("Missing docB");
+      await ctx.core.assignDocumentGroup(docB.id, ctx.folderId);
+      editMind(ctx.mindClient, (blocks) => [...blocks, note(docBSentence)]);
+      await ctx.mindClient.settled();
+
+      await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        pairingId: ctx.pairingId,
+        words: "Check this Note.",
+        purpose: { kind: "check" },
+      });
+      const end = await ctx.ended(1, 30_000);
+      expect(run.failure()).toBeNull();
+      expect(end?.state).toBe("landed");
+      expect(page2Passages.length).toBeGreaterThan(0);
+      expect(page2SentenceRefs.length).toBeGreaterThan(0);
+      expect(page2Passages.some((p) => p.documentId === docB.id)).toBe(true);
+      expect(page2Bytes).toBeLessThanOrEqual(10_000);
+      expect(toolsCalled.filter((t) => t === "search" || t === "read_passages")).toEqual([]);
+      const activity = await ctx.core.listAgentActivity(ctx.pairingId);
+      expect(
+        activity.some((row) => row.tool === "report_check" && row.documentIds.includes(docB.id)),
+      ).toBe(true);
+      const final = await ctx.counts();
+      expect(final.supported).toBe(4);
+      expect(final.notChecked).toBe(0);
+    } finally {
+      offActivity();
       ctx.cleanup();
     }
   }, 60_000);
