@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { AgentCheckSentence, AgentPassage } from "../../src/core/agents/access";
+import { attachPreloadOfferPassages } from "../../src/core/agents/preloadCheckPassages";
 import {
-  attachPreloadOfferPassages,
   createPreparedPreloadDelivery,
   resolvePreparedPreloadDelivery,
-} from "../../src/core/agents/preloadCheckPassages";
+} from "../../src/core/agents/preloadDelivery";
 
 const sentence: AgentCheckSentence = {
   n: 1,

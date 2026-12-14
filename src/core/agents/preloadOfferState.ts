@@ -2,15 +2,15 @@ import type { Effect } from "../api";
 import { type AgentCheckTask, AgentRefusedError } from "./access";
 import type { ConversationHears } from "./askedChecks";
 import {
-  createPreparedPreloadDelivery,
-  type PreparedPreloadDelivery,
-  resolvePreparedPreloadDelivery,
-} from "./preloadCheckPassages";
-import {
   buildOfferPreloadState,
   type PendingPreloadOffer,
   type SilentPreloadState,
 } from "./preloadCheckTask";
+import {
+  createPreparedPreloadDelivery,
+  type PreparedPreloadDelivery,
+  resolvePreparedPreloadDelivery,
+} from "./preloadDelivery";
 
 export interface PreloadOfferActivity {
   pairingId: string;
