@@ -1972,7 +1972,11 @@ export function createChecks(given: ChecksOptions) {
       mindId: string,
       reach: ReadonlySet<string>,
       agentLibraryVersion?: string | null,
-    ) => withScopeMind(mindId, () => judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion)),
+      allDocuments?: boolean,
+    ) =>
+      withScopeMind(mindId, () =>
+        judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion, allDocuments),
+      ),
     sheetDeliveryOutside: judgedOutside.sheetDelivery,
     landJudgedOutside: (...args: Parameters<typeof judgedOutside.land>) => {
       const landed = withScopeMind(args[0], () => judgedOutside.land(...args));
@@ -1984,6 +1988,7 @@ export function createChecks(given: ChecksOptions) {
     clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),
     giveBackOutside: (task: string, share: CheckShare, redoIds?: ReadonlySet<string>) =>
       judgedOutside.giveBack(task, share, redoIds),
+    referenceQuestions: judgedOutside.referenceQuestions,
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
     keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
@@ -2208,9 +2213,9 @@ export function createChecks(given: ChecksOptions) {
     /** Updates retained Document versions for any ClaimCheck marks currently in `mindId` (#3889). */
     retainEvidence,
 
-    /** None of the Documents the Note is checked against is read yet, and some are being read (#3906). */
-    stillReading: (mindId: string): boolean =>
-      scopeOf(mindId, false).empty?.unsearchable === "reading",
+    /** Why the Note's Check would search no Document, a file's copies left out; null if it has one. */
+    emptyScope: (mindId: string, allDocuments: boolean): NoDocuments | null =>
+      scopeOf(mindId, allDocuments).empty,
 
     /** Built-in Note Checks running right now, for windows opening mid-check (#3937). */
     runningChecks(): RunningNoteCheck[] {

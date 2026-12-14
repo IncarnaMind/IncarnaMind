@@ -182,7 +182,9 @@ test("nested claims on runs of different font sizes stagger margin marks so both
     await openDocumentFromAll(window, "Nested sized");
     const check = window.getByTestId("file-check").getByTestId("note-check");
     await pointAndClick(window, check);
-    await expect(check).not.toHaveAttribute("data-state", /check|checking/, { timeout: 30_000 });
+    await expect(check).not.toHaveAttribute("data-state", /^(check|checking)$/, {
+      timeout: 30_000,
+    });
     await window.keyboard.press("Escape");
 
     // Replace the file's persisted CheckDoc with two nested contradicted claims on the same line

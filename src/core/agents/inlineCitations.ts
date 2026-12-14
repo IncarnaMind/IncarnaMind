@@ -13,10 +13,25 @@
  * Known limit (#4065): prose outside Markdown code spans and fenced code blocks that looks like a
  * short handle or slipped handle (for example `[:1.2ka]` or `[:1.2]`) is treated as a handle —
  * stripped when it does not resolve and always reported back to the caller, never silently removed.
- * Code spans (`` `[:1.2ka]` ``) and fenced code blocks stay literal.
+ * Code spans stay literal except when their whole CommonMark content is one handle this
+ * conversation was given (#4380); fenced code blocks always stay literal.
  */
 
+import {
+  endOfCodeSpan,
+  endOfFence,
+  FENCE_OPEN,
+  type InlineScanOptions,
+  isEscaped,
+  matchCodeSpanHandle,
+} from "./codeSpanCitations";
 import { shortSentenceTag } from "./shortCiteHandles";
+
+export {
+  type InlineScanOptions,
+  isIncompleteCitationPrefix,
+  trimIncompleteCitationTail,
+} from "./codeSpanCitations";
 
 export interface SentenceRef {
   /** Legacy 5-6 char passage handle, or stringified passage number for short handles. */
@@ -41,7 +56,6 @@ export type ParsedInlineTag =
   | { kind: "file"; ref: string; quote: string; raw: string }
   | { kind: "malformed"; raw: string };
 
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})([^\n]*)/;
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
 const MINTED_TOKEN_INNER = /^[a-z0-9]{8}$/;
 export const SENTENCE_REF_INNER = /^([a-z2-9]{5,6})\.([1-9]\d{0,4})$/;
@@ -174,39 +188,6 @@ function parseSentenceList(inner: string): SentenceRef[] | null {
     return null;
   }
   return refs.length > 0 ? refs : null;
-}
-
-function endOfFence(source: string, from: number, char: string, length: number): number {
-  let at = from;
-  while (at < source.length) {
-    const lineEnd = source.indexOf("\n", at);
-    const end = lineEnd === -1 ? source.length : lineEnd + 1;
-    const rawLine = source.slice(at, lineEnd === -1 ? source.length : lineEnd);
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    let i = 0;
-    while (i < 3 && i < line.length && line[i] === " ") i++;
-    let run = 0;
-    while (i + run < line.length && line[i + run] === char) run++;
-    if (run >= length && /^[ \t]*$/.test(line.slice(i + run))) return end;
-    at = end;
-  }
-  return source.length;
-}
-
-function endOfCodeSpan(source: string, from: number, ticks: number): number {
-  let at = from;
-  while (at < source.length) {
-    if (source[at] === "\n" && source[at + 1] === "\n") return -1;
-    if (source[at] === "`") {
-      let run = 0;
-      while (at + run < source.length && source[at + run] === "`") run++;
-      if (run === ticks) return at + run;
-      at += run;
-      continue;
-    }
-    at++;
-  }
-  return -1;
 }
 
 /**
@@ -440,17 +421,12 @@ function matchShortInlineTag(
   return null;
 }
 
-function isEscaped(source: string, at: number): boolean {
-  let slashes = 0;
-  for (let i = at - 1; i >= 0 && source[i] === "\\"; i--) slashes++;
-  return slashes % 2 === 1;
-}
-
-/** Scans `source` outside fenced code blocks and inline code spans, rewriting inline quote tags. */
+/** Scans `source` outside fenced code blocks and literal code spans, rewriting inline quote tags. */
 function scanOne(
   source: string,
   replace: ((tag: ParsedInlineTag) => string | null) | null,
   found: ParsedInlineTag[],
+  options?: InlineScanOptions,
 ): string {
   let out = "";
   let at = 0;
@@ -496,6 +472,23 @@ function scanOne(
     return next;
   };
 
+  const emitMatched = (tag: ParsedInlineTag, start: number, end: number): void => {
+    if (replace === null) {
+      found.push(tag);
+      out += source.slice(start, end);
+      at = end;
+    } else {
+      const put = replace(tag);
+      if (put !== null) {
+        out += put;
+        at = end;
+      } else {
+        at = stripAt(end);
+      }
+    }
+    lineStart = false;
+  };
+
   while (at < source.length) {
     if (lineStart) {
       const fence = FENCE_OPEN.exec(source.slice(at));
@@ -523,6 +516,16 @@ function scanOne(
       while (at + ticks < source.length && source[at + ticks] === "`") ticks++;
       const close = endOfCodeSpan(source, at + ticks, ticks);
       if (close !== -1) {
+        const wrapped = options?.isGivenCodeSpanHandle
+          ? matchCodeSpanHandle(
+              source.slice(at + ticks, close - ticks),
+              options.isGivenCodeSpanHandle,
+            )
+          : null;
+        if (wrapped) {
+          emitMatched(wrapped, at, close);
+          continue;
+        }
         out += source.slice(at, close);
         if (source[close - 1] === "\n") resetLine();
         else lineStart = false;
@@ -541,23 +544,7 @@ function scanOne(
           ? matchShortInlineTag(source, at)
           : null;
       if (matched) {
-        if (replace === null) {
-          found.push(matched.tag);
-          out += source.slice(at, matched.end);
-          at = matched.end;
-          lineStart = false;
-        } else {
-          const put = replace(matched.tag);
-          if (put !== null) {
-            out += put;
-            at = matched.end;
-            lineStart = false;
-          } else {
-            at = stripAt(matched.end);
-            // Keep lineStart tied to the original source line, not post-strip output spacing.
-            lineStart = false;
-          }
-        }
+        emitMatched(matched.tag, at, matched.end);
         continue;
       }
     }
@@ -574,127 +561,20 @@ function scanOne(
   return out;
 }
 
-export function findInlineQuoteTags(texts: readonly string[]): ParsedInlineTag[] {
+export function findInlineQuoteTags(
+  texts: readonly string[],
+  options?: InlineScanOptions,
+): ParsedInlineTag[] {
   const found: ParsedInlineTag[] = [];
-  for (const each of texts) scanOne(each, null, found);
+  for (const each of texts) scanOne(each, null, found, options);
   return found;
 }
 
 export function rewriteInlineQuoteTags(
   texts: readonly string[],
   resolve: (tag: ParsedInlineTag) => string | null,
+  options?: InlineScanOptions,
 ): string[] {
   const dummy: ParsedInlineTag[] = [];
-  return texts.map((each) => scanOne(each, resolve, dummy));
-}
-
-const STREAMING_SHORT_PREFIX = /^[ \t]*\d[ \t\d.,，、;；:a-zA-Z_-]*$/;
-
-/** Whether `tail`, from its `[`, may still become a tag; a closing `]` in it is not looked for. */
-export function isIncompleteCitationPrefix(tail: string, options?: { landed?: boolean }): boolean {
-  if (tail === "[" || tail === "[:") return tail === "[:" || !options?.landed;
-  if ("[cite:".startsWith(tail) || tail.startsWith("[cite:")) return true;
-  if (tail.startsWith("[:")) {
-    return tail.length <= MAX_SHORT_TAG_LENGTH && STREAMING_SHORT_PREFIX.test(tail.slice(2));
-  }
-  return false;
-}
-
-/**
- * Trims an unfinished trailing citation handle or `[cite:...` prefix at the end of a streaming
- * reply (outside fenced code blocks and inline code spans) so raw handle fragments never appear
- * while tokens arrive. Complete handles and non-citation brackets stay intact; when `landed` is
- * true, a bare literal trailing `[` stays intact too.
- */
-export function trimIncompleteCitationTail(source: string, options?: { landed?: boolean }): string {
-  if (!source.includes("[")) return source;
-  let at = 0;
-  let lineStart = true;
-  let openAt = -1;
-  let depth = 0;
-
-  while (at < source.length) {
-    if (lineStart) {
-      const fence = FENCE_OPEN.exec(source.slice(at));
-      if (fence?.[1]) {
-        const mark = fence[1];
-        const info = fence[2] ?? "";
-        if (mark[0] !== "`" || !info.includes("`")) {
-          const newline = source.indexOf("\n", at);
-          if (newline === -1) return source;
-          const end = endOfFence(source, newline + 1, mark[0] ?? "`", mark.length);
-          if (end >= source.length) return source;
-          at = end;
-          lineStart = true;
-          openAt = -1;
-          depth = 0;
-          continue;
-        }
-      }
-    }
-    const ch = source[at];
-    if (ch === "`") {
-      let ticks = 0;
-      while (at + ticks < source.length && source[at + ticks] === "`") ticks++;
-      const close = endOfCodeSpan(source, at + ticks, ticks);
-      if (close !== -1) {
-        if (source[close - 1] === "\n") {
-          lineStart = true;
-          openAt = -1;
-          depth = 0;
-        } else {
-          lineStart = false;
-        }
-        at = close;
-        continue;
-      }
-      // Unclosed inline code span runs to end of string: keep literal.
-      return source;
-    }
-    if (ch === "\n") {
-      lineStart = true;
-      openAt = -1;
-      depth = 0;
-      at++;
-      continue;
-    }
-    if (ch === "[" && !isEscaped(source, at)) {
-      if (openAt === -1) {
-        openAt = at;
-        depth = 0;
-      } else if (
-        source.startsWith("[cite:", at) ||
-        source.startsWith("[:", at) ||
-        isIncompleteCitationPrefix(source.slice(at), options)
-      ) {
-        openAt = at;
-        depth = 0;
-      } else {
-        depth++;
-      }
-    } else if (ch === "]" && !isEscaped(source, at) && openAt !== -1) {
-      if (depth === 0) openAt = -1;
-      else depth--;
-    }
-    lineStart = false;
-    at++;
-  }
-
-  if (openAt === -1) return source;
-  const tail = source.slice(openAt);
-  if (!isIncompleteCitationPrefix(tail, options)) return source;
-
-  // Drop a single space/tab immediately before the held-back handle when preceded by non-space on
-  // the same line (preserving Markdown two-space hard breaks).
-  let cut = openAt;
-  if (
-    cut >= 2 &&
-    (source[cut - 1] === " " || source[cut - 1] === "\t") &&
-    source[cut - 2] !== " " &&
-    source[cut - 2] !== "\t" &&
-    source[cut - 2] !== "\n"
-  ) {
-    cut -= 1;
-  }
-  return source.slice(0, cut);
+  return texts.map((each) => scanOne(each, resolve, dummy, options));
 }

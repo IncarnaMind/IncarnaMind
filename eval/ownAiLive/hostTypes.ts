@@ -61,7 +61,7 @@ export async function applyVerifiedNoteMode(
 }
 
 export interface LiveCoreHost {
-  addDocuments(paths: string[]): Promise<string[]>;
+  addDocuments(paths: string[], options?: { groupId?: string }): Promise<string[]>;
   addLinkedFolder(path: string): Promise<AddedLinkedFolder>;
   listDocuments(): Promise<Document[]>;
   readDocumentText(documentId: string): Promise<DocumentText>;
@@ -91,6 +91,8 @@ export interface LiveCoreHost {
   answerInNote(conversationId: string, questionId: string, answer: NoteAnswer): Promise<void>;
   noteTurnNow(conversationId: string): Promise<NoteTurnEvent | null>;
   readMindSnapshot(mindId: string): Promise<MindContentSnapshot | null>;
+  /** The newest version's check document of a file, as Yjs state; null when never checked. */
+  readFileCheckState(documentId: string): Promise<Uint8Array | null>;
   applyMindUpdate(mindId: string, update: Uint8Array): Promise<void>;
   onNoteTurn(listener: (event: NoteTurnEvent) => void): Promise<() => void>;
   searchPassages(query: string, options?: SearchPassagesOptions): Promise<PassageSearchResult[]>;

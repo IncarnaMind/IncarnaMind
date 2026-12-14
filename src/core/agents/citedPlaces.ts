@@ -139,3 +139,62 @@ export function unverifiedReplyCitation(
     checkReason: null,
   };
 }
+
+export const isLocatedCitation = (citation: Citation | null | undefined): citation is Citation =>
+  citation != null &&
+  (citation.check === "found" ||
+    (citation.check === "cant-check" && citation.checkReason === "unsure-word"));
+
+/** The quote a window is centred on: an unsure-word quote already inside the first window keeps the start. */
+export const windowQuoteOf = (
+  text: string,
+  citation: Citation | null,
+  limit: number,
+): string | null => {
+  if (!citation) return null;
+  if (citation.check === "found") return citation.quote;
+  const at = text.indexOf(citation.quote);
+  return at >= 0 && at + citation.quote.length <= limit ? null : citation.quote;
+};
+
+/** Scan places on `cant-check` check results whose page images should be queued (`citationsMade`, #4346). */
+export const cantCheckScanPlaces = (
+  judged: readonly {
+    cantCheckCites?: {
+      readonly unsureQuotes?: readonly Citation[];
+      readonly noTextQuotes?: readonly Citation[];
+    };
+  }[],
+): Citation[] =>
+  judged.flatMap((each) => [
+    ...(each.cantCheckCites?.unsureQuotes ?? []),
+    ...(each.cantCheckCites?.noTextQuotes ?? []),
+  ]);
+
+/** Resolves stored Citation attributes for a checked `[cite:…]` token, keeping `cant-check` on current scans (#4346). */
+export function checkedTokenAttributes(
+  kept: KeptCitation,
+  now: RecheckedCitation,
+  found: Citation | null,
+  documentName: string,
+  changed: boolean,
+  check: Citation["check"],
+): Record<string, unknown> {
+  if (found) return { ...found };
+  const cantCheck = cantCheckCitationNow(kept, now, documentName);
+  if (cantCheck) return { ...cantCheck };
+  const asMinted = {
+    passageId: kept.passageId,
+    documentId: kept.documentId,
+    documentName: kept.documentName,
+    contentHash: kept.contentHash,
+    pageFrom: kept.pageFrom,
+    pageTo: kept.pageTo,
+    location: kept.location,
+    quote: kept.quote,
+    ...(now.yourNoteAt && { yourNoteAt: now.yourNoteAt }),
+  };
+  return changed
+    ? { ...asMinted, check: "found", checkReason: null }
+    : { ...asMinted, check, checkReason: now.checkReason };
+}

@@ -1,3 +1,5 @@
+import type { Citation } from "../../api";
+
 /** Why a sentence's or part's Check could not produce a verdict. */
 export type ClaimCheckFailure =
   | "refused"
@@ -77,3 +79,21 @@ export type ClaimCheckFailure =
   | "no-text"
   /** Cited Document has been deleted (#4346). */
   | "document-removed";
+
+/** Lookup reasons on an agent's cites when a quote could not be confirmed (`unsure-word`, `no-text`, `document-removed`, #4346). */
+export interface CantCheckCites {
+  readonly unsureQuotes?: readonly Citation[];
+  readonly noTextQuotes?: readonly Citation[];
+  readonly documentRemoved?: boolean;
+}
+
+/** `not-checked` failure reasons that count as settled rather than retried in `unconfirmed` (#4346). */
+export const SETTLED_NOT_CHECKED: ReadonlySet<ClaimCheckFailure> = new Set([
+  "library-unsettled",
+  "too-long",
+  "rows-cut",
+  "unsure-word",
+  "no-text",
+  "document-removed",
+  "outside-scope",
+]);

@@ -4,6 +4,13 @@
  * of prose. Read by the core to check the list, and by the editor to offer
  * the check, so both count the same entries.
  */
+import {
+  AUTHORS_GO_ON,
+  hasEntryParts,
+  NUMBER_START,
+  outOfNumbering,
+  runsOnAsSentence,
+} from "./referenceShape";
 import { ARXIV_ID, normalizeDoi } from "./references";
 
 const HEADING =
@@ -13,8 +20,6 @@ const AFTER_LIST =
   /^(?:[\dA-Z]{1,3}\.?\s+)?(?:acknowledge?ments?|appendix|appendices|supplementary material|致谢|附录)/i;
 /** Where a numbered entry starts inside a Block, as a PDF's list can come out: "[12] ", "。[12]" or "12. ". */
 const NUMBERED = /\s(?=\[\d{1,3}\])|(?<=[.。])(?=\[\d{1,3}\])|(?<=[.)])\s+(?=\d{1,3}\.\s+\p{Lu})/u;
-/** "[12]", "12." or "12)", with or without a space after it, but not a DOI's "10.1016". */
-const NUMBER_START = /^(?:\[\d{1,3}\]|\d{1,3}[.)](?!\d))/;
 const PARTICLES = "(?:(?:van|von|de|der|den|du|da|di|del|della|le|la|ten|ter)\\s+)*";
 const NAME = "\\p{Lu}[\\p{L}'’-]+";
 /** How an entry starts with its authors, as styles write them; not "However, the" or "We thank". */
@@ -111,6 +116,16 @@ export interface ListedReference {
   text: string;
 }
 
+/** An entry as the reference check reads it, with where it was read from (#4244). */
+export interface ParsedReference {
+  /** Each Block it was read from, in order. */
+  blockIds: string[];
+  /** Which list it is in, by the headings that start one. */
+  list: number;
+  /** Whether the reference check looks it up. */
+  checkable: boolean;
+}
+
 /** Folds case and accents, so "Müller" is "muller". */
 const folded = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 
@@ -145,6 +160,44 @@ export function doiOf(reference: string): string | null {
 export const arxivOf = (reference: string): string | null =>
   ARXIV_IN_TEXT.exec(reference)?.[1] ?? null;
 
+const LIST_NUMBER = /^\s*(?:\[\d{1,3}\]|\d{1,3}[.)])\s*/;
+/** Where a reference's parts end; "Schmidhuber, J.: Long short-term memory" too. */
+const PART_END = /[.。]\s+|(?<=\p{Lu}\.):\s+/u;
+/** A title in quotation marks, as numbered styles write it: “Attention is all you need,”. */
+const QUOTED_TITLE = /[“"]([^”"]{3,}?)[,.]?[”"]/;
+/** A title before its type, as GB/T 7714 writes it: 机器学习[M]. */
+const TYPED_TITLE = /([^.。]+?)\s*\[(?:J|M|C|D|R|S|P|N|EB\/OL|Z)\]/;
+/** A title after the year, as APA and Harvard write it: (2017). Attention is all you need. */
+const TITLE_AFTER_YEAR =
+  /(?:\((?:1[5-9]|20)\d\d[a-z]?\)\.?|(?<!\d)(?:1[5-9]|20)\d\d[a-z]?\.)\s*([^.?!。]+[?!]?)/;
+
+/** Quoted, before its type, after the year, or else the first part after the authors. */
+export function titleOf(reference: string): string | null {
+  for (const pattern of [QUOTED_TITLE, TYPED_TITLE, TITLE_AFTER_YEAR]) {
+    const title = pattern.exec(reference)?.[1]?.trim();
+    if (title && titleWords(title).length > 0) return title;
+  }
+  const [, ...parts] = reference.replace(LIST_NUMBER, "").split(PART_END);
+  const afterAuthors = parts.findIndex((part) => !AUTHORS_GO_ON.test(part));
+  return (
+    parts
+      .slice(Math.max(afterAuthors, 0))
+      .find((part) => titleWords(part).length >= 2)
+      ?.trim() ?? null
+  );
+}
+
+/**
+ * Whether an entry without a number reads as one by its shape too (#4244), as a sentence that
+ * names an author and a year doesn't: its names and its year in brackets don't run on into words,
+ * even beside a DOI or an arXiv number, and it holds a DOI, an arXiv number or a web address, or an
+ * entry's parts, its title and where it was published, wherever its year stands.
+ */
+const shapedAsEntry = (text: string) =>
+  !runsOnAsSentence(text) &&
+  ([DOI_IN_TEXT, ARXIV_IN_TEXT, WEB_ADDRESS].some((mark) => mark.test(text)) ||
+    hasEntryParts(joinBrokenDoi(text)));
+
 /** A web page, which Crossref doesn't hold, would read as "not found". */
 function isCheckable(reference: string): boolean {
   if (doiOf(reference) || arxivOf(reference)) return true;
@@ -169,6 +222,12 @@ function partsOf(blocks: readonly ListBlock[]): Part[] {
   });
 }
 
+/** An entry being read: its text so far, the parts it was read from, and its list. */
+interface Entry extends ListedReference {
+  parts: number[];
+  list: number;
+}
+
 /** A heading: a list starts at one that names it, and ends at any other. */
 const isHeading = (part: Part) => part.heading || HEADING.test(part.text);
 
@@ -183,7 +242,7 @@ const continues = (text: string) =>
  * until the next number, and one whose authors stand alone goes on into the
  * paragraph with its year. The list ends at a paragraph that is neither.
  */
-function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
+function referenceEntries(blocks: readonly ListBlock[]) {
   const parts = partsOf(blocks);
   const numberedLater = (from: number) => {
     for (const part of parts.slice(from + 1)) {
@@ -192,15 +251,22 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     }
     return false;
   };
-  const entries: ListedReference[] = [];
+  const entries: Entry[] = [];
   // An object, so the closures below and the loop see one state.
   const state: {
     listing: boolean;
-    current: ListedReference | null;
-    opening: ListedReference | null;
-  } = { listing: false, current: null, opening: null };
-  const start = (part: Part) => {
-    state.current = { blockId: part.blockId, text: part.text };
+    list: number;
+    current: Entry | null;
+    opening: Entry | null;
+  } = { listing: false, list: 0, current: null, opening: null };
+  const entryOf = (part: Part, at: number): Entry => ({
+    blockId: part.blockId,
+    text: part.text,
+    parts: [at],
+    list: state.list,
+  });
+  const start = (part: Part, at: number) => {
+    state.current = entryOf(part, at);
     entries.push(state.current);
   };
   const closeOpening = () => {
@@ -213,14 +279,16 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     state.listing = false;
     state.current = null;
   };
-  const append = (entry: ListedReference, text: string) => {
+  const append = (entry: Entry, text: string, at: number) => {
     entry.text = `${entry.text} ${text}`;
+    entry.parts.push(at);
   };
   for (const [at, part] of parts.entries()) {
     const { text } = part;
     if (isHeading(part)) {
       end();
       state.listing = HEADING.test(text);
+      if (state.listing) state.list += 1;
       continue;
     }
     if (!state.listing) continue;
@@ -235,36 +303,73 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
       // A dated sentence after an undated entry is prose, not the entry's end.
       end();
     } else if (state.opening) {
-      append(state.opening, text);
+      append(state.opening, text, at);
       if (REFERENCE_SIGN.test(text)) closeOpening();
       else if (state.opening.text.length > LONGEST_OPENING) {
         state.opening = null;
         end();
       }
     } else if (numbered) {
-      start(part);
+      start(part, at);
     } else if (state.current && NUMBER_START.test(state.current.text)) {
       const lastFinishes =
         yearOf(state.current.text) === null &&
         REFERENCE_SIGN.test(text) &&
         endsReference(text) &&
         text.length <= SHORT_PART;
-      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, text);
+      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, text, at);
       else end();
     } else if (startsEntry) {
-      if (REFERENCE_SIGN.test(text)) start(part);
-      else state.opening = { blockId: part.blockId, text };
+      if (REFERENCE_SIGN.test(text)) start(part, at);
+      else state.opening = entryOf(part, at);
     } else if (state.current && continues(text)) {
-      append(state.current, text);
+      append(state.current, text, at);
     } else if (entries.length === 0 && REFERENCE_SIGN.test(text)) {
-      start(part);
+      start(part, at);
     } else {
       end();
     }
   }
   closeOpening();
-  return entries;
+  return { parts, entries };
+}
+
+/**
+ * The entries read by their place that read as entries by their shape too (#4244): a numbered one
+ * numbered as most of its list is, so "1. Recommendation" after "[2]" is not, and one without a
+ * number by `shapedAsEntry`. Only these may be left out of a Check's sentences; the lookup reads
+ * every entry, so a real one the shape misses is still looked up, and checked as a sentence.
+ */
+function byShape(entries: readonly Entry[]): Entry[] {
+  const out = outOfNumbering(entries);
+  return entries.filter(
+    (entry) => !out.has(entry) && (NUMBER_START.test(entry.text) || shapedAsEntry(entry.text)),
+  );
 }
 
 export const checkableReferences = (blocks: readonly ListBlock[]): ListedReference[] =>
-  referenceEntries(blocks).filter((entry) => isCheckable(entry.text));
+  referenceEntries(blocks)
+    .entries.filter((entry) => isCheckable(entry.text))
+    .map(({ blockId, text }) => ({ blockId, text }));
+
+/**
+ * The entries the reference check reads, in order, and the Blocks that hold anything else as
+ * well: a heading, words no entry was read from, or an entry its shape doesn't confirm (#4244).
+ */
+export function parsedReferences(blocks: readonly ListBlock[]): {
+  entries: ParsedReference[];
+  other: ReadonlySet<string>;
+} {
+  const { parts, entries } = referenceEntries(blocks);
+  const read = new Set(byShape(entries).flatMap((entry) => entry.parts));
+  return {
+    entries: entries.map((entry) => ({
+      blockIds: [...new Set(entry.parts.map((at) => parts[at]?.blockId ?? entry.blockId))],
+      list: entry.list,
+      checkable: isCheckable(entry.text),
+    })),
+    other: new Set(
+      parts.filter((part, at) => isHeading(part) || !read.has(at)).map((part) => part.blockId),
+    ),
+  };
+}

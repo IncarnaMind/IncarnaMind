@@ -162,8 +162,16 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
   }
 
   return {
-    async addDocuments(paths) {
-      const result = await callBridge<{ documents: { id: string }[] }>("addDocuments", [paths]);
+    async addDocuments(paths, options) {
+      const result = await callBridge<{
+        documents: { id: string }[];
+        skipped?: { path: string; reason: string }[];
+      }>("addDocuments", options ? [paths, options] : [paths]);
+      const skipped = result.skipped ?? [];
+      if (skipped.length > 0) {
+        const detail = skipped.map((s) => `${s.path} (${s.reason})`).join(", ");
+        throw new Error(`addDocuments skipped ${skipped.length} file(s): ${detail}`);
+      }
       return result.documents.map((doc) => doc.id);
     },
     addLinkedFolder: (path) => callBridge("addLinkedFolder", [path]),
@@ -236,6 +244,23 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
         ...serialized,
         state: Uint8Array.from(serialized.state),
       };
+    },
+    async readFileCheckState(documentId: string): Promise<Uint8Array | null> {
+      const state = await page.evaluate(async (id) => {
+        const bridge = (
+          globalThis as unknown as {
+            incarnamind: {
+              readCheckDoc(item: {
+                kind: "file";
+                documentId: string;
+              }): Promise<{ state: Uint8Array } | null>;
+            };
+          }
+        ).incarnamind;
+        const doc = await bridge.readCheckDoc({ kind: "file", documentId: id });
+        return doc ? Array.from(doc.state) : null;
+      }, documentId);
+      return state ? Uint8Array.from(state) : null;
     },
     async applyMindUpdate(mindId: string, update: Uint8Array): Promise<void> {
       await page.evaluate(

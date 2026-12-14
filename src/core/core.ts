@@ -7681,6 +7681,7 @@ export function createCore(adapters: CoreAdapters): Core {
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
       allWithoutPassages: () => documents.withoutPassages(),
+      searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds),
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
       editMind: (mindId, change) => content.edit(mindId, change),
@@ -7709,14 +7710,14 @@ export function createCore(adapters: CoreAdapters): Core {
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
       checkTask: (...args) => checks.checkTaskOutside(...args),
-      checkSheets: (mindId, documentIds, libVersion) =>
-        checks.checkSheetsOutside(mindId, documentIds, libVersion),
+      checkSheets: (...args) => checks.checkSheetsOutside(...args),
       sheetDelivery: checks.sheetDeliveryOutside,
       landJudged: (...args) => checks.landJudgedOutside(...args),
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
       giveBack: (task, share, redoIds) => checks.giveBackOutside(task, share, redoIds),
+      ...checks.referenceQuestions,
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
       keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
       markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
@@ -8214,7 +8215,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
-    stillReading: (mindId) => checks.stillReading(mindId),
+    emptyScope: (mindId, allDocuments) => checks.emptyScope(mindId, allDocuments),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     progress: (mindId, share) => checks.progressOutside(mindId, share),
     finalizeUnkept: (mindId, share, runPrefix) =>
