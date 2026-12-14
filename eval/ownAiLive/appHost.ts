@@ -163,10 +163,15 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
 
   return {
     async addDocuments(paths, options) {
-      const result = await callBridge<{ documents: { id: string }[] }>(
-        "addDocuments",
-        options ? [paths, options] : [paths],
-      );
+      const result = await callBridge<{
+        documents: { id: string }[];
+        skipped?: { path: string; reason: string }[];
+      }>("addDocuments", options ? [paths, options] : [paths]);
+      const skipped = result.skipped ?? [];
+      if (skipped.length > 0) {
+        const detail = skipped.map((s) => `${s.path} (${s.reason})`).join(", ");
+        throw new Error(`addDocuments skipped ${skipped.length} file(s): ${detail}`);
+      }
       return result.documents.map((doc) => doc.id);
     },
     addLinkedFolder: (path) => callBridge("addLinkedFolder", [path]),

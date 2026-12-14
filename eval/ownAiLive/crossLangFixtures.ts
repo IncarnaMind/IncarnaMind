@@ -32,6 +32,15 @@ export interface GeneratedLibraryDocument {
   readonly needleQuestionId: string | null;
 }
 
+/** Matches a complete numeric token (grouped or ungrouped) without accepting digits inside a larger number. */
+export function exactQuantity(pattern: string): RegExp {
+  return new RegExp(`(?<!\\d)(?<!\\d[.,])(?:${pattern})(?!\\d)(?![.,]\\d)`);
+}
+
+function exactDate(pattern: string): RegExp {
+  return new RegExp(`(?<!\\d)(?:${pattern})(?!\\d)`, "i");
+}
+
 const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
   {
     id: "en-01",
@@ -54,8 +63,10 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The municipal clear-water reservoir holds 74,800 cubic meters of potable water, and its filtration overhaul passed acceptance on November 18, 2024.",
     factMatchers: [
-      /74,?800/,
-      /(?:November\s+18,?\s+2024|18\s+November\s+2024|2024\s*[-/.年]\s*11\s*[-/.月]\s*18)/i,
+      exactQuantity("74,?800"),
+      exactDate(
+        "November\\s+18,?\\s+2024|18\\s+November\\s+2024|2024\\s*[-/.年]\\s*11\\s*[-/.月]\\s*18",
+      ),
     ],
   },
   {
@@ -79,8 +90,10 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The orchard cold-storage warehouse can hold 38,650 apple crates, and its ammonia chiller unit was commissioned on March 27, 2025.",
     factMatchers: [
-      /38,?650/,
-      /(?:March\s+27,?\s+2025|27\s+March\s+2025|2025\s*[-/.年]\s*0?3\s*[-/.月]\s*27)/i,
+      exactQuantity("38,?650"),
+      exactDate(
+        "March\\s+27,?\\s+2025|27\\s+March\\s+2025|2025\\s*[-/.年]\\s*0?3\\s*[-/.月]\\s*27",
+      ),
     ],
   },
   {
@@ -104,8 +117,10 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The botanical seed bank preserves 12,480 alpine conifer specimens, and its backup diesel generator completed load testing on September 14, 2024.",
     factMatchers: [
-      /12,?480/,
-      /(?:September\s+14,?\s+2024|14\s+September\s+2024|2024\s*[-/.年]\s*0?9\s*[-/.月]\s*14)/i,
+      exactQuantity("12,?480"),
+      exactDate(
+        "September\\s+14,?\\s+2024|14\\s+September\\s+2024|2024\\s*[-/.年]\\s*0?9\\s*[-/.月]\\s*14",
+      ),
     ],
   },
   {
@@ -129,8 +144,8 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The tidal observatory's sea-level buoy is deployed 86.4 kilometers offshore, and its acoustic current meter was calibrated on May 6, 2025.",
     factMatchers: [
-      /86\.4/,
-      /(?:May\s+6,?\s+2025|6\s+May\s+2025|2025\s*[-/.年]\s*0?5\s*[-/.月]\s*0?6)/i,
+      exactQuantity("86\\.4"),
+      exactDate("May\\s+6,?\\s+2025|6\\s+May\\s+2025|2025\\s*[-/.年]\\s*0?5\\s*[-/.月]\\s*0?6"),
     ],
   },
   {
@@ -154,8 +169,8 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The municipal tram depot replaced 19,240 meters of overhead catenary wire, and the traction substation was energized on July 22, 2024.",
     factMatchers: [
-      /19,?240/,
-      /(?:July\s+22,?\s+2024|22\s+July\s+2024|2024\s*[-/.年]\s*0?7\s*[-/.月]\s*22)/i,
+      exactQuantity("19,?240"),
+      exactDate("July\\s+22,?\\s+2024|22\\s+July\\s+2024|2024\\s*[-/.年]\\s*0?7\\s*[-/.月]\\s*22"),
     ],
   },
   {
@@ -179,8 +194,10 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The ceramic kiln museum has 4,375 catalogued celadon bowls, and its earth-sheltered gallery opened to visitors on January 19, 2025.",
     factMatchers: [
-      /4,?375/,
-      /(?:January\s+19,?\s+2025|19\s+January\s+2025|2025\s*[-/.年]\s*0?1\s*[-/.月]\s*19)/i,
+      exactQuantity("4,?375"),
+      exactDate(
+        "January\\s+19,?\\s+2025|19\\s+January\\s+2025|2025\\s*[-/.年]\\s*0?1\\s*[-/.月]\\s*19",
+      ),
     ],
   },
   {
@@ -204,8 +221,10 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The mountain weather radar radome shell is rated for 67.8 meters per second, and its composite panels were bolted into place on August 30, 2024.",
     factMatchers: [
-      /67\.8/,
-      /(?:August\s+30,?\s+2024|30\s+August\s+2024|2024\s*[-/.年]\s*0?8\s*[-/.月]\s*30)/i,
+      exactQuantity("67\\.8"),
+      exactDate(
+        "August\\s+30,?\\s+2024|30\\s+August\\s+2024|2024\\s*[-/.年]\\s*0?8\\s*[-/.月]\\s*30",
+      ),
     ],
   },
   {
@@ -230,8 +249,10 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The electric catamaran carries 512 passengers, and its shore charging berth entered service on April 11, 2025.",
     factMatchers: [
-      /\b512\b/,
-      /(?:April\s+11,?\s+2025|11\s+April\s+2025|2025\s*[-/.年]\s*0?4\s*[-/.月]\s*11)/i,
+      exactQuantity("512"),
+      exactDate(
+        "April\\s+11,?\\s+2025|11\\s+April\\s+2025|2025\\s*[-/.年]\\s*0?4\\s*[-/.月]\\s*11",
+      ),
     ],
   },
   {
@@ -255,8 +276,10 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The wooden boardwalk in the salt-marsh bird sanctuary is 3,915 meters long, and the artificial nesting platforms were inspected on October 25, 2024.",
     factMatchers: [
-      /3,?915/,
-      /(?:October\s+25,?\s+2024|25\s+October\s+2024|2024\s*[-/.年]\s*10\s*[-/.月]\s*25)/i,
+      exactQuantity("3,?915"),
+      exactDate(
+        "October\\s+25,?\\s+2024|25\\s+October\\s+2024|2024\\s*[-/.年]\\s*10\\s*[-/.月]\\s*25",
+      ),
     ],
   },
   {
@@ -280,8 +303,10 @@ const EN_TO_ZH_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "The geothermal greenhouse complex borehole is 2,680 meters deep, and its winter tomato harvest began on February 16, 2025.",
     factMatchers: [
-      /2,?680/,
-      /(?:February\s+16,?\s+2025|16\s+February\s+2025|2025\s*[-/.年]\s*0?2\s*[-/.月]\s*16)/i,
+      exactQuantity("2,?680"),
+      exactDate(
+        "February\\s+16,?\\s+2025|16\\s+February\\s+2025|2025\\s*[-/.年]\\s*0?2\\s*[-/.月]\\s*16",
+      ),
     ],
   },
 ];
@@ -307,8 +332,10 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "海事档案馆新建的恒温库房共有 6,420 延米货架，该库房于 2024 年 10 月 9 日正式启用。",
     factMatchers: [
-      /6,?420/,
-      /(?:2024\s*[-/.年]\s*10\s*[-/.月]\s*0?9|October\s+9,?\s+2024|9\s+October\s+2024)/i,
+      exactQuantity("6,?420"),
+      exactDate(
+        "2024\\s*[-/.年]\\s*10\\s*[-/.月]\\s*0?9|October\\s+9,?\\s+2024|9\\s+October\\s+2024",
+      ),
     ],
   },
   {
@@ -331,8 +358,10 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "蜂农合作社冬蜜灌装车间的不锈钢储蜜罐总容量为 14,750 公斤，卫生验收于 2025 年 3 月 18 日通过。",
     factMatchers: [
-      /14,?750/,
-      /(?:2025\s*[-/.年]\s*0?3\s*[-/.月]\s*18|March\s+18,?\s+2025|18\s+March\s+2025)/i,
+      exactQuantity("14,?750"),
+      exactDate(
+        "2025\\s*[-/.年]\\s*0?3\\s*[-/.月]\\s*18|March\\s+18,?\\s+2025|18\\s+March\\s+2025",
+      ),
     ],
   },
   {
@@ -355,8 +384,8 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "铁路桥梁检测中心评估的钢桁架主跨长度为 894 米，超声波探伤检查于 2024 年 7 月 15 日完成。",
     factMatchers: [
-      /\b894\b/,
-      /(?:2024\s*[-/.年]\s*0?7\s*[-/.月]\s*15|July\s+15,?\s+2024|15\s+July\s+2024)/i,
+      exactQuantity("894"),
+      exactDate("2024\\s*[-/.年]\\s*0?7\\s*[-/.月]\\s*15|July\\s+15,?\\s+2024|15\\s+July\\s+2024"),
     ],
   },
   {
@@ -379,8 +408,10 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "造纸历史工坊每批可产出 2,840 张手工桑皮纸，晾纸烘干室于 2024 年 11 月 23 日投入使用。",
     factMatchers: [
-      /2,?840/,
-      /(?:2024\s*[-/.年]\s*11\s*[-/.月]\s*23|November\s+23,?\s+2024|23\s+November\s+2024)/i,
+      exactQuantity("2,?840"),
+      exactDate(
+        "2024\\s*[-/.年]\\s*11\\s*[-/.月]\\s*23|November\\s+23,?\\s+2024|23\\s+November\\s+2024",
+      ),
     ],
   },
   {
@@ -403,8 +434,10 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "天文望远镜圆顶所在观测台的海拔高度为 3,465 米，主镜镀铝室的重新镀膜于 2025 年 1 月 28 日完成。",
     factMatchers: [
-      /3,?465/,
-      /(?:2025\s*[-/.年]\s*0?1\s*[-/.月]\s*28|January\s+28,?\s+2025|28\s+January\s+2025)/i,
+      exactQuantity("3,?465"),
+      exactDate(
+        "2025\\s*[-/.年]\\s*0?1\\s*[-/.月]\\s*28|January\\s+28,?\\s+2025|28\\s+January\\s+2025",
+      ),
     ],
   },
   {
@@ -427,8 +460,10 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "渔港制冰厂的片冰储冰仓最大储冰量为 425 吨，海水淡化取水管线于 2024 年 9 月 12 日通过压力测试。",
     factMatchers: [
-      /\b425\b/,
-      /(?:2024\s*[-/.年]\s*0?9\s*[-/.月]\s*12|September\s+12,?\s+2024|12\s+September\s+2024)/i,
+      exactQuantity("425"),
+      exactDate(
+        "2024\\s*[-/.年]\\s*0?9\\s*[-/.月]\\s*12|September\\s+12,?\\s+2024|12\\s+September\\s+2024",
+      ),
     ],
   },
   {
@@ -451,8 +486,10 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "森林消防瞭望塔下方的蓄水消防池容积为 95,600 升，红外火情摄像头于 2025 年 4 月 21 日完成联网调试。",
     factMatchers: [
-      /95,?600/,
-      /(?:2025\s*[-/.年]\s*0?4\s*[-/.月]\s*21|April\s+21,?\s+2025|21\s+April\s+2025)/i,
+      exactQuantity("95,?600"),
+      exactDate(
+        "2025\\s*[-/.年]\\s*0?4\\s*[-/.月]\\s*21|April\\s+21,?\\s+2025|21\\s+April\\s+2025",
+      ),
     ],
   },
   {
@@ -475,8 +512,10 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "古籍修复实验室通过脱酸槽处理了 1,630 册善本，真空冷冻干燥机于 2024 年 8 月 17 日验收交付。",
     factMatchers: [
-      /1,?630/,
-      /(?:2024\s*[-/.年]\s*0?8\s*[-/.月]\s*17|August\s+17,?\s+2024|17\s+August\s+2024)/i,
+      exactQuantity("1,?630"),
+      exactDate(
+        "2024\\s*[-/.年]\\s*0?8\\s*[-/.月]\\s*17|August\\s+17,?\\s+2024|17\\s+August\\s+2024",
+      ),
     ],
   },
   {
@@ -500,8 +539,10 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "城市雨水调蓄隧道深层竖井泵站的设计排水流量为每秒 138 立方米，联合试运转于 2025 年 2 月 14 日通过。",
     factMatchers: [
-      /\b138\b/,
-      /(?:2025\s*[-/.年]\s*0?2\s*[-/.月]\s*14|February\s+14,?\s+2025|14\s+February\s+2025)/i,
+      exactQuantity("138"),
+      exactDate(
+        "2025\\s*[-/.年]\\s*0?2\\s*[-/.月]\\s*14|February\\s+14,?\\s+2025|14\\s+February\\s+2025",
+      ),
     ],
   },
   {
@@ -524,8 +565,10 @@ const ZH_TO_EN_QUESTIONS: readonly CrossLangQuestion[] = [
     dryRunAnswerFact:
       "高山滑雪索道的牵引钢丝绳总长度为 5,730 米，吊厢荷载试验于 2024 年 12 月 6 日结束。",
     factMatchers: [
-      /5,?730/,
-      /(?:2024\s*[-/.年]\s*12\s*[-/.月]\s*0?6|December\s+6,?\s+2024|6\s+December\s+2024)/i,
+      exactQuantity("5,?730"),
+      exactDate(
+        "2024\\s*[-/.年]\\s*12\\s*[-/.月]\\s*0?6|December\\s+6,?\\s+2024|6\\s+December\\s+2024",
+      ),
     ],
   },
 ];

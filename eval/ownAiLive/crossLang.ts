@@ -30,8 +30,12 @@ import { buildRequestProfile, type TraceEvent, type WireEvent } from "./stretche
 
 const WRITE_CONCURRENCY = 200;
 const ADD_BATCH_SIZE = 500;
+const TRACE_WAIT_TIMEOUT_MS = 5_000;
+const TRACE_POLL_INTERVAL_MS = 40;
 const CJK_HAN_RE = /\p{Script=Han}/gu;
 const LATIN_WORD_RE = /\p{Script=Latin}+/gu;
+
+export type CrossLangTraceStatus = "complete" | "incomplete" | "unavailable";
 
 export interface CrossLangSearchCall {
   readonly query: string;
@@ -55,6 +59,7 @@ export interface CrossLangQuestionResult {
   readonly sharedFigures: readonly string[];
   readonly wallSec: number;
   readonly modelTurns: number;
+  readonly traceStatus: CrossLangTraceStatus;
   readonly searchCalls: readonly CrossLangSearchCall[];
   readonly searchedOtherLanguage: boolean;
   readonly laterSearchInOtherLanguage: boolean;
@@ -81,6 +86,7 @@ export interface CrossLangDirectionTotals {
   readonly docCount: number;
   readonly direction: CrossLangDirection;
   readonly questions: number;
+  readonly tracedQuestions: number;
   readonly foundAndCited: number;
   readonly foundWithoutCitation: number;
   readonly notFound: number;
@@ -279,8 +285,47 @@ async function waitForAllDocumentsReady(
   );
 }
 
+/**
+ * Mirrors `selectConversationTraceStore`: the source host sets `traceAllOwnAiPrograms: true`,
+ * while the packaged app host only writes conversation traces for claude-code, codex and opencode.
+ */
+export function traceAvailableFor(hostKind: "source" | "app", programId: LiveProgramId): boolean {
+  return (
+    hostKind === "source" ||
+    programId === "claude-code" ||
+    programId === "codex" ||
+    programId === "opencode"
+  );
+}
+
+/**
+ * Waits up to `maxWaitMs` for the async request-trace JSONL file to contain its terminal `"end"`
+ * event so completed search calls are not missed when a turn lands before disk flush finishes.
+ */
+export async function readCompleteTurnTrace(
+  tracePath: string,
+  options?: { maxWaitMs?: number; pollMs?: number },
+): Promise<{ events: TraceEvent[]; complete: boolean }> {
+  const maxWaitMs = options?.maxWaitMs ?? TRACE_WAIT_TIMEOUT_MS;
+  const pollMs = options?.pollMs ?? TRACE_POLL_INTERVAL_MS;
+  const deadline = Date.now() + maxWaitMs;
+  for (;;) {
+    const events = await readJsonl<TraceEvent>(tracePath);
+    if (events.some((ev) => ev.event === "end")) {
+      return { events, complete: true };
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return { events, complete: false };
+    }
+    await delay(Math.min(pollMs, remaining));
+  }
+}
+
 async function runSingleQuestion(options: {
   host: LiveCoreHost;
+  hostKind: "source" | "app";
+  programId: LiveProgramId;
   runDataDir: string;
   wireOut: string;
   docCount: number;
@@ -291,9 +336,12 @@ async function runSingleQuestion(options: {
   noteMode?: ReturnType<typeof toNoteMode>;
   requestModel?: string;
   timeoutMs: number;
+  traceWaitMs?: number;
 }): Promise<CrossLangQuestionResult> {
   const {
     host,
+    hostKind,
+    programId,
     runDataDir,
     wireOut,
     docCount,
@@ -304,6 +352,7 @@ async function runSingleQuestion(options: {
     noteMode,
     requestModel,
     timeoutMs,
+    traceWaitMs,
   } = options;
 
   const errors: string[] = [];
@@ -393,14 +442,33 @@ async function runSingleQuestion(options: {
   }
 
   const finishedAtMs = Date.now();
-  await delay(60);
+  const expectsTrace = traceAvailableFor(hostKind, programId);
+  let traceStatus: CrossLangTraceStatus;
+  let traceEvents: TraceEvent[] = [];
+  if (!expectsTrace) {
+    traceStatus = "unavailable";
+  } else if (activeConversationId && activeTurnId) {
+    const tracePath = join(
+      runDataDir,
+      "request-traces",
+      activeConversationId,
+      `${activeTurnId}.jsonl`,
+    );
+    const traceRead = await readCompleteTurnTrace(
+      tracePath,
+      traceWaitMs !== undefined ? { maxWaitMs: traceWaitMs } : undefined,
+    );
+    traceEvents = traceRead.events;
+    if (traceRead.complete) {
+      traceStatus = "complete";
+    } else {
+      traceStatus = "incomplete";
+      errors.push("Request trace did not reach its end marker before deadline");
+    }
+  } else {
+    traceStatus = "incomplete";
+  }
 
-  const traceEvents =
-    activeConversationId && activeTurnId
-      ? await readJsonl<TraceEvent>(
-          join(runDataDir, "request-traces", activeConversationId, `${activeTurnId}.jsonl`),
-        )
-      : [];
   const wireEvents = await readJsonl<WireEvent>(wireOut);
   const profile = buildRequestProfile({
     repeat: 1,
@@ -418,13 +486,13 @@ async function runSingleQuestion(options: {
     errors: [...errors],
   });
 
-  const searchCalls = extractCrossLangSearchCalls(traceEvents);
-  const searchedOtherLanguage = searchCalls.some(
-    (call) => call.queryLanguage === question.needleLang,
-  );
-  const laterSearchInOtherLanguage = searchCalls
-    .slice(1)
-    .some((call) => call.queryLanguage === question.needleLang);
+  const searchCalls = traceStatus === "unavailable" ? [] : extractCrossLangSearchCalls(traceEvents);
+  const searchedOtherLanguage =
+    traceStatus === "complete" &&
+    searchCalls.some((call) => call.queryLanguage === question.needleLang);
+  const laterSearchInOtherLanguage =
+    traceStatus === "complete" &&
+    searchCalls.slice(1).some((call) => call.queryLanguage === question.needleLang);
 
   const settled = finalEvent as NoteTurnEvent | null;
   const replyText = (settled?.reply ?? "").trim();
@@ -454,6 +522,7 @@ async function runSingleQuestion(options: {
       profile.totals.modelTurns > 0
         ? profile.totals.modelTurns
         : Math.max(1, searchCalls.length + 1),
+    traceStatus,
     searchCalls,
     searchedOtherLanguage,
     laterSearchInOtherLanguage,
@@ -487,14 +556,16 @@ function computeTotals(
       const direction: CrossLangDirection = lang === "en" ? "en-to-zh" : "zh-to-en";
       const rows = results.filter((r) => r.docCount === docCount && r.direction === direction);
       const turnsSum = rows.reduce((acc, r) => acc + r.modelTurns, 0);
+      const tracedRows = rows.filter((r) => r.traceStatus === "complete");
       totals.push({
         docCount,
         direction,
         questions: rows.length,
+        tracedQuestions: tracedRows.length,
         foundAndCited: rows.filter((r) => r.outcome === "found-and-cited").length,
         foundWithoutCitation: rows.filter((r) => r.outcome === "found-no-cite").length,
         notFound: rows.filter((r) => r.outcome === "not-found").length,
-        laterOtherLangSearch: rows.filter((r) => r.laterSearchInOtherLanguage).length,
+        laterOtherLangSearch: tracedRows.filter((r) => r.laterSearchInOtherLanguage).length,
         medianSec: median(rows.map((r) => r.wallSec)),
         meanTurns: rows.length > 0 ? Number((turnsSum / rows.length).toFixed(2)) : 0,
       });
@@ -518,6 +589,7 @@ export async function runCrossLang(options: {
   mode?: LiveConversationMode;
   model?: string;
   timeoutMs: number;
+  traceWaitMs?: number;
 }): Promise<CrossLangReport> {
   const startedAt = new Date().toISOString();
   const builds: CrossLangLibraryBuildResult[] = [];
@@ -538,11 +610,22 @@ export async function runCrossLang(options: {
       for (let start = 0; start < paths.length; start += ADD_BATCH_SIZE) {
         const batch = paths.slice(start, start + ADD_BATCH_SIZE);
         const ids = await host.addDocuments(batch, { groupId: folderId });
+        if (ids.length !== batch.length) {
+          throw new Error(
+            `addDocuments batch ${Math.floor(start / ADD_BATCH_SIZE) + 1} returned ${ids.length} of ${batch.length} Documents.`,
+          );
+        }
         allDocIds.push(...ids);
+      }
+      const uniqueDocIds = new Set(allDocIds);
+      if (uniqueDocIds.size !== generated.length) {
+        throw new Error(
+          `Expected ${generated.length} distinct Documents after addDocuments, got ${uniqueDocIds.size}.`,
+        );
       }
       const readyDocs = await waitForAllDocumentsReady(
         host,
-        new Set(allDocIds),
+        uniqueDocIds,
         Math.max(options.timeoutMs, docCount * 100),
       );
       const afterIndex = Date.now();
@@ -613,7 +696,20 @@ export async function runCrossLang(options: {
           const matched = modelInfo.models.find(
             (m) => m.value === options.model || m.resolvedModel === options.model,
           );
-          if (matched) requestModel = matched.value;
+          if (!matched) {
+            const offered =
+              modelInfo.models
+                .map((m) =>
+                  m.resolvedModel && m.resolvedModel !== m.value
+                    ? `${m.value} (${m.resolvedModel})`
+                    : m.value,
+                )
+                .join(", ") || "none";
+            throw new Error(
+              `--model ${options.model} is not offered by ${options.programId} (offered models: ${offered}).`,
+            );
+          }
+          requestModel = matched.value;
         }
 
         const qs = questionsForDirection(lang, options.questionsPerDirection);
@@ -624,6 +720,8 @@ export async function runCrossLang(options: {
           }
           const row = await runSingleQuestion({
             host,
+            hostKind: options.hostKind,
+            programId: options.programId,
             runDataDir,
             wireOut: options.wireOut,
             docCount,
@@ -634,6 +732,7 @@ export async function runCrossLang(options: {
             noteMode,
             requestModel,
             timeoutMs: options.timeoutMs,
+            traceWaitMs: options.traceWaitMs,
           });
           results.push(row);
         }
@@ -666,14 +765,26 @@ function esc(value: string): string {
   return value.replaceAll("|", "\\|").replace(/\r?\n/g, " ");
 }
 
-function formatSearchCalls(calls: readonly CrossLangSearchCall[]): string {
+function formatSearchCalls(
+  calls: readonly CrossLangSearchCall[],
+  traceStatus: CrossLangTraceStatus,
+): string {
+  if (traceStatus === "unavailable") return "unavailable";
+  if (traceStatus === "incomplete") {
+    if (calls.length === 0) return "incomplete trace";
+    return `${calls.map((c, idx) => `${idx + 1}. "${c.query}" [${c.queryLanguage}] (${c.matchedDocuments})`).join("; ")} (incomplete trace)`;
+  }
   if (calls.length === 0) return "none";
   return calls
     .map((c, idx) => `${idx + 1}. "${c.query}" [${c.queryLanguage}] (${c.matchedDocuments})`)
     .join("; ");
 }
 
-function formatHints(calls: readonly CrossLangSearchCall[]): string {
+function formatHints(
+  calls: readonly CrossLangSearchCall[],
+  traceStatus: CrossLangTraceStatus,
+): string {
+  if (traceStatus === "unavailable") return "unavailable";
   const parts: string[] = [];
   for (let i = 0; i < calls.length; i += 1) {
     const c = calls[i];
@@ -684,7 +795,30 @@ function formatHints(calls: readonly CrossLangSearchCall[]): string {
       .join(" / ");
     parts.push(`${i + 1}: ${detail}`);
   }
-  return parts.length > 0 ? parts.join("; ") : "—";
+  if (parts.length > 0) return parts.join("; ");
+  return traceStatus === "incomplete" ? "incomplete" : "—";
+}
+
+function formatLaterOtherLang(row: CrossLangQuestionResult): string {
+  if (row.traceStatus === "unavailable") return "unavailable";
+  if (row.traceStatus === "incomplete") return "incomplete";
+  return row.laterSearchInOtherLanguage ? "yes" : "no";
+}
+
+function formatLaterOtherLangTotal(
+  total: CrossLangDirectionTotals,
+  results: readonly CrossLangQuestionResult[],
+): string {
+  if (total.tracedQuestions === total.questions) {
+    return `${total.laterOtherLangSearch}/${total.questions}`;
+  }
+  const rows = results.filter(
+    (r) => r.docCount === total.docCount && r.direction === total.direction,
+  );
+  if (rows.length > 0 && rows.every((r) => r.traceStatus === "unavailable")) {
+    return "unavailable";
+  }
+  return `${total.laterOtherLangSearch}/${total.tracedQuestions} traced`;
 }
 
 export function renderCrossLangMarkdown(report: CrossLangReport): string {
@@ -723,7 +857,7 @@ export function renderCrossLangMarkdown(report: CrossLangReport): string {
   );
   for (const t of report.totals) {
     lines.push(
-      `| ${t.docCount.toLocaleString()} | ${t.direction} | ${t.questions} | ${t.foundAndCited} | ${t.foundWithoutCitation} | ${t.notFound} | ${t.laterOtherLangSearch}/${t.questions} | ${t.medianSec.toFixed(2)} | ${t.meanTurns.toFixed(2)} |`,
+      `| ${t.docCount.toLocaleString()} | ${t.direction} | ${t.questions} | ${t.foundAndCited} | ${t.foundWithoutCitation} | ${t.notFound} | ${formatLaterOtherLangTotal(t, report.results)} | ${t.medianSec.toFixed(2)} | ${t.meanTurns.toFixed(2)} |`,
     );
   }
 
@@ -736,7 +870,7 @@ export function renderCrossLangMarkdown(report: CrossLangReport): string {
   );
   for (const r of report.results) {
     lines.push(
-      `| ${r.docCount.toLocaleString()} | ${r.direction} | ${r.id} | ${r.wallSec.toFixed(2)} | ${r.modelTurns} | ${esc(formatSearchCalls(r.searchCalls))} | ${r.laterSearchInOtherLanguage ? "yes" : "no"} | ${esc(formatHints(r.searchCalls))} | ${r.citedNeedle ? "yes" : "no"} | ${r.statedFact ? "yes" : "no"} | ${esc(r.replyLanguage)} | ${r.outcome} |`,
+      `| ${r.docCount.toLocaleString()} | ${r.direction} | ${r.id} | ${r.wallSec.toFixed(2)} | ${r.modelTurns} | ${esc(formatSearchCalls(r.searchCalls, r.traceStatus))} | ${formatLaterOtherLang(r)} | ${esc(formatHints(r.searchCalls, r.traceStatus))} | ${r.citedNeedle ? "yes" : "no"} | ${r.statedFact ? "yes" : "no"} | ${esc(r.replyLanguage)} | ${r.outcome} |`,
     );
   }
 
