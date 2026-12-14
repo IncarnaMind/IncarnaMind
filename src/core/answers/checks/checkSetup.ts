@@ -254,7 +254,7 @@ export function setUpRun(
         searchSignal,
         // The check's model reads every Passage a search hands it and searches again in other
         // words, as an Answer's does, so no reranking model orders them first (#3326).
-        request.about ?? NOT_READ,
+        { about: request.about ?? NOT_READ, checkRank: true },
       );
       // A web search's result never settles a citation of a court decision.
       const passages = found.passages.filter(
