@@ -19,6 +19,7 @@ export const messages = {
   "claim.reason.consent-widened": "Checks now send more than when you allowed them",
   "claim.reason.cost-cap": "Checking it could pass your monthly cap.",
   "claim.reason.cut-short": "The model’s reply reached its length limit and was cut short.",
+  "claim.reason.document-removed": "The Document has been deleted.",
   "claim.reason.empty": "The model gave an empty reply.",
   "claim.reason.evidence-unkept":
     "IncarnaMind couldn’t keep the evidence for this sentence. Try again.",
@@ -35,6 +36,7 @@ export const messages = {
   "claim.reason.malformed": "The model’s reply couldn’t be read.",
   "claim.reason.no-evidence": "Verdict hidden: the model’s quote isn’t in that Document.",
   "claim.reason.no-quote": "Verdict hidden: the model gave no quote.",
+  "claim.reason.no-text": "The cited place has no text, e.g. a scan.",
   "claim.reason.number-not-worked-out":
     "Verdict hidden: no quote gives this number, and it couldn’t be worked out. Check your Document.",
   "claim.reason.number-unquoted":
@@ -76,6 +78,10 @@ export const messages = {
   "claim.reason.two-readings.unknown":
     "A figure here could be read more than one way, so it wasn’t checked.",
   "claim.reason.unread": "Verdict hidden: the model didn’t read your Documents.",
+  "claim.reason.unsure-word":
+    "Can’t check this quote: the scan may have misread “{detail}”. Check it on the page.",
+  "claim.reason.unsure-word.unnamed":
+    "Can’t check this quote: the scan may have misread a word in it. Check it on the page.",
   "claim.reason.workbook-changed":
     "The workbook no longer gives this figure: ask again to work it out from it now.",
   "claim.reason.workbook-circular":

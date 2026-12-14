@@ -87,6 +87,39 @@ export function foundCitationNow(kept: AgentCitation, now: CitationRecheck): Cit
   };
 }
 
+/**
+ * A minted Citation whose quote sits on a scan's unsure word or no-text page now; kept separate
+ * from `foundCitationNow` so callers never mistake `cant-check` for `found` (#4346).
+ */
+export function cantCheckCitationNow(
+  kept: AgentCitation,
+  now: CitationRecheck,
+  documentName = kept.documentName,
+): Citation | null {
+  if (now.check !== "cant-check" || now.contentHash === null) return null;
+  if (
+    now.checkReason !== "unsure-word" &&
+    now.checkReason !== "no-text" &&
+    now.checkReason !== "picture"
+  ) {
+    return null;
+  }
+  return {
+    passageId: now.passageId ?? kept.passageId,
+    documentId: kept.documentId,
+    documentName,
+    contentHash: now.contentHash,
+    pageFrom: now.pageFrom,
+    pageTo: now.pageTo,
+    location: now.location ?? kept.location,
+    quote: kept.quote,
+    ...(now.yourNoteAt && { yourNoteAt: now.yourNoteAt }),
+    check: "cant-check",
+    checkReason: now.checkReason,
+    ...(now.unsure && now.unsure.length > 0 && { unsure: [...now.unsure] }),
+  };
+}
+
 export function unverifiedReplyCitation(
   check: "not-found" | "cant-check",
   quote: string,
@@ -105,4 +138,46 @@ export function unverifiedReplyCitation(
     check,
     checkReason: null,
   };
+}
+
+/** Scan places on `cant-check` check results whose page images should be queued (`citationsMade`, #4346). */
+export const cantCheckScanPlaces = (
+  judged: readonly {
+    cantCheckCites?: {
+      readonly unsureQuotes?: readonly Citation[];
+      readonly noTextQuotes?: readonly Citation[];
+    };
+  }[],
+): Citation[] =>
+  judged.flatMap((each) => [
+    ...(each.cantCheckCites?.unsureQuotes ?? []),
+    ...(each.cantCheckCites?.noTextQuotes ?? []),
+  ]);
+
+/** Resolves stored Citation attributes for a checked `[cite:…]` token, keeping `cant-check` on current scans (#4346). */
+export function checkedTokenAttributes(
+  kept: AgentCitation,
+  now: CitationRecheck,
+  found: Citation | null,
+  documentName: string,
+  changed: boolean,
+  check: Citation["check"],
+): Record<string, unknown> {
+  if (found) return { ...found };
+  const cantCheck = cantCheckCitationNow(kept, now, documentName);
+  if (cantCheck) return { ...cantCheck };
+  const asMinted = {
+    passageId: kept.passageId,
+    documentId: kept.documentId,
+    documentName: kept.documentName,
+    contentHash: kept.contentHash,
+    pageFrom: kept.pageFrom,
+    pageTo: kept.pageTo,
+    location: kept.location,
+    quote: kept.quote,
+    ...(now.yourNoteAt && { yourNoteAt: now.yourNoteAt }),
+  };
+  return changed
+    ? { ...asMinted, check: "found", checkReason: null }
+    : { ...asMinted, check, checkReason: now.checkReason };
 }

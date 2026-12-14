@@ -10087,6 +10087,9 @@
       ) {
       padding-left: 0;
     }
+    .citation-scan-picture {
+      margin-left: 0;
+    }
     .citation-card-head {
       gap: 8px;
     }
