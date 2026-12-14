@@ -151,8 +151,8 @@ test("shows checking marks and live count in English and Chinese (light and dark
       .poll(async () => earlyMarks.count(), { timeout: 20_000 })
       .toBeGreaterThanOrEqual(1);
 
-    // Step 3 per worker so settled marks (both supported and contradicted) and checking marks coexist.
-    await writeFile(stepFile, "3");
+    // Step 6 sentences so settled marks (both supported and contradicted) and 6 checking marks coexist.
+    await writeFile(stepFile, "6");
     const settledMarks = window.locator('[data-testid="claim-mark"]:not([data-check="checking"])');
     await expect
       .poll(async () => settledMarks.count(), { timeout: 20_000 })
@@ -220,7 +220,7 @@ test("shows checking marks and live count in English and Chinese (light and dark
       .poll(async () => earlyMarks.count(), { timeout: 20_000 })
       .toBeGreaterThanOrEqual(1);
 
-    await writeFile(stepFile, "3");
+    await writeFile(stepFile, "6");
     await expect
       .poll(async () => settledMarks.count(), { timeout: 20_000 })
       .toBeGreaterThanOrEqual(6);

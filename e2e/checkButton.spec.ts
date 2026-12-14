@@ -65,7 +65,7 @@ const WORDS = {
   en: {
     check: "Check",
     running: /^Checking… \d of 2$/,
-    checking: "Checking…",
+    checking: "Checking… 0 of 6",
     look: "2 need a look",
     checked: "Checked",
     stop: "Stop",
@@ -79,7 +79,7 @@ const WORDS = {
   "zh-CN": {
     check: "核对",
     running: /^正在核对 \d\/2…$/,
-    checking: "正在核对…",
+    checking: "正在核对 0/6…",
     look: "需要留意 2 处",
     checked: "已核对",
     stop: "停止",

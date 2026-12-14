@@ -175,7 +175,7 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await button.focus();
     await window.keyboard.press("Enter");
     await expect(button).toHaveAttribute("data-state", "checking");
-    await expect(button.locator(".note-check-words")).toHaveText("Checking…");
+    await expect(button.locator(".note-check-words")).toHaveText("Checking… 0 of 2");
     await expect(button).toHaveAttribute("title", "Checking this note in Claude Code.");
     await expect(window.getByTestId("check-card")).toHaveCount(0);
     const stop = window.getByTestId("note-check-stop");
@@ -187,9 +187,9 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await expect(asked).toHaveText("Checking this note in Claude Code.");
     await expect(asked).toHaveClass(/\bsr-only\b/);
     const card = window.getByTestId("check-card");
-    await expect(card.getByTestId("check-card-head")).toHaveText(
-      "Checking this note in Claude Code.",
-    );
+    await expect(card.getByTestId("check-card-head")).toHaveAttribute("data-stage", "checking");
+    await expect(card.getByTestId("check-card-head")).toContainText("Checking…");
+    await expect(card.getByTestId("check-card-head-aside")).toHaveText("0 of 2");
     await expect(card.getByTestId("check-card-foot")).toHaveCount(0);
     await expect(card.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     await expect(card.getByRole("button", { name: "Check", exact: true })).toHaveCount(0);

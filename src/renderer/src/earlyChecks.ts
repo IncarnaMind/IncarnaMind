@@ -45,4 +45,13 @@ export function hydrateEarlyCheck(event: MindCheckEarly): void {
   });
 }
 
-core.on("mindCheck.early", heardEarlyCheck);
+let earlyListening = false;
+
+/** Subscribes to live checking-mark events when the bridge supports `core.on` (#4036). */
+export function installEarlyChecks(): void {
+  if (earlyListening || typeof core.on !== "function") return;
+  earlyListening = true;
+  core.on("mindCheck.early", heardEarlyCheck);
+}
+
+installEarlyChecks();

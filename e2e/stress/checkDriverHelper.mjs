@@ -501,6 +501,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         ? { references: batch.references.map((each) => each.b) }
         : {};
     let reported;
+    let nextBatch = null;
     const stepFile = readCfg().stepFile;
     if (stepFile) {
       let idx = 0;
@@ -513,6 +514,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
             results: results.slice(idx),
             ...(idx === 0 && named),
           });
+          if (reported?.task) nextBatch = reported;
           totalMarked += Number(reported?.marked ?? results.length - idx);
           idx = results.length;
           break;
@@ -525,6 +527,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
             results: [results[idx]],
             ...(idx === 0 && named),
           });
+          if (reported?.task) nextBatch = reported;
           totalMarked += Number(reported?.marked ?? 1);
           steppedCount += 1;
           idx += 1;
@@ -532,6 +535,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         }
         await sleep(50);
       }
+      if (nextBatch) reported = nextBatch;
     } else {
       reported = await callTool("report_check", { mindId, task, results, ...named });
       totalMarked += Number(reported?.marked ?? results.length);
