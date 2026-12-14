@@ -29,10 +29,12 @@ import {
   type OwnAiCheckStarted,
 } from "../../core/api";
 import { backgroundStartedEntry, backgroundStartResultEntry } from "./askedAgentBackground";
+import { askedCheckEndProblem, ownCheckEndProblem } from "./askedEndProblem";
 import * as inConversation from "./askedInConversation";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
 import { hydrateEarlyCheck } from "./earlyChecks";
+import { afterCheckDocRefresh, notifyOwnCheckSettled } from "./fileCheckStore";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
 import { useAppStore } from "./store";
@@ -260,29 +262,29 @@ function ended(end: OwnAiCheckEnd): void {
   lastEndedSeqByMind.set(end.mindId, ownCheckEventSeq);
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
-  if (!now?.background || now.agent.id !== end.pairingId) return;
-  if (end.outcome === "failed") {
-    put(key, {
-      ...now,
-      ...inConversation.toldThereOf(now),
-      state: "failed",
-      problem: {
-        problem: end.problem ?? "failed",
-        ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
-        ...(end.marked && { marked: true }),
-      },
-    });
+  if (!now?.background || now.agent.id !== end.pairingId) {
+    afterCheckDocRefresh(end.mindId, () => {});
     return;
   }
-  if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
-    put(key, {
-      ...now,
-      state: "failed",
-      problem: { problem: "evidence-unkept", count: end.unkept },
-    });
-    return;
-  }
-  put(key, null);
+  const startedAt = now.at;
+  afterCheckDocRefresh(end.mindId, () => {
+    const current = useAgentAsked.getState().byKey[key];
+    if (!current?.background || current.agent.id !== end.pairingId || current.at !== startedAt)
+      return;
+    const problem = ownCheckEndProblem(end);
+    put(
+      key,
+      problem
+        ? {
+            ...current,
+            ...(end.outcome === "failed" && inConversation.toldThereOf(current)),
+            state: "failed",
+            problem,
+          }
+        : null,
+    );
+    notifyOwnCheckSettled(end);
+  });
 }
 
 /** A check asked of the User's AI in its own chat ended: stop showing working (#3961). */
@@ -290,35 +292,19 @@ function heardAskedCheckEnded(end: AskedCheckEnd): void {
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
   if (!now || now.background || now.agent.id !== end.pairingId) return;
-  if (end.reason === "timeout") {
-    put(key, { ...now, state: "failed", problem: { problem: "timeout" } });
-    return;
-  }
-  if (end.reason === "refused" && end.cause && end.cause !== "failed") {
-    put(key, {
-      ...now,
-      state: "failed",
-      problem: { problem: end.cause },
-    });
-    return;
-  }
-  if (end.unkept !== undefined && end.unkept > 0) {
-    put(key, {
-      ...now,
-      state: "failed",
-      problem: { problem: "evidence-unkept", count: end.unkept },
-    });
-    return;
-  }
-  if (end.reason === "refused") {
-    put(key, {
-      ...now,
-      state: "failed",
-      problem: { problem: end.cause ?? "refused" },
-    });
-    return;
-  }
-  put(key, null);
+  const startedAt = now.at;
+  afterCheckDocRefresh(end.mindId, () => {
+    const current = useAgentAsked.getState().byKey[key];
+    if (
+      !current ||
+      current.background ||
+      current.agent.id !== end.pairingId ||
+      current.at !== startedAt
+    )
+      return;
+    const problem = askedCheckEndProblem(end);
+    put(key, problem ? { ...current, state: "failed", problem } : null);
+  });
 }
 
 function progressed({ mindId, pairingId, done, total }: OwnAiCheckProgress): void {

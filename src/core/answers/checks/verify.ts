@@ -84,7 +84,7 @@ import { fileCheckIdOf } from "./fileChecks";
 import type { WordCheckSource } from "./fileShapes";
 import { claimsAmong } from "./findClaims";
 import type { NotAskedReason } from "./mindCheck";
-import { recordOpinions } from "./opinions";
+import { finishVerifiedRun, recordOpinions, recordVerifiedSkips } from "./opinions";
 import type { CheckRuns } from "./runCheck";
 import { earlierOf, runChecks, settleUnfinishedCheck } from "./runChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
@@ -504,7 +504,17 @@ export function createVerify(options: VerifyOptions) {
           content.edit(mindId, (blocks) => {
             const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
             const now = settings && readVerification(settings);
-            if (settings && now) writeVerification(settings, { ...now, claims: [...allClaims] });
+            if (settings && now) {
+              writeVerification(settings, { ...now, claims: [...allClaims] });
+              recordVerifiedSkips(
+                settings,
+                startedAt,
+                group,
+                groupClaims,
+                found.opinions,
+                isPerCellWorkbook(now),
+              );
+            }
             recordOpinions(blocks, found.opinions);
           });
           options.retainEvidence(mindId);
@@ -721,19 +731,24 @@ export function createVerify(options: VerifyOptions) {
         totalChecked += checked;
         if (signal.aborted) return { kind: "cancelled" };
         if (stop !== null) {
+          content.edit(mindId, (blocks) =>
+            finishVerifiedRun(blocks, options.now().toISOString(), stop),
+          );
           return { kind: "checked", claims: totalQueued, checked: totalChecked, stop };
         }
       }
 
-      if (needsSort && sortingInput(mindId, verificationOf(mindId)).snapshot === snapshot) {
-        content.edit(mindId, (blocks) => {
+      const saveSort =
+        needsSort && sortingInput(mindId, verificationOf(mindId)).snapshot === snapshot;
+      content.edit(mindId, (blocks) => {
+        if (saveSort) {
           const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
           const now = settings && readVerification(settings);
-          if (settings && now) {
+          if (settings && now)
             writeVerification(settings, { ...now, claims: allClaims, sortedText: snapshot });
-          }
-        });
-      }
+        }
+        finishVerifiedRun(blocks, options.now().toISOString(), null);
+      });
       if (totalQueued === 0) return { kind: "nothing" };
       return { kind: "checked", claims: totalQueued, checked: totalChecked, stop: null };
     } catch (error) {

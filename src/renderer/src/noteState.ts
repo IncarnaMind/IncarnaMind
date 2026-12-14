@@ -481,6 +481,46 @@ function parseNote(
   };
 }
 
+function readingFromClaims(
+  parsed: ParsedNote,
+  claims: ReturnType<typeof claimsOf>["claims"],
+  kept: ReturnType<typeof claimsOf>["kept"],
+  {
+    documents,
+    keptCitationTexts,
+    keptInside = null,
+  }: {
+    documents: readonly LiveDocument[] | null;
+    keptCitationTexts: readonly KeptCitationText[];
+    keptInside?: ((documentId: string) => string | null) | null;
+  },
+): NoteReading {
+  const health = noteHealth(parsed.root, {
+    claims,
+    kept,
+    skipped: parsed.skipped,
+    unchecked: parsed.unchecked,
+    uncheckedBlocks: parsed.uncheckedBlocks,
+    omitted: parsed.omitted,
+    citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
+    tableShown: (table) =>
+      tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
+    tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
+    verification: parsed.verification,
+    headings: parsed.verification !== null,
+  });
+  const requests = new Set(
+    claims.map((claim) => claim.check.request).filter((request) => request !== ""),
+  );
+  const unread = checkUnreadOf(parsed.doc, requests).length;
+  const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
+  return {
+    health,
+    state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
+    filedAnswers: parsed.filedAnswers,
+  };
+}
+
 function evaluateParsedNote(
   parsed: ParsedNote,
   {
@@ -508,29 +548,7 @@ function evaluateParsedNote(
     judgedNow: parsed.judgedNow,
     workbook: parsed.verification?.workbook ?? null,
   });
-  const health = noteHealth(parsed.root, {
-    claims,
-    kept,
-    skipped: parsed.skipped,
-    unchecked: parsed.unchecked,
-    uncheckedBlocks: parsed.uncheckedBlocks,
-    omitted: parsed.omitted,
-    citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
-    tableShown: (table) =>
-      tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
-    tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-    verification: parsed.verification,
-  });
-  const requests = new Set(
-    claims.map((claim) => claim.check.request).filter((request) => request !== ""),
-  );
-  const unread = checkUnreadOf(parsed.doc, requests).length;
-  const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
-  return {
-    health,
-    state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
-    filedAnswers: parsed.filedAnswers,
-  };
+  return readingFromClaims(parsed, claims, kept, { documents, keptCitationTexts, keptInside });
 }
 
 /**
@@ -650,31 +668,7 @@ export async function decodeHomeSnapshot(
         workbook: parsed.verification?.workbook ?? null,
       });
       if (heavy) await turn();
-      const health = noteHealth(parsed.root, {
-        claims,
-        kept,
-        skipped: parsed.skipped,
-        unchecked: parsed.unchecked,
-        uncheckedBlocks: parsed.uncheckedBlocks,
-        omitted: parsed.omitted,
-        citationCheck: (attributes) =>
-          citationState(attributes, documents, keptCitationTexts).check,
-        tableShown: (table) =>
-          tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
-        tableKept: (table) =>
-          keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-        verification: parsed.verification,
-      });
-      const requests = new Set(
-        claims.map((claim) => claim.check.request).filter((request) => request !== ""),
-      );
-      const unread = checkUnreadOf(parsed.doc, requests).length;
-      const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
-      return {
-        health,
-        state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
-        filedAnswers: parsed.filedAnswers,
-      };
+      return readingFromClaims(parsed, claims, kept, { documents, keptCitationTexts, keptInside });
     };
     const dispose = () => {
       if (disposed) return;
