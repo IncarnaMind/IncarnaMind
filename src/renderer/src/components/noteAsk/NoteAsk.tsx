@@ -519,6 +519,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       ask={lineAsk}
       mindId={mindId}
       editor={editor}
+      turn={cachedTurns?.find((each) => each.id === lineAsk.turnId)}
       onOpen={() => {
         // The pressed line goes as the conversation opens: the keyboard goes to the input.
         focusNoteAsk(mindId);

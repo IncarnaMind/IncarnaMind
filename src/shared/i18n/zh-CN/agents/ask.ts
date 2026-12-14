@@ -35,6 +35,7 @@ export const messages = {
     "我笔记里这句话引用的文档已更新。请查看新版{document}，只修改这句话，使它与新版本一致，改用新版本的引用，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n{sentence}",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.ask.line.check": "对照我在 IncarnaMind 中的文档，核对笔记{title}。",
+  "agents.ask.line.checkFile": "对照我在 IncarnaMind 中的文档，核对文件{title}。",
   "agents.ask.line.deckEdit":
     "在 IncarnaMind 里的演示文稿 {title}（第 {slide} 张幻灯片）：{instruction}",
   "agents.ask.line.fix": "把 IncarnaMind 在笔记{title}里标出来的那句改好。",
@@ -83,6 +84,8 @@ export const messages = {
   "agents.ask.read": "{agent}已读取你的请求。",
   "agents.ask.request.check":
     "我这条消息说的是我在 IncarnaMind 中的笔记{title}（mindId：{mindId}）。请对照我的文档，逐句核对这篇笔记：先用 check_mind_yourself，再用 report_check 交回你的结果。最后告诉我哪些句子需要留意。",
+  "agents.ask.request.checkFile":
+    "我这条消息说的是我在 IncarnaMind 中的文件{title}（mindId：{mindId}）。请对照我的文档，逐句核对这个文件：先用 check_mind_yourself，再用 report_check 交回你的结果。最后告诉我哪些句子需要留意。",
   "agents.ask.request.document": "我这条消息说的是我在 IncarnaMind 中打开的文档：{documents}。",
   "agents.ask.request.documents":
     "我这条消息说的是我在 IncarnaMind 中打开的几个文档，最前面的排第一：{documents}。",

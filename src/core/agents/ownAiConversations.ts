@@ -65,7 +65,7 @@ import {
   type NoteDraftEvent,
   type NoteDraftSnapshot,
   type NoteFixRequest,
-  type NoteHeldEdit,
+  type NoteHeldEditInput,
   type NoteMode,
   type NoteQuestion,
   type NoteReadBatch,
@@ -114,6 +114,7 @@ import {
   warmLeaseKey,
 } from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
+import { editHeldMessage } from "./heldEdit";
 import {
   extractCitationTokens,
   rewriteInlineQuoteTags,
@@ -138,7 +139,8 @@ import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
-import { persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
+import { discardTurn, persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
+import { checkCameBack } from "./ownCheckProblems";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
@@ -166,6 +168,7 @@ import {
   traceQuestion,
 } from "./requestTrace";
 import { parseReviseProposal } from "./reviseProposal";
+import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
 import { createConversationSessions } from "./sessionState";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
 
@@ -1325,12 +1328,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return gone ?? null;
   };
   /**
-   * No run can take the conversation's held messages now: each is kept as never sent. Whether there
-   * was one, which the windows must then hear of. If that can't be written, they stay held, and
-   * none goes by itself: Send now, Edit and Discard still reach each.
+   * No run can take the conversation's held messages now, or those `only` picks: each is kept as
+   * never sent, and the conversation told changed, so a Note's Check waiting there ends (#4343).
+   * Whether there was one, which the windows must then hear of. If that can't be written, they stay
+   * held, and none goes by itself: Send now, Edit and Discard still reach each.
    */
-  const heldUnsent = (conversationId: string): boolean => {
-    const list = held.get(conversationId) ?? [];
+  const heldUnsent = (conversationId: string, only: (each: Held) => boolean = () => true) => {
+    const list = (held.get(conversationId) ?? []).filter(only);
     const ids = list.map((each) => each.turnId);
     if (ids.length === 0) return false;
     // Quitting, the database may be closed; the next start keeps them as never sent.
@@ -1352,11 +1356,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const each of list) each.stays = true;
       return false;
     }
-    held.delete(conversationId);
     for (const id of ids) {
+      unhold(conversationId, id);
       askers.delete(id);
       windowless.delete(id);
     }
+    options.changed?.(conversationId);
     return true;
   };
   /** By conversation, the end of its last request every window was told, while none runs. */
@@ -1987,12 +1992,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
 
+    // A Check stays its own Note's wherever it waits (#4343); another request sent into a run of
+    // another Note is a follow-up about that Note, as the input says while it runs (#3731).
     const into = (
       pairing: AgentPairing,
       conversationId: string,
-      targetMindId: string,
+      runningMindId: string,
     ): NoteRequestStart => {
-      if (options.lifetime.aborted || options.heldBack(pairing, targetMindId))
+      const heldMindId = purpose?.kind === "check" ? mindId : runningMindId;
+      if (options.lifetime.aborted || options.heldBack(pairing, heldMindId))
         return { kind: "link" };
       const targetClient = clientOf(pairing);
       if (model !== undefined && !targetClient) {
@@ -2001,20 +2009,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const queuedModel = targetClient
         ? model !== undefined
           ? resolveExplicitModel(targetClient, model)
-          : resolveStoredModel(targetMindId, conversationId, pairing.id, targetClient)
+          : resolveStoredModel(heldMindId, conversationId, pairing.id, targetClient)
         : undefined;
       if (isDeleting(conversationId) || (quote !== "" && !reviseProposal) || selection !== null)
         return { kind: "busy", pairing };
       const turnId = options.newId();
       const at = options.now();
       // By the time the AI takes a held request, the Check it was sent during may have ended.
-      const checkAtSend = options.checkInProgress?.(targetMindId);
-      const noteTitle = options.titleOf(targetMindId);
-      const turnRequest = requestFor(pairing, targetMindId);
+      const checkAtSend = options.checkInProgress?.(heldMindId);
+      const noteTitle = options.titleOf(heldMindId);
+      const turnRequest = requestFor(pairing, heldMindId);
       insertTurn(
         turnId,
         conversationId,
-        targetMindId,
+        heldMindId,
         noteTitle,
         turnRequest,
         reviseProposal ? quote : "",
@@ -2027,7 +2035,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         {
           turnId,
           conversationId,
-          mindId: targetMindId,
+          mindId: heldMindId,
           words: turnRequest,
           pairing,
           model: queuedModel,
@@ -2774,6 +2782,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       answer: () => undefined,
       now: () => null,
       send: () => undefined,
+      takeBack: () => null,
       told: () => undefined,
       unsent: () => false,
       checkDocSaved: () => undefined,
@@ -2878,13 +2887,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   function startHeld(conversationId: string, message: Held): boolean {
     if (isDeleting(conversationId)) return true;
     const conversation = conversationById(conversationId);
-    if (
-      !conversation ||
-      options.lifetime.aborted ||
-      options.heldBack(message.pairing, message.mindId) !== null
-    ) {
-      if (!heldUnsent(conversationId)) return false;
+    const cannot = (each: Held) =>
+      options.lifetime.aborted || options.heldBack(each.pairing, each.mindId) !== null;
+    if (!conversation || cannot(message)) {
+      // Only the messages of a Note the program can't run in now stay unsent; the rest still go (#4343).
+      if (!heldUnsent(conversationId, (each) => !conversation || cannot(each))) return false;
       toldHeld(conversationId);
+      nextHeld(conversationId);
       return true;
     }
     const wordsNow = message.fix
@@ -2979,11 +2988,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const initial = turn.live.usage();
     let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks(), turn.scope);
     latest.checkAtSend = turn.checkAtSend;
+    if (turn.purpose?.kind === "check") latest.checked = false;
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
-    const sent: ({ turnId: string; words: string } & SentMeta)[] = [];
-    let send: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
+    const sent: (SentRequest & { words: string; mindId: string } & SentMeta)[] = [];
     const formatSentAtDelivery = (entry: (typeof sent)[number]): string => {
       const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing.id, mindId);
       entry.words = wordsNow;
@@ -3006,12 +3015,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         null,
         options.noteEmpty?.(mindId) ?? false,
         isSealedCheckClient(client),
-        undefined,
+        checkTaskAtDelivery(entry.checkTask, grant.deliverPreloadedCheckTask),
         s.searchScope,
       );
     };
     const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
-      entry.fix ? () => formatSentAtDelivery(entry) : formatSentAtDelivery(entry);
+      entry.fix || entry.checkTask
+        ? () => formatSentAtDelivery(entry)
+        : formatSentAtDelivery(entry);
+    const handing = createSentHanding({
+      sent,
+      promptFor: promptForSent,
+      drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
+      drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
+      goesHere: (entry) => entry.mindId === mindId,
+      log: options.log,
+    });
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
     // request its AI works on, which `take` moves on to one sent meanwhile, about the whole Note.
     const front: ConversationRun["front"] = {
@@ -3472,7 +3491,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ? { state: "failed", problem: "read-only" }
           : of.keptYours && !landedIn(of)
             ? { state: "failed", problem: "kept-yours" }
-            : { state: "landed", problem: null };
+            : of.checked === false && of.landedOnNote !== "checked"
+              ? { state: "failed", problem: "no-marks" }
+              : { state: "landed", problem: null };
     /**
      * How a request its AI answered itself ended: as `outcomeOf` has it, unless the AI wrote no
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
@@ -3645,6 +3666,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         taken?.scope,
       );
       latest.checkAtSend = taken?.checkAtSend;
+      if (taken?.purpose?.kind === "check") latest.checked = false;
       current = latest;
       try {
         db.run(
@@ -3673,6 +3695,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           error: error instanceof Error ? error.name : "unknown",
         });
       }
+      options.changed?.(conversation.id);
       return true;
     };
     /**
@@ -3685,7 +3708,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (isDeleting(conversation.id)) return [];
       const can = goesOn && !options.lifetime.aborted && options.heldBack(pairing, mindId) === null;
       if (!can) heldCleared = heldUnsent(conversation.id);
-      return can ? sent.splice(0) : [];
+      // One sent from a Note the program can no longer run in stays, to be kept as never sent (#4343).
+      const goes = sent.filter((each) => can && options.heldBack(pairing, each.mindId) === null);
+      for (const each of goes) sent.splice(sent.indexOf(each), 1);
+      return goes;
     };
     /** Sends on what the run handed on, in a run begun with the first; with none, the oldest held. */
     const handOn = (next: typeof sent) => {
@@ -3700,7 +3726,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!carrying) {
         let firstWords: string;
         try {
-          firstWords = first.fix ? fixWordsFor(pairing.id, mindId, first.fix) : first.words;
+          firstWords = first.fix ? fixWordsFor(pairing.id, first.mindId, first.fix) : first.words;
         } catch (error) {
           options.log.warn("agents.ownAiConversation.carriedFormatFailed", {
             turnId: first.turnId,
@@ -3716,7 +3742,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           [firstWords, options.now(), first.turnId],
         );
         carrying = begin({
-          mindId,
+          mindId: first.mindId,
           pairing,
           turnId: first.turnId,
           conversation: conversationById(conversation.id) ?? conversation,
@@ -4188,10 +4214,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       waiting.give(answer);
     };
     turn.live.send = (id, sentWords, meta = {}) => {
-      const checkAtSend = meta.checkAtSend ?? options.checkInProgress?.(mindId);
+      const entryMindId = meta.mindId ?? mindId;
+      const checkAtSend = meta.checkAtSend ?? options.checkInProgress?.(entryMindId);
       const entry: (typeof sent)[number] = {
         turnId: id,
         words: sentWords,
+        mindId: entryMindId,
         ...(meta.scope && { scope: meta.scope }),
         ...(meta.fixAsk && { fixAsk: true as const }),
         ...(meta.fix !== undefined && { fix: meta.fix }),
@@ -4201,9 +4229,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(checkAtSend && { checkAtSend }),
       };
       sent.push(entry);
-      if (send) send(id, promptForSent(entry));
+      handing.flush();
       turn.live.told();
     };
+    turn.live.takeBack = (id, write) => (over ? null : handing.takeBack(id, turn.live.told, write));
     // Every window hears at once of a message sent or held, while the request before still runs
     // or after it ended.
     turn.live.told = () => {
@@ -4312,6 +4341,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (started) runSteps.discardCall(of.steps, started);
         return;
       }
+      if (of.checked === false && checkCameBack(call)) of.checked = true;
       if (call.outcome === "refused" && call.problem === "read-only") of.readOnly = true;
       if (call.outcome === "refused" && call.writeProblem === "keep-yours") of.keptYours = true;
       if (call.outcome === "done" && call.effects.some((each) => each.action === "write"))
@@ -4765,10 +4795,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (current && current.written.trim() !== "") tellWorking(0);
     });
     // Each run is given what waits to be taken: a run begun anew after a lost conversation too.
-    const meanwhile = (write: (id: string, prompt: OwnAiPrompt) => void) => {
-      send = write;
-      for (const each of sent) write(each.turnId, promptForSent(each));
-    };
+    const meanwhile = handing.begin;
     // The mode a run starts in, the one the input shows, and how it hears one chosen as it runs.
     const modesFor = (start: string | undefined) => {
       startedIn = start;
@@ -4835,10 +4862,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           s.folderParts,
           options.noteEmpty?.(mindId) ?? false,
           sealedCheck,
-          preloads.offer && preloadedCheckTask
-            ? grant.deliverPreloadedCheckTask
-              ? (grant.deliverPreloadedCheckTask(record) ?? undefined)
-              : preloadedCheckTask
+          preloads.offer
+            ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
           s.searchScope,
         );
@@ -4874,10 +4899,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         turn.quote === "" &&
         !turn.reviseProposal &&
         !(options.noteEmpty?.(mindId) ?? false) &&
-        (Boolean(turn.narrow) || looksLikeWholeNoteCheck(turn.request))
+        (Boolean(turn.narrow) ||
+          turn.purpose?.kind === "check" ||
+          looksLikeWholeNoteCheck(turn.request))
       ) {
         checkPreloadAttempted = true;
-        const prepared = await grant.prepareCheckTask?.();
+        const prepared = await grant.prepareCheckTask?.(
+          turn.purpose?.kind === "check" && turn.purpose.again === true,
+        );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
         if (prepared) preloadedCheckTask = prepared;
       }
@@ -5009,7 +5038,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             })
             .finally(() => {
               stopToolsWatch?.();
-              send = null;
+              handing.end();
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
     };
@@ -5598,32 +5627,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     },
 
     /**
-     * Removes a request of the conversation that was never sent, or a message held for it, which
-     * then is never sent, as a deletion to sync (#3765).
+     * Removes a request of the conversation that was never sent, or a message held for it or sent
+     * into its run that its AI hasn't taken, which then is never sent, as a deletion to sync (#3765).
      */
     discard(conversationId: string, turnId: string): boolean {
-      const wasHeld = (held.get(conversationId) ?? []).some((each) => each.turnId === turnId);
       const at = options.now();
-      let discarded: { id: string } | undefined;
-      try {
-        discarded = db.all<{ id: string }>(
-          `UPDATE own_ai_turns SET request = '', selection = '', reply = '', reply_citations = '[]', check_doc = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0, deleted_at = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL RETURNING id`,
-          [at, at, turnId, conversationId, wasHeld ? "waiting" : "unsent"],
-        )[0];
-      } catch (error) {
-        options.log.warn("agents.ownAiConversation.notDiscarded", {
-          turnId,
-          error: error instanceof Error ? error.name : "unknown",
-        });
-        throw new TranslatableError({ key: "error.noteAsk.notDiscarded" });
-      }
-      if (!discarded) return false;
+      const write = (waiting: boolean) =>
+        discardTurn(db, options.log, { conversationId, turnId, at, waiting });
+      const waiting = (held.get(conversationId) ?? []).some((each) => each.turnId === turnId);
+      // One sent into its run leaves it only once its deletion is written, for a second try (#4343).
+      const live = waiting ? undefined : running.get(conversationId)?.live;
+      const taken = live?.takeBack(turnId, () => write(true)) ?? null;
+      if (!(taken ?? write(waiting))) return false;
       options.changed?.(conversationId);
-      if (!wasHeld) return true;
-      if (unhold(conversationId, turnId)) {
-        askers.delete(turnId);
-        windowless.delete(turnId);
-      }
+      if (!waiting && taken === null) return true;
+      unhold(conversationId, turnId);
+      askers.delete(turnId);
+      windowless.delete(turnId);
       toldHeld(conversationId);
       // The oldest gone, the next may go now, if no request runs.
       nextHeld(conversationId);
@@ -5697,48 +5717,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         throw new TranslatableError({ key: "error.noteAsk.heldNotSent" });
     },
 
-    /**
-     * Opens or closes a held message's editor in the window `clientId` (#3765). Closed with new
-     * words, the message is kept with them; once its editor is closed in every window, and none of
-     * the conversation's requests runs, the oldest held goes at once. Whether the message was
-     * still held: if not, it has gone, the editor doesn't open and its words aren't kept.
-     */
-    editHeld(input: {
-      conversationId: string;
-      turnId: string;
-      clientId: string;
-      edit: NoteHeldEdit;
-    }) {
-      const { conversationId, turnId, clientId, edit } = input;
-      const message = (held.get(conversationId) ?? []).find((each) => each.turnId === turnId);
-      if (!message) return false;
-      if (edit.kind === "open") {
-        message.editors.add(clientId);
-        return true;
-      }
-      if (edit.kind === "save") {
-        const changed = words(edit.words, MAX_WORDS);
-        if (changed === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
-        try {
-          db.run(
-            "UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ? AND outcome = 'waiting'",
-            [changed, options.now(), turnId],
-          );
-        } catch (error) {
-          options.log.warn("agents.ownAiConversation.heldNotSaved", {
-            turnId,
-            error: error instanceof Error ? error.name : "unknown",
-          });
-          throw new TranslatableError({ key: "error.noteAsk.heldNotSaved" });
-        }
-        message.words = changed;
-        delete message.fix;
-      }
-      message.editors.delete(clientId);
-      toldHeld(conversationId);
-      nextHeld(conversationId);
-      return true;
-    },
+    editHeld: (input: NoteHeldEditInput) =>
+      editHeldMessage(
+        {
+          db,
+          now: options.now,
+          log: options.log,
+          clean: (value) => {
+            const kept = words(value, MAX_WORDS);
+            if (kept === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
+            return kept;
+          },
+          held: (conversationId) => held.get(conversationId) ?? [],
+          ...(options.changed && { changed: options.changed }),
+          told: toldHeld,
+          next: nextHeld,
+        },
+        input,
+      ),
 
     /**
      * A window closed, crashed or began again: each editor it had open is closed, as by Cancel, and
@@ -6303,6 +6299,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           windowless.delete(id);
         }
         toldHeld(conversationId);
+        options.changed?.(conversationId);
       }
       const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
       const pending = [...preflighting.values()].filter((each) => each.pairing.id === pairingId);
@@ -6422,6 +6419,8 @@ interface TurnRunRecord {
 }
 
 interface SentMeta {
+  /** The Note it was asked from, when not the run's own. */
+  mindId?: string;
   scope?: SearchScope;
   fixAsk?: true;
   fix?: NoteFixRequest;
@@ -6437,6 +6436,8 @@ interface Live {
   answer(questionId: string, answer: NoteAnswer): void;
   now(): NoteTurnEvent | null;
   send(turnId: string, words: string, meta?: SentMeta): void;
+  /** Null when it holds no such request its AI hasn't taken; else whether `write` recorded it gone. */
+  takeBack(turnId: string, write: () => boolean): boolean | null;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
@@ -6544,6 +6545,8 @@ interface Taken extends NoteChangesState {
   wroteNote: boolean;
   /** Whether `propose_changes` or `create_mind` carried verified Citations (#4048). */
   wroteCitations: boolean;
+  /** A Check's request: whether its marks came back, or nothing was left to check (#4343). */
+  checked?: boolean;
   /** Whether `propose_changes` or `report_check` already landed its result on this Note (#4213). */
   landedOnNote: "written" | "checked" | null;
   /** Checks run via `check_mind_yourself` + `report_check` in this turn, keyed by Note id (#4048). */

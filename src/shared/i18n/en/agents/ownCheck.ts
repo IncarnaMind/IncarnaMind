@@ -45,6 +45,8 @@ export const messages = {
     "1 sentence wasn’t checked. The other marks stand. Try again.",
   "agents.ownCheck.problem.plan-limit":
     "{agent} stopped: your Claude plan or API key has reached its limit. Try again later.",
+  "agents.ownCheck.problem.plan-limit.other":
+    "{agent} stopped: your {agent} plan or API key has reached its limit. Try again later.",
   "agents.ownCheck.problem.reading": "The Documents are still being read. Check again in a minute.",
   "agents.ownCheck.problem.refused":
     "This check stopped because the same report couldn’t be accepted. Try again.",
