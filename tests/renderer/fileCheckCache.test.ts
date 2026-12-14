@@ -19,7 +19,12 @@ vi.hoisted(() => {
   }
 });
 
-function buildWorkbookCheckDoc(targetId: string, value: string, markCell: boolean): CheckDoc {
+function buildWorkbookCheckDoc(
+  targetId: string,
+  value: string,
+  markCell: boolean,
+  valBlockId = "c-val",
+): CheckDoc {
   const doc = new Y.Doc();
   try {
     const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
@@ -70,7 +75,7 @@ function buildWorkbookCheckDoc(targetId: string, value: string, markCell: boolea
               content: [
                 {
                   type: "paragraph",
-                  attrs: { [BLOCK_ID_ATTRIBUTE]: "c-val" },
+                  attrs: { [BLOCK_ID_ATTRIBUTE]: valBlockId },
                   content: [{ type: "text", text: value }],
                 },
               ],
@@ -112,7 +117,7 @@ function buildWorkbookCheckDoc(targetId: string, value: string, markCell: boolea
     writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
       documentId: "doc-wb",
       documentName: "Fleet.xlsx",
-      pages: { "c-val": 1 },
+      pages: { [valBlockId]: 1 },
       claims: null,
       comments: false,
       workbook: {
@@ -121,8 +126,8 @@ function buildWorkbookCheckDoc(targetId: string, value: string, markCell: boolea
         checked: 0,
         unchecked: 0,
         formulaBlocks: [],
-        typedBlocks: ["c-val"],
-        cells: { "c-val": "Sheet1!B2" },
+        typedBlocks: [valBlockId],
+        cells: { [valBlockId]: "Sheet1!B2" },
         differs: [],
       },
     });
@@ -166,6 +171,15 @@ describe("evaluateFileCheck structure cache (#4232)", () => {
     expect(marked.references).toBe(unmarked.references);
     expect(marked.cellNames["c-val"]).toBe("Vessels · Amount");
 
+    // A different targetId with identical text must not alias fc-cache-1's cached blockIds.
+    const other = evaluateFileCheck(
+      buildWorkbookCheckDoc("file:fc-cache-2", "500", true, "c-val-2"),
+      context,
+    );
+    expect(other.cellNames).not.toBe(marked.cellNames);
+    expect(other.cellNames["c-val-2"]).toBe("Vessels · Amount");
+    expect(other.cellNames["c-val"]).toBeUndefined();
+
     // Text change on the same targetId invalidates the structure cache.
     const edited = evaluateFileCheck(
       buildWorkbookCheckDoc("file:fc-cache-1", "999", true),
@@ -173,10 +187,5 @@ describe("evaluateFileCheck structure cache (#4232)", () => {
     );
     expect(edited.cellNames).not.toBe(marked.cellNames);
     expect(edited.marks[0]?.text).toBe("999");
-
-    // A different targetId builds its own cached structure.
-    const other = evaluateFileCheck(buildWorkbookCheckDoc("file:fc-cache-2", "500", true), context);
-    expect(other.cellNames).not.toBe(marked.cellNames);
-    expect(other.cellNames["c-val"]).toBe("Vessels · Amount");
   });
 });

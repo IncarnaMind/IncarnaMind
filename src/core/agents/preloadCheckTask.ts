@@ -33,6 +33,8 @@ export interface PendingPreloadOffer<R> {
   readonly sent: R | undefined;
   readonly disclosedDocumentIds: readonly string[];
   readonly nonWorkbook: boolean;
+  /** The parties that drew it as a check of every sentence again: settled sentences are open to them. */
+  readonly everyParties: readonly string[];
 }
 
 export const cloneCheckNumbering = (
@@ -85,6 +87,7 @@ export function claimPreloadOfferOnShare<R>(
   for (const line of offer.allLines) {
     if (openIds.has(line)) liveShare.all.add(line);
   }
+  for (const party of offer.everyParties) liveShare.everyParties.add(party);
   liveShare.tasks.set(offer.task, {
     numbers: [...offer.numbers],
     lines: [...offer.lines],
@@ -141,6 +144,7 @@ export function buildOfferPreloadState<R>(
         sent: meta.rules as R | undefined,
         disclosedDocumentIds: meta.disclosedDocumentIds ?? [],
         nonWorkbook: !(bounded.sheets && bounded.sheets.length > 0),
+        everyParties: [...offerShare.everyParties],
       };
     },
   };
@@ -156,7 +160,7 @@ export function activatePreloadOffer<R>(params: {
   refusal: (taken: boolean) => string;
   onClaimed: (liveShare: CheckShare) => void;
 }): CheckShare {
-  const openIds = params.idsNow(false);
+  const openIds = params.idsNow(params.offer.everyParties.length > 0);
   const refuse = (): never => {
     const taken = isOfferTaken(params.offer.lines, openIds, params.idsNow);
     throw new AgentRefusedError("changed", params.refusal(taken));
@@ -289,18 +293,20 @@ export const buildPreloadChecks = (
 /**
  * Pre-draws `check_mind_yourself` silently on the turn's own `AgentAccess` so a conversation on a
  * client without sealed Checks can offer the task in turn 1 without holding a CheckShare lease or
- * mutating state if dropped or ignored (#4213). Skips workbooks and rules-only/empty/checked Notes.
+ * mutating state if dropped or ignored (#4213). Skips workbooks and rules-only/empty/checked Notes;
+ * with `again`, a checked Note gives every sentence once more.
  */
 export async function prepareCheckTaskOn(
   access: AgentAccess,
   mindId: string,
   hasWorkbookSheets: () => boolean,
   log: Logger,
+  again?: boolean,
 ): Promise<string | null> {
   try {
     if (hasWorkbookSheets()) return null;
     if (!access.preloadCheckTask) return null;
-    return await access.preloadCheckTask(mindId);
+    return await access.preloadCheckTask(mindId, again);
   } catch (error) {
     if (!(error instanceof AgentRefusedError)) {
       log.warn("agents.prepareCheckTask.failed", {

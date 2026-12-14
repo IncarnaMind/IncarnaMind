@@ -1,0 +1,219 @@
+/**
+ * A spreadsheet's, a Word file's or a Canvas's Check when the User's only AI is one that checks only
+ * in a Note's conversation, Antigravity ticked in Settings (#4371, #4343): the window's press goes to
+ * the core itself, nothing is asked or run, and the card names that AI and the programs that check
+ * files, in English and Chinese. With no AI ticked or connected it says Checking needs your AI.
+ */
+import { join } from "node:path";
+import { DOMParser } from "linkedom";
+import { beforeAll, describe, expect, test, vi } from "vitest";
+import type { Core } from "../../src/core";
+import type { CanvasPageText, CheckItem } from "../../src/core/api";
+import type { Language } from "../../src/core/language";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
+import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
+import { checkEvery, makeRunner } from "../helpers/checkInConversation";
+import { checkingModel } from "../helpers/checks";
+import { createTempDataFolder } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { docxOf, xlsxOf } from "../helpers/office";
+
+const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+Object.defineProperty(page, "styleSheets", { value: [] });
+const view = page.defaultView;
+
+/** The window's bridge, each call answered by the core of the test that runs. */
+let current: Core | null = null;
+const asked: string[] = [];
+const ASKING = new Set(["askAgent", "askInNote", "checkWithOwnAi", "askInConversation"]);
+const bridge = new Proxy(
+  {},
+  {
+    get: (_target, name) => {
+      if (typeof name !== "string" || name === "then") return undefined;
+      if (name === "on") return () => () => undefined;
+      return (...args: unknown[]) => {
+        if (ASKING.has(name)) asked.push(name);
+        const method = current ? Reflect.get(current, name) : undefined;
+        return typeof method === "function"
+          ? Reflect.apply(method, current, args)
+          : Promise.resolve(undefined);
+      };
+    },
+  },
+);
+Object.assign(view, { incarnamind: bridge, incarnamindFiles: bridge });
+const globals: Record<string, unknown> = {
+  document: page,
+  window: view,
+  HTMLElement: view.HTMLElement,
+  Element: view.Element,
+  Event: view.Event,
+  Node: view.Node,
+  MutationObserver: view.MutationObserver,
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: () => undefined,
+  ResizeObserver: class {
+    observe() {}
+    disconnect() {}
+  },
+};
+for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
+vi.stubGlobal("navigator", { userAgent: "node", clipboard: { writeText: async () => undefined } });
+
+const { itemKey, pressCheck, useItemChecks } = await import("../../src/renderer/src/itemCheck");
+const { fileCheckProblem, itemCheckButtonView } = await import(
+  "../../src/renderer/src/viewer/fileCheckProblem"
+);
+
+const FERRY = "The 07:40 crossing leaves from Pier 2.";
+const OFFICE = "The harbour office opens at 08:00 on weekdays.";
+const HARBOUR = ["# Harbour", "", FERRY, "", OFFICE].join("\n");
+const PAGE: CanvasPageText = {
+  lines: [
+    { text: "Harbour report", heading: true },
+    { text: FERRY, heading: false },
+  ],
+  charts: 0,
+};
+
+/**
+ * A core with no model, a Folder of the Harbour file, a spreadsheet, a Word file and a Canvas, and
+ * Antigravity the only program on this computer; ticked in Settings when `ticked`.
+ */
+async function harbourCore(ticked: boolean) {
+  const run = makeRunner(checkEvery, { installed: (client) => client === "antigravity" });
+  const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
+  const { core } = await startAgentsCore(
+    checkingModel({}),
+    { ownAi: run.adapter, canvasFiles },
+    { modelSetUp: false },
+  );
+  const sources = await createSourceFolder();
+  const [, sheet, word] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Harbour.md", HARBOUR),
+    await writeSourceFile(
+      sources,
+      "Crossings.xlsx",
+      xlsxOf([{ name: "Crossings", rows: [["Crossing"], [FERRY]] }]),
+    ),
+    await writeSourceFile(sources, "Office hours.docx", docxOf([{ text: OFFICE }])),
+  ]);
+  if (!sheet || !word) throw new Error("The files were not added.");
+  const bay = await core.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+  for (const each of await core.listDocuments()) await core.assignDocumentGroup(each.id, bay.id);
+  // Only an agent connected from outside publishes a Canvas; it goes before the Check is pressed.
+  await core.setAgentsEnabled(true);
+  const { pairing, launch } = await core.connectAgent({
+    name: "Claude Code",
+    folderIds: [bay.id],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const published = await agent.callTool({
+    name: "publish_canvas",
+    arguments: { title: "Harbour report", html: `<p>${FERRY}</p>`, folderId: bay.id },
+  });
+  const canvasId = (published as { structuredContent?: { canvasId?: string } }).structuredContent
+    ?.canvasId;
+  if (!canvasId) throw new Error(resultText(published));
+  await core.disconnectAgent(pairing.id);
+  if (ticked) await core.setOwnAiProgram("antigravity", true);
+  current = core;
+  asked.length = 0;
+  const items: [string, CheckItem][] = [
+    ["spreadsheet", { kind: "file", documentId: sheet.id }],
+    ["Word file", { kind: "file", documentId: word.id }],
+    ["Canvas", { kind: "canvas", canvasId, version: 1 }],
+  ];
+  return { core, run, items };
+}
+
+const pageOf = (item: CheckItem) => (item.kind === "canvas" ? PAGE : undefined);
+
+/** What the card under the button says, and the button, once Check is pressed in the window. */
+async function pressedInWindow(item: CheckItem) {
+  await pressCheck(item, undefined, pageOf(item));
+  const outcome = useItemChecks.getState().outcomes[itemKey(item)];
+  if (!outcome) throw new Error("The press left the card empty.");
+  return (language: Language) => {
+    const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
+    const button = itemCheckButtonView(
+      {
+        state: null,
+        wholeCheck: false,
+        hasCheckDoc: false,
+        referenceCount: 0,
+        running: null,
+        asked: null,
+        outcome,
+        appRunning: false,
+      },
+      t,
+      language,
+    );
+    return { card: fileCheckProblem(outcome, t, language), button: button.kind };
+  };
+}
+
+describe("a file's Check with only a conversation program ticked (#4371)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=#4371: with only Antigravity ticked, a spreadsheet's, a Word file's and a Canvas's Check say Antigravity can't check files and name the programs that can, in English and Chinese, asking and running nothing; fails_when=the card says Checking needs your AI though an AI is ticked, a request is sent or run, or the programs that can aren't named
+  test("names Antigravity and the programs that check files, for a spreadsheet, a Word file and a Canvas", async () => {
+    const { core, run, items } = await harbourCore(true);
+    for (const [what, item] of items) {
+      expect(
+        await core.checkItem({ item, ...(pageOf(item) && { page: pageOf(item) }) }),
+        what,
+      ).toMatchObject({
+        kind: "ask",
+        conversationOnly: {
+          agent: "Antigravity",
+          can: ["Claude Code", "ChatGPT", "OpenCode", "Qwen Code"],
+          installed: false,
+        },
+      });
+      const shown = await pressedInWindow(item);
+      expect(shown("en"), what).toEqual({
+        card: {
+          words:
+            "Antigravity can’t check files. Install Claude Code, ChatGPT, OpenCode, or Qwen Code to check them.",
+          next: "settings",
+        },
+        button: "check",
+      });
+      expect(shown("zh-CN"), what).toEqual({
+        card: {
+          words:
+            "Antigravity 无法核对文件。安装 Claude Code、ChatGPT、OpenCode 或 Qwen Code 后即可核对。",
+          next: "settings",
+        },
+        button: "check",
+      });
+    }
+    expect(asked).toEqual([]);
+    expect(run.runs).toEqual([]);
+  }, 90_000);
+
+  // protects=#4371: with no AI ticked or connected, the same files' Check still says Checking needs your AI and leads to connecting one; fails_when=it names Antigravity, or says anything else
+  test("says Checking needs your AI with nothing ticked or connected", async () => {
+    const { run, items } = await harbourCore(false);
+    for (const [what, item] of items) {
+      const shown = await pressedInWindow(item);
+      expect(shown("en"), what).toEqual({
+        card: { words: "Checking needs your AI", next: "connect" },
+        button: "check",
+      });
+      expect(shown("zh-CN"), what).toEqual({
+        card: { words: "核对需要连接你的 AI", next: "connect" },
+        button: "check",
+      });
+    }
+    expect(asked).toEqual([]);
+    expect(run.runs).toEqual([]);
+  }, 90_000);
+});

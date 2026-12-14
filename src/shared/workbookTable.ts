@@ -146,9 +146,9 @@ export function workbookCellSpans(text: string): SentenceSpan[] {
 
 /** One cell of a workbook table row as shared rules read it. */
 export interface WorkbookRowCell {
-  text: string;
-  isFormula: boolean;
-  isTyped: boolean;
+  readonly text: string;
+  readonly isFormula: boolean;
+  readonly isTyped: boolean;
 }
 
 /** A single-label section heading row inside a workbook table ("Operating expenses:"). */
@@ -298,30 +298,30 @@ export const workbookFingerprint = (claim: string, context: string): string =>
   targetHash(`${claim}\n\n${context}`);
 
 export interface WorkbookSentenceInput {
-  blockId: string;
-  occurrence: number;
-  text: string;
+  readonly blockId: string;
+  readonly occurrence: number;
+  readonly text: string;
 }
 
 export interface WorkbookCellInput extends WorkbookRowCell {
-  blockId: string;
-  cellRef?: string;
-  sentences: readonly WorkbookSentenceInput[];
+  readonly blockId: string;
+  readonly cellRef?: string;
+  readonly sentences: readonly WorkbookSentenceInput[];
 }
 
 export interface WorkbookRowInput {
-  excelRow: number | null;
-  sheetPage: number | null;
-  isHeader: boolean;
-  cells: readonly WorkbookCellInput[];
+  readonly excelRow: number | null;
+  readonly sheetPage: number | null;
+  readonly isHeader: boolean;
+  readonly cells: readonly WorkbookCellInput[];
 }
 
 export interface WorkbookTableInput {
-  caption: string;
-  headings: readonly string[];
-  rows: readonly WorkbookRowInput[];
+  readonly caption: string;
+  readonly headings: readonly string[];
+  readonly rows: readonly WorkbookRowInput[];
   /** Sheet page fallback when a table has no rows carrying a `sheetPage` (e.g. only inserted rows). */
-  sheetPage?: number | null;
+  readonly sheetPage?: number | null;
 }
 
 /** Heading before framing rows omitted by a sheet's general preview (#3974). */
