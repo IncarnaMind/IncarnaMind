@@ -217,6 +217,7 @@ export function doingOf(
   if (doing === null) return t("noteAsk.pill.working");
   if (doing.kind === "thinking") return t("noteAsk.pill.thinking");
   if (doing.kind === "compacting") return t("noteAsk.pill.compacting");
+  if (doing.kind === "libraryIndex") return t("noteAsk.doing.libraryIndex");
   if (doing.kind === "writing") {
     const started = AGENT_STARTED[doing.tool];
     return started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent: ask.agent });

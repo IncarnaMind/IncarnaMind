@@ -4060,6 +4060,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       let otherGoing = false;
       for (let index = of.steps.length - 1; index >= 0; index -= 1) {
         const step = of.steps[index];
+        if (step?.kind === "libraryIndex" && step.going) return { kind: "libraryIndex" };
         if (step?.kind === "own" && step.going) {
           if (step.action.kind !== "other") return { kind: "own", action: step.action };
           otherGoing = true;
@@ -5447,6 +5448,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     });
   };
 
+  const filesCleanup = convFiles.conversationFilesCleanup(db, options);
   return {
     ask,
     askNarrow: (input: NoteRequestInput, narrow: SingleSentenceCheckScope) =>
@@ -6263,7 +6265,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * Stops active and queued turns for a pairing whose Note switch was turned off or consent
      * revoked, keeping every saved conversation, reply, and Citation with zero purge calls.
      */
-    async stopPairing(pairingId: string): Promise<void> {
+    async stopPairing(pairingId: string, stopOpts?: { skipFilesClear?: boolean }): Promise<void> {
       for (const [conversationId, queued] of [...held.entries()]) {
         const removed = queued.filter((each) => each.pairing.id === pairingId);
         if (removed.length === 0) continue;
@@ -6304,12 +6306,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...pending.map((each) => each.ended),
       ]);
       await closeWarmLeases({ pairingId });
-      await convFiles.clearPairingConversationFiles(
-        db,
-        options.conversationFiles,
-        pairingId,
-        options.lifetime.aborted,
-      );
+      await filesCleanup.clearAfterStop(pairingId, stopOpts?.skipFilesClear);
     },
 
     /** Drops chosen, pending, and remembered mode picks for a pairing (e.g. custom program changed). */
@@ -6378,7 +6375,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const run of running.values()) run.live.clearUsage();
     },
 
-    ...convFiles.conversationFilesCleanup(db, options.conversationFiles, options.lifetime),
+    ...filesCleanup,
 
     invalidatePreflight,
   };

@@ -14543,6 +14543,7 @@ export type AgentProblem =
   | "invalid"
   | "no-python"
   | "repeated"
+  | "files-clear-failed"
   | "failed";
 
 /** One call an outside agent made, as its activity list shows it. */

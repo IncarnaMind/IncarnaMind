@@ -101,7 +101,10 @@ import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
-import { createCoreConversationFilesHooks } from "./agents/conversationFilesSync";
+import {
+  createCoreConversationFilesHooks,
+  createCoreConversationFilesLifecycle,
+} from "./agents/conversationFilesSync";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
@@ -3210,6 +3213,7 @@ export function createCore(adapters: CoreAdapters): Core {
    * Sends a Mind to Recently deleted; its tabs close. `at`: Undo of a Restore deleting it again.
    * Its Meeting goes with it, stopped first as Stop stops it, and its Transcript Document (#1253).
    */
+  let clearMindFiles: ((mindId: string) => Promise<void>) | undefined;
   const removeMind = (mindId: unknown, at: string = now()) => {
     const recording = typeof mindId === "string" ? meetings.liveOf(mindId) : null;
     if (recording) stopMeeting(recording.id);
@@ -3227,6 +3231,7 @@ export function createCore(adapters: CoreAdapters): Core {
     content.removed(deleted.id, at);
     mindsChanged();
     layouts.closeDeleted();
+    return clearMindFiles?.(deleted.id);
   };
 
   /** Sends a conversation to Recently deleted; what an Answer being written has is kept, before it goes. */
@@ -5762,6 +5767,7 @@ export function createCore(adapters: CoreAdapters): Core {
       content.removed(deleted.id, at);
       mindsChanged();
       layouts.closeDeleted();
+      void clearMindFiles?.(deleted.id);
     },
     restoreMind: (mindId) =>
       recentlyDeleted.restore([{ kind: "mind", id: mindId }], { reopen: true }),
@@ -8338,23 +8344,15 @@ export function createCore(adapters: CoreAdapters): Core {
     });
   };
   const conversationFiles = createCoreConversationFilesHooks({
-    enabled: adapters.conversationFiles === true,
+    adapters,
     db,
-    store: adapters.conversationFilesStore,
-    reach: (pairingId, mindId, scope) =>
-      agents.conversationReach(
-        pairingId,
-        mindId,
-        scope ?? content.readSettings(mindId, mindScopeIn),
-        scope && hasSearchScope(scope) ? (resolveScope(scope, mindId) ?? []) : null,
-      ),
-    folders: () => library.folders(),
-    documents: () => documents.list(),
-    minds: () => minds.list(),
-    readUnits: (documentId) => documents.readUnits(documentId).units,
-    readFallbackPassages: (documentId) => documents.passagesCovering(documentId, null, null),
+    agents,
+    mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+    resolveScope,
+    library,
+    documents,
+    minds,
     mindMarkdown: agentMarkdown,
-    recordFileRead: agents.recordFileRead,
   });
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
@@ -8590,11 +8588,19 @@ export function createCore(adapters: CoreAdapters): Core {
     for (const pairingId of ownAiConversations.pairingsWithConversations()) {
       const pairing = pairings.find((each) => each.id === pairingId);
       if (pairing && consent.allows("hosted-agents", serviceOf(pairing))) continue;
-      void ownAiConversations.stopPairing(pairingId);
+      void ownAiConversations.stopPairing(pairingId, { skipFilesClear: true });
     }
     void agents.syncListening();
     events.emit("agents.changed", agents.settings());
   });
+  const convFilesLifecycle = createCoreConversationFilesLifecycle(
+    conversationFiles !== undefined,
+    ownAiConversations,
+    agents,
+    lifetime.signal,
+    adapters.log,
+  );
+  clearMindFiles = convFilesLifecycle.clearMind;
   ownAiConversations
     .dropPurged()
     .catch((error: unknown) => console.error("A Note's conversation couldn't be deleted:", error));
@@ -8935,7 +8941,9 @@ export function createCore(adapters: CoreAdapters): Core {
       noteReadAgain?.(mind.id);
       return mind;
     },
-    deleteMind: async (mindId) => removeMind(mindId),
+    deleteMind: async (mindId) => {
+      await removeMind(mindId);
+    },
     openMind: async (mindId) => {
       const mind = minds.get(mindId);
       // A Mind this version may only read is shown from what is stored: nothing is
@@ -9990,11 +9998,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const dropped = transcriptionGateChanged();
       settingsChanged();
       await dataFlowsChanged();
-      if (flowId === "hosted-agents" && serviceId.startsWith("agent:")) {
-        void ownAiConversations
-          .clearPairingConversationFiles(serviceId.slice("agent:".length))
-          .catch((error: unknown) => console.error(error));
-      }
+      convFilesLifecycle.revokePairing(flowId, serviceId);
       await dropped;
       return revokedAt;
     },
@@ -10177,7 +10181,7 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const [at, ids] of byTime) removeDocuments(ids, at);
       for (const item of items) {
         const at = atOf(item);
-        if (item.kind === "mind") removeMind(item.id, at);
+        if (item.kind === "mind") await removeMind(item.id, at);
         else if (item.kind === "conversation") removeConversation(item.id, at);
         else if (item.kind === "folder") removeFolder(item.id, at);
         else if (item.kind === "tag") removeTag(item.id, at);

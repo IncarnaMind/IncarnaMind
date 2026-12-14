@@ -382,7 +382,7 @@ import {
   placeOfResolve,
   type ReportCiteOutcome,
 } from "./reportCiteOutcome";
-import { parseReportFileQuote, resolveReportFileQuote } from "./reportFileQuote";
+import { createReportFileQuoteResolver, parseReportFileQuote } from "./reportFileQuote";
 import type {
   AgentRequests,
   KeptRequest,
@@ -14855,26 +14855,25 @@ export function createAgentAccess(
           const worked = new Set<string>();
           const workings: { n: number; problem: string }[] = [];
           const resolvedCites = new Map<string, ReportCiteOutcome>();
+          const resolveFileQuote =
+            grant?.kind === "conversation" && grant.lookupFile
+              ? createReportFileQuoteResolver({
+                  lookupFile: grant.lookupFile,
+                  liveById,
+                  usableInScope: (id) => usable(inScope, id),
+                  notCited: deps.notCited,
+                  pageTexts: deps.pageTexts,
+                  passagesCovering: deps.passagesCovering,
+                  passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
+                  citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
+                  outcomes: resolvedCites,
+                })
+              : null;
           const resolveReportCite = (given: ReportCiteInput): ReportCiteOutcome => {
-            const fileQuote =
-              grant?.kind === "conversation" && grant.lookupFile
-                ? parseReportFileQuote(given, conversationFiles)
-                : null;
-            if (fileQuote && grant?.kind === "conversation" && grant.lookupFile) {
-              const key = `file\u0000${fileQuote.file}\u0000${fileQuote.quote}`;
-              const cached = resolvedCites.get(key);
-              if (cached) return cached;
-              const outcome = resolveReportFileQuote(fileQuote, {
-                lookupFile: grant.lookupFile,
-                liveById,
-                usableInScope: (id) => usable(inScope, id),
-                notCited: deps.notCited,
-                passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
-                citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
-              });
-              resolvedCites.set(key, outcome);
-              return outcome;
-            }
+            const fileQuote = resolveFileQuote
+              ? parseReportFileQuote(given, conversationFiles)
+              : null;
+            if (fileQuote && resolveFileQuote) return resolveFileQuote(fileQuote);
             if (typeof given !== "string") return { kind: "not-found" };
             const trimmed = given.trim();
             const sentence = parseSentenceHandle(trimmed);

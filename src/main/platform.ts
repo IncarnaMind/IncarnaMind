@@ -1170,13 +1170,17 @@ export async function createElectronAdapters(
           testOwnAiStallMs,
           testOwnAiRunMs,
         );
-  const conversationFilesAdapters = createHostConversationFilesAdapters(ownAi, () => {
-    try {
-      return ownAiPlaces().conversations;
-    } catch {
-      return null;
-    }
-  });
+  const conversationFilesAdapters = createHostConversationFilesAdapters(
+    ownAi,
+    () => {
+      try {
+        return ownAiPlaces().conversations;
+      } catch {
+        return null;
+      }
+    },
+    join(dataDir, "conversation-files-dirs.json"),
+  );
   return {
     requestTraces: createRequestTraceStore(dataDir, log),
     ...(connectorDirectory !== undefined && { connectorDirectory }),

@@ -46,6 +46,10 @@ import {
 } from "./access";
 import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
 import {
+  installWithheldToolDispatch,
+  type RegisteredToolDispatchEntry,
+} from "./conversationFilesMcp";
+import {
   CONVERSATION_FILES_SERVER_INSTRUCTIONS,
   FILES_MODE_TOOL_TEXT,
 } from "./conversationFilesPrompt";
@@ -380,37 +384,16 @@ export function createAgentServer(
     filesMode && typeof access.withheldToolRefusal === "function"
       ? access.withheldToolRefusal
       : undefined;
-  // Defer `setToolRequestHandlers()` to the first `registerTool` when tools are withheld so we
-  // can wrap `tools/call` and return one plain refusal line pointing to `library/`.
   const server = new McpServer(
     { name: SERVER_NAME, title: "IncarnaMind", version },
     {
-      ...(!withheldToolRefusal && { capabilities: { tools: {} } }),
+      capabilities: { tools: {} },
       instructions: serverInstructions,
     },
   );
-  const origSetRequestHandler = withheldToolRefusal ? server.server.setRequestHandler : null;
-  if (withheldToolRefusal && origSetRequestHandler) {
-    server.server.setRequestHandler = ((...args: unknown[]) => {
-      if (args[0] === "tools/call" && typeof args[1] === "function") {
-        const inner = args[1] as (
-          request: { params: { name: string } },
-          ctx: unknown,
-        ) => Promise<CallToolResult>;
-        return Reflect.apply(origSetRequestHandler, server.server, [
-          "tools/call",
-          (request: { params: { name: string } }, ctx: unknown) => {
-            const message = withheldToolRefusal(request.params.name);
-            if (typeof message === "string") {
-              return refused(new AgentRefusedError("off", message));
-            }
-            return inner(request, ctx);
-          },
-        ]);
-      }
-      return Reflect.apply(origSetRequestHandler, server.server, args);
-    }) as typeof server.server.setRequestHandler;
-  }
+  const registeredCalls = withheldToolRefusal
+    ? new Map<string, RegisteredToolDispatchEntry>()
+    : null;
   const registerTool = <
     OutputArgs extends StandardSchemaWithJSON,
     InputArgs extends StandardSchemaWithJSON,
@@ -428,11 +411,21 @@ export function createAgentServer(
   ) => {
     const declared = assertToolDeclared(name);
     if (allowed !== null && !allowed.has(declared)) return undefined;
-    return server.registerTool(
-      declared,
-      { ...config, inputSchema: withoutDollarSchema(config.inputSchema) },
-      cb,
-    );
+    const inputSchema = withoutDollarSchema(config.inputSchema);
+    const handle = server.registerTool(declared, { ...config, inputSchema }, cb);
+    if (registeredCalls) {
+      registeredCalls.set(declared, {
+        handle,
+        inputSchema,
+        outputSchema: config.outputSchema,
+        invoke: (args, ctx) =>
+          (cb as (input: unknown, context: unknown) => Promise<CallToolResult> | CallToolResult)(
+            args,
+            ctx,
+          ),
+      });
+    }
+    return handle;
   };
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
   const declaredPartBound = access.partBound ?? bound;
@@ -1462,8 +1455,8 @@ export function createAgentServer(
       else each.disable();
     }
   };
-  if (origSetRequestHandler) {
-    server.server.setRequestHandler = origSetRequestHandler;
+  if (withheldToolRefusal && registeredCalls) {
+    installWithheldToolDispatch(server, registeredCalls, withheldToolRefusal, refused);
   }
   modelChanged(modelReady);
 

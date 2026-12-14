@@ -182,6 +182,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       conversationFilesStore: createConversationFilesStore({
         folderOf: (key) => ownAi.folder?.(key) ?? null,
         conversationsRoot: () => conversationsDir,
+        stateFile: join(dataDir, "conversation-files-dirs.json"),
       }),
     }),
     systemLanguages: () => ["en-US"],

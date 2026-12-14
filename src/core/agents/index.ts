@@ -1504,6 +1504,7 @@ export function createAgents(options: AgentsOptions) {
 
     conversationReach: convFiles.conversationReach,
     recordFileRead: convFiles.recordFileRead,
+    recordFilesClearFailed: convFiles.recordFilesClearFailed,
 
     async setEnabled(value: unknown): Promise<AgentSettings> {
       if (typeof value !== "boolean") throw new InvalidInputError("enabled must be true or false.");

@@ -1,6 +1,5 @@
 import type { Logger } from "../adapters";
 import type { Citation, NoteCitation, NoteTurnReading, SearchScope } from "../api";
-import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import {
@@ -239,29 +238,4 @@ export function safeFinalizeTurnReading(
     });
     return { reading: null, readVersions: [] };
   }
-}
-
-export function clearPairingConversationFiles(
-  db: Database,
-  files: ConversationFilesTurnHooks | undefined,
-  pairingId: string,
-  aborted = false,
-): Promise<void> {
-  if (!files || aborted) return Promise.resolve();
-  const ids = db
-    .all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId])
-    .map((row) => row.id);
-  return files.clearMany(ids);
-}
-
-export function conversationFilesCleanup(
-  db: Database,
-  files: ConversationFilesTurnHooks | undefined,
-  lifetime?: AbortSignal,
-) {
-  return {
-    clearConversationFiles: (): Promise<void> => files?.clearAll() ?? Promise.resolve(),
-    clearPairingConversationFiles: (pairingId: string): Promise<void> =>
-      clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted),
-  };
 }

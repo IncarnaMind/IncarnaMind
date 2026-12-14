@@ -36,7 +36,7 @@ export interface ManifestData {
   files: Record<string, ManifestEntry>;
 }
 
-const isSafeSingleSegment = (value: string): boolean =>
+export const isSafeSingleSegment = (value: string): boolean =>
   value !== "" &&
   value !== "." &&
   value !== ".." &&
@@ -44,7 +44,7 @@ const isSafeSingleSegment = (value: string): boolean =>
   !value.includes("\\") &&
   !value.includes("\0");
 
-const errorCode = (error: unknown): string =>
+export const errorCode = (error: unknown): string =>
   error instanceof Error && "code" in error ? String(error.code) : "";
 
 function parseEntry(raw: unknown): ManifestEntry | null {

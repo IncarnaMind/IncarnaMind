@@ -1,5 +1,15 @@
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,7 +37,13 @@ import {
   createConversationFilesStore,
   isConversationFilesEnabled,
 } from "../../src/main/conversationFiles";
-import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
+import {
+  MANIFEST_FILE,
+  type ManifestData,
+  parseManifest,
+  readOwnerFile,
+} from "../../src/main/conversationFilesIo";
+import { manifestReadLimit, writeOwnerFileAtomic } from "../../src/main/conversationFilesState";
 import type { UnitText } from "../../src/shared/units";
 
 describe("conversationFilesPlan & store (#4392)", () => {
@@ -553,6 +569,171 @@ describe("conversationFilesPlan & store (#4392)", () => {
       expect(existsSync(join(convPre, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
       expect(await readFile(preExisting, "utf8")).toBe("USER_PREEXISTING_FILE");
       expect(await readFile(otherPre, "utf8")).toBe("OTHER_UNOWNED_FILE");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("remembers owned folder names in app data across restarts, writes manifests atomically, and wipes/rebuilds when the record is unreadable (Part 2 Item 1)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "im-conv-state-"));
+    const dataDir = join(root, "app-data");
+    const convsDir = join(root, "convs");
+    const stateFile = join(dataDir, "conversation-files-dirs.json");
+    try {
+      const store1 = createConversationFilesStore({
+        folderOf: (key) => join(convsDir, key),
+        conversationsRoot: () => convsDir,
+        stateFile,
+      });
+
+      // Normal conversation: write two files, verify atomic rename leaves no .tmp artifacts.
+      await store1.sync(
+        "conv-1",
+        [
+          { relPath: "Docs/Keep.txt", contentKey: "k1", readContent: () => "Keep" },
+          { relPath: "Docs/Removed.txt", contentKey: "r1", readContent: () => "Gone soon" },
+        ],
+        "Index 1\n",
+      );
+      const conv1Dir = join(convsDir, "conv-1");
+      expect((await readdir(conv1Dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+      expect((await readdir(dataDir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+
+      // Simulate restart + deleted, emptied, truncated, and symlinked manifest in turn.
+      const outside = join(root, "outside.txt");
+      await writeFile(outside, "UNCHANGED_OUTSIDE", "utf8");
+      const breakModes: ReadonlyArray<() => Promise<void>> = [
+        () => rm(join(conv1Dir, MANIFEST_FILE), { force: true }),
+        () => writeFile(join(conv1Dir, MANIFEST_FILE), "", "utf8"),
+        () => writeFile(join(conv1Dir, MANIFEST_FILE), '{"version":1,"files":', "utf8"),
+        async () => {
+          await rm(join(conv1Dir, MANIFEST_FILE), { force: true });
+          await symlink(outside, join(conv1Dir, MANIFEST_FILE));
+        },
+      ];
+      for (const breakManifest of breakModes) {
+        await store1.sync(
+          "conv-1",
+          [
+            { relPath: "Docs/Keep.txt", contentKey: "k1", readContent: () => "Keep" },
+            { relPath: "Docs/Stale.txt", contentKey: "s1", readContent: () => "Stale" },
+          ],
+          "Index stale\n",
+        );
+        await breakManifest();
+
+        const restarted = createConversationFilesStore({
+          folderOf: (key) => join(convsDir, key),
+          conversationsRoot: () => convsDir,
+          stateFile,
+        });
+        const target = await restarted.resolveTarget?.("conv-1");
+        expect(target?.libraryDir).toBe(CONVERSATION_LIBRARY_DIR);
+        await restarted.sync(
+          "conv-1",
+          [{ relPath: "Docs/Keep.txt", contentKey: "k1", readContent: () => "Keep" }],
+          "Index clean\n",
+          target?.libraryDir,
+        );
+        expect(existsSync(join(conv1Dir, CONVERSATION_LIBRARY_DIR, "Docs/Stale.txt"))).toBe(false);
+        expect(existsSync(join(conv1Dir, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
+        expect(
+          await readFile(join(conv1Dir, CONVERSATION_LIBRARY_DIR, "Docs/Keep.txt"), "utf8"),
+        ).toBe("Keep");
+        expect(await readFile(outside, "utf8")).toBe("UNCHANGED_OUTSIDE");
+      }
+
+      // Pre-existing unowned library/ + deleted manifest clears only our fallback folder.
+      const conv2Dir = join(convsDir, "conv-2");
+      await mkdir(join(conv2Dir, CONVERSATION_LIBRARY_DIR), { recursive: true });
+      await writeFile(join(conv2Dir, CONVERSATION_LIBRARY_DIR, "user.txt"), "USER_OWNED", "utf8");
+      await store1.sync(
+        "conv-2",
+        [{ relPath: "Docs/Old.txt", contentKey: "o1", readContent: () => "Old" }],
+        "Fallback\n",
+      );
+      await rm(join(conv2Dir, MANIFEST_FILE), { force: true });
+      const restarted2 = createConversationFilesStore({
+        folderOf: (key) => join(convsDir, key),
+        conversationsRoot: () => convsDir,
+        stateFile,
+      });
+      await restarted2.clear("conv-2");
+      expect(existsSync(join(conv2Dir, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
+      expect(await readFile(join(conv2Dir, CONVERSATION_LIBRARY_DIR, "user.txt"), "utf8")).toBe(
+        "USER_OWNED",
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("scales manifest read limit from file count and round-trips 60,000 entries generated in memory (Part 2 Item 7)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "im-conv-60k-"));
+    const dataDir = join(root, "app-data");
+    const convDir = join(root, "conv-60k");
+    const stateFile = join(dataDir, "conversation-files-dirs.json");
+    try {
+      await mkdir(join(convDir, CONVERSATION_LIBRARY_DIR), { recursive: true });
+      const entryCount = 60_000;
+      const files: ManifestData["files"] = {};
+      for (let i = 0; i < entryCount; i += 1) {
+        files[
+          `Quarterly Financial Reports 2026/Region-${i % 50}/Annual-Audit-Statement-${String(i).padStart(5, "0")}.txt`
+        ] = {
+          contentKey: `sha256-${String(i).padStart(58, "0")}:2026-01-01T00:00:00.000Z:ready`,
+          size: 4096 + i,
+          mtimeNs: "1735689600000000000",
+          ctimeNs: "1735689600000000000",
+          ino: String(100_000 + i),
+        };
+      }
+      const manifest: ManifestData = {
+        version: 1,
+        libraryDir: CONVERSATION_LIBRARY_DIR,
+        files,
+      };
+      const rawJson = JSON.stringify(manifest);
+      const byteLen = Buffer.byteLength(rawJson, "utf8");
+      expect(byteLen).toBeGreaterThan(16 * 1024 * 1024);
+
+      const manifestPath = join(convDir, MANIFEST_FILE);
+      await writeOwnerFileAtomic(manifestPath, rawJson);
+
+      // Fixed 16 MiB limit rejects it, while the file-count-scaled limit reads and parses all 60,000 entries.
+      expect(await readOwnerFile(manifestPath, manifestReadLimit(0))).toBeNull();
+      const limit60k = manifestReadLimit(entryCount);
+      expect(limit60k).toBeGreaterThan(byteLen);
+      const readBack = await readOwnerFile(manifestPath, limit60k);
+      expect(readBack).not.toBeNull();
+      const parsed = parseManifest(readBack ?? "");
+      expect(parsed?.libraryDir).toBe(CONVERSATION_LIBRARY_DIR);
+      expect(Object.keys(parsed?.files ?? {})).toHaveLength(entryCount);
+
+      // With app-data state recording 60,000 files, resolveTarget reuses library/ instead of starting a new folder.
+      await mkdir(dataDir, { recursive: true });
+      await writeOwnerFileAtomic(
+        stateFile,
+        JSON.stringify({
+          version: 1,
+          conversations: {
+            "conv-60k": {
+              folder: convDir,
+              libraryDir: CONVERSATION_LIBRARY_DIR,
+              fileCount: entryCount,
+            },
+          },
+        }),
+      );
+      const store = createConversationFilesStore({
+        folderOf: () => convDir,
+        stateFile,
+      });
+      const target = await store.resolveTarget?.("conv-60k");
+      expect(target?.libraryDir).toBe(CONVERSATION_LIBRARY_DIR);
+      if (process.platform !== "win32" && existsSync("/dev/zero")) {
+        expect(await readOwnerFile("/dev/zero", limit60k)).toBeNull();
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

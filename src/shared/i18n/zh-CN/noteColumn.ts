@@ -38,6 +38,7 @@ export const messages = {
   "noteColumn.failed.create_mind.any": "未能新建笔记",
   "noteColumn.failed.hand_over_file": "未能将“{summary}”加入资料库",
   "noteColumn.failed.hand_over_file.any": "未能将文件加入资料库",
+  "noteColumn.failed.libraryIndex": "无法查看资料库目录",
   "noteColumn.failed.named": "未能完成“{summary}”",
   "noteColumn.failed.propose_changes": "未能修改“{summary}”",
   "noteColumn.failed.propose_changes.any": "未能修改笔记",
