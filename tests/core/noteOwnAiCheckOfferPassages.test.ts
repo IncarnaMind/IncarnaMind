@@ -739,11 +739,18 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     );
 
     const blocks: JSONContent[] = [];
-    for (let i = 0; i < docs.length; i += 1) {
-      const doc = docs[i];
-      if (!doc) continue;
-      const line = `Region ${i + 1} recorded quarterly output of ${100 + i} units in Q3 2026.`;
-      blocks.push(citedParagraph(line, [await citationOf(core, doc, line)]));
+    const groups = [docs.slice(0, 9), docs.slice(9, 18), docs.slice(18, 26)];
+    for (let g = 0; g < groups.length; g += 1) {
+      const group = groups[g] ?? [];
+      const cites = [];
+      for (const doc of group) {
+        const idx = docs.indexOf(doc);
+        const line = `Region ${idx + 1} recorded quarterly output of ${100 + idx} units in Q3 2026.`;
+        cites.push(await citationOf(core, doc, line));
+      }
+      blocks.push(
+        citedParagraph(`Regional summary group ${g + 1} recorded steady quarterly output.`, cites),
+      );
     }
     writeMind(mindClient, blocks);
     await mindClient.settled();
@@ -753,7 +760,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
 
     expect(offerTask).not.toBeNull();
     const task = offerTask as unknown as AgentCheckTask;
-    expect(task.sentences.length).toBe(26);
+    expect(task.sentences.length).toBe(3);
     expect(task.passages).toBeUndefined();
     for (const sentence of task.sentences) {
       expect(sentence.passages).toBeUndefined();

@@ -185,7 +185,7 @@ import {
   canvasReached,
   createCanvasTools,
 } from "./canvases";
-import { claimSharedDraw } from "./checkFirstDraw";
+import { claimSharedDraw, conversationCheckPageCap } from "./checkFirstDraw";
 import {
   createCheckRulesTracker,
   type RulesDeliveryOutcome,
@@ -1530,8 +1530,8 @@ const firstWords = (text: string): string => {
 
 const callFor = (again: boolean) =>
   again ? "check_mind_yourself (again: true)" : "check_mind_yourself";
-/** Most sentences handed on one conversation check page, beside the 32,000-byte result bound (#4057). */
-export const CONVERSATION_CHECK_PAGE_SENTENCES = 90;
+
+export { CONVERSATION_CHECK_PAGE_SENTENCES } from "./checkFirstDraw";
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
 export const MAX_LISTED_DOCUMENTS = 50;
 /** The part plans one connection keeps (#3970). */
@@ -6957,6 +6957,7 @@ export function createAgentAccess(
       const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
       const drawBound = conversation.offer ? DEFAULT_RESULT_BOUND : bound;
       const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
+      const firstPage = !handed && (share.landed.size === 0 || every);
       let tooLongTotal = 0;
       const tooLongVerdicts: CheckVerdictEntry[] = [];
       for (;;) {
@@ -6993,8 +6994,7 @@ export function createAgentAccess(
             : peeked;
         }
         const allPending = peeked.value.sentences;
-        const isWorkbookPage = hasWorkbookCells(allPending);
-        const pageCap = Math.min(allPending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
+        const { pageCap, isWorkbookPage } = conversationCheckPageCap(allPending, firstPage, deps);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
         const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
@@ -14973,7 +14973,7 @@ export function createAgentAccess(
           if (!landsNone && !pendingSheets && sheetDelivery.isWorkbookTask(task)) {
             const blocked: AgentReported = {
               mindId: mind.id,
-              title: mindName(mind),
+              title: clipLabel(mindName(mind)),
               marked: 0,
               unconfirmed: [],
               unreported: judged.map((each) => each.n),
@@ -15006,7 +15006,7 @@ export function createAgentAccess(
             if (uncovered !== null) {
               const blocked: AgentReported = {
                 mindId: mind.id,
-                title: mindName(mind),
+                title: clipLabel(mindName(mind)),
                 marked: 0,
                 unconfirmed: [],
                 unreported: judged.map((each) => each.n),
@@ -15422,7 +15422,7 @@ export function createAgentAccess(
           ) {
             lastDirectTaskByMind.delete(mind.id);
           }
-          const title = mindName(mind);
+          const title = clipLabel(mindName(mind));
           const reportOf = (said: readonly string[], end?: CheckEnd): AgentReported => {
             const fullNext = said.length > 0 ? said.join("\n") : null;
             const fullReport: AgentReported = {

@@ -1,4 +1,8 @@
-import { WORKBOOK_CELL_PAGE_CAP } from "./workbookPageSize";
+import {
+  alignWorkbookRowBoundary,
+  hasWorkbookCells,
+  WORKBOOK_CELL_PAGE_CAP,
+} from "./workbookPageSize";
 
 /** Default first-draw sentence cap on a shared Check until live measurements choose another (#4036). */
 export const DEFAULT_CHECK_FIRST_DRAW = 3;
@@ -6,8 +10,14 @@ export const DEFAULT_CHECK_FIRST_DRAW = 3;
 /** Full-page sentence cap after the first arriving draw on a shared prose Check (#3946). */
 export const SHARED_CHECK_NEXT_DRAW = 10;
 
+/** Most sentences handed on one conversation check page, beside the 32,000-byte result bound (#4057). */
+export const CONVERSATION_CHECK_PAGE_SENTENCES = 90;
+
 /** Smallest Notes that still finish in a single turn even when `checkFirstDraw` is below 3 (#4036). */
 export const ONE_TURN_NOTE_MAX_SENTENCES = 3;
+
+/** Smallest Notes that still finish in a single turn on a Note-conversation Check (#4036). */
+export const CONVERSATION_ONE_TURN_MAX_SENTENCES = ONE_TURN_NOTE_MAX_SENTENCES;
 
 export interface SharedDrawLimits {
   readonly proseMost: number;
@@ -91,4 +101,33 @@ export function claimSharedDraw(
       if (claimedFirst) share.firstDrawClaimed = false;
     },
   };
+}
+
+/**
+ * Computes the sentence/cell page cap for one draw of a Check in the Note's conversation (#4036).
+ * Page one takes `checkFirstDraw` (default 3) unless the waiting sentences fit inside
+ * `CONVERSATION_ONE_TURN_MAX_SENTENCES` (finished in one turn); every later page takes up to
+ * `CONVERSATION_CHECK_PAGE_SENTENCES` (90). Workbook pages keep a straddling first row whole up
+ * to `MAX_WHOLE_WORKBOOK_ROW_CELLS` (same whole-row rule as #4232).
+ */
+export function conversationCheckPageCap(
+  pending: readonly { cell?: string }[],
+  firstPage: boolean,
+  options: { readonly checkFirstDraw?: number },
+): { pageCap: number; isWorkbookPage: boolean } {
+  const isWorkbookPage = hasWorkbookCells(pending);
+  const fullCap = Math.min(pending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
+  if (!firstPage) return { pageCap: fullCap, isWorkbookPage };
+  const requested = options.checkFirstDraw ?? DEFAULT_CHECK_FIRST_DRAW;
+  const firstDraw = Math.min(
+    CONVERSATION_CHECK_PAGE_SENTENCES,
+    Math.max(1, Math.floor(Number.isFinite(requested) ? requested : DEFAULT_CHECK_FIRST_DRAW)),
+  );
+  const oneTurnUpTo = Math.max(CONVERSATION_ONE_TURN_MAX_SENTENCES, firstDraw);
+  if (pending.length <= oneTurnUpTo) return { pageCap: fullCap, isWorkbookPage };
+  const rawCap = Math.min(firstDraw, fullCap);
+  const pageCap = isWorkbookPage
+    ? Math.min(fullCap, alignWorkbookRowBoundary(pending, rawCap, true))
+    : rawCap;
+  return { pageCap, isWorkbookPage };
 }

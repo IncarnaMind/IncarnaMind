@@ -469,7 +469,7 @@ describe("Preloaded check offer join invariants", () => {
     const offerArrived = gate();
     const buttonHeld = gate();
     const convReported = gate();
-    let buttonNumbers: number[] = [];
+    let buttonTexts: string[] = [];
     let convUnreported: number[] | undefined;
 
     const harness = await setupFuzz(async (agent, request) => {
@@ -480,8 +480,8 @@ describe("Preloaded check offer join invariants", () => {
       const handle = JSON.stringify(readRes).match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0];
       if (request.client === "claude-code") {
         const page = await drawPage(agent, harness.mindId);
-        if (buttonNumbers.length === 0) {
-          buttonNumbers = page.sentences.map((s) => s.n);
+        if (buttonTexts.length === 0) {
+          buttonTexts = page.sentences.map((s) => s.text);
           buttonHeld.reached();
           await convReported.shut;
         }
@@ -505,8 +505,8 @@ describe("Preloaded check offer join invariants", () => {
       expect(offer).not.toBeNull();
       offerArrived.reached();
       await buttonHeld.at;
-      const heldSet = new Set(buttonNumbers);
-      const unclaimed = (offer?.sentences ?? []).filter((s) => !heldSet.has(s.n));
+      const heldSet = new Set(buttonTexts);
+      const unclaimed = (offer?.sentences ?? []).filter((s) => !heldSet.has(s.text));
       expect(unclaimed.length).toBeGreaterThan(0);
       const reported = await reportPage(
         agent,
@@ -530,6 +530,13 @@ describe("Preloaded check offer join invariants", () => {
       words: "Check this note against the documents.",
     });
     await offerArrived.at;
+    // Insert one sentence at the top so the button's 3-sentence first draw holds [S0, S1, S2]
+    // while the preloaded offer holds [S1, S2, S3] (partial overlap with S3 unclaimed).
+    editMind(harness.mindClient, (blocks) => [
+      note("Northwind Logistics hub 0 reported Q3 revenue of $9.2 million."),
+      ...blocks,
+    ]);
+    await harness.mindClient.settled();
     const started = await harness.core.checkWithOwnAi(harness.mindId);
     expect(started.kind).toBe("started");
     await harness.waitEnd(1);
