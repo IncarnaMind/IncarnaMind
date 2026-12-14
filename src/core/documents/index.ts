@@ -2867,7 +2867,7 @@ export function createDocuments(options: DocumentsOptions) {
           whileOpen(() => closed, rerank(...asked)),
       runTool: searchDocumentsTool,
     });
-  const answerHybrid = hybridSearch(keywordSearch);
+  const answerSearchTool = hybridSearch(keywordSearch).search;
   const checkHybrid = hybridSearch(checkKeywordSearch);
 
   /** The live Document whose file is to be opened, checked against the disk first. */
@@ -2903,7 +2903,7 @@ export function createDocuments(options: DocumentsOptions) {
      * Document and clustered by sliding window.
      */
     searchTool: (query: string, toolOptions?: SearchToolOptions): Promise<WindowedPassage[]> =>
-      answerHybrid.search(query, toolOptions),
+      answerSearchTool(query, toolOptions),
 
     /** Check-scoped document search (see ./checkSearch): compares in-scope candidates before capping Documents. */
     searchCheckPassages: (
@@ -3048,13 +3048,6 @@ export function createDocuments(options: DocumentsOptions) {
     ): Set<string> | null {
       return phraseDocuments(db, phrases, searchScope(documentIds, true));
     },
-
-    /** Hybrid search's best `limit` live Passages, the best first: no reranker, no window. */
-    bestPassages: (
-      query: string,
-      limit: number,
-      documentIds?: readonly string[],
-    ): Promise<WindowedPassage[]> => answerHybrid.best(query, limit, documentIds),
 
     /** Check-scoped best `limit` live Passages (see ./checkSearch): no reranker, no window. */
     bestCheckPassages: (

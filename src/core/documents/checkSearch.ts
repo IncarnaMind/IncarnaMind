@@ -1,12 +1,11 @@
 /**
- * Check-scoped keyword ranking (#4346): scores matching Passages of the Check's in-scope
- * Documents using term weights from those matching candidate Documents rather than the whole
- * Library, with mild Passage length normalization so short stubs do not crowd out full Passages
- * holding the sentence's figures and names before the Document cap is applied.
+ * Check-scoped keyword ranking (#4346): ranks in-scope candidate Documents by rescaling SQLite
+ * FTS5's Library-wide `bm25(passages_fts)` from `b = 0.75` to mild Passage length normalization
+ * (`CHECK_BM25_B = 0.2`) using `passages_fts_docsize` and `passages_fts_data`, plus FTS5's
+ * Document-name BM25, while keeping FTS5's Passage order inside each Document.
  */
-import { normaliseText } from "../../shared/text";
 import type { Database } from "../storage";
-import { keywordQuery, keywordTerms, keywordText } from "./keywords";
+import { keywordQuery } from "./keywords";
 import { DOCUMENT_NAME_WEIGHT } from "./search";
 import { documentDataStamp, type PassageCatalog, passageCatalog } from "./searchCatalog";
 
@@ -14,137 +13,105 @@ import { documentDataStamp, type PassageCatalog, passageCatalog } from "./search
 export const CHECK_BM25_K1 = 1.2;
 
 /**
- * Mild length normalization chosen in the flat zero-miss stretch [0, 0.2] (far below FTS5's 0.75
- * whole-document default, which over-boosts short stubs against fixed-window Passages).
+ * Mild length normalization for Document ordering (far below FTS5's 0.75 whole-document default,
+ * which over-boosts short stubs against fixed-window Passages).
  */
 export const CHECK_BM25_B = 0.2;
 
+/** SQLite FTS5's built-in BM25 length-normalization parameter. */
+const FTS5_BM25_B = 0.75;
+
 /** Distinct in-scope Documents compared before the Check Document cap is applied. */
-const MAX_CANDIDATE_DOCUMENTS = 30;
+export const MAX_CANDIDATE_DOCUMENTS = 30;
 
 /** Top matching Passages kept per candidate Document for scoring. */
-const PASSAGES_PER_CANDIDATE_DOCUMENT = 6;
+export const PASSAGES_PER_CANDIDATE_DOCUMENT = 6;
 
-/** Bounded per-Database token cache for repeated Passages across a multi-sentence Check. */
-const MAX_TOKEN_CACHE_ENTRIES = 512;
+const avgdlCache = new WeakMap<Database, { stamp: string; avgdl: number }>();
 
-const NEEDS_SEGMENTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
-const COMBINING_MARKS = /\p{M}/gu;
-const HAS_NON_ASCII = /[^\p{ASCII}]/u;
-const TOKEN_RE = /[\p{L}\p{N}]+/gu;
-const ASCII_WORD_RE = /[a-z0-9]+/g;
-
-const tokenCaches = new WeakMap<
-  Database,
-  { stamp: string; entries: Map<number, readonly string[]> }
->();
-
-function cachedTokens(
-  db: Database,
-  stamp: string,
-  key: number,
-  compute: () => readonly string[],
-): readonly string[] {
-  let bucket = tokenCaches.get(db);
-  if (!bucket || bucket.stamp !== stamp) {
-    bucket = { stamp, entries: new Map() };
-    tokenCaches.set(db, bucket);
+function readFtsVarints(buf: Uint8Array): number[] {
+  const out: number[] = [];
+  let i = 0;
+  while (i < buf.length) {
+    let value = 0n;
+    for (let k = 0; k < 9 && i < buf.length; k += 1) {
+      const byte = buf[i] ?? 0;
+      i += 1;
+      if (k === 8) {
+        value = (value << 8n) | BigInt(byte);
+        break;
+      }
+      value = (value << 7n) | BigInt(byte & 0x7f);
+      if ((byte & 0x80) === 0) break;
+    }
+    out.push(Number(value));
   }
-  const hit = bucket.entries.get(key);
-  if (hit !== undefined) {
-    bucket.entries.delete(key);
-    bucket.entries.set(key, hit);
-    return hit;
+  return out;
+}
+
+/** Exact Library-wide average Passage token length stored by FTS5 in `passages_fts_data` row 1. */
+function passagesFtsAvgdl(db: Database, stamp: string): number {
+  const cached = avgdlCache.get(db);
+  if (cached && cached.stamp === stamp) return cached.avgdl;
+  let avgdl = 1;
+  try {
+    const row = db.get<{ block: Uint8Array }>("SELECT block FROM passages_fts_data WHERE id = 1");
+    if (row?.block && row.block.length > 0) {
+      const [rows = 0, totalTokens = 0] = readFtsVarints(row.block);
+      if (rows > 0 && totalTokens > 0) avgdl = totalTokens / rows;
+    }
+  } catch {
+    // Minimal test stubs without shadow tables fall back to unit scaling.
   }
-  const value = compute();
-  if (bucket.entries.size >= MAX_TOKEN_CACHE_ENTRIES) {
-    const oldest = bucket.entries.keys().next().value;
-    if (oldest !== undefined) bucket.entries.delete(oldest);
-  }
-  bucket.entries.set(key, value);
+  const value = Math.max(1, avgdl);
+  avgdlCache.set(db, { stamp, avgdl: value });
   return value;
 }
 
-function foldWordTokens(text: string): string[] {
-  if (!HAS_NON_ASCII.test(text)) return text.toLowerCase().match(ASCII_WORD_RE) ?? [];
-  const folded = normaliseText(text).normalize("NFD").replace(COMBINING_MARKS, "").toLowerCase();
-  return folded.match(HAS_NON_ASCII.test(folded) ? TOKEN_RE : ASCII_WORD_RE) ?? [];
-}
-
-function tokensFor(text: string): string[] {
-  if (!NEEDS_SEGMENTER.test(text)) return foldWordTokens(text);
-  const segmented = keywordText(text).normalize("NFD").replace(COMBINING_MARKS, "").toLowerCase();
-  return segmented.match(TOKEN_RE) ?? [];
-}
-
-function countOccurrences(tokens: readonly string[], phrase: readonly string[]): number {
-  const length = phrase.length;
-  if (length === 0) return 0;
-  if (length === 1) {
-    const target = phrase[0];
-    let count = 0;
-    for (let i = 0; i < tokens.length; i += 1) if (tokens[i] === target) count += 1;
-    return count;
-  }
-  let count = 0;
-  for (let i = 0; i <= tokens.length - length; i += 1) {
-    let matched = true;
-    for (let j = 0; j < length; j += 1) {
-      if (tokens[i + j] !== phrase[j]) {
-        matched = false;
-        break;
-      }
+function passageTokenLengths(db: Database, seqs: readonly number[]): Map<number, number> {
+  const dlBySeq = new Map<number, number>();
+  if (seqs.length === 0) return dlBySeq;
+  try {
+    for (const row of db.all<{ id: number; sz: Uint8Array }>(
+      "SELECT id, sz FROM passages_fts_docsize WHERE id IN (SELECT value FROM json_each(?))",
+      [JSON.stringify(seqs)],
+    )) {
+      const dl = readFtsVarints(row.sz)[0];
+      if (dl !== undefined && dl > 0) dlBySeq.set(row.id, dl);
     }
-    if (matched) count += 1;
+  } catch {
+    // Missing shadow table falls back to avgdl (scale factor 1).
   }
-  return count;
-}
-
-interface QueryTermTokens {
-  readonly term: string;
-  readonly tokens: readonly string[];
-}
-
-function bm25Sum(
-  tokens: readonly string[],
-  avgdl: number,
-  terms: readonly QueryTermTokens[],
-  idfByTerm: ReadonlyMap<string, number>,
-): { score: number; matched: boolean } {
-  let score = 0;
-  let matched = false;
-  const norm = 1 - CHECK_BM25_B + CHECK_BM25_B * (tokens.length / Math.max(1, avgdl));
-  for (const { term, tokens: phrase } of terms) {
-    const tf = countOccurrences(tokens, phrase);
-    if (tf <= 0) continue;
-    matched = true;
-    const idf = idfByTerm.get(term) ?? 0;
-    score += idf * ((tf * (CHECK_BM25_K1 + 1)) / (tf + CHECK_BM25_K1 * norm));
-  }
-  return { score, matched };
-}
-
-function smoothIdf(total: number, df: number): number {
-  return Math.log(1 + (total - df + 0.5) / (df + 0.5));
+  return dlBySeq;
 }
 
 interface CandidateHit {
   seq: number;
+  position: number;
+  rawScore: number;
   score: number;
 }
 
-function insertBounded(list: CandidateHit[], seq: number, score: number): void {
+function isBetterHit(a: CandidateHit, b: CandidateHit): boolean {
+  return (
+    a.score < b.score ||
+    (a.score === b.score &&
+      (a.position < b.position || (a.position === b.position && a.seq < b.seq)))
+  );
+}
+
+function insertBounded(list: CandidateHit[], hit: CandidateHit): void {
   if (list.length < PASSAGES_PER_CANDIDATE_DOCUMENT) {
-    list.push({ seq, score });
+    list.push(hit);
   } else {
     const tail = list[list.length - 1];
-    if (!tail || score >= tail.score) return;
-    list[list.length - 1] = { seq, score };
+    if (!tail || !isBetterHit(hit, tail)) return;
+    list[list.length - 1] = hit;
   }
   for (let i = list.length - 1; i > 0; i -= 1) {
     const cur = list[i];
     const prev = list[i - 1];
-    if (!cur || !prev || cur.score >= prev.score) break;
+    if (!cur || !prev || !isBetterHit(cur, prev)) break;
     list[i - 1] = cur;
     list[i] = prev;
   }
@@ -169,14 +136,21 @@ function inScopeOwners(cat: PassageCatalog, scopeMask: Uint8Array | null): Int32
   return ownerOf;
 }
 
+interface GatheredDocument {
+  documentId: string;
+  nameBonus: number;
+  hits: readonly CandidateHit[];
+}
+
 function gatherCandidates(
   db: Database,
   match: string,
   cat: PassageCatalog,
   documentIds: readonly string[] | undefined,
-): { docIds: string[]; seqs: number[] } {
+): GatheredDocument[] {
   const n = cat.docIds.length;
   let scopeMask: Uint8Array | null = null;
+  let scopeOwnerIndices: number[] | null = null;
   if (documentIds !== undefined) {
     scopeMask = new Uint8Array(n);
     for (const id of documentIds) {
@@ -184,8 +158,22 @@ function gatherCandidates(
       if (idx !== undefined) scopeMask[idx] = 1;
     }
   }
-  // Deduplicate identical files within scope so copies neither inflate df nor consume candidate slots.
+  // Deduplicate identical files within scope so copies do not consume candidate Document slots.
   const ownerOf = inScopeOwners(cat, scopeMask);
+  if (scopeMask !== null) {
+    scopeOwnerIndices = [];
+    for (let d = 0; d < n; d += 1) {
+      if (
+        scopeMask[d] !== 0 &&
+        (!ownerOf || ownerOf[d] === d) &&
+        (cat.firstSeqOfDoc[d] ?? -1) >= 0
+      ) {
+        scopeOwnerIndices.push(d);
+      }
+    }
+    if (scopeOwnerIndices.length === 0) return [];
+  }
+
   const nameScore = new Float64Array(n);
   const nameTouched: number[] = [];
   const onName = (rowid: number, score: number): void => {
@@ -202,60 +190,93 @@ function gatherCandidates(
   const docSeen = new Uint8Array(n);
   const touchedDocs: number[] = [];
   const topByDoc = new Map<number, CandidateHit[]>();
-  const record = (owner: number, seq: number, score: number): void => {
+  const record = (owner: number, seq: number, rawScore: number, score: number): void => {
+    const hit: CandidateHit = { seq, position: cat.posOf(seq), rawScore, score };
     if (docSeen[owner] === 0) {
       docSeen[owner] = 1;
       bestDocScore[owner] = score;
       touchedDocs.push(owner);
-      topByDoc.set(owner, [{ seq, score }]);
+      topByDoc.set(owner, [hit]);
       return;
     }
     if (score < (bestDocScore[owner] ?? 0)) bestDocScore[owner] = score;
     const list = topByDoc.get(owner);
-    if (list) insertBounded(list, seq, score);
+    if (list) insertBounded(list, hit);
   };
   const onPassage = (seq: number, rawScore: number): void => {
     const d = cat.docOf(seq);
     if (d < 0 || (scopeMask !== null && scopeMask[d] === 0)) return;
     if (ownerOf && ownerOf[d] !== d) return;
-    record(d, seq, rawScore + (nameScore[d] ?? 0));
+    record(d, seq, rawScore, rawScore + (nameScore[d] ?? 0));
   };
 
   const nameSql =
     "SELECT rowid, bm25(document_names_fts) AS score FROM document_names_fts WHERE document_names_fts MATCH ?";
-  const passageSql =
-    "SELECT rowid AS seq, bm25(passages_fts) AS score FROM passages_fts WHERE passages_fts MATCH ?";
   if (db.eachRow) {
     db.eachRow(nameSql, [match], (row) => onName(Number(row[0]), Number(row[1])));
-    db.eachRow(passageSql, [match], (row) => onPassage(Number(row[0]), Number(row[1])));
   } else {
     for (const r of db.all<{ rowid: number; score: number }>(nameSql, [match]))
       onName(r.rowid, r.score);
-    for (const r of db.all<{ seq: number; score: number }>(passageSql, [match]))
-      onPassage(r.seq, r.score);
   }
+
+  // Bound Passage scans by scope when the scope is a small share of the Library, matching rankedPage.
+  if (scopeOwnerIndices !== null && scopeOwnerIndices.length * 4 < cat.docsWithPassagesCount) {
+    let minSeq = Number.MAX_SAFE_INTEGER;
+    let maxSeq = -1;
+    const ownerIds: string[] = [];
+    for (const d of scopeOwnerIndices) {
+      const id = cat.docIds[d];
+      if (id !== undefined) ownerIds.push(id);
+      const lo = cat.minSeqOfDoc[d] ?? Number.MAX_SAFE_INTEGER;
+      const hi = cat.maxSeqOfDoc[d] ?? -1;
+      if (lo < minSeq) minSeq = lo;
+      if (hi > maxSeq) maxSeq = hi;
+    }
+    if (maxSeq >= minSeq && ownerIds.length > 0) {
+      const scopedSql =
+        "SELECT p.seq, bm25(passages_fts) AS score FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid WHERE passages_fts MATCH ?1 AND passages_fts.rowid BETWEEN ?2 AND ?3 AND p.deleted_at IS NULL AND p.document_id IN (SELECT value FROM json_each(?4))";
+      const params = [match, minSeq, maxSeq, JSON.stringify(ownerIds)];
+      if (db.eachRow) {
+        db.eachRow(scopedSql, params, (row) => onPassage(Number(row[0]), Number(row[1])));
+      } else {
+        for (const r of db.all<{ seq: number; score: number }>(scopedSql, params))
+          onPassage(r.seq, r.score);
+      }
+    }
+  } else {
+    const passageSql =
+      "SELECT rowid AS seq, bm25(passages_fts) AS score FROM passages_fts WHERE passages_fts MATCH ?";
+    if (db.eachRow) {
+      db.eachRow(passageSql, [match], (row) => onPassage(Number(row[0]), Number(row[1])));
+    } else {
+      for (const r of db.all<{ seq: number; score: number }>(passageSql, [match]))
+        onPassage(r.seq, r.score);
+    }
+  }
+
   for (const owner of nameTouched) {
     if (docSeen[owner] !== 0) continue;
     const firstSeq = cat.firstSeqOfDoc[owner] ?? -1;
-    if (firstSeq >= 0) record(owner, firstSeq, nameScore[owner] ?? 0);
+    if (firstSeq >= 0) record(owner, firstSeq, 0, nameScore[owner] ?? 0);
   }
 
   touchedDocs.sort((a, b) => (bestDocScore[a] ?? 0) - (bestDocScore[b] ?? 0) || a - b);
-  const docIds: string[] = [];
-  const seqs: number[] = [];
+  const docs: GatheredDocument[] = [];
   for (const d of touchedDocs.slice(0, MAX_CANDIDATE_DOCUMENTS)) {
-    const id = cat.docIds[d];
-    if (id === undefined) continue;
-    docIds.push(id);
-    for (const hit of topByDoc.get(d) ?? []) seqs.push(hit.seq);
+    const documentId = cat.docIds[d];
+    const hits = topByDoc.get(d);
+    if (documentId === undefined || !hits || hits.length === 0) continue;
+    const ns = nameScore[d] ?? 0;
+    docs.push({ documentId, nameBonus: ns < 0 ? -ns : 0, hits });
   }
-  return { docIds, seqs };
+  return docs;
 }
 
 /**
  * Ranks live Passages for a Check sentence within `documentIds` (or the whole Library when
- * omitted) using one BM25 scoring function with weights from the matching in-scope candidate
- * Documents, returning up to `limit` Passage `seq`s best first.
+ * omitted): orders candidate Documents by FTS5 BM25 rescaled to mild length normalization
+ * (`CHECK_BM25_B`) plus Document-name BM25, while keeping FTS5's Passage order inside each
+ * Document, returning up to `limit` Passage `seq`s best first.
  */
 export function checkKeywordSearch(
   db: Database,
@@ -265,74 +286,50 @@ export function checkKeywordSearch(
 ): number[] {
   if (limit <= 0 || (documentIds !== undefined && documentIds.length === 0)) return [];
   const match = keywordQuery(query);
-  const terms = keywordTerms(query);
-  if (!match || terms.length === 0) return [];
+  if (!match) return [];
 
   const stamp = documentDataStamp(db);
   const cat = passageCatalog(db, stamp);
-  const { docIds, seqs } = gatherCandidates(db, match, cat, documentIds);
-  if (docIds.length === 0 || seqs.length === 0) return [];
+  const docs = gatherCandidates(db, match, cat, documentIds);
+  if (docs.length === 0) return [];
 
-  const rows = db.all<{ seq: number; documentId: string; position: number; text: string }>(
-    "SELECT seq, document_id AS documentId, position, text FROM passages WHERE seq IN (SELECT value FROM json_each(?))",
-    [JSON.stringify(seqs)],
-  );
-  const nameRows = db.all<{ documentId: string; text: string }>(
-    "SELECT document_id AS documentId, text FROM document_names_fts WHERE document_id IN (SELECT value FROM json_each(?))",
-    [JSON.stringify(docIds)],
-  );
-
-  const termTokens: QueryTermTokens[] = terms.map((term) => ({
-    term,
-    tokens: tokensFor(term),
-  }));
-  const tokenized = rows.map((row) => ({
-    ...row,
-    tokens: cachedTokens(db, stamp, row.seq, () => tokensFor(row.text)),
-  }));
-  const byDoc = new Map<string, typeof tokenized>();
-  let totalPassageTokens = 0;
-  for (const passage of tokenized) {
-    totalPassageTokens += passage.tokens.length;
-    const list = byDoc.get(passage.documentId) ?? [];
-    list.push(passage);
-    byDoc.set(passage.documentId, list);
-  }
-  const avgdl = totalPassageTokens / Math.max(1, tokenized.length);
-
-  const textIdf = new Map<string, number>();
-  for (const { term, tokens } of termTokens) {
-    let df = 0;
-    for (const id of docIds) {
-      if ((byDoc.get(id) ?? []).some((p) => countOccurrences(p.tokens, tokens) > 0)) df += 1;
+  const avgdl = passagesFtsAvgdl(db, stamp);
+  const textSeqs: number[] = [];
+  for (const doc of docs) {
+    for (const hit of doc.hits) {
+      if (hit.rawScore < 0) textSeqs.push(hit.seq);
     }
-    textIdf.set(term, smoothIdf(docIds.length, df));
   }
-
-  const tokenizedNames = nameRows.map((row) => ({
-    documentId: row.documentId,
-    tokens: foldWordTokens(row.text),
-  }));
-  const nameCount = Math.max(1, tokenizedNames.length);
-  const avgNameLen = tokenizedNames.reduce((sum, each) => sum + each.tokens.length, 0) / nameCount;
-  const nameIdf = new Map<string, number>();
-  for (const { term, tokens } of termTokens) {
-    let df = 0;
-    for (const each of tokenizedNames) if (countOccurrences(each.tokens, tokens) > 0) df += 1;
-    nameIdf.set(term, smoothIdf(nameCount, df));
-  }
-  const nameScores = new Map<string, number>();
-  for (const each of tokenizedNames) {
-    const { score } = bm25Sum(each.tokens, avgNameLen, termTokens, nameIdf);
-    if (score > 0) nameScores.set(each.documentId, DOCUMENT_NAME_WEIGHT * score);
-  }
+  const dlBySeq = passageTokenLengths(db, textSeqs);
 
   const scored: { seq: number; position: number; score: number }[] = [];
-  for (const passage of tokenized) {
-    const { score, matched } = bm25Sum(passage.tokens, avgdl, termTokens, textIdf);
-    const nameBonus = nameScores.get(passage.documentId) ?? 0;
-    if (matched || nameBonus > 0) {
-      scored.push({ seq: passage.seq, position: passage.position, score: score + nameBonus });
+  for (const doc of docs) {
+    let docTopRescaled = 0;
+    let docTopFts = 0;
+    for (const hit of doc.hits) {
+      const ftsPos = hit.rawScore < 0 ? -hit.rawScore : 0;
+      if (ftsPos > docTopFts) docTopFts = ftsPos;
+      let textScore = 0;
+      if (ftsPos > 0) {
+        const dl = dlBySeq.get(hit.seq) ?? avgdl;
+        const ratio = dl / avgdl;
+        const norm75 = 1 - FTS5_BM25_B + FTS5_BM25_B * ratio;
+        const normCheck = 1 - CHECK_BM25_B + CHECK_BM25_B * ratio;
+        // Exact for tf = 1; rescaling the summed FTS5 score approximates tf > 1 terms within a few percent.
+        textScore = ftsPos * ((1 + CHECK_BM25_K1 * norm75) / (1 + CHECK_BM25_K1 * normCheck));
+      }
+      const total = textScore + doc.nameBonus;
+      if (total > docTopRescaled) docTopRescaled = total;
+    }
+    if (docTopRescaled <= 0) continue;
+    for (const hit of doc.hits) {
+      const ftsPos = hit.rawScore < 0 ? -hit.rawScore : 0;
+      if (ftsPos <= 0 && doc.nameBonus <= 0) continue;
+      scored.push({
+        seq: hit.seq,
+        position: hit.position,
+        score: docTopRescaled - (docTopFts - ftsPos),
+      });
     }
   }
   scored.sort((a, b) => b.score - a.score || a.position - b.position || a.seq - b.seq);

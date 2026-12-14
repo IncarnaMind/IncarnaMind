@@ -2330,8 +2330,8 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     log: adapters.log ?? silentLogger,
     leaveOutOwnFiles: () => settings.get().user.leaveOutOwnFiles,
-    search: (query, options) =>
-      (options.rerank ? documents.searchCheckPassages : documents.searchTool)(query, {
+    search: (query, { checkRank, ...options }) =>
+      (checkRank ? documents.searchCheckPassages : documents.searchTool)(query, {
         ...options,
         rerank: options.rerank ?? timedRerank(adapters.reranker ?? rerank.active()),
       }),

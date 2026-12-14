@@ -267,6 +267,15 @@ export interface SearchToolOptions {
   background?: boolean;
 }
 
+/** Options `evidence` passes to its `search` dependency: search Tool options plus explicit ranker choice. */
+export type EvidenceSearchToolOptions = Pick<
+  SearchToolOptions,
+  "documentIds" | "parameters" | "signal" | "rerank"
+> & {
+  /** Uses Check-scoped Document ranking (`searchCheckPassages`) rather than Answer search. */
+  checkRank?: boolean;
+};
+
 /**
  * Runs the document-search Tool: the Passages to give the model for `query`,
  * grouped by Document (the best Document first) and in reading order within one.
@@ -374,8 +383,8 @@ export interface HybridSearchSources {
 
 /**
  * Wires hybrid candidate ranking (fusion + optional reranker) into `searchDocumentsTool` and
- * `bestPassages`, so Answers and Check searches share the exact same pipeline with their own
- * keyword ranker (#4346).
+ * `best`, so Answers and Check searches share the exact same pipeline with their own keyword
+ * ranker (#4346).
  */
 export function createHybridToolSearch(sources: HybridSearchSources) {
   const scored = (hits: readonly { seq: number; score: number }[]): SearchCandidate[] => {
