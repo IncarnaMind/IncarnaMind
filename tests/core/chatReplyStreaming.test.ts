@@ -66,7 +66,9 @@ describe("trimIncompleteCitationTail", () => {
     expect(trimIncompleteCitationTail("Fact [:1.2ab]")).toBe("Fact [:1.2ab]");
     expect(trimIncompleteCitationTail("Code `[:1.2a`")).toBe("Code `[:1.2a`");
     expect(trimIncompleteCitationTail("Code `[:1.2a")).toBe("Code");
-    expect(trimIncompleteCitationTail("Code `[:1.2a", { landed: true })).toBe("Code `[:1.2a");
+    expect(trimIncompleteCitationTail("Code `[:1.2a", { landed: true })).toBe("Code");
+    expect(trimIncompleteCitationTail("Fact `[:1.2ab]", { landed: true })).toBe("Fact");
+    expect(trimIncompleteCitationTail("Code `[", { landed: true })).toBe("Code `[");
     expect(trimIncompleteCitationTail("Code `[:1.2ab] + x")).toBe("Code `[:1.2ab] + x");
     expect(trimIncompleteCitationTail("Code `a[:1]")).toBe("Code `a[:1]");
     expect(trimIncompleteCitationTail("```txt\n[:1.2a")).toBe("```txt\n[:1.2a");

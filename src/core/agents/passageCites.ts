@@ -1070,6 +1070,10 @@ export function createPassageCiteRegistry(options?: {
       return 10 ** String(maxNumber).length - 1;
     },
 
+    /** Monotonic version for this pairing's issued handles, so preview caches drop stale misses. */
+    issuedVersion: (id: string) =>
+      (perPairing.get(id)?.nextNumber ?? 0) + (perPairing.get(id)?.byHandle.size ?? 0),
+
     forgetPairing(pairingId: string, at?: string): void {
       const store = perPairing.get(pairingId);
       if (store) {

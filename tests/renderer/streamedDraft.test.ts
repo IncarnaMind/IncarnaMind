@@ -1476,11 +1476,11 @@ describe("Short Citation handles in a streamed Note draft (#4153)", () => {
     ]);
   });
 
-  // protects=inside code a complete handle stays literal and only a half-typed one is held back, as the write leaves code untouched (#4153); fails_when=code loses a handle or shows half of one
+  // protects=inside code a complete handle among other code stays literal and only a half-typed one is held back, while standalone wrapped handles are hidden in the draft as the write resolves them (#4153, #4383); fails_when=code loses a handle among other code, shows half of one, or flashes standalone wrapped handles or a lone trailing backtick
   it("keeps handles in code literal and holds back only a half-typed one", () => {
     const dom = draftOf("c1:handle-code");
-    dom.append("Write `[:1.2ka]` after it.\n\n```\nx = [:81.2");
-    expect(dom.root.querySelector("p code")?.textContent).toBe("[:1.2ka]");
+    dom.append("Write `x = [:1.2ka]` after it.\n\n```\nx = [:81.2");
+    expect(dom.root.querySelector("p code")?.textContent).toBe("x = [:1.2ka]");
     const code = () => dom.root.querySelector(".code-block code")?.textContent;
     expect(code()).toBe("x = ");
 
@@ -1495,5 +1495,24 @@ describe("Short Citation handles in a streamed Note draft (#4153)", () => {
 
     dom.append("3ab]\n```\n");
     expect(code()).toBe("x = [:81.2qq] + y[:3]\n[:12.3ab]");
+  });
+
+  // protects=wrapped standalone handles, wrapped lists, and wrapped passage quote tags do not flash as inline code while a Note draft streams, and half-typed wrapped handles never leave a lone backtick (#4383); fails_when=backtick-wrapped handles or a stray trailing backtick appear in streamed draft text
+  it("strips wrapped handles, lists, and quote tags and holds back half-typed wrapped handles without a lone backtick (#4383)", () => {
+    expect(stripStreamedCitations("Ferries sailed `[:1.2ka]`.", false)).toBe("Ferries sailed.");
+    expect(stripStreamedCitations("Ferries sailed `[:1.2ka, 1.3ab]`.", false)).toBe(
+      "Ferries sailed.",
+    );
+    expect(stripStreamedCitations("Ferries sailed `[cite:p-1: exact quote]`.", false)).toBe(
+      "Ferries sailed.",
+    );
+    expect(stripStreamedCitations("Ferries sailed `[cite:abc12345]`.", false)).toBe(
+      "Ferries sailed.",
+    );
+    expect(stripStreamedCitations("Ferries sailed `[:1.2", true)).toBe("Ferries sailed");
+    expect(stripStreamedCitations("Ferries sailed `[:1.2ka]", true)).toBe("Ferries sailed");
+    expect(stripStreamedCitations("Code `a[:1]` and `[:1.2ka] + x` stay.", false)).toBe(
+      "Code `a[:1]` and `[:1.2ka] + x` stay.",
+    );
   });
 });

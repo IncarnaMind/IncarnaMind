@@ -1,28 +1,30 @@
 /**
- * Code-span Citation handle rule and streaming tail trimming (#4380):
- * An inline code span counts as a Citation handle only when its entire CommonMark content is a
- * single sentence handle (`[:P.Sxx]` or `[cite:xxxxxx.S]`) that this conversation was given.
- * Every other code span stays literal. Shared by writes, replies, and streaming tail trimming.
+ * Code-span Citation handle rule and streaming tail trimming (#4380, #4383):
+ * An inline code span counts as a Citation tag only when its entire CommonMark content is a
+ * single sentence handle, handle list/range, or passage quote tag whose handles/Passage this
+ * conversation was given. Every other code span stays literal. Shared by writes, deck changes,
+ * replies, streamed drafts, and streaming tail trimming.
  */
 
-import type { ParsedInlineTag, SentenceRef } from "./inlineCitations";
+import type { SentenceRef } from "./inlineCitations";
 
 export const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})([^\n]*)/;
 const MAX_SHORT_TAG_LENGTH = 600;
 const STREAMING_SHORT_PREFIX = /^[ \t]*\d[ \t\d.,，、;；:a-zA-Z_-]*$/;
-const WRAPPED_SHORT_TAG = /^\[:([1-9]\d{0,8})\.([1-9]\d{0,4})([a-z]{2})\]$/;
-const WRAPPED_LEGACY_TAG = /^\[cite:([a-z2-9]{5,6})\.([1-9]\d{0,4})\]$/;
-const WRAPPED_SHORT_INCOMPLETE = /^\[:(?:[1-9]\d{0,8}(?:\.(?:[1-9]\d{0,4}[a-z]{0,2})?)?)?$/;
-const WRAPPED_LEGACY_INCOMPLETE =
-  /^\[(?:c|ci|cit|cite|cite:(?:[a-z2-9]{0,6}|[a-z2-9]{5,6}\.(?:[1-9]\d{0,4})?))$/;
 
 export interface InlineScanOptions {
   /**
-   * When present, an inline code span whose entire CommonMark content is a single sentence handle
-   * for which this predicate returns true counts as that handle; every other code span stays
-   * literal (#4380).
+   * When present, an inline code span whose entire CommonMark content is a sentence handle or
+   * list/range of sentence handles where every handle passes this predicate counts as that tag;
+   * every other code span stays literal (#4380, #4383).
    */
   isGivenCodeSpanHandle?: (ref: SentenceRef) => boolean;
+  /**
+   * When present, an inline code span whose entire CommonMark content is a passage quote tag
+   * (`[cite:passageId: exact quote]`) whose Passage ref passes this predicate counts as that tag;
+   * every other code span stays literal (#4383).
+   */
+  isGivenCodeSpanPassage?: (ref: string) => boolean;
 }
 
 export function isEscaped(source: string, at: number): boolean {
@@ -49,12 +51,25 @@ export function endOfFence(source: string, from: number, char: string, length: n
 }
 
 export function endOfCodeSpan(source: string, from: number, ticks: number): number {
+  const len = source.length;
+  if (ticks === 1) {
+    for (let i = from; i < len; i++) {
+      const c = source.charCodeAt(i);
+      if (c === 96) {
+        if (source.charCodeAt(i + 1) !== 96) return i + 1;
+        while (i + 1 < len && source.charCodeAt(i + 1) === 96) i++;
+      } else if (c === 10 && source.charCodeAt(i + 1) === 10) {
+        return -1;
+      }
+    }
+    return -1;
+  }
   let at = from;
-  while (at < source.length) {
-    if (source[at] === "\n" && source[at + 1] === "\n") return -1;
-    if (source[at] === "`") {
+  while (at < len) {
+    if (source.charCodeAt(at) === 10 && source.charCodeAt(at + 1) === 10) return -1;
+    if (source.charCodeAt(at) === 96) {
       let run = 0;
-      while (at + run < source.length && source[at + run] === "`") run++;
+      while (at + run < len && source.charCodeAt(at + run) === 96) run++;
       if (run === ticks) return at + run;
       at += run;
       continue;
@@ -69,7 +84,7 @@ export function endOfCodeSpan(source: string, from: number, ticks: number): numb
  * begins and ends with a space (and is not all spaces) one space is stripped from each end.
  */
 export function codeSpanContent(raw: string): string {
-  const normalized = raw.replace(/\r?\n/g, " ");
+  const normalized = raw.includes("\n") || raw.includes("\r") ? raw.replace(/\r?\n/g, " ") : raw;
   if (
     normalized.length >= 2 &&
     normalized.startsWith(" ") &&
@@ -81,53 +96,40 @@ export function codeSpanContent(raw: string): string {
   return normalized;
 }
 
-/**
- * Parses an inline code span's inner text as a single sentence handle when its whole CommonMark
- * content is one handle that `isGiven` confirms this conversation was given.
- */
-export function matchCodeSpanHandle(
-  rawInner: string,
-  isGiven: (ref: SentenceRef) => boolean,
-): ParsedInlineTag | null {
-  const content = codeSpanContent(rawInner);
-  const shortMatch = WRAPPED_SHORT_TAG.exec(content);
-  if (shortMatch?.[1] && shortMatch[2] && shortMatch[3]) {
-    const ref: SentenceRef = {
-      handle: shortMatch[1],
-      index: Number(shortMatch[2]),
-      passageNumber: Number(shortMatch[1]),
-      check: shortMatch[3],
-    };
-    return isGiven(ref) ? { kind: "sentence", ...ref, raw: content } : null;
+function closingBracketOf(body: string): number {
+  let depth = 0;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === "[" && !isEscaped(body, i)) {
+      depth++;
+    } else if (ch === "]" && !isEscaped(body, i)) {
+      depth--;
+      if (depth === 0) return i;
+    }
   }
-  const legacyMatch = WRAPPED_LEGACY_TAG.exec(content);
-  if (legacyMatch?.[1] && legacyMatch[2]) {
-    const ref: SentenceRef = {
-      handle: legacyMatch[1],
-      index: Number(legacyMatch[2]),
-    };
-    return isGiven(ref) ? { kind: "sentence", ...ref, raw: content } : null;
-  }
-  return null;
+  return -1;
 }
 
 /**
- * Whether an unclosed inline code span's trailing text (after `ticks` opening backticks) can still
- * become a single wrapped sentence handle once its closing backticks arrive (#4380).
+ * Whether an unclosed inline code span's trailing text (after `ticks` opening backticks) is a
+ * wrapped Citation tag still awaiting its closing backticks (or cut off mid-tag) (#4380, #4383).
  */
-export function isIncompleteWrappedHandle(afterTicks: string, ticks: number): boolean {
+export function isIncompleteWrappedTag(
+  afterTicks: string,
+  ticks: number,
+  isCompleteTag: (tag: string) => boolean,
+  options?: { landed?: boolean },
+): boolean {
   if (afterTicks.includes("\n") || afterTicks.includes("\r")) return false;
   const hasLeadingSpace = afterTicks.startsWith(" ");
   const body = hasLeadingSpace ? afterTicks.slice(1) : afterTicks;
-  if (body === "") return false;
-  if (!body.includes("]")) {
-    return (
-      body === "[" || WRAPPED_SHORT_INCOMPLETE.test(body) || WRAPPED_LEGACY_INCOMPLETE.test(body)
-    );
+  if (body === "" || !body.startsWith("[")) return false;
+  const closeBracket = closingBracketOf(body);
+  if (closeBracket === -1) {
+    return isIncompleteCitationPrefix(body, options);
   }
-  const closeBracket = body.indexOf("]");
   const tag = body.slice(0, closeBracket + 1);
-  if (!WRAPPED_SHORT_TAG.test(tag) && !WRAPPED_LEGACY_TAG.test(tag)) return false;
+  if (!isCompleteTag(tag)) return false;
   let rest = body.slice(closeBracket + 1);
   if (hasLeadingSpace && rest.startsWith(" ")) rest = rest.slice(1);
   return rest.length < ticks && /^`*$/.test(rest);
@@ -146,11 +148,15 @@ export function isIncompleteCitationPrefix(tail: string, options?: { landed?: bo
 /**
  * Trims an unfinished trailing citation handle or `[cite:...` prefix at the end of a streaming
  * reply (outside fenced code blocks and literal inline code spans, while holding back an unclosed
- * code span that can still become one wrapped handle) so raw handle fragments never appear while
- * tokens arrive. Complete handles and non-citation brackets stay intact; when `landed` is true, a
- * bare literal trailing `[` or unclosed code span stays intact too.
+ * code span that is a wrapped handle/list/quote tag so neither raw fragments nor stray backticks
+ * appear while streaming or on landing, #4380, #4383). Complete handles and non-citation brackets
+ * stay intact; when `landed` is true, a bare literal trailing `[` stays intact too.
  */
-export function trimIncompleteCitationTail(source: string, options?: { landed?: boolean }): string {
+export function trimIncompleteTail(
+  source: string,
+  isCompleteTag: (tag: string) => boolean,
+  options?: { landed?: boolean },
+): string {
   if (!source.includes("[")) return source;
   const trimFrom = (openPos: number): string => {
     let cut = openPos;
@@ -205,7 +211,7 @@ export function trimIncompleteCitationTail(source: string, options?: { landed?: 
         at = close;
         continue;
       }
-      if (!options?.landed && isIncompleteWrappedHandle(source.slice(at + ticks), ticks)) {
+      if (isIncompleteWrappedTag(source.slice(at + ticks), ticks, isCompleteTag, options)) {
         return trimFrom(at);
       }
       return source;

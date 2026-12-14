@@ -313,7 +313,12 @@ import {
   type SilentPreloadState,
 } from "./preloadCheckTask";
 import { type AgentPreloadAccess, createAccessPreloadStates } from "./preloadMeetingTranscript";
-import { previewScopeStamp, rememberPreviewResult, syncPreviewCache } from "./previewCitationCache";
+import {
+  buildCodeSpanScanOptions,
+  previewScopeStamp,
+  rememberPreviewResult,
+  syncPreviewCache,
+} from "./previewCitationCache";
 import {
   ChangeRefused,
   type CitedToken,
@@ -8615,16 +8620,20 @@ export function createAgentAccess(
   const codeSpanHandleOptions = (
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
-  ): InlineScanOptions => ({
-    isGivenCodeSpanHandle: (ref) => {
-      const looked = resolvePassageCite(pairing, inScope, ref, false);
-      if (looked.status !== "ok") return false;
-      const found = handledPassage(pairing, inScope, looked);
-      return (
-        found !== null && found !== "changed" && !isNotCitedPlace(found.passageId, looked.place)
-      );
-    },
-  });
+    previewCache?: Map<string, Citation | null>,
+  ): InlineScanOptions =>
+    buildCodeSpanScanOptions({
+      pairingId: pairing.id,
+      inScope,
+      previewCache,
+      passageCites,
+      resolveHandle: (ref) => resolvePassageCite(pairing, inScope, ref, false),
+      handledPassage: (looked) => handledPassage(pairing, inScope, looked),
+      snapshot: (id, place) => passageSnapshot(pairing, inScope, id, place),
+      findPassageInScope: (ref) => findPassageInScope(pairing, inScope, ref),
+      isNotCitedPlace,
+      notCited: deps.notCited,
+    });
 
   /**
    * Synchronously confirms sentence handles (`[cite:<handle>.<n>]`, lists, ranges), inline Passage
@@ -10003,6 +10012,8 @@ export function createAgentAccess(
       if (!kept || !usable(inScope, kept.documentId)) return null;
       return kept;
     },
+    codeSpanScanOptions: (pairing) =>
+      codeSpanHandleOptions(pairing, new Set(scopeOf(pairing, undefined))),
     propose: (input) => {
       if (!deps.proposeDeckChanges) {
         throw new AgentRefusedError("invalid", t("agents.deck.notAvailable"));
@@ -10418,7 +10429,8 @@ export function createAgentAccess(
     const inScope = new Set(scopeIds);
     let stamp: string | null = null;
     if (!persist && cache) {
-      stamp = previewScopeStamp(scopeIds, deps.liveDocuments());
+      const issued = passageCites.issuedVersion(pairing.id);
+      stamp = previewScopeStamp(scopeIds, deps.liveDocuments(), issued);
       const cachedResult = syncPreviewCache(cache, stamp, safe, deps.notCited);
       if (cachedResult) return cachedResult;
     }
@@ -10517,7 +10529,7 @@ export function createAgentAccess(
       return emitCitation(key, citation, citation.check === "found");
     };
 
-    const scanOptions = codeSpanHandleOptions(pairing, inScope);
+    const scanOptions = codeSpanHandleOptions(pairing, inScope, persist ? undefined : cache);
     const rewritten =
       rewriteInlineQuoteTags(
         [safe],
