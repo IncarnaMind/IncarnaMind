@@ -7,15 +7,18 @@
  * - Non-workbook Notes keep FIRST_DRAW = 3 and NEXT_DRAW = 10 unchanged.
  */
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fitWorkbookCheckPassages } from "../../src/core/agents/fitWorkbookPassages";
+import * as resultBound from "../../src/core/agents/resultBound";
 import { ANTIGRAVITY_RESULT_BYTES, RESULT_BYTES } from "../../src/core/agents/resultBound";
 import {
   alignWorkbookRowBoundary,
   WORKBOOK_CELL_PAGE_CAP,
+  WORKBOOK_EVIDENCE_OMITTED_NOTE,
   workbookRowKeyOf,
 } from "../../src/core/agents/workbookPageSize";
 import {
+  resolveCheckTaskPassages,
   resolveWorkbookRowPassages,
   stripCiteMarkers,
   workbookPassagesCoverCell,
@@ -1322,4 +1325,564 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       true,
     );
   }, 60_000);
+
+  it("never exceeds the bound or silently drops required Passages across 5,000 random fitWorkbookCheckPassages cases and the minimal 2-cell case", () => {
+    const jsonBytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
+    const build = (
+      sentences: unknown[],
+      passages: unknown[],
+      _f: unknown[],
+      omitted?: boolean,
+    ) => ({
+      task: "t",
+      sentences,
+      passages,
+      how: omitted ? `rules\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : "rules",
+    });
+
+    // Minimal repro: two cells, Passages A and B of 600 B each, cell 2 needs only A, bound 902.
+    const makePass = (id: string, len: number) => ({
+      passageId: id,
+      documentId: `d${id}`,
+      document: `Doc${id}`,
+      location: `§ ${id}`,
+      text: `Terminal T0 ${"x".repeat(len)}`,
+    });
+    const pA = makePass("A", 600);
+    const pB = makePass("B", 600);
+    const s1 = { n: 1, text: "42", cell: "S!B2", row: "Terminal T0" };
+    const s2 = { n: 2, text: "55", cell: "S!C2", row: "Terminal T0" };
+    const minBound = jsonBytes(
+      build(
+        [
+          { ...s1, passages: ["P1"] },
+          { ...s2, passages: ["P1"] },
+        ],
+        [{ ref: "P1", ...pA }],
+        [],
+        false,
+      ),
+    );
+    const minRes = fitWorkbookCheckPassages(
+      [
+        { sentence: s1, passages: [pA, pB], cites: [], required: new Set([pA, pB]) },
+        { sentence: s2, passages: [pA], cites: [], required: new Set([pA]) },
+      ],
+      build,
+      new Map(),
+      () => true,
+      (v) => jsonBytes(v) <= minBound,
+      true,
+    );
+    const minOut = build(minRes.sentences, minRes.passages, [], minRes.evidenceOmitted === true);
+    expect(jsonBytes(minOut)).toBeLessThanOrEqual(minBound);
+    expect(minRes.evidenceOmitted).toBe(true);
+
+    // Property test over 5,000 deterministic seeded random cases.
+    let seed = 12345;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const ri = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+    for (let t = 0; t < 5000; t += 1) {
+      const ncells = ri(1, 7);
+      const perRow = ri(1, 4);
+      const pool = Array.from({ length: ri(2, 9) }, (_, i) => ({
+        passageId: `p${i}`,
+        documentId: `d${i % 4}`,
+        document: `Doc${i % 4}`,
+        location: `§ ${i}`,
+        text: `Terminal T${i} ${"x".repeat(ri(100, 2600))}`,
+      }));
+      const found = Array.from({ length: ncells }, (_, c) => {
+        const k = ri(1, Math.min(6, pool.length));
+        const chosen = [...pool].sort(() => rnd() - 0.5).slice(0, k);
+        const req = new Set(chosen.filter(() => rnd() < 0.7));
+        const row = Math.floor(c / perRow);
+        return {
+          sentence: {
+            n: c + 1,
+            text: String(c),
+            cell: `S!${String.fromCharCode(66 + (c % perRow))}${row + 2}`,
+            row: `Terminal T${row}`,
+          },
+          passages: chosen,
+          cites: [],
+          required: req,
+        };
+      });
+      const bound = ri(900, 14000);
+      const allow = rnd() < 0.5;
+      const res = fitWorkbookCheckPassages(
+        found,
+        build,
+        new Map(),
+        () => true,
+        (v) => jsonBytes(v) <= bound,
+        allow,
+      );
+      if (res.sentences.length === 0) continue;
+      const out = build(res.sentences, res.passages, [], res.evidenceOmitted === true);
+      expect(jsonBytes(out), `case ${t} exceeded bound ${bound}`).toBeLessThanOrEqual(bound);
+      const ids = res.passages.map((p) => p.passageId);
+      expect(new Set(ids).size, `case ${t} duplicate passageId`).toBe(ids.length);
+      const have = new Set(ids);
+      let lostFirst = false;
+      let lostLater = false;
+      res.sentences.forEach((s, i) => {
+        const f = found[i];
+        if (!f) return;
+        for (const p of f.required) {
+          if (!have.has(p.passageId)) {
+            if (i === 0) lostFirst = true;
+            else lostLater = true;
+          } else if (
+            s.passages &&
+            !s.passages.some(
+              (r) => res.passages.find((q) => q.ref === r)?.passageId === p.passageId,
+            )
+          ) {
+            throw new Error(`case ${t} sentence ${i} missed ref for required ${p.passageId}`);
+          }
+        }
+      });
+      expect(lostLater, `case ${t} lost later cell required Passage`).toBe(false);
+      if (res.evidenceOmitted) {
+        expect(lostFirst, `case ${t} flagged evidenceOmitted without first-cell loss`).toBe(true);
+        expect(allow, `case ${t} flagged evidenceOmitted with allowDropRequired=false`).toBe(true);
+      } else {
+        expect(lostFirst, `case ${t} silent loss on first cell`).toBe(false);
+      }
+    }
+  });
+
+  it("reaches full-bound sheets-in-parts retry on Thai labels with large inline sheets, emits the omission notice in how, and never exceeds the bound when the notice is added", async () => {
+    const runThaiScenario = async (customBytes?: number, singleWorker = false) => {
+      const spy =
+        customBytes !== undefined
+          ? vi
+              .spyOn(resultBound, "resultBoundFor")
+              .mockReturnValue({ bytes: customBytes, tokens: 100_000 })
+          : null;
+      try {
+        type ThaiDraw = {
+          task?: string;
+          sentences?: { n: number; text: string; cell?: string; passages?: string[] }[];
+          passages?: { ref: string; document?: string; text: string }[];
+          sheets?: string[];
+          sheetsNext?: number;
+          more?: string;
+          next?: string | null;
+          how?: string;
+        };
+        const allDraws: ThaiDraw[] = [];
+        let startedWorkers = 0;
+        const { adapter: ownAi } = runner(async (agent, request) => {
+          if (singleWorker && startedWorkers > 0) return { kind: "finished", reply: "" };
+          startedWorkers += 1;
+          const mindId = mindIdOf(request);
+          let draw = (await called(agent, "check_mind_yourself", { mindId })).given as ThaiDraw;
+          let guard = 0;
+          while (draw.task && guard < 15) {
+            guard += 1;
+            allDraws.push(draw);
+            if (!draw.sentences || draw.sentences.length === 0) {
+              if (!draw.more) break;
+              draw = (await called(agent, "check_mind_yourself", { mindId, task: draw.task }))
+                .given as ThaiDraw;
+              continue;
+            }
+            const results = draw.sentences.map((s) =>
+              s.cell
+                ? { n: s.n, verdict: "not found", cites: [] }
+                : { n: s.n, verdict: "nothing to check" },
+            );
+            draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
+              .given as ThaiDraw;
+          }
+          return { kind: "finished", reply: "Done." };
+        });
+
+        const { core, log } = await startAgentsCore(
+          checkingModel({}, []),
+          { ownAi },
+          { modelSetUp: false },
+        );
+        const sources = await createSourceFolder();
+        const label = (i: number) => `ท่าเรือ T${String(i).padStart(3, "0")}`;
+        const sent = (i: number, fig: number) =>
+          `${label(i)} มีรายได้ที่ตรวจสอบแล้ว ${fig} ล้านดอลลาร์สหรัฐ ครอบคลุมการดำเนินงานท่าเทียบเรือชายฝั่งและปริมาณการขนถ่ายสินค้า `;
+        const mkDoc = (tag: string, fig: number) =>
+          `# ${tag}\n\n${Array.from({ length: 120 }, () => sent(1, fig)).join("")}\n`;
+        const wb = new WorkbookBuilder();
+        // Single numeric column so Schedule!B2 is a 1-cell row: splitFirstWorkbookRow is false
+        // and only allowDropRequired=false on pass 1 can trigger the full-bound retry.
+        // Row 3 repeats label(1) so Draw 2 (!sentSheets) isolates fitWith's notice byte count,
+        // and Row 4 (label(2)) has no omitted Passages so it carries no notice.
+        wb.sheet("Schedule")
+          .text("A1", "ท่าเรือ")
+          .text("B1", "Revenue")
+          .text("A2", label(1))
+          .number("B2", 42)
+          .text("A3", label(1))
+          .number("B3", 42)
+          .text("A4", label(2))
+          .number("B4", 43);
+        for (let c = 1; c <= 4; c += 1) {
+          const calc = wb.sheet(`Calc${c}`).text("A1", "Line").text("B1", "Derived");
+          for (let i = 2; i <= 120; i += 1) {
+            calc.text(
+              `A${i}`,
+              `Calc${c} line ${i}: derived allocation factor for regional terminal port schedule reporting`,
+            );
+            calc.formula(`B${i}`, `Schedule!B2*${i}`, 42 * i);
+          }
+        }
+        const paths = await Promise.all([
+          writeSourceFile(sources, "Doc1.md", mkDoc("Doc 1", 42)),
+          writeSourceFile(sources, "Doc2.md", mkDoc("Doc 2", 55)),
+          writeSourceFile(sources, "Doc3.md", mkDoc("Doc 3", 68)),
+          writeSourceFile(sources, "Doc4.md", mkDoc("Doc 4", 42)),
+          writeSourceFile(sources, "Schedule.xlsx", wb.xlsx()),
+        ]);
+        const docs = await addAndProcess(core, paths);
+        const folder = await core.createLibraryGroup({ name: "ThaiRetry", description: "" });
+        for (const d of docs) await core.assignDocumentGroup(d.id, folder.id);
+        const wbDoc = docs[4];
+        if (!wbDoc) throw new Error("Missing workbook");
+        await core.setAgentsEnabled(true);
+        await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [folder.id],
+          propose: true,
+        });
+        const ends: OwnAiCheckEnd[] = [];
+        core.on("agents.ownCheck", (e) => ends.push(e));
+        const started = await core.checkItem({ item: { kind: "file", documentId: wbDoc.id } });
+        expect(started.kind).toBe("own-ai");
+        await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+        expect(ends[0]?.outcome).toBe("landed");
+        return {
+          draws: allDraws,
+          overBound: log.lines.filter((line) => line.includes("agents.resultOverBound")),
+        };
+      } finally {
+        spy?.mockRestore();
+      }
+    };
+
+    // 1. Default 32,000 B bound: beside.within (~6.8 KB) fits only 1-2 Thai Passages, so
+    // allowDropRequired=false triggers retryFull with sheets in parts (never a rules-alone waits
+    // draw) and delivers >= 3 Thai Passages for Schedule!B2 while noting the omitted 4th in how.
+    const { draws, overBound } = await runThaiScenario();
+    expect(overBound).toEqual([]);
+    const rulesAloneDraws = draws.filter(
+      (d) => (d.sentences ?? []).length === 0 && Boolean(d.more),
+    );
+    expect(rulesAloneDraws).toHaveLength(0);
+    const b2Draw = draws.find((d) => (d.sentences ?? []).some((s) => s.cell === "Schedule!B2"));
+    expect(b2Draw).toBeDefined();
+    expect(Buffer.byteLength(JSON.stringify(b2Draw), "utf8")).toBeLessThanOrEqual(RESULT_BYTES);
+    expect((b2Draw?.passages ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(b2Draw?.how).toContain(WORKBOOK_EVIDENCE_OMITTED_NOTE);
+
+    // Row 4 (ท่าเรือ T002) has no omitted Passages and carries no omission notice.
+    const b4Draw = draws.find((d) => (d.sentences ?? []).some((s) => s.cell === "Schedule!B4"));
+    expect(b4Draw).toBeDefined();
+    expect(b4Draw?.how ?? "").not.toContain(WORKBOOK_EVIDENCE_OMITTED_NOTE);
+
+    // 2. Draw 2 (Schedule!B3, no sentSheets, single worker for deterministic byte size): bound of
+    // 12,000 B fits 2 of 4 Thai Passages with evidenceOmitted=true; setting tightBound 40 B below
+    // that exact size forces fitWith's build() to count the 116 B omission notice and drop to 1
+    // Passage cleanly rather than overflowing into MCP's emergency string-cut fallback.
+    const baseDraw2 = await runThaiScenario(12_000, true);
+    expect(baseDraw2.overBound).toEqual([]);
+    const b3Base = baseDraw2.draws.find((d) =>
+      (d.sentences ?? []).some((s) => s.cell === "Schedule!B3"),
+    );
+    expect(b3Base).toBeDefined();
+    expect(b3Base?.how).toContain(WORKBOOK_EVIDENCE_OMITTED_NOTE);
+    const b3BaseBytes = Buffer.byteLength(JSON.stringify(b3Base), "utf8");
+    const tightBound = b3BaseBytes - 40;
+    const tight = await runThaiScenario(tightBound, true);
+    expect(tight.overBound).toEqual([]);
+    const tightB3 = tight.draws.find((d) =>
+      (d.sentences ?? []).some((s) => s.cell === "Schedule!B3"),
+    );
+    expect(tightB3).toBeDefined();
+    expect(tightB3?.more).toBeUndefined();
+    expect((tightB3?.passages ?? []).length).toBeLessThan((b3Base?.passages ?? []).length);
+    expect(Buffer.byteLength(JSON.stringify(tightB3), "utf8")).toBeLessThanOrEqual(tightBound);
+    expect(tightB3?.how).toContain(WORKBOOK_EVIDENCE_OMITTED_NOTE);
+  }, 90_000);
+
+  it("retries with sheets in parts when inline sentSheets would otherwise split row 1 (splitFirstWorkbookRow)", async () => {
+    const pages: PageSnapshot[] = [];
+    const { adapter: ownAi } = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let draw = (await called(agent, "check_mind_yourself", { mindId })).given as {
+        task?: string;
+        sentences?: { n: number; text: string; cell?: string }[];
+        sheets?: string[];
+      };
+      let guard = 0;
+      while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 15) {
+        guard += 1;
+        pages.push({
+          bytes: Buffer.byteLength(JSON.stringify(draw), "utf8"),
+          cells: draw.sentences.flatMap((s) => (s.cell ? [s.cell] : [])),
+          hasSheets: Array.isArray(draw.sheets) && draw.sheets.length > 0,
+          sentenceCount: draw.sentences.length,
+        });
+        const results = draw.sentences.map((s) =>
+          s.cell
+            ? { n: s.n, verdict: "not found", cites: [] }
+            : { n: s.n, verdict: "nothing to check" },
+        );
+        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
+          .given as typeof draw;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const wb = new WorkbookBuilder();
+    wb.sheet("Schedule")
+      .text("A1", "Terminal")
+      .text("B1", "Revenue")
+      .text("C1", "Cargo")
+      .text("D1", "Berths")
+      .text("E1", "Crew")
+      .text("A2", "Terminal T001")
+      .number("B2", 11)
+      .number("C2", 205)
+      .number("D2", 4)
+      .number("E2", 82);
+    for (let c = 1; c <= 4; c += 1) {
+      const calc = wb.sheet(`Calc${c}`).text("A1", "Line").text("B1", "Derived");
+      for (let i = 2; i <= 120; i += 1) {
+        calc.text(
+          `A${i}`,
+          `Calc${c} line ${i}: derived allocation factor for regional terminal port schedule reporting`,
+        );
+        calc.formula(`B${i}`, `Schedule!B2*${i}`, 11 * i);
+      }
+    }
+    // Four ~2.4 KB Thai-padded section Passages (~9.6 KB total): 2 fit beside.within (~6.8 KB),
+    // all 4 overflow beside.within so only splitFirstWorkbookRow retries the full bound and keeps
+    // row 2 whole.
+    const thaiPad = "การดำเนินงานท่าเทียบเรือชายฝั่งและปริมาณการขนถ่ายสินค้า ".repeat(14);
+    const pad = Array.from(
+      { length: 45 },
+      (_, i) => `Filler line ${i + 1}: harbour operations notes and seasonal tide schedules.`,
+    ).join("\n\n");
+    const ledger = [
+      "# Ledger",
+      "## Revenue",
+      `Terminal T001 revenue was 11 USD million. ${thaiPad}`,
+      pad,
+      "## Cargo",
+      `Terminal T001 cargo was 205 thousand metric tons. ${thaiPad}`,
+      pad,
+      "## Berths",
+      `Terminal T001 berths numbered 4 active quays. ${thaiPad}`,
+      pad,
+      "## Crew",
+      `Terminal T001 crew headcount was 82 staff. ${thaiPad}`,
+    ].join("\n\n");
+    const [ledgerPath, wbPath] = await Promise.all([
+      writeSourceFile(sources, "Ledger.md", ledger),
+      writeSourceFile(sources, "Schedule.xlsx", wb.xlsx()),
+    ]);
+    const [ledgerDoc, wbDoc] = await addAndProcess(core, [ledgerPath, wbPath]);
+    if (!ledgerDoc || !wbDoc) throw new Error("Missing docs");
+    const folder = await core.createLibraryGroup({ name: "SplitFirstRowRetry", description: "" });
+    await core.assignDocumentGroup(ledgerDoc.id, folder.id);
+    await core.assignDocumentGroup(wbDoc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const ends: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheck", (e) => ends.push(e));
+    const started = await core.checkItem({ item: { kind: "file", documentId: wbDoc.id } });
+    expect(started.kind).toBe("own-ai");
+    await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+    expect(ends[0]?.outcome).toBe("landed");
+
+    // Without splitFirstWorkbookRow in retryFull, beside.within (~6.8 KB) fits only 2 of the 4
+    // section Passages and splits Schedule!2 across two pages; with retryFull, row 2 stays whole.
+    assertNoSplitRows(pages);
+    expect(pages.some((p) => p.cells.length === 4)).toBe(true);
+  }, 60_000);
+
+  it("pins in-scope filtering, required marking of row and cited Passages, first-row optional trim, query dedupe, and window memoization", async () => {
+    const mkCandidate = (id: string, docId: string, rank: number, text: string) => ({
+      passageId: id,
+      documentId: docId,
+      rank,
+      position: rank,
+      text,
+    });
+    type Cand = ReturnType<typeof mkCandidate>;
+
+    // 1. In-scope filter on third-Document rescue + required marking on row-holding & cited Passages
+    // + query deduplication + single windowFor call per (sentence, passage).
+    // Three candidates for docA (cA1, cA2, cA3) ensure secondPassageOf exercises showsMore -> windowOf.
+    const cA1 = mkCandidate("pA1", "docA", 1, "Terminal T001 revenue was 42 USD million.");
+    const cA2 = mkCandidate("pA2", "docA", 2, "Terminal T001 breakdown confirms 42 USD million.");
+    const cA3 = mkCandidate("pA3", "docA", 3, "Terminal T001 footnote repeats 42 USD million.");
+    const cB1 = mkCandidate("pB1", "docB", 4, "Terminal T001 secondary note 42 USD million.");
+    const cPriv = mkCandidate("pPriv", "docPrivate", 5, "Terminal T001 secret 999 USD million.");
+    const cC1 = mkCandidate("pC1", "docC", 6, "Terminal T001 restated to 55 USD million.");
+    const citedPassage = {
+      passageId: "pCited",
+      documentId: "docCited",
+      document: "CitedDoc",
+      location: "§ 1",
+      text: "Quoted note with no row label",
+    };
+
+    let searchCalls = 0;
+    const windowCallsBySentenceAndId = new Map<string, number>();
+    let currentLabel = "wb";
+    const resolved = await resolveWorkbookRowPassages<Cand>(
+      [
+        { n: 1, text: "42", cell: "Schedule!B2", row: "Terminal T001" },
+        { n: 2, text: "42", cell: "Schedule!C2", row: "Terminal T001" },
+      ],
+      {
+        scope: ["docA", "docB", "docPrivate", "docC"],
+        frameById: new Map(),
+        search: async () => {
+          searchCalls += 1;
+          return [cA1, cA2, cA3, cB1, cPriv, cC1];
+        },
+        windowFor: (p) => {
+          const key = `${currentLabel}:${p.passageId}`;
+          windowCallsBySentenceAndId.set(key, (windowCallsBySentenceAndId.get(key) ?? 0) + 1);
+          return { start: 0, end: p.text.length, location: "§ 1" };
+        },
+        refreshScope: () => ({
+          inScope: new Set(["docA", "docB", "docC"]),
+          formatWindow: (p, win) => ({
+            passageId: p.passageId,
+            documentId: p.documentId,
+            document: p.documentId,
+            location: "§ 1",
+            text: p.text.slice(win.start, win.end),
+          }),
+          resolveCited: (sentences) =>
+            sentences.map((s, idx) => ({
+              sentence: s,
+              cited: idx === 0 ? [citedPassage] : [],
+              cites: [],
+            })),
+        }),
+      },
+    );
+
+    // Identical query for cell 1 and cell 2 runs deps.search exactly once (query dedupe).
+    expect(searchCalls).toBe(1);
+    const first = resolved[0];
+    expect(first).toBeDefined();
+    // docPrivate left inScope between search and refreshScope -> must never be rescued.
+    expect(first?.passages.some((p) => p.documentId === "docPrivate")).toBe(false);
+    // docC is in-scope -> rescued past the generic 3-Passage selector.
+    expect(first?.passages.some((p) => p.documentId === "docC")).toBe(true);
+    // Both row-holding searched Passages AND cited Passages are marked required.
+    expect(first?.required?.has(citedPassage)).toBe(true);
+    const docCPassage = first?.passages.find((p) => p.documentId === "docC");
+    expect(docCPassage && first?.required?.has(docCPassage)).toBe(true);
+    // With 3 candidates in docA, secondPassageOf evaluates showsMore(cA1, cA2); memoization keeps
+    // windowFor to at most 1 call per sentence (<= 2 total across 2 sentences; unmemoized is 4).
+    expect(windowCallsBySentenceAndId.get("wb:pA2")).toBeLessThanOrEqual(2);
+
+    // Window memoization on non-workbook prose path (resolveCheckTaskPassages): exactly 1 call per
+    // candidate even when secondPassageOf calls windowOf(cA2) before formatting.
+    currentLabel = "prose";
+    const proseCalls = new Map<string, number>();
+    await resolveCheckTaskPassages<Cand>([{ n: 1, text: "Terminal T001 revenue was 42." }], {
+      scope: ["docA", "docB"],
+      frameById: new Map(),
+      search: async () => [cA1, cA2, cA3, cB1],
+      windowFor: (p) => {
+        proseCalls.set(p.passageId, (proseCalls.get(p.passageId) ?? 0) + 1);
+        return { start: 0, end: p.text.length, location: "§ 1" };
+      },
+      refreshScope: () => ({
+        inScope: new Set(["docA", "docB"]),
+        formatWindow: (p, win) => ({
+          passageId: p.passageId,
+          documentId: p.documentId,
+          document: p.documentId,
+          location: "§ 1",
+          text: p.text.slice(win.start, win.end),
+        }),
+        resolveCited: (sentences) => sentences.map((s) => ({ sentence: s, cited: [], cites: [] })),
+      }),
+    });
+    expect(proseCalls.get("pA1")).toBe(1);
+    expect(proseCalls.get("pA2")).toBe(1);
+    expect(proseCalls.get("pB1")).toBe(1);
+
+    // 2. First-row optional trim in fitWorkbookCheckPassages (sameFirstWorkbookRow):
+    // Cell 1 fits WITH its optional Passage; adding Cell 2 (same row) exceeds the bound until
+    // Cell 1's optional Passage is trimmed, keeping Row 1 whole instead of splitting it.
+    const req1 = {
+      passageId: "r1",
+      documentId: "d1",
+      document: "D1",
+      location: "§ 1",
+      text: `Terminal T1 ${"a".repeat(250)}`,
+    };
+    const opt1 = {
+      passageId: "o1",
+      documentId: "d2",
+      document: "D2",
+      location: "§ 2",
+      text: `Noise ${"n".repeat(450)}`,
+    };
+    const rowS1 = { n: 1, text: "10", cell: "S!B2", row: "Terminal T1" };
+    const rowS2 = { n: 2, text: "20", cell: "S!C2", row: "Terminal T1" };
+    const jBytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
+    const firstWithOpt = jBytes({
+      sentences: [{ ...rowS1, passages: ["P1", "P2"] }],
+      passages: [
+        { ref: "P1", ...req1 },
+        { ref: "P2", ...opt1 },
+      ],
+    });
+    const bothWithOpt = jBytes({
+      sentences: [
+        { ...rowS1, passages: ["P1", "P2"] },
+        { ...rowS2, passages: ["P1"] },
+      ],
+      passages: [
+        { ref: "P1", ...req1 },
+        { ref: "P2", ...opt1 },
+      ],
+    });
+    const trimBound = firstWithOpt + 10;
+    expect(trimBound).toBeLessThan(bothWithOpt);
+    const fitTrim = fitWorkbookCheckPassages(
+      [
+        { sentence: rowS1, passages: [req1, opt1], cites: [], required: new Set([req1]) },
+        { sentence: rowS2, passages: [req1], cites: [], required: new Set([req1]) },
+      ],
+      (sentences, passages) => ({ sentences, passages }),
+      new Map(),
+      () => true,
+      (v) => jBytes(v) <= trimBound,
+      false,
+    );
+    expect(fitTrim.consumed).toBe(2);
+    expect(fitTrim.passages.map((p) => p.passageId)).toEqual(["r1"]);
+  });
 });

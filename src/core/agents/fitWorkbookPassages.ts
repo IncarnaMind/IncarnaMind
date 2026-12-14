@@ -187,21 +187,24 @@ export function fitWorkbookCheckPassages(
             given,
           ];
 
-    if (sentences.length > 0 && !fits(build([...sentences, given], candidatePassages, withFrame))) {
+    if (
+      sentences.length > 0 &&
+      !fits(build([...sentences, given], candidatePassages, withFrame, evidenceOmitted))
+    ) {
       // On the page's first row, trim optional (non-row-label) Passages before splitting
       // row 1; never drop a Passage that holds any cell's row label (#4232).
       if (sameFirstWorkbookRow(sentences, sentence)) {
         while (
           added.length > 0 &&
           !added[added.length - 1]?.required &&
-          !fits(build(sentenceViews(), candidatePassages, withFrame))
+          !fits(build(sentenceViews(), candidatePassages, withFrame, evidenceOmitted))
         ) {
           dropLastAdded();
         }
         while (
           candidatePassages.length > 0 &&
           !candidateRequired[candidatePassages.length - 1] &&
-          !fits(build(sentenceViews(), candidatePassages, withFrame))
+          !fits(build(sentenceViews(), candidatePassages, withFrame, evidenceOmitted))
         ) {
           const dropped = candidatePassages.pop();
           candidateRequired.pop();
@@ -212,7 +215,7 @@ export function fitWorkbookCheckPassages(
           given = withPassageRefs(sentence, named, cites, refOf);
         }
       }
-      if (!fits(build(sentenceViews(), candidatePassages, withFrame))) {
+      if (!fits(build(sentenceViews(), candidatePassages, withFrame, evidenceOmitted))) {
         break;
       }
     }
@@ -226,11 +229,11 @@ export function fitWorkbookCheckPassages(
       while (
         added.length > 0 &&
         !added[added.length - 1]?.required &&
-        !fits(build([given], candidatePassages, withFrame))
+        !fits(build([given], candidatePassages, withFrame, evidenceOmitted))
       ) {
         dropLastAdded();
       }
-      if (!fits(build([given], candidatePassages, withFrame))) {
+      if (!fits(build([given], candidatePassages, withFrame, evidenceOmitted))) {
         if (!allowDropRequired) break;
         while (
           added.length > 0 &&
@@ -287,6 +290,7 @@ export function fitWorkbookCheckPassages(
       });
     }
     passages = candidatePassages;
+    if (evidenceOmitted) break;
   }
 
   return {

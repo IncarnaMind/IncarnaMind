@@ -1,12 +1,14 @@
 /**
  * Workbook typed-cell check page sizing (#4232):
- * caps the number of typed workbook cells handed on one page (beside the program's result bound)
- * and keeps each row's cells together on one page whenever the row fits in one.
+ * sets the target cell count a sealed workbook Check page aims for before whole-row rounding and
+ * the program's result bound, keeping each row's cells together on one page whenever the row fits.
  */
 
 /**
- * Maximum typed workbook cells handed on one check page (#4232).
- * Stays at 10 until real-program measurements choose the largest cap whose marks hold.
+ * Target number of typed workbook cells a sealed Check page aims for before whole-row rounding
+ * and the program's result bound (#4232). A page may hold more cells than this target when a row
+ * straddles it (by at most half a row) or when a single wide row fits the byte bound on its own.
+ * Stays at 10 until real-program measurements choose a higher target.
  */
 export const WORKBOOK_CELL_PAGE_CAP = 10;
 
