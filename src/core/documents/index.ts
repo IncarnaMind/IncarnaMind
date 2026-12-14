@@ -91,6 +91,7 @@ import { arrivalPlace, markArrived } from "../tags/held";
 import type { StoredTaggingState } from "../tags/tagger";
 import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
+import { checkKeywordSearch } from "./checkSearch";
 import { isPlaceholderDate } from "./creationDate";
 import { createEmbeddingQueue } from "./embedding";
 import { fileCreatedAt, parseFileProperties, storedFileProperties } from "./fileProperties";
@@ -144,7 +145,6 @@ import { MIN_PAGE_TEXT } from "./scan/pages";
 import {
   bestPassagesOf,
   distinctPassages,
-  fuseRankingScores,
   fuseRankings,
   HYBRID_CANDIDATES,
   keywordOnlyPassages,
@@ -165,12 +165,7 @@ import {
   wordsHeld,
 } from "./search";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
-import {
-  type SearchCandidate,
-  type SearchToolOptions,
-  searchDocumentsTool,
-  topsOfEach,
-} from "./searchTool";
+import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
@@ -2852,85 +2847,30 @@ export function createDocuments(options: DocumentsOptions) {
    * in the Search scope has a vector. Keyword search's is `keywordListed`
    * long, when given.
    */
-  async function rankings(
-    query: string,
-    listed: number,
-    documentIds: readonly string[] | undefined,
-    keywordListed = listed,
-    background = false,
-  ): Promise<{ lists: number[][]; keywordOnly: Set<number> }> {
-    const scope = searchScope(documentIds, true);
-    const vector = await whileOpen(() => closed, queryVector(query, "hybrid", background));
-    const keyword = keywordSearch(db, query, keywordListed, scope);
-    const similar = vector ? vectors.search(vector, listed, scope).map((hit) => hit.seq) : [];
-    const lists = distinctPassages(db, [keyword, similar]);
-    const keywordOnly =
-      similar.length > 0 ? keywordOnlyPassages(db, lists[0] ?? [], model.id) : new Set<number>();
-    return { lists, keywordOnly };
-  }
-
-  /** The Passages of these fused hits, in their order, each with its fused score. */
-  function scored(hits: readonly { seq: number; score: number }[]): SearchCandidate[] {
-    const scores = new Map(hits.map((hit) => [hit.seq, hit.score]));
-    return windowedPassagesBySeq(
-      db,
-      hits.map((hit) => hit.seq),
-    ).map((passage) => ({ ...passage, score: scores.get(passage.seq) ?? 0 }));
-  }
-
-  /** Hybrid search for the document-search Tool: the best `limit` live Passages, with fused scores. */
-  async function candidates(
-    query: string,
-    limit: number,
-    documentIds: readonly string[] | undefined,
-    background = false,
-  ): Promise<SearchCandidate[]> {
-    if (query.trim() === "") return [];
-    const { lists, keywordOnly } = await rankings(
-      query,
-      Math.max(limit, HYBRID_CANDIDATES),
-      documentIds,
-      undefined,
-      background,
-    );
-    return scored(fuseRankingScores(lists, limit, keywordOnly));
-  }
-
-  /**
-   * For the search Tool's reranker: keyword search's best `perList` and
-   * vector search's, each Passage once, in fused order with fused scores, so
-   * a reranker that fails leaves search's own order. Without vector search's
-   * (embeddings off, the default, or no vectors yet), keyword search's best
-   * `keywordAlone`, in its order.
-   */
-  async function rerankCandidates(
-    query: string,
-    counts: { perList: number; keywordAlone: number },
-    documentIds: readonly string[] | undefined,
-    background = false,
-  ): Promise<SearchCandidate[]> {
-    if (query.trim() === "") return [];
-    const listed = Math.max(2 * counts.perList, HYBRID_CANDIDATES);
-    const { lists, keywordOnly } = await rankings(
-      query,
-      listed,
-      documentIds,
-      Math.max(listed, counts.keywordAlone),
-      background,
-    );
-    const [keyword = [], similar = []] = lists;
-    if (similar.length === 0) {
-      return scored(fuseRankingScores([keyword], counts.keywordAlone));
-    }
-    // With vector search, keyword search's list is fused as long as vector search's.
-    const fused = [keyword.slice(0, listed), similar];
-    const chosen = new Set(topsOfEach(fused, counts.perList));
-    return scored(
-      fuseRankingScores(fused, Number.POSITIVE_INFINITY, keywordOnly).filter((hit) =>
-        chosen.has(hit.seq),
-      ),
-    );
-  }
+  const hybridSearch = (searchKeywords: typeof keywordSearch) =>
+    createHybridToolSearch({
+      rankings: async (query, listed, documentIds, keywordListed, background) => {
+        const scope = searchScope(documentIds, true);
+        const vector = await whileOpen(() => closed, queryVector(query, "hybrid", background));
+        const keyword = searchKeywords(db, query, keywordListed, scope);
+        const similar = vector ? vectors.search(vector, listed, scope).map((hit) => hit.seq) : [];
+        const lists = distinctPassages(db, [keyword, similar]);
+        const keywordOnly =
+          similar.length > 0
+            ? keywordOnlyPassages(db, lists[0] ?? [], model.id)
+            : new Set<number>();
+        return { lists, keywordOnly };
+      },
+      load: (seqs) => windowedPassagesBySeq(db, seqs),
+      window: (documentId, window) => passagesInWindow(db, documentId, window),
+      guardRerank:
+        (rerank) =>
+        (...asked) =>
+          whileOpen(() => closed, rerank(...asked)),
+      runTool: searchDocumentsTool,
+    });
+  const answerSearchTool = hybridSearch(keywordSearch).search;
+  const checkHybrid = hybridSearch(checkKeywordSearch);
 
   /** The live Document whose file is to be opened, checked against the disk first. */
   async function openablePath(idInput: unknown): Promise<DocumentRow> {
@@ -2964,23 +2904,14 @@ export function createDocuments(options: DocumentsOptions) {
      * The document-search Tool (see ./searchTool): hybrid search, grouped by
      * Document and clustered by sliding window.
      */
-    searchTool(query: string, toolOptions?: SearchToolOptions): Promise<WindowedPassage[]> {
-      const background = toolOptions?.background === true;
-      const rerank = toolOptions?.rerank;
-      return searchDocumentsTool(
-        {
-          candidates: (query, limit, documentIds) =>
-            candidates(query, limit, documentIds, background),
-          rerankCandidates: (query, counts, documentIds) =>
-            rerankCandidates(query, counts, documentIds, background),
-          window: (documentId, window) => passagesInWindow(db, documentId, window),
-        },
-        query,
-        rerank
-          ? { ...toolOptions, rerank: (...asked) => whileOpen(() => closed, rerank(...asked)) }
-          : toolOptions,
-      );
-    },
+    searchTool: (query: string, toolOptions?: SearchToolOptions): Promise<WindowedPassage[]> =>
+      answerSearchTool(query, toolOptions),
+
+    /** Check-scoped document search (see ./checkSearch): compares in-scope candidates before capping Documents. */
+    searchCheckPassages: (
+      query: string,
+      toolOptions?: SearchToolOptions,
+    ): Promise<WindowedPassage[]> => checkHybrid.search(query, toolOptions),
 
     /**
      * One page of an agent's search (#3989), and what the whole search matched: a result for each
@@ -3120,12 +3051,12 @@ export function createDocuments(options: DocumentsOptions) {
       return phraseDocuments(db, phrases, searchScope(documentIds, true));
     },
 
-    /** Hybrid search's best `limit` live Passages, the best first: no reranker, no window. */
-    bestPassages: (
+    /** Check-scoped best `limit` live Passages (see ./checkSearch): no reranker, no window. */
+    bestCheckPassages: (
       query: string,
       limit: number,
       documentIds?: readonly string[],
-    ): Promise<WindowedPassage[]> => candidates(query, limit, documentIds),
+    ): Promise<WindowedPassage[]> => checkHybrid.best(query, limit, documentIds),
 
     /** A live Passage of a live Document, as search returns it; null for any other. */
     passage: (passageId: string): WindowedPassage | null => livePassage(db, passageId),
