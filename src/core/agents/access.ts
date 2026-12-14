@@ -6220,6 +6220,14 @@ export function createAgentAccess(
     (citation.check === "found" ||
       (citation.check === "cant-check" && citation.checkReason === "unsure-word"));
 
+  /** The quote a window is centred on: an unsure-word quote already inside the first window keeps the start. */
+  const windowQuoteOf = (text: string, citation: Citation | null): string | null => {
+    if (!citation) return null;
+    if (citation.check === "found") return citation.quote;
+    const at = text.indexOf(citation.quote);
+    return at >= 0 && at + citation.quote.length <= PASSAGE_CHARS ? null : citation.quote;
+  };
+
   const citeBest = (passage: WindowedPassage, terms: readonly string[]) =>
     citeSentence(passage, bestSentence(passage.text, terms));
 
@@ -6251,12 +6259,18 @@ export function createAgentAccess(
         : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
     const found = isLocatedCitation(citation) ? citation : null;
     const useOwn = trimmed && !isLocatedCitation(quoted) && ownMatch;
-    const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
+    const subWindow = excerptWindow(
+      useOwn ? own : passage.text,
+      windowQuoteOf(useOwn ? own : passage.text, found),
+    );
     const window = useOwn
       ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
       : subWindow;
     const reading = passageReading(passage, window);
-    let textShown = excerpt(useOwn ? own : passage.text, found?.quote ?? null);
+    let textShown = excerpt(
+      useOwn ? own : passage.text,
+      windowQuoteOf(useOwn ? own : passage.text, found),
+    );
     let timedShown = reading.timedText;
     if (cited && !deps.notCited(passage.passageId)) {
       const indexed = passageCites.indexPassage(
@@ -6344,7 +6358,10 @@ export function createAgentAccess(
       };
       const searched = selectSearchedCheckPassages(found[at], inScope, terms, (passage) => {
         const citation = citeOnce(passage);
-        return excerptWindow(passage.text, isLocatedCitation(citation) ? citation.quote : null);
+        return excerptWindow(
+          passage.text,
+          isLocatedCitation(citation) ? windowQuoteOf(passage.text, citation) : null,
+        );
       }).map((passage) => asResult(pairing, passage, terms, true, undefined, 0, citeOnce(passage)));
       const entry = ofCitations[at];
       return {
