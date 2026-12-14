@@ -29,8 +29,9 @@ import {
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { KeptMark } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
-import { blockLineKey, sentenceKey } from "../../src/shared/mindCheck";
+import { sentenceKey } from "../../src/shared/mindCheck";
 import { countSentence, emptyHealth } from "../../src/shared/noteHealth";
+import { leftOutKeys } from "../../src/shared/referenceEntries";
 import type { Verification } from "../../src/shared/verification";
 import {
   resolveWorkbookBasis,
@@ -409,13 +410,16 @@ describe("A Mind's health", () => {
       block("e2", next),
     );
     const state = EditorState.create({ doc });
-    /** The keys of `said`'s lines: with the Block `id`, or by their words alone. */
-    const keys = (id: string | null) =>
-      sentencesToCheck(state)
+    /**
+     * The keys a check leaves `said` out by: in the Block `id`, as an answer about the reference
+     * list writes them, or by its lines' words alone, as main's check does.
+     */
+    const keys = (id: string | null) => {
+      const lines = sentencesToCheck(state)
         .filter(({ blockId }) => blockId === "body")
-        .map(({ text: words }) =>
-          id === null ? sentenceKey(words) : blockLineKey(id, sentenceKey(words)),
-        );
+        .map(({ text: words }) => sentenceKey(words));
+      return id === null ? lines : leftOutKeys(id, said, lines);
+    };
     const places = (...skipped: string[]) => [
       ...new Set(sentencesToCheck(state, new Set(skipped)).map(({ blockId }) => blockId)),
     ];

@@ -84,6 +84,16 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
   return proposed.size > 0 ? { entries: kept, proposed, texts } : null;
 }
 
+/**
+ * The keys a check leaves a Block of a reference list out by (#4244): its words', and each of its
+ * lines' with the Block, `lineKeys` by `sentenceKey`.
+ */
+export const leftOutKeys = (
+  blockId: string,
+  text: string,
+  lineKeys: readonly string[],
+): string[] => [blockTextKey(blockId, text), ...lineKeys.map((key) => blockLineKey(blockId, key))];
+
 /** The `blockTextKey` of each Block of `proposal`, as it reads now. */
 export const blockTextKeysOf = (proposal: ReferenceProposal | null | undefined): string[] =>
   [...(proposal?.proposed ?? [])].map((id) => blockTextKey(id, proposal?.texts.get(id) ?? ""));

@@ -3,13 +3,8 @@
  * Blocks, the lines those pages hold, what a page's answer leaves out, and how the list counts
  * toward the check's progress while the model is yet to say what it is.
  */
-import {
-  blockLineKey,
-  blockTextKey,
-  readMindCheck,
-  writeMindCheck,
-} from "../../../shared/mindCheck";
-import { namedWhole, type ReferenceProposal } from "../../../shared/referenceEntries";
+import { blockLineKey, readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
+import { leftOutKeys, namedWhole, type ReferenceProposal } from "../../../shared/referenceEntries";
 import type { MindContent } from "../../mindContent";
 import type { CheckShare } from "./judgedOutside";
 import {
@@ -142,7 +137,6 @@ export function referenceQuestionsOf<L extends ListLine>(
       const ask = share.references?.byTask.get(task);
       if (!ask) return;
       share.references?.byTask.delete(task);
-      const asked = new Set(ask.map((each) => each.blockId));
       const { lines, proposal, skipped } = listOf(mindId);
       const out = (blockId: string) =>
         lines.every(
@@ -164,18 +158,25 @@ export function referenceQuestionsOf<L extends ListLine>(
           // file, in the body or in another entry, stay to check.
           const skipped = new Set([
             ...run.skipped,
-            ...[...leaving].map((id) => blockTextKey(id, proposal.texts.get(id) ?? "")),
-            ...lines.filter(leaves).map((line) => blockLineKey(line.blockId, line.key)),
+            ...[...leaving].flatMap((id) =>
+              leftOutKeys(
+                id,
+                proposal.texts.get(id) ?? "",
+                lines.filter((line) => line.blockId === id).map((line) => line.key),
+              ),
+            ),
           ]);
           writeMindCheck(settings, { ...run, skipped: [...skipped] });
           recorded = true;
         });
       }
-      for (const line of lines) {
-        const id = idOf(line);
-        if (!asked.has(line.blockId) || share.held.get(id) !== task) continue;
+      // Every line the page held, those edited or deleted since too, or the Check never ends.
+      const now = new Map(lines.map((line) => [idOf(line), line]));
+      for (const id of ask.flatMap((each) => each.lines)) {
+        if (share.held.get(id) !== task) continue;
         share.held.delete(id);
-        if (recorded && leaves(line)) share.all.delete(id);
+        const line = now.get(id);
+        if (!line || (recorded && leaves(line))) share.all.delete(id);
         else share.left += 1;
       }
     },

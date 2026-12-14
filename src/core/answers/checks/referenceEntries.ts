@@ -24,6 +24,8 @@ export interface ReferenceAsk extends ReferenceAsked {
   blockId: string;
   /** All its words when it was asked about, for its answer to stand only while it says them. */
   full: string;
+  /** The lines the page holds for it, by their ids then. */
+  lines: readonly string[];
 }
 
 /** A Block of an entry a draw offers its page, with the lines a page that asks about it holds. */
@@ -47,7 +49,7 @@ const shown = (text: string): string => {
 
 /** The Blocks of `entries` as a page asks about them, numbered from 1. */
 export const numberedAsks = (entries: readonly OfferedEntry[]): ReferenceAsk[] =>
-  entries.flat().map(({ blockId, text, full }, at) => ({ b: at + 1, blockId, text, full }));
+  entries.flat().map((block, at) => ({ ...block, b: at + 1 }));
 
 /**
  * The Blocks of `asked` the model named as entries: none when its answer isn't a list of whole
