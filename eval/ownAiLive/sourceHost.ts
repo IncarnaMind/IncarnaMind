@@ -238,8 +238,12 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
   const dynamicCore = core as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
 
   return {
-    async addDocuments(paths) {
-      const result = await core.addDocuments(paths);
+    async addDocuments(paths, options) {
+      const result = await core.addDocuments(paths, options);
+      if (result.skipped.length > 0) {
+        const detail = result.skipped.map((s) => `${s.path} (${s.reason})`).join(", ");
+        throw new Error(`addDocuments skipped ${result.skipped.length} file(s): ${detail}`);
+      }
       return result.documents.map((doc) => doc.id);
     },
     addLinkedFolder: (path) => core.addLinkedFolder(path),
