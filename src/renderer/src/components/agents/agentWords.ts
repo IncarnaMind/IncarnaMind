@@ -239,6 +239,9 @@ export function ownCheckProblemKey(
   const sealedApiKeyClient = client === "qwen-code";
   const sealedAcpClient = client === "qwen-code" || client === "opencode";
   if (problem === "missing") return "noteAsk.problem.missing" as const;
+  if (problem === "plan-limit" && client !== null && client !== "claude-code") {
+    return "agents.ownCheck.problem.plan-limit.other" as const;
+  }
   if (problem === "signed-out") {
     if (sealedApiKeyClient) {
       return background

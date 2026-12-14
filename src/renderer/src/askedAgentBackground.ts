@@ -4,6 +4,7 @@ import type {
   OwnAiCheckStart,
   OwnAiCheckStarted,
 } from "../../core/api";
+import * as inConversation from "./askedInConversation";
 
 export interface BackgroundCheckProgress {
   done: number;
@@ -48,6 +49,7 @@ export function backgroundStartedEntry(
     at: started.at,
     seen: true,
     background: true as const,
+    ...inConversation.inConversationOf(started),
     ...(progress && { progress }),
   };
 }

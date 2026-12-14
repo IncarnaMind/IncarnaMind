@@ -29,6 +29,7 @@ import {
   type OwnAiCheckStarted,
 } from "../../core/api";
 import { backgroundStartedEntry, backgroundStartResultEntry } from "./askedAgentBackground";
+import * as inConversation from "./askedInConversation";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
 import { hydrateEarlyCheck } from "./earlyChecks";
@@ -43,7 +44,7 @@ export type AskedFor =
 
 export type AskedState = "asked" | "working" | "quiet" | "landed" | "failed";
 
-export interface AgentAsked {
+export interface AgentAsked extends inConversation.AskedInConversation {
   agent: AgentPairing;
   for: AskedFor;
   /** The request was copied for the User to paste, not typed in the agent's app. */
@@ -259,6 +260,7 @@ function ended(end: OwnAiCheckEnd): void {
   if (end.outcome === "failed") {
     put(key, {
       ...now,
+      ...inConversation.toldThereOf(now),
       state: "failed",
       problem: {
         problem: end.problem ?? "failed",
@@ -363,6 +365,8 @@ export function heardOwnAiStart(targetId: string, started: OwnAiCheckStart): boo
   if (started.kind === "link") return false;
   if (started.kind === "stopped") return true;
   listen();
+  // One asked in the Note's conversation shows only as the core tells every window of it (#4343).
+  if (started.kind === "started" && started.conversationId !== undefined) return true;
   const key = keyOf({ kind: "check", mindId: targetId });
   put(key, backgroundStartResultEntry(targetId, started, useAgentAsked.getState().byKey[key]));
   return true;
@@ -406,13 +410,6 @@ export const runnerName = (asked: Pick<AgentAsked, "agent" | "background">): str
     ? "Codex"
     : asked.agent.name;
 
-const WORKING = {
-  check: "agents.asked.checking",
-  organize: "agents.asked.organizing",
-  change: "agents.asked.changing",
-  explain: "agents.asked.changing",
-} as const;
-
 export { ownCheckProblemKey };
 
 /**
@@ -428,6 +425,8 @@ export function useAskedAgent(
   const now = useAgentAsked((state) => (key === null ? undefined : state.byKey[key]));
   if (!now || now.state === "landed") return null;
   const agent = runnerName(now);
+  // A file's or a Canvas's check is kept under `file:` (#4170).
+  const onFile = now.for.kind === "check" && now.for.mindId.startsWith("file:");
   const problem = now.problem?.problem ?? "failed";
   const count = now.problem?.count;
   const problemKey = ownCheckProblemKey(problem, now.agent.client, {
@@ -451,7 +450,7 @@ export function useAskedAgent(
       : now.state === "asked"
         ? t(now.copied ? "agents.asked.copied" : "agents.asked.opened", { agent })
         : now.state === "working"
-          ? t(WORKING[now.for.kind], { agent })
+          ? t(inConversation.workingKey(now.for.kind, onFile, now.queued === true), { agent })
           : t("agents.asked.quiet", { agent });
   const short =
     now.state === "failed" && (problem === "evidence-unkept" || problem === "partly-checked")

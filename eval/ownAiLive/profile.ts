@@ -88,6 +88,8 @@ interface ProfileArgs {
   workbookCells?: (100 | 500)[];
   firstDraws?: number[];
   firstDrawFirstSessionOnly?: boolean;
+  docCounts?: number[];
+  questions?: number;
   timeoutSec: number;
   dryRun: boolean;
   keepData: boolean;
@@ -269,6 +271,20 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
       out.firstDraws = parsed;
     } else if (arg === "--first-draw-first-session-only") {
       out.firstDrawFirstSessionOnly = true;
+    } else if (arg === "--docs") {
+      const parsed = next()
+        .split(",")
+        .map((v) => Number(v.trim()));
+      if (parsed.length === 0 || parsed.some((n) => !Number.isInteger(n) || n < 1)) {
+        throw new Error("--docs must be a positive integer (or comma-separated list)");
+      }
+      out.docCounts = parsed;
+    } else if (arg === "--questions") {
+      const n = Number(next());
+      if (!Number.isInteger(n) || n < 1) {
+        throw new Error(`--questions must be a positive integer (got "${n}")`);
+      }
+      out.questions = n;
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
@@ -1423,6 +1439,8 @@ async function main() {
         `  --shapes <list>     Comma-separated shapes: ${allShapeNames} (default: ${defaultShapeNames})`,
         "  --first-draw <list> Comma-separated first-draw sentence cap(s) for check-one / check-large (e.g. 3,2,1)",
         "  --first-draw-first-session-only  Limit the small first draw to the first arriving session only (default: off)",
+        "  --docs <n[,n...]>   Document counts for scalable Library shapes (e.g. 200 or 2000,10000)",
+        "  --questions <n>     Questions per direction for multi-question shapes (e.g. 5 or 10)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1640,6 +1658,8 @@ async function main() {
         dryRun: args.dryRun,
         repeats: args.repeats,
         langs: args.langs,
+        ...(args.docCounts ? { docCounts: args.docCounts } : {}),
+        ...(args.questions !== undefined ? { questions: args.questions } : {}),
         ...(args.mode ? { mode: args.mode } : {}),
         ...(args.model ? { model: args.model } : {}),
         ...(args.workbookCaps ? { workbookCaps: args.workbookCaps } : {}),
