@@ -7,7 +7,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
-import { core } from "../core";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { cardStageOf } from "../editor/checkCardStage";
@@ -17,6 +16,13 @@ import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
 import type { FileCheckView } from "../fileCheck";
+import {
+  type CheckedItem,
+  checkedItemKey,
+  getItemTarget,
+  onOwnCheckSettled,
+  useItemTarget,
+} from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
 import {
   dismissItemOutcome,
@@ -59,28 +65,37 @@ export function ItemCheckButton({
   const t = useT();
   const language = useLanguage();
   const { item } = place;
+  const versionedItem: CheckedItem =
+    item.kind === "file" && !item.contentHash && version ? { ...item, contentHash: version } : item;
   const key = itemKey(item);
+  const checkedKey = checkedItemKey(versionedItem);
   const appRunning = useItemChecks((state) => state.running[key] === true);
   const rawOutcome = useItemChecks((state) => state.outcomes[key]);
   const outcomeHash = useItemChecks((state) => state.outcomeHashes[key]);
   const outcome = version && outcomeHash && outcomeHash !== version ? undefined : rawOutcome;
-  const asked = useAskedAgent(file ? { kind: "check", mindId: file.checkDoc.targetId } : null, {
+  const knownTargetId = useItemTarget(versionedItem);
+  const targetId = file?.checkDoc.targetId ?? knownTargetId;
+  const asked = useAskedAgent(targetId ? { kind: "check", mindId: targetId } : null, {
     item: true,
   });
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const autoOpenOnEnd = useRef(false);
-  const targetId = file?.checkDoc.targetId ?? null;
+  const targetRef = useRef<string | null>(null);
+  targetRef.current = targetId;
 
-  useEffect(() => {
-    if (!targetId) return;
-    return core.on("agents.ownCheck", (end) => {
-      if (end.mindId !== targetId || !autoOpenOnEnd.current) return;
-      autoOpenOnEnd.current = false;
-      if (end.outcome !== "stopped" && anchor.current) setOpen(true);
-    });
-  }, [targetId]);
+  useEffect(
+    () =>
+      onOwnCheckSettled((end) => {
+        const currentTarget =
+          targetRef.current ?? getItemTarget(JSON.parse(checkedKey) as CheckedItem);
+        if (!currentTarget || end.mindId !== currentTarget || !autoOpenOnEnd.current) return;
+        autoOpenOnEnd.current = false;
+        if (end.outcome !== "stopped" && anchor.current) setOpen(true);
+      }),
+    [checkedKey],
+  );
 
   const evaluation = file?.evaluation ?? null;
   const backgroundRun = asked?.asked.background === true && asked.asked.state === "working";

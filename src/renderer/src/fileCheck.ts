@@ -3,20 +3,16 @@
  * as it changes, and evaluated by the Note's exact rules, so the file's Check button, its card and
  * the marks beside its text say what a Note's would.
  */
-import { useEffect, useMemo, useState } from "react";
-import {
-  type CheckDoc,
-  type CheckedItemVersion,
-  type CheckItem,
-  MIND_SETTINGS_FIELD,
-} from "../../core/api";
+import { useMemo } from "react";
+import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { checkableReferences, type ListedReference } from "../../shared/referenceList";
 import { readVerification, type Verification } from "../../shared/verification";
-import { core } from "./core";
 import type { ShownClaim } from "./editor/claimChecks";
+import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { listBlocksOf } from "./editor/referenceBlocks";
 import { referencesLeftOutOf } from "./editor/referencesLeftOut";
+import { type CheckedItem, useCheckDoc } from "./fileCheckStore";
 import {
   type CheckContext,
   evaluateCheck,
@@ -159,7 +155,12 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
   const parsed = parseCheckRoot(checkDoc.state);
   try {
     const verification = readVerification(parsed.doc.getMap(MIND_SETTINGS_FIELD));
-    const evaluation = evaluateCheck(parsed, context);
+    const evaluation = evaluateCheck(parsed, {
+      ...context,
+      headings: true,
+      verification,
+      omitted: opinionSentenceRanges(parsed.root, parsed.doc),
+    });
     const { references, cellNames } = structureOf(
       checkDoc.targetId,
       parsed.root,
@@ -180,57 +181,12 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
   }
 }
 
-/** How long a burst of changes to a check document waits before it is read again. */
-const READ_AGAIN_MS = 150;
-
-type CheckedItem = Extract<CheckItem, { kind: "file" | "canvas" }>;
-
-/** Whether a change was to the item's check: any version of a file's when no hash is given. */
-const changedFor = (item: CheckedItem, of: CheckedItemVersion): boolean =>
-  item.kind === "canvas"
-    ? of.kind === "canvas" && of.canvasId === item.canvasId && of.version === item.version
-    : of.kind === "file" &&
-      of.documentId === item.documentId &&
-      (item.contentHash === undefined || of.contentHash === item.contentHash);
-
 /**
  * A version of a file's or a Canvas's check as it is now, read again whenever it changes; null
  * while it is read, and when the version was never checked. `folderId`: where it reads from.
  */
 function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView | null {
-  const key = JSON.stringify(item);
-  const [loaded, setLoaded] = useState<{ key: string; doc: CheckDoc | null }>({
-    key: "",
-    doc: null,
-  });
-  useEffect(() => {
-    const shown = JSON.parse(key) as CheckedItem;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () => {
-      core
-        .readCheckDoc(shown)
-        .then((found) => {
-          if (live) setLoaded({ key, doc: found });
-        })
-        .catch((error: unknown) => {
-          if (live) useAppStore.getState().reportError(error);
-        });
-    };
-    read();
-    const off = core.on("checkDoc.changed", (changed) => {
-      if (!changedFor(shown, changed.of)) return;
-      clearTimeout(timer);
-      timer = setTimeout(read, READ_AGAIN_MS);
-    });
-    return () => {
-      live = false;
-      clearTimeout(timer);
-      off();
-    };
-  }, [key]);
-  const checkDoc = loaded.key === key ? loaded.doc : null;
-
+  const checkDoc = useCheckDoc(item);
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
