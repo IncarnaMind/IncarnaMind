@@ -7,10 +7,19 @@
 /**
  * Target number of typed workbook cells a sealed Check page aims for before whole-row rounding
  * and the program's result bound (#4232). A page may hold more cells than this target when a row
- * straddles it (by at most half a row) or when a single wide row fits the byte bound on its own.
+ * straddles it (by at most half a row) or when a single wide row of up to
+ * `MAX_WHOLE_WORKBOOK_ROW_CELLS` cells fits the byte bound on its own.
  * Stays at 10 until real-program measurements choose a higher target.
  */
 export const WORKBOOK_CELL_PAGE_CAP = 10;
+
+/**
+ * Maximum width of a single workbook row extended whole onto one page (#4232).
+ * A row of up to 30 cells stays whole; a wider row is not extended and splits at the draw cap as
+ * on main, because a page of 82 cells has never been judged by a real model whereas a 10-cell
+ * page has.
+ */
+export const MAX_WHOLE_WORKBOOK_ROW_CELLS = 30;
 
 /** Appended to `how` only when even the full result bound cannot hold every required Passage of one cell. */
 export const WORKBOOK_EVIDENCE_OMITTED_NOTE =
@@ -38,16 +47,17 @@ export function hasWorkbookCells(lines: readonly { cell?: string }[]): boolean {
  * workbook row is never split across two pages when it can stay whole:
  * - When `allowExtend` is false (a byte/token bound fit), trims back to `rowStart` whenever
  *   `rowStart > 0`, or keeps `count` when the very first row alone exceeds the bound.
- * - When `allowExtend` is true (a cell-count draw cap before byte-bound fitting), extends to
- *   `rowEnd` whenever `rowStart === 0` (first row wider than `count`) or at least half of the
- *   straddling row is already inside `count` (`count - rowStart >= rowEnd - count`), avoiding
- *   20–40% packing loss on 4- or 6-column tables at cap 10 without doubling wide rows.
+ * - When `allowExtend` is true (a cell-count draw cap before byte-bound fitting), leaves rows
+ *   wider than `MAX_WHOLE_WORKBOOK_ROW_CELLS` unextended (splitting at `count`, as on main), and
+ *   otherwise extends to `rowEnd` whenever `rowStart === 0` or at least half of the straddling
+ *   row is already inside `count` (`count - rowStart >= rowEnd - count`).
  */
 export function alignWorkbookRowBoundaryLazy(
   length: number,
   count: number,
   cellAt: (index: number) => string | undefined,
   allowExtend: boolean,
+  fullRowWidthAt?: (index: number, rowKey: string) => number,
 ): number {
   if (count <= 0 || count >= length) return count;
   const lastRow = workbookRowKeyOf(cellAt(count - 1));
@@ -65,6 +75,8 @@ export function alignWorkbookRowBoundaryLazy(
   while (rowEnd < length && workbookRowKeyOf(cellAt(rowEnd)) === lastRow) {
     rowEnd += 1;
   }
+  const fullRowWidth = fullRowWidthAt ? fullRowWidthAt(count - 1, lastRow) : rowEnd - rowStart;
+  if (fullRowWidth > MAX_WHOLE_WORKBOOK_ROW_CELLS) return count;
   if (rowStart === 0 || count - rowStart >= rowEnd - count) return rowEnd;
   return rowStart;
 }

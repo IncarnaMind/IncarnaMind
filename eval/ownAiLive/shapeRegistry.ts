@@ -86,6 +86,7 @@ export interface DedicatedShapeContext {
   model?: string;
   workbookCaps?: readonly number[];
   workbookCells?: readonly (100 | 500)[];
+  workbookCols?: number;
   timeoutMs: number;
   startedAt: string;
   workspaceDir: string;

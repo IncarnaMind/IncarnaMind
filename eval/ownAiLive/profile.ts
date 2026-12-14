@@ -86,6 +86,7 @@ interface ProfileArgs {
   shapes: PromptShape[];
   workbookCaps?: number[];
   workbookCells?: (100 | 500)[];
+  workbookCols?: number;
   timeoutSec: number;
   dryRun: boolean;
   keepData: boolean;
@@ -257,6 +258,12 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
         throw new Error("--cells must be 100, 500, or 100,500");
       }
       out.workbookCells = parsed as (100 | 500)[];
+    } else if (arg === "--cols") {
+      const n = Number(next().trim());
+      if (!Number.isInteger(n) || n < 1) {
+        throw new Error("--cols must be a positive integer");
+      }
+      out.workbookCols = n;
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
@@ -1417,6 +1424,7 @@ async function main() {
         "  --timeout-s <sec>   Per-request timeout in seconds (default: 300)",
         "  --dry-run           Run against eval/ownAiLive/dryRunFake.mjs with empty temp HOME",
         "  --keep-data         Keep the per-run workspace (wire-events.jsonl, request-traces/)",
+        "  --cols <n>          Numeric columns per row for workbook tables (default: 4)",
       ].join("\n")}\n`,
     );
     return;
@@ -1624,6 +1632,7 @@ async function main() {
         ...(args.model ? { model: args.model } : {}),
         ...(args.workbookCaps ? { workbookCaps: args.workbookCaps } : {}),
         ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
+        ...(args.workbookCols !== undefined ? { workbookCols: args.workbookCols } : {}),
         timeoutMs,
         startedAt,
         workspaceDir,

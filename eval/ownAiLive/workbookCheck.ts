@@ -9,7 +9,11 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as Y from "yjs";
 import { resultBoundFor } from "../../src/core/agents/resultBound";
-import { WORKBOOK_CELL_PAGE_CAP, workbookRowKeyOf } from "../../src/core/agents/workbookPageSize";
+import {
+  MAX_WHOLE_WORKBOOK_ROW_CELLS,
+  WORKBOOK_CELL_PAGE_CAP,
+  workbookRowKeyOf,
+} from "../../src/core/agents/workbookPageSize";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { workbookCellsOf } from "../../src/core/answers/checks/standing";
 import { createTableCache, workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
@@ -36,6 +40,7 @@ import {
 } from "./hostTypes";
 import {
   buildWorkbookCheckFixture,
+  DEFAULT_WORKBOOK_COLS,
   WORKBOOK_FAULT_KINDS,
   type WorkbookCellCount,
   type WorkbookCellTruth,
@@ -80,6 +85,7 @@ export interface WorkbookCheckRunResult {
   repeat: number;
   cap: number;
   cellCount: WorkbookCellCount;
+  cols: number;
   lang: PromptLang;
   boundBytes: number;
   wallSec: number;
@@ -104,6 +110,7 @@ export interface WorkbookCheckReport {
   repeats: number;
   caps: number[];
   cellCounts: WorkbookCellCount[];
+  cols: number;
   langs: PromptLang[];
   startedAt: string;
   finishedAt: string;
@@ -366,6 +373,7 @@ export async function runWorkbookCheckCase(options: {
   repeat: number;
   cap: number;
   cellCount: WorkbookCellCount;
+  cols?: number;
   lang: PromptLang;
   host: LiveCoreHost;
   programId: LiveProgramId;
@@ -378,9 +386,15 @@ export async function runWorkbookCheckCase(options: {
 }): Promise<WorkbookCheckRunResult> {
   const { repeat, cap, cellCount, lang, host, programId, sealedCheck, docsDir, runDataDir } =
     options;
+  const cols = options.cols ?? DEFAULT_WORKBOOK_COLS;
   const boundBytes = resultBoundFor(programId).bytes;
-  const fixture = buildWorkbookCheckFixture(cellCount, lang);
-  const caseDocsDir = join(docsDir, `wb-${cellCount}-${lang}-cap${cap}-r${repeat}`);
+  const fixture = buildWorkbookCheckFixture(cellCount, lang, cols);
+  const caseDocsDir = join(
+    docsDir,
+    cols === DEFAULT_WORKBOOK_COLS
+      ? `wb-${cellCount}-${lang}-cap${cap}-r${repeat}`
+      : `wb-${cellCount}-${cols}c-${lang}-cap${cap}-r${repeat}`,
+  );
   await mkdir(caseDocsDir, { recursive: true });
 
   const filePaths: string[] = [];
@@ -606,7 +620,7 @@ export async function runWorkbookCheckCase(options: {
       `Largest page (${trace.largestPageBytes} B) exceeded program result bound (${boundBytes} B).`,
     );
   }
-  if (trace.splitRows.length > 0) {
+  if (cols <= MAX_WHOLE_WORKBOOK_ROW_CELLS && trace.splitRows.length > 0) {
     errors.push(`Split rows across pages: ${trace.splitRows.slice(0, 5).join(", ")}`);
   }
   if (trace.duplicatePassageIdsOnPage > 0) {
@@ -617,6 +631,7 @@ export async function runWorkbookCheckCase(options: {
     repeat,
     cap,
     cellCount,
+    cols,
     lang,
     boundBytes,
     wallSec,
@@ -644,7 +659,7 @@ export function renderWorkbookCheckMarkdown(report: WorkbookCheckReport): string
     "",
     `- **Host**: \`${report.host}\`${report.dryRun ? " (dry-run)" : ""}${report.mode ? ` · mode \`${report.mode}\`` : ""}`,
     `- **Caps**: ${report.caps.join(", ")} (product default \`WORKBOOK_CELL_PAGE_CAP\` = ${WORKBOOK_CELL_PAGE_CAP})`,
-    `- **Sizes**: ${report.cellCounts.join(", ")} typed cells · **Languages**: ${report.langs.join(", ")} · **Repeats**: ${report.repeats}`,
+    `- **Sizes**: ${report.cellCounts.join(", ")} typed cells · **Cols**: ${report.cols} · **Languages**: ${report.langs.join(", ")} · **Repeats**: ${report.repeats}`,
     `- **Started**: ${report.startedAt} · **Finished**: ${report.finishedAt}`,
     "",
     "## Summary per run",

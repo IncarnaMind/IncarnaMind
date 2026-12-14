@@ -4,10 +4,12 @@
  * with known ground-truth faults of all four kinds (`wrong-figure`, `neighbour-row`,
  * `wrong-unit`, `not-in-docs`).
  */
-import { WorkbookBuilder } from "../../tests/helpers/financeWorkbooks";
+import { columnLetters, WorkbookBuilder } from "../../tests/helpers/financeWorkbooks";
 import type { FixtureDocument, PromptLang } from "./fixtures";
 
 export type WorkbookCellCount = 100 | 500;
+
+export const DEFAULT_WORKBOOK_COLS = 4;
 
 export type WorkbookFaultKind =
   | "supported"
@@ -30,16 +32,18 @@ export interface WorkbookCellTruth {
   readonly cell: string;
   readonly rowLabel: string;
   readonly terminalCode: string;
-  readonly column: MetricColumn;
+  readonly column: MetricColumn | string;
   readonly columnHeader: string;
   readonly workbookValue: number;
   readonly documentValue: number | null;
   readonly faultKind: WorkbookFaultKind;
   readonly expectedState: "supported" | "contradicted" | "unsupported";
+  readonly isCorrection?: boolean;
 }
 
 export interface WorkbookCheckFixture {
   readonly cellCount: WorkbookCellCount;
+  readonly cols: number;
   readonly lang: PromptLang;
   readonly folderName: string;
   readonly workbookFilename: string;
@@ -209,10 +213,267 @@ function formatTerminalSentence(
   return `${row.label}: in 2026, ${parts.join(", ")}.`;
 }
 
+function extraMetricValue(rowIndex: number, metricNumber: number): number {
+  return 100 + (rowIndex + 1) * 13 + metricNumber * 7 + ((rowIndex * 3 + metricNumber * 5) % 11);
+}
+
+function buildWideWorkbookCheckFixture(
+  cellCount: WorkbookCellCount,
+  lang: PromptLang,
+  cols: number,
+): WorkbookCheckFixture {
+  const rowCount = Math.max(5, Math.ceil(cellCount / cols));
+  const rows: RowMetrics[] = Array.from({ length: rowCount }, (_, i) => {
+    const base = baseMetrics(i, lang);
+    return {
+      ...base,
+      label: lang === "zh" ? `${base.code}港` : `Terminal ${base.code}`,
+    };
+  });
+
+  const coverSheetName = lang === "zh" ? "单位说明" : "Cover_Units";
+  const dataSheetName = lang === "zh" ? "码头明细" : "Terminal_Schedule";
+  const classicHeaders =
+    lang === "zh"
+      ? {
+          terminal: "码头",
+          revenue: "营收",
+          cargo: "货运量",
+          berths: "泊位数",
+          crew: "船员数",
+        }
+      : {
+          terminal: "Terminal",
+          revenue: "Revenue",
+          cargo: "Cargo",
+          berths: "Berths",
+          crew: "Crew",
+        };
+  const classicCols: readonly { col: MetricColumn; header: string }[] = [
+    { col: "revenue", header: classicHeaders.revenue },
+    { col: "cargo", header: classicHeaders.cargo },
+    { col: "berths", header: classicHeaders.berths },
+    { col: "crew", header: classicHeaders.crew },
+  ];
+  const colDefs: { col: string; letter: string; header: string; extraNum: number | null }[] = [];
+  for (let c = 0; c < cols; c += 1) {
+    const letter = columnLetters(c + 1);
+    const classic = classicCols[c];
+    if (classic) {
+      colDefs.push({ col: classic.col, letter, header: classic.header, extraNum: null });
+    } else {
+      const k = c + 1;
+      colDefs.push({
+        col: `m${k}`,
+        letter,
+        header: lang === "zh" ? `指标${k}` : `M${k}`,
+        extraNum: k,
+      });
+    }
+  }
+
+  const wb = new WorkbookBuilder();
+  wb.sheet(coverSheetName)
+    .text(
+      "A1",
+      lang === "zh"
+        ? `北风港务区域码头运营明细表 2026（${rowCount * cols}项，${cols}列）`
+        : `Northwind Regional Terminal Schedule 2026 (${rowCount * cols} cells, ${cols} cols)`,
+    )
+    .text(
+      "A2",
+      lang === "zh"
+        ? `单位：营收为百万美元；货运量为千吨；泊位数为个；船员数为人${cols > 4 ? `；指标5至指标${cols}为指数点` : ""}。`
+        : `Units: Revenue in USD millions; Cargo in thousand metric tons; Berths in count; Crew in headcount${cols > 4 ? `; M5 to M${cols} in index points` : ""}.`,
+    );
+
+  const sheet = wb.sheet(dataSheetName).text("A1", classicHeaders.terminal);
+  for (const def of colDefs) {
+    sheet.text(`${def.letter}1`, def.header);
+  }
+
+  const metricVal = (rowIndex: number, def: (typeof colDefs)[number]): number => {
+    const row = rows[rowIndex];
+    if (!row) return 0;
+    if (def.extraNum !== null) return extraMetricValue(rowIndex, def.extraNum);
+    return row[def.col as MetricColumn];
+  };
+
+  const cells: WorkbookCellTruth[] = [];
+  const omittedByRow: Set<string>[] = [];
+  const correctionLines: string[] = [];
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row) continue;
+    const excelRow = i + 2;
+    sheet.text(`A${excelRow}`, row.label);
+    const omitted = new Set<string>();
+    const block = Math.floor(i / 5);
+    const slot = i % 5;
+    const classicCount = Math.min(4, cols);
+    const extraCount = Math.max(0, cols - 4);
+    const extraIndex = (offset: number) =>
+      extraCount > 0 ? 4 + ((block * 5 + offset) % extraCount) : -1;
+
+    for (let c = 0; c < colDefs.length; c += 1) {
+      const def = colDefs[c];
+      if (!def) continue;
+      const trueVal = metricVal(i, def);
+      let kind: WorkbookFaultKind = "supported";
+      let isCorrection = false;
+
+      if (slot === 0 && c === block % classicCount) kind = "wrong-figure";
+      else if (slot === 0 && c === extraIndex(0)) {
+        kind = "wrong-figure";
+        isCorrection = true;
+      } else if (slot === 1 && (c === (block + 1) % classicCount || c === extraIndex(1))) {
+        kind = "neighbour-row";
+      } else if (slot === 2 && c === (block % 2 === 0 ? 0 : Math.min(1, cols - 1))) {
+        kind = "wrong-unit";
+      } else if (slot === 2 && c === extraIndex(2)) {
+        kind = "wrong-figure";
+        isCorrection = true;
+      } else if (slot === 3 && (c === (block + 2) % classicCount || c === extraIndex(3))) {
+        kind = "not-in-docs";
+      }
+
+      let workbookValue = trueVal;
+      let documentValue: number | null = trueVal;
+
+      if (isCorrection) {
+        const correctedVal = trueVal + (slot === 0 ? 77 : 83);
+        workbookValue = trueVal;
+        documentValue = correctedVal;
+        correctionLines.push(
+          lang === "zh"
+            ? `${row.label}：审计更正（${def.header}）——由${trueVal}更正为${correctedVal}（替代原台账数值）。`
+            : `${row.label}: post-audit correction for ${def.header} — revised from ${trueVal} to ${correctedVal} (supersedes the earlier ledger figure).`,
+        );
+      } else if (kind === "wrong-figure") {
+        workbookValue =
+          def.extraNum !== null ? trueVal + 37 : wrongFigureOf(def.col as MetricColumn, trueVal);
+      } else if (kind === "neighbour-row") {
+        const neighbourIdx = i + 1 < rows.length ? i + 1 : i - 1;
+        const neighbourVal = neighbourIdx >= 0 ? metricVal(neighbourIdx, def) : trueVal + 29;
+        workbookValue = neighbourVal !== trueVal ? neighbourVal : trueVal + 29;
+      } else if (kind === "wrong-unit") {
+        workbookValue = Math.round(trueVal * 1000);
+      } else if (kind === "not-in-docs") {
+        omitted.add(def.col);
+        documentValue = null;
+        workbookValue = trueVal;
+      }
+
+      sheet.number(`${def.letter}${excelRow}`, workbookValue);
+      cells.push({
+        cell: `${dataSheetName}!${def.letter}${excelRow}`,
+        rowLabel: row.label,
+        terminalCode: row.code,
+        column: def.col,
+        columnHeader: def.header,
+        workbookValue,
+        documentValue,
+        faultKind: kind,
+        expectedState: expectedStateOf(kind),
+        ...(isCorrection ? { isCorrection: true } : {}),
+      });
+    }
+    omittedByRow.push(omitted);
+  }
+
+  const formatWideLine = (
+    rowIndex: number,
+    row: RowMetrics,
+    omitted: ReadonlySet<string>,
+  ): string => {
+    const parts: string[] = [];
+    for (const def of colDefs) {
+      if (omitted.has(def.col)) continue;
+      const val = metricVal(rowIndex, def);
+      if (lang === "zh") {
+        if (def.col === "revenue") parts.push(`营收为${val}百万美元`);
+        else if (def.col === "cargo") parts.push(`货运量为${val}千吨`);
+        else if (def.col === "berths") parts.push(`在用泊位为${val}个`);
+        else if (def.col === "crew") parts.push(`配员为${val}人`);
+        else parts.push(`${def.header}为${val}`);
+      } else {
+        if (def.col === "revenue") parts.push(`revenue was $${val} million`);
+        else if (def.col === "cargo")
+          parts.push(`cargo throughput was ${val} thousand metric tons`);
+        else if (def.col === "berths") parts.push(`active berths numbered ${val}`);
+        else if (def.col === "crew") parts.push(`assigned crew totaled ${val}`);
+        else parts.push(`${def.header} was ${val}`);
+      }
+    }
+    return lang === "zh"
+      ? `${row.label}：2026年${parts.join("，")}。`
+      : `${row.label}: in 2026, ${parts.join(", ")}.`;
+  };
+
+  const docsPerRegion = 25;
+  const documents: FixtureDocument[] = [];
+  for (let start = 0; start < rows.length; start += docsPerRegion) {
+    const region = Math.floor(start / docsPerRegion) + 1;
+    const slice = rows.slice(start, start + docsPerRegion);
+    const filename =
+      lang === "zh"
+        ? `北风港务区域台账-第${region}辑-${cellCount}-${cols}列.md`
+        : `Northwind-Terminal-Ledger-Region-${region}-${cellCount}-${cols}c.md`;
+    const heading =
+      lang === "zh"
+        ? `# 北风港务 2026 年区域码头运营台账（第 ${region} 辑，${cols}列）`
+        : `# Northwind Port Authority 2026 Regional Terminal Ledger (Part ${region}, ${cols} cols)`;
+    const body = slice.map((row, offset) =>
+      formatWideLine(start + offset, row, omittedByRow[start + offset] ?? new Set()),
+    );
+    documents.push({
+      filename,
+      content: `${heading}\n\n${body.join("\n\n")}\n`,
+    });
+  }
+  if (correctionLines.length > 0) {
+    documents.push({
+      filename:
+        lang === "zh"
+          ? `北风港务审计更正-${cellCount}-${cols}列.md`
+          : `Northwind-Audit-Corrections-${cellCount}-${cols}c.md`,
+      content:
+        (lang === "zh"
+          ? "# 北风港务 2026 年审计更正说明"
+          : "# Northwind Port Authority 2026 Audit Corrections") +
+        `\n\n${correctionLines.join("\n\n")}\n`,
+    });
+  }
+
+  return {
+    cellCount,
+    cols,
+    lang,
+    folderName:
+      lang === "zh"
+        ? `北风港务核对-${cellCount}-${cols}列`
+        : `Northwind Workbook Check ${cellCount} (${cols} cols)`,
+    workbookFilename:
+      lang === "zh"
+        ? `北风港务运营明细-${cellCount}-${cols}列.xlsx`
+        : `Northwind-Terminal-Schedule-${cellCount}-${cols}c.xlsx`,
+    workbookBytes: wb.xlsx(),
+    dataSheetName,
+    coverSheetName,
+    documents,
+    cells,
+  };
+}
+
 export function buildWorkbookCheckFixture(
   cellCount: WorkbookCellCount,
   lang: PromptLang,
+  cols: number = DEFAULT_WORKBOOK_COLS,
 ): WorkbookCheckFixture {
+  if (cols !== DEFAULT_WORKBOOK_COLS) {
+    return buildWideWorkbookCheckFixture(cellCount, lang, cols);
+  }
   const rowCount = cellCount / 4;
   const rows: RowMetrics[] = Array.from({ length: rowCount }, (_, i) => baseMetrics(i, lang));
 
@@ -335,6 +596,7 @@ export function buildWorkbookCheckFixture(
 
   return {
     cellCount,
+    cols: DEFAULT_WORKBOOK_COLS,
     lang,
     folderName:
       lang === "zh" ? `北风港务核对-${cellCount}` : `Northwind Workbook Check ${cellCount}`,

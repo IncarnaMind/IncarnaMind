@@ -7,7 +7,7 @@ import {
   type WorkbookCheckReport,
   type WorkbookCheckRunResult,
 } from "../workbookCheck";
-import type { WorkbookCellCount } from "../workbookCheckFixtures";
+import { DEFAULT_WORKBOOK_COLS, type WorkbookCellCount } from "../workbookCheckFixtures";
 import { judgeWorkbookCell } from "../workbookDryRunJudge.mjs";
 
 export const shape: LiveShape = {
@@ -31,6 +31,7 @@ export const shape: LiveShape = {
         : [WORKBOOK_CELL_PAGE_CAP];
     const cellCounts: WorkbookCellCount[] =
       ctx.workbookCells && ctx.workbookCells.length > 0 ? [...ctx.workbookCells] : [100, 500];
+    const cols = ctx.workbookCols ?? DEFAULT_WORKBOOK_COLS;
     const runs: WorkbookCheckRunResult[] = [];
 
     for (let repeat = 1; repeat <= ctx.repeats; repeat += 1) {
@@ -39,11 +40,11 @@ export const shape: LiveShape = {
           for (const lang of ctx.langs) {
             const runDataDir = join(
               ctx.workspaceDir,
-              `data-wb-cap${cap}-${cellCount}-${lang}-r${repeat}`,
+              `data-wb-cap${cap}-${cellCount}-${cols}c-${lang}-r${repeat}`,
             );
             const runAppHome = join(
               ctx.workspaceDir,
-              `app-home-wb-cap${cap}-${cellCount}-${lang}-r${repeat}`,
+              `app-home-wb-cap${cap}-${cellCount}-${cols}c-${lang}-r${repeat}`,
             );
             const host = await ctx.openHost({
               dataDir: runDataDir,
@@ -58,6 +59,7 @@ export const shape: LiveShape = {
                 repeat,
                 cap,
                 cellCount,
+                cols,
                 lang,
                 host,
                 programId: ctx.programId,
@@ -86,6 +88,7 @@ export const shape: LiveShape = {
       repeats: ctx.repeats,
       caps,
       cellCounts,
+      cols,
       langs: [...ctx.langs],
       startedAt: ctx.startedAt,
       finishedAt: new Date().toISOString(),

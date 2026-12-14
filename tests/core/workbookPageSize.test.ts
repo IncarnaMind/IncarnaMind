@@ -13,6 +13,7 @@ import * as resultBound from "../../src/core/agents/resultBound";
 import { ANTIGRAVITY_RESULT_BYTES, RESULT_BYTES } from "../../src/core/agents/resultBound";
 import {
   alignWorkbookRowBoundary,
+  MAX_WHOLE_WORKBOOK_ROW_CELLS,
   WORKBOOK_CELL_PAGE_CAP,
   WORKBOOK_EVIDENCE_OMITTED_NOTE,
   workbookRowKeyOf,
@@ -28,7 +29,7 @@ import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { WorkbookBuilder } from "../helpers/financeWorkbooks";
+import { columnLetters, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { called, citeOf, mindIdOf, runner } from "../helpers/ownRunShared";
@@ -1885,4 +1886,111 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     expect(fitTrim.consumed).toBe(2);
     expect(fitTrim.passages.map((p) => p.passageId)).toEqual(["r1"]);
   });
+
+  it("extends rows up to MAX_WHOLE_WORKBOOK_ROW_CELLS (30) whole, while 31- and 120-column tables split at the cap as on main", async () => {
+    expect(MAX_WHOLE_WORKBOOK_ROW_CELLS).toBe(30);
+    const mkRow = (width: number) =>
+      Array.from({ length: width }, (_, k) => ({ cell: `Schedule!${columnLetters(k + 1)}2` }));
+    expect(alignWorkbookRowBoundary(mkRow(30), 10, true)).toBe(30);
+    expect(alignWorkbookRowBoundary(mkRow(31), 10, true)).toBe(10);
+
+    const runWide = async (cols: number, rows: number) => {
+      const pages: PageSnapshot[] = [];
+      let startedWorkers = 0;
+      const { adapter: ownAi } = runner(async (agent, request) => {
+        if (startedWorkers > 0) return { kind: "finished", reply: "" };
+        startedWorkers += 1;
+        const mindId = mindIdOf(request);
+        let draw = (await called(agent, "check_mind_yourself", { mindId })).given as {
+          task?: string;
+          sentences?: { n: number; text: string; cell?: string }[];
+          sheets?: string[];
+        };
+        let guard = 0;
+        while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 60) {
+          guard += 1;
+          pages.push({
+            bytes: Buffer.byteLength(JSON.stringify(draw), "utf8"),
+            cells: draw.sentences.flatMap((s) => (s.cell ? [s.cell] : [])),
+            hasSheets: Array.isArray(draw.sheets) && draw.sheets.length > 0,
+            sentenceCount: draw.sentences.length,
+          });
+          const results = draw.sentences.map((s) =>
+            s.cell
+              ? { n: s.n, verdict: "not found", cites: [] }
+              : { n: s.n, verdict: "nothing to check" },
+          );
+          draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
+            .given as typeof draw;
+        }
+        return { kind: "finished", reply: "Done." };
+      });
+
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        { ownAi },
+        { modelSetUp: false },
+      );
+      const sources = await createSourceFolder();
+      const wb = new WorkbookBuilder();
+      const sheet = wb.sheet("Schedule").text("A1", "Terminal");
+      for (let k = 0; k < cols; k += 1) sheet.text(`${columnLetters(k + 1)}1`, `M${k + 1}`);
+      const ledgerLines: string[] = ["# Ledger", ""];
+      for (let r = 0; r < rows; r += 1) {
+        const label = `Terminal T${String(r + 1).padStart(3, "0")}`;
+        sheet.text(`A${r + 2}`, label);
+        const vals: string[] = [];
+        for (let k = 0; k < cols; k += 1) {
+          const val = 10 + r * 3 + k;
+          sheet.number(`${columnLetters(k + 1)}${r + 2}`, val);
+          vals.push(`M${k + 1} was ${val}`);
+        }
+        ledgerLines.push(`${label}: ${vals.join(", ")}.`);
+      }
+      const [ledgerPath, wbPath] = await Promise.all([
+        writeSourceFile(sources, "Ledger.md", `${ledgerLines.join("\n")}\n`),
+        writeSourceFile(sources, "Schedule.xlsx", wb.xlsx()),
+      ]);
+      const [ledgerDoc, wbDoc] = await addAndProcess(core, [ledgerPath, wbPath]);
+      if (!ledgerDoc || !wbDoc) throw new Error("Missing docs");
+      const folder = await core.createLibraryGroup({ name: `Wide${cols}`, description: "" });
+      await core.assignDocumentGroup(ledgerDoc.id, folder.id);
+      await core.assignDocumentGroup(wbDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const ends: OwnAiCheckEnd[] = [];
+      core.on("agents.ownCheck", (e) => ends.push(e));
+      const started = await core.checkItem({ item: { kind: "file", documentId: wbDoc.id } });
+      expect(started.kind).toBe("own-ai");
+      await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+      expect(ends[0]?.outcome).toBe("landed");
+      return pages;
+    };
+
+    // 30-column table: each data row stays whole on one page (30 cells a page, 0 split rows).
+    const pages30 = await runWide(30, 3);
+    assertNoSplitRows(pages30);
+    expect(pages30.map((p) => p.cells.length)).toEqual([0, 30, 30, 30]);
+    expect(Math.max(...pages30.map((p) => p.bytes))).toBeLessThanOrEqual(RESULT_BYTES);
+
+    // 31-column table: wider than MAX_WHOLE_WORKBOOK_ROW_CELLS -> splits at main's cap (3, then 10s).
+    const pages31 = await runWide(31, 2);
+    expect(pages31.map((p) => p.sentenceCount)).toEqual([3, 10, 10, 10, 10, 10, 10]);
+    expect(Math.max(...pages31.map((p) => p.cells.length))).toBe(10);
+
+    // 120-column table: same page sizes as main (3 on first draw, then 10 per page; never 82 cells).
+    const pages120 = await runWide(120, 2);
+    expect(pages120.map((p) => p.sentenceCount)).toEqual([
+      3,
+      ...Array.from({ length: 23 }, () => 10),
+      8,
+    ]);
+    expect(Math.max(...pages120.map((p) => p.cells.length))).toBe(10);
+    expect(Math.max(...pages120.map((p) => p.bytes))).toBeLessThanOrEqual(RESULT_BYTES);
+  }, 90_000);
 });
