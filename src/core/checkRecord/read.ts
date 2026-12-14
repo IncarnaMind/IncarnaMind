@@ -930,7 +930,7 @@ export function readRecord(sources: RecordSources): {
     verification && perCellWorkbook
       ? resolveWorkbookBasisFromBlocks(fragment, verification, skipped)
       : null;
-  const every = everySentence(fragment);
+  const every = everySentence(fragment, { headings: verification !== null });
   const opinions = doc ? resolveOpinions(every, readOpinionSentences(doc)) : [];
   const leftOut = (sentence: SelectedSentence, workbookClaim?: string) =>
     (workbookCells && workbookClaim !== undefined
@@ -955,13 +955,13 @@ export function readRecord(sources: RecordSources): {
       )
     )
       continue;
-    let workbookClaim: string | undefined;
-    if (workbookCells) {
-      const cellClaim = tableClaim(sentence, workbookCells, tableCache);
-      if (cellClaim === "not-a-claim") continue;
-      if (cellClaim !== null) workbookClaim = cellClaim.claim;
-    }
+    const cellClaim = workbookCells ? tableClaim(sentence, workbookCells, tableCache) : null;
+    if (cellClaim === "not-a-claim") continue;
+    const workbookClaim = cellClaim?.claim;
+    const isWorkbookCell = perCellWorkbook && workbookClaim !== undefined;
     const chart = sentence.element.nodeName === CHART_NODE;
+    const parent = sentence.element.parent;
+    const inCell = parent instanceof Y.XmlElement && parent.nodeName === "tableCell";
     countSentence(uncounted, {
       from: place++,
       text: sentence.text,
@@ -974,14 +974,12 @@ export function readRecord(sources: RecordSources): {
       })),
       inTable: false,
       state: checkedSentence({
-        text: perCellWorkbook && workbookClaim !== undefined ? workbookClaim : sentence.text,
-        hasFigures:
-          chart ||
-          (sentence.figures?.length ?? 0) > 0 ||
-          (perCellWorkbook && workbookClaim !== undefined),
+        text: isWorkbookCell ? workbookClaim : sentence.text,
+        hasFigures: chart || (sentence.figures?.length ?? 0) > 0 || isWorkbookCell,
         check: null,
         skipped: leftOut(sentence, workbookClaim),
         kept: false,
+        allLines: verification !== null && !inCell,
       }),
     });
   }

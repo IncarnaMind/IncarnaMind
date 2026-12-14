@@ -1,0 +1,297 @@
+/**
+ * Shared store for file and Canvas check documents (#4170, #4374): keeps one read per mounted
+ * item version, debounces rapid `checkDoc.changed` bursts during a run, and forces an immediate
+ * read before a finished Check clears its running state or opens its card.
+ */
+import { useEffect } from "react";
+import { create } from "zustand";
+import type {
+  CheckDoc,
+  CheckDocChanged,
+  CheckedItemVersion,
+  CheckItem,
+  OwnAiCheckEnd,
+} from "../../core/api";
+import { core } from "./core";
+import { useAppStore } from "./store";
+
+export type CheckedItem = Extract<CheckItem, { kind: "file" | "canvas" }>;
+
+/** How long a burst of changes to a check document waits before it is read again. */
+export const READ_AGAIN_MS = 150;
+
+/** Maximum wait for a check document's final read before showing the last state read (#4374). */
+export const FINAL_READ_TIMEOUT_MS = 10_000;
+
+/** Bound on remembered version-to-target mappings kept across unmount/remount. */
+const MAX_TARGETS = 64;
+
+interface Entry {
+  key: string;
+  item: CheckedItem;
+  refs: number;
+  seq: number;
+  targetId: string | null;
+  inFlight: Promise<CheckDoc | null> | null;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+const useCheckDocStore = create<{
+  docs: Readonly<Record<string, CheckDoc | null>>;
+  targets: Readonly<Record<string, string>>;
+}>(() => ({ docs: {}, targets: {} }));
+
+const entries = new Map<string, Entry>();
+const settledListeners = new Set<(end: OwnAiCheckEnd) => void>();
+let offChanged: (() => void) | null = null;
+
+/** Whether a change was to the item's check: any version of a file's when no hash is given. */
+const changedFor = (item: CheckedItem, of: CheckedItemVersion): boolean =>
+  item.kind === "canvas"
+    ? of.kind === "canvas" && of.canvasId === item.canvasId && of.version === item.version
+    : of.kind === "file" &&
+      of.documentId === item.documentId &&
+      (item.contentHash === undefined || of.contentHash === item.contentHash);
+
+const matchesItem = (a: CheckedItem, b: CheckedItem): boolean =>
+  a.kind === "canvas"
+    ? b.kind === "canvas" && a.canvasId === b.canvasId && a.version === b.version
+    : b.kind === "file" &&
+      a.documentId === b.documentId &&
+      (a.contentHash === undefined ||
+        b.contentHash === undefined ||
+        a.contentHash === b.contentHash);
+
+export const checkedItemKey = (item: CheckedItem): string => JSON.stringify(item);
+
+const itemIdOf = (item: CheckedItem): string =>
+  item.kind === "file" ? item.documentId : item.canvasId;
+
+function withTargets(
+  current: Readonly<Record<string, string>>,
+  updates: readonly [string, string][],
+): Readonly<Record<string, string>> {
+  const next: Record<string, string> = { ...current };
+  for (const [key, targetId] of updates) {
+    delete next[key];
+    next[key] = targetId;
+  }
+  const keys = Object.keys(next);
+  if (keys.length > MAX_TARGETS) {
+    for (const oldKey of keys.slice(0, keys.length - MAX_TARGETS)) {
+      if (!entries.has(oldKey)) delete next[oldKey];
+    }
+  }
+  return next;
+}
+
+function putDoc(key: string, doc: CheckDoc | null): void {
+  useCheckDocStore.setState((state) => {
+    const docs = { ...state.docs, [key]: doc };
+    const targets = doc ? withTargets(state.targets, [[key, doc.targetId]]) : state.targets;
+    return { docs, targets };
+  });
+}
+
+function putTarget(keys: readonly string[], targetId: string): void {
+  useCheckDocStore.setState((state) => {
+    const updates: [string, string][] = [];
+    for (const key of keys) {
+      if (state.targets[key] !== targetId) updates.push([key, targetId]);
+    }
+    return updates.length > 0 ? { targets: withTargets(state.targets, updates) } : state;
+  });
+}
+
+function readEntry(entry: Entry): Promise<CheckDoc | null> {
+  clearTimeout(entry.timer);
+  entry.timer = undefined;
+  const seq = ++entry.seq;
+  const pending = core
+    .readCheckDoc(entry.item)
+    .then((found) => {
+      if (entries.get(entry.key) === entry && entry.seq === seq) {
+        if (found) entry.targetId = found.targetId;
+        putDoc(entry.key, found);
+      }
+      return found;
+    })
+    .catch((error: unknown) => {
+      if (entries.get(entry.key) === entry && entry.seq === seq)
+        useAppStore.getState().reportError(error);
+      return null;
+    })
+    .finally(() => {
+      if (entry.inFlight === pending) entry.inFlight = null;
+    });
+  entry.inFlight = pending;
+  return pending;
+}
+
+function onChanged(changed: CheckDocChanged): void {
+  const targetKeys: string[] = [];
+  for (const entry of entries.values()) {
+    if (!changedFor(entry.item, changed.of)) continue;
+    entry.targetId = changed.targetId;
+    targetKeys.push(entry.key);
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => {
+      void readEntry(entry);
+    }, READ_AGAIN_MS);
+  }
+  if (targetKeys.length > 0) putTarget(targetKeys, changed.targetId);
+}
+
+function retain(key: string, item: CheckedItem): () => void {
+  let entry = entries.get(key);
+  if (entry) {
+    entry.refs += 1;
+  } else {
+    entry = {
+      key,
+      item,
+      refs: 1,
+      seq: 0,
+      targetId: useCheckDocStore.getState().targets[key] ?? null,
+      inFlight: null,
+    };
+    entries.set(key, entry);
+    if (!offChanged) offChanged = core.on("checkDoc.changed", onChanged);
+    void readEntry(entry);
+  }
+  return () => {
+    const current = entries.get(key);
+    if (!current) return;
+    current.refs -= 1;
+    if (current.refs > 0) return;
+    clearTimeout(current.timer);
+    entries.delete(key);
+    if (entries.size === 0 && offChanged) {
+      offChanged();
+      offChanged = null;
+    }
+    useCheckDocStore.setState((state) => {
+      const docs = { ...state.docs };
+      delete docs[key];
+      return { docs };
+    });
+  };
+}
+
+/** Subscribes to a file or Canvas version's check document; null while loading or never checked. */
+export function useCheckDoc(item: CheckedItem): CheckDoc | null {
+  const key = checkedItemKey(item);
+  useEffect(() => retain(key, JSON.parse(key) as CheckedItem), [key]);
+  return useCheckDocStore((state) => state.docs[key] ?? null);
+}
+
+/** Known check target id for a mounted item before its first CheckDoc read resolves (#4374). */
+export function useItemTarget(item: CheckedItem): string | null {
+  const key = checkedItemKey(item);
+  return useCheckDocStore((state) => state.targets[key] ?? state.docs[key]?.targetId ?? null);
+}
+
+export function getItemTarget(item: CheckedItem): string | null {
+  const key = checkedItemKey(item);
+  const state = useCheckDocStore.getState();
+  return state.targets[key] ?? state.docs[key]?.targetId ?? null;
+}
+
+/** Records a newly created check target id for any mounted view of `item` before the run starts. */
+export function noteItemTarget(item: CheckedItem, targetId: string): void {
+  const keys = [checkedItemKey(item)];
+  for (const entry of entries.values()) {
+    if (!matchesItem(item, entry.item)) continue;
+    entry.targetId = targetId;
+    if (!keys.includes(entry.key)) keys.push(entry.key);
+  }
+  putTarget(keys, targetId);
+}
+
+/** Cancels pending debounces and reads the latest check document now for all mounted views of `item`. */
+export async function readCheckDocNow(item: CheckedItem, targetId?: string): Promise<void> {
+  if (targetId) noteItemTarget(item, targetId);
+  const reads: Promise<CheckDoc | null>[] = [];
+  for (const entry of entries.values()) {
+    if (matchesItem(item, entry.item)) reads.push(readEntry(entry));
+  }
+  if (reads.length === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      console.error(
+        `Final check document read timed out after ${FINAL_READ_TIMEOUT_MS}ms for ${itemIdOf(item)}${targetId ? ` (${targetId})` : ""}.`,
+      );
+      resolve();
+    }, FINAL_READ_TIMEOUT_MS);
+  });
+  await Promise.race([Promise.all(reads).then(() => undefined), timeout]);
+  clearTimeout(timer);
+}
+
+function entriesForTarget(targetId: string): Entry[] {
+  const { docs, targets } = useCheckDocStore.getState();
+  const matched: Entry[] = [];
+  for (const entry of entries.values()) {
+    if (
+      entry.targetId === targetId ||
+      docs[entry.key]?.targetId === targetId ||
+      targets[entry.key] === targetId
+    ) {
+      matched.push(entry);
+    }
+  }
+  return matched;
+}
+
+/**
+ * Runs `finish` immediately for Notes, or after forcing the final check-doc read for any mounted
+ * file/Canvas view targeting `targetId`, so nothing shows "done" on stale mid-run counts (#4374).
+ */
+export function afterCheckDocRefresh(targetId: string, finish: () => void): void {
+  const initial = entriesForTarget(targetId);
+  if (initial.length === 0) {
+    finish();
+    return;
+  }
+  let settled = false;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    finish();
+  };
+  const fileIds = [...new Set(initial.map((entry) => itemIdOf(entry.item)))];
+  const timer = setTimeout(() => {
+    if (settled) return;
+    console.error(
+      `Final check document read timed out after ${FINAL_READ_TIMEOUT_MS}ms for ${fileIds.join(", ")} (${targetId}).`,
+    );
+    settle();
+  }, FINAL_READ_TIMEOUT_MS);
+  void (async () => {
+    let reads = initial.map((entry) => readEntry(entry));
+    while (reads.length > 0 && !settled) {
+      await Promise.all(reads);
+      if (settled) return;
+      const followUp: Promise<CheckDoc | null>[] = [];
+      for (const entry of entriesForTarget(targetId)) {
+        if (entry.inFlight && !reads.includes(entry.inFlight)) followUp.push(entry.inFlight);
+      }
+      reads = followUp;
+    }
+    settle();
+  })();
+}
+
+/** Subscribes to own-AI check endings after the final check document and working badge have settled. */
+export function onOwnCheckSettled(listener: (end: OwnAiCheckEnd) => void): () => void {
+  settledListeners.add(listener);
+  return () => {
+    settledListeners.delete(listener);
+  };
+}
+
+export function notifyOwnCheckSettled(end: OwnAiCheckEnd): void {
+  for (const listener of settledListeners) listener(end);
+}

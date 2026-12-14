@@ -12,8 +12,16 @@ import {
 import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE } from "../../../shared/sentences";
-import type { WorkbookCheck } from "../../../shared/verification";
-import { onlyLabelsItsRow, type WorkbookRowCell } from "../../../shared/workbookTable";
+import type { Verification, WorkbookCheck } from "../../../shared/verification";
+import {
+  onlyLabelsItsRow,
+  type WorkbookCellInput,
+  type WorkbookRowCell,
+  type WorkbookRowInput,
+  type WorkbookTableInput,
+  workbookCellRowNumber,
+  workbookCellSpans,
+} from "../../../shared/workbookTable";
 import type { ChangedTextBlock } from "./changedBlocks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 
@@ -147,4 +155,85 @@ export function withRowsOfChanged(
   }
   all.push(...changed.slice(at));
   return all;
+}
+
+/** Extracts every table in `doc` into `WorkbookTableInput[]` for per-cell skip resolution (#3920). */
+export function workbookTablesFromDoc(
+  doc: ProseMirrorNode,
+  verification: Verification | null,
+  workbook: WorkbookCheck,
+): WorkbookTableInput[] {
+  const formulaIds = new Set(workbook.formulaBlocks);
+  const typedIds = workbook.typedBlocks ? new Set(workbook.typedBlocks) : null;
+  const cellsMap = workbook.cells;
+  const tables: WorkbookTableInput[] = [];
+  let previousNonTable = "";
+  doc.forEach((child) => {
+    if (proposed(child)) return;
+    if (child.type.name !== "table") {
+      previousNonTable = child.isTextblock ? cellWords(child) : "";
+      return;
+    }
+    const caption = previousNonTable;
+    previousNonTable = "";
+    const firstRow = child.firstChild;
+    const headed = firstRow?.firstChild?.type.name === "tableHeader";
+    const headings: string[] = [];
+    if (headed && firstRow) {
+      firstRow.forEach((headerCell) => {
+        const para = headerCell.firstChild;
+        headings.push(para ? cellWords(para) : "");
+      });
+    }
+    const rows: WorkbookRowInput[] = [];
+    child.forEach((rowNode) => {
+      if (rowNode.type.name !== "tableRow") return;
+      let isHeader = false;
+      let sheetPage: number | null = null;
+      let excelRow: number | null = null;
+      const cells: WorkbookCellInput[] = [];
+      rowNode.forEach((cellNode) => {
+        if (cellNode.type.name === "tableHeader") isHeader = true;
+        const para = cellNode.firstChild;
+        const rawId = para?.attrs[BLOCK_ID_ATTRIBUTE];
+        const blockId = typeof rawId === "string" ? rawId : "";
+        if (blockId !== "") {
+          if (sheetPage === null && verification) {
+            const page = verification.pages[blockId];
+            if (page !== undefined) sheetPage = page;
+          }
+          if (excelRow === null && cellsMap) {
+            const ref = cellsMap[blockId];
+            if (ref) excelRow = workbookCellRowNumber(ref);
+          }
+        }
+        const rawText = para ? cellRawWords(para) : "";
+        const text = rawText.trim();
+        const isFormula = blockId !== "" && formulaIds.has(blockId);
+        const isTyped = blockId !== "" && typedIds?.has(blockId) === true;
+        const cellRef = blockId !== "" ? cellsMap?.[blockId] : undefined;
+        const sentences: { blockId: string; occurrence: number; text: string }[] = [];
+        if (!isHeader && blockId !== "") {
+          const occurrences = new Map<string, number>();
+          for (const span of workbookCellSpans(rawText)) {
+            const sentenceText = rawText.slice(span.from, span.to);
+            const occurrence = occurrences.get(sentenceText) ?? 0;
+            occurrences.set(sentenceText, occurrence + 1);
+            sentences.push({ blockId, occurrence, text: sentenceText });
+          }
+        }
+        cells.push({
+          blockId,
+          text,
+          isFormula,
+          isTyped,
+          ...(cellRef && { cellRef }),
+          sentences,
+        });
+      });
+      rows.push({ excelRow, sheetPage, isHeader, cells });
+    });
+    tables.push({ caption, headings, rows });
+  });
+  return tables;
 }

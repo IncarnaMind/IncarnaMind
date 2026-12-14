@@ -1322,6 +1322,8 @@ export function checkedSentence(input: {
   skipped: boolean;
   /** A kept mark is at this sentence's place. */
   kept: boolean;
+  /** Every line with words is checked until a check skips it (someone else's file, #3412, #4374). */
+  allLines?: boolean;
 }): CheckedSentence {
   // A check that shows decides first: a verdict on a figure or a short line is still a verdict (#1909).
   if (input.check) {
@@ -1345,7 +1347,11 @@ export function checkedSentence(input: {
     }
   }
   if (input.kept) return { kind: "kept" };
-  if (input.skipped || (!input.hasFigures && !isClaim(input.text))) return { kind: "not-claim" };
+  if (
+    input.skipped ||
+    (input.allLines ? !/[\p{L}\p{N}]/u.test(input.text) : !input.hasFigures && !isClaim(input.text))
+  )
+    return { kind: "not-claim" };
   return { kind: "to-check", fresh: true, why: "none" };
 }
 

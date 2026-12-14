@@ -42,7 +42,6 @@ import {
 } from "../shared/meetingHelp";
 import { meetingSummaryModelRoute } from "../shared/meetingSummary";
 import { bibliographyShown } from "../shared/mindBibliography";
-import { mindCheckOf } from "../shared/mindCheck";
 import {
   chosenCitationStyle,
   citationStyleIn,
@@ -150,8 +149,9 @@ import { createFileShapes } from "./answers/checks/fileShapes";
 import { outsideCheckAccess } from "./answers/checks/outsideCheckAccess";
 import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
-import { checkedSentences, everySentence, keepsAView } from "./answers/checks/sentences";
+import { checkedSentences, keepsAView } from "./answers/checks/sentences";
 import { judgedNow, readingOf } from "./answers/checks/standing";
+import { fragmentHasUncheckedText } from "./answers/checks/uncheckedText";
 import { AFTER_NEW_VERSION_MS } from "./answers/checks/watch";
 import {
   citeSelection,
@@ -7368,22 +7368,7 @@ export function createCore(adapters: CoreAdapters): Core {
   fileHasUncheckedText = (mindId: string): boolean => {
     if (lifetime.signal.aborted) return false;
     try {
-      return checkTargets.peek(mindId, (fragment) => {
-        const sentences = everySentence(fragment);
-        if (sentences.length === 0) return false;
-        const run = fragment.doc ? mindCheckOf(fragment.doc) : null;
-        if (run && run.stop === null) {
-          return (
-            (run.unchecked?.length ?? 0) > 0 ||
-            (run.uncheckedBlocks?.length ?? 0) > 0 ||
-            run.unexamined.length > 0
-          );
-        }
-        const marked = checkedSentences(fragment);
-        if (marked.length === 0) return true;
-        const markedElements = new Set(marked.map((each) => each.element));
-        return sentences.some((sentence) => !markedElements.has(sentence.element));
-      });
+      return checkTargets.peek(mindId, fragmentHasUncheckedText);
     } catch {
       return false;
     }

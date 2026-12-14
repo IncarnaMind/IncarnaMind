@@ -933,8 +933,7 @@ function linesOf(
           inWorkbookCell,
         };
       });
-    const every = sentences.filter((sentence) => sentence.element.nodeName !== "heading");
-    return { verification, lines, every };
+    return { verification, lines, every: sentences };
   }
   const every = everySentence(blocks);
   const lines = every.map((sentence) => ({
