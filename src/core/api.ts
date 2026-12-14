@@ -14072,9 +14072,9 @@ export interface NoteUnreadableDocument {
 
 /** True count of Documents read in full vs searched or untouched during one Note-conversation turn (#3977). */
 export interface NoteTurnReading {
-  /** "scope": app-known Note/Folder/selection set; "declared": Tool-declared set; "open": no bounded set. */
-  kind: "scope" | "declared" | "open";
-  /** Live readable Documents in the asked-about set at run end; null when `kind === "open"`. */
+  /** "scope": app-known Note/Folder/selection set; "declared": Tool-declared set; "open": no bounded set; "unknown": program events didn't name opened files (#4392). */
+  kind: "scope" | "declared" | "open" | "unknown";
+  /** Live readable Documents in the asked-about set at run end; null when `kind` is `"open"` or `"unknown"`. */
   total: number | null;
   /**
    * Single conversation-session count (`readThisTurn + readEarlier`): Documents of the set read in

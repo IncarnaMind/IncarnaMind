@@ -105,6 +105,16 @@ import type {
 } from "./askedChecks";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import {
+  type ConversationFilesTurnHooks,
+  clearPairingConversationFiles,
+  conversationInstructions,
+  conversationPrompt,
+  createMirroredStepTracker,
+  previewTurnReply,
+  resolveTurnReply,
+  safeFinalizeTurnReading,
+} from "./conversationFilesTurn";
+import {
   clearLeaseTimer,
   retireStaleWarmLeases,
   type ScopedWarmLease,
@@ -114,11 +124,7 @@ import {
 } from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
 import { editHeldMessage } from "./heldEdit";
-import {
-  extractCitationTokens,
-  rewriteInlineQuoteTags,
-  trimIncompleteCitationTail,
-} from "./inlineCitations";
+import { extractCitationTokens } from "./inlineCitations";
 import {
   formatFixRequest,
   parseFixRequest as parseFixPayload,
@@ -128,10 +134,8 @@ import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import * as noteAskPurpose from "./noteAskPurpose";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import {
-  instructionsOf,
   looksLikeWholeNoteCheck,
   type OwnAiLiveMeeting,
-  promptOf,
   withMeetingTemplate,
 } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
@@ -313,6 +317,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   isTickedOnly?(pairing: AgentPairing): boolean;
   /** Shared set of programs seen installed in this session across Ask and Check (#4260). */
   everInstalled?: Set<OwnAiClient>;
+  /** Per-conversation mirrored Library files hooks when `--conversation-files` is on (#4392). */
+  conversationFiles?: ConversationFilesTurnHooks;
   /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
   citationsOf(
     pairingId: string,
@@ -967,7 +973,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ) {
       return null;
     }
-    const instructions = instructionsOf(options.language?.() ?? null);
+    const instructions = conversationInstructions(
+      options.language?.() ?? null,
+      options.conversationFiles,
+    );
     const key = warmLeaseKey(pairingId, client, conversationId, mindId);
     const existing = warmLeases.get(key);
     if (existing) {
@@ -1574,26 +1583,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     checkedThisNote = false,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
-    const persisted =
-      rest.reply && options.persistReplyCitations
-        ? options.persistReplyCitations(turn.pairingId, rest.reply, turn.mindId)
-        : {
-            reply: rest.reply ? trimIncompleteCitationTail(rest.reply, { landed: true }) : "",
-            citations: [] as NoteCitation[],
-          };
-    const { reply, citations: storedCitations } = persisted;
-    const tokens = tokensOfReply(reply);
-    const storedMap =
-      storedCitations.length > 0
-        ? new Map(storedCitations.map((each) => [each.token, each]))
-        : undefined;
-    const liveCitations =
-      tokens.length > 0 ? options.citationsOf(turn.pairingId, tokens, storedMap, turn.mindId) : [];
-    const byToken = new Map(liveCitations.map((each) => [each.token, each]));
-    const citations = tokens.flatMap((token) => {
-      const cited = byToken.get(token);
-      return cited ? [cited] : [];
-    });
+    const { reply, citations, storedCitations } = resolveTurnReply(
+      options,
+      rest.reply,
+      turn.pairingId,
+      turn.mindId,
+      tokensOfReply,
+    );
     // Only immediate applied changes in this turn's Note count as "Changed N paragraphs": waiting
     // Proposals elsewhere or here are never called "Changed" (#3731).
     const appliedHere = (rest.applied ?? []).filter(
@@ -1889,6 +1885,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         sessions.delete(id);
       }
       for (const id of deletedIds) await closeWarmLeases({ conversationId: id });
+      await options.conversationFiles?.clearMany(deletedIds);
       for (const id of deletedIds) await purged(id);
       return deletedIds;
     } finally {
@@ -3003,7 +3000,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const s = resolvePromptScope(options, pairing.id, mindId, grant, false, false);
       notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
       return (checkTask: string | undefined) =>
-        promptOf(
+        conversationPrompt(
+          options.conversationFiles,
           options.titleOf(mindId),
           mindId,
           wordsNow,
@@ -3019,7 +3017,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           s.searchScope,
         );
     };
-    const handing = createSentHanding({
+    const filesHooks = options.conversationFiles;
+    const handing = createSentHanding<(typeof sent)[number]>({
       sent,
       client,
       prepare: formatSentAtDelivery,
@@ -3027,6 +3026,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) => entry.mindId === mindId,
+      ...(filesHooks && {
+        beforeSend: (entry) =>
+          filesHooks.prepare(conversation.id, pairing.id, entry.mindId, entry.scope),
+      }),
       log: options.log,
     });
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
@@ -3112,49 +3115,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     let fresh = false;
     let sessionStartTurnId: string | null = unbegun ? turnId : null;
-    const finalizeReading = (
-      of: Taken,
-      writingNow = false,
-    ): { reading: NoteTurnReading | null; readVersions: ReadVersion[] } => {
-      if (!options.liveDocuments) return { reading: null, readVersions: [] };
-      const scoped = options.askScope ? options.askScope(pairing.id, mindId, of.scope) : null;
-      const earlier = of.compacted
-        ? undefined
-        : earlierReadingOf(conversation.id, of.turnId, sessionStartTurnId);
-      const wroteNote =
-        writingNow ||
-        of.wroteNote ||
-        of.applied.length > 0 ||
-        of.waiting.size > 0 ||
-        of.made.length > 0;
-      return of.tracker.finalize({
-        appScope: scoped ? scoped.documentIds : null,
-        explicitAppScope: scoped?.explicit === true,
-        resolveFolderDocuments: (folderIds) =>
-          options.folderDocumentIds?.(pairing.id, mindId, folderIds) ?? [],
-        liveDocuments: (documentIds) =>
-          options.liveDocuments?.(pairing.id, mindId, documentIds) ?? {
-            readable: new Map(),
-            unreadable: new Map(),
-          },
-        earlier,
-        wroteNote,
+    const safeFinalizeReading = (of: Taken, writingNow = false) =>
+      safeFinalizeTurnReading(options, pairing.id, mindId, {
+        turnId: of.turnId,
+        scope: of.scope,
+        compacted: of.compacted,
+        wroteNote:
+          writingNow ||
+          of.wroteNote ||
+          of.applied.length > 0 ||
+          of.waiting.size > 0 ||
+          of.made.length > 0,
+        tracker: of.tracker,
+        earlier: () => earlierReadingOf(conversation.id, of.turnId, sessionStartTurnId),
+        readingFlags: mirroredSteps.readingFlags(of),
       });
-    };
-    const safeFinalizeReading = (
-      of: Taken,
-      writingNow = false,
-    ): { reading: NoteTurnReading | null; readVersions: ReadVersion[] } => {
-      try {
-        return finalizeReading(of, writingNow);
-      } catch (error) {
-        options.log.warn("agents.ownAiConversation.readingFailed", {
-          turnId: of.turnId,
-          error: error instanceof Error ? error.name : "unknown",
-        });
-        return { reading: null, readVersions: [] };
-      }
-    };
     const workedMsOf = (of: Taken): number => {
       const nowMs = Date.parse(options.now());
       const openWait = of.askingSince !== null ? Math.max(0, nowMs - of.askingSince) : 0;
@@ -3190,27 +3165,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       )?.id;
     const previewOf = (of: Taken): { reply: string; citations: NoteCitation[] } => {
       const raw = of.written;
-      if (raw.trim() === "") {
-        of.previewInput = raw;
-        of.previewResult = { reply: "", citations: [] };
-        return of.previewResult;
-      }
-      if (options.previewReplyCitations) {
-        const result = options.previewReplyCitations(pairing.id, raw, mindId, of.previewCache);
-        of.previewInput = raw;
-        of.previewResult = result;
-        return result;
-      }
-      if (raw === of.previewInput) return of.previewResult;
-      const safe = trimIncompleteCitationTail(raw);
-      const reply =
-        safe.includes("[cite:") || safe.includes("[:")
-          ? (rewriteInlineQuoteTags([safe], () => null)[0] ?? safe)
-          : safe;
-      const tokens = tokensOfReply(reply);
-      const citations =
-        tokens.length > 0 ? options.citationsOf(pairing.id, tokens, undefined, mindId) : [];
-      const result = { reply, citations };
+      if (raw === of.previewInput && !options.previewReplyCitations) return of.previewResult;
+      const result = previewTurnReply(
+        options,
+        raw,
+        pairing.id,
+        mindId,
+        of.previewCache,
+        tokensOfReply,
+      );
       of.previewInput = raw;
       of.previewResult = result;
       return result;
@@ -3759,6 +3722,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       for (const each of going ? next : rest) carrying.live.send(each.turnId, each.words, each);
     };
+    const mirroredSteps = createMirroredStepTracker<Taken>({
+      files: options.conversationFiles,
+      client,
+      conversationId: conversation.id,
+      pairingId: pairing.id,
+      ownSteps,
+      noteRead: (ids) => sessions.noteRead(conversation.id, ids),
+      doingCall: (of, tool, summary, documentIds) =>
+        doingCall(of, tool, summary, undefined, documentIds),
+      keepsDoing,
+      remainingDoing: (of) => remainingDoing(of),
+    });
     let activeGrant: ConversationTurnGrant | null = null;
     const progress = (step: OwnAiProgress) => {
       if (step.kind === "said" && step.text.trim()) trace?.current()?.firstText();
@@ -3767,6 +3742,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       // A title in the stream is a preview. Only the program's classified event can change read scope.
       if (step.kind === "own" && step.preview) {
         if (!current || signal.aborted || over) return;
+        if (mirroredSteps.handleOwn(current, step)) {
+          tellWorking();
+          return;
+        }
         if (step.state === "dropped") {
           const entry = ownSteps.get(step.id);
           if (entry && runSteps.dropTitled(entry.of.steps, entry.step)) {
@@ -3779,7 +3758,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         tellWorking();
         return;
       }
-      if (!isAllowedProgressStep(step)) sessions.markUnknown(conversation.id);
+      if (!isAllowedProgressStep(step) && !mirroredSteps.isMirroredRead(step)) {
+        sessions.markUnknown(conversation.id);
+      }
       if (!over && BEGUN[step.kind]) begun();
       if (signal.aborted || over) return;
       heard();
@@ -3904,6 +3885,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "own") {
+        if (mirroredSteps.handleOwn(now, step)) {
+          tellWorking();
+          return;
+        }
         if (step.state === "dropped") return;
         const entry = ownStep(now, step.id, step.action);
         const taken = entry.step;
@@ -4756,6 +4741,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           callSignal,
           () => lost === "access",
         ),
+      ...(filesHooks && {
+        lookupFile: (rawPath: string) => filesHooks.lookup(conversation.id, rawPath),
+      }),
       ...(turn.narrow && { narrow: turn.narrow }),
     };
     const sealedCheck = isSealedCheckClient(client);
@@ -4829,7 +4817,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let preloadedMeetingTranscript: string | undefined;
     let transcriptPreloadAttempted = false;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
-    const instructions = instructionsOf(options.language?.() ?? null);
+    const instructions = conversationInstructions(
+      options.language?.() ?? null,
+      options.conversationFiles,
+    );
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
       const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing.id, mindId);
@@ -4848,7 +4839,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           record === true,
           current ?? latest,
         );
-        const prompt = promptOf(
+        const prompt = conversationPrompt(
+          options.conversationFiles,
           options.titleOf(mindId),
           mindId,
           wordsNow,
@@ -4907,6 +4899,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
         if (prepared) preloadedCheckTask = prepared;
+      }
+      if (filesHooks) {
+        await filesHooks.prepare(conversation.id, pairing.id, mindId, turn.scope);
+        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
       const wantModels = !modelsChecked.has(client);
       const toolsFailedController = new AbortController();
@@ -6309,6 +6305,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...pending.map((each) => each.ended),
       ]);
       await closeWarmLeases({ pairingId });
+      await clearPairingConversationFiles(db, options.conversationFiles, pairingId);
     },
 
     /** Drops chosen, pending, and remembered mode picks for a pairing (e.g. custom program changed). */
@@ -6375,6 +6372,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
     clearUsage(): void {
       for (const run of running.values()) run.live.clearUsage();
+    },
+
+    clearConversationFiles(): Promise<void> {
+      return options.conversationFiles?.clearAll() ?? Promise.resolve();
+    },
+
+    clearPairingConversationFiles(pairingId: string): Promise<void> {
+      return clearPairingConversationFiles(db, options.conversationFiles, pairingId);
     },
 
     invalidatePreflight,

@@ -3,6 +3,7 @@ import type { NoteTurnReading } from "../core/api";
 /** Whether a turn's reading summary should render a reading count line under the reply (#3977). */
 export function shouldShowReadingLine(reading: NoteTurnReading | null | undefined): boolean {
   if (!reading) return false;
+  if (reading.kind === "unknown") return true;
   if (reading.kind !== "open") {
     const total = reading.total ?? 0;
     if (total === 1 && reading.read === 1) return false;
@@ -14,6 +15,8 @@ export function shouldShowReadingLine(reading: NoteTurnReading | null | undefine
 
 /** True when a bounded set still has Documents not read in full (#3977). */
 export function hasUnreadDocuments(reading: NoteTurnReading | null | undefined): boolean {
-  if (!reading || reading.kind === "open" || reading.total === null) return false;
+  if (!reading || reading.kind === "open" || reading.kind === "unknown" || reading.total === null) {
+    return false;
+  }
   return reading.total > 0 && reading.read < reading.total;
 }

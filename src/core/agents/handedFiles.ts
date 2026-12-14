@@ -19,9 +19,9 @@ import type {
   HandedFile,
 } from "../api";
 import { NOT_IN_A_FOLDER_ID } from "../api";
-import { isInside } from "../documents/files";
 import type { AdmittedPairing } from "./access";
 import type { CallHears } from "./askedChecks";
+import { assertHandedPathAllowed, assertNotLibraryCopyPath } from "./conversationFilesFormat";
 import { AgentRefusedError, MAX_PATH_CHARS, text } from "./refusals";
 import {
   DEFAULT_RESULT_BOUND,
@@ -550,6 +550,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
       const named = typeof input?.path === "string" ? handedTitleOf(input.path) : "";
       return handOver("hand_over_file", named, [WRITES_LIBRARY], () => {
         const path = text(input?.path, "path", MAX_PATH_CHARS);
+        assertNotLibraryCopyPath(path, context.within, t);
         const kind = kindOf(path);
         return {
           path,
@@ -567,14 +568,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
             if (read.kind !== "read") {
               throw new AgentRefusedError("invalid", t("agents.handOver.unreadable"));
             }
-            const { within } = context;
-            // By this computer's own separator: on macOS and Linux a backslash is a letter of a name.
-            if (
-              within !== null &&
-              (within === "" || read.path === within || !isInside(within, read.path))
-            ) {
-              throw new AgentRefusedError("invalid", t("agents.handOver.outsideConversation"));
-            }
+            assertHandedPathAllowed(read.path, context.within, t);
             // The file's own name is its title, as a Document's is.
             const title = handedTitleOf(path) || t("agents.handOver.untitled");
             return {

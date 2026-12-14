@@ -198,6 +198,8 @@ export function createCheckRulesTracker(deps: {
   t: (key: MessageKey, params?: MessageParams) => string;
   /** A task of its own for each part: a check's task can stay the same over its calls. */
   newTask: () => string;
+  /** Conversation runs with Documents mirrored in `library/` (#4392). */
+  conversationFiles?: boolean;
 }): CheckRulesTracker {
   const rulesGiven = new Map<string, JudgingRules>();
   const rulesAlone = new Set<string>();
@@ -210,11 +212,15 @@ export function createCheckRulesTracker(deps: {
     if (parted.delete(mindId)) rulesGiven.delete(mindId);
   };
   return {
-    howFor(mindId, need, way) {
+    howFor(mindId, rawNeed, way) {
+      const need: JudgingRules = deps.conversationFiles
+        ? { ...rawNeed, conversationFiles: true }
+        : rawNeed;
       const last = rulesGiven.get(mindId);
       const same =
         last !== undefined &&
         last.folderId === need.folderId &&
+        Boolean(last.conversationFiles) === Boolean(need.conversationFiles) &&
         (last.given === need.given || (way === "handed" && !need.given && last.given));
       const covers =
         same &&

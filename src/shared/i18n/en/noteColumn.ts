@@ -109,6 +109,7 @@ export const messages = {
   "noteColumn.reading.some": "Read {read} of {total} Documents",
   "noteColumn.reading.unreadableOnly.one": "1 Document couldn’t be read",
   "noteColumn.reading.unreadableOnly.other": "{count} Documents couldn’t be read",
+  "noteColumn.reading.unknown": "Couldn’t tell which Documents were read",
   "noteColumn.reading.untouched": "{count} not read",
   "noteColumn.reading.viaCode": "via analysis",
   "noteColumn.readingDocs": "Reading {count} Documents",

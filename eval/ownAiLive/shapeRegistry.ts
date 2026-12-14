@@ -74,6 +74,7 @@ export interface OpenHostOptions {
   workbookCellPageCap?: number;
   checkFirstDraw?: number;
   checkFirstDrawFirstSessionOnly?: boolean;
+  conversationFiles?: boolean;
   scanScript?: FakeScanScript;
 }
 
@@ -94,6 +95,7 @@ export interface DedicatedShapeContext {
   workbookCells?: readonly (100 | 500)[];
   firstDraws?: readonly number[];
   firstDrawFirstSessionOnly?: boolean;
+  conversationFiles?: boolean;
   workbookCols?: number;
   timeoutMs: number;
   startedAt: string;

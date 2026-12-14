@@ -24,13 +24,19 @@ export interface ParsedCliArgs {
   mode?: LiveConversationMode;
   asksOut?: string;
   outDir?: string;
+  conversationFiles: boolean;
   dryRun: boolean;
   timeoutSec: number;
   help: boolean;
 }
 
 function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
-  const out: ParsedCliArgs = { dryRun: false, timeoutSec: 300, help: false };
+  const out: ParsedCliArgs = {
+    conversationFiles: false,
+    dryRun: false,
+    timeoutSec: 300,
+    help: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = () => {
@@ -41,6 +47,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     };
     if (arg === "--help" || arg === "-h") out.help = true;
     else if (arg === "--dry-run") out.dryRun = true;
+    else if (arg === "--conversation-files") out.conversationFiles = true;
     else if (arg === "--app") out.appPath = next();
     else if (arg === "--data-dir") out.dataDir = next();
     else if (arg === "--home") out.home = next();
@@ -154,6 +161,7 @@ function usageText(spec: ProgramSpec): string {
     "  --out-dir <path>    Directory for report.md, report.json, and raw-asks.jsonl (default: <data-dir>/report)",
     "  --asks-out <path>   JSONL file for raw ACP session/request_permission wire frames",
     "  --timeout-s <sec>   Per-request timeout in seconds (default: 300)",
+    "  --conversation-files  Mirror reachable Documents and other Notes into library/ instead of reading Tools",
     "  --dry-run           Run end-to-end against eval/ownAiLive/dryRunFake.mjs with a temporary empty HOME",
     "  --help              Show this help",
   ].join("\n");
@@ -288,6 +296,7 @@ export async function runOwnAiLive(
         appHome,
         tapBinDir,
         tapCommand: tapShimPath,
+        ...(args.conversationFiles ? { conversationFiles: true } : {}),
       })
     : await openSourceHost({
         spec,
@@ -295,6 +304,7 @@ export async function runOwnAiLive(
         appHome,
         tapCommand: tapShimPath,
         timeoutMs,
+        ...(args.conversationFiles ? { conversationFiles: true } : {}),
       });
 
   let noteRows = [];

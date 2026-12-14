@@ -129,6 +129,8 @@ export interface ConversationLeaseDeps {
   resultBound(pairingId: string): ResultBound;
   partBound(pairingId: string): ResultBound;
   tools(pairingId: string): readonly AgentToolName[];
+  conversationFiles?: boolean;
+  withheldToolRefusal?: (name: string) => string | null;
   acceptsDiscover?: boolean;
   prepareCheckTask(
     access: AgentAccess,
@@ -176,6 +178,12 @@ export function createConversationLease(
     deps.resultBound(pairingId),
     deps.partBound(pairingId),
     leaseTools,
+    deps.conversationFiles
+      ? {
+          conversationFiles: true,
+          ...(deps.withheldToolRefusal && { withheldToolRefusal: deps.withheldToolRefusal }),
+        }
+      : undefined,
   );
   deps.grants.set(key, {
     pairingId,
@@ -205,6 +213,7 @@ export function createConversationLease(
       const turnAccess = deps.createAccess(pairingId, {
         kind: "conversation",
         tools: deps.tools(pairingId),
+        ...(deps.conversationFiles && { conversationFiles: true }),
         programVersion: () => version,
         reportedModel: () => model,
         partDeliveryVerified: () => partDelivery,

@@ -85,9 +85,7 @@ import {
 import {
   CHECK_RUN_TOOLS,
   type CheckRun,
-  type ConversationHears,
   type ConversationRun,
-  conversationToolsFor,
   createAskedChecks,
   type RunCall,
   type RunGrant,
@@ -95,6 +93,10 @@ import {
 } from "./askedChecks";
 import { createAgentCitations } from "./citations";
 import { clientDefinition, isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./clients";
+import {
+  conversationLeaseFileOptions,
+  createConversationFilesAgentHelpers,
+} from "./conversationFilesReach";
 import { createConversationLease } from "./conversationLease";
 import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
@@ -102,11 +104,7 @@ import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { readableTagIds } from "./noteScopeReach";
 import { createPassageCiteRegistry } from "./passageCites";
-import {
-  createConversationPreloadHooks,
-  prepareCheckTaskOn,
-  prepareMeetingTranscriptOn,
-} from "./preloadMeetingTranscript";
+import { prepareCheckTaskOn, prepareMeetingTranscriptOn } from "./preloadMeetingTranscript";
 import { createAgentRequests, type KeptRequest } from "./requests";
 import { partBoundFor, resultBoundFor, transcriptPreloadBytesFor } from "./resultBound";
 import {
@@ -238,6 +236,8 @@ export interface AgentsOptions {
   isHostedDescendant?: ((peer: AgentPeerProcess) => Promise<HostedDescendantResult>) | undefined;
   /** This build's version, as the server names itself to agents. */
   version: string;
+  /** Hand reachable Documents and other Notes to a Note conversation as files in `library/` (#4392). */
+  conversationFiles?: boolean;
   /** What the calls read (see ./access). */
   access: Omit<
     AgentAccessDeps,
@@ -969,6 +969,18 @@ export function createAgents(options: AgentsOptions) {
   const prepareCheckFor = (access: AgentAccess, pairingId: string, mindId: string, again = false) =>
     prepareCheckTaskOn(access, mindId, () => hasSheets(pairingId, mindId), options.log, again);
 
+  const convFiles = createConversationFilesAgentHelpers({
+    conversationFiles: options.conversationFiles,
+    admissible: (pairingId) => admissible(pairingId, undefined, true),
+    lendingIn,
+    record,
+    clientOf: (pairingId) => findPairing(pairingId)?.client,
+    grantFor,
+    createAccess: (id, grant) => createAgentAccess(hostedAccessDeps, id, grant),
+    prepareCheckFor,
+    log: options.log,
+  });
+
   const leaseFor = (pairingId: string, scope: { conversationId: string; mindId: string }) =>
     createConversationLease(
       {
@@ -980,7 +992,8 @@ export function createAgents(options: AgentsOptions) {
         createAccess: (id, grant) => createAgentAccess(hostedAccessDeps, id, grant),
         resultBound: (id) => resultBoundFor(findPairing(id)?.client),
         partBound: (id) => partBoundOf(id, true),
-        tools: (id) => conversationToolsFor(findPairing(id)?.client),
+        tools: convFiles.toolsFor,
+        ...conversationLeaseFileOptions(options.conversationFiles),
         acceptsDiscover: clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
         prepareCheckTask: prepareCheckFor,
         prepareMeetingTranscript: (access, docId) =>
@@ -1489,6 +1502,9 @@ export function createAgents(options: AgentsOptions) {
       }
     },
 
+    conversationReach: convFiles.conversationReach,
+    recordFileRead: convFiles.recordFileRead,
+
     async setEnabled(value: unknown): Promise<AgentSettings> {
       if (typeof value !== "boolean") throw new InvalidInputError("enabled must be true or false.");
       if (value && !isSocketPathUsable(options.socketPath)) {
@@ -1817,54 +1833,7 @@ export function createAgents(options: AgentsOptions) {
      * (ADR-0034): its server's launch carries a grant that stands for the pairing, with its reach
      * and write switch and every Tool but a file by its path, held in memory only until `end`.
      */
-    conversationGrant(
-      pairingId: string,
-      front: ConversationRun["front"],
-      hears: ConversationHears = {},
-    ) {
-      let version: string | null = null;
-      let model: string | null = null;
-      let partDelivery = false;
-      const runGrant: ConversationRun = {
-        kind: "conversation",
-        tools: conversationToolsFor(findPairing(pairingId)?.client),
-        programVersion: () => version,
-        reportedModel: () => model,
-        partDeliveryVerified: () => partDelivery,
-        front,
-        ...hears,
-      };
-      let sharedAccess: AgentAccess | null = null;
-      // One access for the run, the program's first connection's too: check data drawn for a
-      // request sent into the run later is offered on the access the program calls (#4343).
-      const issued = grantFor(
-        pairingId,
-        runGrant,
-        () => (sharedAccess ??= createAgentAccess(hostedAccessDeps, pairingId, runGrant)),
-      );
-      return {
-        ...issued,
-        setProgramVersion: (reported: string | null) => {
-          version = reported;
-        },
-        programVersion: () => version,
-        setModel: (reported: string | null) => {
-          model = reported;
-        },
-        setPartDelivery: (verified: boolean) => {
-          partDelivery = verified;
-        },
-        ...createConversationPreloadHooks({
-          getAccess: () => sharedAccess,
-          createAccess: () => createAgentAccess(hostedAccessDeps, pairingId, runGrant),
-          setAccess: (access) => {
-            sharedAccess = access;
-          },
-          prepareCheck: (access, again) => prepareCheckFor(access, pairingId, front.mindId, again),
-          log: options.log,
-        }),
-      };
-    },
+    conversationGrant: convFiles.conversationGrant,
 
     /**
      * A turn-gated MCP lease for a warm Note conversation process or pooled server: zero tool

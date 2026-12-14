@@ -23,6 +23,7 @@ import {
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
 import { isSealedCheckClient } from "./clients";
+import { CONVERSATION_FILES_OMITTED_TOOLS } from "./conversationFilesPrompt";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
 
@@ -135,14 +136,20 @@ export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
 
 /**
  * Conversation tools tailored to `client`: omits `check_this_note` for clients that cannot run
- * sealed background checks so they never spend a turn calling a tool that always answers unavailable.
+ * sealed background checks, and omits the six reading Tools when `conversationFiles` is on (#4392).
  */
 export const conversationToolsFor = (
   client: string | null | undefined,
-): readonly AgentToolName[] =>
-  client && !isSealedCheckClient(client as AgentClientId)
-    ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
-    : CONVERSATION_TOOLS;
+  options?: { readonly conversationFiles?: boolean },
+): readonly AgentToolName[] => {
+  const base =
+    client && !isSealedCheckClient(client as AgentClientId)
+      ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
+      : CONVERSATION_TOOLS;
+  return options?.conversationFiles === true
+    ? base.filter((tool) => !CONVERSATION_FILES_OMITTED_TOOLS.has(tool))
+    : base;
+};
 
 /** The words selected in one top-level Block of the Note, by the plain text kept around them. */
 export type SelectedInBlock = NoteSelectionBlock;
@@ -155,6 +162,8 @@ export type SelectedInBlock = NoteSelectionBlock;
 export interface ConversationRun extends ConversationHears {
   kind: "conversation";
   tools: readonly AgentToolName[];
+  /** True when the conversation receives Documents and other Notes as files in `library/` (#4392). */
+  conversationFiles?: boolean;
   /** Version reported at `initialize` when the run also set the program's output limit (#4043). */
   programVersion?(): string | null;
   /** Model id reported by the program for this turn, or null when unreported (#4303). */
@@ -223,6 +232,8 @@ export interface ConversationHears {
   >;
   /** Narrows check_mind_yourself, preloadCheckTask, and report_check to specific sentence(s) (#4265). */
   narrow?: SingleSentenceCheckScope;
+  /** Looks up a mirrored file path in `library/` for `report_check` file quotes (#4392). */
+  lookupFile?(rawPath: string): import("./conversationFilesPlan").ConversationFileLookup | null;
 }
 
 /** What a conversation's run hears of one call it started. */

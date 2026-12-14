@@ -24,6 +24,7 @@ import {
 } from "../../src/core/transcription/channel";
 import { createFakeSpeechEngine } from "../../src/core/transcription/fake";
 import { createAgentSkillFiles } from "../../src/main/agentSkillFiles";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createOwnAi } from "../../src/main/ownAi";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
 import type { ProgramSpec } from "./fixtures";
@@ -81,6 +82,7 @@ export interface SourceHostOptions {
   workbookCellPageCap?: number;
   checkFirstDraw?: number;
   checkFirstDrawFirstSessionOnly?: boolean;
+  conversationFiles?: boolean;
   scanScript?: FakeScanScript;
 }
 
@@ -174,6 +176,13 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     }),
     ...(options.checkFirstDrawFirstSessionOnly !== undefined && {
       checkFirstDrawFirstSessionOnly: options.checkFirstDrawFirstSessionOnly,
+    }),
+    ...(options.conversationFiles === true && {
+      conversationFiles: true,
+      conversationFilesStore: createConversationFilesStore({
+        folderOf: (key) => ownAi.folder?.(key) ?? null,
+        conversationsRoot: () => conversationsDir,
+      }),
     }),
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Live Eval",

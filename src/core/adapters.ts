@@ -24,6 +24,7 @@ import type {
 import type { PrintDocument } from "../shared/printDocument";
 import type { AgentLauncher } from "./agents";
 import type { NoteConversationClientId } from "./agents/clients";
+import type { ConversationFilesAdapter } from "./agents/conversationFilesAdapter";
 import type { OwnAiProgress } from "./agents/ownAiProgress";
 import type { AnswerEngine } from "./answers/engine";
 import type {
@@ -1734,6 +1735,13 @@ export interface CoreAdapters {
    * Defaults to false (each session's first draw uses `checkFirstDraw`).
    */
   checkFirstDrawFirstSessionOnly?: boolean;
+  /**
+   * Launch option (#4392): hand reachable Documents and other Notes to a Note's conversation as
+   * plain text files in its own folder instead of the six reading Tools. Defaults to false.
+   */
+  conversationFiles?: boolean;
+  /** Host filesystem adapter for per-conversation mirrored Library files when `conversationFiles` is on. */
+  conversationFilesStore?: ConversationFilesAdapter;
   /**
    * Downloads and runs Anthropic's official Claude Code installer on explicit User press (#3638).
    * Absent on hosts that cannot install local programs; nothing is downloaded without a press.

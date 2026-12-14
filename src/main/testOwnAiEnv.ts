@@ -1,3 +1,7 @@
+import type { OwnAiRunner } from "../core/adapters";
+import type { OwnAiPlaces } from "./conversationsFolder";
+import { createOwnAiWhenPlaced } from "./ownAi";
+
 /** Test-only own-AI CLI override commands read from the environment in `--mode test` builds. */
 export interface TestOwnAiCommands {
   command?: string;
@@ -44,4 +48,36 @@ export function wrapTestMeetingSummaryAgent<T extends { client: "codex" | "claud
       ...request,
       command: request.client === "codex" ? commands.codexCommand : commands.command,
     });
+}
+
+export function createTestOwnAiRunner(
+  ownAiPlaces: () => OwnAiPlaces,
+  commands: TestOwnAiCommands,
+  cliFolders: () => Promise<readonly string[]>,
+  installedMs: number,
+  stallMs: number,
+  runMs: number,
+): OwnAiRunner | undefined {
+  if (!hasTestOwnAiCommand(commands) && installedMs <= 0) return undefined;
+  const runner = createOwnAiWhenPlaced(ownAiPlaces, {
+    command: commands.command ?? null,
+    codexCommand: commands.codexCommand ?? null,
+    opencodeCommand: commands.opencodeCommand ?? null,
+    qwenCommand: commands.qwenCommand ?? null,
+    kimiCommand: commands.kimiCommand ?? null,
+    antigravityCommand: commands.antigravityCommand ?? null,
+    geminiCommand: commands.geminiCommand ?? null,
+    gooseCommand: commands.gooseCommand ?? null,
+    extraSearchFolders: cliFolders,
+    ...(stallMs > 0 && { stallMs, codexStallMs: stallMs }),
+    ...(runMs > 0 && { runMs }),
+  });
+  if (installedMs <= 0) return runner;
+  return {
+    ...runner,
+    async installed(client) {
+      await new Promise((resolve) => setTimeout(resolve, installedMs));
+      return runner.installed(client);
+    },
+  };
 }
