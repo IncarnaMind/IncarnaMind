@@ -4,12 +4,7 @@
  * the core to ask and to judge, and by the window to count, so both read the same entries.
  */
 import { blockLineKey, blockTextKey } from "./mindCheck";
-import {
-  type ListBlock,
-  type ParsedReference,
-  parsedReferences,
-  readsAsEntry,
-} from "./referenceList";
+import { type ListBlock, type ParsedReference, parsedReferences } from "./referenceList";
 
 /** Fewer entries side by side than this, and none is proposed: one alone may be a sentence. */
 const LEAST_RUN = 2;
@@ -58,8 +53,7 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
       checkable &&
       !other.has(first) &&
       (shown(first) <= SHOWN_CHARACTERS || holders.get(first) === 1) &&
-      !blockIds.some((id) => sharedAcross.has(id)) &&
-      readsAsEntry(texts.get(first) ?? "")
+      !blockIds.some((id) => sharedAcross.has(id))
     );
   });
   const goesOnInto = (id: string) => !other.has(id) && shown(id) <= SHOWN_CHARACTERS;

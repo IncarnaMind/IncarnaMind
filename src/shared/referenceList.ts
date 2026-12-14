@@ -4,6 +4,7 @@
  * of prose. Read by the core to check the list, and by the editor to offer
  * the check, so both count the same entries.
  */
+import { AUTHORS_GO_ON, NUMBER_START, outOfNumbering, partsAfterAuthors } from "./referenceShape";
 import { ARXIV_ID, normalizeDoi } from "./references";
 
 const HEADING =
@@ -13,8 +14,6 @@ const AFTER_LIST =
   /^(?:[\dA-Z]{1,3}\.?\s+)?(?:acknowledge?ments?|appendix|appendices|supplementary material|致谢|附录)/i;
 /** Where a numbered entry starts inside a Block, as a PDF's list can come out: "[12] ", "。[12]" or "12. ". */
 const NUMBERED = /\s(?=\[\d{1,3}\])|(?<=[.。])(?=\[\d{1,3}\])|(?<=[.)])\s+(?=\d{1,3}\.\s+\p{Lu})/u;
-/** "[12]", "12." or "12)", with or without a space after it, but not a DOI's "10.1016". */
-const NUMBER_START = /^(?:\[\d{1,3}\]|\d{1,3}[.)](?!\d))/;
 const PARTICLES = "(?:(?:van|von|de|der|den|du|da|di|del|della|le|la|ten|ter)\\s+)*";
 const NAME = "\\p{Lu}[\\p{L}'’-]+";
 /** How an entry starts with its authors, as styles write them; not "However, the" or "We thank". */
@@ -156,9 +155,6 @@ export const arxivOf = (reference: string): string | null =>
   ARXIV_IN_TEXT.exec(reference)?.[1] ?? null;
 
 const LIST_NUMBER = /^\s*(?:\[\d{1,3}\]|\d{1,3}[.)])\s*/;
-/** What an author list goes on with after an initial's dot: "Vaswani, N", "Shazeer", "and Hinton, G". */
-const AUTHORS_GO_ON =
-  /^(?:(?:and|&)\s+)?(?:\p{Lu}[\p{L}'’-]*(?:,\s*\p{Lu}\b\.?|$)|\p{Lu}[\p{L}'’-]*,\s*(?:and\s+)?\p{Lu}\b)/u;
 /** Where a reference's parts end; "Schmidhuber, J.: Long short-term memory" too. */
 const PART_END = /[.。]\s+|(?<=\p{Lu}\.):\s+/u;
 /** A title in quotation marks, as numbered styles write it: “Attention is all you need,”. */
@@ -186,41 +182,15 @@ export function titleOf(reference: string): string | null {
 }
 
 /**
- * Where an entry says it was published, which a sentence naming an author and a year doesn't
- * (#4244): a volume, issue or pages, a publisher, a type mark, or "In:" and its venue.
+ * Whether an entry without a number reads as one by its shape (#4244), as a sentence that names an
+ * author and a year doesn't: a DOI, an arXiv number or a web address, or two parts after its
+ * authors, its title and where it was published, wherever its year stands. One with no year is
+ * read by its place alone, as before: the sentences its place took were taken for their year.
  */
-const SOURCE_MARK = new RegExp(
-  [
-    "\\d+\\s*\\(\\d+\\)",
-    "\\b(?:[Vv]ol|[Pp]p?|[Nn]o)\\.\\s*\\d",
-    "[,:]\\s*\\d+\\s*[-–—]\\s*\\d+",
-    "\\p{Lu}[\\p{L}&]*\\s+(?:Press|Publishers?|Publishing|Verlag)\\b",
-    "出版社",
-    "\\[(?:J|M|C|D|R|S|P|N|EB/OL|Z)\\]",
-    "(?:^|[.,;]\\s*)In:\\s*\\S",
-    "[.,]\\s+In\\s+(?:Proc|Proceedings|Advances)\\b",
-  ].join("|"),
-  "u",
-);
-
-const namesSource = (text: string) =>
-  [SOURCE_MARK, DOI_IN_TEXT, ARXIV_IN_TEXT, WEB_ADDRESS].some((mark) => mark.test(text));
-
-/**
- * Whether a paragraph is an entry by itself, as the reference check reads one (#4244): its authors
- * or an organisation first, then a year and a title, and, unless it is numbered, where it was
- * published.
- */
-export function readsAsEntry(text: string): boolean {
-  const said = joinBrokenDoi(text.replace(/\s+/g, " ").trim());
-  const unnumbered = said.replace(LIST_NUMBER, "");
-  return (
-    ENTRY_START.test(unnumbered) &&
-    yearOf(said.replace(DOI_IN_TEXT, " ").replace(ARXIV_IN_TEXT, " ")) !== null &&
-    titleOf(said) !== null &&
-    (unnumbered !== said || namesSource(said))
-  );
-}
+const shapedAsEntry = (text: string) =>
+  yearOf(text) === null ||
+  [DOI_IN_TEXT, ARXIV_IN_TEXT, WEB_ADDRESS].some((mark) => mark.test(text)) ||
+  partsAfterAuthors(joinBrokenDoi(text)).length >= 2;
 
 /** A web page, which Crossref doesn't hold, would read as "not found". */
 function isCheckable(reference: string): boolean {
@@ -355,7 +325,19 @@ function referenceEntries(blocks: readonly ListBlock[]) {
     }
   }
   closeOpening();
-  return { parts, entries };
+  return { parts, entries: byShape(entries) };
+}
+
+/**
+ * The entries read by their place that read as entries by their shape too (#4244): a numbered one
+ * numbered as most of its list is, so "1. Recommendation" after "[2]" is not, and one without a
+ * number by `shapedAsEntry`. Its lookup and its Check's sentences both read these.
+ */
+function byShape(entries: readonly Entry[]): Entry[] {
+  const out = outOfNumbering(entries);
+  return entries.filter(
+    (entry) => !out.has(entry) && (NUMBER_START.test(entry.text) || shapedAsEntry(entry.text)),
+  );
 }
 
 export const checkableReferences = (blocks: readonly ListBlock[]): ListedReference[] =>
