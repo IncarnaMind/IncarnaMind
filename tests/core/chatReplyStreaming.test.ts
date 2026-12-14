@@ -66,9 +66,19 @@ describe("trimIncompleteCitationTail", () => {
     expect(trimIncompleteCitationTail("Fact [:1.2ab]")).toBe("Fact [:1.2ab]");
     expect(trimIncompleteCitationTail("Code `[:1.2a`")).toBe("Code `[:1.2a`");
     expect(trimIncompleteCitationTail("Code `[:1.2a")).toBe("Code");
-    expect(trimIncompleteCitationTail("Code `[:1.2a", { landed: true })).toBe("Code");
-    expect(trimIncompleteCitationTail("Fact `[:1.2ab]", { landed: true })).toBe("Fact");
-    expect(trimIncompleteCitationTail("Code `[", { landed: true })).toBe("Code `[");
+    expect(trimIncompleteCitationTail("Code `[:1.2a", { landed: true })).toBe("Code `[:1.2a");
+    expect(trimIncompleteCitationTail("Python slices like `[:3", { landed: true })).toBe(
+      "Python slices like `[:3",
+    );
+    expect(trimIncompleteCitationTail("Write the letter `[c", { landed: true })).toBe(
+      "Write the letter `[c",
+    );
+    expect(trimIncompleteCitationTail("Use `[cite", { landed: true })).toBe("Use `[cite");
+    expect(trimIncompleteCitationTail("Done `[:", { landed: true })).toBe("Done `[:");
+    expect(trimIncompleteCitationTail("Two `` [:1.2fy", { landed: true })).toBe("Two `` [:1.2fy");
+    expect(trimIncompleteCitationTail("Code `[:999.1ab]", { landed: true })).toBe(
+      "Code `[:999.1ab]",
+    );
     expect(trimIncompleteCitationTail("Code `[:1.2ab] + x")).toBe("Code `[:1.2ab] + x");
     expect(trimIncompleteCitationTail("Code `a[:1]")).toBe("Code `a[:1]");
     expect(trimIncompleteCitationTail("```txt\n[:1.2a")).toBe("```txt\n[:1.2a");

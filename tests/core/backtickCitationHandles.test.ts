@@ -25,6 +25,7 @@ import {
   rememberPreviewResult,
   syncPreviewCache,
 } from "../../src/core/agents/previewCitationCache";
+import { shortCiteCheck } from "../../src/core/agents/shortCiteHandles";
 import type { Citation, NoteTurnEvent } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { withoutInertBrackets } from "../../src/shared/inertBrackets";
@@ -129,7 +130,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
       "Revenue was 42 [cite:mint0001]；营收为42[cite:mint0001]。",
     );
 
-    // Streaming cuts on wrapped handles: hold back while still possible, release on non-handle, and trim cut-off wrapped tails on landing (keeping bare `[` literal).
+    // Streaming cuts on wrapped handles: hold back while still possible, release on non-handle or landing.
     expect(trimIncompleteCitationTail("Revenue rose `[:1.2f")).toBe("Revenue rose");
     expect(trimIncompleteCitationTail("Revenue rose `[:1.2fy]")).toBe("Revenue rose");
     expect(trimIncompleteCitationTail("Revenue rose `` [:1.2fy] `")).toBe("Revenue rose");
@@ -139,10 +140,10 @@ describe("Citation handles in inline code spans (#4380)", () => {
       "Revenue rose `[:1.2fy]` and",
     );
     expect(trimIncompleteCitationTail("Revenue rose `[:1.2f", { landed: true })).toBe(
-      "Revenue rose",
+      "Revenue rose `[:1.2f",
     );
     expect(trimIncompleteCitationTail("Revenue rose `[:1.2fy]", { landed: true })).toBe(
-      "Revenue rose",
+      "Revenue rose `[:1.2fy]",
     );
     expect(trimIncompleteCitationTail("Revenue rose `[", { landed: true })).toBe("Revenue rose `[");
     expect(trimIncompleteCitationTail("Revenue rose `[:1.2fy, 1.3")).toBe("Revenue rose");
@@ -152,6 +153,9 @@ describe("Citation handles in inline code spans (#4380)", () => {
     );
     expect(trimIncompleteCitationTail("Revenue rose `a[:1]")).toBe("Revenue rose `a[:1]");
     expect(trimIncompleteCitationTail("Line one  `[:1.2f")).toBe("Line one  ");
+    // Unclosed complete given handle at tail drops only the backtick and resolves the Citation.
+    expect(rewrite(`Revenue rose \`${given1}`)).toBe("Revenue rose [cite:mint0001]");
+    expect(rewrite(`Revenue rose \`\` ${given1} \``)).toBe("Revenue rose [cite:mint0001]");
   });
 
   it("lands identical Citations for backtick-wrapped and bare handles in propose_changes and create_mind (EN and ZH)", async () => {
@@ -516,7 +520,11 @@ describe("Citation handles in inline code spans (#4380)", () => {
         pairingId: "p1",
         inScope,
         previewCache: cache,
-        passageCites: { inspectNumber: () => null, inspectHandle: () => null },
+        passageCites: {
+          inspectNumber: () => null,
+          inspectHandle: () => null,
+          ownsExactShortHandle: () => false,
+        },
         resolveHandle: (ref) => {
           resolveCalls++;
           return {
@@ -560,11 +568,23 @@ describe("Citation handles in inline code spans (#4380)", () => {
     expect(afterNotCited).toBe("Keep `[:1.1fy]` and [cite:s1].");
     expect(resolveCalls).toBe(41);
 
+    // Clearing notCited (cite-again) re-enables the previously blocked wrapped handle cleanly.
+    notCitedIds.delete("psg-1");
+    syncPreviewCache(cache, stamp1, `${base} after-cite-again`, (id) => notCitedIds.has(id));
+    const afterCiteAgain =
+      rewriteInlineQuoteTags(
+        ["Keep `[:1.1fy]` and `[:1.2fy]`."],
+        () => "[cite:s1]",
+        makeOpts(scope),
+      )[0] ?? "";
+    expect(afterCiteAgain).toBe("Keep [cite:s1] and [cite:s1].");
+    expect(resolveCalls).toBe(42);
+
     // Scope or issuedVersion change clears the code-span cache cleanly.
     const stamp2 = previewScopeStamp(["doc-1"], [], 2);
     syncPreviewCache(cache, stamp2, "Fresh `[:1.2fy]`.", (id) => notCitedIds.has(id));
     rewriteInlineQuoteTags(["Fresh `[:1.2fy]`."], () => "[cite:s1]", makeOpts(scope));
-    expect(resolveCalls).toBe(42);
+    expect(resolveCalls).toBe(43);
   });
 
   // protects=wrapped handles whose Passage changed or whose sentence index is out of range on a given live Passage are removed and reported with the same reason as bare handles, while wrapped lists and wrapped passage quote tags resolve identically to bare (#4383); fails_when=a changed or out-of-range wrapped handle stays as literal code or a wrapped list/quote tag is skipped
@@ -588,14 +608,24 @@ describe("Citation handles in inline code spans (#4380)", () => {
     await core.assignDocumentGroup(harbour.id, shared.id);
     await core.assignDocumentGroup(zhDoc.id, shared.id);
     await core.setAgentsEnabled(true);
-    const { launch } = await core.connectAgent({
+    const { launch, pairing } = await core.connectAgent({
       name: "Agent 4383",
       folderIds: [shared.id],
       propose: true,
     });
+    const { launch: otherLaunch } = await core.connectAgent({
+      name: "Other Agent 4383",
+      folderIds: [shared.id],
+      propose: true,
+    });
     const agent = await connectLegacyAgent(launch);
+    const otherAgent = await connectLegacyAgent(otherLaunch);
     try {
       const readEn = await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: harbour.id, cited: true },
+      });
+      const readOther = await otherAgent.callTool({
         name: "read_passages",
         arguments: { documentId: harbour.id, cited: true },
       });
@@ -604,10 +634,12 @@ describe("Citation handles in inline code spans (#4380)", () => {
         arguments: { documentId: zhDoc.id, cited: true },
       });
       const enHandles = extractHandles(readEn);
+      const otherHandles = extractHandles(readOther);
       const zhHandles = extractHandles(readZh);
       const [h1, h2] = enHandles;
+      const [otherH1] = otherHandles;
       const [z1] = zhHandles;
-      if (!h1 || !h2 || !z1) throw new Error("Missing handles");
+      if (!h1 || !h2 || !otherH1 || !z1) throw new Error("Missing handles");
 
       const enPassageId =
         structured<{ passages: { passageId: string }[] }>(readEn).passages[0]?.passageId ?? "";
@@ -620,6 +652,10 @@ describe("Citation handles in inline code spans (#4380)", () => {
       const h1Inner = h1.slice(2, -1);
       const h2Inner = h2.slice(2, -1);
       const h2Short = `.${h2Inner.split(".")[1]}`;
+      const passageNum = h1Inner.split(".")[0] ?? "1";
+      const wrongLetters = h1Inner.endsWith("ab") ? "cd" : "ab";
+      const wrongSameNum = `[:${passageNum}.1${wrongLetters}]`;
+      const exampleHandle = `[:${passageNum}.2${wrongLetters}]`;
       const listAndQuoteNote = await core.createMind({
         title: "Lists and quotes",
         folderId: shared.id,
@@ -642,6 +678,10 @@ describe("Citation handles in inline code spans (#4380)", () => {
                   `中文引文\`[cite:${zhPassageId}：青湾保税冷库累计发生27次温控偏差。]\`。`,
                   "",
                   `Never-given list \`[:${h1Inner}, 999.99zz]\` and unknown quote \`[cite:no-such-passage: text]\` stay literal.`,
+                  "",
+                  `Handles look like \`[:P.Sxx]\`; for example \`${exampleHandle}\` or \`[:12.3]\`.`,
+                  "",
+                  `Wrong check letters \`${wrongSameNum}\` and other pairing \`${otherH1}\` stay literal.`,
                 ].join("\n"),
               },
             ],
@@ -654,12 +694,17 @@ describe("Citation handles in inline code spans (#4380)", () => {
       expect(inspected3.cites).toHaveLength(6);
       expect(inspected3.text).toContain(`[:${h1Inner}, 999.99zz]`);
       expect(inspected3.text).toContain("[cite:no-such-passage: text]");
+      expect(inspected3.text).toContain(
+        `Handles look like [:P.Sxx]; for example ${exampleHandle} or [:12.3].`,
+      );
+      expect(inspected3.text).toContain(wrongSameNum);
+      if (otherH1 !== h1) expect(inspected3.text).toContain(otherH1);
       expect(inspected3.text).not.toContain(enPassageId);
       expect(inspected3.text).not.toContain(zhPassageId);
 
-      // 2. Out-of-range wrapped handle on a given live Passage is removed and reported with out-of-range advice (same as bare).
-      const passageNum = h1Inner.split(".")[0];
-      const outOfRangeHandle = `[:${passageNum}.99zz]`;
+      // 2. Out-of-range wrapped handle with this pairing's exact check letters is removed and reported (same as bare), while bogus check letters stay literal.
+      const exactOorCheck = shortCiteCheck(pairing.id, enPassageId, harbour.contentHash, 99);
+      const outOfRangeHandle = `[:${passageNum}.99${exactOorCheck}]`;
       const oorBare = await core.createMind({ title: "OOR Bare", folderId: shared.id });
       const oorWrapped = await core.createMind({ title: "OOR Wrapped", folderId: shared.id });
       const oorBareRes = structured<{ citations: { cite: string; check: string; text: string }[] }>(
@@ -739,6 +784,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
       expect(changedInspected.text).not.toContain("`");
     } finally {
       await agent.close();
+      await otherAgent.close();
     }
   }, 60_000);
 
@@ -771,6 +817,10 @@ describe("Citation handles in inline code spans (#4380)", () => {
       const readDeck = structured<{ version: string }>(
         await agent.callTool({ name: "read_deck", arguments: { documentId: handed.fileId } }),
       );
+      const h1Num = h1.slice(2, -1).split(".")[0] ?? "1";
+      const wrongDeckLetters = h1.slice(-3, -1) === "ab" ? "cd" : "ab";
+      const deckExample1 = `[:${h1Num}.2${wrongDeckLetters}]`;
+      const deckExample2 = `[:${h1Num}.1${wrongDeckLetters}]`;
       const deckProp = structured<{
         proposalId: string;
         status: string;
@@ -787,7 +837,10 @@ describe("Citation handles in inline code spans (#4380)", () => {
                 kind: "text",
                 slide: 1,
                 shape: "2",
-                paragraphs: [`North quay holds 42 boats \`${h1}\` and literal \`[:999.99zz]\`.`],
+                paragraphs: [
+                  `North quay holds 42 boats \`${h1}\` and literal \`[:999.99zz]\`.`,
+                  `Doc example \`${deckExample1}\` and \`${deckExample2}\`.`,
+                ],
               },
             ],
           },
@@ -802,16 +855,21 @@ describe("Citation handles in inline code spans (#4380)", () => {
         }[];
       }>(await agent.callTool({ name: "read_deck", arguments: { documentId: handed.fileId } }));
       const shape = readAfter.slides[0]?.shapes.find((each) => each.shapeId === "2");
-      expect(shape?.paragraphs).toEqual(["North quay holds 42 boats and literal `[:999.99zz]`."]);
+      expect(shape?.paragraphs).toEqual([
+        "North quay holds 42 boats and literal `[:999.99zz]`.",
+        `Doc example \`${deckExample1}\` and \`${deckExample2}\`.`,
+      ]);
       expect(shape?.citations).toHaveLength(1);
     } finally {
       await agent.close();
     }
   }, 60_000);
 
-  // protects=a reply that ends inside an unclosed wrapped handle lands without a stray backtick before a Citation or at the end of the reply (#4383); fails_when=a stray backtick lands in the reply
-  it("lands cleanly with no stray backtick when a reply ends inside an unclosed wrapped handle (#4383)", async () => {
-    let ending: "complete-no-close" | "half-handle" = "complete-no-close";
+  // protects=on landing, an unclosed complete given handle drops only the backtick and keeps its Citation, while non-given unclosed spans and wrong-letter examples on held passage numbers stay literal while streaming and on landing (#4383); fails_when=a given handle loses its Citation, a stray backtick lands, or literal code examples are stripped
+  it("keeps Citation on unclosed given handle and preserves literal code examples in streamed and landed replies (#4383)", async () => {
+    let mode: "complete-no-close" | "literal-tail" | "wrong-letters" = "complete-no-close";
+    let issuedHandle = "";
+    let otherPairingHandle = "";
     const ownAi: OwnAiRunner = {
       installed: async () => true,
       status: async () => ({ kind: "ready" }),
@@ -829,10 +887,17 @@ describe("Citation handles in inline code spans (#4380)", () => {
           });
           const handle = extractHandles(found)[0];
           if (!handle) throw new Error("Missing handle");
-          const reply =
-            ending === "complete-no-close"
-              ? `Harborview recorded 19 excursions \`${handle}`
-              : `Harborview recorded 19 excursions \`${handle.slice(0, 5)}`;
+          issuedHandle = handle;
+          const pNum = handle.slice(2, -1).split(".")[0] ?? "1";
+          const bad = handle.slice(-3, -1) === "ab" ? "cd" : "ab";
+          let reply: string;
+          if (mode === "complete-no-close") {
+            reply = `Harborview recorded 19 excursions \`${handle}`;
+          } else if (mode === "literal-tail") {
+            reply = "Python slices like `[:3";
+          } else {
+            reply = `Handles look like \`[:P.Sxx]\`; for example \`[:${pNum}.2${bad}]\` or \`[:12.3]\`. Wrong \`[:${pNum}.1${bad}]\` and other \`${otherPairingHandle}\`.`;
+          }
           request.progress?.({ kind: "said", text: reply });
           return { kind: "finished", reply };
         } finally {
@@ -860,38 +925,235 @@ describe("Citation handles in inline code spans (#4380)", () => {
       folderIds: [folder.id],
       propose: true,
     });
+    const { launch: otherLaunch } = await core.connectAgent({
+      name: "Other Peer",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const otherPeer = await connectLegacyAgent(otherLaunch);
+    try {
+      const otherRead = await otherPeer.callTool({
+        name: "read_passages",
+        arguments: { documentId: doc.id, cited: true },
+      });
+      otherPairingHandle = extractHandles(otherRead)[0] ?? "";
+    } finally {
+      await otherPeer.close();
+    }
     const mind = await core.createMind({ title: "Unclosed Test", folderId: folder.id });
     const client = await connectToMind(core, mind.id);
     writeMind(client, [note("Draft.")]);
     await client.settled();
 
+    const runTurn = async (nextMode: typeof mode) => {
+      mode = nextMode;
+      const events: NoteTurnEvent[] = [];
+      const off = core.on("agents.noteTurn", (ev) => events.push(ev));
+      try {
+        const asked = await core.askInNote({
+          mindId: mind.id,
+          words: `Report (${nextMode})`,
+          pairingId: pairing.id,
+          conversationId: null,
+        });
+        if (asked.kind !== "started") throw new Error("Expected started");
+        await expect
+          .poll(() => events.find((ev) => ev.turnId === asked.turnId && ev.state === "landed"), {
+            timeout: 30_000,
+          })
+          .toBeDefined();
+        return {
+          streaming: events.filter((ev) => ev.turnId === asked.turnId && ev.state === "working"),
+          landed: events.find((ev) => ev.turnId === asked.turnId && ev.state === "landed"),
+        };
+      } finally {
+        off();
+      }
+    };
+
     try {
-      for (const mode of ["complete-no-close", "half-handle"] as const) {
-        ending = mode;
-        const events: NoteTurnEvent[] = [];
-        const off = core.on("agents.noteTurn", (ev) => events.push(ev));
+      const complete = await runTurn("complete-no-close");
+      expect(complete.landed?.citations).toHaveLength(1);
+      expect(complete.landed?.reply).not.toContain("`");
+      expect(complete.landed?.reply).toMatch(
+        /^Harborview recorded 19 excursions \[cite:[a-z0-9]{8}\]$/,
+      );
+
+      const literal = await runTurn("literal-tail");
+      expect(literal.landed?.reply).toBe("Python slices like `[:3");
+      expect(literal.landed?.citations ?? []).toHaveLength(0);
+
+      const wrong = await runTurn("wrong-letters");
+      const pNum = issuedHandle.slice(2, -1).split(".")[0] ?? "1";
+      const bad = issuedHandle.slice(-3, -1) === "ab" ? "cd" : "ab";
+      const expectedLiteral = `Handles look like \`[:P.Sxx]\`; for example \`[:${pNum}.2${bad}]\` or \`[:12.3]\`. Wrong \`[:${pNum}.1${bad}]\` and other \`${otherPairingHandle}\`.`;
+      const streamedWithText = wrong.streaming.find((ev) =>
+        (ev.reply ?? "").includes("Handles look like"),
+      );
+      expect(streamedWithText?.reply).toBe(expectedLiteral);
+      expect(wrong.landed?.reply).toBe(expectedLiteral);
+      expect(wrong.landed?.citations ?? []).toHaveLength(0);
+    } finally {
+      client.doc.destroy();
+    }
+  }, 60_000);
+
+  // protects=real streaming preview cache reflects mid-stream not-cited, cite-again, newly issued handle, and folder revoke for both wrapped and bare handles (#4383); fails_when=cite-again stays raw code, not-cited/revoke keeps stale Citations, or newly issued wrapped handle stays raw code
+  it("handles mid-stream not-cited, cite-again, newly issued handle, and revoke in real previews (#4383)", async () => {
+    let stepGate: ((step: string) => Promise<void>) | null = null;
+    let h1 = "";
+    let h2 = "";
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      async purge() {
+        return true;
+      },
+      async run(request) {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
         try {
-          const asked = await core.askInNote({
-            mindId: mind.id,
-            words: `Report (${mode})`,
-            pairingId: pairing.id,
-            conversationId: null,
+          const r1 = await agent.callTool({
+            name: "read_passages",
+            arguments: { documentId: doc1Id, cited: true },
           });
-          if (asked.kind !== "started") throw new Error("Expected started");
-          await expect
-            .poll(() => events.find((ev) => ev.turnId === asked.turnId && ev.state === "landed"), {
-              timeout: 30_000,
-            })
-            .toBeDefined();
-          const landed = events.find((ev) => ev.turnId === asked.turnId && ev.state === "landed");
-          expect(landed?.reply).toBe("Harborview recorded 19 excursions");
-          expect(landed?.reply).not.toContain("`");
-          expect(landed?.reply).not.toContain("[cite:");
+          h1 = extractHandles(r1)[0] ?? "";
+          if (!h1) throw new Error("Missing h1");
+          // Phase 1: initial wrapped + bare handles (cited).
+          request.progress?.({ kind: "said", text: `P1 wrapped \`${h1}\` bare ${h1}` });
+          await stepGate?.("after-p1");
+          // Phase 2: doc1 marked not-cited mid-stream.
+          request.progress?.({ kind: "said", text: `P2 wrapped \`${h1}\` bare ${h1}` });
+          await stepGate?.("after-p2");
+          // Phase 3: doc1 marked cited again mid-stream.
+          request.progress?.({ kind: "said", text: `P3 wrapped \`${h1}\` bare ${h1}` });
+          await stepGate?.("after-p3");
+          // Phase 4: new handle issued mid-stream for doc2.
+          const r2 = await agent.callTool({
+            name: "read_passages",
+            arguments: { documentId: doc2Id, cited: true },
+          });
+          h2 = extractHandles(r2)[0] ?? "";
+          if (!h2) throw new Error("Missing h2");
+          request.progress?.({ kind: "said", text: `P4 wrapped \`${h1}\` new \`${h2}\`` });
+          await stepGate?.("after-p4");
+          // Phase 5: doc1's folder revoked mid-stream while doc2 stays in scope.
+          request.progress?.({ kind: "said", text: `P5 wrapped \`${h1}\` new \`${h2}\`` });
+          await stepGate?.("after-p5");
+          return { kind: "finished", reply: `Final \`${h1}\` and \`${h2}\`.` };
         } finally {
-          off();
+          await agent.close();
         }
+      },
+    };
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const [doc1, doc2] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Alpha.md", "# Alpha\n\nAlpha pier handled 12 barges.\n"),
+      await writeSourceFile(sources, "Beta.md", "# Beta\n\nBeta pier handled 34 barges.\n"),
+    ]);
+    if (!doc1 || !doc2) throw new Error("Documents missing");
+    const doc1Id = doc1.id;
+    const doc2Id = doc2.id;
+    const folder1 = await core.createLibraryGroup({ name: "PreviewF1", description: "" });
+    const folder2 = await core.createLibraryGroup({ name: "PreviewF2", description: "" });
+    await core.assignDocumentGroup(doc1.id, folder1.id);
+    await core.assignDocumentGroup(doc2.id, folder2.id);
+    await core.setAgentsEnabled(true);
+    const { pairing } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder1.id, folder2.id],
+      propose: true,
+    });
+    const mind = await core.createMind({ title: "Preview Live", folderId: folder2.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note("Draft.")]);
+    await client.settled();
+
+    const previews = new Map<string, NoteTurnEvent>();
+    let turnId = "";
+    const off = core.on("agents.noteTurn", (ev) => {
+      if (turnId && ev.turnId !== turnId) return;
+      if (ev.state === "working" && ev.reply) {
+        const tag = ev.reply.slice(0, 2);
+        if (/^P[1-5]$/.test(tag) && !previews.has(tag)) previews.set(tag, ev);
+      }
+    });
+
+    const waitPreview = async (tag: string): Promise<NoteTurnEvent> => {
+      await expect.poll(() => previews.get(tag), { timeout: 15_000 }).toBeDefined();
+      const ev = previews.get(tag);
+      if (!ev) throw new Error(`Missing preview ${tag}`);
+      return ev;
+    };
+
+    stepGate = async (step) => {
+      if (step === "after-p1") {
+        await waitPreview("P1");
+        await core.setNotCited(doc1.id, true);
+      } else if (step === "after-p2") {
+        await waitPreview("P2");
+        await core.setNotCited(doc1.id, false);
+      } else if (step === "after-p3") {
+        await waitPreview("P3");
+      } else if (step === "after-p4") {
+        await waitPreview("P4");
+        await core.updateAgent(pairing.id, { folderIds: [folder2.id] });
+      } else if (step === "after-p5") {
+        await waitPreview("P5");
+      }
+    };
+
+    try {
+      let landed: NoteTurnEvent | undefined;
+      const offLand = core.on("agents.noteTurn", (ev) => {
+        if (ev.turnId === turnId && ev.state === "landed") landed = ev;
+      });
+      try {
+        const asked = await core.askInNote({
+          mindId: mind.id,
+          words: "Stream with mid-stream changes",
+          pairingId: pairing.id,
+          conversationId: null,
+        });
+        if (asked.kind !== "started") throw new Error("Expected started");
+        turnId = asked.turnId;
+        await expect.poll(() => landed, { timeout: 30_000 }).toBeDefined();
+
+        const p1 = previews.get("P1");
+        expect(p1?.reply).not.toContain("`");
+        expect(p1?.reply).toContain("[cite:");
+        expect(p1?.citations?.some((c) => c.citation.documentId === doc1.id)).toBe(true);
+
+        const p2 = previews.get("P2");
+        expect(p2?.reply).toContain(`\`${h1}\``);
+        expect(p2?.citations?.filter((c) => c.citation.documentId === doc1.id) ?? []).toHaveLength(
+          0,
+        );
+
+        const p3 = previews.get("P3");
+        expect(p3?.reply).not.toContain("`");
+        expect(p3?.reply).toMatch(/^P3 wrapped \[cite:s\d+\] bare \[cite:s\d+\]$/);
+        expect(p3?.citations?.some((c) => c.citation.documentId === doc1.id)).toBe(true);
+
+        const p4 = previews.get("P4");
+        expect(p4?.reply).not.toContain("`");
+        expect(p4?.citations?.some((c) => c.citation.documentId === doc1.id)).toBe(true);
+        expect(p4?.citations?.some((c) => c.citation.documentId === doc2.id)).toBe(true);
+
+        const p5 = previews.get("P5");
+        expect(p5?.reply).toContain(`\`${h1}\``);
+        expect(p5?.reply).not.toContain(`\`${h2}\``);
+        expect(p5?.citations?.some((c) => c.citation.documentId === doc1.id)).toBe(false);
+        expect(p5?.citations?.some((c) => c.citation.documentId === doc2.id)).toBe(true);
+      } finally {
+        offLand();
       }
     } finally {
+      off();
       client.doc.destroy();
     }
   }, 60_000);

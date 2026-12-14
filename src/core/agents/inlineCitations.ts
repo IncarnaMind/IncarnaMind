@@ -26,6 +26,7 @@ import {
   type InlineScanOptions,
   isEscaped,
   trimIncompleteTail,
+  unclosedWrappedTail,
 } from "./codeSpanCitations";
 import { shortSentenceTag } from "./shortCiteHandles";
 
@@ -587,6 +588,16 @@ function scanOne(
         else lineStart = false;
         at = close;
         continue;
+      }
+      if (options?.isGivenCodeSpanHandle || options?.isGivenCodeSpanPassage) {
+        const tailTag = unclosedWrappedTail(source.slice(at + ticks), ticks);
+        if (tailTag !== null) {
+          const wrapped = matchWrappedCodeSpan(tailTag, 0, tailTag.length, options);
+          if (wrapped) {
+            emitMatched(wrapped, at, source.length);
+            continue;
+          }
+        }
       }
       out += source.slice(at, at + ticks);
       lineStart = false;

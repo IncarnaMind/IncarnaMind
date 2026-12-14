@@ -12,6 +12,7 @@ import type {
 interface CachedCodeSpan {
   allow: boolean;
   passageId: string | null;
+  notCitedBlocked?: boolean;
 }
 
 interface PreviewCacheState {
@@ -36,7 +37,7 @@ export function previewScopeStamp(
     const id = sorted[i] as string;
     const live = byId.get(id);
     parts[i] = live
-      ? `${id}\u0000${live.contentHash}\u0000${live.name ?? ""}\u0000${live.title ?? ""}`
+      ? `${id}\u0000${live.contentHash}\u0000${live.name ?? ""}\u0000${live.title ?? ""}\u0000${live.notCited ? "1" : "0"}`
       : id;
   }
   parts[sorted.length] = `v:${issuedVersion}`;
@@ -51,7 +52,16 @@ export function syncPreviewCache(
 ): { reply: string; citations: NoteCitation[] } | null {
   const prev = cacheStates.get(cache);
   if (prev && prev.stamp === stamp) {
+    let notCitedShrank = false;
+    for (const [key, entry] of prev.codeSpans) {
+      if (entry.notCitedBlocked && entry.passageId && !notCited(entry.passageId)) {
+        prev.codeSpans.delete(key);
+        cache.delete(key);
+        notCitedShrank = true;
+      }
+    }
     if (
+      !notCitedShrank &&
       prev.result !== null &&
       prev.raw === raw &&
       prev.result.citations.every(
@@ -64,7 +74,9 @@ export function syncPreviewCache(
       if (entry?.passageId && notCited(entry.passageId)) cache.delete(key);
     }
     for (const [key, entry] of prev.codeSpans) {
-      if (entry.passageId && notCited(entry.passageId)) prev.codeSpans.delete(key);
+      if (entry.passageId && !entry.notCitedBlocked && notCited(entry.passageId)) {
+        prev.codeSpans.delete(key);
+      }
     }
     return null;
   }
@@ -106,6 +118,12 @@ export interface CodeSpanOwnershipDeps {
       handle: string,
       passageOf: (id: string, place?: PassagePlace) => PassageTextSnapshot | null,
     ) => PassageHandleInfo | null;
+    ownsExactShortHandle: (
+      pairingId: string,
+      passageNumber: number,
+      index: number,
+      check: string,
+    ) => boolean;
   };
   snapshot: (id: string, place?: PassagePlace) => PassageTextSnapshot | null;
   findPassageInScope: (passageId: string) => { passageId: string } | null;
@@ -133,30 +151,57 @@ export function buildCodeSpanScanOptions(deps: CodeSpanOwnershipDeps): InlineSca
   const shared = deps.previewCache ? codeSpanMapOf(deps.previewCache) : null;
   const local = shared ? null : new Map<string, boolean>();
   const changedInScope = (passageId: string, place?: PassagePlace): CachedCodeSpan => {
-    const ok = Boolean(
-      place && deps.inScope.has(place.documentId) && !deps.isNotCitedPlace(passageId, place),
-    );
-    return { allow: ok, passageId: ok ? passageId : null };
+    if (!place || !deps.inScope.has(place.documentId)) return { allow: false, passageId: null };
+    if (deps.isNotCitedPlace(passageId, place)) {
+      return { allow: false, passageId, notCitedBlocked: true };
+    }
+    return { allow: true, passageId };
   };
   const checkHandle = (ref: SentenceRef): CachedCodeSpan => {
     const looked = deps.resolveHandle(ref);
     if (looked.status === "ok") {
       const found = deps.handledPassage(looked);
       if (found === "changed") return changedInScope(looked.passageId, looked.place);
-      if (found !== null && !deps.isNotCitedPlace(found.passageId, looked.place)) {
-        return { allow: true, passageId: found.passageId };
+      if (found === null) return { allow: false, passageId: null };
+      if (deps.isNotCitedPlace(found.passageId, looked.place)) {
+        return { allow: false, passageId: found.passageId, notCitedBlocked: true };
       }
-      return { allow: false, passageId: null };
+      return { allow: true, passageId: found.passageId };
     }
     if (looked.status === "changed") return changedInScope(looked.passageId, looked.place);
-    const inspected =
-      ref.passageNumber !== undefined
-        ? deps.passageCites.inspectNumber(deps.pairingId, ref.passageNumber, deps.snapshot)
-        : deps.passageCites.inspectHandle(deps.pairingId, ref.handle, deps.snapshot);
+    // A short handle counts as given only when its exact check letters were issued to this pairing
+    // (#4383): wrong-letter examples on a held passage number stay literal code.
+    if (ref.passageNumber !== undefined) {
+      if (
+        !ref.check ||
+        !deps.passageCites.ownsExactShortHandle(
+          deps.pairingId,
+          ref.passageNumber,
+          ref.index,
+          ref.check,
+        )
+      ) {
+        return { allow: false, passageId: null };
+      }
+      const inspected = deps.passageCites.inspectNumber(
+        deps.pairingId,
+        ref.passageNumber,
+        deps.snapshot,
+      );
+      if (!inspected) return { allow: false, passageId: null };
+      const passage = deps.findPassageInScope(inspected.passageId);
+      if (!passage) return { allow: false, passageId: null };
+      if (deps.isNotCitedPlace(passage.passageId, inspected.place)) {
+        return { allow: false, passageId: passage.passageId, notCitedBlocked: true };
+      }
+      return { allow: true, passageId: passage.passageId };
+    }
+    const inspected = deps.passageCites.inspectHandle(deps.pairingId, ref.handle, deps.snapshot);
     if (!inspected) return { allow: false, passageId: null };
     const passage = deps.findPassageInScope(inspected.passageId);
-    if (!passage || deps.isNotCitedPlace(passage.passageId, inspected.place)) {
-      return { allow: false, passageId: null };
+    if (!passage) return { allow: false, passageId: null };
+    if (deps.isNotCitedPlace(passage.passageId, inspected.place)) {
+      return { allow: false, passageId: passage.passageId, notCitedBlocked: true };
     }
     return { allow: true, passageId: passage.passageId };
   };
@@ -182,9 +227,16 @@ export function buildCodeSpanScanOptions(deps: CodeSpanOwnershipDeps): InlineSca
         const hit = shared.get(key);
         if (hit !== undefined) return hit.allow;
         const passage = deps.findPassageInScope(ref);
-        const ok = passage !== null && !deps.notCited(passage.passageId);
-        shared.set(key, { allow: ok, passageId: ok ? passage.passageId : null });
-        return ok;
+        if (!passage) {
+          shared.set(key, { allow: false, passageId: null });
+          return false;
+        }
+        if (deps.notCited(passage.passageId)) {
+          shared.set(key, { allow: false, passageId: passage.passageId, notCitedBlocked: true });
+          return false;
+        }
+        shared.set(key, { allow: true, passageId: passage.passageId });
+        return true;
       }
       const hit = local?.get(key);
       if (hit !== undefined) return hit;

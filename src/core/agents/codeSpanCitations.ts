@@ -111,6 +111,25 @@ function closingBracketOf(body: string): number {
 }
 
 /**
+ * Extracts a syntactically complete bracketed tag from an unclosed inline code span at the end of
+ * a reply (allowing CommonMark's optional leading/trailing space and fewer than `ticks` trailing
+ * backticks), or null when the tail is incomplete or carries other text (#4383).
+ */
+export function unclosedWrappedTail(afterTicks: string, ticks: number): string | null {
+  if (afterTicks.includes("\n") || afterTicks.includes("\r")) return null;
+  const hasLeadingSpace = afterTicks.startsWith(" ");
+  const body = hasLeadingSpace ? afterTicks.slice(1) : afterTicks;
+  if (body === "" || !body.startsWith("[")) return null;
+  const closeBracket = closingBracketOf(body);
+  if (closeBracket === -1) return null;
+  const tag = body.slice(0, closeBracket + 1);
+  let rest = body.slice(closeBracket + 1);
+  if (hasLeadingSpace && rest.startsWith(" ")) rest = rest.slice(1);
+  if (rest.length >= ticks || !/^`*$/.test(rest)) return null;
+  return tag;
+}
+
+/**
  * Whether an unclosed inline code span's trailing text (after `ticks` opening backticks) is a
  * wrapped Citation tag still awaiting its closing backticks (or cut off mid-tag) (#4380, #4383).
  */
@@ -211,7 +230,10 @@ export function trimIncompleteTail(
         at = close;
         continue;
       }
-      if (isIncompleteWrappedTag(source.slice(at + ticks), ticks, isCompleteTag, options)) {
+      if (
+        !options?.landed &&
+        isIncompleteWrappedTag(source.slice(at + ticks), ticks, isCompleteTag, options)
+      ) {
         return trimFrom(at);
       }
       return source;
