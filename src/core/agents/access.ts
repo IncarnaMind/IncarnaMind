@@ -221,6 +221,7 @@ import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } f
 import {
   extractCitationTokens,
   findInlineQuoteTags,
+  type InlineScanOptions,
   type ParsedInlineTag,
   parseSentenceHandle,
   rewriteInlineQuoteTags,
@@ -8508,7 +8509,6 @@ export function createAgentAccess(
         );
 
   interface ResolvedInlineFiles {
-    foundTags: ParsedInlineTag[];
     byKey: Map<string, string | null>;
     failedReports: AgentCheckedCitation[];
     mintedFiles: { key: string; token: string; raw: string; document: string; quote: string }[];
@@ -8528,7 +8528,7 @@ export function createAgentAccess(
     const mintedFiles: ResolvedInlineFiles["mintedFiles"] = [];
     const read: string[] = [];
     if (!foundTags.some((each) => each.kind === "file")) {
-      return { foundTags, byKey, failedReports, mintedFiles, read };
+      return { byKey, failedReports, mintedFiles, read };
     }
     if (grant) {
       throw new AgentRefusedError(
@@ -8609,8 +8609,22 @@ export function createAgentAccess(
         });
       }
     }
-    return { foundTags, byKey, failedReports, mintedFiles, read };
+    return { byKey, failedReports, mintedFiles, read };
   };
+
+  const codeSpanHandleOptions = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+  ): InlineScanOptions => ({
+    isGivenCodeSpanHandle: (ref) => {
+      const looked = resolvePassageCite(pairing, inScope, ref, false);
+      if (looked.status !== "ok") return false;
+      const found = handledPassage(pairing, inScope, looked);
+      return (
+        found !== null && found !== "changed" && !isNotCitedPlace(found.passageId, looked.place)
+      );
+    },
+  });
 
   /**
    * Synchronously confirms sentence handles (`[cite:<handle>.<n>]`, lists, ranges), inline Passage
@@ -8633,7 +8647,9 @@ export function createAgentAccess(
     read: string[];
     disclosed: string[];
   } => {
-    const { foundTags, byKey, failedReports, mintedFiles, read } = files;
+    const { byKey, failedReports, mintedFiles, read } = files;
+    const scanOptions = codeSpanHandleOptions(pairing, inScope);
+    const foundTags = findInlineQuoteTags(texts, scanOptions);
     const extraReportSources = new Map<
       AgentCheckedCitation,
       { documentId?: string; pendingAdvice?: PendingAdvice }
@@ -8908,7 +8924,11 @@ export function createAgentAccess(
       byKey.set(key, recordPassageCitation(tag.raw, passage, citation));
     }
     return {
-      texts: rewriteInlineQuoteTags(texts, (tag) => byKey.get(inlineTagKey(tag)) ?? null),
+      texts: rewriteInlineQuoteTags(
+        texts,
+        (tag) => byKey.get(inlineTagKey(tag)) ?? null,
+        scanOptions,
+      ),
       extraReports: failedReports,
       extraReportSources,
       read,
@@ -10497,28 +10517,33 @@ export function createAgentAccess(
       return emitCitation(key, citation, citation.check === "found");
     };
 
+    const scanOptions = codeSpanHandleOptions(pairing, inScope);
     const rewritten =
-      rewriteInlineQuoteTags([safe], (tag) => {
-        if (tag.kind === "malformed") return null;
-        if (tag.kind === "sentence") return resolveSentence(tag);
-        if (tag.kind === "sentence-list") {
-          const out: string[] = [];
-          const seen = new Set<string>();
-          for (const ref of tag.refs) {
-            const tok = resolveSentence(ref);
-            if (tok !== null && !seen.has(tok)) {
-              seen.add(tok);
-              out.push(tok);
+      rewriteInlineQuoteTags(
+        [safe],
+        (tag) => {
+          if (tag.kind === "malformed") return null;
+          if (tag.kind === "sentence") return resolveSentence(tag);
+          if (tag.kind === "sentence-list") {
+            const out: string[] = [];
+            const seen = new Set<string>();
+            for (const ref of tag.refs) {
+              const tok = resolveSentence(ref);
+              if (tok !== null && !seen.has(tok)) {
+                seen.add(tok);
+                out.push(tok);
+              }
             }
+            return out.length > 0 ? out.join(" ") : null;
           }
-          return out.length > 0 ? out.join(" ") : null;
-        }
-        if (tag.kind === "passage") return resolvePassage(tag.ref, tag.quote);
-        // File-path tags cannot be read synchronously during reply persistence; mark them
-        // cannot-check rather than falsely claiming "Quote not found" (#3889).
-        const fileKey = `file:${tag.raw}`;
-        return emitCitation(fileKey, unverifiedCitation("cant-check", tag.quote), false);
-      })[0] ?? safe;
+          if (tag.kind === "passage") return resolvePassage(tag.ref, tag.quote);
+          // File-path tags cannot be read synchronously during reply persistence; mark them
+          // cannot-check rather than falsely claiming "Quote not found" (#3889).
+          const fileKey = `file:${tag.raw}`;
+          return emitCitation(fileKey, unverifiedCitation("cant-check", tag.quote), false);
+        },
+        scanOptions,
+      )[0] ?? safe;
 
     if (!persist && resolveMinted) {
       const seenMinted = new Set<string>();
