@@ -132,27 +132,19 @@ export function isConversationCheckRequest(
 /**
  * Whether this conversation draw is the first page of a Check request (#4036).
  * True only on a Check request (preloaded offer, explicit check purpose, or whole-Note check words)
- * when no sentence of this Check has been reported yet (neither on this share nor on an earlier
- * unfinished turn of the same conversation's Check). Non-check turns (questions, checking own
- * writes, partial requests), later turns after reporting, and `again: true` calls after a report
- * all return false and keep the full 90-sentence page cap.
+ * when no sentence has been reported yet in this turn (`share.landed.size === 0`), whether the
+ * Check is new, carried on in a later turn, or restarted after a stop or time limit. Non-check
+ * turns (questions, checking own writes, partial requests), later pages handed by `report_check`,
+ * and `again: true` calls after a report all return false and keep the full 90-sentence page cap.
  */
 export function isConversationFirstPage(
-  conversation: {
-    readonly handed: boolean;
-    readonly offer?: unknown;
-    readonly numbering?: { readonly resuming?: boolean };
-  },
-  share: { readonly landed: ReadonlySet<string>; checkStarted?: boolean },
+  conversation: { readonly handed: boolean; readonly offer?: unknown },
+  share: { readonly landed: ReadonlySet<string> },
   grant: { readonly kind: string; readonly front?: ConversationCheckFront } | null | undefined,
 ): boolean {
   if (conversation.handed || share.landed.size > 0) return false;
   const front = grant?.kind === "conversation" ? grant.front : null;
-  const freshAgain = front?.purpose?.kind === "check" && front.purpose.again === true;
-  if (conversation.numbering?.resuming && !freshAgain) return false;
-  const isFirst = Boolean(conversation.offer) || isConversationCheckRequest(front);
-  if (isFirst && !conversation.offer) share.checkStarted = true;
-  return isFirst;
+  return Boolean(conversation.offer) || isConversationCheckRequest(front);
 }
 
 /**
@@ -189,12 +181,8 @@ export function conversationCheckPageCap(
  * per-iteration page cap calculator (#4036).
  */
 export function conversationCheckDraw(
-  conversation: {
-    readonly handed: boolean;
-    readonly offer?: unknown;
-    readonly numbering?: { readonly resuming?: boolean };
-  },
-  share: { readonly landed: ReadonlySet<string>; checkStarted?: boolean },
+  conversation: { readonly handed: boolean; readonly offer?: unknown },
+  share: { readonly landed: ReadonlySet<string> },
   grant: { readonly kind: string; readonly front?: ConversationCheckFront } | null | undefined,
   options: { readonly checkFirstDraw?: number },
 ): (pending: readonly { cell?: string }[]) => { pageCap: number; isWorkbookPage: boolean } {
