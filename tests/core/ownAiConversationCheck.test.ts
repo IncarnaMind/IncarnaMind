@@ -2043,7 +2043,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       runner: fakeOwnAi,
       askable: () => [pairing],
       consented: async () => true,
-      stillReading: () => false,
+      emptyScope: () => null,
       checkGrant: (_pid, _mid, _stopped, share, _called, _onRep, _prefix, _sf, onShareTask) => {
         if (share) {
           share.all.add("line-held");
@@ -2873,7 +2873,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       runner: fakeOwnAi,
       askable: () => [pairing],
       consented: async () => true,
-      stillReading: () => false,
+      emptyScope: () => null,
       checkGrant: (_pid, _mid, _stopped, _share, called) => {
         notifyCalled = (call) => called?.(call);
         return { launch: { command: "noop", args: [], env: {} }, end: async () => undefined };
@@ -3049,7 +3049,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       runner: fakeOwnAi,
       askable: () => [pairing],
       consented: async () => true,
-      stillReading: () => false,
+      emptyScope: () => null,
       checkGrant: (
         _pid,
         _mid,
@@ -3296,7 +3296,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       runner: fakeOwnAi,
       askable: () => [pairing],
       consented: async () => true,
-      stillReading: () => false,
+      emptyScope: () => null,
       checkGrant: () => ({
         launch: { command: "noop", args: [], env: {} },
         end: async () => undefined,

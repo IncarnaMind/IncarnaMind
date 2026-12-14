@@ -28,7 +28,7 @@ import { addedCouldChange, checkedSentence } from "../../../shared/claimChecks";
 import { partsToCheck } from "../../../shared/claimParts";
 import { ANALYSIS_REASONS } from "../../../shared/figureChecks";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
-import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
+import { lineKeys, readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import { mindModelOf } from "../../../shared/mindModel";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
@@ -67,6 +67,7 @@ import { parseMindId } from "../../minds";
 import { type CheckVerdictSummary, verdictSummaryOfMarks } from "../../ownAiUsage";
 import type { PreparedChatModel } from "../../providers/chat";
 import { recordCiteSpans } from "../../recordCites/parser";
+import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
 import {
@@ -276,7 +277,10 @@ function parseMode(mode: unknown): CheckMindMode {
 interface Sending {
   fresh: SelectedSentence[];
   again: SelectedSentence[];
-  /** Every sentence that could make a claim now, by key: what the run's skipped list keeps to. */
+  /**
+   * The keys the run's skipped list keeps to: a sentence that could make a claim now, by its words
+   * or with its Block, and any line with its Block.
+   */
   keys: Set<string>;
   skipped: Set<string>;
   /** In "added" mode, the checks to make again in every Document, as they were made. */
@@ -555,7 +559,7 @@ export function createMindCheck(options: MindCheckOptions) {
     reach: ReadonlySet<string> | null = null,
     outsideLists: LibraryLists | null = null,
   ): Sending {
-    const skipped = new Set(content.readSettings(mindId, readMindCheck)?.skipped ?? []);
+    const skipped = content.read(mindId, skippedIn);
     const versions = options.documentVersions();
     const userVersions = versionsWithLibrary(
       versions,
@@ -596,17 +600,20 @@ export function createMindCheck(options: MindCheckOptions) {
       // A run keeps what makes no claim by its words, which a value cell can share with another
       // sentence or hold from a run before #2447: its figure is checked all the same.
       const leftOut = (sentence: SelectedSentence) =>
-        (skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
+        (lineKeys(sentence.blockId, sentence.text).some((key) => skipped.has(key)) &&
+          !inValueCell(sentence.figures)) ||
         opinions.some(
           (each) =>
             each.blockId === sentence.blockId &&
             each.text === sentence.text &&
             each.occurrence === sentence.occurrence,
         );
-      const keys = new Set(
-        every
-          .filter((sentence) => sentence.figures?.length || isClaim(sentence.text))
-          .map((sentence) => sentenceKey(sentence.text)),
+      // Any line left out with its Block stays so, a claim or not, for its entry's count (#4244).
+      const keys = withBlockTextKeys(
+        blocks,
+        every.flatMap(({ blockId, text, figures }) =>
+          lineKeys(blockId, text, Boolean(figures?.length) || isClaim(text)),
+        ),
       );
       const widened = new Set<SelectedSentence>();
       const userOwned = new Set<SelectedSentence>();

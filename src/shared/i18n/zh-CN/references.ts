@@ -58,6 +58,8 @@ export const messages = {
   "references.import.undo": "已从“{name}”导入引用信息",
   "references.import.unmatched": "还没有文档：{count}",
   "references.import.unmatchedHint": "添加 PDF 即可关联，也可以之后再导入。",
+  "references.leftOut": "{count} 条参考文献不作为句子核对。",
+  "references.leftOut.one": "1 条参考文献不作为句子核对。",
   "references.listLabel": "已核对的参考文献",
   "references.localMode": "无法查询参考文献：已开启“所有内容都留在这台电脑上”。",
   "references.localMode.turnOff": "关闭",

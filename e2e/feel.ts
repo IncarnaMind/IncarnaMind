@@ -51,6 +51,8 @@ export const KNOWN: readonly Known[] = [
       "note-ask-box",
       "change-cards-layer",
       "sidebar-conversation-open",
+      // A mover that left the page before the shift was read has no name left (#1741).
+      "(gone)",
     ],
     max: 0.025,
     issue: 4291,

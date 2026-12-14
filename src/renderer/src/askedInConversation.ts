@@ -32,13 +32,23 @@ const WORKING = {
   explain: "agents.asked.changing",
 } as const;
 
-/** The line of a run on the User's own AI while it works; a file's check says file, not note. */
+/**
+ * The line of a run on the User's own AI while it works; a file's check says file, not note, and
+ * the Check button of a file or a Canvas (`item`) says neither.
+ */
 export const workingKey = (
   kind: keyof typeof WORKING,
   onFile: boolean,
   queued: boolean,
+  item = false,
 ): MessageKey =>
-  queued ? "agents.asked.queued" : onFile ? "agents.asked.checking.file" : WORKING[kind];
+  queued
+    ? "agents.asked.queued"
+    : item
+      ? "agents.asked.checking.item"
+      : onFile
+        ? "agents.asked.checking.file"
+        : WORKING[kind];
 
 /** The Check button's run for a background Check: Queued… while its request waits. */
 export const askedRunOf = (
