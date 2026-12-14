@@ -3,6 +3,7 @@ import type { HeadVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { formatModelAtPlace } from "../../shared/modelName";
+import { supportedExplanation } from "../../shared/supportedExplanation";
 import type { CitationCheck, RecordCiteResult, SignOffNow } from "../api";
 import type { ModelDescription, ModelPlace } from "../chatModelNames";
 import type { Language } from "../language";
@@ -43,11 +44,17 @@ export function resultKey(item: RecordItem): MessageKey {
 }
 
 /**
- * What the check record prints under "What it says": a supported sentence keeps only its verdict
- * and Passage, never an explanation, even on older marks that stored one.
+ * What the check record prints under "What it says": for a supported sentence, any explanation
+ * stored with the mark (such as why an older dated Document was set aside, #4376), omitting
+ * verbatim copies of a shown quote.
  */
 export const shownSays = (item: RecordItem): string | null =>
-  item.kind === "sentence" && item.result === "supported" ? null : item.says;
+  item.kind === "sentence" && item.result === "supported"
+    ? supportedExplanation(item.says, [
+        item.evidence?.quote,
+        ...(item.moreEvidence ?? []).map((each) => each.quote),
+      ])
+    : item.says;
 
 export function recordCiteResultLabel(
   outcome: RecordCiteResult["outcome"],

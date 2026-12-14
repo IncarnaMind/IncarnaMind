@@ -441,6 +441,69 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
     expect(container.querySelector('[data-testid="claim-part-more"]')).toBeNull();
   });
 
+  // protects=a Supported mark carrying an explanation (such as why a newer dated Document replaced an older one) shows it on the card above the quote on both single-quote and two-quote cards, while one with no explanation or a verbatim copy of the quote shows none (#4376); fails_when=the explanation is hidden on Supported, placed after the quote, or shown when absent or equal to the quote
+  test("Supported explanation shows when carried and stays absent when omitted or identical to the quote (#4376)", async () => {
+    const isZh = language === "zh-CN";
+    const sentence = isZh
+      ? "4 号泊位升级费用为 280 万英镑。"
+      : "The Berth 4 upgrade cost £2.8 million.";
+    const quote = isZh
+      ? "2026 年 6 月修订案：4 号泊位升级费用调整为 280 万英镑，取代 2025 年预算。"
+      : "June 2026 amendment: Berth 4 upgrade cost revised to £2.8 million, superseding the 2025 budget.";
+    const replacedSays = isZh
+      ? "已被 2026 年 6 月修订案替代。"
+      : "Replaced by the June 2026 amendment.";
+    const singleBase: ClaimCheckAttributes = {
+      id: "check-supported-single",
+      request: "request",
+      action: "check-against-documents",
+      state: "supported",
+      reason: null,
+      detail: null,
+      checkedAt: "2026-11-01T10:00:00.000Z",
+      providerId: "anthropic",
+      modelId: "claude-sonnet-5-5",
+      citedCaseUnchecked: false,
+      citedCaseFound: false,
+      scope: { folderId: null, widened: false },
+      text: sentence,
+      evidence: passage(quote),
+      says: replacedSays,
+      unsupported: null,
+      calculation: null,
+      versions: [{ documentId: "review", contentHash: "v1" }],
+      excluded: [],
+    };
+
+    await card(language, sentence, singleBase, { state: "supported" });
+    expect(texts("claim-badge")).toEqual([t("claim.state.supported")]);
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(order(["claim-says", "claim-quote"])).toEqual(["claim-says", "claim-quote"]);
+
+    const twoQuote = checkOf(
+      sentence,
+      wholePart(sentence, {
+        verdict: "supported",
+        evidence: [passage(quote), passage(example.seasonQuotes[1] ?? quote)],
+        says: replacedSays,
+        restsOnEveryQuote: true,
+      }),
+    );
+    await card(language, sentence, twoQuote, { state: "supported" });
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(order(["claim-says", "claim-part-citation"])).toEqual([
+      "claim-says",
+      "claim-part-citation",
+    ]);
+
+    await card(language, sentence, { ...singleBase, says: null }, { state: "supported" });
+    expect(texts("claim-says")).toEqual([]);
+    expect(texts("claim-quote")).toEqual([quote]);
+
+    await card(language, sentence, { ...singleBase, says: quote }, { state: "supported" });
+    expect(texts("claim-says")).toEqual([]);
+  });
+
   // protects=where the AI named which quotes say otherwise, the card groups them first and the rest under Says so, each group showing its first quote and a count that opens the rest (#3715); fails_when=a quote it named as saying otherwise shows under Says so, or the groups come in the other order
   test("Contradicted with the quotes that say otherwise named: grouped, otherwise first", async () => {
     const [first, second, third] = example.seasonQuotes;

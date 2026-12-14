@@ -644,8 +644,8 @@ describe("The check record as CSV", () => {
         Checked: "",
       },
     ]);
-    // Supported rows omit "What it says" even on older marks that stored one; every other verdict keeps its reason.
-    expect(rows[0]?.["What it says"]).toBe("");
+    // Supported rows keep any stored explanation (#4376); every other verdict keeps its reason.
+    expect(rows[0]?.["What it says"]).toBe("Tides says spring tides happen at new moon.");
     expect(rows[2]?.["What it says"]).toBe("The model declined to check it.");
     expect(rows[3]?.["What it says"]).toBe("Tides says nothing about fog.");
     expect(rows[4]?.["What it says"]).toBe("Tides says spring tides happen at new moon.");
@@ -1922,7 +1922,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "Size (bytes)": sizeA,
       "SHA-256": shaA,
       Quote: TIDE_A,
-      "What it says": "",
+      "What it says": "TidesA states spring tides raise levels by 2.4 metres.",
       Model: "Claude Code",
     });
     expect(rowsFor(outOverstated)).toMatchObject([
@@ -2023,7 +2023,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Result: "Supported",
       Document: "TidesA",
       Quote: TIDE_A,
-      "What it says": "",
+      "What it says": "Tides A states spring tides happen at new moon.",
       Model: appModelId,
       Service: "On this computer",
     });
@@ -2071,15 +2071,17 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Model: "",
     });
 
-    // Rendered PDF HTML checks: Supported has no "What it says"; Overstated / multi-Passage / Not checked show all details.
+    // Rendered PDF HTML checks: Supported prints its stored explanation when present; Overstated / multi-Passage / Not checked show all details.
     const body = printed[0]?.body ?? "";
     const blockFor = (sentence: string) => {
       const at = body.indexOf(sentence);
       expect(at, `Missing in PDF HTML: ${sentence}`).toBeGreaterThan(-1);
       return body.slice(at, body.indexOf("</div>", at));
     };
-    expect(blockFor(outSupported)).not.toContain("What it says");
-    expect(blockFor(appSupported)).not.toContain("What it says");
+    expect(blockFor(outSupported)).toContain(
+      "TidesA states spring tides raise levels by 2.4 metres.",
+    );
+    expect(blockFor(appSupported)).toContain("Tides A states spring tides happen at new moon.");
     expect(blockFor(outOverstated)).toContain("Overstated</b>");
     expect(blockFor(outOverstated)).toContain("TidesA");
     expect(blockFor(outOverstated)).toContain("TidesB");
@@ -2101,7 +2103,9 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const zhRows = zhAll.filter((row) => row.类型 === "句子");
     const zhFor = (sentence: string) => zhRows.find((row) => row.句子 === sentence);
     expect(zhFor(outSupported)?.核对结果).toBe("有依据");
-    expect(zhFor(outSupported)?.文档所述).toBe("");
+    expect(zhFor(outSupported)?.文档所述).toBe(
+      "TidesA states spring tides raise levels by 2.4 metres.",
+    );
     expect(zhFor(outOverstated)?.核对结果).toBe("夸大");
     const zhOverPassages = zhAll.filter((row) => row.类型 === "段落" && row.句子 === outOverstated);
     expect(zhOverPassages).toMatchObject([
@@ -2255,22 +2259,42 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(walled.sentences[0]?.says).toBeNull();
   });
 
-  // protects=older stored claimCheck marks written before parts/unsupported.word existed still export cleanly without error, keeping Contradicted/Not found text intact while hiding "What it says" on Supported marks (#3973); fails_when=missing newer fields crash or change older Contradicted/Not found rows, or an older Supported mark leaks its stored "says" line.
-  test("exports older stored marks without newer fields cleanly while hiding What it says on Supported", async () => {
+  // protects=older stored claimCheck marks written before parts/unsupported.word existed still export cleanly without error, printing "What it says" on Supported marks that carry an explanation while omitting it when none is stored or when it only repeats the quote (#3973, #4376); fails_when=missing newer fields crash or change Contradicted/Not found rows, a Supported explanation is hidden, or a Supported mark with no explanation or a duplicate quote prints "What it says".
+  test("exports stored marks cleanly, printing What it says on Supported only when an explanation is carried", async () => {
     const { printed, printer } = fakePrinter();
     const setup = await setUp({ printer });
     const { core, client, tides, localModel, out, mind } = setup;
-    const oldSupported = "Spring tides arrive at new moon.";
+    const supportedWithSays = "Spring tides arrive at new moon.";
+    const supportedPlain = "Spring tides rise twice each month.";
+    const supportedQuoteCopy = "Spring tides peak near new moon.";
     const oldContradicted = "Neap tides happen at full moon.";
     const oldNotFound = "Fog closes the outer bar every Friday.";
 
     writeMind(client, [
       paragraph(
         randomUUID(),
-        text(oldSupported, {
+        text(supportedWithSays, {
           type: "claimCheck",
-          attrs: checked(tides, oldSupported, "supported", localModel, {
-            says: "Old stored note confirming spring tides.",
+          attrs: checked(tides, supportedWithSays, "supported", localModel, {
+            says: "Replaced by the June 2026 amendment.",
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(supportedPlain, {
+          type: "claimCheck",
+          attrs: checked(tides, supportedPlain, "supported", localModel, {
+            says: null,
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(supportedQuoteCopy, {
+          type: "claimCheck",
+          attrs: checked(tides, supportedQuoteCopy, "supported", localModel, {
+            says: QUOTE,
           }),
         }),
       ),
@@ -2302,7 +2326,19 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const rows = recordRows(csv).filter((row) => row.Kind === "Sentence");
     const rowFor = (sentence: string) => rows.find((row) => row.Sentence === sentence);
 
-    expect(rowFor(oldSupported)).toMatchObject({
+    expect(rowFor(supportedWithSays)).toMatchObject({
+      Result: "Supported",
+      Document: "Tides",
+      Quote: QUOTE,
+      "What it says": "Replaced by the June 2026 amendment.",
+    });
+    expect(rowFor(supportedPlain)).toMatchObject({
+      Result: "Supported",
+      Document: "Tides",
+      Quote: QUOTE,
+      "What it says": "",
+    });
+    expect(rowFor(supportedQuoteCopy)).toMatchObject({
       Result: "Supported",
       Document: "Tides",
       Quote: QUOTE,
@@ -2321,8 +2357,35 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "What it says": "",
     });
     const body = printed[0]?.body ?? "";
-    expect(body).not.toContain("Old stored note confirming spring tides.");
-    expect(body).toContain("Tides says spring tides happen at new moon.");
+    const blockFor = (sentence: string) => {
+      const at = body.indexOf(sentence);
+      expect(at).toBeGreaterThan(-1);
+      return body.slice(at, body.indexOf("</div>", at));
+    };
+    expect(blockFor(supportedWithSays)).toContain("Replaced by the June 2026 amendment.");
+    expect(blockFor(supportedPlain)).not.toContain("What it says");
+    expect(blockFor(supportedQuoteCopy)).not.toContain("What it says");
+    expect(blockFor(oldContradicted)).toContain("Tides says spring tides happen at new moon.");
+
+    // Same contract in Simplified Chinese: supported explanation prints under 文档所述, omitted when null.
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const zhSaved = await core.saveCheckRecord(mind.id);
+    expect(zhSaved.status).toBe("saved");
+    const zhCsv = readFileSync(join(out, "核对记录 – Harbour notes.csv"), "utf8");
+    const zhRows = recordRows(zhCsv).filter((row) => row.类型 === "句子");
+    expect(zhRows.find((row) => row.句子 === supportedWithSays)?.文档所述).toBe(
+      "Replaced by the June 2026 amendment.",
+    );
+    expect(zhRows.find((row) => row.句子 === supportedPlain)?.文档所述).toBe("");
+    const zhBody = printed[1]?.body ?? "";
+    const zhBlockFor = (sentence: string) => {
+      const at = zhBody.indexOf(sentence);
+      expect(at).toBeGreaterThan(-1);
+      return zhBody.slice(at, zhBody.indexOf("</div>", at));
+    };
+    expect(zhBlockFor(supportedWithSays)).toContain("文档所述");
+    expect(zhBlockFor(supportedWithSays)).toContain("Replaced by the June 2026 amendment.");
+    expect(zhBlockFor(supportedPlain)).not.toContain("文档所述");
   });
 
   // protects=a two-part sentence's head carries the card's own head verdict word from check.unsupported (never borrowing a child part's word), each part exports its own Part row with its own word, reason and Passage, and check_mind returns the head word with a reach-gated parts list (#3973); fails_when=head verdict word is pulled from part B, part reasons cross to the head, or check_mind returns "overstated" at the head instead of parts.

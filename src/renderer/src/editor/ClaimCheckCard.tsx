@@ -52,6 +52,7 @@ import {
 import { stoppedAtBudget } from "../../../shared/readBudget";
 import { comparableSentence } from "../../../shared/sentences";
 import { checkedByMe } from "../../../shared/signOffs";
+import { supportedExplanation } from "../../../shared/supportedExplanation";
 import { unreadFiguresOf } from "../../../shared/unreadFigures";
 import { verificationOf } from "../../../shared/verification";
 import { savedPageSource } from "../../../shared/webSource";
@@ -2377,6 +2378,15 @@ export function ClaimCard({
       />
     );
 
+  const soleQuotes = soleRow ? partQuotes(soleRow.part) : [];
+  const supportedNote =
+    state === "supported"
+      ? supportedExplanation(
+          soleRow ? (soleRow.part.says ?? check.says) : check.says,
+          soleRow ? soleQuotes.map((q) => q.quote) : [check.evidence?.quote, citedQuote?.quote],
+        )
+      : null;
+
   const problem: { text: string; testId: string } | null =
     reason !== null
       ? lineAction || sentenceStopped
@@ -2391,39 +2401,41 @@ export function ClaimCard({
                 lookedIn,
                 read: pickRead ?? undefined,
               });
-              return why ? { text: why, testId: "claim-part-reason" } : null;
+              if (why) return { text: why, testId: "claim-part-reason" };
+              return supportedNote ? { text: supportedNote, testId: "claim-says" } : null;
             })()
           : state === "contradicted" && check.says
             ? { text: check.says, testId: "claim-says" }
-            : ownView
-              ? {
-                  text: check.unsupported?.reason || t("claim.ownView.nothing"),
-                  testId: "claim-own-view-why",
-                }
-              : state === "unsupported" &&
-                  !differs &&
-                  !fixes &&
-                  !covers &&
-                  !unconfirmed &&
-                  !ownWorkings &&
-                  !decisionMissing &&
-                  (check.unsupported?.reason || (check.unsupported?.found && !nothingFound))
+            : supportedNote
+              ? { text: supportedNote, testId: "claim-says" }
+              : ownView
                 ? {
-                    text:
-                      (check.unsupported?.kind === "units" && check.unsupported.units
-                        ? t(
-                            check.unsupported.units === "another"
-                              ? "claim.unsupported.unitsDiffer"
-                              : "claim.unsupported.unitsNotGiven",
-                          )
-                        : check.unsupported?.kind === "sign"
-                          ? t("claim.unsupported.signDiffers")
-                          : check.unsupported?.reason) || t("claim.unsupported.noReason"),
-                    testId: "claim-why",
+                    text: check.unsupported?.reason || t("claim.ownView.nothing"),
+                    testId: "claim-own-view-why",
                   }
-                : null;
+                : state === "unsupported" &&
+                    !differs &&
+                    !fixes &&
+                    !covers &&
+                    !unconfirmed &&
+                    !ownWorkings &&
+                    !decisionMissing &&
+                    (check.unsupported?.reason || (check.unsupported?.found && !nothingFound))
+                  ? {
+                      text:
+                        (check.unsupported?.kind === "units" && check.unsupported.units
+                          ? t(
+                              check.unsupported.units === "another"
+                                ? "claim.unsupported.unitsDiffer"
+                                : "claim.unsupported.unitsNotGiven",
+                            )
+                          : check.unsupported?.kind === "sign"
+                            ? t("claim.unsupported.signDiffers")
+                            : check.unsupported?.reason) || t("claim.unsupported.noReason"),
+                      testId: "claim-why",
+                    }
+                  : null;
 
-  const soleQuotes = soleRow ? partQuotes(soleRow.part) : [];
   const groups = soleRow
     ? quoteGroups(check, state, soleQuotes)
     : quoteGroups(
