@@ -185,8 +185,9 @@ import {
   canvasReached,
   createCanvasTools,
 } from "./canvases";
-import { claimSharedDraw } from "./checkFirstDraw";
+import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
 import {
+  checkRulesCallbacks,
   createCheckRulesTracker,
   type RulesDeliveryOutcome,
   type RulesWay,
@@ -1530,8 +1531,8 @@ const firstWords = (text: string): string => {
 
 const callFor = (again: boolean) =>
   again ? "check_mind_yourself (again: true)" : "check_mind_yourself";
-/** Most sentences handed on one conversation check page, beside the 32,000-byte result bound (#4057). */
-export const CONVERSATION_CHECK_PAGE_SENTENCES = 90;
+
+export { CONVERSATION_CHECK_PAGE_SENTENCES } from "./checkFirstDraw";
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
 export const MAX_LISTED_DOCUMENTS = 50;
 /** The part plans one connection keeps (#3970). */
@@ -6894,11 +6895,11 @@ export function createAgentAccess(
       numbering?: CheckNumbering;
       offer?: {
         taskSuffix: string;
-        givenHow: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => {
-          how: string;
-          commit: () => void;
-        };
         onPlainFallback: (plainTask: object) => void;
+      };
+      givenHow?: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => {
+        how: string;
+        commit: () => void;
       };
     },
   ): Promise<Judged<DrawnTask>> => {
@@ -6957,6 +6958,7 @@ export function createAgentAccess(
       const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
       const drawBound = conversation.offer ? DEFAULT_RESULT_BOUND : bound;
       const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
+      const pageCapFor = conversationCheckDraw(conversation, share, grant, deps);
       let tooLongTotal = 0;
       const tooLongVerdicts: CheckVerdictEntry[] = [];
       for (;;) {
@@ -6993,8 +6995,7 @@ export function createAgentAccess(
             : peeked;
         }
         const allPending = peeked.value.sentences;
-        const isWorkbookPage = hasWorkbookCells(allPending);
-        const pageCap = Math.min(allPending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
+        const { pageCap, isWorkbookPage } = pageCapFor(allPending);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
         const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
@@ -7253,7 +7254,7 @@ export function createAgentAccess(
                   : undefined;
               })()
             : undefined;
-        const offer = conversation.offer;
+        const givenHow = conversation.givenHow;
         const makeOffer = (
           sentences: AgentCheckSentence[],
           candidateHow: string,
@@ -7263,6 +7264,7 @@ export function createAgentAccess(
             task: claimedTask,
             ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
             sentences,
+            ...(references && { references }),
             ...(passages && { passages }),
             left: share.left,
             how: candidateHow,
@@ -7270,7 +7272,7 @@ export function createAgentAccess(
             ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
           });
         const offerWithPassages =
-          offer && !sentSheets && (!sheets || sheets.length === 0)
+          givenHow && !sentSheets && (!sheets || sheets.length === 0)
             ? await attachPreloadOfferPassages({
                 loadEntries: () => withPassages(mindId, claimed.value),
                 onLoadError: (error) => {
@@ -7278,7 +7280,7 @@ export function createAgentAccess(
                   deps.reportError(error);
                 },
                 givenHow: () =>
-                  offer.givenHow({
+                  givenHow({
                     framed: peeked.value.framed === true,
                     sheets: false,
                     rows: false,
@@ -7286,7 +7288,7 @@ export function createAgentAccess(
                 makeCandidate: makeOffer,
                 plainSentences: finalSentences,
                 plainHow: how,
-                onPlainFallback: offer.onPlainFallback,
+                onPlainFallback: conversation.offer?.onPlainFallback,
                 resultFits: (value) => resultFitsBound(value, drawBound),
               })
             : null;
@@ -14551,6 +14553,18 @@ export function createAgentAccess(
               );
             };
             let sent: JudgingRules | undefined;
+            const { howOf, givenHow } = checkRulesCallbacks(rulesTracker, {
+              mindId: mind.id,
+              folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
+              offerFolderId: mind.folderId,
+              notRead: checkNotRead !== null,
+              way: afterAlone ? "afterAlone" : "call",
+              isConversation,
+              withPassages: Boolean(isConversation && silentPreload),
+              onSent: (nextSent) => {
+                sent = nextSent;
+              },
+            });
             const drawn = await drawShared(
               pairing,
               mind.id,
@@ -14558,20 +14572,7 @@ export function createAgentAccess(
               input?.again === true,
               buildDrawn,
               (part) => drawnTask(mind, part, checkNotRead),
-              (holds) => {
-                const rules = howFor(
-                  mind.id,
-                  {
-                    given: !isConversation,
-                    folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
-                    ...holds,
-                    notRead: checkNotRead !== null,
-                  },
-                  afterAlone ? "afterAlone" : "call",
-                );
-                sent = rules.sent;
-                return rules.how;
-              },
+              howOf,
               true,
               shareTask,
               isConversation
@@ -14586,28 +14587,11 @@ export function createAgentAccess(
                     ...(silentPreload && {
                       offer: {
                         taskSuffix: silentPreload.taskSuffix,
-                        givenHow: (holds) => {
-                          const rules = howFor(
-                            mind.id,
-                            {
-                              given: true,
-                              folderId: mind.folderId,
-                              ...holds,
-                              notRead: checkNotRead !== null,
-                            },
-                            afterAlone ? "afterAlone" : "call",
-                          );
-                          return {
-                            how: rules.how,
-                            commit: () => {
-                              sent = rules.sent;
-                            },
-                          };
-                        },
                         onPlainFallback: (plainTask) =>
                           silentPreload.setPlainFallback?.(plainTask, sent),
                       },
                     }),
+                    ...(givenHow && { givenHow }),
                   }
                 : undefined,
             );
@@ -14973,7 +14957,7 @@ export function createAgentAccess(
           if (!landsNone && !pendingSheets && sheetDelivery.isWorkbookTask(task)) {
             const blocked: AgentReported = {
               mindId: mind.id,
-              title: mindName(mind),
+              title: clipLabel(mindName(mind)),
               marked: 0,
               unconfirmed: [],
               unreported: judged.map((each) => each.n),
@@ -15006,7 +14990,7 @@ export function createAgentAccess(
             if (uncovered !== null) {
               const blocked: AgentReported = {
                 mindId: mind.id,
-                title: mindName(mind),
+                title: clipLabel(mindName(mind)),
                 marked: 0,
                 unconfirmed: [],
                 unreported: judged.map((each) => each.n),
@@ -15422,7 +15406,7 @@ export function createAgentAccess(
           ) {
             lastDirectTaskByMind.delete(mind.id);
           }
-          const title = mindName(mind);
+          const title = clipLabel(mindName(mind));
           const reportOf = (said: readonly string[], end?: CheckEnd): AgentReported => {
             const fullNext = said.length > 0 ? said.join("\n") : null;
             const fullReport: AgentReported = {
@@ -15546,6 +15530,17 @@ export function createAgentAccess(
                 shareReportBase = reportOf(linesOf(false));
               }
             }
+            const { howOf, givenHow } = checkRulesCallbacks(rulesTracker, {
+              mindId: mind.id,
+              folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
+              notRead: checkNotRead !== null,
+              way: "handed",
+              isConversation,
+              withPassages: isConversation && rulesTracker.givenPassages(mind.id),
+              onSent: (nextSent) => {
+                sent = nextSent;
+              },
+            });
             try {
               more = await drawShared(
                 pairing,
@@ -15554,20 +15549,7 @@ export function createAgentAccess(
                 false,
                 withDraw,
                 (part) => drawnTask(mind, part, checkNotRead),
-                (holds) => {
-                  const rules = howFor(
-                    mind.id,
-                    {
-                      given: !isConversation,
-                      folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
-                      ...holds,
-                      notRead: checkNotRead !== null,
-                    },
-                    "handed",
-                  );
-                  sent = rules.sent;
-                  return rules.how;
-                },
+                howOf,
                 false,
                 (drawnTaskId) => {
                   if (grant?.kind === "check") grant.onShareTask?.(drawnTaskId);
@@ -15582,6 +15564,7 @@ export function createAgentAccess(
                       afterAlone: false,
                       redo: shareRedo,
                       numbering: hears?.checkNumbering?.(mind.id),
+                      ...(givenHow && { givenHow }),
                     }
                   : undefined,
               );

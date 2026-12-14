@@ -244,13 +244,18 @@ export async function attachPreloadOfferPassages(params: {
   ) => object;
   plainSentences: AgentCheckSentence[];
   plainHow: string;
-  onPlainFallback: (plainTask: object) => void;
+  onPlainFallback?: (plainTask: object) => void;
   resultFits: (value: object) => boolean;
 }): Promise<{
   sentences: AgentCheckSentence[];
   passages: AgentCheckPassage[];
   how: string;
 } | null> {
+  const given = params.givenHow();
+  const probe = params.plainSentences.map((sentence) => ({ ...sentence, passages: [] }));
+  if (!params.resultFits(params.makeCandidate(probe, given.how))) {
+    return null;
+  }
   let entries: readonly SentencePassages[];
   try {
     entries = await params.loadEntries();
@@ -260,17 +265,14 @@ export async function attachPreloadOfferPassages(params: {
   }
   return tryAttachOfferPassages({
     entries,
-    givenHow: () => {
-      const given = params.givenHow();
-      return {
-        how: given.how,
-        // The plain offer keeps the rules it was drawn with, before those with Passages replace them.
-        commit: () => {
-          params.onPlainFallback(params.makeCandidate(params.plainSentences, params.plainHow));
-          given.commit();
-        },
-      };
-    },
+    givenHow: () => ({
+      how: given.how,
+      // The plain offer keeps the rules it was drawn with, before those with Passages replace them.
+      commit: () => {
+        params.onPlainFallback?.(params.makeCandidate(params.plainSentences, params.plainHow));
+        given.commit();
+      },
+    }),
     buildCandidate: (sentences, passages, candidateHow) =>
       params.makeCandidate(sentences, candidateHow, passages),
     resultFits: params.resultFits,

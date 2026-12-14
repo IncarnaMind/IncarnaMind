@@ -17,7 +17,7 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { note, writeMind } from "../helpers/minds";
+import { editMind, note, writeMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -1088,7 +1088,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
             task: string;
             sentences: { n: number }[];
           };
-          expect(preloaded.sentences.length).toBe(40);
+          expect(preloaded.sentences.length).toBe(3);
           offerArrived.reached();
           await buttonHeldBatch1.at;
           const res = structured<{
@@ -1129,6 +1129,13 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
 
       await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
       await offerArrived.at;
+      // Prepend one sentence so the button's 3-sentence first draw holds [S0, S1, S2] while the
+      // preloaded offer holds [S1, S2, S3] (partial overlap with S3 unclaimed).
+      editMind(mindClient, (blocks) => [
+        note("Northwind Logistics Q3 hub 0 reported revenue of $48.2 million."),
+        ...blocks,
+      ]);
+      await mindClient.settled();
       const started = await core.checkWithOwnAi(mindId);
       expect(started.kind).toBe("started");
       await expect.poll(() => checkEnds.length, { timeout: 20_000 }).toBe(1);
@@ -1137,11 +1144,11 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
 
       expect(btnMarked).toBeGreaterThan(0);
       expect(convMarked).toBeGreaterThan(0);
-      expect(btnMarked + convMarked).toBe(40);
+      expect(btnMarked + convMarked).toBe(41);
       await mindClient.settled();
       const view = await noteCheckView(core, mindId);
       view.client.doc.destroy();
-      expect(view.health.supported).toBe(40);
+      expect(view.health.supported).toBe(41);
       expect(view.health.unexamined.length + view.health.unchecked.length).toBe(0);
     }
   });
@@ -1202,8 +1209,8 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
           task: string;
           sentences: { n: number }[];
         };
-        expect(preloaded.sentences.length).toBe(90);
-        // Report batch 1 on the offer -> claims 1..90, lands 90, and draws batch 2 (91..180)
+        expect(preloaded.sentences.length).toBe(3);
+        // Report batch 1 on the offer -> claims 1..3, lands 3, and draws batch 2 (4..93)
         const batch1 = structured<{
           marked: number;
           task?: string;
@@ -1274,11 +1281,11 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
     expect(started.kind).toBe("started");
     await expect.poll(() => checkEnds.length, { timeout: 20_000 }).toBe(1);
     expect(checkEnds[0]?.outcome).toBe("landed");
-    expect(btnMarked).toBe(20);
+    expect(btnMarked).toBe(107);
 
     buttonDone.open();
     await waitDone(1);
-    expect(convMarked).toBe(180);
+    expect(convMarked).toBe(93);
     expect(convMarked + btnMarked).toBe(200);
     await mindClient.settled();
     const view = await noteCheckView(core, mindId);

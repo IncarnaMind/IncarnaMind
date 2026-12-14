@@ -1206,7 +1206,7 @@ describe("Antigravity host result bound (#4339)", () => {
     runHandler = async (request) => {
       const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
       wholeOffer = extractOffer(prompt);
-      expect(wholeOffer.sentences).toHaveLength(30);
+      expect(wholeOffer.sentences).toHaveLength(3);
       expect(wholeOffer.passages?.length).toBeGreaterThan(0);
       expect(wholeOffer.how).toBe(
         rulesText({
@@ -1220,22 +1220,36 @@ describe("Antigravity host result bound (#4339)", () => {
       );
       const agent = await connectLegacyAgent(request.server as AgentLaunch);
       try {
-        const rep = expectInsideAntigravityBound<AgentReported>(
-          await agent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: wholeMindId,
-              task: wholeOffer.task,
-              results: wholeOffer.sentences.map((s) => ({
-                n: s.n,
-                verdict: "not found",
-                says: "Not stated in excerpt.",
-              })),
-            },
-          }),
-          "whole-note report_check",
-        );
-        expect(rep.parsed.marked).toBe(30);
+        let task = wholeOffer.task;
+        let sentences = wholeOffer.sentences;
+        let totalMarked = 0;
+        let pageIndex = 0;
+        while (sentences.length > 0) {
+          pageIndex += 1;
+          const rep = expectInsideAntigravityBound<AgentReported>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: wholeMindId,
+                task,
+                results: sentences.map((s) => ({
+                  n: s.n,
+                  verdict: "not found",
+                  says: "Not stated in excerpt.",
+                })),
+              },
+            }),
+            `whole-note report_check page ${pageIndex}`,
+          );
+          totalMarked += rep.parsed.marked;
+          if (pageIndex === 1) {
+            expect(rep.parsed.marked).toBe(3);
+            expect(rep.parsed.how).toBe(RULES_GIVEN);
+          }
+          task = rep.parsed.task ?? "";
+          sentences = rep.parsed.sentences ?? [];
+        }
+        expect(totalMarked).toBe(30);
       } finally {
         await agent.close();
       }

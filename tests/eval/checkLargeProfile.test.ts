@@ -316,12 +316,42 @@ describe("eval:live:profile --shapes check-large (#4036)", () => {
       expect(run.endStatus, run.lang).toBe("ended");
       expect(run.errors, run.lang).toEqual([]);
       expect(run.firstMarkMs, run.lang).not.toBeNull();
-      expect(run.firstDrawSentences ?? 0, run.lang).toBeGreaterThan(0);
+      expect(run.firstDrawSentences, run.lang).toBe(3);
       expect(run.firstDrawBytes ?? 0, run.lang).toBeGreaterThan(0);
       expect(run.requestsByTool.report_check ?? 0, run.lang).toBeGreaterThan(0);
       expect(run.right + run.wrong + run.neverReported, run.lang).toBe(CHECK_LARGE_SENTENCES);
       expect(run.neverReported, run.lang).toBe(0);
       expect(run.right, run.lang).toBeGreaterThan(0);
+    }
+  }, 180_000);
+
+  // protects=--first-draw sweeps draw 0 on the Note-conversation path just like on the background Check (#4036); fails_when=antigravity ignores --first-draw and keeps a fixed draw-0 size
+  it("sweeps --first-draw on antigravity in the Note's conversation", async () => {
+    const { ok, stdout, report } = await runCheckLargeProfile([
+      "--program",
+      "antigravity",
+      "--mode",
+      "acts",
+      "--shapes",
+      "check-large",
+      "--langs",
+      "en",
+      "--first-draw",
+      "2,1",
+    ]);
+    expect(ok, stdout).toBe(true);
+    expect(report.checkPath).toBe("note-conversation");
+    expect(
+      report.runs.map((r) => ({ firstDraw: r.firstDraw, drawn: r.firstDrawSentences })),
+    ).toEqual([
+      { firstDraw: 2, drawn: 2 },
+      { firstDraw: 1, drawn: 1 },
+    ]);
+    for (const run of report.runs) {
+      expect(run.endStatus).toBe("ended");
+      expect(run.errors).toEqual([]);
+      expect(run.neverReported).toBe(0);
+      expect(run.right + run.wrong).toBe(CHECK_LARGE_SENTENCES);
     }
   }, 180_000);
 
