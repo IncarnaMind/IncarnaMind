@@ -33,7 +33,8 @@
  *
  * Every count is a parameter; the retrieval evaluation (#31) tunes them.
  */
-import { fuseRankingScores, HYBRID_CANDIDATES, type WindowedPassage } from "./search";
+import type { WindowedPassage } from "./search";
+import { fuseRankingScores, HYBRID_CANDIDATES } from "./searchFusion";
 
 export interface SearchToolParameters {
   /** How many fused hits hybrid search hands on to the clustering, without a reranker. */
