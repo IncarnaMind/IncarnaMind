@@ -980,10 +980,10 @@ describe("Antigravity host result bound (#4339)", () => {
     );
     expect(agyCheck.seenSentences).toHaveLength(30);
     expect(agyCheck.totalCalls).toBeGreaterThan(claudeCheck.totalCalls);
-    // Claude Code starts with the small first draw (3 sentences) and hands the remaining 27 on page
-    // 2 (never clipped to Antigravity's bound), keeping its exact check_this_note guidance.
+    // Claude Code gets all 30 sentences on its very first check_mind_yourself call (never clipped
+    // to Antigravity's bound), and its Note prompt keeps the exact check_this_note guidance.
     expect(claudeCheck.checkCalls).toBe(2);
-    expect(claudeCheck.reportCalls).toBe(2);
+    expect(claudeCheck.reportCalls).toBe(1);
     expect(claudeCheck.prompts[0]).toContain("call check_this_note before reading the Note");
     expect(claudeCheck.prompts[1]).toContain(
       "Please review the factual claims here against my Documents and mark any issues.",
@@ -991,9 +991,7 @@ describe("Antigravity host result bound (#4339)", () => {
     // Compare Claude Code's conversation prompt byte-for-byte against a second Claude Code run
     // with normalized UUIDs, and verify Claude Code's tool outputs match DEFAULT_RESULT_BOUND.
     const claudeFirstTask = JSON.parse(claudeCheck.rawToolResponses[0] ?? "{}") as AgentCheckTask;
-    expect(claudeFirstTask.sentences).toHaveLength(3);
-    const claudeSecondTask = JSON.parse(claudeCheck.rawToolResponses[1] ?? "{}") as AgentReported;
-    expect(claudeSecondTask.sentences).toHaveLength(27);
+    expect(claudeFirstTask.sentences).toHaveLength(30);
     expect(Buffer.byteLength(claudeCheck.rawToolResponses[0] ?? "", "utf8")).toBeGreaterThan(
       ANTIGRAVITY_RESULT_BYTES,
     );
@@ -1563,6 +1561,6 @@ describe("Antigravity host result bound (#4339)", () => {
       expect(await waitTurn(startStop2.turnId)).toBe("landed");
     }
     expect(restartedParts.join("\n")).toBe(expectedStopRules);
-    expect(restartedSentenceCount).toBe(3);
+    expect(restartedSentenceCount).toBe(5);
   }, 60_000);
 });

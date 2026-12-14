@@ -238,6 +238,13 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
             const released = lease.releaseOwn();
             const now = readProgress(mindId, lease.share);
             hasRemaining = now ? now.done < now.total : released || lease.share.left > 0;
+            const numbering = options.numberingFor?.(mindId);
+            if (numbering) {
+              if (!hasRemaining) numbering.resuming = false;
+              else if (lease.share.landed.size > 0 && lease.share.checkStarted) {
+                numbering.resuming = true;
+              }
+            }
           } finally {
             lease.end();
           }

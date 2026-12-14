@@ -553,6 +553,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         }),
       );
       freshTurnAgainTexts = againFresh.sentences.map((s) => s.text);
+      await reportSupported(agent, mindId, againFresh.task, againFresh.sentences, cites);
       return { kind: "finished", reply: "Drew again page 1." };
     });
 
@@ -569,6 +570,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         mindId: ctx.mindId,
         conversationId: convOf(start),
         words: "Check every sentence again.",
+        purpose: { kind: "check", again: true },
       });
       expect((await ctx.ended(2))?.state).toBe("landed");
       expect(run.failure()).toBeNull();
@@ -675,7 +677,7 @@ describe("Note-conversation small first draw (#4036)", () => {
       await ctx.core.askInNote({
         mindId: ctx.mindId,
         conversationId: convOf(start),
-        words: "Check the edits.",
+        words: "Check this Note.",
       });
       expect((await ctx.ended(2))?.state).toBe("landed");
       expect(run.failure()).toBeNull();
@@ -792,7 +794,8 @@ describe("Note-conversation small first draw (#4036)", () => {
       await core.askInNote({
         mindId: noteMind.id,
         pairingId: connected.pairing.id,
-        words: "Check the workbook.",
+        words: "Check this Note.",
+        purpose: { kind: "check" },
       });
       await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
       expect(run.failure()).toBeNull();
@@ -991,7 +994,7 @@ describe("Note-conversation small first draw (#4036)", () => {
       docTitle: "港口航线报告",
     });
     try {
-      await ctx.core.askInNote({ mindId: ctx.mindId, words: "核查这篇笔记。" });
+      await ctx.core.askInNote({ mindId: ctx.mindId, words: "核对这篇笔记。" });
       await page1Reported.at;
 
       const mid = await ctx.counts();
@@ -1006,6 +1009,239 @@ describe("Note-conversation small first draw (#4036)", () => {
 
       const final = await ctx.counts();
       expect(final.supported).toBe(20);
+      expect(final.notChecked).toBe(0);
+    } finally {
+      ctx.cleanup();
+    }
+  }, 60_000);
+
+  // Ruling 1 & 2: a question turn about sentence 40 of a 40-sentence Note gets up to 90 (so sentence 40 is on page 1) and lands only 1 mark.
+  // protects=non-check question turns keep main's 90-sentence page cap so asking about sentence 40 finds it on page 1 without marking unrelated sentences (#4036); fails_when=question turn gets capped at 3
+  it("hands up to 90 on a question turn about sentence 40 of a 40-sentence Note and lands one mark", async () => {
+    let page1Count = 0;
+    let foundForty = false;
+
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const cites = new Map<string, string>();
+      const first = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      page1Count = first.sentences.length;
+      const target = first.sentences.find((s) => s.text === sentenceEn(40));
+      foundForty = target !== undefined;
+      if (target) {
+        await reportSupported(agent, mindId, first.task, [target], cites);
+      }
+      return { kind: "finished", reply: "Yes, crossing 40 carried 10,040 passengers." };
+    });
+
+    const sentences = Array.from({ length: 40 }, (_, i) => sentenceEn(i + 1));
+    const ctx = await setupConversationNote(run.adapter, { sentences });
+    try {
+      await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        words: "Is the passenger figure for crossing 40 right?",
+      });
+      const end = await ctx.ended(1);
+      expect(run.failure()).toBeNull();
+      expect(end?.state).toBe("landed");
+      expect(page1Count).toBe(40);
+      expect(foundForty).toBe(true);
+      const final = await ctx.counts();
+      expect(final.supported).toBe(1);
+      expect(final.notChecked).toBe(39);
+    } finally {
+      ctx.cleanup();
+    }
+  }, 60_000);
+
+  // Ruling 1 & 2: AI writes at paragraph 40 with check-as-it-lands on, then checks its own sentence -> it is on page 1.
+  // protects=AI checking its own write at paragraph 40 with checkAssistantWrites on gets up to 90 so the new sentence sits on page 1 (#4036); fails_when=write turn gets capped at 3
+  it("keeps the AI's new sentence at paragraph 40 on page 1 when checking its own write", async () => {
+    const addedLine = sentenceEn(41);
+    const writeApplied = gate();
+    let applyProposed: (() => Promise<void>) | null = null;
+    let page1Count = 0;
+    let foundAdded = false;
+
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const cites = new Map<string, string>();
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      const prop = structured<{ status?: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: "¶40+", text: addedLine }],
+          },
+        }),
+      );
+      expect(prop.status).toBe("applied");
+      await applyProposed?.();
+      await writeApplied.shut;
+      const drawn = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      page1Count = drawn.sentences.length;
+      const target = drawn.sentences.find((s) => s.text === addedLine);
+      foundAdded = target !== undefined;
+      if (target) {
+        await reportSupported(agent, mindId, drawn.task, [target], cites);
+      }
+      return { kind: "finished", reply: "Added crossing 41 and checked it." };
+    });
+
+    const sentences = Array.from({ length: 40 }, (_, i) => sentenceEn(i + 1));
+    const ctx = await setupConversationNote(run.adapter, {
+      sentences,
+      extraReportLines: [addedLine],
+    });
+    try {
+      await ctx.core.updateSettings({ user: { checkAssistantWrites: true } });
+      applyProposed = async () => {
+        await expect
+          .poll(() => ctx.turns.findLast((t) => t.applied.length > 0), { timeout: 5_000 })
+          .toBeDefined();
+        const turnWithApplied = ctx.turns.findLast((t) => t.applied.length > 0);
+        if (turnWithApplied) {
+          await ctx.core.applyAskedChanges({
+            answerId: turnWithApplied.turnId,
+            mindId: ctx.mindId,
+            requests: turnWithApplied.applied.map((each) => each.request),
+          });
+        }
+        writeApplied.open();
+      };
+      await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        words: "Add crossing 41 from the Harbour Report.",
+      });
+      const end = await ctx.ended(1);
+      expect(run.failure()).toBeNull();
+      expect(end?.state).toBe("landed");
+      expect(page1Count).toBe(41);
+      expect(foundAdded).toBe(true);
+      const final = await ctx.counts();
+      expect(final.supported).toBe(1);
+      expect(final.notChecked).toBe(40);
+    } finally {
+      ctx.cleanup();
+    }
+  }, 60_000);
+
+  // Ruling 2: a Check request with 93 reported, then a second turn ("continue" or a second Check request in the same conversation) -> page holds all 20 left.
+  // protects=a later turn of the same Check after 93 sentences were reported hands all 20 left, never a fresh 3-sentence page (#4036); fails_when=second turn shrinks back to 3
+  it("hands all 20 remaining sentences on a second turn after 93 of 113 were reported", async () => {
+    for (const turn2Words of ["continue", "Check this Note."] as const) {
+      let turn = 0;
+      let turn1Page1 = 0;
+      let turn1Page2 = 0;
+      let turn2Page1 = 0;
+
+      const run = makeRunner(async (agent, request) => {
+        turn += 1;
+        const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+        const cites = new Map<string, string>();
+        const first = structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        if (turn === 1) {
+          turn1Page1 = first.sentences.length;
+          const after1 = await reportSupported(agent, mindId, first.task, first.sentences, cites);
+          const page2 = after1.sentences ?? [];
+          turn1Page2 = page2.length;
+          await reportSupported(agent, mindId, after1.task ?? "", page2, cites);
+          return { kind: "finished", reply: "Reported first 93." };
+        }
+        turn2Page1 = first.sentences.length;
+        await reportSupported(agent, mindId, first.task, first.sentences, cites);
+        return { kind: "finished", reply: "Reported remaining 20." };
+      });
+
+      const sentences = Array.from({ length: 113 }, (_, i) => sentenceEn(i + 1));
+      const ctx = await setupConversationNote(run.adapter, { sentences });
+      try {
+        const start = await ctx.core.askInNote({ mindId: ctx.mindId, words: "Check this Note." });
+        expect((await ctx.ended(1))?.state).toBe("landed");
+        expect(turn1Page1).toBe(3);
+        expect(turn1Page2).toBe(90);
+        expect((await ctx.counts()).supported).toBe(93);
+
+        await ctx.core.askInNote({
+          mindId: ctx.mindId,
+          conversationId: convOf(start),
+          words: turn2Words,
+        });
+        expect((await ctx.ended(2))?.state).toBe("landed");
+        expect(run.failure()).toBeNull();
+        expect(turn2Page1).toBe(20);
+        const final = await ctx.counts();
+        expect(final.supported).toBe(113);
+        expect(final.notChecked).toBe(0);
+      } finally {
+        ctx.cleanup();
+      }
+    }
+  }, 90_000);
+
+  // Ruling 3: check_mind_yourself with again: true after the first report of a Check request returns the held page with the same numbers, never a fresh page of 3.
+  // protects=again: true recovery call after reporting page 1 returns the full held page with identical sentence numbers (#4036); fails_when=again: true shrinks the held page to 3
+  it("returns the held page with the same numbers on again: true after the first report of a Check request", async () => {
+    let heldNumbers: number[] = [];
+    let recoveredNumbers: number[] = [];
+    let heldTexts: string[] = [];
+    let recoveredTexts: string[] = [];
+
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const cites = new Map<string, string>();
+      const page1 = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      expect(page1.sentences).toHaveLength(DEFAULT_CHECK_FIRST_DRAW);
+      const after1 = await reportSupported(agent, mindId, page1.task, page1.sentences, cites);
+      const heldPage = after1.sentences ?? [];
+      heldNumbers = heldPage.map((s) => s.n);
+      heldTexts = heldPage.map((s) => s.text);
+
+      const recovered = structured<DrawnTaskResult>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId, task: after1.task, again: true },
+        }),
+      );
+      recoveredNumbers = recovered.sentences.map((s) => s.n);
+      recoveredTexts = recovered.sentences.map((s) => s.text);
+
+      let task = recovered.task;
+      let sentences = recovered.sentences;
+      while (sentences.length > 0) {
+        const next = await reportSupported(agent, mindId, task, sentences, cites);
+        task = next.task ?? "";
+        sentences = next.sentences ?? [];
+      }
+      return { kind: "finished", reply: "Recovered held page and finished." };
+    });
+
+    const sentences = Array.from({ length: 120 }, (_, i) => sentenceEn(i + 1));
+    const ctx = await setupConversationNote(run.adapter, { sentences });
+    try {
+      await ctx.core.askInNote({ mindId: ctx.mindId, words: "Check this Note." });
+      const end = await ctx.ended(1, 60_000);
+      expect(run.failure()).toBeNull();
+      expect(end?.state).toBe("landed");
+      expect(heldNumbers).toHaveLength(90);
+      expect(heldNumbers[0]).toBe(4);
+      expect(heldNumbers.at(-1)).toBe(93);
+      expect(recoveredNumbers).toEqual(heldNumbers);
+      expect(recoveredTexts).toEqual(heldTexts);
+      const final = await ctx.counts();
+      expect(final.supported).toBe(120);
       expect(final.notChecked).toBe(0);
     } finally {
       ctx.cleanup();

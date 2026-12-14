@@ -185,7 +185,7 @@ import {
   canvasReached,
   createCanvasTools,
 } from "./canvases";
-import { claimSharedDraw, conversationCheckPageCap } from "./checkFirstDraw";
+import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
 import {
   createCheckRulesTracker,
   type RulesDeliveryOutcome,
@@ -6957,7 +6957,7 @@ export function createAgentAccess(
       const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
       const drawBound = conversation.offer ? DEFAULT_RESULT_BOUND : bound;
       const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
-      const firstPage = !handed && (share.landed.size === 0 || every);
+      const pageCapFor = conversationCheckDraw(conversation, share, grant, deps);
       let tooLongTotal = 0;
       const tooLongVerdicts: CheckVerdictEntry[] = [];
       for (;;) {
@@ -6994,7 +6994,7 @@ export function createAgentAccess(
             : peeked;
         }
         const allPending = peeked.value.sentences;
-        const { pageCap, isWorkbookPage } = conversationCheckPageCap(allPending, firstPage, deps);
+        const { pageCap, isWorkbookPage } = pageCapFor(allPending);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
         const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(

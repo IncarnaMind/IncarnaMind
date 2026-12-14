@@ -7,12 +7,25 @@ export interface CheckNumbering {
   readonly numberOf: Map<string, number>;
   /** Next unused sentence number for this conversation on this Note. */
   next: number;
+  /** True when an earlier Check turn in this conversation landed marks and left sentences waiting (#4036). */
+  resuming?: boolean;
 }
 
 export const newCheckNumbering = (): CheckNumbering => ({
   numberOf: new Map(),
   next: 1,
 });
+
+export const cloneCheckNumbering = (
+  numbering: CheckNumbering | undefined,
+): CheckNumbering | undefined =>
+  numbering
+    ? {
+        numberOf: new Map(numbering.numberOf),
+        next: numbering.next,
+        ...(numbering.resuming && { resuming: true }),
+      }
+    : undefined;
 
 /**
  * One check's sentences shared out to the runs that judge them side by side (#3946): each draw
@@ -66,6 +79,8 @@ export interface CheckShare {
   readonly everyParties: Set<string>;
   /** True once a draw in this share has claimed the single small first draw (#4036). */
   firstDrawClaimed: boolean;
+  /** True once a Note-conversation Check request drew or claimed its first page on this share (#4036). */
+  checkStarted?: boolean;
   /** The reference-list Blocks its pages asked the model about (#4244). */
   references?: ReferenceQuestions;
 }

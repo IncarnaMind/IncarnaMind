@@ -1,3 +1,4 @@
+import { looksLikeWholeNoteCheck } from "./noteRequestPrompt";
 import {
   alignWorkbookRowBoundary,
   hasWorkbookCells,
@@ -103,6 +104,57 @@ export function claimSharedDraw(
   };
 }
 
+export interface ConversationCheckFront {
+  readonly selection: readonly unknown[] | null;
+  readonly words: string;
+  readonly fixAsk?: true;
+  readonly purpose?: { readonly kind: string; readonly again?: boolean };
+  readonly reviseProposal?: unknown;
+}
+
+/**
+ * Whether a Note-conversation turn is a whole-Note Check request eligible for a small first page
+ * (#4036): matches the same Check-request trigger as preloaded check data (`purpose.kind === "check"`
+ * or `looksLikeWholeNoteCheck(words)`) with no selection, fix, or proposal edit.
+ */
+export function isConversationCheckRequest(
+  front: ConversationCheckFront | null | undefined,
+): boolean {
+  if (!front) return false;
+  return (
+    front.selection === null &&
+    !front.fixAsk &&
+    !front.reviseProposal &&
+    (front.purpose?.kind === "check" || looksLikeWholeNoteCheck(front.words))
+  );
+}
+
+/**
+ * Whether this conversation draw is the first page of a Check request (#4036).
+ * True only on a Check request (preloaded offer, explicit check purpose, or whole-Note check words)
+ * when no sentence of this Check has been reported yet (neither on this share nor on an earlier
+ * unfinished turn of the same conversation's Check). Non-check turns (questions, checking own
+ * writes, partial requests), later turns after reporting, and `again: true` calls after a report
+ * all return false and keep the full 90-sentence page cap.
+ */
+export function isConversationFirstPage(
+  conversation: {
+    readonly handed: boolean;
+    readonly offer?: unknown;
+    readonly numbering?: { readonly resuming?: boolean };
+  },
+  share: { readonly landed: ReadonlySet<string>; checkStarted?: boolean },
+  grant: { readonly kind: string; readonly front?: ConversationCheckFront } | null | undefined,
+): boolean {
+  if (conversation.handed || share.landed.size > 0) return false;
+  const front = grant?.kind === "conversation" ? grant.front : null;
+  const freshAgain = front?.purpose?.kind === "check" && front.purpose.again === true;
+  if (conversation.numbering?.resuming && !freshAgain) return false;
+  const isFirst = Boolean(conversation.offer) || isConversationCheckRequest(front);
+  if (isFirst && !conversation.offer) share.checkStarted = true;
+  return isFirst;
+}
+
 /**
  * Computes the sentence/cell page cap for one draw of a Check in the Note's conversation (#4036).
  * Page one takes `checkFirstDraw` (default 3) unless the waiting sentences fit inside
@@ -130,4 +182,22 @@ export function conversationCheckPageCap(
     ? Math.min(fullCap, alignWorkbookRowBoundary(pending, rawCap, true))
     : rawCap;
   return { pageCap, isWorkbookPage };
+}
+
+/**
+ * Freezes `firstPage` once before a conversation draw's too-long retry loop and returns the
+ * per-iteration page cap calculator (#4036).
+ */
+export function conversationCheckDraw(
+  conversation: {
+    readonly handed: boolean;
+    readonly offer?: unknown;
+    readonly numbering?: { readonly resuming?: boolean };
+  },
+  share: { readonly landed: ReadonlySet<string>; checkStarted?: boolean },
+  grant: { readonly kind: string; readonly front?: ConversationCheckFront } | null | undefined,
+  options: { readonly checkFirstDraw?: number },
+): (pending: readonly { cell?: string }[]) => { pageCap: number; isWorkbookPage: boolean } {
+  const firstPage = isConversationFirstPage(conversation, share, grant);
+  return (pending) => conversationCheckPageCap(pending, firstPage, options);
 }

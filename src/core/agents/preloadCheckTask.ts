@@ -1,4 +1,5 @@
 import type { Logger } from "../adapters";
+import { cloneCheckNumbering } from "../answers/checks/checkShare";
 import {
   type CheckNumbering,
   type CheckShare,
@@ -37,10 +38,7 @@ export interface PendingPreloadOffer<R> {
   readonly everyParties: readonly string[];
 }
 
-export const cloneCheckNumbering = (
-  numbering: CheckNumbering | undefined,
-): CheckNumbering | undefined =>
-  numbering ? { numberOf: new Map(numbering.numberOf), next: numbering.next } : undefined;
+export { cloneCheckNumbering };
 
 const isOfferLineFree = (
   line: string,
@@ -169,6 +167,7 @@ export function activatePreloadOffer<R>(params: {
   const liveShare = params.acquireShare();
   if (!liveShare) throw new AgentRefusedError("changed", params.refusal(false));
   if (claimPreloadOfferOnShare(params.offer, liveShare, openIds, params.numbering) === 0) refuse();
+  liveShare.checkStarted = true;
   params.onClaimed(liveShare);
   return liveShare;
 }

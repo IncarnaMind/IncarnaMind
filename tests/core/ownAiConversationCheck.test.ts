@@ -871,7 +871,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
             version: read.version,
             changes: [
               {
-                paragraph: "¶1+",
+                paragraph: "¶40+",
                 text: "Harbour crossing 41 carried 10,041 passengers in 2025.",
               },
             ],
@@ -1968,8 +1968,15 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         const first = structured<DrawnTaskResult>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
-        await reportBatch(agent, mindId, first.task, first.sentences, first.passages, cites);
-        return { kind: "finished", reply: "Pre-checked 3." };
+        await reportBatch(
+          agent,
+          mindId,
+          first.task,
+          first.sentences.slice(0, 4),
+          first.passages,
+          cites,
+        );
+        return { kind: "finished", reply: "Pre-checked 4." };
       }
       if (isCheckButton) {
         const first = structured<DrawnTaskResult>(
@@ -2003,9 +2010,9 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       client: "claude-code",
     });
     try {
-      await core.askInNote({ mindId, words: "Check the first three." });
+      await core.askInNote({ mindId, words: "Check the first four." });
       await ended(1);
-      expect((await counts()).supported).toBe(3);
+      expect((await counts()).supported).toBe(4);
 
       phase = "concurrent";
       const btnStart = await core.checkWithOwnAi(mindId);
@@ -2015,9 +2022,9 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       await ended(2);
       convEnded.open();
       await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);
-      expect(btnDrawnTexts).toHaveLength(9);
-      for (let i = 1; i <= 3; i += 1) expect(btnDrawnTexts).not.toContain(sentenceFor(i));
-      for (let i = 4; i <= 12; i += 1) expect(btnDrawnTexts).toContain(sentenceFor(i));
+      expect(btnDrawnTexts).toHaveLength(8);
+      for (let i = 1; i <= 4; i += 1) expect(btnDrawnTexts).not.toContain(sentenceFor(i));
+      for (let i = 5; i <= 12; i += 1) expect(btnDrawnTexts).toContain(sentenceFor(i));
     } finally {
       cleanup();
     }
@@ -2515,11 +2522,13 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         return { kind: "finished", reply: "Reported first 60." };
       }
 
-      expect(first.sentences).toHaveLength(DEFAULT_CHECK_FIRST_DRAW);
+      expect(first.sentences).toHaveLength(60);
       expect(first.sentences[0]?.text).toBe(sentenceFor(61));
       crossing61Turn2N = first.sentences[0]?.n ?? -1;
       expect(crossing61Turn2N).toBe(61);
-      expect(first.sentences.map((s) => s.n)).toEqual([61, 62, 63]);
+      expect(first.sentences.map((s) => s.n)).toEqual(
+        Array.from({ length: 60 }, (_, idx) => 61 + idx),
+      );
 
       // Submitting n=1 with crossing 1's Citation under turn 2's task must be refused and never land on 61.
       const staleReport = (await agent.callTool({
@@ -2542,18 +2551,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         first.passages,
         cites,
       );
-      expect(rep2.marked).toBe(DEFAULT_CHECK_FIRST_DRAW);
-      const rest = rep2.sentences ?? [];
-      expect(rest).toHaveLength(60 - DEFAULT_CHECK_FIRST_DRAW);
-      for (const s of rest) recordNumber(s.n, s.text);
-      expect(rest.map((s) => s.n)).toEqual(
-        Array.from(
-          { length: 60 - DEFAULT_CHECK_FIRST_DRAW },
-          (_, idx) => 61 + DEFAULT_CHECK_FIRST_DRAW + idx,
-        ),
-      );
-      const rep3 = await reportBatch(agent, mindId, rep2.task ?? "", rest, rep2.passages, cites);
-      expect(rep3.marked).toBe(60 - DEFAULT_CHECK_FIRST_DRAW);
+      expect(rep2.marked).toBe(60);
       return { kind: "finished", reply: "Reported remaining 60." };
     });
 
@@ -2674,19 +2672,8 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       }
 
       if (turnNumber === 2) {
-        expect(first.sentences).toHaveLength(DEFAULT_CHECK_FIRST_DRAW);
-        const page2 = await reportBatch(
-          agent,
-          mindId,
-          first.task,
-          first.sentences,
-          first.passages,
-          cites,
-        );
-        const page2Sentences = page2.sentences ?? [];
-        for (const s of page2Sentences) recordNumber(s.n, s.text);
         // Sentences 61..64 and 66..93 kept their turn-1 numbers; edited sentence 65 got a new number >= 94.
-        const byText = new Map([...first.sentences, ...page2Sentences].map((s) => [s.text, s.n]));
+        const byText = new Map(first.sentences.map((s) => [s.text, s.n]));
         for (const idx of [61, 62, 63, 64, 66, 67, 89, 90]) {
           expect(byText.get(sentenceFor(idx))).toBe(idx);
         }
@@ -2697,9 +2684,9 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         await reportBatch(
           agent,
           mindId,
-          page2.task ?? "",
-          page2Sentences.slice(0, page2Sentences.length - 5),
-          page2.passages,
+          first.task,
+          first.sentences.slice(0, first.sentences.length - 5),
+          first.passages,
           cites,
         );
         return { kind: "finished", reply: "Turn 2 reported most." };
