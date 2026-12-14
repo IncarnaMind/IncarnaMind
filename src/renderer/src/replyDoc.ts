@@ -19,9 +19,10 @@ import {
 import { citationNode, type MarkJSON, type NodeJSON } from "../../shared/blockJson";
 import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationState, type LiveDocument } from "../../shared/citations";
-import type { NoteFooting } from "../../shared/claimChecks";
+import type { KeptMark, NoteFooting } from "../../shared/claimChecks";
 import { readMindCheck } from "../../shared/mindCheck";
 import { replyBlocks } from "../../shared/replyBlocks";
+import type { Verification } from "../../shared/verification";
 import { wholeCheckStands } from "./editor/checkCardStage";
 import { claimsOf, type ShownClaim } from "./editor/claimChecks";
 import { type NoteHealth, noteHealth } from "./editor/healthCounts";
@@ -158,7 +159,19 @@ export interface CheckContext {
 /** Evaluates a check document's health and NoteState by the Note's exact rules (#4170). */
 export function evaluateCheck(
   parsed: Pick<ParsedReply, "root" | "checkRun">,
-  { documents, keptCitationTexts, folderId, keptInside = null }: CheckContext,
+  {
+    documents,
+    keptCitationTexts,
+    folderId,
+    keptInside = null,
+    headings = false,
+    verification = null,
+    omitted,
+  }: CheckContext & {
+    headings?: boolean;
+    verification?: Verification | null;
+    omitted?: readonly KeptMark[];
+  },
 ): ReplyCheckEvaluation {
   const versions =
     documents === null
@@ -170,6 +183,7 @@ export function evaluateCheck(
     folderId,
     scope: null,
     keptInside,
+    workbook: verification?.workbook ?? null,
   });
   const health = noteHealth(parsed.root, {
     claims,
@@ -179,6 +193,9 @@ export function evaluateCheck(
     unchecked: new Set(parsed.checkRun?.unchecked ?? []),
     uncheckedBlocks: new Set(parsed.checkRun?.uncheckedBlocks ?? []),
     kept,
+    ...(omitted && { omitted }),
+    ...(verification && { verification }),
+    ...(headings && { headings: true }),
   });
   return {
     health,

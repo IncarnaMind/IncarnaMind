@@ -513,6 +513,9 @@ const namesItsSourceOnly = (span: { text: string; citations: readonly CitedSourc
 const notSentences = (element: Y.XmlElement) =>
   inTableHeader(element) || inAnalysisTable(element) || isTableCaption(element);
 
+const isText = (el: Y.XmlElement, h: boolean) =>
+  (el.nodeName === "paragraph" || (h && el.nodeName === "heading")) && !notSentences(el);
+
 /**
  * The sentences each stretch touches, each whole and once: a sentence a
  * stretch only touches is checked all the same. Headings aren't checked.
@@ -524,7 +527,7 @@ export function selectedSentences(
   const all = textBlocks(blocks, { charts: true });
   const figures = figuresByBlock(blocks);
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
-  const idOf = (element: Y.XmlElement) => element.getAttribute(BLOCK_ID_ATTRIBUTE);
+  const idOf = (el: Y.XmlElement) => el.getAttribute(BLOCK_ID_ATTRIBUTE);
   const sentences: SelectedSentence[] = [];
   const waiting: WaitingSentences = { sentences: [], changeIds: [] };
   const named: SourceNameSpan[] = [];
@@ -534,10 +537,8 @@ export function selectedSentences(
     const last = all.findIndex(({ element }) => idOf(element) === to.blockId);
     if (first < 0 || last < first) continue;
     for (const [index, { element, busy }] of all.slice(first, last + 1).entries()) {
-      if (busy || (element.nodeName !== "paragraph" && element.nodeName !== CHART_NODE)) continue;
-      if (element.nodeName === "paragraph" && notSentences(element)) continue;
       const blockId = idOf(element);
-      if (typeof blockId !== "string") continue;
+      if (busy || typeof blockId !== "string") continue;
       if (element.nodeName === CHART_NODE) {
         const sentence = chartSentence(element, figures.get(blockId) ?? []);
         if (!sentence || seen.has(blockId)) continue;
@@ -549,6 +550,7 @@ export function selectedSentences(
         } else sentences.push(sentence);
         continue;
       }
+      if (!isText(element, Boolean(blocks.doc && verificationOf(blocks.doc)))) continue;
       const { text, spans } = claimFrame(element, isPerCellWorkbook);
       const start = index === 0 ? from.offset : 0;
       const end = index === last - first ? to.offset : Infinity;
@@ -650,8 +652,7 @@ export function everySentence(
       const sentence = chartSentence(element, figures.get(blockId) ?? []);
       return sentence && changesIn(element, 0, 1).length === 0 ? [sentence] : [];
     }
-    const read = element.nodeName === "paragraph" || (headings && element.nodeName === "heading");
-    if (!read || notSentences(element)) return [];
+    if (!isText(element, headings)) return [];
     const frame = claimFrame(element, isPerCellWorkbook);
     return checkableSentenceSpans(frame).flatMap((span) =>
       namesItsSourceOnly(span)
