@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Citation } from "../api";
 import { parseSentenceHandle } from "./inlineCitations";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
+import type { ReportCiteOutcome } from "./reportCiteOutcome";
 
 export const reportCheckInputSchema = z.object({
   mindId: z.string(),
@@ -83,18 +84,12 @@ export const reportCheckInputSchema = z.object({
     .describe("With `references` given, the b of each one that is a reference entry."),
 });
 
-export type ReportCiteOutcome =
-  | { kind: "found"; citation: Citation }
-  | { kind: "changed"; document: string | null; documentId: string | null }
-  | { kind: "unknown" }
-  | { kind: "not-found" };
-
 export interface ResolvedReportCites {
   otherwise: Citation[];
   replaced: Citation[];
   cited: Citation[];
   outcomes: ReportCiteOutcome[];
-  workingOutcomes: ReportCiteOutcome[];
+  workingOutcomes: { outcome: ReportCiteOutcome; isHandle: boolean }[];
 }
 
 export function rawReportStrings(given: unknown): string[] {
@@ -129,7 +124,12 @@ export function resolveReportResultCites(
           const cite = (entry as Record<string, unknown>).cite;
           if (typeof cite !== "string" || cite.trim() === "") return [];
           const trimmed = cite.trim();
-          return parseSentenceHandle(trimmed) !== null ? [resolveCite(trimmed)] : [];
+          return [
+            {
+              outcome: resolveCite(trimmed),
+              isHandle: parseSentenceHandle(trimmed) !== null,
+            },
+          ];
         })
       : [];
   return {
@@ -139,22 +139,4 @@ export function resolveReportResultCites(
     outcomes: [...namedOutcomes, ...otherwiseOutcomes],
     workingOutcomes,
   };
-}
-
-export function unresolvedCiteProblem(list: readonly ReportCiteOutcome[]): {
-  problem: "changed-cite" | "unknown-cite";
-  changedDocs: string[];
-} | null {
-  const changedDocs = [
-    ...new Set(
-      list.flatMap((item) => (item.kind === "changed" && item.document ? [item.document] : [])),
-    ),
-  ];
-  if (list.some((item) => item.kind === "changed")) {
-    return { problem: "changed-cite", changedDocs };
-  }
-  if (list.some((item) => item.kind === "unknown")) {
-    return { problem: "unknown-cite", changedDocs };
-  }
-  return null;
 }

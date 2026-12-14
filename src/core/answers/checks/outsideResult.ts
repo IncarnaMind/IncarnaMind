@@ -1,45 +1,16 @@
 /**
  * Converts a judged sentence returned by the User's own AI into a `ClaimCheckResult` (#3342, #4299).
  */
-import { changeProblem, givenChange } from "../../../shared/claimChange";
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
-import type {
-  CheckedVersion,
-  Citation,
-  ClaimChange,
-  ClaimCheckFailure,
-  ClaimCheckResult,
-} from "../../api";
+import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } from "../../api";
+import { type EvidenceFallback, evidenceFallbackFor, notCheckedFallback } from "./evidenceFallback";
 import type { FigureOccurrence } from "./figureOccurrences";
-import type { ChangeNotKept, JudgedSentence, JudgedVerdict, Worked } from "./judgedOutside";
+import type { JudgedSentence, Worked } from "./judgedOutside";
+import { separateReplacedFromEvidence } from "./outsideReplaced";
 
-/** The verdicts a change is for: words of the sentence the quotes say otherwise of. */
-const CHANGED: ReadonlySet<JudgedVerdict> = new Set([
-  "overstated",
-  "partly-supported",
-  "contradicted",
-]);
-
-/**
- * The change a mark keeps, or why the one given isn't kept: one for a verdict that takes one, on a
- * sentence that isn't a chart, of the sentence's words only, whose words to change are in it once.
- * None for a result that isn't checked: the agent is asked to report that sentence again anyway.
- */
-export function changeOf(
-  judged: JudgedSentence,
-  result: ClaimCheckResult,
-  text: string,
-  chart: boolean,
-): { change: ClaimChange } | { notKept: ChangeNotKept } | null {
-  const change = givenChange(judged.change);
-  if (!change || result.verdict === "not-checked") return null;
-  if (chart || !CHANGED.has(judged.verdict)) return { notKept: "takes-none" };
-  const problem = changeProblem(change);
-  if (problem) return { notKept: problem };
-  const at = text.indexOf(change.replace);
-  return at >= 0 && at === text.lastIndexOf(change.replace) ? { change } : { notKept: "not-once" };
-}
+export type { EvidenceFallback };
+export { evidenceFallbackFor };
 
 /**
  * Confirms an outside verdict against its in-scope `otherwise` quotes (#4299): a sentence returned
@@ -70,6 +41,74 @@ export function otherwiseQuotesOf(
     : [...new Set(confirmedOtherwise.map((citation) => boundedQuote(citation.quote)))];
 }
 
+export interface OutsideSentenceResultInput {
+  readonly item: JudgedSentence;
+  readonly otherwise: readonly Citation[] | undefined;
+  readonly replaced: readonly Citation[] | undefined;
+  readonly worked: Worked | undefined;
+  readonly scopeDocumentIds: ReadonlySet<string>;
+  readonly scopeAllDocumentIds: readonly string[] | null;
+  readonly citesItself: ReadonlySet<string | undefined>;
+  readonly citedOutside: (documentId: string) => boolean;
+  readonly length: number;
+  readonly values: readonly FigureOccurrence[] | null;
+  readonly libraryVersions: readonly CheckedVersion[];
+}
+
+/** Confirms an outside sentence's evidence, fallback reason, and final `ClaimCheckResult`. */
+export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput): {
+  confirmedItem: JudgedSentence;
+  confirmedOtherwise: Citation[];
+  evidence: Citation[];
+  candidateReplaced: readonly Citation[] | undefined;
+  result: ClaimCheckResult;
+} {
+  const { item, scopeDocumentIds, citesItself, citedOutside } = input;
+  // A file cited by path is evidence for the sentence that cites it alone (#3509).
+  const inCheckScope = (citation: Citation) =>
+    scopeDocumentIds.has(citation.documentId) ||
+    (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
+  const rawEvidence = item.evidence.filter(inCheckScope);
+  const scopedReplaced = input.replaced?.filter(inCheckScope);
+  const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
+    item,
+    input.otherwise,
+    rawEvidence,
+  );
+  const { evidence, replaced: candidateReplaced } = separateReplacedFromEvidence(
+    confirmedItem.verdict,
+    rawEvidence,
+    scopedReplaced,
+  );
+  const fallback = evidenceFallbackFor(
+    confirmedItem,
+    evidence,
+    scopeDocumentIds,
+    input.scopeAllDocumentIds,
+    citesItself,
+    citedOutside,
+  );
+  const result = input.worked
+    ? workedResult(
+        confirmedItem,
+        input.worked,
+        evidence,
+        input.length,
+        input.values,
+        input.libraryVersions,
+        fallback,
+      )
+    : reportedResult(
+        confirmedItem,
+        evidence,
+        input.length,
+        input.values,
+        input.libraryVersions,
+        fallback,
+      );
+  return { confirmedItem, confirmedOtherwise, evidence, candidateReplaced, result };
+}
+
 /**
  * The result of a verdict that names a calculation or a run, shown as the check's own worked-out
  * marks are: Supported or Contradicted on what it read, with its line of working; Not checked
@@ -82,10 +121,11 @@ export function workedResult(
   length: number,
   values: readonly FigureOccurrence[] | null,
   libraryVersions: readonly CheckedVersion[],
+  fallback?: EvidenceFallback,
 ): ClaimCheckResult {
   const { verdict } = judged;
   if (verdict !== "supported" && verdict !== "contradicted") {
-    const result = resultOf(judged, cited, libraryVersions);
+    const result = resultOf(judged, cited, libraryVersions, fallback);
     return onChartValues(
       worked.ok && result.verdict !== "not-checked"
         ? {
@@ -114,7 +154,7 @@ export function workedResult(
     (citation) => cited.includes(citation) && !evidence.includes(citation),
   );
   const [first, ...more] = [...evidence, ...extraOtherwise];
-  if (!first) return unchecked("no-evidence", null);
+  if (!first) return fallback ? notCheckedFallback(fallback) : unchecked("no-evidence", null);
   const result: ClaimCheckResult = {
     verdict,
     evidence: first,
@@ -156,8 +196,9 @@ export function reportedResult(
   length: number,
   values: readonly FigureOccurrence[] | null,
   libraryVersions: readonly CheckedVersion[],
+  fallback?: EvidenceFallback,
 ): ClaimCheckResult {
-  const result = onChartValues(resultOf(judged, evidence, libraryVersions), values);
+  const result = onChartValues(resultOf(judged, evidence, libraryVersions, fallback), values);
   if (result.verdict === "not-checked" || evidence.length === 0) return result;
   const ownView = judged.verdict === "own-view";
   if (evidence.length === 1 && (result.verdict !== "unsupported" || ownView)) return result;
@@ -193,6 +234,7 @@ function resultOf(
   { verdict, explanation, evidenceProblem }: JudgedSentence,
   evidence: readonly Citation[],
   libraryVersions: readonly CheckedVersion[],
+  fallback?: EvidenceFallback,
 ): ClaimCheckResult {
   const [quoted] = evidence;
   const read = {
@@ -222,6 +264,7 @@ function resultOf(
   if (verdict === "supported" || verdict === "contradicted") {
     // The one thing IncarnaMind confirms: the verdict's quote is in its Document.
     if (!quoted) {
+      if (fallback) return notCheckedFallback(fallback);
       return {
         verdict: "not-checked",
         reason: evidenceProblem === "no-cite" ? "no-quote" : "no-evidence",
@@ -231,6 +274,7 @@ function resultOf(
     }
     return { verdict, evidence: quoted, says: explanation, unsupported: null, ...judgment };
   }
+  if (!quoted && fallback) return notCheckedFallback(fallback);
   return {
     verdict: "unsupported",
     evidence: null,

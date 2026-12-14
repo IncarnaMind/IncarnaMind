@@ -18,7 +18,7 @@ const EMPTY: readonly CitationAttributes[] = [];
 
 export interface VisibleReplaced {
   quotes: readonly CitationAttributes[];
-  showExplanation: boolean;
+  explanation: string | null;
 }
 
 /**
@@ -30,6 +30,7 @@ export function useVisibleReplaced(
   doc: Y.Doc | null | undefined,
   check: ClaimCheckAttributes,
   enabled: boolean,
+  partSays?: string | null,
 ): VisibleReplaced {
   const mindId = useContext(MindIdContext);
   const library = useWalls();
@@ -38,16 +39,17 @@ export function useVisibleReplaced(
     mindId !== null ? (store.minds.find((mind) => mind.id === mindId)?.folderId ?? null) : null,
   );
   return useMemo(() => {
-    if (!enabled || !check.replaced?.length) return { quotes: EMPTY, showExplanation: false };
+    if (!enabled || !check.replaced?.length) return { quotes: EMPTY, explanation: null };
     const gate = rendererWallGate(library, documents, folderId);
     const gated = gateReplacedQuotes(check.replaced, gate);
-    if (gated.visible.length === 0) return { quotes: EMPTY, showExplanation: false };
+    if (gated.visible.length === 0) return { quotes: EMPTY, explanation: null };
     const markWall = evaluateSentenceMarkWall(doc, check, gate);
+    const raw = (partSays ?? check.says)?.trim() ?? "";
     return {
       quotes: gated.visible,
-      showExplanation: !gated.blocked && !markWall.withholdReason,
+      explanation: !gated.blocked && !markWall.withholdReason && raw !== "" ? raw : null,
     };
-  }, [doc, check, enabled, library, documents, folderId]);
+  }, [doc, check, enabled, partSays, library, documents, folderId]);
 }
 
 function ReplacedQuoteRow({ citation, onOpen }: { citation: CitationAttributes; onOpen(): void }) {

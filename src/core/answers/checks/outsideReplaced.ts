@@ -1,3 +1,4 @@
+import { changeProblem, givenChange } from "../../../shared/claimChange";
 import { boundedQuote } from "../../../shared/claimParts";
 import { isLibraryCitation } from "../../../shared/libraryFacts";
 import type {
@@ -7,8 +8,35 @@ import type {
   ClaimCheckAttributes,
   ClaimCheckResult,
 } from "../../api";
-import type { JudgedVerdict, Worked } from "./judgedOutside";
+import type { ChangeNotKept, JudgedSentence, JudgedVerdict, Worked } from "./judgedOutside";
 import { otherwiseQuotesOf } from "./outsideResult";
+
+/** The verdicts a change is for: words of the sentence the quotes say otherwise of. */
+const CHANGED: ReadonlySet<JudgedVerdict> = new Set([
+  "overstated",
+  "partly-supported",
+  "contradicted",
+]);
+
+/**
+ * The change a mark keeps, or why the one given isn't kept: one for a verdict that takes one, on a
+ * sentence that isn't a chart, of the sentence's words only, whose words to change are in it once.
+ * None for a result that isn't checked: the agent is asked to report that sentence again anyway.
+ */
+export function changeOf(
+  judged: JudgedSentence,
+  result: ClaimCheckResult,
+  text: string,
+  chart: boolean,
+): { change: ClaimChange } | { notKept: ChangeNotKept } | null {
+  const change = givenChange(judged.change);
+  if (!change || result.verdict === "not-checked") return null;
+  if (chart || !CHANGED.has(judged.verdict)) return { notKept: "takes-none" };
+  const problem = changeProblem(change);
+  if (problem) return { notKept: problem };
+  const at = text.indexOf(change.replace);
+  return at >= 0 && at === text.lastIndexOf(change.replace) ? { change } : { notKept: "not-once" };
+}
 
 const citationIdentityKey = (citation: Citation): string =>
   JSON.stringify([

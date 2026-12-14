@@ -226,14 +226,22 @@ const SHIFT: Doc = {
   name: "Refinery-Shift-Note.md",
   lines: [
     "# Refinery Shift Note",
-    "The Cobalt Refinery autoclave operated at 215 degrees Celsius with steady output on every shift.",
+    ...log("Audit entry", 90, 2),
+    "The Cobalt Refinery operating log was filed after the shift.",
+  ],
+};
+const ANNEX: Doc = {
+  name: "Refinery-Annex-Note.md",
+  lines: [
+    "# Refinery Annex Note",
+    ...log("Audit entry", 95, 2),
+    "The Cobalt Refinery summary is held at the site office.",
   ],
 };
 const audit = (from: number, n: number) => log("Audit entry", from, n);
-const auditLine = (from: number, chars: number) => `${audit(from, 6).join(" ").slice(0, chars)}.`;
 const safetyReview = (lines: readonly Line[]): Folder => ({
   sentence: COBALT,
-  docs: [{ name: "Cobalt-Safety-Review.pdf", scan: "en-clean", lines }, SHIFT],
+  docs: [{ name: "Cobalt-Safety-Review.md", lines }, SHIFT, ANNEX],
 });
 
 const WIND = "北海风电场一期风力发电全年稳定运行。";
@@ -316,35 +324,11 @@ describe("the best Document's second Passage, as a Check is given it (#4357)", (
     ).toEqual({ currency: true, deadline: true, possessive: true, exact: true });
   }, 180_000);
 
-  // protects=#4357, a Folder of the review and its mirror before the first: a scanned Passage not next to the first, shown from its start because its best sentence holds an unsure word, shows a contradiction in other words; only a Passage that shows a word of the sentence may take its place, and filler never does; fails_when=the contradiction gives way to a Passage that shows nothing of the sentence
+  // protects=#4357, a Folder of the review and its mirror before the first: a neighbouring Passage holding none of the sentence's words (shown from its start, rebuilt without an unsure word because the unsure word no longer moves a window to the start, #4375) shows a contradiction in other words; only a Passage that shows a word of the sentence may take its place, and filler or a third Document never does; fails_when=the contradiction gives way to filler or falls through to a third Document
   it("keeps a Passage that shows none of the sentence's words over filler", async () => {
-    const inspected = {
-      text: "Field inspector confirmed the autoclave halted.",
-      unsure: ["halted"],
-    };
     const [after, before] = await givenIn([
-      safetyReview([
-        "Cobalt Safety Review",
-        REVIEWED,
-        ...audit(11, 6),
-        ...audit(40, 2),
-        ALERT,
-        ...audit(60, 2),
-        inspected,
-      ]),
-      safetyReview([
-        "Safety Review",
-        ALERT,
-        auditLine(60, 1120),
-        {
-          text: "Field inspector confirmed the acid leach autoclave output halted.",
-          unsure: ["halted"],
-        },
-        auditLine(90, 360),
-        auditLine(120, 1620),
-        ...audit(11, 4),
-        REVIEWED,
-      ]),
+      safetyReview(["# Cobalt Safety Review", REVIEWED, ...audit(11, 5), ALERT, ...audit(40, 8)]),
+      safetyReview(["# Safety Review", ALERT, ...audit(11, 5), REVIEWED, ...audit(40, 8)]),
     ]);
     expect([after?.length, before?.length]).toEqual([3, 3]);
     expect({ after: shows(after ?? [], ALERT), before: shows(before ?? [], ALERT) }).toEqual({

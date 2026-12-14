@@ -173,6 +173,7 @@ import {
   QuoteSource,
   showsEveryQuote,
 } from "./ClaimPartRows";
+import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
 import { ClaimSentence } from "./ClaimSentence";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import { type CardAction, splitActions } from "./cardActions";
@@ -190,6 +191,7 @@ import { useCardPlace } from "./checkPlace";
 import type { NumberedCitation } from "./citationNumbers";
 import { useReadableQuote } from "./citationScan";
 import { badgeCorner, claimCardPlace } from "./claimCardPlace";
+import { claimCardProblem } from "./claimCardProblem";
 import {
   claimNow,
   claimPartRows,
@@ -1706,8 +1708,9 @@ export function ClaimCard({
       ? check.unsupported
       : null;
   const awaiting = foundElsewhere(claim);
+  const scanCantCheck = scanNotChecked(shown, check);
   const evidence =
-    (decided && fromPassage) || differs
+    (decided && fromPassage) || differs || scanCantCheck !== null
       ? check.evidence
       : awaiting
         ? claim.check.evidence
@@ -1730,7 +1733,8 @@ export function ClaimCard({
   const resting = restsOnPassage(awaiting ? claim.check : check);
   // The quote is always the verdict's own, the one it opens: a Citation the sentence already holds
   // at that place is its number beside it, never its words in place of the verdict's (#3587).
-  const citedQuote = resting || property || library ? null : evidence;
+  const citedQuote =
+    resting || property || library || scanCantCheck === "no-text" ? null : evidence;
   const quote = useReadableQuote(citedQuote);
   const documents = useAppStore((store) => store.documents);
   const where =
@@ -1990,7 +1994,7 @@ export function ClaimCard({
           if (!evidence.documentId) return;
           void openCited(
             { ...evidence, documentId: evidence.documentId },
-            { origin, check: "found", withQuote: true, label: where },
+            scanOpenOptions(scanCantCheck, origin, where),
           );
           onOpen();
         }
@@ -2077,7 +2081,8 @@ export function ClaimCard({
         testId: "claim-open",
         icon: OpenBesideLineIcon,
         label: t(`citation.open.${openKind(location)}`),
-        menuOnly: true,
+        primary: scanCantCheck !== null,
+        menuOnly: scanCantCheck === null,
         onClick: openEvidence,
       },
       unread && {
@@ -2185,7 +2190,7 @@ export function ClaimCard({
           testId: "claim-check-again",
           icon: RetryLineIcon,
           label: t("claim.checkAgain"),
-          primary: true,
+          primary: scanCantCheck === null,
           disabled: checking,
           onClick: () => onCheckAgain(),
         },
@@ -2379,67 +2384,40 @@ export function ClaimCard({
     );
 
   const soleQuotes = soleRow ? partQuotes(soleRow.part) : [];
-  const replaced = useVisibleReplaced(doc, check, state === "supported" && !partsShown);
-  const rawSupportedSays = soleRow ? (soleRow.part.says ?? check.says) : check.says;
-  const supportedNote =
-    replaced.showExplanation && rawSupportedSays?.trim() ? rawSupportedSays.trim() : null;
+  const replaced = useVisibleReplaced(
+    doc,
+    check,
+    state === "supported" && !partsShown,
+    soleRow?.part.says,
+  );
+  const problem = claimCardProblem({
+    t,
+    language,
+    check,
+    state,
+    reason,
+    lineAction: Boolean(lineAction),
+    sentenceStopped,
+    partsShown,
+    soleRow,
+    stale,
+    lookedIn,
+    pickRead,
+    replacedExplanation: replaced.explanation,
+    ownView,
+    differs,
+    fixes,
+    covers,
+    unconfirmed,
+    ownWorkings,
+    decisionMissing,
+    nothingFound,
+  });
 
-  const problem: { text: string; testId: string } | null =
-    reason !== null
-      ? lineAction || sentenceStopped
-        ? null
-        : { text: reason, testId: "claim-reason" }
-      : partsShown
-        ? null
-        : soleRow
-          ? (() => {
-              const why = partReason(t, language, soleRow, {
-                stale,
-                lookedIn,
-                read: pickRead ?? undefined,
-              });
-              if (why) return { text: why, testId: "claim-part-reason" };
-              return supportedNote ? { text: supportedNote, testId: "claim-says" } : null;
-            })()
-          : state === "contradicted" && check.says
-            ? { text: check.says, testId: "claim-says" }
-            : supportedNote
-              ? { text: supportedNote, testId: "claim-says" }
-              : ownView
-                ? {
-                    text: check.unsupported?.reason || t("claim.ownView.nothing"),
-                    testId: "claim-own-view-why",
-                  }
-                : state === "unsupported" &&
-                    !differs &&
-                    !fixes &&
-                    !covers &&
-                    !unconfirmed &&
-                    !ownWorkings &&
-                    !decisionMissing &&
-                    (check.unsupported?.reason || (check.unsupported?.found && !nothingFound))
-                  ? {
-                      text:
-                        (check.unsupported?.kind === "units" && check.unsupported.units
-                          ? t(
-                              check.unsupported.units === "another"
-                                ? "claim.unsupported.unitsDiffer"
-                                : "claim.unsupported.unitsNotGiven",
-                            )
-                          : check.unsupported?.kind === "sign"
-                            ? t("claim.unsupported.signDiffers")
-                            : check.unsupported?.reason) || t("claim.unsupported.noReason"),
-                      testId: "claim-why",
-                    }
-                  : null;
-
+  const hasQuote = citedQuote?.quote || resting || property || library || scanCantCheck !== null;
   const groups = soleRow
     ? quoteGroups(check, state, soleQuotes)
-    : quoteGroups(
-        check,
-        state,
-        citedQuote?.quote || resting || property || library ? (evidence ? [evidence] : []) : [],
-      );
+    : quoteGroups(check, state, hasQuote && evidence ? [evidence] : []);
   const named = groups.flatMap((group) =>
     group.role ? [{ role: group.role, count: group.quotes.length }] : [],
   );
@@ -2480,91 +2458,100 @@ export function ClaimCard({
       )
     );
   };
-  const oneQuote = (
-    <>
-      {citedQuote?.quote && (
-        <figure className="citation-card-quote">
-          <figcaption className="sr-only">{t("citation.quote")}</figcaption>
-          {openEvidence ? (
-            <button
-              type="button"
-              data-testid="claim-open-quote"
-              className="claim-quote-open"
-              title={t(`citation.open.${openKind(location)}`)}
-              onClick={openEvidence}
-            >
-              <span data-testid="claim-quote" className="citation-card-wash">
-                {quote}
-              </span>
-            </button>
-          ) : (
-            <blockquote>
-              <span data-testid="claim-quote" className="citation-card-wash">
-                {quote}
-              </span>
-            </blockquote>
-          )}
-        </figure>
-      )}
-      {evidence && property && (
-        <PropertySource
-          citation={evidence}
-          location={property}
-          className="citation-card-source claim-property"
-          testId="claim-property"
-          onOpen={onOpen}
-        />
-      )}
-      {evidence && library && (
-        <LibrarySource
-          location={library}
-          className="citation-card-source claim-property"
-          testId="claim-library"
-        />
-      )}
-      {evidence && !property && !library && (
-        <QuoteSource
-          citation={evidence}
-          location={location}
-          documents={documents}
-          testId="claim-source"
-          lineTestId="claim-where"
-          extras={[
-            resting && openEvidence && (
-              <QuoteLink key="open" testId="claim-open-place" onClick={openEvidence}>
-                {t(`citation.open.${openKind(location)}`)}
-              </QuoteLink>
-            ),
-            canEdit && decision.kind === "add" && (
-              <QuoteLink key="add" testId="claim-add-citation" onClick={onAdd}>
-                {t("claim.addAsCitation")}
-              </QuoteLink>
-            ),
-            canEdit && decision.kind === "widen" && (
-              <QuoteLink key="widen" testId="claim-widen-citation" onClick={onWiden}>
-                {t("claim.widenCitation")}
-              </QuoteLink>
-            ),
-            canEdit && decision.kind === "replace" && (
-              <QuoteLink key="replace" testId="claim-replace-citation" onClick={onReplace}>
-                {t("claim.replaceCitation")}
-              </QuoteLink>
-            ),
-          ]}
-        >
-          {already && (
-            <OpenCitation
-              citation={already}
-              label={t("claim.alreadyCited.open", { number: already.number })}
-              onOpen={onOpen}
-            >
-              <CitationChip citation={already} testId="claim-already-chip" />
-            </OpenCitation>
-          )}
-        </QuoteSource>
-      )}
-    </>
-  );
+  const oneQuote =
+    scanCantCheck === "unsure-word" && evidence ? (
+      <ClaimScanEvidence
+        evidence={evidence}
+        quote={quote}
+        location={location}
+        documents={documents}
+        onOpen={openEvidence}
+      />
+    ) : (
+      <>
+        {citedQuote?.quote && (
+          <figure className="citation-card-quote">
+            <figcaption className="sr-only">{t("citation.quote")}</figcaption>
+            {openEvidence ? (
+              <button
+                type="button"
+                data-testid="claim-open-quote"
+                className="claim-quote-open"
+                title={t(`citation.open.${openKind(location)}`)}
+                onClick={openEvidence}
+              >
+                <span data-testid="claim-quote" className="citation-card-wash">
+                  {quote}
+                </span>
+              </button>
+            ) : (
+              <blockquote>
+                <span data-testid="claim-quote" className="citation-card-wash">
+                  {quote}
+                </span>
+              </blockquote>
+            )}
+          </figure>
+        )}
+        {evidence && property && (
+          <PropertySource
+            citation={evidence}
+            location={property}
+            className="citation-card-source claim-property"
+            testId="claim-property"
+            onOpen={onOpen}
+          />
+        )}
+        {evidence && library && (
+          <LibrarySource
+            location={library}
+            className="citation-card-source claim-property"
+            testId="claim-library"
+          />
+        )}
+        {evidence && !property && !library && (
+          <QuoteSource
+            citation={evidence}
+            location={location}
+            documents={documents}
+            testId="claim-source"
+            lineTestId="claim-where"
+            extras={[
+              resting && openEvidence && (
+                <QuoteLink key="open" testId="claim-open-place" onClick={openEvidence}>
+                  {t(`citation.open.${openKind(location)}`)}
+                </QuoteLink>
+              ),
+              canEdit && decision.kind === "add" && (
+                <QuoteLink key="add" testId="claim-add-citation" onClick={onAdd}>
+                  {t("claim.addAsCitation")}
+                </QuoteLink>
+              ),
+              canEdit && decision.kind === "widen" && (
+                <QuoteLink key="widen" testId="claim-widen-citation" onClick={onWiden}>
+                  {t("claim.widenCitation")}
+                </QuoteLink>
+              ),
+              canEdit && decision.kind === "replace" && (
+                <QuoteLink key="replace" testId="claim-replace-citation" onClick={onReplace}>
+                  {t("claim.replaceCitation")}
+                </QuoteLink>
+              ),
+            ]}
+          >
+            {already && (
+              <OpenCitation
+                citation={already}
+                label={t("claim.alreadyCited.open", { number: already.number })}
+                onOpen={onOpen}
+              >
+                <CitationChip citation={already} testId="claim-already-chip" />
+              </OpenCitation>
+            )}
+          </QuoteSource>
+        )}
+      </>
+    );
   const quoteGroupsShown = foldedLine ? (
     <FoldedQuotes groups={named} mark={mark} onShow={() => setQuotesFolded(false)} />
   ) : (

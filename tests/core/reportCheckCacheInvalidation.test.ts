@@ -826,7 +826,7 @@ describe("report_check cache invalidation (#4232)", () => {
         ...check,
         state: result.verdict === "supported" ? "supported" : "not-checked",
         reason: result.verdict === "not-checked" ? result.reason : null,
-        evidence: "evidence" in result ? result.evidence : null,
+        evidence: "evidence" in result ? (result.evidence ?? null) : null,
       }),
       retainEvidence: () => {
         retainCalls += 1;

@@ -67,6 +67,7 @@ import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { admitReachDocuments } from "./chosenScopeReach";
+import { type CantCheckCites, SETTLED_NOT_CHECKED } from "./claimFailureTypes";
 import { explanationLanguage } from "./explanations";
 import {
   inValueCell,
@@ -92,12 +93,8 @@ import {
   type VerifiedStanding,
 } from "./outsideCache";
 import { outsidePendingMark } from "./outsideMark";
-import {
-  attachOutsideMarkExtras,
-  scopedOutsideEvidence,
-  separateReplacedFromEvidence,
-} from "./outsideReplaced";
-import { changeOf, confirmOutsideVerdict, reportedResult, workedResult } from "./outsideResult";
+import { attachOutsideMarkExtras, changeOf } from "./outsideReplaced";
+import { resolveOutsideSentenceResult } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import type { OfferedEntry, ReferenceQuestions } from "./referenceEntries";
 import {
@@ -161,6 +158,8 @@ export type Worked =
       versions?: readonly CheckedVersion[];
     };
 
+export type { CantCheckCites };
+
 /** One result of a report, with what its `rows` says each row without figures applies to (#3986). */
 export interface JudgedSentence extends WorkbookRowsApplying {
   /** The sentence's number in the task. */
@@ -182,6 +181,8 @@ export interface JudgedSentence extends WorkbookRowsApplying {
   change?: ClaimChange | null;
   /** Why a supported/contradicted result lacked a confirmed Citation (#4040). */
   evidenceProblem?: "no-cite" | "unknown-cite" | "changed-cite";
+  /** Lookup reasons on cites that could not be checked (`unsure-word`, `no-text`, `document-removed`, #4346). */
+  cantCheckCites?: CantCheckCites;
 }
 
 /** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
@@ -590,10 +591,7 @@ const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
 
 const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">) =>
   SETTLED.has(check.state) ||
-  (check.state === "not-checked" &&
-    (check.reason === "library-unsettled" ||
-      check.reason === "too-long" ||
-      check.reason === "rows-cut"));
+  (check.state === "not-checked" && check.reason !== null && SETTLED_NOT_CHECKED.has(check.reason));
 
 const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   always ||
@@ -1411,7 +1409,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       reach,
       title: options.titleOf?.(mindId) ?? "",
     };
-    return { ...admitted, reader };
+    return { ...admitted, scopeAllDocumentIds: check.scope.documentIds, reader };
   };
 
   const skippedOf = (mindId: string) => content.read(mindId, skippedIn);
@@ -2298,43 +2296,22 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               }
               continue;
             }
-            const item = decision.entry;
-            // A file cited by path is evidence for the sentence that cites it alone (#3509).
-            const { evidence: rawEvidence, scopedReplaced } = scopedOutsideEvidence(
-              item.evidence,
-              each.replaced,
-              sentence.cited,
-              scope.documentIds,
-              options.citedOutside,
-            );
-            const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
-              item,
-              each.otherwise,
-              rawEvidence,
-            );
-            const { evidence, replaced: candidateReplaced } = separateReplacedFromEvidence(
-              confirmedItem.verdict,
-              rawEvidence,
-              scopedReplaced,
-            );
             const values =
               sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
-            const result = worked
-              ? workedResult(
-                  confirmedItem,
-                  worked,
-                  evidence,
-                  sentence.said.length,
-                  values,
-                  libraryVersions,
-                )
-              : reportedResult(
-                  confirmedItem,
-                  evidence,
-                  sentence.said.length,
-                  values,
-                  libraryVersions,
-                );
+            const { confirmedItem, confirmedOtherwise, evidence, candidateReplaced, result } =
+              resolveOutsideSentenceResult({
+                item: decision.entry,
+                otherwise: each.otherwise,
+                replaced: each.replaced,
+                worked,
+                scopeDocumentIds: scope.documentIds,
+                scopeAllDocumentIds: scope.scopeAllDocumentIds,
+                citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
+                citedOutside: options.citedOutside,
+                length: sentence.said.length,
+                values,
+                libraryVersions,
+              });
             const workbookItem =
               sentence.inWorkbookCell && handoutEval
                 ? handoutEval.items.get(
@@ -2559,8 +2536,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
             if (
               item.result.verdict === "not-checked" &&
-              item.result.reason !== "library-unsettled" &&
-              item.result.reason !== "rows-cut"
+              !SETTLED_NOT_CHECKED.has(item.result.reason)
             ) {
               unconfirmed.push(item.each.n);
             }

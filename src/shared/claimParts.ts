@@ -55,6 +55,7 @@ const SAYS_WHAT_TO_DO: ReadonlySet<ClaimCheckFailure> = new Set([
   "sign-word",
   "sign-unclear",
   "readings-unsettled",
+  "unsure-word",
 ]);
 const ANSWERED: ReadonlySet<ClaimCheckFailure> = new Set([
   ...SAYS_WHAT_TO_DO,
@@ -76,6 +77,8 @@ const CITATION_REASONS: readonly CitationCheckReason[] = [
   "too-many-pages",
   "in-several-places",
   "no-text",
+  "picture",
+  "unsure-word",
   "document-removed",
 ];
 const VERDICTS: readonly ClaimVerdict[] = ["supported", "unsupported", "contradicted"];
@@ -283,6 +286,7 @@ function citationOf(value: unknown): CitationAttributes | null {
     ...(read.yourNoteAt && { yourNoteAt: read.yourNoteAt }),
     check,
     checkReason,
+    ...(read.unsure && read.unsure.length > 0 && { unsure: read.unsure }),
     ...(typeof value.id === "string" && value.id && { id: value.id }),
     ...(read.verdict !== undefined && { verdict: read.verdict }),
     ...(quotedWords && { quotedWords }),
@@ -1059,7 +1063,7 @@ export function partWithResult(
   }
   const correction = result.verdict === "contradicted" ? result.correction : undefined;
   const citations = [
-    ...(result.verdict !== "not-checked" && result.evidence ? [result.evidence] : []),
+    ...(result.evidence ? [result.evidence] : []),
     ...(correction?.choices.map((choice) => choice.evidence) ?? []),
     ...(evidence ?? []),
     ...(result.figures
@@ -1196,6 +1200,46 @@ export function checkedCitation(citation: CitationAttributes | undefined): Citat
     contentHash,
     quote,
     ...(quotedWords && { quotedWords }),
+  };
+}
+
+/** A stored `cant-check` receipt (e.g. `unsure-word` or `no-text`) kept on a Not checked mark (#4346). */
+function cantCheckCitation(citation: CitationAttributes | undefined): Citation | null {
+  if (
+    citation?.check !== "cant-check" ||
+    (citation.checkReason !== "unsure-word" &&
+      citation.checkReason !== "no-text" &&
+      citation.checkReason !== "picture") ||
+    typeof citation.passageId !== "string" ||
+    typeof citation.documentId !== "string" ||
+    typeof citation.documentName !== "string" ||
+    typeof citation.contentHash !== "string" ||
+    typeof citation.quote !== "string" ||
+    !citation.documentId ||
+    !citation.contentHash
+  )
+    return null;
+  const {
+    passageId,
+    documentId,
+    documentName,
+    contentHash,
+    quote,
+    quotedWords,
+    unsure,
+    pageChecked: _pageChecked,
+    verdictDocuments: _verdictDocuments,
+    ...rest
+  } = citation;
+  return {
+    ...rest,
+    passageId,
+    documentId,
+    documentName,
+    contentHash,
+    quote,
+    ...(quotedWords && { quotedWords }),
+    ...(unsure && unsure.length > 0 && { unsure }),
   };
 }
 
@@ -1423,12 +1467,14 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
     reason: ClaimCheckFailure,
     detail: string | null = null,
     detailDocumentId?: string,
+    evidence?: Citation | null,
   ): ClaimCheckResult => ({
     ...common,
     verdict: "not-checked",
     reason,
     detail,
     ...(detailDocumentId ? { detailDocumentId } : {}),
+    ...(evidence ? { evidence } : {}),
   });
   if (new Set(native.map((figure) => figure.id)).size !== native.length) return failed("malformed");
   const judged = outcomes.filter(({ part }) => part.verdict !== null && !part.kept);
@@ -1465,6 +1511,7 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
       failure.part.reason ?? "failed",
       failure.part.detail,
       failure.part.detailDocumentId,
+      cantCheckCitation(failure.part.evidence[0]),
     );
   // Only once every part judged is supported, as this reason's words say.
   if (!adverse && outcomes.some(({ part }) => leftOutByAssistant(part)))
@@ -1572,7 +1619,9 @@ export function partCitations(
         ? [figure.result.unsupported.quoted]
         : []),
     ]),
-    ...(part.remainder && "evidence" in part.remainder
+    ...(part.remainder &&
+    part.remainder.verdict !== "checking" &&
+    part.remainder.verdict !== "not-checked"
       ? [
           ...(part.remainder.evidence ? [part.remainder.evidence] : []),
           ...(part.remainder.unsupported?.quoted ? [part.remainder.unsupported.quoted] : []),
@@ -1581,7 +1630,9 @@ export function partCitations(
             ...(input.unitStatement ? [input.unitStatement.citation] : []),
           ]) ?? []),
         ]
-      : []),
+      : part.remainder?.verdict === "not-checked" && part.remainder.evidence
+        ? [part.remainder.evidence]
+        : []),
   ];
 }
 
@@ -1650,7 +1701,7 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
         detail: result.verdict === "not-checked" ? result.detail : null,
         ...(result.verdict === "not-checked" &&
           result.detailDocumentId && { detailDocumentId: result.detailDocumentId }),
-        evidence: null,
+        evidence: result.verdict === "not-checked" ? (result.evidence ?? null) : null,
         says: null,
         unsupported: null,
         calculation: null,

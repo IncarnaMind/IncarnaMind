@@ -1632,6 +1632,7 @@ async function main() {
         ...(hostOpts.workbookCellPageCap !== undefined
           ? { workbookCellPageCap: hostOpts.workbookCellPageCap }
           : {}),
+        ...(hostOpts.scanScript ? { scanScript: hostOpts.scanScript } : {}),
       });
     };
 
