@@ -3,12 +3,14 @@
  * from the lines skipped by their Block as the Note stands, so an entry edited, removed, moved out
  * of the list or checked as a sentence stops counting at once, and a later check that rewrites the
  * record keeps the count. An entry the User edits while the model answers, or after, is left out
- * only with the words the model was shown. In a Note made from a handed-over file, checked in its
- * conversation on the User's own AI, through the core's public interface.
+ * only with the words the model was shown, and the Check still ends: every line the page held is
+ * given back with its answer, or when no answer comes. In a Note made from a handed-over file,
+ * checked in its conversation on the User's own AI, through the core's public interface.
  */
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
+import type { UsageEventMessage } from "../../src/core/adapters";
 import { buildAgentShim } from "../helpers/agents";
 import { heading, note } from "../helpers/minds";
 import {
@@ -19,6 +21,8 @@ import {
   handedNote,
   PROSE,
   reader,
+  type Seen,
+  type Unanswered,
 } from "../helpers/referenceLists";
 
 beforeAll(async () => {
@@ -58,32 +62,49 @@ function rewrite(blocks: Y.XmlFragment, id: string, text: string): void {
 const linesOf = (entry: string, lines: readonly string[]) =>
   lines.filter((line) => entry.includes(line));
 
+/** The ids of the harbour report's entries, then of its list's heading. */
+type EntryIds = [aldridge: string, bhatia: string, cole: string, references: string];
+type WhileAnswering = (blocks: Y.XmlFragment, ids: EntryIds) => void;
+
 /**
  * A Note of the harbour report with its three entries, for its conversation to check, the model
  * naming every Block it is asked about; with `whileAnswering`, the User makes that change to the
- * Note's Blocks, by the entries' ids, while the model answers its first question about them.
+ * Note's Blocks while the model answers its first question about them. `options` are
+ * `handedNote`'s.
  */
-async function answeredWhile(whileAnswering: (blocks: Y.XmlFragment, ids: string[]) => void) {
+async function answeredWhile(
+  whileAnswering: WhileAnswering,
+  options: Parameters<typeof handedNote>[2] = {},
+) {
   const entries = [ALDRIDGE, BHATIA, COLE].map((line) => note(line));
-  const ids = entries.map((each) => String(each.attrs?.id));
+  const references = heading(1, "References");
+  const ids = [...entries, references].map((each) => String(each.attrs?.id)) as EntryIds;
   let edit: (() => Promise<void>) | null = null;
   const handed = await handedNote(
-    [
-      heading(1, "Harbour report"),
-      ...PROSE.map((line) => note(line)),
-      heading(1, "References"),
-      ...entries,
-    ],
+    [heading(1, "Harbour report"), ...PROSE.map((line) => note(line)), references, ...entries],
     async (asked) => {
       const now = edit;
       edit = null;
       await now?.();
       return every(asked);
     },
+    options,
   );
   edit = () => handed.change((blocks) => whileAnswering(blocks, ids));
   return { handed, ids };
 }
+
+/** What the last `report_check` of a check's runs gave. */
+const lastReport = ({ steps }: Seen) =>
+  (steps as { name: string; given: unknown }[]).filter(({ name }) => name === "report_check").at(-1)
+    ?.given;
+
+/** A report that ends a check gives the model the check's counts and what the User should look at. */
+const CHECKED = expect.objectContaining({ counts: expect.anything(), toLook: expect.anything() });
+
+/** The checks of the Note's conversation the usage data counted, and how each ended. */
+const checkRuns = (usage: readonly UsageEventMessage[]) =>
+  usage.filter(({ event }) => event === "check_run").map(({ properties }) => properties);
 
 /**
  * A Note of the harbour report with its three entries, checked once in its conversation; with
@@ -204,7 +225,7 @@ describe("the entries left out are counted as the Note stands (#4244)", () => {
   // protects=a sentence the User writes into an entry while the model answers about it is checked with its entry on that run, as before #4244, and the entries the User left alone are still left out; fails_when=the sentence, never shown to the model, is left out with the entry the model named
   test("a sentence written into an entry while the model answers is checked with its entry", async () => {
     const { handed } = await answeredWhile((blocks, [aldridge]) =>
-      rewrite(blocks, aldridge ?? "", `${ALDRIDGE} ${ADDED}`),
+      rewrite(blocks, aldridge, `${ALDRIDGE} ${ADDED}`),
     );
     try {
       expect(await handed.ask()).toMatchObject({ state: "landed" });
@@ -223,7 +244,7 @@ describe("the entries left out are counted as the Note stands (#4244)", () => {
   // protects=an entry the User deletes while the model answers about it is passed over, and the entries left are left out; fails_when=the report is refused or throws, or the entries left are checked
   test("an entry deleted while the model answers is passed over", async () => {
     const { handed } = await answeredWhile((blocks, [, bhatia]) =>
-      blocks.delete(placeOf(blocks, bhatia ?? ""), 1),
+      blocks.delete(placeOf(blocks, bhatia), 1),
     );
     try {
       expect(await handed.ask()).toMatchObject({ state: "landed" });
@@ -280,4 +301,98 @@ describe("the entries left out are counted as the Note stands (#4244)", () => {
       handed.close();
     }
   }, 60_000);
+});
+
+const WORD = ALDRIDGE.replace("Coastal Sediment Record", "Harbour Dredge Log");
+
+/** The User's edits while the model answers, and lines of the edited entries checked on that run. */
+const EDITS: { name: string; edit: WhileAnswering; checked: string[] }[] = [
+  {
+    name: "a word changed",
+    edit: (blocks, [aldridge]) => rewrite(blocks, aldridge, WORD),
+    checked: ["Harbour Dredge Log."],
+  },
+  {
+    name: "an entry deleted",
+    edit: (blocks, [, bhatia]) => blocks.delete(placeOf(blocks, bhatia), 1),
+    checked: [],
+  },
+  {
+    name: "two entries merged",
+    edit: (blocks, [aldridge, bhatia]) => {
+      blocks.delete(placeOf(blocks, bhatia), 1);
+      rewrite(blocks, aldridge, `${ALDRIDGE} ${BHATIA}`);
+    },
+    checked: ["Coastal Sediment Record.", "Harbour Dredging Survey."],
+  },
+  {
+    name: "an entry moved out of the list",
+    edit: (blocks, [, bhatia, , references]) => {
+      blocks.delete(placeOf(blocks, bhatia), 1);
+      blocks.insert(placeOf(blocks, references), [paragraph(bhatia, BHATIA)]);
+    },
+    checked: ["Harbour Dredging Survey."],
+  },
+  {
+    name: "a sentence added",
+    edit: (blocks, [aldridge]) => rewrite(blocks, aldridge, `${ALDRIDGE} ${ADDED}`),
+    checked: ["Coastal Sediment Record.", ADDED],
+  },
+];
+
+/** How a run leaves a question unanswered, as the test's name says it. */
+const UNANSWERED: Record<Unanswered, string> = {
+  leave: "walks away",
+  fail: "fails",
+  stop: "is stopped",
+};
+
+describe("a Check whose entries the User edits while the model answers ends finished (#4244)", () => {
+  for (const { name, edit, checked } of EDITS) {
+    // protects=every line a page asked about holds is given back with its answer, the edited entry's old lines too, so the entry is checked on that run and the Check ends: the last report gives its counts, and it is counted as done; fails_when=the old lines stay held, the last report gives no counts and the Check is never finished
+    test(`in the Note's conversation, ${name}`, async () => {
+      const usage: UsageEventMessage[] = [];
+      const { handed } = await answeredWhile(edit, { usage });
+      try {
+        expect(await handed.ask()).toMatchObject({ state: "landed" });
+        expect(handed.seen.asked).toEqual([ALDRIDGE, BHATIA, COLE]);
+        expect(handed.seen.drawn).toEqual(expect.arrayContaining(checked));
+        expect(lastReport(handed.seen)).toEqual(CHECKED);
+        expect(checkRuns(usage)).toEqual([
+          expect.objectContaining({ started_by: "conversation", outcome: "done" }),
+        ]);
+      } finally {
+        handed.close();
+      }
+    }, 60_000);
+  }
+
+  for (const [unanswered, how] of Object.entries(UNANSWERED) as [Unanswered, string][]) {
+    // protects=a question the run never answers, its entry edited meanwhile, holds none of its lines after the run: the next check asks about the list again and ends; fails_when=a line stays held, so the next check never asks about its entry or never ends
+    test(`a question never answered holds nothing after it: the run ${how}`, async () => {
+      const usage: UsageEventMessage[] = [];
+      const { handed } = await answeredWhile(
+        (blocks, [aldridge]) => rewrite(blocks, aldridge, WORD),
+        {
+          unanswered,
+          usage,
+        },
+      );
+      try {
+        await handed.ask();
+        expect(handed.seen.asked).toEqual([ALDRIDGE, BHATIA, COLE]);
+        expect(handed.counts().leftOut).toBe(0);
+        handed.seen.asked.length = 0;
+        handed.seen.steps.length = 0;
+
+        expect(await handed.ask()).toMatchObject({ state: "landed" });
+        expect(handed.seen.asked).toEqual([WORD, BHATIA, COLE]);
+        expect(lastReport(handed.seen)).toEqual(CHECKED);
+        expect(handed.counts().leftOut).toBe(3);
+        expect(checkRuns(usage).at(-1)).toMatchObject({ outcome: "done" });
+      } finally {
+        handed.close();
+      }
+    }, 60_000);
+  }
 });

@@ -7,6 +7,7 @@ import type { JSONContent } from "@tiptap/core";
 import { EditorState } from "@tiptap/pm/state";
 import { expect } from "vitest";
 import type * as Y from "yjs";
+import type { UsageDataSender, UsageEventMessage } from "../../src/core/adapters";
 import { MIND_SETTINGS_FIELD, type NoteTurnEvent, type OwnAiCheckEnd } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { sentencesToCheck } from "../../src/renderer/src/editor/healthCounts";
@@ -81,8 +82,8 @@ const newSeen = (): Seen => ({ steps: [], asked: [], drawn: [] });
 /**
  * Answers a check's pages as a model does: each sentence "not found", each question about the list
  * with `answer`, and a page that gives no sentence, or a report that hands on none, while some are
- * left is followed by a call for the next. With `leave`, it walks away after its first page,
- * reporting nothing.
+ * left is followed by a call for the next. With `leave`, it walks away after its first page, its
+ * answer made but reporting nothing.
  */
 async function answerPages(
   agent: Agent,
@@ -110,6 +111,7 @@ async function answerPages(
     if (!page.task) return;
     seen.drawn.push(...sentences.map(({ text }) => text));
     seen.asked.push(...(page.references ?? []).map(({ text }) => text));
+    const references = page.references && (await answer(page.references));
     if (leave) return;
     page = await take("report_check", {
       mindId,
@@ -119,10 +121,16 @@ async function answerPages(
         verdict: "not found",
         explanation: "The Documents don't say.",
       })),
-      ...(page.references && { references: await answer(page.references) }),
+      ...(references !== undefined && { references }),
     });
   }
 }
+
+/**
+ * How a check's first run ends after its first page, answering nothing: it walks away, it fails,
+ * or it runs on until the User stops it.
+ */
+export type Unanswered = "leave" | "fail" | "stop";
 
 /** The Note a run's prompt names, whether it checks a file or a Note's conversation asked. */
 const mindIdIn = (request: RunRequest) => request.prompt.match(/mindId: ([\w:-]+)/)?.[1] ?? "";
@@ -130,25 +138,61 @@ const mindIdIn = (request: RunRequest) => request.prompt.match(/mindId: ([\w:-]+
 /**
  * The Harbour log in "Coast", Claude Code connected to it, and a User with no model set up unless
  * `modelSetUp`; with `propose`, Claude Code may write in Notes, as a Note's conversation needs, and
- * each run ends saying `reply`.
+ * each run ends saying `reply`, the first as `unanswered` says when given. With `usage`, the User
+ * shares usage data, each event kept there.
  */
 async function harbour(
   answer: Answer,
-  { apart = 0, leave = false, propose = false, reply = "", modelSetUp = false } = {},
+  {
+    apart = 0,
+    unanswered,
+    propose = false,
+    reply = "",
+    modelSetUp = false,
+    usage,
+  }: {
+    apart?: number;
+    unanswered?: Unanswered | undefined;
+    propose?: boolean;
+    reply?: string;
+    modelSetUp?: boolean;
+    usage?: UsageEventMessage[] | undefined;
+  } = {},
 ) {
   const seen = newSeen();
   let started = 0;
+  let stopIt: () => Promise<void> = async () => undefined;
   const own = runner(async (agent, request) => {
     const first = started++ === 0;
     if (!first && apart > 0) await new Promise((resolve) => setTimeout(resolve, apart));
-    await answerPages(agent, mindIdIn(request), answer, seen, first && leave);
-    return { kind: "finished", reply };
+    const end = first ? unanswered : undefined;
+    await answerPages(agent, mindIdIn(request), answer, seen, end !== undefined);
+    if (end === "fail") return { kind: "failed", reason: "stalled" };
+    if (end === "stop") {
+      const stopped = new Promise((resolve) => {
+        request.signal.addEventListener("abort", resolve, { once: true });
+      });
+      await stopIt();
+      await stopped;
+    }
+    return { kind: "finished", reply: end === undefined ? reply : "" };
   });
+  const usageData: UsageDataSender | undefined = usage && {
+    service: { id: "https://analytics.example.com", name: "Analytics" },
+    testerBuild: false,
+    appVersion: "1.2.3",
+    setEnabled: () => undefined,
+    capture: (message) => {
+      usage.push(message);
+    },
+    captureOnce: () => undefined,
+  };
   const { core } = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi: own.adapter },
+    { ownAi: own.adapter, ...(usageData && { usageData }) },
     { modelSetUp },
   );
+  if (usage) await core.updatePrivacySettings({ usageData: true });
   const sources = await createSourceFolder();
   const [log] = await addAndProcess(core, [await writeSourceFile(sources, "Harbour log.md", LOG)]);
   if (!log) throw new Error("The log wasn't added.");
@@ -161,7 +205,11 @@ async function harbour(
     folderIds: [coast.id],
     propose,
   });
-  return { core, coast, sources, seen, own };
+  /** How the User stops the first run when it waits to be stopped. */
+  const stopWith = (stop: () => Promise<void>) => {
+    stopIt = stop;
+  };
+  return { core, coast, sources, seen, own, stopWith };
 }
 
 /** What a Note's or file's check left: the card's count, the sentences it counts and the marks. */
@@ -188,7 +236,10 @@ export async function checkFile(
   answer: Answer = reader,
   { apart = 0, leave = false }: { apart?: number; leave?: boolean } = {},
 ) {
-  const { core, coast, sources, seen, own } = await harbour(answer, { apart, leave });
+  const { core, coast, sources, seen, own } = await harbour(answer, {
+    apart,
+    ...(leave && { unanswered: "leave" as const }),
+  });
   const [report] = await addAndProcess(core, [
     await writeSourceFile(sources, "Report.md", `${paragraphs.join("\n\n")}\n`),
   ]);
@@ -229,17 +280,24 @@ export async function checkFile(
 /**
  * A Note made from a handed-over file, of `blocks`, in "Coast", for its conversation to check on
  * the User's own Claude Code, each question about its list answered with `answer`; with
- * `modelSetUp`, the User has a model of their own set up too.
+ * `modelSetUp`, the User has a model of their own set up too, with `unanswered` the first run ends
+ * so, and with `usage` the User shares usage data, each event kept there.
  */
 export async function handedNote(
   blocks: readonly JSONContent[],
   answer: Answer = every,
-  { modelSetUp = false } = {},
+  {
+    modelSetUp = false,
+    unanswered,
+    usage,
+  }: { modelSetUp?: boolean; unanswered?: Unanswered; usage?: UsageEventMessage[] } = {},
 ) {
-  const { core, coast, seen, own } = await harbour(answer, {
+  const { core, coast, seen, own, stopWith } = await harbour(answer, {
     propose: true,
     reply: "Checked.",
     modelSetUp,
+    unanswered,
+    usage,
   });
   core.on("consent.requested", (request) => {
     void core.respondToConsent(request.requestId, true);
@@ -258,9 +316,12 @@ export async function handedNote(
   });
   await client.settled();
   const turns: NoteTurnEvent[] = [];
+  let conversationId = "";
   core.on("agents.noteTurn", (turn) => {
+    conversationId = turn.conversationId;
     if (turn.state !== "working") turns.push(turn);
   });
+  stopWith(() => core.stopInNote(conversationId));
   return {
     core,
     client,
