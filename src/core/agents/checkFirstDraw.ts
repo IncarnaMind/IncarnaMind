@@ -66,7 +66,11 @@ export function claimSharedDraw(
     readonly checkFirstDrawFirstSessionOnly?: boolean;
     readonly workbookCellPageCap?: number;
   },
-): { limits: SharedDrawLimits; rollback: () => void } {
+): {
+  limits: SharedDrawLimits;
+  taskLimits: { most: number; workbookMost: number; oneTurnUpTo?: number };
+  rollback: () => void;
+} {
   const claimedFirst = !share.firstDrawClaimed;
   if (claimedFirst) share.firstDrawClaimed = true;
   const limits = sharedDrawLimits({
@@ -78,6 +82,11 @@ export function claimSharedDraw(
   });
   return {
     limits,
+    taskLimits: {
+      most: limits.proseMost,
+      workbookMost: limits.workbookMost,
+      ...(limits.oneTurnUpTo !== undefined && { oneTurnUpTo: limits.oneTurnUpTo }),
+    },
     rollback: () => {
       if (claimedFirst) share.firstDrawClaimed = false;
     },

@@ -7317,18 +7317,13 @@ export function createAgentAccess(
 
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
-      const { limits, rollback } = claimSharedDraw(share, draws, deps);
+      const { taskLimits, rollback } = claimSharedDraw(share, draws, deps);
       const drawn = deps.checkTask(
         mindId,
         checkReach(pairing),
         every,
         libraryVersionOf(pairing, mindId),
-        {
-          ...sharedTask,
-          most: limits.proseMost,
-          workbookMost: limits.workbookMost,
-          ...(limits.oneTurnUpTo !== undefined && { oneTurnUpTo: limits.oneTurnUpTo }),
-        },
+        { ...sharedTask, ...taskLimits },
       );
       if (!drawn.ok || drawn.value.sentences.length === 0) {
         rollback();
