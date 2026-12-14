@@ -281,12 +281,7 @@ import {
   sentenceSpansOf,
   sentenceTag,
 } from "./passageCites";
-import {
-  createPassageWindowFormatter,
-  excerpt,
-  memoizePassageWindow,
-  PASSAGE_CHARS,
-} from "./passageWindowFormat";
+import { createPassageWindowFormatter, excerpt, PASSAGE_CHARS } from "./passageWindowFormat";
 import {
   type DocumentHits,
   documentHits,
@@ -6213,7 +6208,7 @@ export function createAgentAccess(
       ? deps.citing.citeQuote(passage.passageId, sentence)
       : null;
 
-  const { formatPassageWindow, asResult, windowFor } = createPassageWindowFormatter({
+  const { formatPassageWindow, asResult, batchWindowFor } = createPassageWindowFormatter({
     passageReading,
     notCited: (id) => deps.notCited(id),
     indexPassage: (id, passageId, contentHash, text, place) =>
@@ -6253,7 +6248,7 @@ export function createAgentAccess(
       scope,
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
-      windowFor: memoizePassageWindow(windowFor),
+      windowFor: batchWindowFor(),
       refreshScope: () => {
         const pairing = deps.admit(pairingId);
         noteToCheck(pairing, mindId);

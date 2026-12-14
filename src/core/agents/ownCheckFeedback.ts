@@ -119,7 +119,12 @@ export function createOwnCheckFeedback(options: {
     seedInitial(total: number): ProgressFloor | undefined {
       if (!active || total <= 0) return undefined;
       progressFloor = monotonicProgress(progressFloor, { done: 0, total });
-      return emitProgress(progressFloor);
+      // `OwnAiCheckStart`, `agents.ownCheckStarted`, and `listRunningChecks()` already carry
+      // `0 / total` at start; leave `agents.ownCheckProgress` for tool/land syncs so callers
+      // that learn `targetId` from `core.checkItem` still receive `0 / total` on draw 0 with no
+      // duplicate event (#4036, #4374).
+      options.publishObservation(progressFloor);
+      return progressFloor;
     },
     currentProgress(): ProgressFloor | undefined {
       return progressFloor;

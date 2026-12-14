@@ -21,6 +21,7 @@ import type {
 } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { buildAgentShim } from "../helpers/agents";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import {
@@ -222,7 +223,6 @@ describe("background Check first draw, early checking marks, and immediate progr
     const reportGate = gate();
     const earlyEvents: MindCheckEarly[] = [];
     const startedEvents: OwnAiCheckStarted[] = [];
-    const progressBeforeDraw0: OwnAiCheckProgress[] = [];
     let progressAfterLandBeforeReturn: OwnAiCheckProgress | undefined;
 
     const lines = STATIONS.slice(0, 10);
@@ -274,8 +274,9 @@ describe("background Check first draw, early checking marks, and immediate progr
     env.core.on("mindCheck.early", (ev) => {
       if (ev.mindId === mindIdRef) earlyEvents.push(ev);
     });
+    const progressOnDraw0: OwnAiCheckProgress[] = [];
     const unsubPre = env.core.on("agents.ownCheckProgress", (ev) => {
-      if (ev.mindId === mindIdRef) progressBeforeDraw0.push(ev);
+      if (ev.mindId === mindIdRef) progressOnDraw0.push(ev);
     });
 
     const startRes = await env.core.checkItem({ item: { kind: "note", mindId: env.mindId } });
@@ -289,18 +290,19 @@ describe("background Check first draw, early checking marks, and immediate progr
       }),
     );
     expect(startedEvents[0]?.progress).toEqual({ done: 0, total: lines.length });
-    expect(progressBeforeDraw0[0]).toEqual(
-      expect.objectContaining({ mindId: env.mindId, done: 0, total: lines.length }),
-    );
     expect((await env.core.listRunningChecks()).ownAi[0]?.progress).toEqual({
       done: 0,
       total: lines.length,
     });
-    unsubPre();
 
-    // Release draw 0 and verify mindCheck.early holds sentence 1 (also hydrated via listRunningChecks) while Yjs still has 0 marks.
+    // Release draw 0 and verify agents.ownCheckProgress emits 0/total once, while mindCheck.early
+    // holds sentence 1 (also hydrated via listRunningChecks) and Yjs still has 0 marks.
     startGate.open();
     await draw0Seen.shut;
+    expect(progressOnDraw0).toEqual([
+      expect.objectContaining({ mindId: env.mindId, done: 0, total: lines.length }),
+    ]);
+    unsubPre();
     expect(earlyEvents.at(-1)?.sentences).toHaveLength(1);
     expect(earlyEvents.at(-1)?.sentences[0]?.text).toBe(lines[0]);
     const midRun = await env.core.listRunningChecks();
@@ -469,5 +471,90 @@ describe("background Check first draw, early checking marks, and immediate progr
     expect(
       claimSpans(readMind(clientB), null).map((span) => [span.sentence.text, span.check.state]),
     ).toEqual(linesB.map((line) => [line, "supported"]));
+  }, 60_000);
+
+  // protects=a new file Check reports 0/N immediately in checkItem/ownCheckStarted/listRunningChecks AND still emits 0/N on agents.ownCheckProgress when the first check_mind_yourself completes after checkItem returns targetId, without duplicating on report_check return (#4036, #4374); fails_when=post-start ownCheckProgress listeners keyed by targetId miss 0/N or receive duplicate done/total events
+  it("reports 0/N at start and on first draw for a new file Check without duplicating report_check progress", async () => {
+    const firstDrawGate = gate();
+    const afterFirstDraw = gate();
+    let targetId = "";
+    const progressByTarget: { done: number; total: number }[] = [];
+    const startedEvents: OwnAiCheckStarted[] = [];
+    let progressAfterDraw0: { done: number; total: number } | undefined;
+
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      await firstDrawGate.shut;
+      const first = await called(agent, "check_mind_yourself", { mindId });
+      progressAfterDraw0 = progressByTarget.at(-1);
+      afterFirstDraw.open();
+
+      let given = first.given;
+      while ((given.sentences ?? []).length > 0 && given.task) {
+        const rep = await called(agent, "report_check", {
+          mindId,
+          task: given.task,
+          results: supportedFrom(given),
+        });
+        given = rep.given;
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const env = await written(run.adapter, STATIONS.slice(0, 1), { log: LOG.slice(0, 6) });
+    const folderId = (await env.core.listMinds()).find((m) => m.id === env.mindId)?.folderId;
+    if (!folderId) throw new Error("Expected folder for test Note.");
+    const sources = await createSourceFolder();
+    const fileLines = STATIONS.slice(0, 4);
+    const filePath = await writeSourceFile(sources, "Harbour-Brief.md", fileLines.join("\n\n"));
+    const [fileDoc] = await addAndProcess(env.core, [filePath]);
+    if (!fileDoc) throw new Error("Expected file Document to process.");
+    await env.core.assignDocumentGroup(fileDoc.id, folderId);
+
+    env.core.on("agents.ownCheckStarted", (ev) => startedEvents.push(ev));
+    env.core.on("agents.ownCheckProgress", (ev) => {
+      if (ev.mindId === targetId) progressByTarget.push({ done: ev.done, total: ev.total });
+    });
+    const fileEnded = new Promise<OwnAiCheckEnd>((resolve) => {
+      const off = env.core.on("agents.ownCheck", (ev) => {
+        if (ev.mindId === targetId) {
+          off();
+          resolve(ev);
+        }
+      });
+    });
+
+    const started = await env.core.checkItem({
+      item: { kind: "file", documentId: fileDoc.id, contentHash: fileDoc.contentHash },
+    });
+    expect(started).toEqual(
+      expect.objectContaining({
+        kind: "own-ai",
+        start: expect.objectContaining({
+          kind: "started",
+          progress: { done: 0, total: 4 },
+        }),
+      }),
+    );
+    if (started.kind !== "own-ai") throw new Error("Expected own-ai start for file.");
+    targetId = started.targetId;
+    expect(startedEvents.find((ev) => ev.mindId === targetId)?.progress).toEqual({
+      done: 0,
+      total: 4,
+    });
+    expect(
+      (await env.core.listRunningChecks()).ownAi.find((ev) => ev.mindId === targetId)?.progress,
+    ).toEqual({ done: 0, total: 4 });
+
+    firstDrawGate.open();
+    await afterFirstDraw.shut;
+    expect(progressAfterDraw0).toEqual({ done: 0, total: 4 });
+
+    expect((await fileEnded).outcome).toBe("landed");
+    expect(progressByTarget).toEqual([
+      { done: 0, total: 4 },
+      { done: 3, total: 4 },
+      { done: 4, total: 4 },
+    ]);
   }, 60_000);
 });

@@ -198,6 +198,10 @@ export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
       formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
     windowFor: (passage: WindowedPassage, terms: readonly string[]) =>
       searchPassageWindow(deps, passage, terms),
+    batchWindowFor: () =>
+      memoizePassageWindow((passage: WindowedPassage, terms: readonly string[]) =>
+        searchPassageWindow(deps, passage, terms),
+      ),
   };
 }
 /** Memoizes `(terms, passage)` window lookups across one `withPassages` batch. */
