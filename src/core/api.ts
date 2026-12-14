@@ -565,14 +565,17 @@ export interface CreateMindInput {
  * - 70: `claimCheck` marks in `not-checked` state may carry located `cant-check` `evidence`
  *   (with `checkReason: "unsure-word" | "no-text" | "picture"` and `unsure`), `reason` values
  *   `"unsure-word"`, `"no-text"` and `"document-removed"`, and JSON-encoded unsure stretches in
- *   `detail` (#4346); supported `claimCheck` marks may also carry `replaced` (confirmed quotes
- *   from older dated Documents set aside by a newer dated Document, #4376). An older build's
- *   schema and readers drop those reasons, clear `evidence` on `not-checked` marks, and strip
- *   `unsure` and `replaced` on write, so it opens these Notes read-only. Older content is version
- *   69 content as it is: `not-checked` marks without `evidence` and older reasons read as before,
- *   and supported marks without `replaced` show no explanation.
+ *   `detail` (#4346). An older build's `readCheckBasis` and `readClaimParts` drop those reasons,
+ *   clear `evidence` on `not-checked` marks, and strip `unsure` on write, so it opens these Notes
+ *   read-only. Older content is version 69 content as it is: `not-checked` marks without `evidence`
+ *   and older reasons read as before.
+ * - 71: supported `claimCheck` marks may carry `replaced` (confirmed quotes from older dated
+ *   Documents set aside by a newer dated Document, paired with the mark's stored `says`
+ *   explanation, #4376). A version-70 build's `claimCheck` mark schema and `readCheckBasis` don't
+ *   know `replaced` and would strip it on write, so it opens these Notes read-only. Older content
+ *   is version 70 content as it is: supported marks without `replaced` show no explanation.
  */
-export const CONTENT_SCHEMA_VERSION = 70;
+export const CONTENT_SCHEMA_VERSION = 71;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
