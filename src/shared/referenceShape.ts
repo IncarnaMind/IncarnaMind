@@ -25,8 +25,16 @@ const MORE_AUTHORS = /^(?:et al|\p{Lu}[\p{L}'’-]*,?\s+(?:and|&)\s+\p{Lu})$/u;
 const YEAR_ALONE = /^(?:\(.*\)|(?:1[5-9]|20)\d\d[a-z]?|n\.\s?d\.?)[.,;:]?$/u;
 /** A year in brackets going straight on into words, as "Smith, J. (2025) reported" or "张三 (2025) 报告称" does. */
 const YEAR_RUNS_ON = /\((?:1[5-9]|20)\d\d[a-z]?\)\s*[\p{Ll}\p{Script=Han}]/u;
-/** Initials and a name going straight on into words, as "J. Smith reported" does. */
-const NAME_RUNS_ON = /^(?:\p{Lu}\.[\s-]*)+\p{Lu}[\p{L}'’-]+\s+(?!(?:and|et al)\b)\p{Ll}/u;
+/**
+ * An author as a sentence names one: "J. Smith", "John A. Smith". A one-author AMA entry, "Cole M.
+ * Harbour dredging survey.", reads alike, so it is looked up and checked as a sentence.
+ */
+const AUTHOR = "(?:\\p{Lu}[\\p{L}'’-]+\\s+)?(?:\\p{Lu}\\.[\\s-]*)+\\p{Lu}[\\p{L}'’-]+";
+/** Authors going straight on into words: "J. Smith reported", "J. Smith and K. Jones reported". */
+const NAME_RUNS_ON = new RegExp(
+  `^(?:${AUTHOR}(?:,\\s*(?:and\\s+)?|\\s+(?:and|&)\\s+))*${AUTHOR}\\s+(?!(?:and|et al)\\b)\\p{Ll}`,
+  "u",
+);
 
 /** The parts after an entry's authors that hold words, a year or a date alone left out. */
 function partsAfterAuthors(text: string): string[] {
@@ -46,19 +54,20 @@ function partsAfterAuthors(text: string): string[] {
 }
 
 /**
- * Whether a line has an entry's parts (#4244): two after its authors, and its names, or its year
- * in brackets, not going straight on into words as a sentence's do: "Smith, J. reviewed",
- * "J. Smith reported", "Smith, J. (2025) reported". A sentence of two, or one with an
+ * Whether a line's names, or its year in brackets, go straight on into words as a sentence's do
+ * (#4244): "J. Smith reported", "Smith, J. (2025) reported", "张三, 李四 (2025) 报告称".
+ */
+export const runsOnAsSentence = (text: string): boolean =>
+  YEAR_RUNS_ON.test(text) || NAME_RUNS_ON.test(text);
+
+/**
+ * Whether a line has an entry's parts (#4244): two after its authors, the first not going on from
+ * the names in lower case, as "Smith, J. reviewed" does. A sentence of two, or one with an
  * abbreviation, still has an entry's parts after "(2025).": the model's answer tells those.
  */
 export const hasEntryParts = (text: string): boolean => {
   const parts = partsAfterAuthors(text);
-  return (
-    parts.length >= 2 &&
-    !/^\p{Ll}/u.test(parts[0] ?? "") &&
-    !YEAR_RUNS_ON.test(text) &&
-    !NAME_RUNS_ON.test(text)
-  );
+  return parts.length >= 2 && !/^\p{Ll}/u.test(parts[0] ?? "");
 };
 
 /** "[]", "." or ")": how a numbered entry is numbered. */

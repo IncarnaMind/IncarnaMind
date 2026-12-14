@@ -28,7 +28,7 @@ const PAPER = [
   "Marlowe, T. (2019). Quantum gradient folding in recurrent attention lattices. J. Imagined Results, 4.",
   "Brown, T., et al. (2020). Language models are few-shot learners. Advances in NeurIPS, 33.",
 ];
-/** Sentences that name an author and a year: the first four from the PR, the next five from its review. */
+/** Sentences that name an author and a year: the first four from the PR, the others from its reviews. */
 const SENTENCES = [
   "J. Smith reported that 511 vessels called at Berth 1 in 2025.",
   "J. Smith reviewed the harbour data for 2025 and found 511 calls at Berth 1.",
@@ -43,11 +43,18 @@ const SENTENCES = [
   "Smith, J. reviewed the 2025 harbour data. Further calls are expected in 2026.",
   "J. Smith and K. Jones reported in 2025 that 511 vessels called at Berth 1.",
   "Smith, J. et al. reported in 2025 that 511 vessels called at Berth 1.",
+  "John A. Smith reported that 511 vessels called at Berth 1 in 2025. Berth 2 dredging finished in May.",
+  "John A. Smith reported approx. 511 vessels called at Berth 1 in 2025.",
+  "J. Smith and K. Jones reported 511 vessels in 2025. Berth 2 was dredged in May.",
+  "J. Smith and K. Jones reported approx. 511 vessels in 2025.",
+  "J. Smith reported in 2025 that 511 vessels called at Berth 1 (see doi:10.5555/harbour.2025).",
+  "Smith, J. (2025) reported that 511 vessels called at Berth 1 (arXiv:2501.00001).",
 ];
 const ZH_SENTENCES = [
   "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。",
   "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。此后船只数量有所下降。预计 2026 年将继续增长。",
   "张三, 李四 2025 年报告称 511 艘船停靠一号泊位。此后船只数量有所下降。预计 2026 年将继续增长。",
+  "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位，详见 arXiv:2501.00001。",
 ];
 const LATER = "李四, 王五 (2024) 发现二号泊位的疏浚已于五月完成。";
 
@@ -296,6 +303,147 @@ export const ENTRY_CASES: readonly ListCase[] = [
     ["张三, 李四. 海岸小部件的分布研究[J].", "海洋科学, 2019, 12(3): 1-10.", ZB],
     [0, 1, 2],
     [],
+  ],
+  [
+    "unnumbered IEEE, a quoted title",
+    "References",
+    [
+      'A. Aldridge, "Coastal sediment record," J. Marit. Stud., vol. 14, no. 2, pp. 45-62, 2001.',
+      'B. Bhatia, "Harbour dredging survey," Ocean Journal, vol. 8, no. 1, pp. 10-22, 2004.',
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "Nature and Science, et al. and the year last",
+    "References",
+    [
+      "Aldridge, A. et al. Coastal sediment record. Nature 409, 45-62 (2001).",
+      "Bhatia, B. et al. Harbour dredging survey. Science 312, 10-22 (2004).",
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "Springer LNCS, a colon after the initials",
+    "References",
+    [
+      "Schmidhuber, J.: Long short-term memory. Neural Computation 9(8), 1735-1780 (1997).",
+      "van der Maaten, L., Hinton, G.: Visualizing data using t-SNE. JMLR 9, 2579-2605 (2008).",
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "ACS",
+    "References",
+    [
+      "Aldridge, A.; Bhatia, B. Coastal Sediment Record. J. Marit. Stud. 2001, 14 (2), 45-62.",
+      "Cole, M.; Diaz, D. Harbour Dredging Survey. Ocean J. 2004, 8 (1), 10-22.",
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    'AMA, a one-word journal, one author read as "Cole M. Harbour" going on into words',
+    "References",
+    [
+      "Aldridge A, Bhatia B. Coastal sediment record. Nature. 2001;14(2):45-62.",
+      "Cole M. Harbour dredging survey. Science. 2004;8(1):10-22.",
+    ],
+    [0, 1],
+    [],
+  ],
+  [
+    "Chicago notes and bibliography, question-mark titles",
+    "Bibliography",
+    [
+      'Aldridge, Anne. "Does Coastal Sediment Shift?" Journal of Maritime Studies 14, no. 2 (2001): 45-62.',
+      'Bhatia, Bina. "Why Do Harbours Silted Up?" Ocean Journal 8, no. 1 (2004): 10-22.',
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "APA with an edition",
+    "References",
+    [
+      "Aldridge, A. (2001). Coastal sediment record (2nd ed.). Maritime Press.",
+      "Bhatia, B. (2004). Harbour dredging survey (3rd ed.). Ocean Press.",
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "APA, books with a subtitle",
+    "References",
+    [
+      "Aldridge, A. (2001). Coastal sediment: A global record. Maritime Press.",
+      "Bhatia, B. (2004). Harbour dredging: Methods and results. Ocean Press.",
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "a PDF's APA entry, its DOI on the next line",
+    "References",
+    [
+      "Aldridge, A. (2001). Does coastal sediment shift? Maritime Press.",
+      "https://doi.org/10.5555/jms.2001.1",
+      B,
+    ],
+    [0, 2],
+    [0, 1, 2],
+  ],
+  [
+    "accented names",
+    "References",
+    [
+      "Müller, K.-R., & Rätsch, G. (2001). An introduction to kernel-based learning. IEEE Trans. Neural Netw., 12(2), 181-201.",
+      "Léon, P., & Café, M. (2004). Étude côtière. Presses Universitaires, 8(1), 10-22.",
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "organisations as authors, no full stop before the year",
+    "References",
+    [
+      "World Health Organization (2020). Global report on ports. Geneva: WHO Press.",
+      "International Maritime Organization (2021). Harbour safety review. London: IMO Press.",
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "APA, one-word titles and journals",
+    "References",
+    [
+      "Aldridge, A. (2001). Tides. Nature, 409, 45-62.",
+      "Bhatia, B. (2004). Dredging. Science, 312, 10-22.",
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "Harvard, a comma inside and outside the quotes",
+    "References",
+    [
+      "Aldridge, A. (2001) 'Coastal sediment record,' Journal of Maritime Studies, 14(2), 45-62.",
+      "Bhatia, B. (2004) 'Harbour dredging survey', Ocean Journal, 8(1), 10-22.",
+    ],
+    [0, 1],
+    [0, 1],
+  ],
+  [
+    "GB/T 7714, English titles and no [J]",
+    "参考文献",
+    [
+      "张三, 李四. Coastal sediment record. 海洋科学, 2019, 12(3): 1-10.",
+      "王五. Harbour dredging survey. 港口工程, 2020, 5(1): 20-28.",
+    ],
+    [0, 1],
+    [0, 1],
   ],
 ];
 

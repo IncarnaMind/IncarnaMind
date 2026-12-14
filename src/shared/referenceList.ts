@@ -4,7 +4,13 @@
  * of prose. Read by the core to check the list, and by the editor to offer
  * the check, so both count the same entries.
  */
-import { AUTHORS_GO_ON, hasEntryParts, NUMBER_START, outOfNumbering } from "./referenceShape";
+import {
+  AUTHORS_GO_ON,
+  hasEntryParts,
+  NUMBER_START,
+  outOfNumbering,
+  runsOnAsSentence,
+} from "./referenceShape";
 import { ARXIV_ID, normalizeDoi } from "./references";
 
 const HEADING =
@@ -183,12 +189,14 @@ export function titleOf(reference: string): string | null {
 
 /**
  * Whether an entry without a number reads as one by its shape too (#4244), as a sentence that
- * names an author and a year doesn't: a DOI, an arXiv number or a web address, or an entry's parts,
- * its title and where it was published, wherever its year stands.
+ * names an author and a year doesn't: its names and its year in brackets don't run on into words,
+ * even beside a DOI or an arXiv number, and it holds a DOI, an arXiv number or a web address, or an
+ * entry's parts, its title and where it was published, wherever its year stands.
  */
 const shapedAsEntry = (text: string) =>
-  [DOI_IN_TEXT, ARXIV_IN_TEXT, WEB_ADDRESS].some((mark) => mark.test(text)) ||
-  hasEntryParts(joinBrokenDoi(text));
+  !runsOnAsSentence(text) &&
+  ([DOI_IN_TEXT, ARXIV_IN_TEXT, WEB_ADDRESS].some((mark) => mark.test(text)) ||
+    hasEntryParts(joinBrokenDoi(text)));
 
 /** A web page, which Crossref doesn't hold, would read as "not found". */
 function isCheckable(reference: string): boolean {

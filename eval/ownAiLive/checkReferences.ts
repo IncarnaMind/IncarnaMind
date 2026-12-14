@@ -1,8 +1,10 @@
 /**
  * `check-references` shape for `npm run eval:live:profile` (#4244): a file's Check, as its Check
- * button runs it on the User's own AI, of a report that ends in forty references and of the same
- * report without them, in English and Simplified Chinese. For each: seconds, requests to the
- * model, the sentences marked, the entries judged as sentences and the entries left out.
+ * button runs it on the User's own AI, of a report that ends in forty references, of the same
+ * report without them, and of one whose list holds two entries and three sentences naming an
+ * author and a year, in English and Simplified Chinese. For each: seconds, requests to the model,
+ * the sentences marked, the entries judged as sentences, the entries left out, and how many of the
+ * three sentences were left out as entries.
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -27,7 +29,8 @@ import type { LiveCoreHost } from "./hostTypes";
 
 const mindSchema = getSchema(noteExtensions());
 
-type ReferenceFile = "forty-references" | "no-references";
+const FILES = ["forty-references", "no-references", "entries-and-sentences"] as const;
+type ReferenceFile = (typeof FILES)[number];
 
 interface Pack {
   folder: string;
@@ -36,6 +39,8 @@ interface Pack {
   prose: readonly string[];
   heading: string;
   entries: readonly string[];
+  /** Sentences that name an author and a year, which a Check must never leave out (#4244). */
+  sentences: readonly string[];
 }
 
 const EN_TOPICS = [
@@ -135,6 +140,11 @@ const PACKS: Record<PromptLang, Pack> = {
     ],
     heading: "References",
     entries: Array.from({ length: 40 }, (_, at) => enEntry(at)),
+    sentences: [
+      "Smith, J. (2025). The harbour handled 511 vessels at Berth 1. Further calls are expected in 2026.",
+      "John A. Smith reported approx. 511 vessels called at Berth 1 in 2025.",
+      "J. Smith reported in 2025 that 511 vessels called at Berth 1 (see doi:10.5555/harbour.2025).",
+    ],
   },
   zh: {
     folder: "港口报告",
@@ -165,6 +175,11 @@ const PACKS: Record<PromptLang, Pack> = {
     ],
     heading: "参考文献",
     entries: Array.from({ length: 40 }, (_, at) => zhEntry(at)),
+    sentences: [
+      "张三, 李四. 2025 年报告称 511 艘船停靠一号泊位[注1]。",
+      "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位，详见 arXiv:2501.00001。",
+      "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。此后船只数量有所下降。预计 2026 年将继续增长。",
+    ],
   },
 };
 
@@ -179,6 +194,8 @@ export interface ReferenceFileRun {
   sentencesMarked: number;
   entriesJudged: number;
   entriesLeftOut: number;
+  /** Of the list's three sentences, how many the Check left out as entries: none, if it is right. */
+  sentencesLeftOut: number;
   errors: string[];
 }
 
@@ -194,15 +211,24 @@ export interface CheckReferencesReport {
   runs: ReferenceFileRun[];
 }
 
-const reportText = (pack: Pack, file: ReferenceFile) =>
-  [
+const listOf = (pack: Pack, file: ReferenceFile) =>
+  file === "forty-references"
+    ? pack.entries
+    : file === "entries-and-sentences"
+      ? [...pack.entries.slice(0, 2), ...pack.sentences]
+      : [];
+
+const reportText = (pack: Pack, file: ReferenceFile) => {
+  const list = listOf(pack, file);
+  return [
     `# ${pack.title}`,
     ...pack.prose,
-    ...(file === "forty-references" ? [`## ${pack.heading}`, ...pack.entries] : []),
+    ...(list.length ? [`## ${pack.heading}`, ...list] : []),
   ].join("\n\n");
+};
 
 /** What the file's check document shows: its marks, the entries judged and the entries left out. */
-function readCheck(state: Uint8Array, entries: readonly string[]) {
+function readCheck(state: Uint8Array, entries: readonly string[], sentences: readonly string[]) {
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, state);
@@ -212,10 +238,19 @@ function readCheck(state: Uint8Array, entries: readonly string[]) {
     );
     const marked = claimSpans(root, null).map(({ sentence }) => sentence.text.trim());
     const judged = entries.filter((entry) => marked.some((text) => entry.includes(text)));
+    const skipped = mindCheckOf(doc)?.skipped ?? [];
+    const leftOutBlocks = new Set(skipped.map((key) => key.split(":")[0]));
+    let sentencesLeftOut = 0;
+    root.descendants((node) => {
+      const left = leftOutBlocks.has(String(node.attrs.id));
+      if (node.isTextblock && left && sentences.includes(node.textContent)) sentencesLeftOut += 1;
+      return !node.isTextblock;
+    });
     return {
       sentencesMarked: marked.length,
       entriesJudged: judged.length,
-      entriesLeftOut: referencesLeftOutOf(root, mindCheckOf(doc)?.skipped ?? []),
+      entriesLeftOut: referencesLeftOutOf(root, skipped),
+      sentencesLeftOut,
     };
   } finally {
     doc.destroy();
@@ -239,10 +274,7 @@ export async function runCheckReferencesRepeat(options: {
   let added = 0;
   for (const lang of options.langs) {
     const pack = PACKS[lang];
-    const files: ReferenceFile[] =
-      repeat % 2 === 1
-        ? ["forty-references", "no-references"]
-        : ["no-references", "forty-references"];
+    const files = FILES.map((_, at) => FILES[(at + repeat) % FILES.length] ?? "no-references");
     const paths = [join(options.docsDir, `${lang}-r${repeat}-${pack.log.filename}`)];
     await writeFile(paths[0] ?? "", pack.log.content, "utf8");
     for (const file of files) {
@@ -297,7 +329,8 @@ export async function runCheckReferencesRepeat(options: {
       const stats = sumTokensFromWire((await readWireLines(wireOut)).slice(wireStart));
       const trace = await readLatestCheckTracePrompt(runDataDir, since);
       const state = documentId ? await host.readFileCheckState(documentId) : null;
-      const entries = file === "forty-references" ? pack.entries : [];
+      const list = listOf(pack, file);
+      const sentences = list.filter((line) => pack.sentences.includes(line));
       runs.push({
         repeat,
         lang,
@@ -307,8 +340,12 @@ export async function runCheckReferencesRepeat(options: {
         tokensIn: stats.tokensIn,
         tokensOut: stats.tokensOut,
         ...(state
-          ? readCheck(state, entries)
-          : { sentencesMarked: 0, entriesJudged: 0, entriesLeftOut: 0 }),
+          ? readCheck(
+              state,
+              list.filter((line) => !sentences.includes(line)),
+              sentences,
+            )
+          : { sentencesMarked: 0, entriesJudged: 0, entriesLeftOut: 0, sentencesLeftOut: 0 }),
         errors,
       });
     }
@@ -326,7 +363,7 @@ const median = (values: readonly number[]) => {
 
 export function renderCheckReferencesMarkdown(report: CheckReferencesReport): string {
   const cells = report.langs.flatMap((lang) =>
-    (["forty-references", "no-references"] as const).map((file) => ({
+    FILES.map((file) => ({
       lang,
       file,
       runs: report.runs.filter((run) => run.lang === lang && run.file === file),
@@ -339,20 +376,20 @@ export function renderCheckReferencesMarkdown(report: CheckReferencesReport): st
     "",
     "## Medians",
     "",
-    "| Lang | File | Seconds | AI requests | Sentences marked | Entries judged | Entries left out |",
-    "|---|---|---:|---:|---:|---:|---:|",
+    "| Lang | File | Seconds | AI requests | Sentences marked | Entries judged | Entries left out | Sentences left out |",
+    "|---|---|---:|---:|---:|---:|---:|---:|",
     ...cells.map(
       ({ lang, file, runs }) =>
-        `| ${lang} | ${file} | ${median(runs.map((run) => run.wallSec)).toFixed(1)} | ${median(runs.map((run) => run.aiRequests))} | ${median(runs.map((run) => run.sentencesMarked))} | ${median(runs.map((run) => run.entriesJudged))} | ${median(runs.map((run) => run.entriesLeftOut))} |`,
+        `| ${lang} | ${file} | ${median(runs.map((run) => run.wallSec)).toFixed(1)} | ${median(runs.map((run) => run.aiRequests))} | ${median(runs.map((run) => run.sentencesMarked))} | ${median(runs.map((run) => run.entriesJudged))} | ${median(runs.map((run) => run.entriesLeftOut))} | ${median(runs.map((run) => run.sentencesLeftOut))} |`,
     ),
     "",
     "## Runs",
     "",
-    "| Repeat | Lang | File | Seconds | AI requests | Tokens in | Tokens out | Marked | Judged | Left out | Errors |",
-    "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
+    "| Repeat | Lang | File | Seconds | AI requests | Tokens in | Tokens out | Marked | Judged | Left out | Sentences left out | Errors |",
+    "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ...report.runs.map(
       (run) =>
-        `| ${run.repeat} | ${run.lang} | ${run.file} | ${run.wallSec} | ${run.aiRequests} | ${run.tokensIn ?? "—"} | ${run.tokensOut ?? "—"} | ${run.sentencesMarked} | ${run.entriesJudged} | ${run.entriesLeftOut} | ${run.errors.join("; ") || "—"} |`,
+        `| ${run.repeat} | ${run.lang} | ${run.file} | ${run.wallSec} | ${run.aiRequests} | ${run.tokensIn ?? "—"} | ${run.tokensOut ?? "—"} | ${run.sentencesMarked} | ${run.entriesJudged} | ${run.entriesLeftOut} | ${run.sentencesLeftOut} | ${run.errors.join("; ") || "—"} |`,
     ),
     "",
   ].join("\n");
