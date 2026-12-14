@@ -40,14 +40,16 @@ export function createLanguageScanner(db: Database): LanguageScanner {
   }
 
   function warmBatch(uncached: readonly { id: string; content_hash: string }[]): void {
-    const want = new Set(uncached.map((row) => row.id));
     const samples = new Map<string, string[]>();
+    const wantedIds = JSON.stringify(uncached.map((row) => row.id));
     for (const passage of db.all<{ document_id: string; text: string }>(
       `SELECT document_id, substr(text, 1, ?) AS text FROM passages
-       WHERE deleted_at IS NULL AND position < ? ORDER BY document_id, position`,
-      [BigInt(LANGUAGE_SAMPLE_CHARACTERS), BigInt(LANGUAGE_SAMPLE_PASSAGES)],
+       WHERE deleted_at IS NULL
+         AND document_id IN (SELECT value FROM json_each(?))
+         AND position < ?
+       ORDER BY document_id, position`,
+      [BigInt(LANGUAGE_SAMPLE_CHARACTERS), wantedIds, BigInt(LANGUAGE_SAMPLE_PASSAGES)],
     )) {
-      if (!want.has(passage.document_id)) continue;
       const list = samples.get(passage.document_id);
       if (list) list.push(passage.text);
       else samples.set(passage.document_id, [passage.text]);

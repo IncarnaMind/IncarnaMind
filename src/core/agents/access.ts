@@ -10867,6 +10867,7 @@ export function createAgentAccess(
           scopeLanguages: deps.searchableLanguages?.(allOpenMode ? undefined : searchedNow) ?? [],
           matchedDocuments: searched.matchedDocuments,
           unmatchedCount: searched.unmatched.length,
+          language: deps.language(),
           t,
         });
         const buildSearch = createSearchResultBuilder({
