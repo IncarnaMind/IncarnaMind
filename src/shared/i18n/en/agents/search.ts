@@ -14,6 +14,8 @@ export const messages = {
   "agents.search.noDocumentHoldsAll":
     "No single Document holds {words} together; these results match only some of them.",
   "agents.search.noWordsHeld": "No Document searched holds {words}.",
+  "agents.search.otherLanguages":
+    "Documents in scope are in {languages}. Search matches best in a Document’s own language — search again translated into their language.",
   "agents.search.pastEnd": "Page {page} is past the last page of results, page {last}.",
   "agents.search.someWordsMissing":
     "No Document searched holds {words}; these results match only the other words.",
