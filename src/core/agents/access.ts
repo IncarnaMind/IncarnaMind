@@ -222,6 +222,7 @@ import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } f
 import {
   extractCitationTokens,
   findInlineQuoteTags,
+  type InlineScanOptions,
   type ParsedInlineTag,
   parseSentenceHandle,
   rewriteInlineQuoteTags,
@@ -381,6 +382,7 @@ import {
   sizesAdded,
 } from "./resultBound";
 import * as revise from "./reviseProposal";
+import { scopeLanguageHint } from "./searchLanguages";
 import { createSearchResultBuilder, prioritizePartials, searchPageMore } from "./searchNotes";
 import {
   addCoveredRange,
@@ -471,6 +473,8 @@ export interface AgentSearchResult {
   matched?: { passages: number; documents: number };
   /** The words of the search that no Document searched holds (#3989). */
   unmatched?: string[];
+  /** Languages of the Documents searched when scope includes another language than the query's (#3989). */
+  languages?: string;
   /** In plain words: nothing to search, or a page past the last one (#3989). */
   note?: string;
   /** Present when the User has more than the agent reaches (`holdsMore`): one line, naming nothing. */
@@ -1823,6 +1827,8 @@ export interface AgentAccessDeps {
   ): { id: string; name: string; status: DocumentStatus }[];
   /** Every live Document with no Passages to read, without passing a 10,000-id scope array (#3989). */
   allWithoutPassages?(): { id: string; name: string; status: DocumentStatus }[];
+  /** The languages of these searchable Documents, most common first (#3989). */
+  searchableLanguages?(documentIds?: readonly string[]): { language: string; documents: number }[];
   /** The live Documents' names: what a Citation is shown with, when its Document was renamed since. */
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
@@ -8511,7 +8517,6 @@ export function createAgentAccess(
         );
 
   interface ResolvedInlineFiles {
-    foundTags: ParsedInlineTag[];
     byKey: Map<string, string | null>;
     failedReports: AgentCheckedCitation[];
     mintedFiles: { key: string; token: string; raw: string; document: string; quote: string }[];
@@ -8531,7 +8536,7 @@ export function createAgentAccess(
     const mintedFiles: ResolvedInlineFiles["mintedFiles"] = [];
     const read: string[] = [];
     if (!foundTags.some((each) => each.kind === "file")) {
-      return { foundTags, byKey, failedReports, mintedFiles, read };
+      return { byKey, failedReports, mintedFiles, read };
     }
     if (grant) {
       throw new AgentRefusedError(
@@ -8612,8 +8617,22 @@ export function createAgentAccess(
         });
       }
     }
-    return { foundTags, byKey, failedReports, mintedFiles, read };
+    return { byKey, failedReports, mintedFiles, read };
   };
+
+  const codeSpanHandleOptions = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+  ): InlineScanOptions => ({
+    isGivenCodeSpanHandle: (ref) => {
+      const looked = resolvePassageCite(pairing, inScope, ref, false);
+      if (looked.status !== "ok") return false;
+      const found = handledPassage(pairing, inScope, looked);
+      return (
+        found !== null && found !== "changed" && !isNotCitedPlace(found.passageId, looked.place)
+      );
+    },
+  });
 
   /**
    * Synchronously confirms sentence handles (`[cite:<handle>.<n>]`, lists, ranges), inline Passage
@@ -8636,7 +8655,9 @@ export function createAgentAccess(
     read: string[];
     disclosed: string[];
   } => {
-    const { foundTags, byKey, failedReports, mintedFiles, read } = files;
+    const { byKey, failedReports, mintedFiles, read } = files;
+    const scanOptions = codeSpanHandleOptions(pairing, inScope);
+    const foundTags = findInlineQuoteTags(texts, scanOptions);
     const extraReportSources = new Map<
       AgentCheckedCitation,
       { documentId?: string; pendingAdvice?: PendingAdvice }
@@ -8911,7 +8932,11 @@ export function createAgentAccess(
       byKey.set(key, recordPassageCitation(tag.raw, passage, citation));
     }
     return {
-      texts: rewriteInlineQuoteTags(texts, (tag) => byKey.get(inlineTagKey(tag)) ?? null),
+      texts: rewriteInlineQuoteTags(
+        texts,
+        (tag) => byKey.get(inlineTagKey(tag)) ?? null,
+        scanOptions,
+      ),
       extraReports: failedReports,
       extraReportSources,
       read,
@@ -10500,28 +10525,33 @@ export function createAgentAccess(
       return emitCitation(key, citation, citation.check === "found");
     };
 
+    const scanOptions = codeSpanHandleOptions(pairing, inScope);
     const rewritten =
-      rewriteInlineQuoteTags([safe], (tag) => {
-        if (tag.kind === "malformed") return null;
-        if (tag.kind === "sentence") return resolveSentence(tag);
-        if (tag.kind === "sentence-list") {
-          const out: string[] = [];
-          const seen = new Set<string>();
-          for (const ref of tag.refs) {
-            const tok = resolveSentence(ref);
-            if (tok !== null && !seen.has(tok)) {
-              seen.add(tok);
-              out.push(tok);
+      rewriteInlineQuoteTags(
+        [safe],
+        (tag) => {
+          if (tag.kind === "malformed") return null;
+          if (tag.kind === "sentence") return resolveSentence(tag);
+          if (tag.kind === "sentence-list") {
+            const out: string[] = [];
+            const seen = new Set<string>();
+            for (const ref of tag.refs) {
+              const tok = resolveSentence(ref);
+              if (tok !== null && !seen.has(tok)) {
+                seen.add(tok);
+                out.push(tok);
+              }
             }
+            return out.length > 0 ? out.join(" ") : null;
           }
-          return out.length > 0 ? out.join(" ") : null;
-        }
-        if (tag.kind === "passage") return resolvePassage(tag.ref, tag.quote);
-        // File-path tags cannot be read synchronously during reply persistence; mark them
-        // cannot-check rather than falsely claiming "Quote not found" (#3889).
-        const fileKey = `file:${tag.raw}`;
-        return emitCitation(fileKey, unverifiedCitation("cant-check", tag.quote), false);
-      })[0] ?? safe;
+          if (tag.kind === "passage") return resolvePassage(tag.ref, tag.quote);
+          // File-path tags cannot be read synchronously during reply persistence; mark them
+          // cannot-check rather than falsely claiming "Quote not found" (#3889).
+          const fileKey = `file:${tag.raw}`;
+          return emitCitation(fileKey, unverifiedCitation("cant-check", tag.quote), false);
+        },
+        scanOptions,
+      )[0] ?? safe;
 
     if (!persist && resolveMinted) {
       const seenMinted = new Set<string>();
@@ -10878,6 +10908,14 @@ export function createAgentAccess(
           unread,
           allOpenMode ? (allOpenCount ?? 0) : searchedNow.length,
         );
+        const { languages: scopeLanguages, note: languageNote } = scopeLanguageHint({
+          query: words,
+          scopeLanguages: deps.searchableLanguages?.(allOpenMode ? undefined : searchedNow) ?? [],
+          matchedDocuments: searched.matchedDocuments,
+          unmatchedCount: searched.unmatched.length,
+          language: deps.language(),
+          t,
+        });
         const buildSearch = createSearchResultBuilder({
           searched,
           terms,
@@ -10889,6 +10927,8 @@ export function createAgentAccess(
           notShared: line,
           partial,
           unread: unreadSaid,
+          scopeLanguages,
+          languageNote,
           language: deps.language(),
           t,
           joinLeft,
