@@ -2025,9 +2025,13 @@ export interface OwnAiRunner {
       /**
        * Hands the run, once, how to send the agent the requests the User sends while it goes
        * (#3765), each with an id its "taken" step names. The agent takes them in order, at its next
-       * step or once its reply ends, and the run goes on until each one has its answer.
+       * step or once its reply ends, and the run goes on until each one has its answer. `takeBack`,
+       * where the run can, withdraws one the agent has not taken yet: whether it did.
        */
-      meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
+      meanwhile?(
+        send: (id: string, prompt: OwnAiPrompt) => void,
+        takeBack?: (id: string) => boolean,
+      ): void;
     };
     instructions: string;
     prompt: string;

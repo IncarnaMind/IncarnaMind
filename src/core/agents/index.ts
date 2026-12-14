@@ -966,8 +966,8 @@ export function createAgents(options: AgentsOptions) {
     };
   };
 
-  const prepareCheckFor = (access: AgentAccess, pairingId: string, mindId: string) =>
-    prepareCheckTaskOn(access, mindId, () => hasSheets(pairingId, mindId), options.log);
+  const prepareCheckFor = (access: AgentAccess, pairingId: string, mindId: string, again = false) =>
+    prepareCheckTaskOn(access, mindId, () => hasSheets(pairingId, mindId), options.log, again);
 
   const leaseFor = (pairingId: string, scope: { conversationId: string; mindId: string }) =>
     createConversationLease(
@@ -1833,7 +1833,13 @@ export function createAgents(options: AgentsOptions) {
         ...hears,
       };
       let sharedAccess: AgentAccess | null = null;
-      const issued = grantFor(pairingId, runGrant, () => sharedAccess);
+      // One access for the run, the program's first connection's too: check data drawn for a
+      // request sent into the run later is offered on the access the program calls (#4343).
+      const issued = grantFor(
+        pairingId,
+        runGrant,
+        () => (sharedAccess ??= createAgentAccess(hostedAccessDeps, pairingId, runGrant)),
+      );
       return {
         ...issued,
         setProgramVersion: (reported: string | null) => {
@@ -1852,7 +1858,7 @@ export function createAgents(options: AgentsOptions) {
           setAccess: (access) => {
             sharedAccess = access;
           },
-          prepareCheck: (access) => prepareCheckFor(access, pairingId, front.mindId),
+          prepareCheck: (access, again) => prepareCheckFor(access, pairingId, front.mindId, again),
           log: options.log,
         }),
       };
