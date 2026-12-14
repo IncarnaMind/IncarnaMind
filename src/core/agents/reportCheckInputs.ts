@@ -21,7 +21,7 @@ export const reportCheckInputSchema = z.object({
         .array(z.string())
         .optional()
         .describe(
-          "On supported only: of its [:…]/[cite:…], each one whose quote a newer dated Document replaced.",
+          "On supported only: each [:…] or [cite:…] from an older dated Document that a newer one replaced; put it here, not in cites.",
         ),
       change: z
         .object({

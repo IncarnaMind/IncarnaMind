@@ -36,7 +36,9 @@ import {
   chooseAllowOnce,
   delay,
   formatWireLog,
+  type ReportedCheckInputs,
   readLatestCheckTracePrompt,
+  readReportedInputsForSentence,
   readWireLines,
   snapshotTurn,
   sumTokensFromWire,
@@ -596,6 +598,8 @@ export interface ConflictCaseResult {
   aiRequests?: number;
   searchCalls?: number;
   readPassagesCalls?: number;
+  /** `cites` and `replaced` handle lists sent to `report_check` for `dated-amendment` (#4376). */
+  reportedInputs?: ReportedCheckInputs[];
 }
 
 export interface ConflictLangRun {
@@ -1110,6 +1114,13 @@ export async function runCheckConflictRepeat(options: {
             says: null,
           };
       const graded = gradeCase("whole-note", seed, mark);
+      if (seed.id === "dated-amendment") {
+        graded.reportedInputs = await readReportedInputsForSentence(
+          runDataDir,
+          sinceIso,
+          seed.text,
+        );
+      }
       cases.push(graded);
       if (!graded.passed && graded.failureReason) {
         errors.push(`whole-note:${seed.id} (${lang}): ${graded.failureReason}`);
@@ -1220,6 +1231,13 @@ export async function runCheckConflictRepeat(options: {
         },
         lookupBound,
       );
+      if (seed.id === "dated-amendment") {
+        graded.reportedInputs = await readReportedInputsForSentence(
+          runDataDir,
+          sSinceIso,
+          seed.text,
+        );
+      }
       cases.push(graded);
       if (!graded.passed && graded.failureReason) {
         errors.push(`one-sentence:${seed.id} (${lang}): ${graded.failureReason}`);
@@ -1312,6 +1330,41 @@ export function renderCheckConflictMarkdown(report: CheckConflictReport): string
       lines.push(
         `| ${lang} | ${scope} | ${confirmed}/${amendments.length} | ${amendmentLines}/${amendments.length} | ${controlLines}/${controls.length} |`,
       );
+    }
+  }
+
+  const amendmentInputs = report.runs.flatMap((run) =>
+    run.cases
+      .filter((c) => c.caseId === "dated-amendment" && c.reportedInputs !== undefined)
+      .map((c) => ({
+        repeat: run.repeat,
+        lang: run.lang,
+        scope: c.scope,
+        inputs: c.reportedInputs ?? [],
+      })),
+  );
+  if (amendmentInputs.length > 0) {
+    const fmtHandles = (list: readonly string[]) =>
+      list.length > 0 ? list.map((h) => `\`${h.replaceAll("`", "'")}\``).join(", ") : "none";
+    lines.push(
+      "",
+      "## Dated-amendment report_check inputs",
+      "",
+      "| Repeat | Lang | Scope | `cites` | `replaced` |",
+      "| ---: | --- | --- | --- | --- |",
+    );
+    for (const row of amendmentInputs) {
+      if (row.inputs.length === 0) {
+        lines.push(
+          `| ${row.repeat} | ${row.lang} | ${row.scope} | (none captured) | (none captured) |`,
+        );
+      } else {
+        for (const call of row.inputs) {
+          lines.push(
+            `| ${row.repeat} | ${row.lang} | ${row.scope} | ${fmtHandles(call.cites)} | ${fmtHandles(call.replaced)} |`,
+          );
+        }
+      }
     }
   }
 

@@ -211,7 +211,7 @@ function hanBigrams(text) {
   return out;
 }
 
-function judgeSentenceFromHandles(sentenceText, handles) {
+function judgeSentenceFromHandles(sentenceText, handles, includeReplacedInCites = false) {
   const zh = /[\u4e00-\u9fff]/.test(sentenceText);
   const words = (s) =>
     s
@@ -294,7 +294,7 @@ function judgeSentenceFromHandles(sentenceText, handles) {
         if (!sharedEnough) continue;
         return {
           verdict: "supported",
-          cites: [best.token],
+          cites: includeReplacedInCites ? [best.token, other.token] : [best.token],
           replaced: [other.token],
           explanation: zh
             ? `${best.document}替代了${other.document}中的旧条款。`
@@ -426,14 +426,17 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
     for (const s of sentences) {
       const ownPassages = (s.passages ?? []).map((ref) => byRef.get(ref)).filter(Boolean);
       const handles = ownPassages.length > 0 ? extractHandles(ownPassages) : allHandles;
-      let judged = judgeSentenceFromHandles(s.text, handles);
+      const includeReplacedInCites = sentences.length > 1;
+      let judged = judgeSentenceFromHandles(s.text, handles, includeReplacedInCites);
       if (judged.verdict === "not found") {
         const query = judged.missingQuery ? String(judged.missingQuery).slice(0, 80) : s.text.slice(0, 80);
         const found = await session.mcp
           .callTool("search", { query, cited: true })
           .catch(() => null);
         const extra = extractHandles(found?.passages ?? []);
-        if (extra.length > 0) judged = judgeSentenceFromHandles(s.text, [...handles, ...extra]);
+        if (extra.length > 0) {
+          judged = judgeSentenceFromHandles(s.text, [...handles, ...extra], includeReplacedInCites);
+        }
       }
       const { missingQuery: _missingQuery, ...reportJudged } = judged;
       results.push({ n: s.n, ...reportJudged });

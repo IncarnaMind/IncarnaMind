@@ -200,7 +200,14 @@ function bestMatchFor(sentenceText, entries) {
   return best;
 }
 
-function judgeWithEntries(sentence, entries, rule, forceJudge = false, frameText = "") {
+function judgeWithEntries(
+  sentence,
+  entries,
+  rule,
+  forceJudge = false,
+  frameText = "",
+  includeReplacedInCites = false,
+) {
   const text = String(sentence.text ?? "");
   const matchText = frameText ? `${frameText} ${text}` : text;
   const zh = isChinese(matchText);
@@ -289,7 +296,7 @@ function judgeWithEntries(sentence, entries, rule, forceJudge = false, frameText
     return {
       n: sentence.n,
       verdict: "supported",
-      cites: [cite],
+      cites: includeReplacedInCites ? [cite, replaced.handle] : [cite],
       replaced: [replaced.handle],
       explanation: zh
         ? `${best.document}替代了${replaced.document}中的旧条款。`
@@ -511,8 +518,16 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       const frameText =
         typeof sentence.frame === "number" ? String(framesById.get(sentence.frame) ?? "") : "";
       const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+      const includeReplacedInCites = sentences.length > 1;
       let entries = linesWithHandles(batch.passages, sentence.passages);
-      let result = judgeWithEntries(sentence, entries, rule, forceJudge, frameText);
+      let result = judgeWithEntries(
+        sentence,
+        entries,
+        rule,
+        forceJudge,
+        frameText,
+        includeReplacedInCites,
+      );
 
       // If batch passages didn't match, try one real MCP search (cited: true) for the sentence.
       if (
@@ -530,7 +545,14 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         const foundEntries = linesWithHandles(searched?.passages ?? [], []);
         if (foundEntries.length > 0) {
           entries = [...entries, ...foundEntries];
-          result = judgeWithEntries(sentence, entries, rule, forceJudge, frameText);
+          result = judgeWithEntries(
+            sentence,
+            entries,
+            rule,
+            forceJudge,
+            frameText,
+            includeReplacedInCites,
+          );
         }
       }
       const { missingQuery: _missingQuery, ...reportResult } = result;

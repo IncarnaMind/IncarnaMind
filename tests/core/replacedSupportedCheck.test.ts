@@ -467,4 +467,176 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       editor.destroy();
     }
   });
+
+  // protects=a quote listed in both cites and replaced moves to replaced when support remains, stays as support when only in cites, and keeps support while dropping replaced when it is the sole cite (#4376); fails_when=dual-listed older quote stays in supporting cites, sole-cite replaced leaves no support, or cites-only older quote gains a replaced row
+  test("moves a dual-listed older quote out of cites into replaced, while keeping cites-only and sole-cite reports intact", async () => {
+    const out = await createSourceFolder();
+    const { core } = await startAgentsCore(replyingModel("OK"), {
+      printer: {
+        async print() {
+          return new Uint8Array([37, 80, 68, 70]);
+        },
+      },
+    });
+    await core.setOutputLocation(out);
+    const sources = await createSourceFolder();
+    const oldFile = await writeSourceFile(
+      sources,
+      "2025-Estimate.md",
+      "# 2025 Estimate\n\nThe 2025 estimate put Berth 4 upgrade costs at £2.4 million.\n",
+    );
+    const amendFile = await writeSourceFile(
+      sources,
+      "June-2026-Amendment.md",
+      "# June 2026 Amendment\n\nBerth 4 upgrade budget is revised to £2.8 million, superseding the 2025 estimate.\n",
+    );
+    const [oldDoc, amendDoc] = await addAndProcess(core, [oldFile, amendFile]);
+    if (!oldDoc || !amendDoc) throw new Error("Missing seeded Documents");
+
+    const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    await core.assignDocumentGroup(oldDoc.id, folder.id);
+    await core.assignDocumentGroup(amendDoc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const sBoth = "The Berth 4 upgrade budget is £2.8 million.";
+      const sCitesOnly = "The revised Berth 4 budget is £2.8 million.";
+      const sSoleCite = "The earlier Berth 4 estimate was £2.4 million.";
+      const reason = "The June 2026 amendment replaces the 2025 estimate of £2.4 million.";
+
+      const created = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Berth 4 Dual List",
+            folderId: folder.id,
+            markdown: [sBoth, sCitesOnly, sSoleCite].join("\n\n"),
+          },
+        }),
+      );
+      const readOld = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: oldDoc.id, cited: true },
+        }),
+      );
+      const readAmend = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: amendDoc.id, cited: true },
+        }),
+      );
+      const oldHandle = extractHandles(readOld.passages.map((p) => p.text).join("\n")).at(-1);
+      const amendHandle = extractHandles(readAmend.passages.map((p) => p.text).join("\n")).at(-1);
+      if (!oldHandle || !amendHandle) throw new Error("Missing handles");
+
+      const taskRes = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      const nOf = (text: string) => {
+        const hit = taskRes.sentences.find((s) => s.text === text);
+        if (!hit) throw new Error(`Missing sentence in task: ${text}`);
+        return hit.n;
+      };
+
+      const reportRes = structured<{ marked: number; unconfirmed: number[] }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: created.mindId,
+            task: taskRes.task,
+            results: [
+              {
+                n: nOf(sBoth),
+                verdict: "supported",
+                cites: [amendHandle, oldHandle],
+                replaced: [oldHandle],
+                explanation: reason,
+              },
+              {
+                n: nOf(sCitesOnly),
+                verdict: "supported",
+                cites: [amendHandle, oldHandle],
+                explanation: "Older quote only in cites stays supporting.",
+              },
+              {
+                n: nOf(sSoleCite),
+                verdict: "supported",
+                cites: [oldHandle],
+                replaced: [oldHandle],
+                explanation: "Sole cite also in replaced must stay supporting.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(reportRes.marked).toBe(3);
+      expect(reportRes.unconfirmed).toEqual([]);
+
+      const opened = await core.openMind(created.mindId);
+      const inspectDoc = new Y.Doc();
+      Y.applyUpdate(inspectDoc, opened.state);
+      const marks = markedSentences(inspectDoc.getXmlFragment(MIND_CONTENT_FIELD));
+      inspectDoc.destroy();
+      const markFor = (text: string) => marks.find((m) => m.check.text === text)?.check;
+
+      // 1. Dual-listed older quote moved out of supporting cites into replaced only.
+      const bothMark = markFor(sBoth);
+      expect(bothMark?.state).toBe("supported");
+      expect(bothMark?.evidence?.documentId).toBe(amendDoc.id);
+      expect(bothMark?.parts?.[0]?.evidence.map((c) => c.documentId)).toEqual([amendDoc.id]);
+      expect(bothMark?.replaced).toHaveLength(1);
+      expect(bothMark?.replaced?.[0]?.documentId).toBe(oldDoc.id);
+
+      // 2. Older quote only in cites stays unchanged (both as supporting evidence, no replaced).
+      const citesOnlyMark = markFor(sCitesOnly);
+      expect(citesOnlyMark?.state).toBe("supported");
+      expect(citesOnlyMark?.parts?.[0]?.evidence.map((c) => c.documentId)).toEqual([
+        amendDoc.id,
+        oldDoc.id,
+      ]);
+      expect(citesOnlyMark?.replaced).toBeUndefined();
+
+      // 3. Sole cite also listed in replaced keeps the cite as support and drops replaced.
+      const soleMark = markFor(sSoleCite);
+      expect(soleMark?.state).toBe("supported");
+      expect(soleMark?.evidence?.documentId).toBe(oldDoc.id);
+      expect(soleMark?.replaced).toBeUndefined();
+
+      // 4. Check record shows oldDoc under Replaced ONLY for sBoth, and no line for sCitesOnly/sSoleCite.
+      const saved = await core.saveCheckRecord(created.mindId);
+      expect(saved.status).toBe("saved");
+      const rows = parseCsvRows(
+        readFileSync(join(out, "Check record – Berth 4 Dual List.csv"), "utf8"),
+      );
+      const sentenceRow = (text: string) =>
+        rows.find((r) => r.Kind === "Sentence" && r.Sentence === text);
+      expect(sentenceRow(sBoth)?.Document).toContain("June-2026-Amendment");
+      expect(sentenceRow(sBoth)?.["What it says"]).toBe(reason);
+      expect(
+        rows
+          .filter((r) => r.Sentence === sBoth && r.Kind === "Passage")
+          .map((r) => ({
+            result: r.Result,
+            doc: r.Document,
+          })),
+      ).toEqual([{ result: "Replaced", doc: expect.stringContaining("2025-Estimate") }]);
+
+      expect(sentenceRow(sCitesOnly)?.["What it says"]).toBe("");
+      expect(sentenceRow(sSoleCite)?.["What it says"]).toBe("");
+      expect(rows.filter((r) => r.Result === "Replaced")).toHaveLength(1);
+    } finally {
+      await agent.close();
+      core.close();
+    }
+  }, 60_000);
 });

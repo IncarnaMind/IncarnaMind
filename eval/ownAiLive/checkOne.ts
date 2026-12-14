@@ -592,6 +592,166 @@ export async function readLatestCheckTracePrompt(
   return { sentences, howTail, modelRequests, searchCalls, readPassagesCalls };
 }
 
+export interface ReportedCheckInputs {
+  cites: string[];
+  replaced: string[];
+}
+
+function asHandleList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+    .map((entry) => entry.trim());
+}
+
+function collectPreloadedStrings(value: unknown, out: string[]): void {
+  if (typeof value === "string") {
+    if (value.includes("<preloaded-check-data>")) out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectPreloadedStrings(item, out);
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const field of Object.values(value)) collectPreloadedStrings(field, out);
+  }
+}
+
+function parseToolResultJson(rawResult: unknown): Record<string, unknown> | undefined {
+  if (!rawResult || typeof rawResult !== "object") return undefined;
+  const typed = rawResult as {
+    structuredContent?: Record<string, unknown>;
+    content?: { type?: string; text?: string }[];
+  };
+  if (typed.structuredContent) return typed.structuredContent;
+  if (!Array.isArray(typed.content)) return undefined;
+  const firstText = typed.content.find((c) => typeof c.text === "string")?.text;
+  if (!firstText) return undefined;
+  try {
+    return JSON.parse(firstText) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Extracts the `cites` and `replaced` handle lists sent to `report_check` for one target sentence
+ * from `request-traces` written since `sinceIso` (#4376). Covers both `check_mind_yourself` tool
+ * draws and preloaded `<preloaded-check-data>` prompts.
+ */
+export async function readReportedInputsForSentence(
+  runDataDir: string,
+  sinceIso: string,
+  sentenceText: string,
+): Promise<ReportedCheckInputs[]> {
+  const target = sentenceText.trim();
+  const root = join(runDataDir, "request-traces");
+  const files = await collectJsonlFiles(root);
+  const numbersByTask = new Map<string, Set<number>>();
+  const fallbackNumbers = new Set<number>();
+  const calls: { task: string | null; n: number; cites: string[]; replaced: string[] }[] = [];
+
+  const recordBatch = (parsed: Record<string, unknown> | undefined) => {
+    if (!parsed || !Array.isArray(parsed.sentences)) return;
+    const task = typeof parsed.task === "string" ? parsed.task : null;
+    for (const entry of parsed.sentences) {
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        typeof (entry as { n?: unknown }).n !== "number" ||
+        typeof (entry as { text?: unknown }).text !== "string"
+      ) {
+        continue;
+      }
+      const { n, text } = entry as { n: number; text: string };
+      if (text.trim() !== target) continue;
+      fallbackNumbers.add(n);
+      if (task) {
+        const set = numbersByTask.get(task) ?? new Set<number>();
+        set.add(n);
+        numbersByTask.set(task, set);
+      }
+    }
+  };
+
+  for (const file of files) {
+    const raw = await readFile(file, "utf8").catch(() => "");
+    let matchedStart = false;
+    for (const line of raw.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const ev = JSON.parse(line) as {
+          at?: string;
+          event?: string;
+          data?: Record<string, unknown>;
+        };
+        if (ev.event === "start") {
+          matchedStart = typeof ev.at === "string" && ev.at >= sinceIso;
+        }
+        if (!matchedStart) continue;
+        if (ev.event === "program.send") {
+          const texts: string[] = [];
+          collectPreloadedStrings(ev.data, texts);
+          for (const text of texts) {
+            for (const match of text.matchAll(
+              /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/g,
+            )) {
+              if (!match[1]) continue;
+              try {
+                recordBatch(JSON.parse(match[1]) as Record<string, unknown>);
+              } catch {
+                // ignore malformed preloaded block
+              }
+            }
+          }
+        }
+        if (ev.event === "tool.end" && typeof ev.data?.name === "string") {
+          const name = ev.data.name;
+          if (
+            name === "check_mind_yourself" ||
+            name.endsWith("__check_mind_yourself") ||
+            name === "report_check" ||
+            name.endsWith("__report_check")
+          ) {
+            recordBatch(parseToolResultJson(ev.data.result));
+          }
+        }
+        if (ev.event === "tool.start" && typeof ev.data?.name === "string") {
+          const name = ev.data.name;
+          if (name === "report_check" || name.endsWith("__report_check")) {
+            const input = ev.data.input as Record<string, unknown> | undefined;
+            const task = typeof input?.task === "string" ? input.task : null;
+            const results = Array.isArray(input?.results) ? input.results : [];
+            for (const item of results) {
+              if (!item || typeof item !== "object") continue;
+              const rec = item as Record<string, unknown>;
+              if (typeof rec.n !== "number") continue;
+              calls.push({
+                task,
+                n: rec.n,
+                cites: asHandleList(rec.cites),
+                replaced: asHandleList(rec.replaced),
+              });
+            }
+          }
+        }
+      } catch {
+        // ignore malformed trace line
+      }
+    }
+  }
+
+  return calls
+    .filter((call) => {
+      if (call.task && numbersByTask.has(call.task)) {
+        return numbersByTask.get(call.task)?.has(call.n) ?? false;
+      }
+      return fallbackNumbers.has(call.n);
+    })
+    .map(({ cites, replaced }) => ({ cites, replaced }));
+}
+
 function readSentenceMark(
   snapshot: MindContentSnapshot,
   sentenceText: string,

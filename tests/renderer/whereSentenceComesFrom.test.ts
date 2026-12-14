@@ -520,6 +520,7 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
     await card(language, sentence, singleBase, { state: "supported" });
     expect(texts("claim-badge")).toEqual([t("claim.state.supported")]);
     expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
     expect(texts("claim-replaced-label")).toEqual([t("claim.group.replaced")]);
     expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
     expect(texts("claim-replaced-source")[0]).toContain(olderCitation.documentName ?? "");

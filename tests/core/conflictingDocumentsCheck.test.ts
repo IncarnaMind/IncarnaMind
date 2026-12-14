@@ -118,7 +118,7 @@ describe("conflicting Documents in own-AI Check (#4299)", () => {
       );
       expect(how).toContain("with no added search");
       expect(how).toContain("unless a dated newer Document updates the older one");
-      expect(how).toContain("the older Document's quote goes in `replaced`");
+      expect(how).toContain("the older Document's quote goes in `replaced`, not in `cites`");
       expect(how).toContain("say in `explanation` that it was replaced");
       expect(how).toContain("disagree with nothing telling which Document is right");
     }

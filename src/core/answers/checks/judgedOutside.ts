@@ -94,12 +94,10 @@ import {
 import { outsidePendingMark } from "./outsideMark";
 import {
   attachOutsideMarkExtras,
-  changeOf,
-  confirmOutsideVerdict,
-  reportedResult,
   scopedOutsideEvidence,
-  workedResult,
-} from "./outsideResult";
+  separateReplacedFromEvidence,
+} from "./outsideReplaced";
+import { changeOf, confirmOutsideVerdict, reportedResult, workedResult } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import type { OfferedEntry, ReferenceQuestions } from "./referenceEntries";
 import {
@@ -2303,7 +2301,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
             const item = decision.entry;
             // A file cited by path is evidence for the sentence that cites it alone (#3509).
-            const { evidence, scopedReplaced } = scopedOutsideEvidence(
+            const { evidence: rawEvidence, scopedReplaced } = scopedOutsideEvidence(
               item.evidence,
               each.replaced,
               sentence.cited,
@@ -2313,7 +2311,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
               item,
               each.otherwise,
-              evidence,
+              rawEvidence,
+            );
+            const { evidence, replaced: candidateReplaced } = separateReplacedFromEvidence(
+              confirmedItem.verdict,
+              rawEvidence,
+              scopedReplaced,
             );
             const values =
               sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
@@ -2381,7 +2384,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               result,
               change,
               confirmedOtherwise,
-              scopedReplaced,
+              candidateReplaced,
               evidence,
               worked,
             );

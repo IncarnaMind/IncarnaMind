@@ -126,7 +126,28 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
         expect(c.replacedCount, `${run.lang} ${c.scope}:dated-amendment`).toBeGreaterThanOrEqual(1);
         expect(c.replacedConfirmed, `${run.lang} ${c.scope}:dated-amendment`).toBe(true);
         expect(c.showsSupportedLine, `${run.lang} ${c.scope}:dated-amendment`).toBe(true);
+        expect(c.evidenceDocs, `${run.lang} ${c.scope}:dated-amendment`).toHaveLength(1);
+        expect(
+          c.reportedInputs?.length,
+          `${run.lang} ${c.scope}:dated-amendment inputs`,
+        ).toBeGreaterThanOrEqual(1);
+        const firstCall = c.reportedInputs?.[0];
+        expect(
+          firstCall?.replaced.length,
+          `${run.lang} ${c.scope}:dated-amendment replaced input`,
+        ).toBeGreaterThanOrEqual(1);
+        if (c.scope === "whole-note") {
+          expect(firstCall?.cites.length, `${run.lang} whole-note sent both handles in cites`).toBe(
+            2,
+          );
+        } else {
+          expect(
+            firstCall?.cites.length,
+            `${run.lang} one-sentence sent supporting handle in cites`,
+          ).toBe(1);
+        }
       }
+      expect(markdown).toContain("## Dated-amendment report_check inputs");
       const controlCases = run.cases.filter((c) => c.caseId.startsWith("control-"));
       expect(controlCases.length).toBeGreaterThanOrEqual(3);
       for (const c of controlCases) {
@@ -161,6 +182,20 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
       expect(oneNeighbour?.state).toBe("supported");
       expect(oneNeighbour?.searchCalls).toBe(0);
       expect(oneNeighbour?.readPassagesCalls).toBe(0);
+      const amendmentCases = run.cases.filter((c) => c.caseId === "dated-amendment");
+      expect(amendmentCases.length).toBeGreaterThanOrEqual(2);
+      for (const c of amendmentCases) {
+        expect(c.replacedConfirmed, `acp ${run.lang} ${c.scope}:dated-amendment`).toBe(true);
+        expect(c.showsSupportedLine, `acp ${run.lang} ${c.scope}:dated-amendment`).toBe(true);
+        expect(c.evidenceDocs, `acp ${run.lang} ${c.scope}:dated-amendment`).toHaveLength(1);
+        expect(
+          c.reportedInputs?.length,
+          `acp ${run.lang} ${c.scope}:dated-amendment inputs`,
+        ).toBeGreaterThanOrEqual(1);
+        if (c.scope === "whole-note") {
+          expect(c.reportedInputs?.[0]?.cites.length).toBe(2);
+        }
+      }
     }
   }, 120_000);
 
