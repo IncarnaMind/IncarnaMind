@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { updateYFragment } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
-import { type AgentClientId, MIND_CONTENT_FIELD, type OwnAiCheckEnd } from "../../src/core/api";
+import { type AgentClientId, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   build50PageWordReport,
@@ -33,14 +33,20 @@ import {
   readCheckTraceMetrics,
   startMarkLandingTracker,
 } from "./checkMarkMetrics";
-import { CANCEL_GRACE_MS, waitForDocumentsReady, waitWithTimeout } from "./checkOne";
+import { waitForDocumentsReady } from "./checkOne";
 import type { LiveProgramId, PromptLang } from "./fixtures";
-import type { LiveCoreHost } from "./hostTypes";
+import type { LiveConversationMode, LiveCoreHost } from "./hostTypes";
+import {
+  prepareWholeNoteCheck,
+  runWholeNoteCheck,
+  type WholeNoteCheckEndStatus,
+  type WholeNoteCheckPath,
+} from "./wholeNoteCheck";
 
 const mindSchema = getSchema(noteExtensions());
 export const CHECK_LARGE_SENTENCES = 200;
 
-export type CheckLargeEndStatus = "ended" | "stopped" | "time-limit" | "failed";
+export type CheckLargeEndStatus = WholeNoteCheckEndStatus;
 
 export interface CheckLargeRunResult {
   repeat: number;
@@ -68,6 +74,8 @@ export interface CheckLargeRunResult {
 export interface CheckLargeReport {
   program: LiveProgramId;
   title: string;
+  checkPath: WholeNoteCheckPath;
+  mode?: LiveConversationMode;
   host: "source" | "app";
   dryRun: boolean;
   repeats: number;
@@ -131,6 +139,8 @@ export async function runCheckLargeCase(options: {
   host: LiveCoreHost;
   programId: LiveProgramId;
   sealedCheck: boolean;
+  mode?: LiveConversationMode;
+  model?: string;
   corpusDir: string;
   runDataDir: string;
   timeoutMs: number;
@@ -143,6 +153,8 @@ export async function runCheckLargeCase(options: {
     host,
     programId,
     sealedCheck,
+    mode,
+    model,
     corpusDir,
     runDataDir,
     timeoutMs,
@@ -161,6 +173,7 @@ export async function runCheckLargeCase(options: {
   );
   const filePaths = files.map((file) => file.path);
 
+  await host.setLanguage(lang === "zh" ? "zh-CN" : "en");
   const folderId = await host.createFolder(
     lang === "zh"
       ? `大型核查语料-${firstDraw}-${repeat}`
@@ -268,61 +281,34 @@ export async function runCheckLargeCase(options: {
     seedDoc.destroy();
   }
 
-  const errors: string[] = [];
-  let endStatus: CheckLargeEndStatus = "failed";
-  let endDetail: string | null = null;
+  const checkSetup = await prepareWholeNoteCheck({
+    host,
+    mindId,
+    programId,
+    sealedCheck,
+    ...(mode && { mode }),
+    ...(model && { model }),
+  });
+
   const sinceIso = new Date().toISOString();
   const t0 = Date.now();
   const markTracker = await startMarkLandingTracker(host, mindId, t0, 0);
-
+  let outcome: Awaited<ReturnType<typeof runWholeNoteCheck>>;
   try {
-    if (!sealedCheck) {
-      endStatus = "failed";
-      endDetail = `check-large requires a sealed background-Check program (got ${programId}).`;
-      errors.push(endDetail);
-    } else {
-      let resolveEnd!: (end: OwnAiCheckEnd) => void;
-      const endPromise = new Promise<OwnAiCheckEnd>((resolve) => {
-        resolveEnd = resolve;
-      });
-      const unsub = await host.onOwnCheck((end) => {
-        if (end.mindId === mindId) resolveEnd(end);
-      });
-      try {
-        const start = await host.checkItem({ item: { kind: "note", mindId } });
-        if (start.kind !== "own-ai" || start.start.kind !== "started") {
-          endStatus = "failed";
-          endDetail = `checkItem did not start sealed run: ${JSON.stringify(start)}`;
-          errors.push(endDetail);
-        } else {
-          const waited = await waitWithTimeout(endPromise, timeoutMs);
-          if (waited.status === "timeout") {
-            endStatus = "time-limit";
-            endDetail = `eval timeout after ${Math.round(timeoutMs / 1000)}s`;
-            await host.stopItemCheck?.({ kind: "note", mindId }).catch(() => undefined);
-            await waitWithTimeout(endPromise, CANCEL_GRACE_MS);
-          } else if (waited.value.outcome === "landed") {
-            endStatus = "ended";
-            endDetail = null;
-          } else if (waited.value.outcome === "stopped") {
-            endStatus = "stopped";
-            endDetail = waited.value.problem;
-          } else if (waited.value.problem === "timeout") {
-            endStatus = "time-limit";
-            endDetail = "core 15-minute check time limit";
-          } else {
-            endStatus = "failed";
-            endDetail = `${waited.value.outcome}: ${waited.value.problem ?? "unknown"}`;
-            errors.push(`Sealed check failed: ${endDetail}`);
-          }
-        }
-      } finally {
-        unsub();
-      }
-    }
+    outcome = await runWholeNoteCheck({
+      host,
+      mindId,
+      programId,
+      sealedCheck,
+      setup: checkSetup,
+      ...(mode && { mode }),
+      ...(model && { model }),
+      timeoutMs,
+    });
   } finally {
     await markTracker.stop();
   }
+  const { endStatus, endDetail, errors } = outcome;
 
   const totalMs = Math.max(0, Date.now() - t0);
   await delay(100);
@@ -357,9 +343,14 @@ export async function runCheckLargeCase(options: {
 
 export function renderCheckLargeMarkdown(report: CheckLargeReport): string {
   const fmtMs = (ms: number | null) => (ms === null ? "—" : `${(ms / 1000).toFixed(2)}s (${ms}ms)`);
+  const pathLine =
+    report.checkPath === "background-check"
+      ? "background Check"
+      : `in the Note's conversation${report.mode ? ` (mode: \`${report.mode}\`)` : ""}`;
   const lines: string[] = [
     `# Large-Note Check First-Mark Profile — ${report.title} (\`${report.program}\`)`,
     "",
+    `- Path: ${pathLine}`,
     `- Host: \`${report.host}\`${report.dryRun ? " (dry-run stand-in)" : ""}`,
     `- Note size: ${report.sentenceCount} sentences (100 supported, 40 contradicted, 40 not-found, 20 own-view) over 300-page PDF + 50-page DOCX + 1,200-row XLSX + 220-fact register`,
     `- First-draw sweep: ${report.firstDraws.join(", ")} · First session only: ${report.firstDrawFirstSessionOnly ? "yes" : "no (default)"} · Languages: ${report.langs.join(", ")} · Repeats: ${report.repeats}`,
@@ -377,12 +368,14 @@ export function renderCheckLargeMarkdown(report: CheckLargeReport): string {
     );
   }
   const withIssues = report.runs.filter(
-    (run) => run.errors.length > 0 || run.truth.sampleMismatches.length > 0,
+    (run) =>
+      run.errors.length > 0 || run.endDetail !== null || run.truth.sampleMismatches.length > 0,
   );
   if (withIssues.length > 0) {
     lines.push("", "## Mismatches and errors", "");
     for (const run of withIssues) {
       lines.push(`### r${run.repeat} · ${run.lang} · first-draw=${run.firstDraw}`, "");
+      if (run.endDetail !== null) lines.push(`- End detail: ${run.endDetail}`);
       if (run.errors.length > 0) lines.push(`- Errors: ${run.errors.join("; ")}`);
       if (run.truth.sampleMismatches.length > 0) {
         lines.push("- Sample mismatches:");

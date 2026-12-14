@@ -8,6 +8,7 @@ import {
   runCheckLargeCase,
 } from "../checkLarge";
 import type { LiveShape } from "../shapeRegistry";
+import { wholeNoteCheckPathOf } from "../wholeNoteCheck";
 
 export const shape: LiveShape = {
   name: "check-large",
@@ -59,6 +60,8 @@ export const shape: LiveShape = {
               host,
               programId: ctx.programId,
               sealedCheck: Boolean(ctx.spec.sealedCheck),
+              ...(ctx.mode && { mode: ctx.mode }),
+              ...(ctx.model && { model: ctx.model }),
               corpusDir,
               runDataDir,
               timeoutMs: ctx.timeoutMs,
@@ -74,6 +77,8 @@ export const shape: LiveShape = {
     const report: CheckLargeReport = {
       program: ctx.programId,
       title: ctx.programTitle,
+      checkPath: wholeNoteCheckPathOf(Boolean(ctx.spec.sealedCheck)),
+      ...(ctx.mode && { mode: ctx.mode }),
       host: ctx.hostKind,
       dryRun: ctx.dryRun,
       repeats: ctx.repeats,
