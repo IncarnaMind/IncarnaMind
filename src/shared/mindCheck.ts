@@ -29,6 +29,62 @@ export function sentenceKey(text: string): string {
   return (hash >>> 0).toString(36);
 }
 
+/**
+ * The key a line a check left out with its whole Block is kept by (#4244): the Block's id with the
+ * line's `sentenceKey`, so no line of another Block, whatever its words, is ever left out with it.
+ */
+export const blockLineKey = (blockId: string, key: string): string => `${blockId}:${key}`;
+
+/**
+ * The keys a line of a Block can be left out by: its words', and its Block's with its words; with
+ * `byWords` false, its Block's alone.
+ */
+export const lineKeys = (blockId: string, text: string, byWords = true): string[] => {
+  const key = sentenceKey(text);
+  return byWords ? [key, blockLineKey(blockId, key)] : [blockLineKey(blockId, key)];
+};
+
+/** A `blockLineKey`'s Block; a key by words alone, or a workbook cell's, has none. */
+const BLOCK_LINE_KEY = /^([^:\s]+):[0-9a-z]+$/;
+
+/**
+ * The key a check keeps beside the lines it left out with a Block (#4244), from the Block's words
+ * as the model was shown them, so they stay left out only while the Block still says that. Spaces
+ * and inline nodes aside, which the core and the window read differently.
+ */
+export const blockTextKey = (blockId: string, text: string): string =>
+  `${blockId}=${sentenceKey(text.replace(/[\s\uFFFC]+/gu, ""))}`;
+
+/**
+ * The keys a check left lines out by, as the Note stands now (#4244): a line left out with its
+ * Block only while `standing`, read when a key needs it, still holds that Block, so a Block edited
+ * or moved out of its reference list is checked again.
+ */
+export function skippedNow(
+  skipped: Iterable<string>,
+  standing: () => ReadonlySet<string> | undefined,
+): Set<string> {
+  let blocks: ReadonlySet<string> | undefined;
+  const standingNow = () => {
+    blocks ??= standing() ?? new Set();
+    return blocks;
+  };
+  const now = new Set<string>();
+  for (const key of skipped) {
+    const block = BLOCK_LINE_KEY.exec(key)?.[1];
+    if (block !== undefined && !standingNow().has(block)) continue;
+    now.add(key);
+  }
+  return now;
+}
+
+/** Whether a check left this line out: by its words, which make no claim, or with its Block. */
+export const isSkippedLine = (
+  skipped: ReadonlySet<string>,
+  blockId: string,
+  key: string,
+): boolean => skipped.has(key) || (blockId !== "" && skipped.has(blockLineKey(blockId, key)));
+
 /** The last whole-Mind check, or null for none (or one this version can't read). */
 export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {
   const value = settings.get(KEY);

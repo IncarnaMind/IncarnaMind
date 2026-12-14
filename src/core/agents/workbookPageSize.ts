@@ -90,6 +90,46 @@ export function alignWorkbookRowBoundary(
   return alignWorkbookRowBoundaryLazy(items.length, count, (i) => items[i]?.cell, allowExtend);
 }
 
+/**
+ * Counts how many pending workbook cells to take in one draw, extending a straddling row up to
+ * `MAX_WHOLE_WORKBOOK_ROW_CELLS` using the row's full width in `allLines` (#4232).
+ */
+export function workbookTakeCount<T>(
+  candidates: readonly T[],
+  allLines: readonly T[],
+  limit: number,
+  cellOf: (item: T) => string | undefined,
+): number {
+  return alignWorkbookRowBoundaryLazy(
+    candidates.length,
+    Math.min(candidates.length, limit),
+    (i) => {
+      const item = candidates[i];
+      return item !== undefined ? cellOf(item) : undefined;
+    },
+    true,
+    (i, rowKey) => {
+      const item = candidates[i];
+      if (item === undefined) return 0;
+      const at = allLines.indexOf(item);
+      if (at < 0) return 0;
+      let lo = at;
+      while (lo > 0) {
+        const prev = allLines[lo - 1];
+        if (prev === undefined || workbookRowKeyOf(cellOf(prev)) !== rowKey) break;
+        lo -= 1;
+      }
+      let hi = at + 1;
+      while (hi < allLines.length) {
+        const next = allLines[hi];
+        if (next === undefined || workbookRowKeyOf(cellOf(next)) !== rowKey) break;
+        hi += 1;
+      }
+      return hi - lo;
+    },
+  );
+}
+
 /** Whether `next` belongs to the same workbook row as every item already placed in `placed`. */
 export function sameFirstWorkbookRow(
   placed: readonly { cell?: string }[],

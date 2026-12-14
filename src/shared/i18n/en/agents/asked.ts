@@ -5,6 +5,7 @@ export const messages = {
   "agents.asked.checking": "Checking this note in {agent}.",
   "agents.asked.queued": "Starts after {agent} finishes.",
   "agents.asked.checking.file": "Checking this file in {agent}.",
+  "agents.asked.checking.item": "Checking this in {agent}.",
   "agents.asked.copied": "Copied for {agent}: paste the request there and send it.",
   "agents.asked.opened": "Asked {agent}: send the request there.",
   "agents.asked.organizing": "Organizing your Documents in {agent}.",

@@ -7711,6 +7711,7 @@ export function createCore(adapters: CoreAdapters): Core {
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
       ...outsideCheckAccess(checks, adapters),
+      ...checks.referenceQuestions,
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       allowFixQuote: (pairingId, mindId, sentence) => allowFixQuote(pairingId, mindId, sentence),
@@ -8204,7 +8205,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
-    stillReading: (mindId) => checks.stillReading(mindId),
+    emptyScope: (mindId, allDocuments) => checks.emptyScope(mindId, allDocuments),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     progress: (mindId, share) => checks.progressOutside(mindId, share),
     finalizeUnkept: (mindId, share, runPrefix) =>
