@@ -3798,14 +3798,27 @@ export async function slideSelect(
   words: string,
   to?: { line: Locator; words: string },
 ): Promise<void> {
-  // On a busy machine a drag can stop a letter short; a person sees it and drags again, after a
-  // click beside the words, as a press inside a selection would drag the text away.
+  // On a busy machine a drag can stop a letter short or auto-scroll into another paragraph; a
+  // retry collapses the selection first so the floating selection menu closes instead of taking
+  // a click meant for the text beside the words (#1741).
   let tries = 0;
   await expect(async () => {
+    if (tries++ > 0) {
+      const editable = await line.evaluate((el) => Boolean(el.closest('[contenteditable="true"]')));
+      if (editable) await window.keyboard.press("ArrowRight");
+      await window.evaluate(() => {
+        if (!getSelection()?.isCollapsed) getSelection()?.removeAllRanges();
+      });
+      await window.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+    }
     const box = await wordsBox(line, words);
     const start = box.start;
     const end = to ? (await wordsBox(to.line, to.words)).end : box.end;
-    if (tries++ > 0) await window.mouse.click(start.x - 6, start.y);
     await window.mouse.move(start.x - 6, start.y, { steps: 4 });
     await window.mouse.move(start.x + 1, start.y, { steps: 2 });
     await window.mouse.down();

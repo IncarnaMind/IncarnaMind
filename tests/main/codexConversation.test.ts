@@ -875,13 +875,12 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
   // protects=when Codex ends turn/completed with an unfinished subagent or background command, the run ends immediately with backgroundStopped:true instead of hanging or claiming a clean finish (#3976); fails_when=the run waits on a never-waking parent or omits backgroundStopped
   it("returns backgroundStopped when Codex ends turn/completed with open subagents or background commands", async () => {
     await mode("conv-subagent-left");
-    const started = performance.now();
     expect(await converse().ended).toEqual({
       kind: "finished",
       reply: "Started a helper to read the rest.",
       backgroundStopped: true,
     });
-    expect(performance.now() - started).toBeLessThan(250);
+    expect(await jsonLines("subagent-late.jsonl")).toEqual([]);
 
     await mode("conv-bg-command-left");
     expect(await converse().ended).toEqual({
