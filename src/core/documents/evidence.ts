@@ -33,7 +33,7 @@ import { InvalidInputError, isRecord } from "../errors";
 import type { Database } from "../storage";
 import { PASSAGE_PARAMETERS } from "./passages";
 import type { WindowedPassage } from "./search";
-import type { Reranker, SearchToolOptions, SearchToolParameters } from "./searchTool";
+import type { EvidenceSearchToolOptions, Reranker, SearchToolParameters } from "./searchTool";
 import { isSource } from "./sources";
 import type { TextCopies, TextVersion } from "./textCopies";
 
@@ -95,10 +95,7 @@ export interface EvidenceDependencies {
   /** Settings leaves IncarnaMind's own files out (`UserSettings.leaveOutOwnFiles`). */
   leaveOutOwnFiles(): boolean;
   /** The search Tool (see ./searchTool), reranked as Answers are unless `rerank` orders its hits. */
-  search(
-    query: string,
-    options: Pick<SearchToolOptions, "documentIds" | "parameters" | "signal" | "rerank">,
-  ): Promise<WindowedPassage[]>;
+  search(query: string, options: EvidenceSearchToolOptions): Promise<WindowedPassage[]>;
   /** Hybrid search's best `limit` Passages, the best first, each alone and as search ranks it. */
   best(
     query: string,
@@ -394,15 +391,18 @@ export function createEvidence(deps: EvidenceDependencies) {
       query: string,
       scope: EvidenceScope,
       signal?: AbortSignal,
-      about?: ReadonlyMap<string, number>,
+      options?: { about?: ReadonlyMap<string, number>; checkRank?: boolean },
     ): Promise<EvidenceSearch> {
-      const rerank = about && orderedByReading(about);
+      const extra: Pick<EvidenceSearchToolOptions, "rerank" | "checkRank"> = {
+        ...(options?.about && { rerank: orderedByReading(options.about) }),
+        ...(options?.checkRank && { checkRank: true }),
+      };
       const passages = await deps.search(query, {
         documentIds: scope.documentIds ?? undefined,
         signal,
-        ...(rerank && { rerank }),
+        ...extra,
       });
-      return { passages, excluded: await excludedMatches(query, scope, signal, rerank) };
+      return { passages, excluded: await excludedMatches(query, scope, signal, extra) };
     },
 
     /**
@@ -418,10 +418,8 @@ export function createEvidence(deps: EvidenceDependencies) {
       signal?: AbortSignal,
     ): Promise<EvidenceSearch> {
       const passages = await deps.best(query, limit, scope.documentIds ?? undefined);
-      return {
-        passages,
-        excluded: await excludedMatches(query, scope, signal, AS_SEARCH_RANKS),
-      };
+      const extra = { rerank: AS_SEARCH_RANKS, checkRank: true };
+      return { passages, excluded: await excludedMatches(query, scope, signal, extra) };
     },
   };
 
@@ -430,14 +428,14 @@ export function createEvidence(deps: EvidenceDependencies) {
     query: string,
     scope: EvidenceScope,
     signal?: AbortSignal,
-    rerank?: Reranker,
+    extra?: Pick<EvidenceSearchToolOptions, "rerank" | "checkRank">,
   ): Promise<ExcludedEvidence[]> {
     if (scope.excluded.size === 0) return [];
     const matched = await deps.search(query, {
       documentIds: [...scope.excluded.keys()],
       parameters: EXCLUDED_PARAMETERS,
       signal,
-      ...(rerank && { rerank }),
+      ...extra,
     });
     // The search Tool gives its Passages by Document, the best Document first.
     const byDocument = new Map<string, ExcludedEvidence>();
