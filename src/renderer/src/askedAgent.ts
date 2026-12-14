@@ -28,6 +28,7 @@ import {
   type OwnAiCheckStart,
   type OwnAiCheckStarted,
 } from "../../core/api";
+import { askedCheckEndProblem, ownCheckEndProblem } from "./askedEndProblem";
 import * as inConversation from "./askedInConversation";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
@@ -264,16 +265,7 @@ function ended(end: OwnAiCheckEnd): void {
     const current = useAgentAsked.getState().byKey[key];
     if (!current?.background || current.agent.id !== end.pairingId || current.at !== startedAt)
       return;
-    const problem =
-      end.outcome === "failed"
-        ? {
-            problem: end.problem ?? "failed",
-            ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
-            ...(end.marked && { marked: true as const }),
-          }
-        : end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0
-          ? { problem: "evidence-unkept" as const, count: end.unkept }
-          : null;
+    const problem = ownCheckEndProblem(end);
     put(
       key,
       problem
@@ -304,16 +296,7 @@ function heardAskedCheckEnded(end: AskedCheckEnd): void {
       current.at !== startedAt
     )
       return;
-    const problem =
-      end.reason === "timeout"
-        ? { problem: "timeout" as const }
-        : end.reason === "refused" && end.cause && end.cause !== "failed"
-          ? { problem: end.cause }
-          : end.unkept !== undefined && end.unkept > 0
-            ? { problem: "evidence-unkept" as const, count: end.unkept }
-            : end.reason === "refused"
-              ? { problem: end.cause ?? ("refused" as const) }
-              : null;
+    const problem = askedCheckEndProblem(end);
     put(key, problem ? { ...current, state: "failed", problem } : null);
   });
 }
