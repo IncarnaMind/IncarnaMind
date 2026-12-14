@@ -562,8 +562,15 @@ export interface CreateMindInput {
  * - 69: `claimCheck` marks may carry `agent` (the connected AI program's name, #4303). An older
  *   editor's mark schema doesn't know `agent` and would strip it on write, so it opens these Notes
  *   read-only. Older content is version 68 content as it is: marks without `agent` read as before.
+ * - 70: `claimCheck` marks in `not-checked` state may carry located `cant-check` `evidence`
+ *   (with `checkReason: "unsure-word" | "no-text" | "picture"` and `unsure`), `reason` values
+ *   `"unsure-word"`, `"no-text"` and `"document-removed"`, and JSON-encoded unsure stretches in
+ *   `detail` (#4346). An older build's `readCheckBasis` and `readClaimParts` drop those reasons,
+ *   clear `evidence` on `not-checked` marks, and strip `unsure` on write, so it opens these Notes
+ *   read-only. Older content is version 69 content as it is: `not-checked` marks without `evidence`
+ *   and older reasons read as before.
  */
-export const CONTENT_SCHEMA_VERSION = 69;
+export const CONTENT_SCHEMA_VERSION = 70;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
