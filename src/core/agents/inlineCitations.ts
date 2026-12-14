@@ -13,25 +13,24 @@
  * Known limit (#4065): prose outside Markdown code spans and fenced code blocks that looks like a
  * short handle or slipped handle (for example `[:1.2ka]` or `[:1.2]`) is treated as a handle —
  * stripped when it does not resolve and always reported back to the caller, never silently removed.
- * Code spans stay literal except when their whole CommonMark content is one handle this
- * conversation was given (#4380); fenced code blocks always stay literal.
+ * Code spans stay literal except when their whole CommonMark content is a handle, handle list, or
+ * passage quote tag this conversation was given (#4380, #4383); fenced code blocks always stay
+ * literal.
  */
 
 import {
+  codeSpanContent,
   endOfCodeSpan,
   endOfFence,
   FENCE_OPEN,
   type InlineScanOptions,
   isEscaped,
-  matchCodeSpanHandle,
+  trimIncompleteTail,
+  unclosedWrappedTail,
 } from "./codeSpanCitations";
 import { shortSentenceTag } from "./shortCiteHandles";
 
-export {
-  type InlineScanOptions,
-  isIncompleteCitationPrefix,
-  trimIncompleteCitationTail,
-} from "./codeSpanCitations";
+export { type InlineScanOptions, isIncompleteCitationPrefix } from "./codeSpanCitations";
 
 export interface SentenceRef {
   /** Legacy 5-6 char passage handle, or stringified passage number for short handles. */
@@ -421,6 +420,66 @@ function matchShortInlineTag(
   return null;
 }
 
+function matchWrappedTag(content: string): ParsedInlineTag | null {
+  if (!content.startsWith("[")) return null;
+  const matched = content.startsWith("[:")
+    ? matchShortInlineTag(content, 0)
+    : content.startsWith("[cite:")
+      ? matchInlineTag(content, 0, 0, false)
+      : null;
+  if (!matched || matched.end !== content.length) return null;
+  const { tag } = matched;
+  return tag.kind === "sentence" || tag.kind === "sentence-list" || tag.kind === "passage"
+    ? tag
+    : null;
+}
+
+function matchWrappedCodeSpan(
+  source: string,
+  innerStart: number,
+  innerEnd: number,
+  options: InlineScanOptions,
+): ParsedInlineTag | null {
+  let tag: ParsedInlineTag | null = null;
+  if (
+    innerEnd - innerStart >= 4 &&
+    source.charCodeAt(innerStart) === 91 &&
+    source.charCodeAt(innerEnd - 1) === 93
+  ) {
+    const matched =
+      source.charCodeAt(innerStart + 1) === 58
+        ? matchShortInlineTag(source, innerStart)
+        : source.startsWith("[cite:", innerStart)
+          ? matchInlineTag(source, innerStart, 0, false)
+          : null;
+    if (matched && matched.end === innerEnd) {
+      const k = matched.tag.kind;
+      if (k === "sentence" || k === "sentence-list" || k === "passage") tag = matched.tag;
+    }
+  } else {
+    tag = matchWrappedTag(codeSpanContent(source.slice(innerStart, innerEnd)));
+  }
+  if (!tag) return null;
+  if (tag.kind === "sentence") {
+    return options.isGivenCodeSpanHandle?.(tag) ? tag : null;
+  }
+  if (tag.kind === "sentence-list") {
+    return options.isGivenCodeSpanHandle &&
+      tag.refs.length > 0 &&
+      tag.refs.every((ref) => options.isGivenCodeSpanHandle?.(ref))
+      ? tag
+      : null;
+  }
+  if (tag.kind === "passage") {
+    return options.isGivenCodeSpanPassage?.(tag.ref) ? tag : null;
+  }
+  return null;
+}
+
+export function trimIncompleteCitationTail(source: string, options?: { landed?: boolean }): string {
+  return trimIncompleteTail(source, (tag) => matchWrappedTag(tag) !== null, options);
+}
+
 /** Scans `source` outside fenced code blocks and literal code spans, rewriting inline quote tags. */
 function scanOne(
   source: string,
@@ -516,12 +575,10 @@ function scanOne(
       while (at + ticks < source.length && source[at + ticks] === "`") ticks++;
       const close = endOfCodeSpan(source, at + ticks, ticks);
       if (close !== -1) {
-        const wrapped = options?.isGivenCodeSpanHandle
-          ? matchCodeSpanHandle(
-              source.slice(at + ticks, close - ticks),
-              options.isGivenCodeSpanHandle,
-            )
-          : null;
+        const wrapped =
+          options?.isGivenCodeSpanHandle || options?.isGivenCodeSpanPassage
+            ? matchWrappedCodeSpan(source, at + ticks, close - ticks, options)
+            : null;
         if (wrapped) {
           emitMatched(wrapped, at, close);
           continue;
@@ -531,6 +588,16 @@ function scanOne(
         else lineStart = false;
         at = close;
         continue;
+      }
+      if (options?.isGivenCodeSpanHandle || options?.isGivenCodeSpanPassage) {
+        const tailTag = unclosedWrappedTail(source.slice(at + ticks), ticks);
+        if (tailTag !== null) {
+          const wrapped = matchWrappedCodeSpan(tailTag, 0, tailTag.length, options);
+          if (wrapped) {
+            emitMatched(wrapped, at, source.length);
+            continue;
+          }
+        }
       }
       out += source.slice(at, at + ticks);
       lineStart = false;

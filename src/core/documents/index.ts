@@ -2737,8 +2737,9 @@ export function createDocuments(options: DocumentsOptions) {
         name: string;
         title: string | null;
         speakers: string | null;
+        not_cited: number;
       }>(
-        `SELECT id, content_hash, name, title, speakers FROM documents
+        `SELECT id, content_hash, name, title, speakers, not_cited FROM documents
          WHERE deleted_at IS NULL ORDER BY created_at DESC, rowid DESC`,
       )
       .map((row) => ({
@@ -2747,6 +2748,7 @@ export function createDocuments(options: DocumentsOptions) {
         name: row.name,
         title: row.title,
         speakers: readStoredSpeakers(row.speakers).speakers,
+        notCited: row.not_cited === 1,
       }));
 
   /**
