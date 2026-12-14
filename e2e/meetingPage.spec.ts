@@ -580,7 +580,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await app.close();
   });
 
-  // protects=after Stop the page stays bare: the control says Transcript, Write notes writes in place with Undo that goes on the next keystroke; ⌘Z takes back the written notes and ⇧⌘Z puts them back; the control raises the Transcript, whose recording details hold the audio's line, nothing opening by itself (#2527, #138, #3762); fails_when=a line stays above the notes, ⌘Z takes back the User's own heading, anything rises by itself, or a string is wrong; no_claim=a real model's output.
+  // protects=after Stop the page stays bare: the control says Transcript, Write notes writes in place with Undo that goes on the next keystroke; ⌘Z takes back the written notes and ⇧⌘Z puts them back with the foot's one Undo, twice over, and nothing once an edit came between (#4341); the control raises the Transcript, whose recording details hold the audio's line, nothing opening by itself (#2527, #138, #3762); fails_when=a line stays above the notes, Redo leaves the foot without its Undo or draws a second Undo line, ⌘Z takes back the User's own heading, anything rises by itself, or a string is wrong; no_claim=a real model's output.
   test(`after Stop the page stays bare, the control raises the rest, and ⌘Z takes back the written notes (${language})`, async () => {
     const words = WORDS[language];
     const { app, window } = await launchWithOwnAi(dataDir);
@@ -674,18 +674,29 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(raise).toHaveAttribute("aria-expanded", "false");
 
       if (round === 1) {
-        // Undo on the foot takes back the own-AI write, ⇧⌘Z puts it back, and ⌘Z / ⇧⌘Z in the note do too.
+        // Undo on the foot takes back the own-AI write, ⇧⌘Z puts it back, and ⌘Z / ⇧⌘Z in the note
+        // do too; each Redo leaves the page as the write did: the foot's one Undo, no line of the
+        // page's own.
+        const appliedLine = editor.getByTestId("applied-line");
+        const asWritten = async (filled: string) => {
+          await expect.poll(() => noteJson(editor)).toBe(filled);
+          await expect(undo).toBeVisible();
+          await expect(appliedLine).toBeHidden();
+        };
         const filledJson = await noteJson(editor);
+        await asWritten(filledJson);
         await pointAndClick(window, undo);
         await expect.poll(() => noteJson(editor)).toBe(typed);
+        await expect(undo).toHaveCount(0);
         await pointAndClick(window, editor.locator("h2").first());
         await expect(editor).toBeFocused();
         await window.keyboard.press("ControlOrMeta+Shift+z");
-        await expect.poll(() => noteJson(editor)).toBe(filledJson);
+        await asWritten(filledJson);
         await window.keyboard.press("ControlOrMeta+z");
         await expect.poll(() => noteJson(editor)).toBe(typed);
+        await expect(undo).toHaveCount(0);
         await window.keyboard.press("ControlOrMeta+Shift+z");
-        await expect.poll(() => noteJson(editor)).toBe(filledJson);
+        await asWritten(filledJson);
         await shot(window, `meeting-page-filled-${language}`);
         // Typing in the User's heading and undoing takes back only that key, not the written notes.
         await pointAndClick(window, editor.locator("h2").first());
@@ -693,7 +704,20 @@ for (const language of ["en", "zh-CN"] as const) {
         await window.keyboard.type("x");
         await window.keyboard.press("ControlOrMeta+z");
         await expect(editor.locator("h2").first()).toHaveText(words.heading);
-        await expect.poll(() => noteJson(editor)).toBe(filledJson);
+        await asWritten(filledJson);
+        // An edit after Undo leaves Redo nothing to bring back: neither the notes nor an Undo.
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(() => noteJson(editor)).toBe(typed);
+        await pointAndClick(window, editor.locator("h2").first());
+        await window.keyboard.press("End");
+        await window.keyboard.type("y");
+        await window.keyboard.press("ControlOrMeta+Shift+z");
+        await expect(editor.locator("h2").first()).toHaveText(`${words.heading}y`);
+        await expect(editor.locator("h2").filter({ hasText: words.overview })).toHaveCount(0);
+        await expect(undo).toHaveCount(0);
+        await expect(appliedLine).toBeHidden();
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect(editor.locator("h2").first()).toHaveText(words.heading);
       }
     }
     await app.close();

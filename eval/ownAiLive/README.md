@@ -53,7 +53,7 @@ npm run eval:live:copilot -- --dry-run
 
 ## Long meetings: Write notes and the request size (#4341)
 
-Write notes on a stopped meeting of 10, 30 and 60 minutes of speech, by the meeting's own button words. Each length gets a fresh IncarnaMind; the report gives seconds, requests to the model, reads of the Transcript, whether it came in the request, tool results that came back cut, and the Citations from each third of the Transcript with the fact planted in each. `EVAL_LONG_MEETING_MINUTES=60` runs one length.
+Write notes on a stopped meeting of 10, 30 and 60 minutes of speech, by the meeting's own button words. Each run gets a fresh IncarnaMind; the report gives seconds, requests to the model, reads of the Transcript, whether it came in the request, tool results that came back cut, and the Citations from each third of the Transcript with the fact planted in each. `EVAL_LONG_MEETING_MINUTES=60` runs one length, and `60,60` runs it twice.
 
 ```sh
 npm run eval:live:profile -- --program claude-code --shapes long-meeting-notes --home "$HOME" --out /tmp/im-long-meeting-claude/report.md
