@@ -4,6 +4,7 @@ import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import {
+  type ConversationFilesPromptOptions,
   conversationFilesInstructionsOf,
   conversationFilesPromptOf,
   stripRawHandlesFromReply,
@@ -29,8 +30,13 @@ export interface ConversationFilesTurnHooks {
     pairingId: string,
     mindId: string,
     scope?: SearchScope,
-  ): Promise<void>;
-  lookup(conversationId: string, rawPath: string): ConversationFileLookup | null;
+  ): Promise<{ libraryDir: string } | null>;
+  libraryDir(conversationId: string): string | null;
+  lookup(
+    conversationId: string,
+    rawPath: string,
+    options?: { readonly allowRelative?: boolean },
+  ): ConversationFileLookup | null;
   clear(conversationId: string): Promise<void>;
   clearMany(conversationIds: readonly string[]): Promise<void>;
   clearAll(): Promise<void>;
@@ -40,8 +46,9 @@ export interface ConversationFilesTurnHooks {
 export function conversationInstructions(
   language: string | null,
   files: ConversationFilesTurnHooks | undefined,
+  options?: ConversationFilesPromptOptions,
 ): string {
-  return files ? conversationFilesInstructionsOf(language) : instructionsOf(language);
+  return files ? conversationFilesInstructionsOf(language, options) : instructionsOf(language);
 }
 
 export function conversationPrompt(
@@ -59,6 +66,7 @@ export function conversationPrompt(
   wholeNoteCheck: boolean,
   preloadedCheckTask: string | undefined,
   scope: AgentNoteSearchScope | null,
+  options?: ConversationFilesPromptOptions,
 ): string {
   return files
     ? conversationFilesPromptOf(
@@ -74,6 +82,7 @@ export function conversationPrompt(
         wholeNoteCheck,
         preloadedCheckTask,
         scope,
+        options,
       )
     : promptOf(
         title,
@@ -232,14 +241,27 @@ export function safeFinalizeTurnReading(
   }
 }
 
-export async function clearPairingConversationFiles(
+export function clearPairingConversationFiles(
   db: Database,
   files: ConversationFilesTurnHooks | undefined,
   pairingId: string,
+  aborted = false,
 ): Promise<void> {
-  if (!files) return;
+  if (!files || aborted) return Promise.resolve();
   const ids = db
     .all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId])
     .map((row) => row.id);
-  await files.clearMany(ids);
+  return files.clearMany(ids);
+}
+
+export function conversationFilesCleanup(
+  db: Database,
+  files: ConversationFilesTurnHooks | undefined,
+  lifetime?: AbortSignal,
+) {
+  return {
+    clearConversationFiles: (): Promise<void> => files?.clearAll() ?? Promise.resolve(),
+    clearPairingConversationFiles: (pairingId: string): Promise<void> =>
+      clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted),
+  };
 }

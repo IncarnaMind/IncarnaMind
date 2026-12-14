@@ -5,34 +5,38 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
 import {
   CONVERSATION_INDEX_REL,
   CONVERSATION_LIBRARY_DIR,
+  CONVERSATION_LIBRARY_FALLBACK_DIR,
+  formatByteSize,
 } from "../../src/core/agents/conversationFilesFormat";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "../../src/core/agents/conversationFilesPrompt";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
 import { openDatabase } from "../../src/core/storage";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { setMindScope } from "../../src/shared/mindScope";
 import { resolveProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { NO_MODEL_FILES } from "../helpers/core";
+import { createTempDataFolder, NO_MODEL_FILES } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { appendParagraph, connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { docxOf, xlsxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
@@ -130,8 +134,10 @@ async function waitTurnEnded(
   start: NoteRequestStart,
   events: NoteTurnEvent[],
 ): Promise<NoteTurnEvent> {
-  expect(start.kind).toBe("started");
-  if (start.kind !== "started") throw new Error("Expected started turn");
+  expect(start.kind === "started" || start.kind === "sent").toBe(true);
+  if (start.kind !== "started" && start.kind !== "sent") {
+    throw new Error("Expected started or sent turn");
+  }
   const { turnId } = start;
   const done = () =>
     events.find(
@@ -170,6 +176,11 @@ async function setupCoreWithFiles(
     sealCheckAct?: (agent: Agent, request: RunRequest) => Promise<RunEnd>;
     onRunEntered?: () => void;
     checkModel?: ReturnType<typeof checkingModel>;
+    storeOverride?: (defaultStore: ConversationFilesAdapter) => ConversationFilesAdapter;
+    folderOverride?: (
+      defaultFolder: (key: string) => Promise<string>,
+    ) => (key: string) => Promise<string>;
+    withCanvasFiles?: boolean;
   } = {},
 ) {
   await buildAgentShim();
@@ -178,15 +189,22 @@ async function setupCoreWithFiles(
     sealCheckAct: options.sealCheckAct,
     onRunEntered: options.onRunEntered,
   });
+  const effectiveFolder = options.folderOverride ? options.folderOverride(folderFor) : folderFor;
+  adapter.folder = effectiveFolder;
   const enabled = options.conversationFiles !== false;
-  const store = createConversationFilesStore({
-    folderOf: folderFor,
+  const baseStore = createConversationFilesStore({
+    folderOf: effectiveFolder,
     conversationsRoot: () => conversationsDir,
   });
+  const store = options.storeOverride ? options.storeOverride(baseStore) : baseStore;
+  const canvasFiles = options.withCanvasFiles
+    ? createCanvasFiles(join(await createTempDataFolder(), "Canvases"))
+    : undefined;
   const { core, dataDir, log } = await startAgentsCore(
     options.checkModel ?? checkingModel({}),
     {
       ownAi: adapter,
+      ...(canvasFiles && { canvasFiles }),
       ...(enabled && { conversationFiles: true, conversationFilesStore: store }),
       ...(options.scanScript && {
         textRecognizer: createFakeTextRecognizer({ script: options.scanScript }),
@@ -280,8 +298,13 @@ describe("conversationFiles end-to-end (#4392)", () => {
         }
 
         const indexText = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
-        const fileRel = indexText.match(/^- (library\/[^\s|]+)/m)?.[1] ?? "";
+        const matchedRels = [...indexText.matchAll(/^- (library\/[^\s|]+)/gm)].map(
+          (m) => m[1] ?? "",
+        );
+        const fileRel = matchedRels[0] ?? "";
+        const secondRel = matchedRels[1] ?? "";
         expect(fileRel).not.toBe("");
+        expect(secondRel).not.toBe("");
 
         // Row 12: hand_over_file refuses any file in library/.
         handOverRefusal = refusal(
@@ -291,7 +314,7 @@ describe("conversationFiles end-to-end (#4392)", () => {
           }),
         );
 
-        // Emit a real file-read step on the first mirrored Transcript.
+        // Emit a real file-read step on the first mirrored Transcript (relative) and second (absolute, Item 4).
         request.progress?.({
           kind: "own",
           id: "r1",
@@ -302,6 +325,12 @@ describe("conversationFiles end-to-end (#4392)", () => {
           kind: "own",
           id: "r1",
           action: { kind: "read", value: fileRel, inFolder: true },
+          state: "done",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "r2",
+          action: { kind: "read", value: join(folder, secondRel), inFolder: false },
           state: "done",
         });
 
@@ -440,18 +469,18 @@ describe("conversationFiles end-to-end (#4392)", () => {
       expect(ended.reply).not.toContain("[:1.1ab]");
       expect(ended.reply).not.toContain("[cite:abcd1234]");
 
-      // Step shows Document name (never a path), reading summary counts 1 of 10, Activity keeps documentId.
-      const readStep = ended.steps.find((s) => s.kind === "call" && s.tool === "read_passages");
-      expect(readStep).toBeDefined();
-      expect(readStep && readStep.kind === "call" ? readStep.summary : "").toMatch(/^Interview-/);
-      expect(readStep && readStep.kind === "call" ? readStep.summary : "").not.toContain(
-        "library/",
-      );
-      expect(ended.reading).toMatchObject({ kind: "scope", total: 10, read: 1, readThisTurn: 1 });
+      // Steps show Document names (never paths), reading summary counts 2 of 10 (relative + absolute), Activity keeps both.
+      const readSteps = ended.steps.filter((s) => s.kind === "call" && s.tool === "read_passages");
+      expect(readSteps).toHaveLength(2);
+      for (const step of readSteps) {
+        expect(step.kind === "call" ? step.summary : "").toMatch(/^Interview-/);
+        expect(step.kind === "call" ? step.summary : "").not.toContain("library/");
+      }
+      expect(ended.reading).toMatchObject({ kind: "scope", total: 10, read: 2, readThisTurn: 2 });
 
       const activity = await core.listAgentActivity(pairing.id);
-      const readActivity = activity.find((a) => a.tool === "read_passages");
-      expect(readActivity?.documentIds.length).toBe(1);
+      const readActivities = activity.filter((a) => a.tool === "read_passages");
+      expect(readActivities.length).toBe(2);
 
       // Row 1b: Keep the plain Note write, then Check afterwards finds the source and marks it supported.
       await client.settled();
@@ -570,8 +599,11 @@ describe("conversationFiles end-to-end (#4392)", () => {
       );
       db.close();
 
-      // Also add another Note in reach.
+      // Also add another Note in reach with real text so Item 8 verifies its `.txt` byte size.
       const otherNote = await core.createMind({ title: "Prior Notes", folderId: sharedFolder.id });
+      const otherNoteClient = await connectToMind(core, otherNote.id);
+      appendParagraph(otherNoteClient, "Prior meeting decision: dock repair starts June 1.");
+      await otherNoteClient.settled();
       expect(otherNote.id).toBeTruthy();
 
       const mind = await core.createMind({ title: "Main Note", folderId: sharedFolder.id });
@@ -600,11 +632,22 @@ describe("conversationFiles end-to-end (#4392)", () => {
       // Walled document must not be mirrored.
       expect(index1).not.toContain("Secret");
 
-      const wordText = await readFile(
-        join(lastFolder, CONVERSATION_LIBRARY_DIR, "Shared", "Spec.txt"),
-        "utf8",
-      );
+      const wordFilePath = join(lastFolder, CONVERSATION_LIBRARY_DIR, "Shared", "Spec.txt");
+      const wordText = await readFile(wordFilePath, "utf8");
       expect(wordText).toContain("Word specification paragraph alpha.");
+      // Item 8: INDEX.txt shows exact `.txt` file size (not original binary `.docx` size) and Note text size (not 0 B).
+      const wordTxtBytes = statSync(wordFilePath).size;
+      expect(wordTxtBytes).toBeLessThan(docWord.size);
+      expect(index1).toContain(
+        `Shared/Spec.txt | Spec | docx | Folder: Shared | ${formatByteSize(wordTxtBytes)}`,
+      );
+      const noteTxtPath = join(lastFolder, CONVERSATION_LIBRARY_DIR, "Shared", "Prior Notes.txt");
+      const noteTxtBytes = statSync(noteTxtPath).size;
+      expect(noteTxtBytes).toBeGreaterThan(0);
+      expect(index1).toContain(
+        `Shared/Prior Notes.txt | Prior Notes | note | Folder: Shared | ${formatByteSize(noteTxtBytes)}`,
+      );
+      expect(index1).not.toContain("Prior Notes.txt | Prior Notes | note | Folder: Shared | 0 B");
       const xlsxText = await readFile(
         join(lastFolder, CONVERSATION_LIBRARY_DIR, "Shared", "Budget.txt"),
         "utf8",
@@ -699,7 +742,9 @@ describe("conversationFiles end-to-end (#4392)", () => {
       await waitTurnEnded(core, s3, events);
       expect(existsSync(join(lastFolder, CONVERSATION_LIBRARY_DIR))).toBe(true);
       const revokedAt = await core.revokeConsent("hosted-agents", `agent:${pairing.id}`);
-      expect(existsSync(join(lastFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
+      await vi.waitFor(() => {
+        expect(existsSync(join(lastFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
+      });
 
       // Re-consent & re-populate, then Row 6c: conversation deleted removes files at once.
       if (revokedAt) await core.restoreConsent("hosted-agents", `agent:${pairing.id}`, revokedAt);
@@ -756,7 +801,8 @@ describe("conversationFiles end-to-end (#4392)", () => {
             return {
               n: sentence.n,
               verdict: "supported",
-              cites: [{ file: docRel, quote: "Berth 4 cost £2.4 million." }],
+              // Item 4: absolute path under the conversation folder works in report_check quotes.
+              cites: [{ file: join(folder, docRel), quote: "Berth 4 cost £2.4 million." }],
             };
           }
           if (sentence.text.includes("12 May")) {
@@ -996,19 +1042,28 @@ describe("conversationFiles end-to-end (#4392)", () => {
       await codex.core.close();
     }
 
-    // Switch off (default) keeps all 6 reading Tools and creates no library/.
+    // Switch off (default) keeps all 6 reading Tools, creates no library/, and allows hand_over_file from library/ (Item 1).
     let offTools: string[] = [];
     let offFolder = "";
+    let offHandedFileId = "";
     const off = await setupCoreWithFiles(
       async (agent, _request, folder) => {
         offFolder = folder;
         offTools = (await agent.listTools()).tools.map((t) => t.name);
+        const reportPath = join(folder, "library", "report.docx");
+        await mkdir(join(folder, "library"), { recursive: true });
+        await writeFile(reportPath, docxOf([{ text: "Handed report from library subfolder." }]));
+        const handed = structured<{ fileId: string }>(
+          await agent.callTool({ name: "hand_over_file", arguments: { path: reportPath } }),
+        );
+        offHandedFileId = handed.fileId;
         return { kind: "finished", reply: "Default path works." };
       },
-      { conversationFiles: false, checkModel: checkingModel({}) },
+      { conversationFiles: false, checkModel: checkingModel({}), withCanvasFiles: true },
     );
     try {
-      const mind = await off.core.createMind({ title: "Default Note" });
+      const folder = await off.core.createLibraryGroup({ name: "Default", description: "" });
+      const mind = await off.core.createMind({ title: "Default Note", folderId: folder.id });
       const s = await off.core.askInNote({
         mindId: mind.id,
         pairingId: off.pairing.id,
@@ -1018,9 +1073,251 @@ describe("conversationFiles end-to-end (#4392)", () => {
       for (const tool of CONVERSATION_FILES_OMITTED_TOOLS) {
         expect(offTools).toContain(tool);
       }
-      expect(existsSync(join(offFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
+      expect(offHandedFileId).not.toBe("");
+      expect(existsSync(join(offFolder, CONVERSATION_INDEX_REL))).toBe(false);
     } finally {
       await off.core.close();
+    }
+  });
+
+  it("handles pre-existing library/ fallback, sync errors at both call sites, and non-blocking revokeConsent with switch on (Items 5, 6, 7)", async () => {
+    // Item 5: pre-existing library/ without our manifest is preserved and mirrored files move to incarnamind-library/.
+    let fallbackInstructions = "";
+    let fallbackPrompt = "";
+    let fallbackFolder = "";
+    let fallbackHandOverRefusal = "";
+    let userLibraryHandedId = "";
+    const pre = await setupCoreWithFiles(
+      async (agent, request, folder) => {
+        fallbackInstructions = request.instructions;
+        fallbackPrompt = request.prompt;
+        fallbackFolder = folder;
+        const idx = await readFile(
+          join(folder, CONVERSATION_LIBRARY_FALLBACK_DIR, "INDEX.txt"),
+          "utf8",
+        );
+        const rel = idx.match(
+          new RegExp(`^- (${CONVERSATION_LIBRARY_FALLBACK_DIR}/[^\\s|]+)`, "m"),
+        )?.[1];
+        expect(rel).toBeTruthy();
+        fallbackHandOverRefusal = refusal(
+          await agent.callTool({
+            name: "hand_over_file",
+            arguments: { path: join(folder, rel ?? "") },
+          }),
+        );
+        const userReport = join(folder, "library", "user-report.docx");
+        await writeFile(userReport, docxOf([{ text: "User report in pre-existing library." }]));
+        const handed = structured<{ fileId: string }>(
+          await agent.callTool({ name: "hand_over_file", arguments: { path: userReport } }),
+        );
+        userLibraryHandedId = handed.fileId;
+        return { kind: "finished", reply: "Used fallback folder." };
+      },
+      {
+        withCanvasFiles: true,
+        folderOverride: (base) => async (key) => {
+          const dir = await base(key);
+          const preDir = join(dir, CONVERSATION_LIBRARY_DIR);
+          if (!existsSync(join(preDir, "keep.txt"))) {
+            await mkdir(preDir, { recursive: true });
+            await writeFile(join(preDir, "keep.txt"), "PRE_EXISTING_USER_DATA", "utf8");
+          }
+          return dir;
+        },
+      },
+    );
+    try {
+      const f = await pre.core.createLibraryGroup({ name: "Fallback", description: "" });
+      const src = await createSourceFolder();
+      await addDocToFolder(pre.core, await writeSourceFile(src, "Memo.md", "Memo text."), f.id);
+      const mind = await pre.core.createMind({ title: "Preexisting Library", folderId: f.id });
+      const s = await pre.core.askInNote({
+        mindId: mind.id,
+        pairingId: pre.pairing.id,
+        words: "Check memo.",
+      });
+      const e = await waitTurnEnded(pre.core, s, pre.events);
+      expect(e.state).toBe("landed");
+      expect(fallbackInstructions).toContain(`${CONVERSATION_LIBRARY_FALLBACK_DIR}/`);
+      expect(fallbackPrompt).toContain(`${CONVERSATION_LIBRARY_FALLBACK_DIR}/INDEX.txt`);
+      expect(fallbackHandOverRefusal).toContain("copy of a Document or Note");
+      expect(userLibraryHandedId).not.toBe("");
+      await pre.core.setLocalOnly(true);
+      expect(existsSync(join(fallbackFolder, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
+      expect(await readFile(join(fallbackFolder, "library", "keep.txt"), "utf8")).toBe(
+        "PRE_EXISTING_USER_DATA",
+      );
+    } finally {
+      await pre.core.close();
+    }
+
+    // Item 6: preparation failure at turn start and queued sentMeanwhile degrades cleanly with instructions + problem.
+    const makeGate = () => {
+      let open: () => void = () => undefined;
+      const shut = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      return { open, shut };
+    };
+    let failInstructions = "";
+    let failPrompt = "";
+    let queuedPrompt = "";
+    const firstTurnGate = makeGate();
+    const enteredFirstTurn = makeGate();
+    let syncCalls = 0;
+    const failEnv = await setupCoreWithFiles(
+      async (_agent, request) => {
+        failInstructions = request.instructions;
+        failPrompt = request.prompt;
+        enteredFirstTurn.open();
+        let deliveredSecond = false;
+        request.own?.meanwhile?.((id, delivered) => {
+          queuedPrompt = typeof delivered === "string" ? delivered : delivered();
+          deliveredSecond = true;
+          request.progress?.({ kind: "taken", id });
+          firstTurnGate.open();
+        });
+        await firstTurnGate.shut;
+        return {
+          kind: "finished",
+          reply: deliveredSecond
+            ? "Could not access files for queued turn."
+            : "Could not access files.",
+        };
+      },
+      {
+        storeOverride: (base) => ({
+          ...base,
+          async sync(key, items, index, dir) {
+            syncCalls += 1;
+            if (syncCalls <= 2) throw new RangeError("ENOSPC");
+            return base.sync(key, items, index, dir);
+          },
+        }),
+      },
+    );
+    try {
+      const f = await failEnv.core.createLibraryGroup({ name: "Fail", description: "" });
+      const mind = await failEnv.core.createMind({ title: "Fail Note", folderId: f.id });
+      const s1 = await failEnv.core.askInNote({
+        mindId: mind.id,
+        pairingId: failEnv.pairing.id,
+        words: "First failing prep.",
+      });
+      await enteredFirstTurn.shut;
+      const convId = s1.kind === "started" ? s1.conversationId : "";
+      const s2 = await failEnv.core.askInNote({
+        mindId: mind.id,
+        pairingId: failEnv.pairing.id,
+        conversationId: convId,
+        words: "Queued failing prep.",
+      });
+      const s2TurnId = s2.kind === "started" || s2.kind === "sent" ? s2.turnId : "";
+      expect(s2TurnId).not.toBe("");
+      await failEnv.core.sendNowInNote(convId, s2TurnId);
+      const [e1, e2] = await Promise.all([
+        waitTurnEnded(failEnv.core, s1, failEnv.events),
+        waitTurnEnded(failEnv.core, s2, failEnv.events),
+      ]);
+      expect(e1.state).toBe("landed");
+      expect(e1.problem).toBe("files-unavailable");
+      expect(e2.state).toBe("landed");
+      expect(e2.problem).toBe("files-unavailable");
+      expect(failInstructions).toContain("could not lay out the User's Documents");
+      expect(failPrompt).toContain("could not lay out the User's Documents");
+      expect(queuedPrompt).toContain("could not lay out the User's Documents");
+      expect(queuedPrompt).toContain("Queued failing prep.");
+      expect(
+        failEnv.log.lines.some((l) => l.includes("filesPrepareFailed") && l.includes("RangeError")),
+      ).toBe(true);
+      expect(
+        failEnv.log.lines.some((l) => l.includes("sentPrepareFailed") && l.includes("RangeError")),
+      ).toBe(true);
+    } finally {
+      firstTurnGate.open();
+      await failEnv.core.close();
+    }
+
+    // Item 7: revokeConsent with switch ON does not deadlock on a blocked folder lookup or in-flight sync.
+    const folderGate = makeGate();
+    const atFolder = makeGate();
+    const blocked = await setupCoreWithFiles(
+      async () => ({ kind: "finished", reply: "never runs" }),
+      {
+        folderOverride: (base) => async (key) => {
+          atFolder.open();
+          await folderGate.shut;
+          return base(key);
+        },
+      },
+    );
+    try {
+      const f = await blocked.core.createLibraryGroup({ name: "Revoke", description: "" });
+      const mind = await blocked.core.createMind({ title: "Revoke Note", folderId: f.id });
+      const start = await blocked.core.askInNote({
+        mindId: mind.id,
+        pairingId: blocked.pairing.id,
+        words: "Blocked at folder lookup.",
+      });
+      await atFolder.shut;
+      const t0 = performance.now();
+      await blocked.core.revokeConsent("hosted-agents", `agent:${blocked.pairing.id}`);
+      const revokeMs = performance.now() - t0;
+      expect(revokeMs).toBeLessThan(500);
+      folderGate.open();
+      const ended = await waitTurnEnded(blocked.core, start, blocked.events);
+      expect(ended).toMatchObject({ state: "failed", problem: "taken-back" });
+      expect(blocked.runs).toHaveLength(0);
+    } finally {
+      folderGate.open();
+      await blocked.core.close();
+    }
+
+    // Item 7b: revokeConsent during an in-flight sync returns immediately and the aborted sync cleans up its files.
+    const syncGate = makeGate();
+    const atSync = makeGate();
+    let inFlightFolder = "";
+    const inFlight = await setupCoreWithFiles(
+      async () => ({ kind: "finished", reply: "never runs" }),
+      {
+        storeOverride: (base) => ({
+          ...base,
+          async sync(key, items, index, dir) {
+            const target = await base.resolveTarget?.(key);
+            inFlightFolder = target?.conversationDir ?? "";
+            const run = base.sync(key, items, index, dir);
+            atSync.open();
+            await syncGate.shut;
+            return run;
+          },
+        }),
+      },
+    );
+    try {
+      const f = await inFlight.core.createLibraryGroup({ name: "InFlight", description: "" });
+      const src = await createSourceFolder();
+      await addDocToFolder(inFlight.core, await writeSourceFile(src, "A.md", "Alpha."), f.id);
+      const mind = await inFlight.core.createMind({ title: "InFlight Note", folderId: f.id });
+      const start = await inFlight.core.askInNote({
+        mindId: mind.id,
+        pairingId: inFlight.pairing.id,
+        words: "Sync in flight.",
+      });
+      await atSync.shut;
+      const t0 = performance.now();
+      await inFlight.core.revokeConsent("hosted-agents", `agent:${inFlight.pairing.id}`);
+      expect(performance.now() - t0).toBeLessThan(500);
+      syncGate.open();
+      const ended = await waitTurnEnded(inFlight.core, start, inFlight.events);
+      expect(ended).toMatchObject({ state: "failed", problem: "taken-back" });
+      expect(inFlight.runs).toHaveLength(0);
+      await vi.waitFor(() => {
+        expect(existsSync(join(inFlightFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
+      });
+    } finally {
+      syncGate.open();
+      await inFlight.core.close();
     }
   });
 

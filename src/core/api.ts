@@ -13852,7 +13852,9 @@ export type NoteTurnProblem =
   /** IncarnaMind closed while this request was still running (#4270). */
   | "app-closed"
   /** A meeting rewrite tried to remove something the User added and never corrected itself (#4319). */
-  | "kept-yours";
+  | "kept-yours"
+  /** Mirrored conversation Library files could not be prepared for this request (#4392). */
+  | "files-unavailable";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {

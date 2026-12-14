@@ -104,16 +104,7 @@ import type {
   SingleSentenceCheckScope,
 } from "./askedChecks";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
-import {
-  type ConversationFilesTurnHooks,
-  clearPairingConversationFiles,
-  conversationInstructions,
-  conversationPrompt,
-  createMirroredStepTracker,
-  previewTurnReply,
-  resolveTurnReply,
-  safeFinalizeTurnReading,
-} from "./conversationFilesTurn";
+import * as convFiles from "./conversationFilesTurn";
 import {
   clearLeaseTimer,
   retireStaleWarmLeases,
@@ -318,7 +309,7 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   /** Shared set of programs seen installed in this session across Ask and Check (#4260). */
   everInstalled?: Set<OwnAiClient>;
   /** Per-conversation mirrored Library files hooks when `--conversation-files` is on (#4392). */
-  conversationFiles?: ConversationFilesTurnHooks;
+  conversationFiles?: convFiles.ConversationFilesTurnHooks;
   /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
   citationsOf(
     pairingId: string,
@@ -973,7 +964,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ) {
       return null;
     }
-    const instructions = conversationInstructions(
+    const instructions = convFiles.conversationInstructions(
       options.language?.() ?? null,
       options.conversationFiles,
     );
@@ -1583,7 +1574,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     checkedThisNote = false,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
-    const { reply, citations, storedCitations } = resolveTurnReply(
+    const { reply, citations, storedCitations } = convFiles.resolveTurnReply(
       options,
       rest.reply,
       turn.pairingId,
@@ -2988,7 +2979,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
-    const sent: (SentRequest & { words: string; mindId: string } & SentMeta)[] = [];
+    const sent: (SentRequest & { words: string } & convFiles.SentFilesEntry & SentMeta)[] = [];
     const formatSentAtDelivery = (entry: (typeof sent)[number]) => {
       const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing.id, mindId);
       entry.words = wordsNow;
@@ -3000,7 +2991,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const s = resolvePromptScope(options, pairing.id, mindId, grant, false, false);
       notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
       return (checkTask: string | undefined) =>
-        conversationPrompt(
+        convFiles.conversationPrompt(
           options.conversationFiles,
           options.titleOf(mindId),
           mindId,
@@ -3015,6 +3006,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           isSealedCheckClient(client),
           checkTask,
           s.searchScope,
+          convFiles.sentFilesPromptOpts(filesHooks, conversation.id, entry),
         );
     };
     const filesHooks = options.conversationFiles;
@@ -3026,10 +3018,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) => entry.mindId === mindId,
-      ...(filesHooks && {
-        beforeSend: (entry) =>
-          filesHooks.prepare(conversation.id, pairing.id, entry.mindId, entry.scope),
-      }),
+      ...convFiles.sentFilesHooks(filesHooks, conversation.id, pairing.id),
       log: options.log,
     });
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
@@ -3116,7 +3105,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let fresh = false;
     let sessionStartTurnId: string | null = unbegun ? turnId : null;
     const safeFinalizeReading = (of: Taken, writingNow = false) =>
-      safeFinalizeTurnReading(options, pairing.id, mindId, {
+      convFiles.safeFinalizeTurnReading(options, pairing.id, mindId, {
         turnId: of.turnId,
         scope: of.scope,
         compacted: of.compacted,
@@ -3166,7 +3155,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const previewOf = (of: Taken): { reply: string; citations: NoteCitation[] } => {
       const raw = of.written;
       if (raw === of.previewInput && !options.previewReplyCitations) return of.previewResult;
-      const result = previewTurnReply(
+      const result = convFiles.previewTurnReply(
         options,
         raw,
         pairing.id,
@@ -3454,7 +3443,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? { state: "failed", problem: "kept-yours" }
             : of.checked === false && of.landedOnNote !== "checked"
               ? { state: "failed", problem: "no-marks" }
-              : { state: "landed", problem: null };
+              : { state: "landed", problem: of.filesPrepareFailed ? "files-unavailable" : null };
     /**
      * How a request its AI answered itself ended: as `outcomeOf` has it, unless the AI wrote no
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
@@ -3628,6 +3617,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       latest.checkAtSend = taken?.checkAtSend;
       if (taken?.purpose?.kind === "check") latest.checked = false;
+      if (taken?.filesUnavailable) latest.filesPrepareFailed = true;
       current = latest;
       try {
         db.run(
@@ -3722,7 +3712,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       for (const each of going ? next : rest) carrying.live.send(each.turnId, each.words, each);
     };
-    const mirroredSteps = createMirroredStepTracker<Taken>({
+    const mirroredSteps = convFiles.createMirroredStepTracker<Taken>({
       files: options.conversationFiles,
       client,
       conversationId: conversation.id,
@@ -4741,9 +4731,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           callSignal,
           () => lost === "access",
         ),
-      ...(filesHooks && {
-        lookupFile: (rawPath: string) => filesHooks.lookup(conversation.id, rawPath),
-      }),
+      ...convFiles.filesTurnHears(filesHooks, conversation.id),
       ...(turn.narrow && { narrow: turn.narrow }),
     };
     const sealedCheck = isSealedCheckClient(client);
@@ -4817,9 +4805,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let preloadedMeetingTranscript: string | undefined;
     let transcriptPreloadAttempted = false;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
-    const instructions = conversationInstructions(
-      options.language?.() ?? null,
-      options.conversationFiles,
+    const turnFiles = convFiles.createTurnFilesSession(
+      filesHooks,
+      conversation.id,
+      pairing.id,
+      options.language,
+      options.log,
     );
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
@@ -4839,7 +4830,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           record === true,
           current ?? latest,
         );
-        const prompt = conversationPrompt(
+        const prompt = convFiles.conversationPrompt(
           options.conversationFiles,
           options.titleOf(mindId),
           mindId,
@@ -4856,11 +4847,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
           s.searchScope,
+          turnFiles.opts(),
         );
         return { meeting, prompt };
       };
       const ready = { transcript: !!preloadedMeetingTranscript, offer: !!preloadedCheckTask };
-      const sent = fittingRequest(client, instructions, ready, requestWith, recordDelivery, only);
+      const sent = fittingRequest(
+        client,
+        turnFiles.instructions(),
+        ready,
+        requestWith,
+        recordDelivery,
+        only,
+      );
       notePromptDisclosures(conversation.id, sent.meeting, s.disclosureParts);
       return sent.prompt;
     };
@@ -4900,10 +4899,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
         if (prepared) preloadedCheckTask = prepared;
       }
-      if (filesHooks) {
-        await filesHooks.prepare(conversation.id, pairing.id, mindId, turn.scope);
-        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
-      }
+      await turnFiles.prepare(mindId, turn.scope, () => {
+        latest.filesPrepareFailed = true;
+      });
+      if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       const wantModels = !modelsChecked.has(client);
       const toolsFailedController = new AbortController();
       let toolsFailedMidRun = false;
@@ -4925,7 +4924,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               tools: "all",
               own: { ask: trace ? traceQuestion(trace, ask) : ask, meanwhile },
               ...(trace && { trace }),
-              instructions,
+              instructions: turnFiles.instructions(),
               prompt: promptForTurn(resume, false),
               buildPrompt: () => promptForTurn(resume, false),
               ...((turn.fix !== undefined ||
@@ -6305,7 +6304,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...pending.map((each) => each.ended),
       ]);
       await closeWarmLeases({ pairingId });
-      await clearPairingConversationFiles(db, options.conversationFiles, pairingId);
+      await convFiles.clearPairingConversationFiles(
+        db,
+        options.conversationFiles,
+        pairingId,
+        options.lifetime.aborted,
+      );
     },
 
     /** Drops chosen, pending, and remembered mode picks for a pairing (e.g. custom program changed). */
@@ -6374,13 +6378,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const run of running.values()) run.live.clearUsage();
     },
 
-    clearConversationFiles(): Promise<void> {
-      return options.conversationFiles?.clearAll() ?? Promise.resolve();
-    },
-
-    clearPairingConversationFiles(pairingId: string): Promise<void> {
-      return clearPairingConversationFiles(db, options.conversationFiles, pairingId);
-    },
+    ...convFiles.conversationFilesCleanup(db, options.conversationFiles, options.lifetime),
 
     invalidatePreflight,
   };
@@ -6533,6 +6531,7 @@ interface Taken extends NoteChangesState {
     continuation?: string;
   }[];
   calledSince: boolean;
+  filesPrepareFailed?: boolean;
   /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
   calls: number;
   activeCalls: ActiveCall[];

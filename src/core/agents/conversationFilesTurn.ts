@@ -1,12 +1,18 @@
-import type { AgentToolName, NoteDoing, NoteStep } from "../api";
+import type { Logger } from "../adapters";
+import type { AgentToolName, NoteDoing, NoteStep, SearchScope } from "../api";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
-import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
+import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
+import {
+  type ConversationFilesTurnHooks,
+  conversationInstructions,
+} from "./conversationFilesReply";
 import type { OwnAiProgress } from "./ownAiProgress";
 import { FILE_READ_EVENT_CLIENTS, type RunReadTracker } from "./readCoverage";
 
 export {
   type ConversationFilesTurnHooks,
   clearPairingConversationFiles,
+  conversationFilesCleanup,
   conversationInstructions,
   conversationPrompt,
   previewTurnReply,
@@ -61,9 +67,10 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
   };
 
   const lookupStep = (step: OwnAiProgress): ConversationFileLookup | null => {
-    if (!deps.files || step.kind !== "own") return null;
-    if (step.action.kind !== "read" || !step.action.inFolder) return null;
-    return deps.files.lookup(deps.conversationId, step.action.value);
+    if (!deps.files || step.kind !== "own" || step.action.kind !== "read") return null;
+    return deps.files.lookup(deps.conversationId, step.action.value, {
+      allowRelative: step.action.inFolder === true,
+    });
   };
 
   const buildCallStep = (target: ConversationFileLookup): Extract<NoteStep, { kind: "call" }> => {
@@ -184,6 +191,107 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
         ...(readingUnknown && { readingUnknown: true }),
         ...(st?.opaqueActivity && { opaqueActivity: true }),
       };
+    },
+  };
+}
+
+export interface SentFilesEntry {
+  mindId: string;
+  scope?: SearchScope;
+  filesDir?: string;
+  filesUnavailable?: boolean;
+}
+
+/** Builds `beforeSend`/`onBeforeSendFailed` hooks for `createSentHanding` when files mode is on. */
+export function sentFilesHooks<E extends SentFilesEntry>(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+  pairingId: string,
+): { beforeSend?: (entry: E) => Promise<void>; onBeforeSendFailed?: (entry: E) => void } {
+  if (!filesHooks) return {};
+  return {
+    beforeSend: async (entry) => {
+      const prepared = await filesHooks.prepare(
+        conversationId,
+        pairingId,
+        entry.mindId,
+        entry.scope,
+      );
+      entry.filesDir = prepared?.libraryDir;
+      entry.filesUnavailable = false;
+    },
+    onBeforeSendFailed: (entry) => {
+      entry.filesUnavailable = true;
+    },
+  };
+}
+
+/** Builds the `lookupFile` and `libraryDir` grant hooks for a conversation turn. */
+export function filesTurnHears(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+): {
+  lookupFile?: (rawPath: string) => ConversationFileLookup | null;
+  libraryDir?: () => string | null;
+} {
+  if (!filesHooks) return {};
+  return {
+    lookupFile: (rawPath) => filesHooks.lookup(conversationId, rawPath),
+    libraryDir: () => filesHooks.libraryDir(conversationId),
+  };
+}
+
+/** Prepares mirrored files before a turn, catching and logging failures so the turn degrades cleanly. */
+export async function prepareTurnFiles(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+  pairingId: string,
+  mindId: string,
+  scope: SearchScope | undefined,
+  log: Logger,
+): Promise<ConversationFilesPromptOptions> {
+  if (!filesHooks) return {};
+  try {
+    const prepared = await filesHooks.prepare(conversationId, pairingId, mindId, scope);
+    return { libraryDir: prepared?.libraryDir, filesUnavailable: false };
+  } catch (error) {
+    log.warn("agents.ownAiConversation.filesPrepareFailed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return { filesUnavailable: true };
+  }
+}
+
+export function sentFilesPromptOpts(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+  entry: SentFilesEntry,
+): ConversationFilesPromptOptions {
+  return {
+    libraryDir: entry.filesDir ?? filesHooks?.libraryDir(conversationId) ?? undefined,
+    filesUnavailable: entry.filesUnavailable,
+  };
+}
+
+/** Holds per-run mirrored-file options (`libraryDir`, `filesUnavailable`) and prepares before turns. */
+export function createTurnFilesSession(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+  pairingId: string,
+  language: (() => string | null) | undefined,
+  log: Logger,
+) {
+  let opts: ConversationFilesPromptOptions = {
+    libraryDir: filesHooks?.libraryDir(conversationId) ?? undefined,
+    filesUnavailable: false,
+  };
+  return {
+    instructions: () => conversationInstructions(language?.() ?? null, filesHooks, opts),
+    opts: () => opts,
+    async prepare(mindId: string, scope: SearchScope | undefined, onUnavailable: () => void) {
+      if (!filesHooks) return;
+      opts = await prepareTurnFiles(filesHooks, conversationId, pairingId, mindId, scope, log);
+      if (opts.filesUnavailable) onUnavailable();
     },
   };
 }

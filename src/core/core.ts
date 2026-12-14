@@ -9991,7 +9991,9 @@ export function createCore(adapters: CoreAdapters): Core {
       settingsChanged();
       await dataFlowsChanged();
       if (flowId === "hosted-agents" && serviceId.startsWith("agent:")) {
-        await ownAiConversations.clearPairingConversationFiles(serviceId.slice("agent:".length));
+        void ownAiConversations
+          .clearPairingConversationFiles(serviceId.slice("agent:".length))
+          .catch((error: unknown) => console.error(error));
       }
       await dropped;
       return revokedAt;

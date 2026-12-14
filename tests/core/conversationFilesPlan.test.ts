@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { CONVERSATION_LIBRARY_FALLBACK_DIR } from "../../src/core/agents/conversationFilesFormat";
 import {
   CONVERSATION_INDEX_REL,
   CONVERSATION_LIBRARY_DIR,
@@ -26,6 +27,7 @@ import {
   createConversationFilesStore,
   isConversationFilesEnabled,
 } from "../../src/main/conversationFiles";
+import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import type { UnitText } from "../../src/shared/units";
 
 describe("conversationFilesPlan & store (#4392)", () => {
@@ -368,5 +370,191 @@ describe("conversationFilesPlan & store (#4392)", () => {
     expect(
       isConversationFilesEnabled(["node", "app"], { INCARNAMIND_CONVERSATION_FILES: "0" }),
     ).toBe(false);
+  });
+
+  it("prevents folder/file clashes, NFC/NFD Unicode clashes, and resolves absolute paths under roots (Items 3 & 4)", async () => {
+    const plan = planConversationFiles({
+      folders: [
+        { id: "f-root", name: "Alpha", parentId: null },
+        { id: "f-sub", name: "Report.txt", parentId: "f-root" },
+      ],
+      documents: [
+        {
+          id: "d-sub",
+          name: "Inside",
+          kind: "markdown",
+          folderId: "f-sub",
+          contentHash: "h-sub",
+          contentKey: "k-sub",
+          size: 10,
+        },
+        {
+          id: "d-clash",
+          name: "report",
+          kind: "markdown",
+          folderId: "f-root",
+          contentHash: "h-clash",
+          contentKey: "k-clash",
+          size: 10,
+        },
+        {
+          id: "d-nfc",
+          name: "Caf\u00e9",
+          kind: "markdown",
+          folderId: "f-root",
+          contentHash: "h-nfc",
+          contentKey: "k-nfc",
+          size: 10,
+        },
+        {
+          id: "d-nfd",
+          name: "Cafe\u0301",
+          kind: "markdown",
+          folderId: "f-root",
+          contentHash: "h-nfd",
+          contentKey: "k-nfd",
+          size: 10,
+        },
+      ],
+      unreadyDocuments: [],
+      notes: [],
+      notSharedCount: 0,
+      nothingShared: false,
+    });
+
+    const rels = new Map(
+      plan.entries.map((e) => [e.kind === "document" ? e.documentId : e.mindId, e.relPath]),
+    );
+    expect(rels.get("d-sub")).toBe("Alpha/Report.txt/Inside.txt");
+    expect(rels.get("d-clash")).toBe("Alpha/report (2).txt");
+    expect(rels.get("d-nfc")).toBe("Alpha/Caf\u00e9.txt");
+    expect(rels.get("d-nfd")).toBe("Alpha/Caf\u00e9 (2).txt");
+
+    // Verify all four materialize on disk as distinct files with distinct contents.
+    const root = await mkdtemp(join(tmpdir(), "im-conv-clash-"));
+    try {
+      const convDir = join(root, "conv-clash");
+      const store = createConversationFilesStore({ folderOf: () => convDir });
+      await store.sync(
+        "conv-clash",
+        plan.entries.map((entry) => ({
+          relPath: entry.relPath,
+          contentKey: entry.contentKey,
+          readContent: () =>
+            `CONTENT:${entry.kind === "document" ? entry.documentId : entry.mindId}`,
+        })),
+        (sizes) => plan.renderIndex(sizes),
+      );
+      expect(await readFile(join(convDir, "library/Alpha/Report.txt/Inside.txt"), "utf8")).toBe(
+        "CONTENT:d-sub",
+      );
+      expect(await readFile(join(convDir, "library/Alpha/report (2).txt"), "utf8")).toBe(
+        "CONTENT:d-clash",
+      );
+      expect(await readFile(join(convDir, "library/Alpha/Caf\u00e9.txt"), "utf8")).toBe(
+        "CONTENT:d-nfc",
+      );
+      expect(await readFile(join(convDir, "library/Alpha/Caf\u00e9 (2).txt"), "utf8")).toBe(
+        "CONTENT:d-nfd",
+      );
+
+      // Absolute path resolution (both NFC and NFD, and allowRelative: false).
+      const absNfc = join(convDir, "library/Alpha/Caf\u00e9.txt");
+      const absNfd = join(convDir, "library/Alpha/Cafe\u0301.txt");
+      expect(lookupConversationFile(plan, absNfc, { roots: [convDir] })).toMatchObject({
+        kind: "document",
+        documentId: "d-nfc",
+      });
+      expect(lookupConversationFile(plan, absNfd, { roots: [convDir] })).toMatchObject({
+        kind: "document",
+        documentId: "d-nfc",
+      });
+      expect(
+        lookupConversationFile(plan, absNfc, { roots: [convDir], allowRelative: false }),
+      ).toMatchObject({ kind: "document", documentId: "d-nfc" });
+      expect(
+        lookupConversationFile(plan, "library/Alpha/Caf\u00e9.txt", {
+          roots: [convDir],
+          allowRelative: false,
+        }),
+      ).toBeNull();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("never follows a symlink at the manifest path and preserves pre-existing unowned library folders (Items 2 & 5)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "im-conv-manifest-sec-"));
+    try {
+      // Item 2: symlink at .incarnamind-library-manifest.json leaves outside file content & mode untouched.
+      const outside = join(root, "outside-secret.txt");
+      await writeFile(outside, "OUTSIDE_SECRET_DO_NOT_TOUCH", "utf8");
+      if (process.platform !== "win32") await chmod(outside, 0o644);
+      const convSec = join(root, "conv-sec");
+      await mkdir(convSec, { recursive: true });
+      const manifestLink = join(convSec, MANIFEST_FILE);
+      await symlink(outside, manifestLink);
+
+      const store = createConversationFilesStore({
+        folderOf: (key) => join(root, key),
+        conversationsRoot: () => root,
+      });
+      await store.sync(
+        "conv-sec",
+        [{ relPath: "Doc.txt", contentKey: "v1", readContent: () => "Hello doc" }],
+        "Index\n",
+      );
+      expect(await readFile(outside, "utf8")).toBe("OUTSIDE_SECRET_DO_NOT_TOUCH");
+      if (process.platform !== "win32") {
+        expect((await lstat(outside)).mode & 0o777).toBe(0o644);
+        const mStat = await lstat(manifestLink);
+        expect(mStat.isSymbolicLink()).toBe(false);
+        expect(mStat.isFile()).toBe(true);
+        expect(mStat.mode & 0o777).toBe(0o600);
+      }
+
+      // Symlink to /dev/zero on POSIX must not hang or OOM.
+      if (process.platform !== "win32" && existsSync("/dev/zero")) {
+        await rm(manifestLink, { force: true });
+        await symlink("/dev/zero", manifestLink);
+        await store.sync(
+          "conv-sec",
+          [{ relPath: "Doc.txt", contentKey: "v2", readContent: () => "Hello doc 2" }],
+          "Index 2\n",
+        );
+        expect((await lstat(manifestLink)).isSymbolicLink()).toBe(false);
+      }
+
+      // Item 5: pre-existing library/ without our manifest survives sync and clearAll untouched.
+      const convPre = join(root, "conv-pre");
+      await mkdir(join(convPre, CONVERSATION_LIBRARY_DIR), { recursive: true });
+      const preExisting = join(convPre, CONVERSATION_LIBRARY_DIR, "user-code.txt");
+      await writeFile(preExisting, "USER_PREEXISTING_FILE", "utf8");
+
+      const convOtherUnowned = join(root, "conv-other-unowned");
+      await mkdir(join(convOtherUnowned, CONVERSATION_LIBRARY_DIR), { recursive: true });
+      const otherPre = join(convOtherUnowned, CONVERSATION_LIBRARY_DIR, "keep.txt");
+      await writeFile(otherPre, "OTHER_UNOWNED_FILE", "utf8");
+
+      const target = await store.resolveTarget?.("conv-pre");
+      expect(target?.libraryDir).toBe(CONVERSATION_LIBRARY_FALLBACK_DIR);
+      await store.sync(
+        "conv-pre",
+        [{ relPath: "Notes/A.txt", contentKey: "k1", readContent: () => "Mirrored text" }],
+        "Fallback index\n",
+        target?.libraryDir,
+      );
+      expect(await readFile(preExisting, "utf8")).toBe("USER_PREEXISTING_FILE");
+      expect(
+        await readFile(join(convPre, CONVERSATION_LIBRARY_FALLBACK_DIR, "Notes/A.txt"), "utf8"),
+      ).toBe("Mirrored text");
+
+      await store.clearAll();
+      expect(existsSync(join(convPre, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
+      expect(await readFile(preExisting, "utf8")).toBe("USER_PREEXISTING_FILE");
+      expect(await readFile(otherPre, "utf8")).toBe("OTHER_UNOWNED_FILE");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

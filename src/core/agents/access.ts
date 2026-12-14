@@ -9793,6 +9793,9 @@ export function createAgentAccess(
     placeToWriteIn,
     waitMs: deps.checkWaitMs ?? CHECK_WAIT_MS,
     within: grant?.kind === "conversation" ? (grant.front.folder ?? "") : null,
+    ...(conversationFiles && {
+      libraryDir: () => grant.libraryDir?.() ?? null,
+    }),
     onHandedFile: (kind) =>
       deps.onHandedFile?.(
         kind,
@@ -10680,7 +10683,8 @@ export function createAgentAccess(
     ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
     ...(conversationFiles && {
       conversationFiles: true,
-      withheldToolRefusal: withheldConversationToolLine,
+      withheldToolRefusal: (name: string) =>
+        withheldConversationToolLine(name, grant.libraryDir?.() ?? undefined),
     }),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
     searchPhrases(input, signal) {

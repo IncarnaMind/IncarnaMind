@@ -885,16 +885,14 @@ function Turn({
         ))}
       {/* What it made or changed, under the reply's words, or under its steps when it wrote none. */}
       {state === "landed" && !showReply && cardsNode}
-      {state === "landed" && (problem === "background-stopped" || problem === "stalled") && (
-        <p
-          data-testid={
-            problem === "stalled" ? "note-column-stalled" : "note-column-background-stopped"
-          }
-          className="note-column-notice"
-        >
-          {t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" })}
-        </p>
-      )}
+      {state === "landed" &&
+        (problem === "background-stopped" ||
+          problem === "stalled" ||
+          problem === "files-unavailable") && (
+          <p data-testid={`note-column-${problem}`} className="note-column-notice">
+            {t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" })}
+          </p>
+        )}
       {state === "landed" && kept !== null && (
         <p data-testid="note-column-stopped-after" className="note-column-notice">
           {kept}

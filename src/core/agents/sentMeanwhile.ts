@@ -68,6 +68,8 @@ export function createSentHanding<E extends SentRequest>(deps: {
   goesHere(entry: E): boolean;
   /** Optional async step run right before a steered request is delivered (e.g. refresh `library/`). */
   beforeSend?(entry: E): Promise<void>;
+  /** Called when `beforeSend` throws so the request goes ahead with an unavailable notice (#4392). */
+  onBeforeSendFailed?(entry: E): void;
   log: Logger;
 }) {
   let write: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
@@ -84,6 +86,7 @@ export function createSentHanding<E extends SentRequest>(deps: {
       deps.log.warn("agents.ownAiConversation.sentPrepareFailed", {
         error: error instanceof Error ? error.name : "unknown",
       });
+      deps.onBeforeSendFailed?.(entry);
     }
     preparing.delete(entry);
     prepared.add(entry);

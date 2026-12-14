@@ -239,6 +239,8 @@ export interface HandedFileToolContext {
    * Null for an agent the User runs, whose files are its own.
    */
   within: string | null;
+  /** Mirrored Library subfolder name when `--conversation-files` is on; null when off (#4392). */
+  libraryDir?: () => string | null;
   /** Called once a new file or new version lands through `hand_over_file`, for `file_handed_over` usage data (#4048). */
   onHandedFile?(kind: HandedFile["kind"]): void;
   /** Called once a fresh handed-over file or Word version lands, for fix-ask usage data (#4048). */
@@ -550,7 +552,8 @@ export function createHandedFileTool(context: HandedFileToolContext) {
       const named = typeof input?.path === "string" ? handedTitleOf(input.path) : "";
       return handOver("hand_over_file", named, [WRITES_LIBRARY], () => {
         const path = text(input?.path, "path", MAX_PATH_CHARS);
-        assertNotLibraryCopyPath(path, context.within, t);
+        const mirrored = context.libraryDir?.() ?? null;
+        if (mirrored) assertNotLibraryCopyPath(path, context.within, mirrored, t);
         const kind = kindOf(path);
         return {
           path,
@@ -568,7 +571,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
             if (read.kind !== "read") {
               throw new AgentRefusedError("invalid", t("agents.handOver.unreadable"));
             }
-            assertHandedPathAllowed(read.path, context.within, t);
+            assertHandedPathAllowed(read.path, context.within, mirrored, t);
             // The file's own name is its title, as a Document's is.
             const title = handedTitleOf(path) || t("agents.handOver.untitled");
             return {

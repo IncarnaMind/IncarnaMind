@@ -8,7 +8,11 @@ import { hasUnreadDocuments, shouldShowReadingLine } from "../../src/shared/read
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
 const bridge = new Proxy(
-  { on: () => () => undefined },
+  {
+    on: () => () => undefined,
+    listApprovalRequests: () => Promise.resolve([]),
+    listUserQuestions: () => Promise.resolve([]),
+  },
   {
     get: (target, prop) =>
       prop in target ? target[prop as keyof typeof target] : () => Promise.resolve(undefined),
@@ -66,5 +70,23 @@ describe("ReadingLine unknown state (#4392)", () => {
       host.remove();
       useAppStore.setState({ settings: prevSettings });
     }
+  });
+
+  it("renders a plain files-unavailable problem line in English and Simplified Chinese without keptLine prefix (Item 6)", async () => {
+    const { translate } = await import("../../src/shared/i18n");
+    const { keptLine } = await import("../../src/renderer/src/components/noteAsk/NoteAskPill");
+    const tEn = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params);
+    const tZh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("zh-CN", key, params);
+
+    expect(keptLine(tEn, "files-unavailable", "Claude Code")).toBeNull();
+    expect(keptLine(tZh, "files-unavailable", "Claude Code")).toBeNull();
+    expect(tEn("noteAsk.problem.files-unavailable", { agent: "Claude Code" })).toContain(
+      "couldn’t place your Documents",
+    );
+    expect(tZh("noteAsk.problem.files-unavailable", { agent: "Claude Code" })).toContain(
+      "无法将你的文档放入这个对话的文件夹",
+    );
   });
 });

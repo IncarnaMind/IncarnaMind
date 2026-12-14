@@ -1,9 +1,11 @@
 import type { DocumentKind } from "../api";
 import {
   CONVERSATION_INDEX_FILE,
-  CONVERSATION_INDEX_REL,
   CONVERSATION_LIBRARY_DIR,
+  type ConversationFileLookup,
   clipSafeSegment,
+  conversationIndexRel,
+  foldFileKey,
   formatConversationIndex,
   MAX_SEGMENT_CHARS,
   MAX_SEGMENT_UTF8_BYTES,
@@ -15,7 +17,9 @@ export {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_INDEX_REL,
   CONVERSATION_LIBRARY_DIR,
+  type ConversationFileLookup,
   formatDocumentUnitsText,
+  lookupConversationFile,
   sanitizeFileSegment,
 } from "./conversationFilesFormat";
 
@@ -77,30 +81,16 @@ export type ConversationFileEntry =
       readonly fullRelPath: string;
     };
 
-export type ConversationFileLookup =
-  | {
-      readonly kind: "document";
-      readonly documentId: string;
-      readonly name: string;
-      readonly contentHash: string;
-      readonly fullRelPath: string;
-    }
-  | {
-      readonly kind: "note";
-      readonly mindId: string;
-      readonly title: string;
-      readonly fullRelPath: string;
-    }
-  | { readonly kind: "index"; readonly fullRelPath: string };
-
 export interface ConversationFilePlan {
+  readonly libraryDir: string;
   readonly entries: readonly ConversationFileEntry[];
   readonly indexText: string;
+  renderIndex(sizes?: ReadonlyMap<string, number>): string;
   readonly byPath: ReadonlyMap<string, ConversationFileLookup>;
   readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
 }
 
-function claimUniqueName(takenLower: Set<string>, base: string, suffix: string): string {
+function claimUniqueName(takenFolded: Set<string>, base: string, suffix: string): string {
   const joinName = (stem: string, tail: string) => {
     const maxStemChars = Math.max(8, MAX_SEGMENT_CHARS - tail.length);
     const maxStemBytes = Math.max(16, MAX_SEGMENT_UTF8_BYTES - utf8BytesOf(tail));
@@ -108,14 +98,14 @@ function claimUniqueName(takenLower: Set<string>, base: string, suffix: string):
     return `${head}${tail}`;
   };
   let candidate = joinName(base, suffix);
-  if (!takenLower.has(candidate.toLowerCase())) {
-    takenLower.add(candidate.toLowerCase());
+  if (!takenFolded.has(foldFileKey(candidate))) {
+    takenFolded.add(foldFileKey(candidate));
     return candidate;
   }
   for (let n = 2; ; n += 1) {
     candidate = joinName(base, ` (${n})${suffix}`);
-    if (!takenLower.has(candidate.toLowerCase())) {
-      takenLower.add(candidate.toLowerCase());
+    if (!takenFolded.has(foldFileKey(candidate))) {
+      takenFolded.add(foldFileKey(candidate));
       return candidate;
     }
   }
@@ -124,6 +114,7 @@ function claimUniqueName(takenLower: Set<string>, base: string, suffix: string):
 function resolveFolderDirs(
   folders: readonly ConversationFileFolderMeta[],
   needUnfiled: boolean,
+  takenIn: (dir: string) => Set<string>,
 ): {
   dirOf: ReadonlyMap<string, string>;
   labelOf: ReadonlyMap<string, string>;
@@ -139,33 +130,30 @@ function resolveFolderDirs(
   }
   const dirOf = new Map<string, string>();
   const labelOf = new Map<string, string>();
-  const topTaken = new Set<string>([CONVERSATION_INDEX_FILE.toLowerCase()]);
+  takenIn("").add(foldFileKey(CONVERSATION_INDEX_FILE));
 
-  const walk = (
-    parentId: string | null,
-    parentDir: string,
-    parentLabel: string,
-    taken: Set<string>,
-  ) => {
+  const walk = (parentId: string | null, parentDir: string, parentLabel: string) => {
     const kids = [...(childrenOf.get(parentId) ?? [])].sort(
       (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
     );
+    const taken = takenIn(parentDir);
     for (const folder of kids) {
       const segment = claimUniqueName(taken, sanitizeFileSegment(folder.name, "Folder"), "");
       const rel = parentDir === "" ? segment : `${parentDir}/${segment}`;
       const label = parentLabel === "" ? folder.name : `${parentLabel} / ${folder.name}`;
       dirOf.set(folder.id, rel);
       labelOf.set(folder.id, label);
-      walk(folder.id, rel, label, new Set<string>());
+      walk(folder.id, rel, label);
     }
   };
-  walk(null, "", "", topTaken);
+  walk(null, "", "");
 
-  const unfiledDir = needUnfiled ? claimUniqueName(topTaken, "Unfiled", "") : "Unfiled";
+  const unfiledDir = needUnfiled ? claimUniqueName(takenIn(""), "Unfiled", "") : "Unfiled";
   return { dirOf, labelOf, unfiledDir };
 }
 
 export function planConversationFiles(input: {
+  readonly libraryDir?: string;
   readonly folders: readonly ConversationFileFolderMeta[];
   readonly documents: readonly ConversationFileDocMeta[];
   readonly unreadyDocuments: readonly ConversationFileUnreadyMeta[];
@@ -173,25 +161,27 @@ export function planConversationFiles(input: {
   readonly notSharedCount: number;
   readonly nothingShared: boolean;
 }): ConversationFilePlan {
+  const libraryDir = input.libraryDir ?? CONVERSATION_LIBRARY_DIR;
+  const indexRel = conversationIndexRel(libraryDir);
   const needUnfiled =
     input.documents.some((doc) => doc.folderId === null) ||
     input.notes.some((note) => note.folderId === null);
-  const { dirOf, labelOf, unfiledDir } = resolveFolderDirs(input.folders, needUnfiled);
+  const takenByDir = new Map<string, Set<string>>();
+  const takenIn = (dir: string) => {
+    const key = foldFileKey(dir);
+    let set = takenByDir.get(key);
+    if (!set) {
+      set = new Set<string>();
+      takenByDir.set(key, set);
+    }
+    return set;
+  };
+  const { dirOf, labelOf, unfiledDir } = resolveFolderDirs(input.folders, needUnfiled, takenIn);
 
   const dirOfFolder = (folderId: string | null) =>
     folderId !== null ? (dirOf.get(folderId) ?? unfiledDir) : unfiledDir;
   const labelOfFolder = (folderId: string | null) =>
     folderId !== null ? (labelOf.get(folderId) ?? "Not in a Folder") : "Not in a Folder";
-
-  const takenByDir = new Map<string, Set<string>>();
-  const takenIn = (dir: string) => {
-    let set = takenByDir.get(dir);
-    if (!set) {
-      set = new Set<string>();
-      takenByDir.set(dir, set);
-    }
-    return set;
-  };
 
   const sortedDocs = [...input.documents].sort(
     (a, b) =>
@@ -213,20 +203,17 @@ export function planConversationFiles(input: {
   const register = (relPath: string, fullRelPath: string, target: ConversationFileLookup) => {
     byPath.set(fullRelPath, target);
     byPath.set(relPath, target);
-    byPathLower.set(fullRelPath.toLowerCase(), target);
-    byPathLower.set(relPath.toLowerCase(), target);
+    byPathLower.set(foldFileKey(fullRelPath), target);
+    byPathLower.set(foldFileKey(relPath), target);
   };
-  register(CONVERSATION_INDEX_FILE, CONVERSATION_INDEX_REL, {
-    kind: "index",
-    fullRelPath: CONVERSATION_INDEX_REL,
-  });
+  register(CONVERSATION_INDEX_FILE, indexRel, { kind: "index", fullRelPath: indexRel });
 
   for (const doc of sortedDocs) {
     const dir = dirOfFolder(doc.folderId);
     const baseName = sanitizeFileSegment(doc.name.replace(TXT_EXTENSION, ""), "document");
     const fileName = claimUniqueName(takenIn(dir), baseName, ".txt");
     const relPath = `${dir}/${fileName}`;
-    const fullRelPath = `${CONVERSATION_LIBRARY_DIR}/${relPath}`;
+    const fullRelPath = `${libraryDir}/${relPath}`;
     entries.push({
       kind: "document",
       documentId: doc.id,
@@ -254,7 +241,7 @@ export function planConversationFiles(input: {
     const baseName = sanitizeFileSegment(title.replace(TXT_EXTENSION, ""), "note");
     const fileName = claimUniqueName(takenIn(dir), baseName, ".txt");
     const relPath = `${dir}/${fileName}`;
-    const fullRelPath = `${CONVERSATION_LIBRARY_DIR}/${relPath}`;
+    const fullRelPath = `${libraryDir}/${relPath}`;
     entries.push({
       kind: "note",
       mindId: note.id,
@@ -288,33 +275,18 @@ export function planConversationFiles(input: {
       folderLabel: labelOfFolder(doc.folderId),
       reason: doc.reason,
     }));
-  const indexText = formatConversationIndex({
-    nothingShared: input.nothingShared,
-    notSharedCount: input.notSharedCount,
-    documents: docEntries,
-    notes: noteEntries,
-    unready,
-  });
+  const renderIndex = (sizes?: ReadonlyMap<string, number>): string =>
+    formatConversationIndex({
+      nothingShared: input.nothingShared,
+      notSharedCount: input.notSharedCount,
+      documents: sizes
+        ? docEntries.map((doc) => ({ ...doc, size: sizes.get(doc.relPath) ?? doc.size }))
+        : docEntries,
+      notes: sizes
+        ? noteEntries.map((note) => ({ ...note, size: sizes.get(note.relPath) ?? note.size }))
+        : noteEntries,
+      unready,
+    });
 
-  return { entries, indexText, byPath, byPathLower };
-}
-
-/** Resolves a program-reported path inside the conversation folder to its mirrored Library entry. */
-export function lookupConversationFile(
-  plan: Pick<ConversationFilePlan, "byPath" | "byPathLower">,
-  rawPath: string,
-): ConversationFileLookup | null {
-  const normalized = rawPath
-    .trim()
-    .replaceAll("\\", "/")
-    .replace(/^(?:\.\/)+/, "")
-    .replace(/^\/+/, "");
-  if (normalized === "") return null;
-  return (
-    plan.byPath.get(normalized) ??
-    plan.byPath.get(`${CONVERSATION_LIBRARY_DIR}/${normalized}`) ??
-    plan.byPathLower.get(normalized.toLowerCase()) ??
-    plan.byPathLower.get(`${CONVERSATION_LIBRARY_DIR}/${normalized}`.toLowerCase()) ??
-    null
-  );
+  return { libraryDir, entries, indexText: renderIndex(), renderIndex, byPath, byPathLower };
 }

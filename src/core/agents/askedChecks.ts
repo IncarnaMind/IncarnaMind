@@ -234,6 +234,8 @@ export interface ConversationHears {
   narrow?: SingleSentenceCheckScope;
   /** Looks up a mirrored file path in `library/` for `report_check` file quotes (#4392). */
   lookupFile?(rawPath: string): import("./conversationFilesPlan").ConversationFileLookup | null;
+  /** Mirrored Library subfolder name for this conversation when files mode is on (#4392). */
+  libraryDir?(): string | null;
 }
 
 /** What a conversation's run hears of one call it started. */

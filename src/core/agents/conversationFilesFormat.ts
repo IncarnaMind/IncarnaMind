@@ -6,8 +6,14 @@ import { AgentRefusedError } from "./refusals";
 
 /** Subfolder inside a conversation's working folder holding mirrored Library text files (#4392). */
 export const CONVERSATION_LIBRARY_DIR = "library";
+export const CONVERSATION_LIBRARY_FALLBACK_DIR = "incarnamind-library";
 export const CONVERSATION_INDEX_FILE = "INDEX.txt";
 export const CONVERSATION_INDEX_REL = `${CONVERSATION_LIBRARY_DIR}/${CONVERSATION_INDEX_FILE}`;
+
+export const conversationIndexRel = (libraryDir = CONVERSATION_LIBRARY_DIR): string =>
+  `${libraryDir}/${CONVERSATION_INDEX_FILE}`;
+
+export const foldFileKey = (value: string): string => value.normalize("NFC").toLowerCase();
 
 /**
  * Maximum UTF-16 code units and UTF-8 bytes per path segment so nested Library Folders plus a
@@ -59,7 +65,7 @@ export function clipSafeSegment(raw: string, maxChars: number, maxBytes: number)
 
 /** Sanitizes a Library Folder, Document, or Note name into a safe cross-platform path segment. */
 export function sanitizeFileSegment(raw: string, fallback = "unnamed"): string {
-  const cleaned = stripControlChars(raw)
+  const cleaned = stripControlChars(raw.normalize("NFC"))
     .replace(UNSAFE_CHARS, "_")
     .replace(/\s+/g, " ")
     .trim()
@@ -214,38 +220,104 @@ export function formatDocumentUnitsText(units: readonly UnitText[]): string {
   return units.map((unit, index) => `${labelForUnit(unit, index)}\n${unit.text}`).join("\n\n");
 }
 
-function isLibraryCopyPath(target: string, within: string | null): boolean {
-  if (within === null || within === "") return false;
-  const libraryDir = pathIn(within, CONVERSATION_LIBRARY_DIR);
-  if (isInside(libraryDir, target)) return true;
+function isLibraryCopyPath(
+  target: string,
+  within: string | null,
+  libraryDir: string | null,
+): boolean {
+  if (within === null || within === "" || !libraryDir) return false;
+  const mirrored = pathIn(within, libraryDir);
+  if (isInside(mirrored, target)) return true;
   const slashed = target.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
-  return slashed === CONVERSATION_LIBRARY_DIR || slashed.startsWith(`${CONVERSATION_LIBRARY_DIR}/`);
+  return (
+    foldFileKey(slashed) === foldFileKey(libraryDir) ||
+    foldFileKey(slashed).startsWith(`${foldFileKey(libraryDir)}/`)
+  );
 }
 
 type TranslateFn = (key: MessageKey, params?: MessageParams) => string;
 
-/** Refuses `hand_over_file` paths pointing into `<conversation>/library/` (#4392). */
+/** Refuses `hand_over_file` paths pointing into the conversation's mirrored library folder (#4392). */
 export function assertNotLibraryCopyPath(
   target: string,
   within: string | null,
+  libraryDir: string | null,
   t: TranslateFn,
 ): void {
-  if (isLibraryCopyPath(target, within)) {
+  if (isLibraryCopyPath(target, within, libraryDir)) {
     throw new AgentRefusedError("invalid", t("agents.handOver.libraryCopy"));
   }
 }
 
-/** Enforces that a resolved `hand_over_file` path stays in the conversation folder and outside `library/`. */
+/** Enforces that a resolved `hand_over_file` path stays in the conversation folder and outside mirrored files. */
 export function assertHandedPathAllowed(
   resolvedPath: string,
   within: string | null,
+  libraryDir: string | null,
   t: TranslateFn,
 ): void {
-  assertNotLibraryCopyPath(resolvedPath, within, t);
+  assertNotLibraryCopyPath(resolvedPath, within, libraryDir, t);
   if (
     within !== null &&
     (within === "" || resolvedPath === within || !isInside(within, resolvedPath))
   ) {
     throw new AgentRefusedError("invalid", t("agents.handOver.outsideConversation"));
   }
+}
+
+export type ConversationFileLookup =
+  | {
+      readonly kind: "document";
+      readonly documentId: string;
+      readonly name: string;
+      readonly contentHash: string;
+      readonly fullRelPath: string;
+    }
+  | {
+      readonly kind: "note";
+      readonly mindId: string;
+      readonly title: string;
+      readonly fullRelPath: string;
+    }
+  | { readonly kind: "index"; readonly fullRelPath: string };
+
+function stripAbsoluteRoot(slashed: string, roots: readonly string[] | undefined): string | null {
+  if (!roots || roots.length === 0) return null;
+  const folded = foldFileKey(slashed);
+  for (const rawRoot of roots) {
+    const root = rawRoot.replaceAll("\\", "/").replace(/\/+$/, "");
+    if (root === "") continue;
+    if (folded.startsWith(`${foldFileKey(root)}/`)) return slashed.slice(root.length + 1);
+  }
+  return null;
+}
+
+/** Resolves a relative or absolute path inside the conversation folder to its mirrored entry. */
+export function lookupConversationFile(
+  plan: {
+    readonly byPath: ReadonlyMap<string, ConversationFileLookup>;
+    readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
+    readonly libraryDir?: string;
+  },
+  rawPath: string,
+  options?: { readonly roots?: readonly string[]; readonly allowRelative?: boolean },
+): ConversationFileLookup | null {
+  const slashed = rawPath.trim().replaceAll("\\", "/");
+  if (slashed === "") return null;
+  const fromRoot = stripAbsoluteRoot(slashed, options?.roots);
+  const normalized =
+    fromRoot !== null
+      ? fromRoot.replace(/^\/+/, "")
+      : options?.allowRelative === false
+        ? ""
+        : slashed.replace(/^(?:\.\/)+/, "").replace(/^\/+/, "");
+  if (normalized === "") return null;
+  const dir = plan.libraryDir ?? CONVERSATION_LIBRARY_DIR;
+  return (
+    plan.byPath.get(normalized) ??
+    plan.byPath.get(`${dir}/${normalized}`) ??
+    plan.byPathLower.get(foldFileKey(normalized)) ??
+    plan.byPathLower.get(foldFileKey(`${dir}/${normalized}`)) ??
+    null
+  );
 }

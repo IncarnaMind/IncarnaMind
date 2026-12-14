@@ -1,8 +1,13 @@
 import { type Dirent, constants as fsConstants } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import {
+  CONVERSATION_LIBRARY_DIR,
+  CONVERSATION_LIBRARY_FALLBACK_DIR,
+} from "../core/agents/conversationFilesFormat";
 
 export const MANIFEST_FILE = ".incarnamind-library-manifest.json";
+export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 export const SYNC_CONCURRENCY = 64;
 
 const OPEN_FLAGS =
@@ -10,6 +15,11 @@ const OPEN_FLAGS =
   fsConstants.O_CREAT |
   fsConstants.O_TRUNC |
   (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
+
+const READ_FLAGS =
+  fsConstants.O_RDONLY |
+  (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0) |
+  (typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0);
 
 export interface ManifestEntry {
   contentKey: string;
@@ -21,9 +31,18 @@ export interface ManifestEntry {
 
 export interface ManifestData {
   version: 1;
+  libraryDir: string;
   index?: ManifestEntry;
   files: Record<string, ManifestEntry>;
 }
+
+const isSafeSingleSegment = (value: string): boolean =>
+  value !== "" &&
+  value !== "." &&
+  value !== ".." &&
+  !value.includes("/") &&
+  !value.includes("\\") &&
+  !value.includes("\0");
 
 const errorCode = (error: unknown): string =>
   error instanceof Error && "code" in error ? String(error.code) : "";
@@ -62,13 +81,21 @@ export function parseManifest(raw: string): ManifestData | null {
     ) {
       return null;
     }
+    const rawDir = obj.libraryDir;
+    const libraryDir =
+      rawDir === undefined
+        ? CONVERSATION_LIBRARY_DIR
+        : typeof rawDir === "string" && isSafeSingleSegment(rawDir)
+          ? rawDir
+          : null;
+    if (libraryDir === null) return null;
     const files: Record<string, ManifestEntry> = {};
     for (const [key, val] of Object.entries(obj.files as Record<string, unknown>)) {
       const entry = parseEntry(val);
       if (entry) files[key] = entry;
     }
     const index = parseEntry(obj.index);
-    return { version: 1, ...(index && { index }), files };
+    return { version: 1, libraryDir, ...(index && { index }), files };
   } catch {
     return null;
   }
@@ -112,6 +139,66 @@ export async function ensureOwnerDir(dir: string, ensured: Set<string>): Promise
   ensured.add(dir);
 }
 
+/** Reads a regular non-symlink file safely up to `maxBytes` without blocking on FIFOs (#4392). */
+export async function readOwnerFile(absPath: string, maxBytes: number): Promise<string | null> {
+  try {
+    const info = await lstat(absPath);
+    if (info.isSymbolicLink() || !info.isFile() || info.size > maxBytes) return null;
+  } catch {
+    return null;
+  }
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(absPath, READ_FLAGS);
+  } catch {
+    return null;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > maxBytes) return null;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const buf = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1));
+    for (;;) {
+      const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) return null;
+      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Chooses our mirrored subfolder name without touching any pre-existing unowned `library/` (#4392). */
+export async function chooseLibraryDir(
+  folder: string,
+  prevManifest: ManifestData | null,
+): Promise<string> {
+  if (prevManifest) return prevManifest.libraryDir;
+  const existsAt = async (name: string): Promise<boolean> => {
+    try {
+      await lstat(join(folder, name));
+      return true;
+    } catch (error: unknown) {
+      if (errorCode(error) === "ENOENT") return false;
+      throw error;
+    }
+  };
+  if (!(await existsAt(CONVERSATION_LIBRARY_DIR))) return CONVERSATION_LIBRARY_DIR;
+  if (!(await existsAt(CONVERSATION_LIBRARY_FALLBACK_DIR))) {
+    return CONVERSATION_LIBRARY_FALLBACK_DIR;
+  }
+  for (let n = 2; ; n += 1) {
+    const candidate = `${CONVERSATION_LIBRARY_FALLBACK_DIR}-${n}`;
+    if (!(await existsAt(candidate))) return candidate;
+  }
+}
+
 export async function writeOwnerFile(
   absPath: string,
   text: string,
@@ -119,7 +206,7 @@ export async function writeOwnerFile(
 ): Promise<ManifestEntry> {
   try {
     const existing = await lstat(absPath);
-    if (existing.isSymbolicLink() || existing.isDirectory()) {
+    if (existing.isSymbolicLink() || !existing.isFile()) {
       await rm(absPath, { recursive: true, force: true });
     }
   } catch (error: unknown) {
