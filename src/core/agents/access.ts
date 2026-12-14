@@ -106,7 +106,8 @@ import type {
 import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
 import type { MindCheckUsage, NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
 import * as narrowCheck from "../answers/checks/narrowCheck";
-import type { OfferedEntry, ReferenceAsked } from "../answers/checks/referenceEntries";
+import type { ReferenceAsked } from "../answers/checks/referenceEntries";
+import type { ReferenceQuestionsApi } from "../answers/checks/referenceQuestions";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
@@ -383,6 +384,7 @@ import {
   sizesAdded,
 } from "./resultBound";
 import * as revise from "./reviseProposal";
+import { scopeLanguageHint } from "./searchLanguages";
 import { createSearchResultBuilder, prioritizePartials, searchPageMore } from "./searchNotes";
 import {
   addCoveredRange,
@@ -474,6 +476,8 @@ export interface AgentSearchResult {
   matched?: { passages: number; documents: number };
   /** The words of the search that no Document searched holds (#3989). */
   unmatched?: string[];
+  /** Languages of the Documents searched when scope includes another language than the query's (#3989). */
+  languages?: string;
   /** In plain words: nothing to search, or a page past the last one (#3989). */
   note?: string;
   /** Present when the User has more than the agent reaches (`holdsMore`): one line, naming nothing. */
@@ -1694,7 +1698,7 @@ export function forgetTold(
   }
 }
 
-export interface AgentAccessDeps {
+export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   sorting: AgentSorting;
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
@@ -1833,6 +1837,8 @@ export interface AgentAccessDeps {
   ): { id: string; name: string; status: DocumentStatus }[];
   /** Every live Document with no Passages to read, without passing a 10,000-id scope array (#3989). */
   allWithoutPassages?(): { id: string; name: string; status: DocumentStatus }[];
+  /** The languages of these searchable Documents, most common first (#3989). */
+  searchableLanguages?(documentIds?: readonly string[]): { language: string; documents: number }[];
   /** The live Documents' names: what a Citation is shown with, when its Document was renamed since. */
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
@@ -1930,14 +1936,6 @@ export interface AgentAccessDeps {
   clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare, redoIds?: ReadonlySet<string>): void;
-  /** Asks a task's page, as it goes out, about the reference-list entries offered (#4244). */
-  claimReferences?(
-    share: CheckShare,
-    task: string,
-    offered: readonly OfferedEntry[],
-  ): ReferenceAsked[];
-  /** Takes the model's answer on the reference-list Blocks a task's page asked about (#4244). */
-  answerReferences?(mindId: string, share: CheckShare, task: string, answer: unknown): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
   trim(mindId: string, task: string, share: CheckShare, kept: number): void;
   /** Keeps only the listed sentence numbers on an own-check task (for bounded pages, #3941). */
@@ -10907,6 +10905,14 @@ export function createAgentAccess(
           unread,
           allOpenMode ? (allOpenCount ?? 0) : searchedNow.length,
         );
+        const { languages: scopeLanguages, note: languageNote } = scopeLanguageHint({
+          query: words,
+          scopeLanguages: deps.searchableLanguages?.(allOpenMode ? undefined : searchedNow) ?? [],
+          matchedDocuments: searched.matchedDocuments,
+          unmatchedCount: searched.unmatched.length,
+          language: deps.language(),
+          t,
+        });
         const buildSearch = createSearchResultBuilder({
           searched,
           terms,
@@ -10918,6 +10924,8 @@ export function createAgentAccess(
           notShared: line,
           partial,
           unread: unreadSaid,
+          scopeLanguages,
+          languageNote,
           language: deps.language(),
           t,
           joinLeft,
@@ -14331,14 +14339,12 @@ export function createAgentAccess(
           return done({ status: "stopped", message: t("agents.check.stopped.user") });
         const agent = settled.pairing.name;
         const problem = settled.kind === "problem" ? settled.problem : settled.end.problem;
-        const message = problem
-          ? t(
-              problem === "no-documents"
-                ? "checks.problem.no-documents.all"
-                : `agents.ownCheck.problem.${problem}`,
-              { agent, ...(settled.kind === "problem" && settled.versions) },
-            )
-          : t("agents.check.stopped.user");
+        const versions = settled.kind === "problem" && settled.versions;
+        const message = !problem
+          ? t("agents.check.stopped.user")
+          : problem === "no-documents"
+            ? t("checks.problem.no-documents.all", { agent, ...versions })
+            : t(`agents.ownCheck.problem.${problem}`, { agent, ...versions });
         if (settled.kind === "problem") return done({ status: "failed", message });
         const { record, chosenCovered } = await reachedRecord(mind.id);
         notStopped(hears);

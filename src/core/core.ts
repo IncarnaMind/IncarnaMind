@@ -7681,6 +7681,7 @@ export function createCore(adapters: CoreAdapters): Core {
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
       allWithoutPassages: () => documents.withoutPassages(),
+      searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds),
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
       editMind: (mindId, change) => content.edit(mindId, change),
@@ -7709,8 +7710,7 @@ export function createCore(adapters: CoreAdapters): Core {
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
       checkTask: (...args) => checks.checkTaskOutside(...args),
-      checkSheets: (mindId, documentIds, libVersion, allDocuments) =>
-        checks.checkSheetsOutside(mindId, documentIds, libVersion, allDocuments),
+      checkSheets: (...args) => checks.checkSheetsOutside(...args),
       sheetDelivery: checks.sheetDeliveryOutside,
       landJudged: (...args) => checks.landJudgedOutside(...args),
       finalizeUnkept: (mindId, share, runKey) =>

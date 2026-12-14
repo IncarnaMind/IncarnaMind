@@ -61,7 +61,7 @@ export async function applyVerifiedNoteMode(
 }
 
 export interface LiveCoreHost {
-  addDocuments(paths: string[]): Promise<string[]>;
+  addDocuments(paths: string[], options?: { groupId?: string }): Promise<string[]>;
   addLinkedFolder(path: string): Promise<AddedLinkedFolder>;
   listDocuments(): Promise<Document[]>;
   readDocumentText(documentId: string): Promise<DocumentText>;
