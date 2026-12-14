@@ -10,6 +10,7 @@ import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
   type LiveCoreHost,
+  pressNoteCheck,
   toNoteMode,
 } from "./hostTypes";
 import { buildAcceptProposalsUpdate, inspectNoteSnapshot } from "./noteInspect";
@@ -67,6 +68,7 @@ async function runOneNoteTurn(
   conversationId: string | null,
   testCase: LiveShapeCase,
   timeoutMs: number,
+  pressesCheck: boolean,
   noteMode?: NoteMode,
 ): Promise<{
   conversationId: string | null;
@@ -111,16 +113,25 @@ async function runOneNoteTurn(
 
   const unsubscribe = await host.onNoteTurn(handleEvent);
   try {
-    const start = await host.askInNote({
-      mindId,
-      words: testCase.notePrompt,
-      pairingId,
-      conversationId,
-      ...(conversationId === null && noteMode !== undefined ? { mode: noteMode } : {}),
-    });
+    // A check shape presses Check where it asks in the conversation, as the window does (#4343);
+    // the others, and a check on a program with a background Check, type their request.
+    const start =
+      testCase.shape === "check" && pressesCheck
+        ? await pressNoteCheck(host, mindId, pairingId, {
+            ...(conversationId === null && noteMode !== undefined && { mode: noteMode }),
+          })
+        : await host.askInNote({
+            mindId,
+            words: testCase.notePrompt,
+            pairingId,
+            conversationId,
+            ...(conversationId === null && noteMode !== undefined ? { mode: noteMode } : {}),
+          });
     if (start.kind !== "started") {
       errors.push(
-        `askInNote returned kind=${start.kind}${"problem" in start && start.problem ? ` (${String(start.problem)})` : ""}`,
+        start.kind === "error"
+          ? start.error
+          : `askInNote returned kind=${start.kind}${"problem" in start && start.problem ? ` (${String(start.problem)})` : ""}`,
       );
       return {
         conversationId: activeConversationId,
@@ -217,6 +228,7 @@ export async function runNoteSequence(options: NoteSequenceOptions): Promise<Run
   const langs: PromptLang[] = ["en", "zh"];
   for (const lang of langs) {
     const title = lang === "en" ? "Northwind Q3 2026 Note" : "Northwind 2026 Q3 笔记";
+    await host.setLanguage(lang === "en" ? "en" : "zh-CN");
     const mindId = await host.createMind(title, folderId);
     const noteAgents = await host.listNoteAgents(mindId);
     const pairing = noteAgents.find((agent) => String(agent.client) === spec.id);
@@ -242,6 +254,7 @@ export async function runNoteSequence(options: NoteSequenceOptions): Promise<Run
         conversationId,
         testCase,
         timeoutMs,
+        !spec.sealedCheck,
         noteMode,
       );
       conversationId = result.conversationId;
