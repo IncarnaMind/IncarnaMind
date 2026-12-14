@@ -962,7 +962,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     expect(offer.passages).toBeUndefined();
     expect(offer.how).toContain("For each sentence: search the Documents with `search`");
     expect(reported).toEqual([searchError]);
-    expect(access.deliverPreloadedCheckTask?.()).toBe(json);
+    expect(access.deliverPreloadedCheckTask?.(json ?? "")).toBe(json);
     expect(recordedActivity).toHaveLength(0);
 
     // An AgentRefusedError during passage resolution (e.g. access revoked mid-search) must still propagate.
@@ -980,7 +980,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     expect(preloaded).toBeTruthy();
     revokeOnSecondAdmit = true;
     admitCalls = 1;
-    expect(deliverRevoked.deliverPreloadedCheckTask?.(true)).toBeNull();
+    expect(deliverRevoked.deliverPreloadedCheckTask?.(preloaded ?? "", true)).toBeNull();
     expect(reported).toEqual([]);
   });
 
@@ -1101,7 +1101,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
       reportError: () => {},
     });
 
-    await state.preload("mind-1", undefined, async () => {
+    const drawn = await state.preload("mind-1", undefined, async () => {
       const silent = state.takeSilent();
       if (!silent) throw new Error("Expected silent preload state");
       silent.offerShare.all.add("s1");
@@ -1134,7 +1134,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
       return taskWithPassages;
     });
 
-    const delivered = state.deliver(true);
+    const delivered = state.deliver(drawn ?? "", true);
     expect(delivered).not.toBeNull();
     const parsed = JSON.parse(delivered ?? "{}") as AgentCheckTask;
     expect(parsed.passages).toBeUndefined();

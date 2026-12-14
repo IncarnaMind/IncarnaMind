@@ -22,10 +22,14 @@ export function unitsOf(items: readonly string[], language: Language): string {
   return items.join(language === "zh-CN" ? "、" : ", ");
 }
 
-/** "A and B", "A、B 和 C": a space where 和 meets a Latin letter or a digit (docs/agents/zh-CN.md). */
-export function listOf(items: readonly string[], language: Language): string {
+/** "A and B", "A、B 和 C" (or "A or B", "A 或 B"): a space where 和 meets a Latin letter or a digit (docs/agents/zh-CN.md). */
+export function listOf(
+  items: readonly string[],
+  language: Language,
+  type: "conjunction" | "disjunction" = "conjunction",
+): string {
   const latin = /[A-Za-z0-9%]/;
-  return new Intl.ListFormat(language, { type: "conjunction" })
+  return new Intl.ListFormat(language, { type })
     .formatToParts(items)
     .map((part, at, parts) => {
       if (part.type !== "literal" || !/^\p{Script=Han}+$/u.test(part.value)) return part.value;

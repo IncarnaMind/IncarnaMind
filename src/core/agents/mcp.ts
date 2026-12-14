@@ -61,7 +61,7 @@ export const SERVER_NAME = "incarnamind";
 const CHECK_INSTRUCTIONS =
   "When the User asks for a check of a Note, or whether one you wrote is right, however they ask, check it: start with `check_mind_yourself`, not `check_mind` or your own search, and hand your results back with `report_check`. Its marks in the Note are the answer the User sees; a verdict only in your reply leaves the Note unchecked. Then tell them what needs a look.";
 const HANDOFF_INSTRUCTIONS =
-  "Handoff (“About my note …”, “Check my note …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId.";
+  "Handoff (“About my note …”, “Check my note/file …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives its mindId.";
 
 /** What every agent is told about using IncarnaMind (MCP's server instructions, under 2,048 characters). */
 export const SERVER_INSTRUCTIONS = [
