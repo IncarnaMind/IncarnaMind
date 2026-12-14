@@ -90,11 +90,12 @@ function passageRow(
   evidence: RecordDocument,
   sentenceNumber: number,
   t: Translator,
+  resultLabel: string | null = null,
 ): (string | number | null)[] {
   return [
     t(KIND_LABELS.passage),
     text,
-    null,
+    resultLabel,
     null,
     ...evidenceCells(evidence, t),
     null,
@@ -160,6 +161,9 @@ function itemRows(
   if (item.kind === "sentence" && sentenceNumber !== null) {
     for (const extra of item.moreEvidence ?? []) {
       rows.push(passageRow(item.text, extra, sentenceNumber, t));
+    }
+    for (const replaced of item.replaced ?? []) {
+      rows.push(passageRow(item.text, replaced, sentenceNumber, t, t("claim.group.replaced")));
     }
     for (const part of item.parts ?? []) {
       rows.push(...partRows(part, origin, sentenceNumber, t));

@@ -7,7 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
-import { type ChangeProblem, changeProblem, givenChange } from "../../../shared/claimChange";
+import type { ChangeProblem } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
 import {
   GRANT_LIBRARY_FACTS,
@@ -102,7 +102,8 @@ import {
   type VerifiedStanding,
 } from "./outsideCache";
 import { outsidePendingMark } from "./outsideMark";
-import { otherwiseQuotesOf, resolveOutsideSentenceResult } from "./outsideResult";
+import { attachOutsideMarkExtras, changeOf } from "./outsideReplaced";
+import { resolveOutsideSentenceResult } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import type { OfferedEntry } from "./referenceEntries";
 import {
@@ -183,6 +184,8 @@ export interface JudgedSentence extends WorkbookRowsApplying {
   explanation: string | null;
   /** Of `evidence`, the Citations whose quotes the agent said say otherwise than the sentence. */
   otherwise?: readonly Citation[];
+  /** On `supported` only, older-Document Citations whose quotes a newer dated Document replaced (#4376). */
+  replaced?: readonly Citation[];
   /** The change the agent gave, kept only where its verdict takes one and its words can be (#3715). */
   change?: ClaimChange | null;
   /** Why a supported/contradicted result lacked a confirmed Citation (#4040). */
@@ -452,33 +455,6 @@ export interface LandedCheck {
  * aren't in the sentence exactly once, or what it holds.
  */
 export type ChangeNotKept = "takes-none" | "not-once" | ChangeProblem;
-
-/** The verdicts a change is for: words of the sentence the quotes say otherwise of. */
-const CHANGED: ReadonlySet<JudgedVerdict> = new Set([
-  "overstated",
-  "partly-supported",
-  "contradicted",
-]);
-
-/**
- * The change a mark keeps, or why the one given isn't kept: one for a verdict that takes one, on a
- * sentence that isn't a chart, of the sentence's words only, whose words to change are in it once.
- * None for a result that isn't checked: the agent is asked to report that sentence again anyway.
- */
-function changeOf(
-  judged: JudgedSentence,
-  result: ClaimCheckResult,
-  text: string,
-  chart: boolean,
-): { change: ClaimChange } | { notKept: ChangeNotKept } | null {
-  const change = givenChange(judged.change);
-  if (!change || result.verdict === "not-checked") return null;
-  if (chart || !CHANGED.has(judged.verdict)) return { notKept: "takes-none" };
-  const problem = changeProblem(change);
-  if (problem) return { notKept: problem };
-  const at = text.indexOf(change.replace);
-  return at >= 0 && at === text.lastIndexOf(change.replace) ? { change } : { notKept: "not-once" };
-}
 
 /**
  * The Documents a Check of `scope` searches, when an outside agent may read every one of them;
@@ -2267,18 +2243,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
             const values =
               sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
-            const { confirmedItem, confirmedOtherwise, result } = resolveOutsideSentenceResult({
-              item: decision.entry,
-              otherwise: each.otherwise,
-              worked,
-              scopeDocumentIds: scope.documentIds,
-              scopeAllDocumentIds: scope.scopeAllDocumentIds,
-              citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
-              citedOutside: options.citedOutside,
-              length: sentence.said.length,
-              values,
-              libraryVersions,
-            });
+            const { confirmedItem, confirmedOtherwise, evidence, candidateReplaced, result } =
+              resolveOutsideSentenceResult({
+                item: decision.entry,
+                otherwise: each.otherwise,
+                replaced: each.replaced,
+                worked,
+                scopeDocumentIds: scope.documentIds,
+                scopeAllDocumentIds: scope.scopeAllDocumentIds,
+                citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
+                citedOutside: options.citedOutside,
+                length: sentence.said.length,
+                values,
+                libraryVersions,
+              });
             const workbookItem =
               sentence.inWorkbookCell && handoutEval
                 ? handoutEval.items.get(
@@ -2322,12 +2300,15 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const givenChangeVal = changeOf(confirmedItem, result, sentence.text, values !== null);
             const change =
               givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
-            const otherwise = otherwiseQuotesOf(result, confirmedOtherwise);
-            const fullMark: ClaimCheckAttributes = {
-              ...options.withResult(mark, result, at, blocks, mindId, sentence.said),
-              ...(change && { change }),
-              ...(otherwise.length > 0 && { otherwise }),
-            };
+            const fullMark = attachOutsideMarkExtras(
+              options.withResult(mark, result, at, blocks, mindId, sentence.said),
+              result,
+              change,
+              confirmedOtherwise,
+              candidateReplaced,
+              evidence,
+              worked,
+            );
             // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
             const badEvidence = rawEvidenceProblem(fullMark);
             if (badEvidence) {

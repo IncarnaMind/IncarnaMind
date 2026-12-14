@@ -45,7 +45,7 @@ import {
   MAX_DRAFT_CHARS,
 } from "./access";
 import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
-import { OWN_VERDICT_WORDS } from "./ownCheck";
+import { reportCheckInputSchema } from "./reportCheckInputs";
 import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
@@ -1050,76 +1050,7 @@ export function createAgentServer(
       title: "Hand back your check of a Note",
       description:
         "Hand back results for check_mind_yourself's sentences. IncarnaMind confirms each Citation or run and marks the Note; supported or contradicted with neither, or library unsettled, is marked Not checked. For sentences needing a look, the User sees quotes that say otherwise and any change you give.",
-      inputSchema: z.object({
-        mindId: z.string(),
-        task: z.string().describe("The task the sentences came with."),
-        results: z.array(
-          z.object({
-            n: z.number().int(),
-            verdict: z.enum(OWN_VERDICT_WORDS),
-            cites: z.array(z.string()).optional().describe("The [:…] or [cite:…] it rests on."),
-            otherwise: z
-              .array(z.string())
-              .optional()
-              .describe(
-                "Of its [:…]/[cite:…], each one whose quote says otherwise than the sentence, a contradicting one too.",
-              ),
-            change: z
-              .object({
-                replace: z
-                  .string()
-                  .describe(
-                    "The sentence's own words to change, copied exactly, as few as will do.",
-                  ),
-                with: z
-                  .string()
-                  .describe("The words to put in their place: words only, no [:…]/[cite:…]."),
-              })
-              .optional()
-              .describe(
-                "For an overstated, partly supported or contradicted sentence, the change that makes it state what its quotes say of its own subject; none where they don't say it.",
-              ),
-            run: z.string().optional().describe("Or the id of a run_analysis result it rests on."),
-            working: z
-              .object({
-                inputs: z
-                  .array(
-                    z.object({
-                      name: z.string(),
-                      value: z.number().describe("The number used, as a plain number."),
-                      cite: z.string().describe("The [:…] or [cite:…] whose quote holds it."),
-                    }),
-                  )
-                  .min(1),
-                expression: z
-                  .string()
-                  .describe("Excel syntax over the inputs' names: north + south, b / a - 1."),
-                figure: z
-                  .string()
-                  .describe(
-                    'What it gives, with its unit, even where the note says otherwise: "£2,100,000".',
-                  ),
-              })
-              .optional()
-              .describe(
-                "Or, for a figure you worked out yourself from numbers Passages give, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure.",
-              ),
-            explanation: z.string().optional(),
-          }),
-        ),
-        // Any value is taken, so a malformed answer never refuses the report: what can't be read
-        // is said back and counts for every figure (#3986).
-        rows: z
-          .unknown()
-          .optional()
-          .describe(
-            'With `sheets`, an object: for each row without figures it lists, "all" (every figure on its sheet) or the rows of the figures it applies to. One left out applies to every figure.',
-          ),
-        references: z
-          .unknown()
-          .optional()
-          .describe("With `references` given, the b of each one that is a reference entry."),
-      }),
+      inputSchema: reportCheckInputSchema,
       outputSchema: z.object({
         mindId: z.string(),
         title: z.string(),

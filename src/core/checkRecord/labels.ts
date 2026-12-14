@@ -43,11 +43,16 @@ export function resultKey(item: RecordItem): MessageKey {
 }
 
 /**
- * What the check record prints under "What it says": a supported sentence keeps only its verdict
- * and Passage, never an explanation, even on older marks that stored one.
+ * What the check record prints under "What it says": on a supported sentence, only when the mark
+ * carries at least one visible confirmed `replaced` quote (#4376); blank for every other supported
+ * mark.
  */
 export const shownSays = (item: RecordItem): string | null =>
-  item.kind === "sentence" && item.result === "supported" ? null : item.says;
+  item.kind === "sentence" && item.result === "supported"
+    ? (item.replaced?.length ?? 0) > 0
+      ? item.says
+      : null
+    : item.says;
 
 export function recordCiteResultLabel(
   outcome: RecordCiteResult["outcome"],

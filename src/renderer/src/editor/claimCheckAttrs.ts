@@ -17,6 +17,7 @@ export const CLAIM_CHECK_ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
   "correction",
   "change",
   "otherwise",
+  "replaced",
   "says",
   "unsupported",
   "calculation",
@@ -52,4 +53,5 @@ export const CLAIM_CHECK_UNDEFINED_DEFAULT = new Set<keyof StoredClaimCheck>([
   "judgedRows",
   "change",
   "otherwise",
+  "replaced",
 ]);

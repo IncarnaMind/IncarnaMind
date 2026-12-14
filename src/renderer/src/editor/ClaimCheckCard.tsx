@@ -191,6 +191,7 @@ import { useCardPlace } from "./checkPlace";
 import type { NumberedCitation } from "./citationNumbers";
 import { useReadableQuote } from "./citationScan";
 import { badgeCorner, claimCardPlace } from "./claimCardPlace";
+import { claimCardProblem } from "./claimCardProblem";
 import {
   claimNow,
   claimPartRows,
@@ -218,6 +219,7 @@ import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
 import { isQuietFocus } from "./quietFocus";
 import { quoteGroups } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
+import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
 import { signOffWords } from "./SignOff";
 import {
@@ -2381,53 +2383,37 @@ export function ClaimCard({
       />
     );
 
-  const problem: { text: string; testId: string } | null =
-    reason !== null
-      ? lineAction || sentenceStopped
-        ? null
-        : { text: reason, testId: "claim-reason" }
-      : partsShown
-        ? null
-        : soleRow
-          ? (() => {
-              const why = partReason(t, language, soleRow, {
-                stale,
-                lookedIn,
-                read: pickRead ?? undefined,
-              });
-              return why ? { text: why, testId: "claim-part-reason" } : null;
-            })()
-          : state === "contradicted" && check.says
-            ? { text: check.says, testId: "claim-says" }
-            : ownView
-              ? {
-                  text: check.unsupported?.reason || t("claim.ownView.nothing"),
-                  testId: "claim-own-view-why",
-                }
-              : state === "unsupported" &&
-                  !differs &&
-                  !fixes &&
-                  !covers &&
-                  !unconfirmed &&
-                  !ownWorkings &&
-                  !decisionMissing &&
-                  (check.unsupported?.reason || (check.unsupported?.found && !nothingFound))
-                ? {
-                    text:
-                      (check.unsupported?.kind === "units" && check.unsupported.units
-                        ? t(
-                            check.unsupported.units === "another"
-                              ? "claim.unsupported.unitsDiffer"
-                              : "claim.unsupported.unitsNotGiven",
-                          )
-                        : check.unsupported?.kind === "sign"
-                          ? t("claim.unsupported.signDiffers")
-                          : check.unsupported?.reason) || t("claim.unsupported.noReason"),
-                    testId: "claim-why",
-                  }
-                : null;
-
   const soleQuotes = soleRow ? partQuotes(soleRow.part) : [];
+  const replaced = useVisibleReplaced(
+    doc,
+    check,
+    state === "supported" && !partsShown,
+    soleRow?.part.says,
+  );
+  const problem = claimCardProblem({
+    t,
+    language,
+    check,
+    state,
+    reason,
+    lineAction: Boolean(lineAction),
+    sentenceStopped,
+    partsShown,
+    soleRow,
+    stale,
+    lookedIn,
+    pickRead,
+    replacedExplanation: replaced.explanation,
+    ownView,
+    differs,
+    fixes,
+    covers,
+    unconfirmed,
+    ownWorkings,
+    decisionMissing,
+    nothingFound,
+  });
+
   const hasQuote = citedQuote?.quote || resting || property || library || scanCantCheck !== null;
   const groups = soleRow
     ? quoteGroups(check, state, soleQuotes)
@@ -2858,6 +2844,7 @@ export function ClaimCard({
               </p>
             )}
             {quoteGroupsShown}
+            <ReplacedQuotes quotes={replaced.quotes} onOpen={onOpen} />
             {noneLine}
             {soleRow?.part.citedCaseUnchecked && soleRow.part.verdict === "unsupported" && (
               <p className="citation-card-note" data-testid="claim-part-court-decision">

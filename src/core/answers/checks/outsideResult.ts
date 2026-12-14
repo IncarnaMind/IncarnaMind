@@ -7,6 +7,7 @@ import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } fr
 import { type EvidenceFallback, evidenceFallbackFor, notCheckedFallback } from "./evidenceFallback";
 import type { FigureOccurrence } from "./figureOccurrences";
 import type { JudgedSentence, Worked } from "./judgedOutside";
+import { separateReplacedFromEvidence } from "./outsideReplaced";
 
 export type { EvidenceFallback };
 export { evidenceFallbackFor };
@@ -43,6 +44,7 @@ export function otherwiseQuotesOf(
 export interface OutsideSentenceResultInput {
   readonly item: JudgedSentence;
   readonly otherwise: readonly Citation[] | undefined;
+  readonly replaced: readonly Citation[] | undefined;
   readonly worked: Worked | undefined;
   readonly scopeDocumentIds: ReadonlySet<string>;
   readonly scopeAllDocumentIds: readonly string[] | null;
@@ -57,19 +59,26 @@ export interface OutsideSentenceResultInput {
 export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput): {
   confirmedItem: JudgedSentence;
   confirmedOtherwise: Citation[];
+  evidence: Citation[];
+  candidateReplaced: readonly Citation[] | undefined;
   result: ClaimCheckResult;
 } {
   const { item, scopeDocumentIds, citesItself, citedOutside } = input;
   // A file cited by path is evidence for the sentence that cites it alone (#3509).
-  const evidence = item.evidence.filter(
-    (citation) =>
-      scopeDocumentIds.has(citation.documentId) ||
-      (citesItself.has(citation.documentId) && citedOutside(citation.documentId)),
-  );
+  const inCheckScope = (citation: Citation) =>
+    scopeDocumentIds.has(citation.documentId) ||
+    (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
+  const rawEvidence = item.evidence.filter(inCheckScope);
+  const scopedReplaced = input.replaced?.filter(inCheckScope);
   const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
     item,
     input.otherwise,
-    evidence,
+    rawEvidence,
+  );
+  const { evidence, replaced: candidateReplaced } = separateReplacedFromEvidence(
+    confirmedItem.verdict,
+    rawEvidence,
+    scopedReplaced,
   );
   const fallback = evidenceFallbackFor(
     confirmedItem,
@@ -97,7 +106,7 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
         input.libraryVersions,
         fallback,
       );
-  return { confirmedItem, confirmedOtherwise, result };
+  return { confirmedItem, confirmedOtherwise, evidence, candidateReplaced, result };
 }
 
 /**

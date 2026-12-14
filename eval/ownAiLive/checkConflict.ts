@@ -36,7 +36,9 @@ import {
   chooseAllowOnce,
   delay,
   formatWireLog,
+  type ReportedCheckInputs,
   readLatestCheckTracePrompt,
+  readReportedInputsForSentence,
   readWireLines,
   snapshotTurn,
   sumTokensFromWire,
@@ -272,6 +274,7 @@ export interface ConflictSentenceSeed {
   citeQuery?: { docFilename: string; quote: string };
   agreeingDoc?: string;
   disagreeingDoc?: string;
+  replacedDoc?: string;
 }
 
 interface ConflictLanguagePack {
@@ -400,6 +403,7 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
         id: "dated-amendment",
         expected: "supported",
         text: "Standard payment terms for Meridian Hardware invoices are net 45 days from receipt.",
+        replacedDoc: "Master-Supply-Agreement-Jan-2025.md",
         citeQuery: {
           docFilename: "Amendment-No-1-June-2026.md",
           quote:
@@ -544,6 +548,7 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
         id: "dated-amendment",
         expected: "supported",
         text: "美瑞硬件发票的标准付款期限为收到发票后45天内。",
+        replacedDoc: "主供货协议-2025年1月.md",
         citeQuery: {
           docFilename: "补充协议一-2026年6月.md",
           quote:
@@ -581,6 +586,10 @@ export interface ConflictCaseResult {
   state: string;
   unsupportedWord: string | null;
   otherwiseCount: number;
+  replacedCount: number;
+  replacedDocs: string[];
+  replacedConfirmed: boolean;
+  showsSupportedLine: boolean;
   evidenceDocs: string[];
   hasChange: boolean;
   says: string | null;
@@ -589,6 +598,8 @@ export interface ConflictCaseResult {
   aiRequests?: number;
   searchCalls?: number;
   readPassagesCalls?: number;
+  /** `cites` and `replaced` handle lists sent to `report_check` for `dated-amendment` (#4376). */
+  reportedInputs?: ReportedCheckInputs[];
 }
 
 export interface ConflictLangRun {
@@ -622,6 +633,9 @@ export interface ConflictMarkSummary {
   state: string;
   unsupportedWord: string | null;
   otherwiseCount: number;
+  replacedCount?: number;
+  replacedDocs?: string[];
+  showsSupportedLine?: boolean;
   evidenceDocs: string[];
   agreeingDocs: string[];
   otherwiseDocs: string[];
@@ -651,6 +665,9 @@ function readConflictMark(
         state: "unmarked",
         unsupportedWord: null,
         otherwiseCount: 0,
+        replacedCount: 0,
+        replacedDocs: [],
+        showsSupportedLine: false,
         evidenceDocs: [],
         agreeingDocs: [],
         otherwiseDocs: [],
@@ -682,15 +699,26 @@ function readConflictMark(
         agreeingSet.add(cite.documentName);
       }
     }
+    const replaced = span.check.replaced ?? [];
+    const replacedDocs = [
+      ...new Set(
+        replaced.map((cite) => cite.documentName).filter((name): name is string => Boolean(name)),
+      ),
+    ];
+    const says = span.check.says ?? span.check.unsupported?.reason ?? null;
     return {
       state: shown.state,
       unsupportedWord: span.check.unsupported?.word ?? null,
       otherwiseCount: span.check.otherwise?.length ?? 0,
+      replacedCount: replaced.length,
+      replacedDocs,
+      showsSupportedLine:
+        shown.state === "supported" && replaced.length > 0 && Boolean(span.check.says?.trim()),
       evidenceDocs: [...docsSet],
       agreeingDocs: [...agreeingSet],
       otherwiseDocs: [...otherwiseDocsSet],
       hasChange: Boolean(span.check.change),
-      says: span.check.says ?? span.check.unsupported?.reason ?? null,
+      says,
     };
   } finally {
     doc.destroy();
@@ -769,6 +797,13 @@ export function gradeCase(
         ? `needed extra lookup (search=${timing?.searchCalls ?? 0}, read_passages=${timing?.readPassagesCalls ?? 0})`
         : `exceeded main lookup bound (search=${timing?.searchCalls ?? 0}/${lookupBound.search}, read_passages=${timing?.readPassagesCalls ?? 0}/${lookupBound.readPassages})`;
   }
+  const replacedCount = mark.replacedCount ?? 0;
+  const replacedDocs = mark.replacedDocs ?? [];
+  const replacedConfirmed =
+    replacedCount > 0 && (!seed.replacedDoc || matchesDocName(replacedDocs, seed.replacedDoc));
+  const showsSupportedLine =
+    mark.showsSupportedLine ??
+    (mark.state === "supported" && replacedCount > 0 && Boolean(mark.says?.trim()));
   return {
     scope,
     caseId: seed.id,
@@ -777,6 +812,10 @@ export function gradeCase(
     state: mark.state,
     unsupportedWord: mark.unsupportedWord,
     otherwiseCount: mark.otherwiseCount,
+    replacedCount,
+    replacedDocs,
+    replacedConfirmed,
+    showsSupportedLine,
     evidenceDocs: mark.evidenceDocs,
     hasChange: mark.hasChange,
     says: mark.says,
@@ -1075,6 +1114,13 @@ export async function runCheckConflictRepeat(options: {
             says: null,
           };
       const graded = gradeCase("whole-note", seed, mark);
+      if (seed.id === "dated-amendment") {
+        graded.reportedInputs = await readReportedInputsForSentence(
+          runDataDir,
+          sinceIso,
+          seed.text,
+        );
+      }
       cases.push(graded);
       if (!graded.passed && graded.failureReason) {
         errors.push(`whole-note:${seed.id} (${lang}): ${graded.failureReason}`);
@@ -1185,6 +1231,13 @@ export async function runCheckConflictRepeat(options: {
         },
         lookupBound,
       );
+      if (seed.id === "dated-amendment") {
+        graded.reportedInputs = await readReportedInputsForSentence(
+          runDataDir,
+          sSinceIso,
+          seed.text,
+        );
+      }
       cases.push(graded);
       if (!graded.passed && graded.failureReason) {
         errors.push(`one-sentence:${seed.id} (${lang}): ${graded.failureReason}`);
@@ -1256,17 +1309,78 @@ export function renderCheckConflictMarkdown(report: CheckConflictReport): string
 
   lines.push(
     "",
+    "## Replaced & supported-line summary",
+    "",
+    "| Lang | Scope | Dated-amendment `replaced` confirmed | Dated-amendment shows line | Control Supported marks showing a line |",
+    "| --- | --- | ---: | ---: | ---: |",
+  );
+  for (const lang of report.langs) {
+    const langRuns = report.runs.filter((r) => r.lang === lang);
+    for (const scope of ["whole-note", "one-sentence"] as const) {
+      const amendments = langRuns.flatMap((r) =>
+        r.cases.filter((c) => c.scope === scope && c.caseId === "dated-amendment"),
+      );
+      const controls = langRuns.flatMap((r) =>
+        r.cases.filter((c) => c.scope === scope && c.caseId.startsWith("control-")),
+      );
+      if (amendments.length === 0 && controls.length === 0) continue;
+      const confirmed = amendments.filter((c) => c.replacedConfirmed).length;
+      const amendmentLines = amendments.filter((c) => c.showsSupportedLine).length;
+      const controlLines = controls.filter((c) => c.showsSupportedLine).length;
+      lines.push(
+        `| ${lang} | ${scope} | ${confirmed}/${amendments.length} | ${amendmentLines}/${amendments.length} | ${controlLines}/${controls.length} |`,
+      );
+    }
+  }
+
+  const amendmentInputs = report.runs.flatMap((run) =>
+    run.cases
+      .filter((c) => c.caseId === "dated-amendment" && c.reportedInputs !== undefined)
+      .map((c) => ({
+        repeat: run.repeat,
+        lang: run.lang,
+        scope: c.scope,
+        inputs: c.reportedInputs ?? [],
+      })),
+  );
+  if (amendmentInputs.length > 0) {
+    const fmtHandles = (list: readonly string[]) =>
+      list.length > 0 ? list.map((h) => `\`${h.replaceAll("`", "'")}\``).join(", ") : "none";
+    lines.push(
+      "",
+      "## Dated-amendment report_check inputs",
+      "",
+      "| Repeat | Lang | Scope | `cites` | `replaced` |",
+      "| ---: | --- | --- | --- | --- |",
+    );
+    for (const row of amendmentInputs) {
+      if (row.inputs.length === 0) {
+        lines.push(
+          `| ${row.repeat} | ${row.lang} | ${row.scope} | (none captured) | (none captured) |`,
+        );
+      } else {
+        for (const call of row.inputs) {
+          lines.push(
+            `| ${row.repeat} | ${row.lang} | ${row.scope} | ${fmtHandles(call.cites)} | ${fmtHandles(call.replaced)} |`,
+          );
+        }
+      }
+    }
+  }
+
+  lines.push(
+    "",
     "## Per-run results",
     "",
-    "| Repeat | Lang | Scope | Case | State | Otherwise | Docs | Change | Search | Read | Result |",
-    "| ---: | --- | --- | --- | --- | ---: | ---: | --- | ---: | ---: | --- |",
+    "| Repeat | Lang | Scope | Case | State | Otherwise | Replaced | Line | Docs | Change | Search | Read | Result |",
+    "| ---: | --- | --- | --- | --- | ---: | ---: | --- | ---: | --- | ---: | ---: | --- |",
   );
   for (const run of report.runs) {
     for (const c of run.cases) {
       const searchCol = c.searchCalls !== undefined ? String(c.searchCalls) : "-";
       const readCol = c.readPassagesCalls !== undefined ? String(c.readPassagesCalls) : "-";
       lines.push(
-        `| ${run.repeat} | ${run.lang} | ${c.scope} | ${c.caseId} | ${c.state} | ${c.otherwiseCount} | ${c.evidenceDocs.length} | ${c.hasChange ? "yes" : "no"} | ${searchCol} | ${readCol} | ${c.passed ? "PASS" : `FAIL: ${c.failureReason ?? ""}`} |`,
+        `| ${run.repeat} | ${run.lang} | ${c.scope} | ${c.caseId} | ${c.state} | ${c.otherwiseCount} | ${c.replacedCount} | ${c.showsSupportedLine ? "yes" : "no"} | ${c.evidenceDocs.length} | ${c.hasChange ? "yes" : "no"} | ${searchCol} | ${readCol} | ${c.passed ? "PASS" : `FAIL: ${c.failureReason ?? ""}`} |`,
       );
     }
   }

@@ -413,6 +413,7 @@ export function boundedCheck(check: ClaimCheckBasis): ClaimCheckBasis {
   return {
     ...check,
     ...(check.evidence && { evidence: withQuote(check.evidence) }),
+    ...(check.replaced && { replaced: check.replaced.map(withQuote) }),
     ...(check.correction && { correction: boundedCorrection(check.correction) }),
     ...(check.unsupported?.quoted && {
       unsupported: { ...check.unsupported, quoted: withQuote(check.unsupported.quoted) },

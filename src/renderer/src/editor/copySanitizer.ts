@@ -313,17 +313,16 @@ function isClaimCheckWalled(raw: unknown, gate: WallGate, libraryLoaded: boolean
       }
     }
   }
-  if (Array.isArray(rec.otherwise)) {
-    for (const item of rec.otherwise) {
-      if (
-        item &&
-        typeof item === "object" &&
-        blockedCite((item as Record<string, unknown>).citation)
-      ) {
-        return true;
-      }
-    }
+  if (
+    Array.isArray(rec.otherwise) &&
+    rec.otherwise.some(
+      (item) =>
+        item && typeof item === "object" && blockedCite((item as Record<string, unknown>).citation),
+    )
+  ) {
+    return true;
   }
+  if (Array.isArray(rec.replaced) && rec.replaced.some(blockedCite)) return true;
   return false;
 }
 

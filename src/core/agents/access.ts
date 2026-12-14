@@ -368,6 +368,7 @@ import {
   text,
   whole,
 } from "./refusals";
+import { resolveReportResultCites } from "./reportCheckInputs";
 import {
   classifyReportEvidence,
   outcomeFromKeptToken,
@@ -14888,41 +14889,9 @@ export function createAgentAccess(
               return [];
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             if (verdict === undefined) return [];
-            const rawStrings = (given: unknown): string[] =>
-              (Array.isArray(given) ? given : []).filter(
-                (cite): cite is string => typeof cite === "string" && cite.trim() !== "",
-              );
-            const rawOtherwise = rawStrings(each.otherwise);
-            const rawNamed = rawStrings(each.cites);
-            const otherwiseOutcomes = rawOtherwise.map(resolveReportCite);
-            const namedOutcomes = rawNamed.map(resolveReportCite);
-            const otherwise = otherwiseOutcomes.flatMap((item) =>
-              item.kind === "found" ? [item.citation] : [],
-            );
-            const named = namedOutcomes.flatMap((item) =>
-              item.kind === "found" ? [item.citation] : [],
-            );
-            const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
+            const { otherwise, replaced, cited, outcomes, workingOutcomes } =
+              resolveReportResultCites(each, resolveReportCite);
             const change = givenChange(each.change);
-            const workingOutcomes =
-              isRecord(each.working) && Array.isArray(each.working.inputs)
-                ? each.working.inputs.flatMap((entry) => {
-                    if (
-                      !isRecord(entry) ||
-                      typeof entry.cite !== "string" ||
-                      entry.cite.trim() === ""
-                    ) {
-                      return [];
-                    }
-                    const trimmed = entry.cite.trim();
-                    return [
-                      {
-                        outcome: resolveReportCite(trimmed),
-                        isHandle: parseSentenceHandle(trimmed) !== null,
-                      },
-                    ];
-                  })
-                : [];
             const working = isRecord(each.working)
               ? workedFrom(each.working, citationOfToken, cited)
               : undefined;
@@ -14937,7 +14906,7 @@ export function createAgentAccess(
             const classified = classifyReportEvidence({
               verdict,
               cited,
-              outcomes: [...namedOutcomes, ...otherwiseOutcomes],
+              outcomes,
               workingOutcomes,
               workingFailed: Boolean(working && !working.ok),
               run,
@@ -14978,6 +14947,7 @@ export function createAgentAccess(
                     ? clip(each.explanation.trim(), EXPLANATION_CHARS)
                     : null,
                 otherwise,
+                ...(replaced.length > 0 && { replaced }),
                 change,
                 ...(rowsApply && { rowsApply }),
               },

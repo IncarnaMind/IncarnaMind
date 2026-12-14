@@ -7,14 +7,7 @@
  */
 import * as Y from "yjs";
 import { tableShownIn } from "../../shared/analysisTables";
-import {
-  citationAttributesOf,
-  citationState,
-  citedLocation,
-  citedName,
-  liveDocumentOf,
-  shownDocumentName,
-} from "../../shared/citations";
+import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
 import {
   type ClaimCheckShown,
@@ -105,6 +98,8 @@ import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
 import { layout } from "../proposals/write";
 import { skippedIn } from "../referenceChecks/list";
+import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
+import { gateReplacedQuotes } from "./replacedWall";
 import {
   candidatesOfPart,
   canShowPassage,
@@ -186,6 +181,8 @@ export type SentenceItem = RecordItemFields & {
   judgedOn: Partial<CitationAttributes> | null;
   /** Further Passages the check rested on beyond `evidence`, each gated by reach and walling. */
   moreEvidence?: RecordDocument[];
+  /** Confirmed older-Document quotes replaced by a newer dated Document on a supported mark (#4376). */
+  replaced?: RecordDocument[];
   /** Per-part rows when the card lists the sentence in parts; omitted for single-row sentences and stale checks. */
   parts?: SentencePartItem[];
   /** Null when no check ran: the model refused or couldn't be reached. */
@@ -277,38 +274,6 @@ export interface RecordSources {
 interface Run {
   insert: unknown;
   attributes?: Record<string, unknown>;
-}
-
-const fileNameOf = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
-
-function documentOf(
-  attributes: Partial<CitationAttributes>,
-  {
-    language,
-    documents,
-    t,
-    readQuote,
-  }: Pick<RecordSources, "language" | "documents" | "t" | "readQuote">,
-): RecordDocument {
-  const found = liveDocumentOf(attributes, documents);
-  const live = found && documents.find((each) => each.id === found.id);
-  const sha256 = attributes.contentHash ? attributes.contentHash : null;
-  return {
-    name: citedName(
-      {
-        ...attributes,
-        documentName: shownDocumentName(attributes, documents) || t("export.unnamedDocument"),
-      },
-      t,
-      language,
-    ),
-    file: live ? (live.web?.address ?? fileNameOf(live.path)) : null,
-    deleted: found === undefined,
-    size: live && sha256 !== null && live.contentHash === sha256 ? live.size : null,
-    sha256,
-    location: citedLocation(attributes, t, documents),
-    quote: readQuote(attributes),
-  };
 }
 
 const passageKey = (citation: Partial<CitationAttributes>): string =>
@@ -544,6 +509,7 @@ function soleSentenceSays(
   moreEvidence: readonly RecordDocument[],
   sources: Pick<RecordSources, "t" | "language">,
   gate: WallGate,
+  hasReplaced: boolean,
 ): string | null {
   if (shown.state === "not-checked") {
     const gatedCheck =
@@ -560,7 +526,7 @@ function soleSentenceSays(
         : check;
     return sentenceReasonText(sources.t, sources.language, shown, gatedCheck);
   }
-  if (result === "supported") return check.says;
+  if (result === "supported") return hasReplaced ? check.says : null;
   if (result === "contradicted") {
     return (
       check.says ??
@@ -596,33 +562,6 @@ function soleSentenceSays(
  */
 const recordSentence = (sentence: string): string =>
   withoutInertBrackets(comparableSentence(sentence));
-
-/** A record cite's resolved source is its stable id, never a same-content replacement. */
-function recordCiteDocumentOf(
-  cite: RecordCiteResult,
-  { documents, t }: Pick<RecordSources, "documents" | "t">,
-): RecordDocument | null {
-  const hasEvidence =
-    cite.documentId !== undefined ||
-    cite.documentName !== undefined ||
-    cite.contentHash !== undefined ||
-    cite.location !== undefined ||
-    cite.pageFrom !== undefined ||
-    cite.passage !== undefined;
-  if (!hasEvidence) return null;
-  const live = documents.find((each) => each.id === cite.documentId);
-  const hasDocument = cite.documentId !== undefined || cite.documentName !== undefined;
-  const sha256 = cite.contentHash ?? null;
-  return {
-    name: live?.name ?? cite.documentName ?? (hasDocument ? t("export.unnamedDocument") : ""),
-    file: live ? (live.web?.address ?? fileNameOf(live.path)) : null,
-    deleted: cite.documentId !== undefined && live === undefined,
-    size: live && sha256 !== null && live.contentHash === sha256 ? live.size : null,
-    sha256,
-    location: citedLocation(cite, t, documents),
-    quote: cite.passage ?? null,
-  };
-}
 
 function topOf(fragment: Y.XmlFragment, element: Y.XmlElement): Y.XmlElement {
   let top = element;
@@ -736,6 +675,11 @@ export function readRecord(sources: RecordSources): {
     const fixedNoReading = shown.state === "not-checked" && NO_READING_REASONS.has(shown.reason);
     const markWall = evaluateSentenceMarkWall(fragment.doc, check, gate, fixedNoReading);
     const { solePart, unproven, checkLevelExtraRefs, markExtraRefs } = markWall;
+    const gatedReplaced =
+      result === "supported" && !staleForReach && !staleResult && partRows === null
+        ? gateReplacedQuotes(check.replaced, gate)
+        : { visible: [], blocked: false };
+    const replacedDocs = gatedReplaced.visible.map((cite) => documentOf(cite, sources));
     let evidence: RecordDocument | null = null;
     let judgedOn: Partial<CitationAttributes> | null = null;
     let moreEvidence: RecordDocument[] = [];
@@ -852,7 +796,13 @@ export function readRecord(sources: RecordSources): {
         says = null;
       } else if (fixedNoReading && shown.state === "not-checked") {
         says = sentenceReasonText(sources.t, sources.language, shown, check);
-      } else if (hasWalled || hasOutsideReach || hasGoneUnderWall || unproven) {
+      } else if (
+        hasWalled ||
+        hasOutsideReach ||
+        hasGoneUnderWall ||
+        unproven ||
+        gatedReplaced.blocked
+      ) {
         says =
           result === "contradicted" && !resolved.candidatesBlocked && resolved.judgedOn !== null
             ? visibleQuoteFallback(evidence?.quote)
@@ -868,6 +818,7 @@ export function readRecord(sources: RecordSources): {
           moreEvidence,
           sources,
           gate,
+          replacedDocs.length > 0,
         );
       }
     }
@@ -919,6 +870,7 @@ export function readRecord(sources: RecordSources): {
       says,
       evidence,
       ...(moreEvidence.length > 0 && { moreEvidence }),
+      ...(replacedDocs.length > 0 && { replaced: replacedDocs }),
       ...(parts && { parts }),
       judgedOn,
       check:
