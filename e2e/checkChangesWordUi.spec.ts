@@ -571,7 +571,7 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
         { timeout: 10_000 },
       )
       .toBeGreaterThan(turnsBefore);
-    // Switch back: applied line is drawn, clears on Undo, and returns on Redo.
+    // Switch back: applied line is drawn, clears on Undo, and returns on Redo as it stood before.
     await pointAndClick(
       window,
       window.getByTestId("tab-strip").getByRole("tab").filter({ hasText: "Unmounted redo brief" }),
@@ -591,8 +591,12 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await window.keyboard.press("ControlOrMeta+z");
     await expect(returnedLine).toHaveCount(0);
     await expect(redoUndoPill).toHaveCount(0);
+    // Redo brings the foot's Undo back, where the change is said once, so the page draws no line
+    // of its own for it (#3762, #4341).
     await window.keyboard.press("ControlOrMeta+Shift+z");
-    await expect(returnedLine).toBeVisible();
+    await expect(redoUndoPill).toBeVisible();
+    await expect(returnedLine).toHaveCount(1);
+    await expect(returnedLine).toBeHidden();
   } finally {
     await app.close();
   }
@@ -684,7 +688,8 @@ test("Check popover single-line heading, single header Check button, applied Und
     await pointAndClick(window, result.getByTestId("export-dismiss"));
     await expect(result).toHaveCount(0);
 
-    // Undo of an applied change clears its inline applied line and foot Undo pill; Redo brings the line back.
+    // Undo of an applied change clears its inline applied line and foot Undo pill; Redo brings both
+    // back as they stood: the foot's Undo shown, the page's line kept hidden (#3762, #4341).
     await writeFile(join(bin, "mode"), "change");
     const askInput = window
       .locator('[data-testid="tab-group"][data-focused]')
@@ -706,7 +711,9 @@ test("Check popover single-line heading, single header Check button, applied Und
     await expect(undoPill).toHaveCount(0);
     await shot(window, "applied-after-undo-zh-light-1300");
     await window.keyboard.press("ControlOrMeta+Shift+z");
-    await expect(appliedLine).toBeVisible();
+    await expect(undoPill).toBeVisible();
+    await expect(appliedLine).toHaveCount(1);
+    await expect(appliedLine).toBeHidden();
     await shot(window, "applied-after-redo-zh-light-1300");
     await setLanguage(window, "en");
 

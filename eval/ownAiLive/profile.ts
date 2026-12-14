@@ -84,6 +84,9 @@ interface ProfileArgs {
   repeats: number;
   langs: PromptLang[];
   shapes: PromptShape[];
+  workbookCaps?: number[];
+  workbookCells?: (100 | 500)[];
+  workbookCols?: number;
   docCounts?: number[];
   questions?: number;
   timeoutSec: number;
@@ -241,6 +244,28 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
         .split(",")
         .map((v) => v.trim().toLowerCase())
         .filter((v): v is PromptShape => shapeByName.has(v));
+    } else if (arg === "--cap" || arg === "--workbook-cap") {
+      const parsed = next()
+        .split(",")
+        .map((v) => Number(v.trim()));
+      if (parsed.length === 0 || parsed.some((n) => !Number.isInteger(n) || n < 1)) {
+        throw new Error(`${arg} must be a positive integer (or comma-separated list)`);
+      }
+      out.workbookCaps = parsed;
+    } else if (arg === "--cells") {
+      const parsed = next()
+        .split(",")
+        .map((v) => Number(v.trim()));
+      if (parsed.length === 0 || parsed.some((n): n is never => n !== 100 && n !== 500)) {
+        throw new Error("--cells must be 100, 500, or 100,500");
+      }
+      out.workbookCells = parsed as (100 | 500)[];
+    } else if (arg === "--cols") {
+      const n = Number(next().trim());
+      if (!Number.isInteger(n) || n < 1) {
+        throw new Error("--cols must be a positive integer");
+      }
+      out.workbookCols = n;
     } else if (arg === "--docs") {
       const parsed = next()
         .split(",")
@@ -1417,6 +1442,7 @@ async function main() {
         "  --timeout-s <sec>   Per-request timeout in seconds (default: 300)",
         "  --dry-run           Run against eval/ownAiLive/dryRunFake.mjs with empty temp HOME",
         "  --keep-data         Keep the per-run workspace (wire-events.jsonl, request-traces/)",
+        "  --cols <n>          Numeric columns per row for workbook tables (default: 4)",
       ].join("\n")}\n`,
     );
     return;
@@ -1603,6 +1629,9 @@ async function main() {
         tapCommand: tapShim,
         timeoutMs,
         ...(hostOpts.enableSeededMeetings ? { enableSeededMeetings: true } : {}),
+        ...(hostOpts.workbookCellPageCap !== undefined
+          ? { workbookCellPageCap: hostOpts.workbookCellPageCap }
+          : {}),
       });
     };
 
@@ -1621,6 +1650,9 @@ async function main() {
         ...(args.questions !== undefined ? { questions: args.questions } : {}),
         ...(args.mode ? { mode: args.mode } : {}),
         ...(args.model ? { model: args.model } : {}),
+        ...(args.workbookCaps ? { workbookCaps: args.workbookCaps } : {}),
+        ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
+        ...(args.workbookCols !== undefined ? { workbookCols: args.workbookCols } : {}),
         timeoutMs,
         startedAt,
         workspaceDir,

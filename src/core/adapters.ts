@@ -1724,6 +1724,8 @@ export interface CoreAdapters {
   requestTraces?: import("./agents/requestTrace").RequestTraceStore;
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode (`eval/ownAiLive`). */
   traceAllOwnAiPrograms?: boolean;
+  /** Eval-only: override the workbook typed-cell page cap (`eval/ownAiLive`, #4232). */
+  workbookCellPageCap?: number;
   /**
    * Downloads and runs Anthropic's official Claude Code installer on explicit User press (#3638).
    * Absent on hosts that cannot install local programs; nothing is downloaded without a press.
@@ -1948,6 +1950,12 @@ export type OwnAiPrompt = string | (() => string);
 export const resolveOwnAiPrompt = (prompt: OwnAiPrompt): string =>
   typeof prompt === "function" ? prompt() : prompt;
 
+/**
+ * Builds a run's request right as the program sends it (#4059); `plain`: the request without the
+ * Transcript or check prepared for it, to send when it can't be built (#4253).
+ */
+export type OwnAiDeliverPrompt = (() => string) & { readonly plain: string };
+
 export interface OwnAiRunner {
   /** Whether the agent's command is on this computer, found without starting anything of it. */
   installed(client: OwnAiClient): Promise<boolean>;
@@ -2035,8 +2043,7 @@ export interface OwnAiRunner {
     };
     instructions: string;
     prompt: string;
-    /** Optional lazy prompt builder evaluated right when the adapter delivers the initial turn (#4059). */
-    deliverPrompt?: () => string;
+    deliverPrompt?: OwnAiDeliverPrompt;
     /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
     buildPrompt?(): string;
     /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */

@@ -280,6 +280,16 @@ const sniffFromAgent = createLineSniffer((frame) => {
     });
     return;
   }
+  if (method === "item/completed" && frame.params?.item?.type === "mcpToolCall") {
+    const item = frame.params.item;
+    logWire({
+      direction: "agent->client",
+      kind: "codex.toolResult",
+      toolCallId: item.id ?? null,
+      output: { content: item.result?.content, rawOutput: item.error?.message },
+    });
+    return;
+  }
   if (frame.type === "turn.completed" && frame.usage) {
     logWire({
       direction: "agent->client",
