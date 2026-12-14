@@ -27,6 +27,13 @@ import {
   setWindowSize,
   stopMeeting,
 } from "../../app";
+import { assertDisplayFrameBudget } from "../windowHarness";
+import {
+  type ArrivingLine,
+  frameGaps,
+  openLiveTranscript,
+  scrollThroughTranscript,
+} from "./arrivingLine";
 import {
   compareScriptedTranscriptExact,
   compareTranscriptToScript,
@@ -1701,5 +1708,27 @@ test("M13: system sleep and wake mid-recording (powerMonitor suspend/resume)", a
     expect(comparison.nonMonotonicCount).toBe(0);
   } finally {
     await closeMeetingApp(app, dataDir);
+  }
+});
+
+// protects=a line arriving in a live Transcript of an hour's meeting costs a few milliseconds of style and layout, measured at 100, 300, 600 and 1,200 turns, and no frame is dropped while lines arrive or the person scrolls up and down (#4351); fails_when=the style plus layout time of an arriving line at 1,200 turns passes 6 ms, or a frame is dropped while lines arrive or while the person scrolls up from the newest line, on a real Mac display; no_claim=hosted macOS, whose virtual display and shared CPU are only recorded, or the speed of speech recognition.
+test("M15: a line arriving in a live Transcript of 1,200 turns costs under 6 ms and drops no frame", async () => {
+  test.setTimeout(15 * 60_000);
+  const live = await openLiveTranscript(1_300);
+  try {
+    const per: Record<number, ArrivingLine> = {};
+    for (const turns of [100, 300, 600, 1_200]) per[turns] = await live.measureAt(turns);
+    const arriving = await frameGaps(live.window, () => live.growTo(1_215));
+    const scrolling = await frameGaps(live.window, () => scrollThroughTranscript(live.sheet));
+    await recordMetrics("m15-long-live-transcript", { per, arriving, scrolling });
+
+    const longest = per[1_200] as ArrivingLine;
+    assertDisplayFrameBudget(() => {
+      expect(longest.totalMs, "style + layout ms per arriving line at 1,200 turns").toBeLessThan(6);
+      expect(arriving.droppedFrames, "frames dropped while lines arrive").toBe(0);
+      expect(scrolling.droppedFrames, "frames dropped while scrolling").toBe(0);
+    });
+  } finally {
+    await live.close();
   }
 });

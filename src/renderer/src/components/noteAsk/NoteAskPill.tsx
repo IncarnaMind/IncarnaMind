@@ -170,11 +170,14 @@ export function NoteAskPill({
   mindId,
   editor,
   onOpen,
+  turn,
 }: {
   ask: NoteAsk;
   mindId: string;
   editor: Editor;
   onOpen(): void;
+  /** The record of its request, for Try again when this window didn't send it. */
+  turn?: StoredTurnAsk | undefined;
 }) {
   const t = useT();
   const working = ask.state === "working";
@@ -254,7 +257,7 @@ export function NoteAskPill({
         data-state={ask.state === "failed" ? "failed" : "stopped"}
         className="note-ask-pill note-ask-end"
       >
-        <FailureLine ask={ask} mindId={mindId} className="note-ask-problem-line" />
+        <FailureLine ask={ask} mindId={mindId} className="note-ask-problem-line" turn={turn} />
       </div>
     );
   }

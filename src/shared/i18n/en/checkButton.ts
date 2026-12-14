@@ -7,5 +7,6 @@ export const messages = {
   "checkButton.failedShort": "Failed",
   "checkButton.meetingEmpty": "Available once the summary is written",
   "checkButton.nothingToCheck": "Nothing to check yet",
+  "checkButton.queued": "Queued…",
   "checkButton.reading": "Reading…",
 } as const satisfies Record<string, string>;

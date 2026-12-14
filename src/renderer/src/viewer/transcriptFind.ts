@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { useViewerHandle } from "../commands/handles";
+import { type LineAnchors, useLineAnchor } from "./lineAnchors";
 import type { PartRow } from "./transcriptTurnRows";
 
 export interface TranscriptFindMatch {
@@ -93,6 +94,7 @@ export function useTranscriptFind({
   container,
   list,
   parts,
+  anchors,
   tabId,
   onNavigate,
 }: {
@@ -100,6 +102,7 @@ export function useTranscriptFind({
   container: RefObject<HTMLDivElement | null>;
   list: RefObject<HTMLOListElement | null>;
   parts: readonly PartRow[];
+  anchors: LineAnchors;
   tabId?: string | null;
   onNavigate: () => void;
 }) {
@@ -151,53 +154,60 @@ export function useTranscriptFind({
     [matches.length],
   );
 
-  useLayoutEffect(() => {
-    const body = list.current;
-    for (const marked of body?.querySelectorAll("[data-find-current]") ?? []) {
-      marked.removeAttribute("data-find-current");
-    }
-    if (!open || !body || matches.length === 0) {
-      lastScrolled.current = navSeq;
-      activeHighlights.delete(owner);
+  const paint = useCallback(
+    (
+      isOpen: boolean,
+      found: readonly TranscriptFindMatch[],
+      at: number,
+    ): { line: HTMLElement; range: Range } | null => {
+      const body = list.current;
+      for (const marked of body?.querySelectorAll("[data-find-current]") ?? []) {
+        marked.removeAttribute("data-find-current");
+      }
+      if (!isOpen || !body || found.length === 0) {
+        activeHighlights.delete(owner);
+        syncHighlights();
+        return null;
+      }
+      const lineEls = new Map<string, HTMLElement>();
+      for (const el of body.querySelectorAll<HTMLElement>("[data-line]")) {
+        if (el.dataset.line) lineEls.set(el.dataset.line, el);
+      }
+      const all: Range[] = [];
+      let current: { line: HTMLElement; range: Range } | null = null;
+      for (const [index, match] of found.entries()) {
+        const el = lineEls.get(match.lineId);
+        const range = el && rangeInLine(el, match.start, match.end);
+        if (!el || !range) continue;
+        all.push(range);
+        if (index === at) current = { line: el, range };
+      }
+      activeHighlights.set(owner, { all, current: current?.range ?? null });
       syncHighlights();
+      if (current) current.line.dataset.findCurrent = "true";
+      return current;
+    },
+    [owner, list],
+  );
+  useLineAnchor(anchors, "ranges", () => paint(open, matches, bounded));
+
+  useLayoutEffect(() => {
+    const shown = paint(open, matches, bounded);
+    if (!open || !list.current || matches.length === 0) {
+      lastScrolled.current = navSeq;
       return;
     }
-    const lineEls = new Map<string, HTMLElement>();
-    for (const el of body.querySelectorAll<HTMLElement>("[data-line]")) {
-      if (el.dataset.line) lineEls.set(el.dataset.line, el);
+    if (!shown || lastScrolled.current === navSeq) return;
+    lastScrolled.current = navSeq;
+    const scroller = container.current;
+    if (!scroller) return;
+    onNavigate();
+    const rect = shown.range.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
+    if (rect.top < view.top + 48 || rect.bottom > view.bottom - 48) {
+      scroller.scrollTop += rect.top - view.top - view.height / 3;
     }
-    const all: Range[] = [];
-    let currentRange: Range | null = null;
-    let currentLine: HTMLElement | null = null;
-    matches.forEach((match, index) => {
-      const el = lineEls.get(match.lineId);
-      if (!el) return;
-      const range = rangeInLine(el, match.start, match.end);
-      if (!range) return;
-      all.push(range);
-      if (index === bounded) {
-        currentRange = range;
-        currentLine = el;
-      }
-    });
-    activeHighlights.set(owner, { all, current: currentRange });
-    syncHighlights();
-    if (currentLine) {
-      (currentLine as HTMLElement).dataset.findCurrent = "true";
-      if (lastScrolled.current !== navSeq) {
-        lastScrolled.current = navSeq;
-        const scroller = container.current;
-        if (scroller) {
-          onNavigate();
-          const rect = (currentRange ?? (currentLine as HTMLElement)).getBoundingClientRect();
-          const view = scroller.getBoundingClientRect();
-          if (rect.top < view.top + 48 || rect.bottom > view.bottom - 48) {
-            scroller.scrollTop += rect.top - view.top - view.height / 3;
-          }
-        }
-      }
-    }
-  }, [owner, open, matches, bounded, navSeq, list, container, onNavigate]);
+  }, [paint, open, matches, bounded, navSeq, list, container, onNavigate]);
 
   useEffect(
     () => () => {
