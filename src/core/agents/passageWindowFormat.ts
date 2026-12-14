@@ -54,7 +54,7 @@ export interface PassageWindowFormatterDeps {
   ): string | null;
 }
 
-/** Formats one Passage window for an agent result, attaching sentence cite handles when cited. */
+/** Formats one Passage window for an agent result, attaching sentence cite handles when cited (#4232). */
 export function formatAgentPassageWindow(
   deps: PassageWindowFormatterDeps,
   pairingId: string,
@@ -80,7 +80,9 @@ export function formatAgentPassageWindow(
       deps.placeOf(passage),
     );
     textShown = formatCitedWindow(passage.text, window.start, window.end, indexed, true);
-    if (timedShown !== undefined) timedShown = formatCitedTimedText(timedShown, indexed);
+    if (timedShown !== undefined) {
+      timedShown = formatCitedTimedText(timedShown, indexed);
+    }
   }
   return {
     passageId: passage.passageId,
@@ -137,7 +139,7 @@ export function formatSearchPassage(
   );
 }
 
-/** Binds Passage formatting helpers to one `createAgentAccess` instance. */
+/** Binds Passage window and search formatting to one `createAgentAccess` instance (#4232). */
 export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
   return {
     formatPassageWindow: (
@@ -169,7 +171,6 @@ export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
       formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
   };
 }
-
 /** Memoizes `(terms, passage)` window lookups across one `withPassages` batch. */
 export function memoizePassageWindow(
   compute: (

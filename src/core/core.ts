@@ -148,6 +148,7 @@ import {
 } from "./answers/checks/fileChecks";
 import { createFileCheckTargets, exportCheckCommentsOf } from "./answers/checks/fileCheckTargets";
 import { createFileShapes } from "./answers/checks/fileShapes";
+import { outsideCheckAccess } from "./answers/checks/outsideCheckAccess";
 import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
 import { checkedSentences, everySentence, keepsAView } from "./answers/checks/sentences";
@@ -7710,24 +7711,10 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (...args) => checks.checkTaskOutside(...args),
-      checkSheets: (mindId, documentIds, libVersion) =>
-        checks.checkSheetsOutside(mindId, documentIds, libVersion),
-      sheetDelivery: checks.sheetDeliveryOutside,
-      landJudged: (...args) => checks.landJudgedOutside(...args),
-      finalizeUnkept: (mindId, share, runKey) =>
-        checks.finalizeUnkeptOutside(mindId, share, runKey),
-      clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
-      giveBack: (task, share, redoIds) => checks.giveBackOutside(task, share, redoIds),
-      trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
-      keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
-      markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
-        checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
+      ...outsideCheckAccess(checks, adapters),
+      ...checks.referenceQuestions,
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
-      workbookCellPageCap: adapters.workbookCellPageCap,
-      checkFirstDraw: adapters.checkFirstDraw,
-      checkFirstDrawFirstSessionOnly: adapters.checkFirstDrawFirstSessionOnly,
       allowFixQuote: (pairingId, mindId, sentence) => allowFixQuote(pairingId, mindId, sentence),
       show: (place) => events.emit("agents.citationShown", place),
       opened: (opened) => events.emit("agents.opened", opened),

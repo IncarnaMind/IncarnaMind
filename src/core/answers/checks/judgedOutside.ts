@@ -16,9 +16,10 @@ import {
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
 import { perNote } from "../../../shared/memo";
-import { readMindCheck, sentenceKey } from "../../../shared/mindCheck";
+import { blockLineKey, sentenceKey } from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { targetHash } from "../../../shared/proposals";
+import type { ReferenceProposal } from "../../../shared/referenceEntries";
 import { isClaim } from "../../../shared/sentences";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import {
@@ -41,7 +42,7 @@ import {
   workbookRowsApplying,
   workbookSkipKey,
 } from "../../../shared/workbookTable";
-import { alignWorkbookRowBoundaryLazy, workbookRowKeyOf } from "../../agents/workbookPageSize";
+import { workbookTakeCount } from "../../agents/workbookPageSize";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
@@ -65,6 +66,14 @@ import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
+import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
+import {
+  type CheckDraw,
+  type CheckNumbering,
+  type CheckShare,
+  newCheckNumbering,
+  newCheckShare,
+} from "./checkShare";
 import { admitReachDocuments } from "./chosenScopeReach";
 import { explanationLanguage } from "./explanations";
 import {
@@ -99,6 +108,13 @@ import {
   workedResult,
 } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
+import type { OfferedEntry } from "./referenceEntries";
+import {
+  besideReferences,
+  countedLines,
+  forgetAsked,
+  referenceQuestionsOf,
+} from "./referenceQuestions";
 import {
   claimTextOf,
   everySentence,
@@ -205,6 +221,8 @@ export interface CheckTask {
   skippedIds?: string[];
   /** True when any open sentence carries structural framing in `frames` (#3973). */
   framed?: boolean;
+  /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
+  referenceOffer?: OfferedEntry[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** Framing-row-only sheet text from the same resolved rows, used when full previews pass the Tool result bound (#3974). */
@@ -215,87 +233,7 @@ export interface CheckTask {
   drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
 }
 
-/** Per-conversation, per-Note sentence numbering carried across turns and into a CheckShare (#4057). */
-export interface CheckNumbering {
-  /** Number first handed to each sentence line in this conversation on this Note (#4057). */
-  readonly numberOf: Map<string, number>;
-  /** Next unused sentence number for this conversation on this Note. */
-  next: number;
-}
-
-export const newCheckNumbering = (): CheckNumbering => ({
-  numberOf: new Map(),
-  next: 1,
-});
-
-/**
- * One check's sentences shared out to the runs that judge them side by side (#3946): each draw
- * takes the next sentences in the Note's order that no task holds. Across parties sharing one
- * `CheckShare`, a task and a sentence number together name one sentence, and each party sees only
- * its own numbers (#4057).
- */
-export interface CheckDraw {
-  share: CheckShare;
-  most: number;
-  /** Per-cell workbook page cap, used instead of `most` on per-cell workbooks (#4232). */
-  workbookMost?: number;
-  /** When pending non-workbook sentences are at most this count, take them all in one turn (#4036). */
-  oneTurnUpTo?: number;
-  /** Sentence line ids placed first in the draw, such as sentences to report again (#4057). */
-  prioritize?: ReadonlySet<string>;
-  /** Draw only these sentence line ids after sizing a page from a peek (#4057). */
-  onlyIds?: ReadonlySet<string>;
-  /** Identifies the caller's check party so `again: true` stays scoped to that party (#4057). */
-  party?: string;
-  /** Conversation's per-Note numbering carried across turns and into this share (#4057). */
-  numbering?: CheckNumbering;
-  /** Explicit task-id suffix so an unheld offer draw never collides with a live share's task ids (#4213). */
-  taskSuffix?: string;
-  /** Narrows the draw and scope to specific sentence(s) from a card or selection (#4265). */
-  narrow?: SingleSentenceCheckScope;
-}
-
-export interface CheckShare {
-  /** Every sentence the check is to judge, by its line: each one a draw found with no result. */
-  readonly all: Set<string>;
-  /** The task holding each sentence given out, by its line: one task at a time. */
-  readonly held: Map<string, string>;
-  /** Each sentence a result landed for in this check, by its line. */
-  readonly landed: Set<string>;
-  /** The mark id of each standing result landed in this check (null for "nothing to check"), by its line (#4057). */
-  readonly landedResults: Map<string, string | null>;
-  /** Each sentence whose evidence couldn't be kept in this check, by its line (#3961). */
-  readonly unkept: Set<string>;
-  /** Each sentence whose report hit a repeated whole-call refusal in this check, by its line (#3961). */
-  readonly refused: Set<string>;
-  /** Each sentence given out again once its landed result needed a re-check, by its line. */
-  readonly rechecked: Set<string>;
-  /** Each task drawn, with its sentences' numbers, lines, and whether it was given back. */
-  readonly tasks: Map<string, { numbers: number[]; lines: string[]; givenBack: boolean }>;
-  /** How many sentences no task holds, as the last draw counted them and give-backs since. */
-  left: number;
-  /** The next fresh sentence number a draw hands out (including a Check button re-hand). */
-  next: number;
-  /** Parties in this check that asked for `again: true`, so follow-up draws reach past batch 1 without affecting another party (#3961, #4057). */
-  readonly everyParties: Set<string>;
-  /** True once a draw in this share has claimed the single small first draw (#4036). */
-  firstDrawClaimed: boolean;
-}
-
-export const newCheckShare = (): CheckShare => ({
-  all: new Set(),
-  held: new Map(),
-  landed: new Set(),
-  landedResults: new Map(),
-  unkept: new Set(),
-  refused: new Set(),
-  rechecked: new Set(),
-  tasks: new Map(),
-  left: 0,
-  next: 1,
-  everyParties: new Set(),
-  firstDrawClaimed: false,
-});
+export { type CheckDraw, type CheckNumbering, type CheckShare, newCheckNumbering, newCheckShare };
 
 /**
  * Records the sentences belonging to a run's repeated refusal so orphan recovery never loops on
@@ -339,6 +277,7 @@ export function releaseUnlanded(share: CheckShare, onlyTasks?: ReadonlySet<strin
     if (share.landed.has(line) || share.refused.has(line)) continue;
     share.held.delete(line);
     share.left += 1;
+    forgetAsked(share, task);
     const entry = share.tasks.get(task);
     if (entry) entry.givenBack = true;
   }
@@ -978,6 +917,8 @@ interface NoteRead extends ReturnType<typeof linesOf> {
   byId(): ReadonlyMap<string, Line>;
   staticKeys(): ReadonlySet<string>;
   sheets(): ReturnType<typeof workbookSheetsOf>;
+  /** A file's reference-list Blocks a check may ask its model about. */
+  references(): ReferenceProposal | null;
 }
 
 function readNote(blocks: Y.XmlFragment): NoteRead {
@@ -1020,9 +961,11 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
       return byId;
     },
     staticKeys: () => {
-      staticKeys ??= new Set([
+      staticKeys ??= withBlockTextKeys(blocks, [
         ...read.every.map((each) => sentenceKey(each.text)),
-        ...read.lines.filter((each) => !each.inWorkbookCell).map((each) => each.key),
+        ...read.lines
+          .filter((each) => !each.inWorkbookCell)
+          .flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
       ]);
       return staticKeys;
     },
@@ -1030,6 +973,8 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
       sheets ??= workbookSheetsOf(blocks, verification, tablesOf());
       return sheets;
     },
+    references: () =>
+      verification && !verification.workbook && !verification.canvas ? proposalIn(blocks) : null,
   };
 }
 
@@ -1427,8 +1372,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     return { ...admitted, reader };
   };
 
-  const skippedOf = (mindId: string) =>
-    new Set(content.readSettings(mindId, readMindCheck)?.skipped ?? []);
+  const skippedOf = (mindId: string) => content.read(mindId, skippedIn);
 
   return {
     sheetDelivery,
@@ -1489,43 +1433,26 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const notHeld = draw?.onlyIds
           ? ordered.filter((each) => draw.onlyIds?.has(lineId(each)))
           : ordered;
+        const beside =
+          draw && !narrow && draw.taskSuffix === undefined
+            ? besideReferences(note.references(), draw.share, open, unheld, notHeld, lineId)
+            : { lines: notHeld, offer: null };
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
         const takeCount = draw
           ? perCellWorkbook && !draw.onlyIds
-            ? alignWorkbookRowBoundaryLazy(
-                notHeld.length,
-                Math.min(notHeld.length, draw.workbookMost ?? draw.most),
-                (i) => {
-                  const item = notHeld[i];
-                  return item ? contextOf(item.element).cell : undefined;
-                },
-                true,
-                (i, rowKey) => {
-                  const item = notHeld[i];
-                  if (!item) return 0;
-                  const at = lines.indexOf(item);
-                  if (at < 0) return 0;
-                  let lo = at;
-                  while (lo > 0) {
-                    const prev = lines[lo - 1];
-                    if (!prev || workbookRowKeyOf(contextOf(prev.element).cell) !== rowKey) break;
-                    lo -= 1;
-                  }
-                  let hi = at + 1;
-                  while (hi < lines.length) {
-                    const next = lines[hi];
-                    if (!next || workbookRowKeyOf(contextOf(next.element).cell) !== rowKey) break;
-                    hi += 1;
-                  }
-                  return hi - lo;
-                },
+            ? workbookTakeCount(
+                beside.lines,
+                lines,
+                draw.workbookMost ?? draw.most,
+                (item) => contextOf(item.element).cell,
               )
-            : draw.oneTurnUpTo !== undefined && notHeld.length <= draw.oneTurnUpTo
-              ? notHeld.length
+            : draw.oneTurnUpTo !== undefined && beside.lines.length <= draw.oneTurnUpTo
+              ? beside.lines.length
               : draw.most
-          : notHeld.length;
-        const sentences = draw ? notHeld.slice(0, takeCount) : open;
+          : beside.lines.length;
+        const sentences = draw ? beside.lines.slice(0, takeCount) : open;
+        const offer = sentences.length > 0 ? beside.offer : null;
         const sentenceContexts = sentences.map((sentence) => contextOf(sentence.element));
         const contextKeys = sentenceContexts.map(contextKeyOf);
         const contextKeyBySentence = new Map(
@@ -1663,6 +1590,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 .map(lineId),
             }),
             ...(framed && { framed: true }),
+            ...(offer && !peek && { referenceOffer: offer }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),
             ...(sheetFraming.length > 0 && { sheetFraming }),
@@ -1682,13 +1610,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       mindId: string,
       reach: ReadonlySet<string>,
       agentLibraryVersion?: string | null,
+      allDocuments?: boolean,
     ): Judged<{
       sheets: string[];
       framingSheets: string[];
       sheetFraming: WorkbookSheetFraming[];
     }> {
       options.requireMind(mindId);
-      const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      const scope = scopeWithin(mindId, reach, agentLibraryVersion, allDocuments);
       if (!scope.ok) return scope;
       return content.read(mindId, (blocks) => {
         const verification = blocks.doc ? verificationOf(blocks.doc) : null;
@@ -1711,7 +1640,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const note = noteReadOf(blocks);
         const { lines } = note;
         const resolvedBasis = resolvedIn(note, skipped);
-        return pending(blocks, lines, skipped, null, resolvedBasis).length;
+        // A reference list's Blocks wait for the model to say what they are (#4244).
+        const proposed = note.references()?.proposed;
+        return pending(blocks, lines, skipped, null, resolvedBasis).filter(
+          (line) => !proposed?.has(line.blockId),
+        ).length;
       });
     },
 
@@ -1723,6 +1656,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const entry = share.tasks.get(task);
       if (!entry || entry.givenBack) return;
       entry.givenBack = true;
+      forgetAsked(share, task);
       if (redoIds && redoIds.size > 0) {
         for (const id of redoIds) {
           if (share.refused.has(id)) continue;
@@ -1741,6 +1675,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         share.left += 1;
       }
     },
+
+    /** How a page asks about a file's reference list and takes its answer (#4244). */
+    referenceQuestions: referenceQuestionsOf<Line>(
+      content,
+      (mindId) =>
+        content.read(mindId, (blocks) => {
+          const note = noteReadOf(blocks);
+          return { lines: note.lines, proposal: note.references(), skipped: skippedIn(blocks) };
+        }),
+      lineId,
+    ),
 
     /** Keeps a drawn task's first `kept` sentences and gives the rest back, unseen (#3946). */
     trim(task: string, share: CheckShare, mindId: string, kept: number): void {
@@ -1895,9 +1840,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const { lines } = note;
         const resolvedBasis = resolvedIn(note, skipped);
         unlandMoved(share, blocks, note, skipped, null, resolvedBasis);
-        for (const line of lines) {
+        for (const line of countedLines(note.references(), share, lines, lineId)) {
           const id = lineId(line);
-          if (!share.all.has(id)) continue;
           total += 1;
           if (share.landed.has(id)) done += 1;
           else if (!share.refused.has(id) && !share.held.has(id)) pending += 1;
@@ -2601,6 +2545,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
             if (item.workbookItem)
               deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
+            // A line judged as a sentence is no longer left out with its Block (#4244).
+            else skipped.delete(blockLineKey(item.sentence.blockId, item.sentence.key));
             markSentence(
               item.sentence.element,
               item.sentence.from,
@@ -2791,7 +2737,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         content.editSettings(mindId, (settings) =>
           updateOutsideMindCheck(settings, {
             narrow,
-            ...(narrow && { taskKeys: new Set(drawn.map((each) => each.key)) }),
+            ...(narrow && {
+              taskKeys: new Set(
+                drawn.flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
+              ),
+            }),
             fileCheck,
             at,
             sentences,

@@ -5,6 +5,8 @@
  * Crossref's record is missing or differs. A service that can't be asked
  * leaves the reference unchecked rather than reading as a mismatch.
  */
+
+import { titleOf } from "../../shared/referenceList";
 import type { ReferenceCheck, ReferenceCheckReason, ReferenceService } from "../api";
 import { ConsentRevokedError, LocalModeError } from "../errors";
 import { SourceError } from "../sources/http";
@@ -14,7 +16,6 @@ import {
   differences,
   holdsTitle,
   titleCoverage,
-  titleOf,
   type WorkRecord,
 } from "./match";
 

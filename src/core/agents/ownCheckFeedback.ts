@@ -1,5 +1,6 @@
 import type { Logger } from "../adapters";
 import { type CheckShare, releaseUnlanded } from "../answers/checks/judgedOutside";
+import type { NoDocuments } from "../answers/checks/verify";
 import type {
   AgentPairing,
   MindCheckEarly,
@@ -26,6 +27,8 @@ export interface OwnCheckFeedback {
   syncEarly(): void;
   /** Handles a draw, land or give-back on the shared Check immediately (before the next draw). */
   onShareChanged(kind: OwnCheckShareChangeKind): void;
+  /** Syncs progress after a check Tool call finishes and wakes sibling runs if work remains. */
+  onToolDone(call: { tool: string; outcome: string }, onMore: (total: number) => void): void;
   /** Releases unlanded tasks owned by one finished/crashed worker and refreshes checking marks. */
   releaseWorkerTasks(tasks: ReadonlySet<string>): void;
   /** Unsubscribes from Note edits and clears any checking marks owned by this run. */
@@ -136,6 +139,15 @@ export function createOwnCheckFeedback(options: {
       if (kind === "landed") syncProgress();
       syncEarly();
     },
+    onToolDone(call: { tool: string; outcome: string }, onMore: (total: number) => void): void {
+      if (
+        call.outcome !== "done" ||
+        (call.tool !== "check_mind_yourself" && call.tool !== "report_check")
+      )
+        return;
+      const now = syncProgress();
+      if (now && options.wholeNote && options.share.left > 0) onMore(now.total);
+    },
     releaseWorkerTasks(tasks: ReadonlySet<string>): void {
       if (!active || tasks.size === 0) return;
       if (releaseUnlanded(options.share, tasks)) syncEarly();
@@ -165,7 +177,7 @@ export function ownCheckCoreFeedback(
     on(name: "mind.update", listener: (ev: { mindId: string }) => void): () => void;
   },
   checks: {
-    stillReading(mindId: string): boolean;
+    emptyScope(mindId: string, allDocuments: boolean): NoDocuments | null;
     toJudgeOutside(mindId: string): number;
     progressOutside(
       mindId: string,
@@ -176,7 +188,7 @@ export function ownCheckCoreFeedback(
   },
 ) {
   return {
-    stillReading: (mindId: string) => checks.stillReading(mindId),
+    emptyScope: (mindId: string, allDocuments: boolean) => checks.emptyScope(mindId, allDocuments),
     toJudge: (mindId: string) => checks.toJudgeOutside(mindId),
     progress: (mindId: string, share: CheckShare) => checks.progressOutside(mindId, share),
     heldEarly: (mindId: string, share: CheckShare) => checks.heldEarlyOutside(mindId, share),
