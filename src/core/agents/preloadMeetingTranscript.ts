@@ -1,42 +1,19 @@
 import type { Logger } from "../adapters";
 import type { Effect } from "../api";
-import { type AgentCheckTask, type AgentReadResult, AgentRefusedError } from "./access";
+import type { AgentCheckTask } from "./access";
 import type { ConversationHears } from "./askedChecks";
 import type { OwnAiLiveMeeting } from "./noteRequestPrompt";
 import { prepareCheckTaskOn } from "./preloadCheckTask";
 import { createPreloadOfferState, type PreloadOfferActivity } from "./preloadOfferState";
-import type { RunCallRead, RunReadTracker } from "./readCoverage";
+import {
+  createPreloadTranscriptState,
+  type PreloadedMeetingTranscriptDelivery,
+  type PreloadTranscriptActivity,
+  type ReadWhole,
+} from "./preloadTranscriptState";
+import type { RunReadTracker } from "./readCoverage";
 
 export { prepareCheckTaskOn };
-
-export interface PreloadedMeetingTranscriptDelivery {
-  readonly documentId: string;
-  readonly json: string;
-  readonly read: RunCallRead;
-  readonly newlyRecorded: boolean;
-}
-
-export interface PreloadTranscriptActivity {
-  pairingId: string;
-  tool: "read_passages";
-  summary: string;
-  outcome: "done";
-  problem: null;
-  count: number;
-  documentIds: string[];
-  effects: Effect[];
-  durationMs: 0;
-}
-
-interface PreparedMeetingTranscript {
-  readonly documentId: string;
-  readonly documentName: string;
-  readonly json: string;
-  readonly passageCount: number;
-  readonly read: RunCallRead;
-  readonly contentHash: string;
-  delivered: boolean;
-}
 
 export interface PreloadTranscriptAccess {
   preloadMeetingTranscript?(documentId: string): Promise<string | null>;
@@ -48,99 +25,10 @@ export interface AgentPreloadAccess extends PreloadTranscriptAccess {
   preloadCheckTask?(mindId: string, again?: boolean): Promise<string | null>;
   /**
    * Revalidates live reach and records disclosure/activity once when the preloaded check offer is
-   * delivered (#4213): the one `preloadCheckTask` gave as `drawn`, null for any other (#4343).
+   * delivered with `record` (#4213): the one `preloadCheckTask` gave as `drawn`, null for any other
+   * (#4343). With no `record`, the request is only measured and nothing changes (#4341).
    */
   deliverPreloadedCheckTask?(drawn: string, record?: boolean): string | null;
-}
-
-export function createPreloadTranscriptState(deps: {
-  pairingId: string;
-  readDocumentsEffect: Effect;
-  clipSummary: (title: string) => string;
-  canReadPassages: () => boolean;
-  readWhole: (documentId: string) => Promise<{ result: AgentReadResult; read: RunCallRead }>;
-  liveReach: () => ReadonlySet<string>;
-  currentContentHash: (documentId: string) => string | null;
-  recordDisclosure: (documentId: string) => void;
-  recordActivity: (entry: PreloadTranscriptActivity) => void;
-  reportError: (error: unknown) => void;
-}) {
-  let prepared: PreparedMeetingTranscript | null = null;
-
-  return {
-    async prepare(documentId: string): Promise<string | null> {
-      prepared = null;
-      if (!documentId || !deps.canReadPassages()) return null;
-      try {
-        const { result, read } = await deps.readWhole(documentId);
-        if (
-          result.next !== null ||
-          result.notRead !== undefined ||
-          read.incomplete ||
-          result.passages.length === 0
-        ) {
-          return null;
-        }
-        const contentHash = deps.currentContentHash(result.documentId) ?? read.contentHash;
-        const json = JSON.stringify(result);
-        prepared = {
-          documentId: result.documentId,
-          documentName: result.document.trim(),
-          json,
-          passageCount: result.passages.length,
-          read,
-          contentHash,
-          delivered: false,
-        };
-        return json;
-      } catch {
-        return null;
-      }
-    },
-    deliver(record = true): PreloadedMeetingTranscriptDelivery | null {
-      const current = prepared;
-      if (!current) return null;
-      try {
-        if (!deps.liveReach().has(current.documentId)) return null;
-        const liveHash = deps.currentContentHash(current.documentId);
-        if (liveHash === null || liveHash !== current.contentHash) return null;
-      } catch (error) {
-        if (!(error instanceof AgentRefusedError)) deps.reportError(error);
-        return null;
-      }
-      if (!record || current.delivered) {
-        return {
-          documentId: current.documentId,
-          json: current.json,
-          read: current.read,
-          newlyRecorded: false,
-        };
-      }
-      current.delivered = true;
-      deps.recordDisclosure(current.documentId);
-      try {
-        deps.recordActivity({
-          pairingId: deps.pairingId,
-          tool: "read_passages",
-          summary: deps.clipSummary(current.documentName),
-          outcome: "done",
-          problem: null,
-          count: current.passageCount,
-          documentIds: [current.documentId],
-          effects: [deps.readDocumentsEffect],
-          durationMs: 0,
-        });
-      } catch (error) {
-        deps.reportError(error);
-      }
-      return {
-        documentId: current.documentId,
-        json: current.json,
-        read: current.read,
-        newlyRecorded: true,
-      };
-    },
-  };
 }
 
 export async function prepareMeetingTranscriptOn(
@@ -250,10 +138,12 @@ export function createAccessPreloadStates<R, P extends { contentHash: string }>(
   checkReach: () => ReadonlySet<string>;
   readReach: () => ReadonlySet<string>;
   canReadPassages: () => boolean;
-  readWhole: (documentId: string) => Promise<{ result: AgentReadResult; read: RunCallRead }>;
+  readWhole: ReadWhole;
   passagesBetween: (documentId: string, from: number, to: number) => readonly P[];
   passageReading: (passage: P) => { timedText?: string };
-  documentsNamed: (documentIds: readonly string[]) => { id: string; contentHash?: string }[];
+  documentsNamed: (
+    documentIds: readonly string[],
+  ) => { id: string; name: string; contentHash?: string }[];
   passage: (passageId: string) => { contentHash?: string } | null;
   speakersOf: (documentId: string) => string;
   recordDisclosure: (
@@ -291,6 +181,7 @@ export function createAccessPreloadStates<R, P extends { contentHash: string }>(
       if (fp === null) return null;
       return `${deps.documentsNamed([id])[0]?.contentHash ?? ""}\u0002${fp}`;
     },
+    currentName: (id) => deps.documentsNamed([id])[0]?.name ?? null,
     recordDisclosure: (documentId) => deps.recordDisclosure("read_passages", [documentId]),
     recordActivity: deps.recordActivity,
     reportError: deps.reportError,

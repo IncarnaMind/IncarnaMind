@@ -427,6 +427,7 @@ import {
   undoMeetingJoin,
 } from "./meetings/oneItem";
 import * as briefPrep from "./meetings/prepareBrief";
+import { assertReviewUnchanged } from "./meetings/reviewUnchanged";
 import { createSharedScreens } from "./meetings/screens";
 import { createSpeakerPass } from "./meetings/speakerPass";
 import { createMeetingSpeakerReview } from "./meetings/speakerReview";
@@ -9259,15 +9260,7 @@ export function createCore(adapters: CoreAdapters): Core {
     setTranscriptSpeakers: async (input) => {
       if (!isRecord(input)) throw new InvalidInputError({ key: "error.transcript.speakersUnheld" });
       if (Object.hasOwn(input, "expectedSpeakers") || Object.hasOwn(input, "expectedContentHash")) {
-        const current = documents.get(input.documentId);
-        if (
-          (input.expectedContentHash !== undefined &&
-            input.expectedContentHash !== current.contentHash) ||
-          (Object.hasOwn(input, "expectedSpeakers") &&
-            JSON.stringify(input.expectedSpeakers) !== JSON.stringify(current.speakers))
-        ) {
-          throw new InvalidInputError({ key: "error.meeting.reviewChanged" });
-        }
+        assertReviewUnchanged(input, documents.get(input.documentId));
       }
       const updated = documents.setSpeakers(input.documentId, input.speakers);
       events.emit("documents.speakersChanged", [updated]);
