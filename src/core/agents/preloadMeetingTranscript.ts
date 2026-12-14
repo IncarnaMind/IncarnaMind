@@ -45,9 +45,12 @@ export interface PreloadTranscriptAccess {
 
 export interface AgentPreloadAccess extends PreloadTranscriptAccess {
   /** Silently pre-draws a whole-Note check task to offer on turn 1, or null with zero state changes (#4213). */
-  preloadCheckTask?(mindId: string): Promise<string | null>;
-  /** Revalidates live reach and records disclosure/activity once when the preloaded check offer is delivered (#4213). */
-  deliverPreloadedCheckTask?(record?: boolean): string | null;
+  preloadCheckTask?(mindId: string, again?: boolean): Promise<string | null>;
+  /**
+   * Revalidates live reach and records disclosure/activity once when the preloaded check offer is
+   * delivered (#4213): the one `preloadCheckTask` gave as `drawn`, null for any other (#4343).
+   */
+  deliverPreloadedCheckTask?(drawn: string, record?: boolean): string | null;
 }
 
 export function createPreloadTranscriptState(deps: {
@@ -158,32 +161,32 @@ export async function prepareMeetingTranscriptOn(
 }
 
 export interface ConversationPreloadHooks {
-  prepareCheckTask(): Promise<string | null>;
-  deliverPreloadedCheckTask(record?: boolean): string | null;
+  prepareCheckTask(again?: boolean): Promise<string | null>;
+  deliverPreloadedCheckTask(drawn: string, record?: boolean): string | null;
   prepareMeetingTranscript(documentId: string): Promise<string | null>;
   deliverPreloadedMeetingTranscript(record?: boolean): PreloadedMeetingTranscriptDelivery | null;
 }
 
 export function createConversationPreloadHooks<
   A extends PreloadTranscriptAccess & {
-    deliverPreloadedCheckTask?(record?: boolean): string | null;
+    deliverPreloadedCheckTask?(drawn: string, record?: boolean): string | null;
   },
 >(deps: {
   getAccess: () => A | null;
   createAccess: () => A;
   setAccess: (access: A) => void;
-  prepareCheck: (access: A) => Promise<string | null>;
+  prepareCheck: (access: A, again?: boolean) => Promise<string | null>;
   log?: Logger;
 }): ConversationPreloadHooks {
   return {
-    prepareCheckTask: async () => {
+    prepareCheckTask: async (again?: boolean) => {
       const candidate = deps.getAccess() ?? deps.createAccess();
-      const task = await deps.prepareCheck(candidate);
+      const task = await deps.prepareCheck(candidate, again);
       if (task !== null) deps.setAccess(candidate);
       return task;
     },
-    deliverPreloadedCheckTask: (record?: boolean) =>
-      deps.getAccess()?.deliverPreloadedCheckTask?.(record) ?? null,
+    deliverPreloadedCheckTask: (drawn: string, record?: boolean) =>
+      deps.getAccess()?.deliverPreloadedCheckTask?.(drawn, record) ?? null,
     prepareMeetingTranscript: async (documentId: string) => {
       const candidate = deps.getAccess() ?? deps.createAccess();
       const transcript = await prepareMeetingTranscriptOn(candidate, documentId, deps.log);
@@ -296,14 +299,17 @@ export function createAccessPreloadStates<R, P extends { contentHash: string }>(
     offer,
     methods: {
       preloadCheckTask(
-        this: { checkMindYourself(input: { mindId: string }): Promise<AgentCheckTask> },
+        this: {
+          checkMindYourself(input: { mindId: string; again?: boolean }): Promise<AgentCheckTask>;
+        },
         mindId: string,
+        again?: boolean,
       ) {
         return offer.preload(mindId, deps.preloadChecks(), () =>
-          this.checkMindYourself({ mindId }),
+          this.checkMindYourself({ mindId, ...(again && { again: true }) }),
         );
       },
-      deliverPreloadedCheckTask: (record?: boolean) => offer.deliver(record),
+      deliverPreloadedCheckTask: (drawn: string, record?: boolean) => offer.deliver(drawn, record),
       preloadMeetingTranscript: (documentId: string) => transcript.prepare(documentId),
       deliverPreloadedMeetingTranscript: (record?: boolean) => transcript.deliver(record),
     },

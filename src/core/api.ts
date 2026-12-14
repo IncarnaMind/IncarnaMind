@@ -9,6 +9,7 @@ import type {
 } from "./agents/customAcpTypes";
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
+import type { OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type {
   ClaimPartJudgmentKey,
@@ -53,6 +54,7 @@ import type { VersionsApi, VersionTarget } from "./versions/types";
 
 export type { AgentSettings } from "./agents/agentSettingsTypes";
 export type * from "./agents/noteAskOptions";
+export type { OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 export type * from "./versions/types";
 
 import type { Localized } from "./providers/catalog/types";
@@ -13727,7 +13729,11 @@ export type OwnAiCheckProblem =
  * "problem", the agent that would run it can't now.
  */
 export type OwnAiCheckStart =
-  | { kind: "started"; pairing: AgentPairing }
+  /**
+   * `conversationId` and `turnId` where a program with no background Check asks in the Note's
+   * conversation instead (#4343): the turn its request went in.
+   */
+  | { kind: "started"; pairing: AgentPairing; conversationId?: string; turnId?: string }
   | { kind: "link" }
   | { kind: "stopped" }
   | {
@@ -13737,13 +13743,6 @@ export type OwnAiCheckStart =
       /** For "too-old": the version found and the lowest IncarnaMind needs. */
       versions?: { found: string; lowest: string };
     };
-
-/** A check on the User's own AI started in the background (#3937). */
-export interface OwnAiCheckStarted {
-  mindId: string;
-  pairing: AgentPairing;
-  at: string;
-}
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
 export interface OwnAiCheckEnd {

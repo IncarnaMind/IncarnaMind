@@ -35,6 +35,7 @@ export const messages = {
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
   "agents.ask.line.check": "Check my note {title} in IncarnaMind against my Documents.",
+  "agents.ask.line.checkFile": "Check my file {title} in IncarnaMind against my Documents.",
   "agents.ask.line.deckEdit": "In my deck {title} in IncarnaMind (slide {slide}): {instruction}",
   // The line the User sends in their own AI (#3419): their own words, no ids, no instructions.
   "agents.ask.line.fix": "Fix the sentence IncarnaMind flagged in {title}.",
@@ -91,6 +92,8 @@ export const messages = {
   "agents.ask.read": "{agent} read your request.",
   "agents.ask.request.check":
     "My message is about my note {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",
+  "agents.ask.request.checkFile":
+    "My message is about my file {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",
   "agents.ask.request.document":
     "My message is about the document I have open in IncarnaMind: {documents}.",
   "agents.ask.request.documents":

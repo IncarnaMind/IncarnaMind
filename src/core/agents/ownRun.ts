@@ -38,7 +38,7 @@ import {
   standaloneNoteCheckShare,
 } from "./noteCheckShares";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
-import { PROBLEM_OF } from "./ownCheckProblems";
+import { checkCameBack, PROBLEM_OF } from "./ownCheckProblems";
 import {
   type CheckTarget,
   checkPromptFor,
@@ -445,16 +445,15 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     // Only the check's own calls count for it: the agent's other connections, the User's own
     // session among them, may check the same Note meanwhile (#3955).
     const called = (call: RunCall) => {
-      if (call.tool === "check_mind_yourself" && call.outcome === "done") {
-        if (call.checkReport) verdicts.record(call.checkReport.verdicts);
-        if (call.nothingLeft) landed = true;
+      if (checkCameBack(call)) landed = true;
+      if (call.tool === "check_mind_yourself" && call.outcome === "done" && call.checkReport) {
+        verdicts.record(call.checkReport.verdicts);
       }
       if (
         call.tool === "report_check" &&
         call.outcome === "done" &&
         call.summary !== "unread-sheet-parts"
       ) {
-        landed = true;
         // A report's count is the marks it made.
         if ((call.count ?? 0) > 0) marks = true;
         if (call.checkReport) verdicts.record(call.checkReport.verdicts);

@@ -106,11 +106,7 @@ import type {
 import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
 import type { MindCheckUsage, NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
 import * as narrowCheck from "../answers/checks/narrowCheck";
-import {
-  numberedAsks,
-  type OfferedEntry,
-  type ReferenceAsked,
-} from "../answers/checks/referenceEntries";
+import type { OfferedEntry, ReferenceAsked } from "../answers/checks/referenceEntries";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
@@ -356,6 +352,7 @@ import {
   wordsPrint,
 } from "./readParts";
 import { createReadManyPassages, readStartingRef } from "./readPassageIds";
+import { referencesBeside } from "./referencesBeside";
 import {
   AgentRefusedError,
   MAX_PATH_CHARS,
@@ -6203,10 +6200,14 @@ export function createAgentAccess(
       ? deps.citing.citeQuote(passage.passageId, sentence)
       : null;
 
+  const citeBest = (passage: WindowedPassage, terms: readonly string[]) =>
+    citeSentence(passage, bestSentence(passage.text, terms));
+
   /**
    * A Passage as a search result: its text around `quote` when given and found there, else around
    * the sentence that best matches the search, and that sentence's Location when the check finds it
-   * there. No Citation: `cite` makes each one.
+   * there. No Citation: `cite` makes each one. `best` is `citeBest`'s answer for it when already
+   * made.
    */
   const asResult = (
     pairing: AdmittedPairing,
@@ -6215,16 +6216,20 @@ export function createAgentAccess(
     cited: boolean,
     quote?: string,
     ownStart = 0,
+    best?: Citation | null,
   ): AgentPassage => {
     const trimmed = ownStart > 0 && ownStart < passage.text.length;
     const own = trimmed ? passage.text.slice(ownStart) : passage.text;
     const quoted = quote === undefined ? null : citeSentence(passage, quote);
-    const ownSentence = quoted?.check === "found" ? null : bestSentence(own, terms);
+    const known = !trimmed && best !== undefined;
+    const ownSentence = quoted?.check === "found" || known ? null : bestSentence(own, terms);
     const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
     const citation =
       quoted?.check === "found"
         ? quoted
-        : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
+        : known
+          ? best
+          : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
     const useOwn = trimmed && quoted?.check !== "found" && ownMatch;
     const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
@@ -6313,10 +6318,15 @@ export function createAgentAccess(
     );
     return task.sentences.map((sentence, at) => {
       const terms = keywordTerms(searchTextForSentence(sentence, frameById));
+      const cites = new Map<WindowedPassage, Citation | null>();
+      const citeOnce = (passage: WindowedPassage) => {
+        if (!cites.has(passage)) cites.set(passage, citeBest(passage, terms));
+        return cites.get(passage) ?? null;
+      };
       const searched = selectSearchedCheckPassages(found[at], inScope, terms, (passage) => {
-        const citation = citeSentence(passage, bestSentence(passage.text, terms));
+        const citation = citeOnce(passage);
         return excerptWindow(passage.text, citation?.check === "found" ? citation.quote : null);
-      }).map((passage) => asResult(pairing, passage, terms, true));
+      }).map((passage) => asResult(pairing, passage, terms, true, undefined, 0, citeOnce(passage)));
       const entry = ofCitations[at];
       return {
         sentence: entry?.sentence ?? (({ id: _id, ...pub }) => pub)(sentence),
@@ -6924,28 +6934,6 @@ export function createAgentAccess(
     sheetFraming: readonly SheetFramingInput[] | undefined,
   ): boolean => (sheets?.length ?? 0) > 0 && rowsWithoutFiguresOf(sheetFraming).listed.length > 0;
   /**
-   * The reference-list entries a page that goes out asks about (#4244): whole entries, in order,
-   * in what its sentences leave of `within`, so the question never costs a sentence its page; the
-   * rest wait for a later page, and none is asked when none fits.
-   */
-  const referencesBeside = (
-    share: CheckShare,
-    task: string,
-    offered: readonly OfferedEntry[] | undefined,
-    pageWith: (references: ReferenceAsked[] | undefined) => object,
-    within: ResultBound,
-  ): ReferenceAsked[] | undefined => {
-    if (!offered || offered.length === 0 || !deps.claimReferences) return undefined;
-    const asking = (count: number) =>
-      count > 0
-        ? numberedAsks(offered.slice(0, count)).map(({ b, text }) => ({ b, text }))
-        : undefined;
-    const { count } = fitWhileBound(offered.length, (count) => pageWith(asking(count)), within);
-    if (count === 0) return undefined;
-    const asked = deps.claimReferences(share, task, offered.slice(0, count));
-    return asked.length > 0 ? asked : undefined;
-  };
-  /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
    * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
    * rest. Sentences too long on a `page` of their own without the rules are marked Not checked
@@ -7293,6 +7281,7 @@ export function createAgentAccess(
           );
         const factsBefore = factsNow();
         const references = referencesBeside(
+          deps.claimReferences,
           share,
           claimedTask,
           claimed.value.referenceOffer,
@@ -7529,6 +7518,7 @@ export function createAgentAccess(
       }
       if (fit.sentences.length > 0) {
         const references = referencesBeside(
+          deps.claimReferences,
           share,
           task,
           drawn.value.referenceOffer,
