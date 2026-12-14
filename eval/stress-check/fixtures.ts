@@ -192,6 +192,19 @@ export function build300PageReferencePdf(): Buffer {
   return Buffer.from(buildPdf(pages));
 }
 
+function referenceFactLine(index: number, lang: "en" | "zh-CN"): string {
+  const id = index + 1;
+  const port =
+    lang === "zh-CN" ? PORTS_ZH[index % PORTS_ZH.length] : PORTS_EN[index % PORTS_EN.length];
+  const berth = Math.floor(index / 20) + 1;
+  const vessels = 500 + id * 11;
+  const rev = 15 + id * 2;
+  if (lang === "zh-CN") {
+    return `编号 F${String(id).padStart(3, "0")}：2025 年${port}第 ${berth} 泊位接靠船只 ${vessels} 艘次，实现营收 ${rev}0 万元。`;
+  }
+  return `Entry F${String(id).padStart(3, "0")}: In 2025 ${port} Berth ${berth} handled ${vessels} vessels and generated $${rev} million in revenue.`;
+}
+
 /** Generates a dense Markdown reference corpus covering up to 220 distinct facts (EN or zh-CN). */
 export function buildReferenceCorpus(lang: "en" | "zh-CN", factCount = 220): string {
   const lines: string[] = [
@@ -201,20 +214,7 @@ export function buildReferenceCorpus(lang: "en" | "zh-CN", factCount = 220): str
     "",
   ];
   for (let i = 0; i < factCount; i++) {
-    const id = i + 1;
-    const port = lang === "zh-CN" ? PORTS_ZH[i % PORTS_ZH.length] : PORTS_EN[i % PORTS_EN.length];
-    const berth = Math.floor(i / 20) + 1;
-    const vessels = 500 + id * 11;
-    const rev = 15 + id * 2;
-    if (lang === "zh-CN") {
-      lines.push(
-        `编号 F${String(id).padStart(3, "0")}：2025 年${port}第 ${berth} 泊位接靠船只 ${vessels} 艘次，实现营收 ${rev}0 万元。`,
-      );
-    } else {
-      lines.push(
-        `Entry F${String(id).padStart(3, "0")}: In 2025 ${port} Berth ${berth} handled ${vessels} vessels and generated $${rev} million in revenue.`,
-      );
-    }
+    lines.push(referenceFactLine(i, lang));
   }
   return `${lines.join("\n\n")}\n`;
 }
@@ -359,13 +359,18 @@ function validPicture(id: string, alt: string): string {
 
 /**
  * Generates a realistic 50-page Word report (.docx) with headings, tables, pictures,
- * page breaks, and planted true/contradicted/uncovered claims.
+ * page breaks, and either planted claims (default, for stress-check) or reference-only facts
+ * (`options.referenceOnly`, when used as an evidence Document).
  */
-export function build50PageWordReport(lang: "en" | "zh-CN"): {
+export function build50PageWordReport(
+  lang: "en" | "zh-CN",
+  options?: { referenceOnly?: boolean },
+): {
   buffer: Buffer;
   truth: TruthSentence[];
 } {
-  const truth = buildTruthNote(50, lang);
+  const referenceOnly = options?.referenceOnly ?? false;
+  const truth = referenceOnly ? [] : buildTruthNote(50, lang);
   const bodyParts: string[] = [];
   const img1 = makePng(96, 48, 1);
   const img2 = makePng(96, 48, 2);
@@ -380,7 +385,7 @@ export function build50PageWordReport(lang: "en" | "zh-CN"): {
   );
 
   for (let page = 0; page < 50; page++) {
-    const item = truth[page]!;
+    const lineText = referenceOnly ? referenceFactLine(page, lang) : (truth[page]?.text ?? "");
     const sectionTitle =
       lang === "zh-CN"
         ? `${page + 1}. 第 ${page + 1} 节：泊位与财务核查`
@@ -393,7 +398,7 @@ export function build50PageWordReport(lang: "en" | "zh-CN"): {
         style: "Heading1",
       }),
     );
-    bodyParts.push(paragraph(item.text));
+    bodyParts.push(paragraph(lineText));
     // Add realistic body volume so the report is genuinely 50 pages when rendered.
     for (let p = 0; p < 3; p++) {
       bodyParts.push(
@@ -458,11 +463,16 @@ export function build30SlideDeck(): { buffer: Buffer; truth: TruthSentence[] } {
 
 /**
  * Generates a multi-sheet workbook (.xlsx) with:
- * - Sheet 1 ("Cover & Units"): unit notice ("All revenue amounts are in $ millions unless stated")
+ * - Sheet 1 ("Cover_Units"): unit notice ("Revenue in USD millions; Vessels in counts.")
  * - Sheet 2 ("Operations_1200"): 1,200 data rows
- * - Sheet 3 ("Audit_Summary"): 12 planted summary rows (true, contradicted, uncovered)
+ * - Sheet 3 ("Audit_Summary"): either 10 planted summary rows + wrong cached total (default, for
+ *   stress-check) or 10 reference-only rows + exact total (`options.referenceOnly`, for evidence).
  */
-export function build1200RowWorkbook(): { buffer: Buffer; truth: TruthSentence[] } {
+export function build1200RowWorkbook(options?: { referenceOnly?: boolean }): {
+  buffer: Buffer;
+  truth: TruthSentence[];
+} {
+  const referenceOnly = options?.referenceOnly ?? false;
   const book = new WorkbookBuilder();
   book
     .sheet("Cover_Units")
@@ -484,7 +494,6 @@ export function build1200RowWorkbook(): { buffer: Buffer; truth: TruthSentence[]
       .formula(`C${row}`, `${rev}+0`, rev);
   }
 
-  const baseTruth = buildTruthNote(10, "en");
   const truth: TruthSentence[] = [];
   const summary = book
     .sheet("Audit_Summary")
@@ -493,6 +502,24 @@ export function build1200RowWorkbook(): { buffer: Buffer; truth: TruthSentence[]
     .text("C1", "Revenue_USD_M");
   let totalVessels = 0;
   let totalRev = 0;
+  if (referenceOnly) {
+    for (let id = 1; id <= 10; id++) {
+      const row = id + 1;
+      const label = `Entry F${String(id).padStart(3, "0")}`;
+      const realVessels = 500 + id * 11;
+      const rev = 15 + id * 2;
+      totalVessels += realVessels;
+      totalRev += rev;
+      summary.text(`A${row}`, label).number(`B${row}`, realVessels).number(`C${row}`, rev);
+    }
+    summary
+      .text("A12", "Total")
+      .formula("B12", "SUM(B2:B11)", totalVessels)
+      .formula("C12", "SUM(C2:C11)", totalRev);
+    return { buffer: book.xlsx(), truth };
+  }
+
+  const baseTruth = buildTruthNote(10, "en");
   for (const item of baseTruth) {
     const id = item.index + 1;
     const row = id + 1;

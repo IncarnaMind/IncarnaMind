@@ -22,6 +22,7 @@ import {
   build1200RowWorkbook,
   buildReferenceCorpus,
   buildTruthNote,
+  type TruthSentence,
 } from "../stress-check/fixtures";
 import {
   formatToolCounts,
@@ -81,6 +82,47 @@ export interface CheckLargeReport {
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+export interface CheckLargeCorpusDoc {
+  kind: "pdf" | "docx" | "xlsx" | "markdown";
+  filename: string;
+  content: Buffer | string;
+}
+
+export interface CheckLargeCorpus {
+  documents: CheckLargeCorpusDoc[];
+  truth: TruthSentence[];
+}
+
+/** Builds the four reference-only `check-large` evidence Documents and the 200-sentence Note truth (#4036). */
+export function buildCheckLargeCorpus(lang: PromptLang): CheckLargeCorpus {
+  const locale = lang === "zh" ? "zh-CN" : "en";
+  return {
+    documents: [
+      {
+        kind: "pdf",
+        filename: lang === "zh" ? "海事运营汇编-300页.pdf" : "Maritime-Compendium-300p.pdf",
+        content: build300PageReferencePdf(),
+      },
+      {
+        kind: "docx",
+        filename: lang === "zh" ? "港口深度审查报告-50页.docx" : "Maritime-Review-50p.docx",
+        content: build50PageWordReport(locale, { referenceOnly: true }).buffer,
+      },
+      {
+        kind: "xlsx",
+        filename: "Maritime-Financial-Workbook.xlsx",
+        content: build1200RowWorkbook({ referenceOnly: true }).buffer,
+      },
+      {
+        kind: "markdown",
+        filename: lang === "zh" ? "全国港口运营总账-2025.md" : "Maritime-Register-2025.md",
+        content: buildReferenceCorpus(locale, 220),
+      },
+    ],
+    truth: buildTruthNote(CHECK_LARGE_SENTENCES, locale),
+  };
+}
+
 export async function runCheckLargeCase(options: {
   repeat: number;
   firstDraw: number;
@@ -105,29 +147,19 @@ export async function runCheckLargeCase(options: {
     runDataDir,
     timeoutMs,
   } = options;
-  const locale = lang === "zh" ? "zh-CN" : "en";
   await mkdir(corpusDir, { recursive: true });
 
-  const pdfPath = join(
-    corpusDir,
-    lang === "zh" ? "海事运营汇编-300页.pdf" : "Maritime-Compendium-300p.pdf",
+  const corpus = buildCheckLargeCorpus(lang);
+  const files = corpus.documents.map((doc) => ({
+    path: join(corpusDir, doc.filename),
+    content: doc.content,
+  }));
+  await Promise.all(
+    files.map(({ path, content }) =>
+      typeof content === "string" ? writeFile(path, content, "utf8") : writeFile(path, content),
+    ),
   );
-  const docxPath = join(
-    corpusDir,
-    lang === "zh" ? "港口深度审查报告-50页.docx" : "Maritime-Review-50p.docx",
-  );
-  const xlsxPath = join(corpusDir, "Maritime-Financial-Workbook.xlsx");
-  const registerPath = join(
-    corpusDir,
-    lang === "zh" ? "全国港口运营总账-2025.md" : "Maritime-Register-2025.md",
-  );
-
-  await Promise.all([
-    writeFile(pdfPath, build300PageReferencePdf()),
-    writeFile(docxPath, build50PageWordReport(locale).buffer),
-    writeFile(xlsxPath, build1200RowWorkbook().buffer),
-    writeFile(registerPath, buildReferenceCorpus(locale, 220), "utf8"),
-  ]);
+  const filePaths = files.map((file) => file.path);
 
   const folderId = await host.createFolder(
     lang === "zh"
@@ -137,7 +169,6 @@ export async function runCheckLargeCase(options: {
   await host.setAgentsEnabled(true);
   await host.setOwnAiProgram(programId as AgentClientId, true);
 
-  const filePaths = [pdfPath, docxPath, xlsxPath, registerPath];
   const addedIds = await host.addDocuments(filePaths);
   for (const id of addedIds) await host.assignDocumentGroup(id, folderId);
   const readyDocs = await waitForDocumentsReady(host, addedIds.length);
@@ -151,7 +182,7 @@ export async function runCheckLargeCase(options: {
   );
   const initialSnap = await host.readMindSnapshot(mindId);
 
-  const rawTruth = buildTruthNote(CHECK_LARGE_SENTENCES, locale);
+  const rawTruth = corpus.truth;
   const truthItems: NoteTruthItem[] = [];
   const blockNodes: JSONContent[] = [];
 
