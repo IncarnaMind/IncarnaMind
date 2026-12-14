@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { WrittenCheckProgress } from "../../core/api";
-import { hydrateOwnAiChecks, installAskedAgent } from "./askedAgent";
+import { hydrateOwnAiChecks, installAskedAgent, ownAiHydrationWatermark } from "./askedAgent";
 import { backgroundCheck, heardCheckRunning, hydrateRunningChecks } from "./checks";
 import { core } from "./core";
 
@@ -38,11 +38,12 @@ export function installWrittenChecks(): void {
   core.on("writtenCheck.progress", heardWrittenProgress);
   core.on("check.running", heardCheckRunning);
   installAskedAgent();
+  const since = ownAiHydrationWatermark();
   void core
     .listRunningChecks()
     .then(({ builtIn, ownAi }) => {
       hydrateRunningChecks(builtIn);
-      hydrateOwnAiChecks(ownAi);
+      hydrateOwnAiChecks(ownAi, since);
     })
     .catch(() => undefined);
 }

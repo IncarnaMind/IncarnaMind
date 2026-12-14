@@ -94,6 +94,8 @@ export const useAgentAsked = create<{ byKey: Readonly<Record<string, AgentAsked>
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const limitTimers = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> }>();
+const lastEndedSeqByMind = new Map<string, number>();
+let ownCheckEventSeq = 0;
 let listening = false;
 
 function put(key: string, asked: AgentAsked | null): void {
@@ -254,6 +256,8 @@ function forgetChecks({ chatReadiness }: { chatReadiness: ChatReadiness | null }
 
 /** A check run in the background ended: landed or stopped, the line goes; unkept or failed, it says why. */
 function ended(end: OwnAiCheckEnd): void {
+  ownCheckEventSeq += 1;
+  lastEndedSeqByMind.set(end.mindId, ownCheckEventSeq);
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
   if (!now?.background || now.agent.id !== end.pairingId) return;
@@ -331,9 +335,17 @@ export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
   put(key, backgroundStartedEntry(started, useAgentAsked.getState().byKey[key]));
 }
 
+/** Captures the event sequence before `listRunningChecks()` so hydration skips runs that end in flight (#4036). */
+export function ownAiHydrationWatermark(): number {
+  listen();
+  return ownCheckEventSeq;
+}
+
 /** Seeds background own-AI checks already running when a window opens (#3937, #4036). */
-export function hydrateOwnAiChecks(list: readonly OwnAiCheckStarted[]): void {
+export function hydrateOwnAiChecks(list: readonly OwnAiCheckStarted[], since?: number): void {
+  listen();
   for (const each of list) {
+    if (since !== undefined && (lastEndedSeqByMind.get(each.mindId) ?? 0) > since) continue;
     heardOwnCheckStarted(each);
     if (each.early && each.early.sentences.length > 0) hydrateEarlyCheck(each.early);
   }

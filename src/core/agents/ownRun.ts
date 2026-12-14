@@ -634,6 +634,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             ...outcome,
           });
         } else {
+          feedback?.clear();
           result = { mindId: target.scopeMindId, pairingId: pairing.id, ...outcome };
           if (wholeNote) options.ended(result);
         }

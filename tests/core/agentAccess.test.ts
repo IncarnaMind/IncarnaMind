@@ -3229,6 +3229,95 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(share.tasks.get("t2")?.givenBack).toBe(true);
   });
 
+  // protects=#4036: on the default shared Check path, a Passage-search failure on draw 0 still counts the draw so the retry takes a full page (10), matching main; with checkFirstDrawFirstSessionOnly enabled, firstDrawClaimed rolls back so the first delivered draw stays small; fails_when=default decrements draws back to 0 on search error or first-session-only loses the small first draw
+  it("keeps default draw count after a Passage-search error and rolls back firstDrawClaimed only when first-session-only is enabled (#4036)", async () => {
+    const run = async (firstSessionOnly: boolean) => {
+      const note: Mind = {
+        id: `note-search-err-${firstSessionOnly ? "first" : "default"}`,
+        title: "Search error note",
+        autoTitle: "",
+        kind: "note",
+        createdAt: AT,
+        updatedAt: AT,
+        folderId: "coast",
+      };
+      const share = {
+        ...newCheckShare(),
+        all: new Set(["s1", "s2", "s3", "s4"]),
+        left: 4,
+      };
+      const seenMost: number[] = [];
+      let searchCalls = 0;
+      let taskSeq = 0;
+      const checkGrant: RunGrant = {
+        kind: "check",
+        mindId: note.id,
+        tools: CHECK_RUN_TOOLS,
+        share,
+      };
+      const access = accessAnswering(
+        { asked: false, reason: "not-ready" },
+        {
+          minds: () => [note],
+          documentsIn: () => ["doc-1"],
+          ...(firstSessionOnly && { checkFirstDrawFirstSessionOnly: true }),
+          libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
+            libraryLists({
+              source,
+              documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+              folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
+              folderOf: new Map(),
+              tagNames: new Map(),
+              notes: mindIds.map((id) => ({ name: id, folderId: null })),
+            }),
+          search: async () => {
+            searchCalls += 1;
+            if (searchCalls === 1) throw new Error("Transient search failure.");
+            return [];
+          },
+          checkTask: (_mindId, _reach, _every, _lib, draw) => {
+            seenMost.push(draw?.most ?? -1);
+            taskSeq += 1;
+            const id = `t${taskSeq}`;
+            draw?.share.tasks.set(id, { numbers: [1], lines: ["s1"], givenBack: false });
+            draw?.share.held.set("s1", id);
+            if (draw) draw.share.left = 3;
+            return {
+              ok: true,
+              value: {
+                task: id,
+                sentences: [{ n: 1, text: "First sentence." }],
+                drawn: { cited: [[]], documentIds: ["doc-1"] },
+              },
+            };
+          },
+          giveBack: (task, currentShare) => {
+            const entry = currentShare.tasks.get(task);
+            if (entry) entry.givenBack = true;
+            for (const [line, holder] of currentShare.held) {
+              if (holder === task) {
+                currentShare.held.delete(line);
+                currentShare.left += 1;
+              }
+            }
+          },
+        },
+        checkGrant,
+      );
+
+      await expect(access.checkMindYourself({ mindId: note.id })).rejects.toMatchObject({
+        problem: "failed",
+      });
+      expect(searchCalls).toBe(1);
+      const retry = await access.checkMindYourself({ mindId: note.id });
+      expect(retry.sentences).toHaveLength(1);
+      return seenMost;
+    };
+
+    expect(await run(false)).toEqual([3, 10]);
+    expect(await run(true)).toEqual([3, 3]);
+  });
+
   // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and an already-checked workbook's result gives no sheets, so nothing points to a sheetsFrom that is refused (#3974, #4339); fails_when=invalid sheetsFrom is coerced to undefined, or a nothing-left result carries sheetsNext while sheetsFrom on its task is refused, a loop for a model that obeys both
   it("rejects invalid sheetsFrom and gives no sheets on already-checked workbooks (#3974, #4339)", async () => {
     const hugeSheets = Array.from({ length: 15 }, (_, i) =>

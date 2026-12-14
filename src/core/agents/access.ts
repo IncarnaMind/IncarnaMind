@@ -278,6 +278,13 @@ import {
   sentenceTag,
 } from "./passageCites";
 import {
+  createPassageWindowFormatter,
+  excerpt,
+  excerptWindow,
+  memoizePassageWindow,
+  PASSAGE_CHARS,
+} from "./passageWindowFormat";
+import {
   type DocumentHits,
   documentHits,
   MAX_PHRASE_CHARS,
@@ -409,7 +416,6 @@ import {
   alignWorkbookRowBoundary,
   hasWorkbookCells,
   splitFirstWorkbookRow,
-  WORKBOOK_CELL_PAGE_CAP,
   WORKBOOK_EVIDENCE_OMITTED_NOTE,
 } from "./workbookPageSize";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "./workbookRowPassages";
@@ -1435,7 +1441,7 @@ export const SEARCH_PAGE_SIZE = 5;
  */
 export const SEARCH_PASSAGES_PER_RESULT = 2;
 /** The most characters of a Passage a result carries. */
-export const PASSAGE_CHARS = 1200;
+export { PASSAGE_CHARS };
 /** The most Passages read before or after one. */
 export const MAX_AROUND = 3;
 /**
@@ -2236,24 +2242,6 @@ function makesAClaim(sentence: string): boolean {
   const han = sentence.match(HAN)?.length ?? 0;
   if (han >= 10) return true;
   return sentence.split(/\s+/).filter((word) => /\p{L}|\p{N}/u.test(word)).length >= 4;
-}
-
-/** The part of a Passage's text an agent gets: all of it, or `PASSAGE_CHARS` around `quote`. */
-function excerptWindow(text: string, quote: string | null) {
-  if (text.length <= PASSAGE_CHARS) return { start: 0, end: text.length };
-  const at = quote ? Math.max(0, text.indexOf(quote)) : 0;
-  const centre = at + (quote?.length ?? 0) / 2;
-  const start = Math.max(
-    0,
-    Math.min(text.length - PASSAGE_CHARS, Math.round(centre - PASSAGE_CHARS / 2)),
-  );
-  return { start, end: start + PASSAGE_CHARS };
-}
-
-function excerpt(text: string, quote: string | null): string {
-  const { start, end } = excerptWindow(text, quote);
-  if (start === 0 && end === text.length) return text;
-  return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
 }
 
 /**
@@ -6217,91 +6205,19 @@ export function createAgentAccess(
       ? deps.citing.citeQuote(passage.passageId, sentence)
       : null;
 
-  const formatPassageWindow = (
-    pairing: AdmittedPairing,
-    passage: WindowedPassage,
-    window: { start: number; end: number },
-    cited: boolean,
-    foundLocation?: string | null,
-    rawTextShown?: string,
-  ): AgentPassage => {
-    const reading = passageReading(passage, window);
-    let textShown =
-      rawTextShown ??
-      (window.start === 0 && window.end === passage.text.length
-        ? passage.text
-        : `${window.start > 0 ? "…" : ""}${passage.text.slice(window.start, window.end).trim()}${window.end < passage.text.length ? "…" : ""}`);
-    let timedShown = reading.timedText;
-    if (cited && !deps.notCited(passage.passageId)) {
-      const indexed = passageCites.indexPassage(
-        pairing.id,
-        passage.passageId,
-        passage.contentHash,
-        passage.text,
-        placeOf(passage),
-      );
-      textShown = formatCitedWindow(passage.text, window.start, window.end, indexed, true);
-      if (timedShown !== undefined) {
-        timedShown = formatCitedTimedText(timedShown, indexed);
-      }
-    }
-    return {
-      passageId: passage.passageId,
-      documentId: passage.documentId,
-      document: passage.documentName,
-      ...(timedShown !== undefined && { timedText: timedShown }),
-      location: foundLocation !== undefined ? foundLocation : reading.location,
-      text: textShown,
-    };
-  };
+  const { formatPassageWindow, asResult } = createPassageWindowFormatter({
+    passageReading,
+    notCited: (id) => deps.notCited(id),
+    indexPassage: (id, passageId, contentHash, text, place) =>
+      passageCites.indexPassage(id, passageId, contentHash, text, place),
+    placeOf,
+    bestSentence,
+    citeSentence,
+    label,
+  });
 
   const citeBest = (passage: WindowedPassage, terms: readonly string[]) =>
     citeSentence(passage, bestSentence(passage.text, terms));
-
-  /**
-   * A Passage as a search result: its text around `quote` when given and found there, else around
-   * the sentence that best matches the search, and that sentence's Location when the check finds it
-   * there. No Citation: `cite` makes each one. `best` is `citeBest`'s answer for it when already
-   * made.
-   */
-  const asResult = (
-    pairing: AdmittedPairing,
-    passage: WindowedPassage,
-    terms: readonly string[],
-    cited: boolean,
-    quote?: string,
-    ownStart = 0,
-    best?: Citation | null,
-  ): AgentPassage => {
-    const trimmed = ownStart > 0 && ownStart < passage.text.length;
-    const own = trimmed ? passage.text.slice(ownStart) : passage.text;
-    const quoted = quote === undefined ? null : citeSentence(passage, quote);
-    const known = !trimmed && best !== undefined;
-    const ownSentence = quoted?.check === "found" || known ? null : bestSentence(own, terms);
-    const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
-    const citation =
-      quoted?.check === "found"
-        ? quoted
-        : known
-          ? best
-          : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
-    const found = citation?.check === "found" ? citation : null;
-    const useOwn = trimmed && quoted?.check !== "found" && ownMatch;
-    const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
-    const window = useOwn
-      ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
-      : subWindow;
-    return formatPassageWindow(
-      pairing,
-      passage,
-      window,
-      cited,
-      found
-        ? label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
-        : undefined,
-      excerpt(useOwn ? own : passage.text, found?.quote ?? null),
-    );
-  };
 
   const citedResolverFor = (pairing: AdmittedPairing, inScope: ReadonlySet<string>) => ({
     findPassage: (passageId: string) => findPassageInScope(pairing, inScope, passageId),
@@ -6328,31 +6244,20 @@ export function createAgentAccess(
     const scope = task.drawn?.documentIds ?? [];
     const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
     const publicSentences = task.sentences.map(({ id: _id, ...pub }) => pub);
-    const windowCache = new WeakMap<
-      readonly string[],
-      Map<WindowedPassage, { start: number; end: number; location?: string | null }>
-    >();
     return resolveCheckTaskPassages(publicSentences, {
       scope,
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
-      windowFor: (passage, terms) => {
-        let byPassage = windowCache.get(terms);
-        if (!byPassage) {
-          byPassage = new Map();
-          windowCache.set(terms, byPassage);
-        }
-        const hit = byPassage.get(passage);
-        if (hit) return hit;
+      windowFor: memoizePassageWindow((passage, terms) => {
         const c = citeBest(passage, terms);
         const found = c?.check === "found" ? c : null;
-        const loc = found
-          ? label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
-          : undefined;
-        const computed = { ...excerptWindow(passage.text, found?.quote ?? null), location: loc };
-        byPassage.set(passage, computed);
-        return computed;
-      },
+        return {
+          ...excerptWindow(passage.text, found?.quote ?? null),
+          location: found
+            ? label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
+            : undefined,
+        };
+      }),
       refreshScope: () => {
         const pairing = deps.admit(pairingId);
         noteToCheck(pairing, mindId);
@@ -7457,7 +7362,6 @@ export function createAgentAccess(
       } catch (error) {
         // A draw that can't be sent leaves its sentences to another run (#3946).
         releaseTask(mindId, task, share);
-        draws -= 1;
         rollback();
         throw error;
       }
