@@ -2006,6 +2006,7 @@ export function createChecks(given: ChecksOptions) {
         judgedOutside.markTooLong(mindId, reach, agent, task, ns, agentLibraryVersion, share),
       ),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
+    heldEarlyOutside: (mindId: string, share: CheckShare) => judgedOutside.heldEarly(mindId, share),
     toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 

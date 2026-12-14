@@ -118,6 +118,7 @@ import {
 } from "./agents/ownAiConversations";
 import { probeOwnAiRunsHere } from "./agents/ownAiPreflight";
 import { createOwnChanges } from "./agents/ownChanges";
+import { ownCheckCoreFeedback } from "./agents/ownCheckFeedback";
 import { createOwnAiChecks } from "./agents/ownRun";
 import { isEmptyNoteForFirstWrite } from "./agents/proposals";
 import { createAgentScopeCache } from "./agents/scopeCache";
@@ -8191,11 +8192,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
-    emptyScope: (mindId, allDocuments) => checks.emptyScope(mindId, allDocuments),
-    toJudge: (mindId) => checks.toJudgeOutside(mindId),
-    progress: (mindId, share) => checks.progressOutside(mindId, share),
-    finalizeUnkept: (mindId, share, runPrefix) =>
-      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
+    ...ownCheckCoreFeedback(events, checks),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     started: (event) => {
@@ -8207,7 +8204,6 @@ export function createCore(adapters: CoreAdapters): Core {
       releaseWholeTablesIfIdle();
       events.emit("agents.ownCheck", end);
     },
-    progressed: (progress) => events.emit("agents.ownCheckProgress", progress),
     replyEnded: (end) => {
       releaseWholeTablesIfIdle();
       events.emit("agents.replyCheck", end);

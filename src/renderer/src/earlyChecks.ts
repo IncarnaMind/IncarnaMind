@@ -11,11 +11,41 @@ export const useEarlyChecks = create<{ byMind: Readonly<Record<string, MindCheck
   () => ({ byMind: {} }),
 );
 
-core.on("mindCheck.early", (event) => {
+const MAX_SEEN_REQUESTS = 200;
+const seenLiveRequests = new Set<string>();
+
+function rememberLiveRequest(requestId: string): void {
+  seenLiveRequests.delete(requestId);
+  seenLiveRequests.add(requestId);
+  if (seenLiveRequests.size > MAX_SEEN_REQUESTS) {
+    const oldest = seenLiveRequests.values().next().value;
+    if (oldest !== undefined) seenLiveRequests.delete(oldest);
+  }
+}
+
+export function heardEarlyCheck(event: MindCheckEarly): void {
+  rememberLiveRequest(event.requestId);
   useEarlyChecks.setState(({ byMind }) => {
     const next = { ...byMind };
     if (event.sentences.length > 0) next[event.mindId] = event;
     else delete next[event.mindId];
     return { byMind: next };
   });
-});
+}
+
+/**
+ * Seeds live checking marks on window hydration without overwriting a live event or resurrecting a
+ * run whose `requestId` already emitted (and possibly cleared) before hydration applied (#4036).
+ */
+export function hydrateEarlyCheck(event: MindCheckEarly): void {
+  if (event.sentences.length === 0 || seenLiveRequests.has(event.requestId)) return;
+  useEarlyChecks.setState(({ byMind }) => {
+    if (byMind[event.mindId]) return { byMind };
+    return { byMind: { ...byMind, [event.mindId]: event } };
+  });
+}
+
+/** Subscribes to live checking-mark events; called once from `installWrittenChecks` (#4036). */
+export function installEarlyChecks(): () => void {
+  return core.on("mindCheck.early", heardEarlyCheck);
+}

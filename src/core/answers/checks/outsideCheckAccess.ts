@@ -15,10 +15,13 @@ type OutsideChecks = Pick<
   | "markTooLongOutside"
 >;
 
-/** Bridges outside-check task operations and workbook page-cap overrides into `createAgentAccess` (#4232). */
+/** Bridges outside-check task operations and page-cap adapter overrides into `createAgentAccess` (#4232, #4036). */
 export function outsideCheckAccess(
   checks: OutsideChecks,
-  adapters: Pick<CoreAdapters, "workbookCellPageCap">,
+  adapters: Pick<
+    CoreAdapters,
+    "workbookCellPageCap" | "checkFirstDraw" | "checkFirstDrawFirstSessionOnly"
+  >,
 ) {
   return {
     checkTask: (...args: Parameters<OutsideChecks["checkTaskOutside"]>) =>
@@ -40,5 +43,7 @@ export function outsideCheckAccess(
     markTooLong: (...args: Parameters<OutsideChecks["markTooLongOutside"]>) =>
       checks.markTooLongOutside(...args),
     workbookCellPageCap: adapters.workbookCellPageCap,
+    checkFirstDraw: adapters.checkFirstDraw,
+    checkFirstDrawFirstSessionOnly: adapters.checkFirstDrawFirstSessionOnly,
   };
 }

@@ -20,6 +20,7 @@ import type {
   NoteRequestStart,
   NoteTurnEvent,
   OwnAiCheckEnd,
+  OwnAiCheckProgress,
   PassageSearchResult,
   RecheckCitationInput,
   RecheckResult,
@@ -113,6 +114,8 @@ export interface LiveCoreHost {
   checkSentences(input: CheckSentencesInput): Promise<CheckSentencesResult>;
   cancelCheck(requestId: string): Promise<void>;
   onOwnCheck(listener: (end: OwnAiCheckEnd) => void): Promise<() => void>;
+  onOwnCheckProgress?(listener: (progress: OwnAiCheckProgress) => void): Promise<() => void>;
+  onMindUpdate?(listener: (event: { mindId: string }) => void): Promise<() => void>;
   listSkills?(): Promise<Skill[]>;
   createSkill?(input: {
     name: string;

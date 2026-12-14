@@ -90,8 +90,6 @@ export interface CheckRun {
   reply?: { turnId: string; scopeMindId: string };
   /** Present when checking specific sentence(s) rather than the whole Note (#4265). */
   narrow?: SingleSentenceCheckScope;
-  /** False for parallel workers spawned beside worker 1 on a shared Check (#4232). */
-  firstWorker?: boolean;
   tools: readonly AgentToolName[];
   /**
    * Whether the User stopped the check, or it is over: a call heard after Stop writes nothing and
@@ -108,6 +106,8 @@ export interface CheckRun {
   share?: CheckShare;
   /** Records each task this run draws on `share` so releasing unlanded work touches only its own (#4057). */
   onShareTask?: (task: string) => void;
+  /** Fires immediately when a shared Check draws, lands, or gives back tasks (#4036). */
+  onShareChanged?: (kind: "drawn" | "landed" | "given-back") => void;
   /**
    * Each call of the run, as its activity row records it: the check hears its own calls and none of
    * the agent's other connections, which may check the same Note meanwhile (#3955).

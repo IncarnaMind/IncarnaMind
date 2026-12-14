@@ -198,5 +198,33 @@ export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
       formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
     windowFor: (passage: WindowedPassage, terms: readonly string[]) =>
       searchPassageWindow(deps, passage, terms),
+    batchWindowFor: () =>
+      memoizePassageWindow((passage: WindowedPassage, terms: readonly string[]) =>
+        searchPassageWindow(deps, passage, terms),
+      ),
+  };
+}
+/** Memoizes `(terms, passage)` window lookups across one `withPassages` batch. */
+export function memoizePassageWindow(
+  compute: (
+    passage: WindowedPassage,
+    terms: readonly string[],
+  ) => { start: number; end: number; location?: string | null },
+) {
+  const cache = new WeakMap<
+    readonly string[],
+    Map<WindowedPassage, { start: number; end: number; location?: string | null }>
+  >();
+  return (passage: WindowedPassage, terms: readonly string[]) => {
+    let byPassage = cache.get(terms);
+    if (!byPassage) {
+      byPassage = new Map();
+      cache.set(terms, byPassage);
+    }
+    const hit = byPassage.get(passage);
+    if (hit) return hit;
+    const computed = compute(passage, terms);
+    byPassage.set(passage, computed);
+    return computed;
   };
 }

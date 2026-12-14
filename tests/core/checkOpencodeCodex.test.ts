@@ -206,7 +206,11 @@ describe("public-interface Check on OpenCode and Codex", () => {
     const ctx = await setupCore("opencode");
     try {
       const start = await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id);
-      expect(start).toEqual({ kind: "started", pairing: ctx.pairing });
+      expect(start).toEqual({
+        kind: "started",
+        pairing: ctx.pairing,
+        progress: { done: 0, total: 1 },
+      });
       await vi.waitFor(() => expect(ctx.noteEnds).toHaveLength(1), { timeout: 15_000 });
       expect(ctx.noteEnds[0]).toMatchObject({
         mindId: ctx.mindId,
@@ -263,7 +267,11 @@ describe("public-interface Check on OpenCode and Codex", () => {
     const ctx = await setupCore("codex");
     try {
       const start = await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id);
-      expect(start).toEqual({ kind: "started", pairing: ctx.pairing });
+      expect(start).toEqual({
+        kind: "started",
+        pairing: ctx.pairing,
+        progress: { done: 0, total: 1 },
+      });
       await vi.waitFor(() => expect(ctx.noteEnds).toHaveLength(1), { timeout: 15_000 });
       expect(ctx.noteEnds[0]).toMatchObject({
         mindId: ctx.mindId,

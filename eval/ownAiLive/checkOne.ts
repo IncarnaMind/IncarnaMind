@@ -31,6 +31,14 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { writeOpinionSentences } from "../../src/shared/opinions";
+import {
+  formatToolCounts,
+  gradeNoteTruth,
+  type NoteTruthGrade,
+  type NoteTruthItem,
+  readCheckTraceMetrics,
+  startMarkLandingTracker,
+} from "./checkMarkMetrics";
 import { CHECK_ONE_ARCHIVE_DOC, type FixtureDocument, type LiveProgramId } from "./fixtures";
 import {
   applyVerifiedNoteMode,
@@ -231,6 +239,20 @@ export interface CheckOneDiagnostics {
   wireLog: string[];
 }
 
+export interface CheckOneWholeMetrics {
+  firstMarkMs: number | null;
+  longestGapMs: number;
+  totalMs: number;
+  requestsByTool: Record<string, number>;
+  firstDrawSentences: number | null;
+  firstDrawBytes: number | null;
+  firstDrawWireBytes: number | null;
+  right: number;
+  wrong: number;
+  neverReported: number;
+  truth: NoteTruthGrade;
+}
+
 export interface CheckOneStepReport {
   id: "whole-note" | "check-now" | "search-all" | "check-anyway" | "use-wording";
   label: string;
@@ -248,6 +270,7 @@ export interface CheckOneStepReport {
     checkTaskHowTail: string | null;
   } | null;
   profile?: RequestProfile;
+  wholeMetrics?: CheckOneWholeMetrics;
   errors: string[];
   diagnostics?: CheckOneDiagnostics;
 }
@@ -258,6 +281,9 @@ export interface CheckOneReport {
   host: "source" | "app";
   dryRun: boolean;
   mode?: LiveConversationMode;
+  firstDraw?: number;
+  firstDrawFirstSessionOnly?: boolean;
+  repeat?: number;
   startedAt: string;
   finishedAt: string;
   noteSentenceCount: number;
@@ -771,6 +797,9 @@ export async function runCheckOne(options: {
   wireOut: string;
   mode?: LiveConversationMode;
   model?: string;
+  firstDraw?: number;
+  firstDrawFirstSessionOnly?: boolean;
+  repeat?: number;
   timeoutMs: number;
 }): Promise<CheckOneReport> {
   const startedAt = new Date().toISOString();
@@ -913,128 +942,167 @@ export async function runCheckOne(options: {
     let activeTurnId: string | null = null;
     let firstWordsMs: number | null = null;
     let landedResultMs: number | null = null;
+    const markTracker = await startMarkLandingTracker(host, mindId, t0, 0);
 
-    if (options.sealedCheck) {
-      let endResolve!: (end: OwnAiCheckEnd) => void;
-      const endPromise = new Promise<OwnAiCheckEnd>((resolve) => {
-        endResolve = resolve;
-      });
-      const unsub = await host.onOwnCheck((end) => {
-        if (end.mindId === mindId) endResolve(end);
-      });
-      try {
-        const start = await host.checkItem({ item: { kind: "note", mindId } });
-        if (start.kind !== "own-ai" || start.start.kind !== "started") {
-          errors.push(`Whole-Note checkItem did not start own-AI run: ${JSON.stringify(start)}`);
-        } else {
-          const waited = await waitWithTimeout(endPromise, timeoutMs);
-          if (waited.status === "timeout") {
-            errors.push(`Whole-Note check timed out after ${Math.round(timeoutMs / 1000)}s`);
-          } else if (waited.value.outcome !== "landed") {
-            errors.push(
-              `Whole-Note check ended with outcome=${waited.value.outcome} problem=${waited.value.problem}`,
-            );
-          }
-        }
-      } finally {
-        unsub();
-      }
-    } else if (!acpPairingId) {
-      errors.push(`No hosted Note agent found for ${options.programId}`);
-    } else {
-      const answeredIds = new Set<string>();
-      const bufferedEvents: { ev: NoteTurnEvent; atMs: number }[] = [];
-      let resolveDone!: (ev: NoteTurnEvent) => void;
-      const donePromise = new Promise<NoteTurnEvent>((resolve) => {
-        resolveDone = resolve;
-      });
-
-      const answerQuestions = (ev: NoteTurnEvent) => {
-        for (const q of ev.questions) {
-          if (answeredIds.has(q.id)) continue;
-          answeredIds.add(q.id);
-          const chosen = chooseAllowOnce(q);
-          asks.push({
-            id: q.id,
-            action: `${q.action.kind}${q.action.value ? `:${q.action.value}` : ""}`,
-            answers: q.answers,
-            chosen,
-          });
-          void host.answerInNote(ev.conversationId, q.id, chosen).catch((err) => {
-            errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
-          });
-        }
-      };
-
-      const processTurnEvent = (ev: NoteTurnEvent, atMs: number) => {
-        if (ev.turnId !== activeTurnId) return;
-        if (firstWordsMs === null && ev.reply.trim().length > 0) {
-          firstWordsMs = Math.max(0, atMs - t0);
-        }
-        if (landedResultMs === null && ev.doing?.kind === "landed" && ev.doing.what === "checked") {
-          landedResultMs = Math.max(0, atMs - t0);
-        }
-        lastTurn = snapshotTurn(ev);
-        answerQuestions(ev);
-        if (ev.state !== "working") resolveDone(ev);
-      };
-
-      const unsub = await host.onNoteTurn((ev) => {
-        const now = Date.now();
-        if (!activeTurnId) {
-          if (!activeConversationId || ev.conversationId === activeConversationId) {
-            answerQuestions(ev);
-          }
-          bufferedEvents.push({ ev, atMs: now });
-          return;
-        }
-        processTurnEvent(ev, now);
-      });
-      try {
-        const start = await pressNoteCheck(host, mindId, acpPairingId, {
-          ...(noteMode !== undefined && { mode: noteMode }),
-          ...(requestModel && { model: requestModel }),
+    try {
+      if (options.sealedCheck) {
+        let endResolve!: (end: OwnAiCheckEnd) => void;
+        const endPromise = new Promise<OwnAiCheckEnd>((resolve) => {
+          endResolve = resolve;
         });
-        if (start.kind !== "started") {
-          errors.push(`Whole-Note ${start.error}`);
-        } else {
-          activeConversationId = start.conversationId;
-          activeTurnId = start.turnId;
-          for (const item of bufferedEvents) processTurnEvent(item.ev, item.atMs);
-          bufferedEvents.length = 0;
-          const nowEv = await host.noteTurnNow(start.conversationId);
-          if (nowEv) processTurnEvent(nowEv, Date.now());
-          const waited = await waitWithTimeout(donePromise, timeoutMs);
-          if (waited.status === "timeout") {
-            errors.push(
-              `Whole-Note ACP conversation check timed out after ${Math.round(timeoutMs / 1000)}s`,
-            );
-            const latestNow = await host.noteTurnNow(start.conversationId);
-            if (latestNow) lastTurn = snapshotTurn(latestNow);
-            await host.stopInNote(start.conversationId).catch(() => undefined);
-            const settled = await waitWithTimeout(donePromise, CANCEL_GRACE_MS);
-            if (settled.status === "resolved") lastTurn = snapshotTurn(settled.value);
-          } else if (waited.value.state !== "landed") {
-            errors.push(
-              `Whole-Note ACP conversation check ended: state=${waited.value.state}${waited.value.problem ? ` (${waited.value.problem})` : ""}`,
-            );
+        const unsub = await host.onOwnCheck((end) => {
+          if (end.mindId === mindId) endResolve(end);
+        });
+        try {
+          const start = await host.checkItem({ item: { kind: "note", mindId } });
+          if (start.kind !== "own-ai" || start.start.kind !== "started") {
+            errors.push(`Whole-Note checkItem did not start own-AI run: ${JSON.stringify(start)}`);
+          } else {
+            const waited = await waitWithTimeout(endPromise, timeoutMs);
+            if (waited.status === "timeout") {
+              errors.push(`Whole-Note check timed out after ${Math.round(timeoutMs / 1000)}s`);
+            } else if (waited.value.outcome !== "landed") {
+              errors.push(
+                `Whole-Note check ended with outcome=${waited.value.outcome} problem=${waited.value.problem}`,
+              );
+            }
           }
+        } finally {
+          unsub();
         }
-      } catch (err) {
-        errors.push(err instanceof Error ? err.message : String(err));
-      } finally {
-        unsub();
+      } else if (!acpPairingId) {
+        errors.push(`No hosted Note agent found for ${options.programId}`);
+      } else {
+        const answeredIds = new Set<string>();
+        const bufferedEvents: { ev: NoteTurnEvent; atMs: number }[] = [];
+        let resolveDone!: (ev: NoteTurnEvent) => void;
+        const donePromise = new Promise<NoteTurnEvent>((resolve) => {
+          resolveDone = resolve;
+        });
+
+        const answerQuestions = (ev: NoteTurnEvent) => {
+          for (const q of ev.questions) {
+            if (answeredIds.has(q.id)) continue;
+            answeredIds.add(q.id);
+            const chosen = chooseAllowOnce(q);
+            asks.push({
+              id: q.id,
+              action: `${q.action.kind}${q.action.value ? `:${q.action.value}` : ""}`,
+              answers: q.answers,
+              chosen,
+            });
+            void host.answerInNote(ev.conversationId, q.id, chosen).catch((err) => {
+              errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
+            });
+          }
+        };
+
+        const processTurnEvent = (ev: NoteTurnEvent, atMs: number) => {
+          if (ev.turnId !== activeTurnId) return;
+          if (firstWordsMs === null && ev.reply.trim().length > 0) {
+            firstWordsMs = Math.max(0, atMs - t0);
+          }
+          if (
+            landedResultMs === null &&
+            ev.doing?.kind === "landed" &&
+            ev.doing.what === "checked"
+          ) {
+            landedResultMs = Math.max(0, atMs - t0);
+          }
+          lastTurn = snapshotTurn(ev);
+          answerQuestions(ev);
+          if (ev.state !== "working") resolveDone(ev);
+        };
+
+        const unsub = await host.onNoteTurn((ev) => {
+          const now = Date.now();
+          if (!activeTurnId) {
+            if (!activeConversationId || ev.conversationId === activeConversationId) {
+              answerQuestions(ev);
+            }
+            bufferedEvents.push({ ev, atMs: now });
+            return;
+          }
+          processTurnEvent(ev, now);
+        });
+        try {
+          const start = await pressNoteCheck(host, mindId, acpPairingId, {
+            ...(noteMode !== undefined && { mode: noteMode }),
+            ...(requestModel && { model: requestModel }),
+          });
+          if (start.kind !== "started") {
+            errors.push(`Whole-Note ${start.error}`);
+          } else {
+            activeConversationId = start.conversationId;
+            activeTurnId = start.turnId;
+            for (const item of bufferedEvents) processTurnEvent(item.ev, item.atMs);
+            bufferedEvents.length = 0;
+            const nowEv = await host.noteTurnNow(start.conversationId);
+            if (nowEv) processTurnEvent(nowEv, Date.now());
+            const waited = await waitWithTimeout(donePromise, timeoutMs);
+            if (waited.status === "timeout") {
+              errors.push(
+                `Whole-Note ACP conversation check timed out after ${Math.round(timeoutMs / 1000)}s`,
+              );
+              const latestNow = await host.noteTurnNow(start.conversationId);
+              if (latestNow) lastTurn = snapshotTurn(latestNow);
+              await host.stopInNote(start.conversationId).catch(() => undefined);
+              const settled = await waitWithTimeout(donePromise, CANCEL_GRACE_MS);
+              if (settled.status === "resolved") lastTurn = snapshotTurn(settled.value);
+            } else if (waited.value.state !== "landed") {
+              errors.push(
+                `Whole-Note ACP conversation check ended: state=${waited.value.state}${waited.value.problem ? ` (${waited.value.problem})` : ""}`,
+              );
+            }
+          }
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        } finally {
+          unsub();
+        }
       }
+    } finally {
+      await markTracker.stop();
     }
     const finishedAtMs = Date.now();
-    const wallSec = Number(((finishedAtMs - t0) / 1000).toFixed(2));
+    const totalMs = Math.max(0, finishedAtMs - t0);
+    const wallSec = Number((totalMs / 1000).toFixed(2));
     await delay(100);
     const wireSlice = (await readWireLines(wireOut)).slice(wireStart);
     const stats = sumTokensFromWire(wireSlice);
     const trace = await readLatestCheckTracePrompt(runDataDir, sinceIso);
+    const traceMetrics = await readCheckTraceMetrics(runDataDir, sinceIso, t0);
+    const markTiming = markTracker.summary(totalMs, traceMetrics.reportCheckEndMs);
     const snap = await host.readMindSnapshot(mindId);
     const inspected = snap ? inspectNoteSnapshot(snap, docs, folderA) : null;
     const counts = inspected?.checkCounts;
+    const seedTruth: NoteTruthItem[] = SEED_SENTENCES.map((seed, index) => ({
+      index,
+      blockId: blockIds[index] ?? "",
+      text: seed.text,
+      expected:
+        index === WORDING_INDEX
+          ? "contradicted"
+          : index === OUTSIDE_INDEX
+            ? "not-found"
+            : index === OPINION_INDEX
+              ? "own-view"
+              : "supported",
+    }));
+    const truth = gradeNoteTruth(snap, seedTruth, docs, folderA);
+    const wholeMetrics: CheckOneWholeMetrics = {
+      firstMarkMs: markTiming.firstMarkMs,
+      longestGapMs: markTiming.longestGapMs,
+      totalMs: markTiming.totalMs,
+      requestsByTool: traceMetrics.requestsByTool,
+      firstDrawSentences: traceMetrics.firstDrawSentences,
+      firstDrawBytes: traceMetrics.firstDrawBytes,
+      firstDrawWireBytes: traceMetrics.firstDrawWireBytes,
+      right: truth.right,
+      wrong: truth.wrong,
+      neverReported: truth.neverReported,
+      truth,
+    };
     const wholeNoteLabel = "Whole-Note check (30 sentences, Check button)";
     const profile = !options.sealedCheck
       ? buildRequestProfile({
@@ -1081,6 +1149,7 @@ export async function runCheckOne(options: {
       tokensOut: stats.tokensOut,
       prompt: null,
       ...(profile && { profile }),
+      wholeMetrics,
       errors,
       ...(errors.length > 0 && {
         diagnostics: { lastTurn, asks, wireLog: formatWireLog(wireSlice, t0) },
@@ -1319,6 +1388,9 @@ export async function runCheckOne(options: {
     host: options.hostKind,
     dryRun: options.dryRun,
     ...(options.mode && { mode: options.mode }),
+    ...(options.firstDraw !== undefined && { firstDraw: options.firstDraw }),
+    ...(options.firstDrawFirstSessionOnly && { firstDrawFirstSessionOnly: true }),
+    ...(options.repeat !== undefined && { repeat: options.repeat }),
     startedAt,
     finishedAt: new Date().toISOString(),
     noteSentenceCount: SEED_SENTENCES.length,
@@ -1343,6 +1415,20 @@ export function renderCheckOneMarkdown(report: CheckOneReport): string {
   for (const step of report.steps) {
     lines.push(
       `| ${step.label} | ${step.wallSec.toFixed(2)}s | ${step.mark.replaceAll("|", "\\|")} | ${step.aiRequests} | ${step.tokensIn ?? "n/a"} | ${step.tokensOut ?? "n/a"} | ${step.errors.length === 0 ? "none" : step.errors.join("; ").replaceAll("|", "\\|")} |`,
+    );
+  }
+  const wholeStep = report.steps.find((step) => step.id === "whole-note");
+  if (wholeStep?.wholeMetrics) {
+    const m = wholeStep.wholeMetrics;
+    const fmtMs = (ms: number | null) =>
+      ms === null ? "—" : `${(ms / 1000).toFixed(2)}s (${ms}ms)`;
+    lines.push(
+      "",
+      "## Whole-Note first-mark and truth metrics",
+      "",
+      "| First draw setting | First session only | firstMarkMs | longestGapMs | totalMs | Draw-0 sents | Draw-0 bytes | Right | Wrong | Never reported | Requests by Tool |",
+      "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+      `| ${report.firstDraw ?? "default (3)"} | ${report.firstDrawFirstSessionOnly ? "yes" : "no (default)"} | ${fmtMs(m.firstMarkMs)} | ${fmtMs(m.longestGapMs)} | ${fmtMs(m.totalMs)} | ${m.firstDrawSentences ?? "—"} | ${m.firstDrawBytes ?? "—"} | ${m.right} | ${m.wrong} | ${m.neverReported} | ${formatToolCounts(m.requestsByTool).replaceAll("|", "\\|")} |`,
     );
   }
   const stretchProfiles = report.steps

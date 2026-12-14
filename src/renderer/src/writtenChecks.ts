@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { WrittenCheckProgress } from "../../core/api";
-import { hydrateOwnAiChecks, installAskedAgent } from "./askedAgent";
+import { hydrateOwnAiChecks, installAskedAgent, ownAiHydrationWatermark } from "./askedAgent";
 import { backgroundCheck, heardCheckRunning, hydrateRunningChecks } from "./checks";
 import { core } from "./core";
+import { installEarlyChecks } from "./earlyChecks";
 
 /**
  * By request: how far each check of what the assistant wrote is while it runs (#2830), for the
@@ -37,12 +38,14 @@ export function installWrittenChecks(): void {
   checksInstalled = true;
   core.on("writtenCheck.progress", heardWrittenProgress);
   core.on("check.running", heardCheckRunning);
+  installEarlyChecks();
   installAskedAgent();
+  const since = ownAiHydrationWatermark();
   void core
     .listRunningChecks()
     .then(({ builtIn, ownAi }) => {
       hydrateRunningChecks(builtIn);
-      hydrateOwnAiChecks(ownAi);
+      hydrateOwnAiChecks(ownAi, since);
     })
     .catch(() => undefined);
 }

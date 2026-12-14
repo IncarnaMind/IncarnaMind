@@ -28,10 +28,12 @@ import {
   type OwnAiCheckStart,
   type OwnAiCheckStarted,
 } from "../../core/api";
+import { backgroundStartedEntry, backgroundStartResultEntry } from "./askedAgentBackground";
 import { askedCheckEndProblem, ownCheckEndProblem } from "./askedEndProblem";
 import * as inConversation from "./askedInConversation";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
+import { hydrateEarlyCheck } from "./earlyChecks";
 import { afterCheckDocRefresh, notifyOwnCheckSettled } from "./fileCheckStore";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
@@ -94,6 +96,8 @@ export const useAgentAsked = create<{ byKey: Readonly<Record<string, AgentAsked>
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const limitTimers = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> }>();
+const lastEndedSeqByMind = new Map<string, number>();
+let ownCheckEventSeq = 0;
 let listening = false;
 
 function put(key: string, asked: AgentAsked | null): void {
@@ -254,6 +258,8 @@ function forgetChecks({ chatReadiness }: { chatReadiness: ChatReadiness | null }
 
 /** A check run in the background ended: landed or stopped, the line goes; unkept or failed, it says why. */
 function ended(end: OwnAiCheckEnd): void {
+  ownCheckEventSeq += 1;
+  lastEndedSeqByMind.set(end.mindId, ownCheckEventSeq);
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
   if (!now?.background || now.agent.id !== end.pairingId) {
@@ -311,21 +317,24 @@ function progressed({ mindId, pairingId, done, total }: OwnAiCheckProgress): voi
 /** A background own-AI check started in any window: show it as working with Stop in all windows (#3937). */
 export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
   listen();
-  put(keyOf({ kind: "check", mindId: started.mindId }), {
-    agent: started.pairing,
-    for: { kind: "check", mindId: started.mindId },
-    copied: false,
-    state: "working",
-    at: started.at,
-    seen: true,
-    background: true,
-    ...inConversation.inConversationOf(started),
-  });
+  const key = keyOf({ kind: "check", mindId: started.mindId });
+  put(key, backgroundStartedEntry(started, useAgentAsked.getState().byKey[key]));
 }
 
-/** Seeds background own-AI checks already running when a window opens (#3937). */
-export function hydrateOwnAiChecks(list: readonly OwnAiCheckStarted[]): void {
-  for (const each of list) heardOwnCheckStarted(each);
+/** Captures the event sequence before `listRunningChecks()` so hydration skips runs that end in flight (#4036). */
+export function ownAiHydrationWatermark(): number {
+  listen();
+  return ownCheckEventSeq;
+}
+
+/** Seeds background own-AI checks already running when a window opens (#3937, #4036). */
+export function hydrateOwnAiChecks(list: readonly OwnAiCheckStarted[], since?: number): void {
+  listen();
+  for (const each of list) {
+    if (since !== undefined && (lastEndedSeqByMind.get(each.mindId) ?? 0) > since) continue;
+    heardOwnCheckStarted(each);
+    if (each.early && each.early.sentences.length > 0) hydrateEarlyCheck(each.early);
+  }
 }
 
 function listen(): void {
@@ -356,22 +365,8 @@ export function heardOwnAiStart(targetId: string, started: OwnAiCheckStart): boo
   listen();
   // One asked in the Note's conversation shows only as the core tells every window of it (#4343).
   if (started.kind === "started" && started.conversationId !== undefined) return true;
-  const asked: AgentAsked = {
-    agent: started.pairing,
-    for: { kind: "check", mindId: targetId },
-    copied: false,
-    state: started.kind === "started" ? "working" : "failed",
-    at: new Date().toISOString(),
-    seen: true,
-    background: true,
-    ...(started.kind === "problem" && {
-      problem: {
-        problem: started.problem,
-        ...(started.versions && { versions: started.versions }),
-      },
-    }),
-  };
-  put(keyOf(asked.for), asked);
+  const key = keyOf({ kind: "check", mindId: targetId });
+  put(key, backgroundStartResultEntry(targetId, started, useAgentAsked.getState().byKey[key]));
   return true;
 }
 

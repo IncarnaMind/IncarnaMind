@@ -79,6 +79,8 @@ export interface SourceHostOptions {
   timeoutMs: number;
   enableSeededMeetings?: boolean;
   workbookCellPageCap?: number;
+  checkFirstDraw?: number;
+  checkFirstDrawFirstSessionOnly?: boolean;
   scanScript?: FakeScanScript;
 }
 
@@ -166,6 +168,12 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     traceAllOwnAiPrograms: true,
     ...(options.workbookCellPageCap !== undefined && {
       workbookCellPageCap: options.workbookCellPageCap,
+    }),
+    ...(options.checkFirstDraw !== undefined && {
+      checkFirstDraw: options.checkFirstDraw,
+    }),
+    ...(options.checkFirstDrawFirstSessionOnly !== undefined && {
+      checkFirstDrawFirstSessionOnly: options.checkFirstDrawFirstSessionOnly,
     }),
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Live Eval",
@@ -323,6 +331,12 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     },
     async onOwnCheck(listener) {
       return core.on("agents.ownCheck", listener);
+    },
+    async onOwnCheckProgress(listener) {
+      return core.on("agents.ownCheckProgress", listener);
+    },
+    async onMindUpdate(listener) {
+      return core.on("mind.update", listener);
     },
     listSkills: () => core.listSkills(),
     createSkill: (input) => core.createSkill(input),

@@ -9,7 +9,7 @@ import type {
 } from "./agents/customAcpTypes";
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
-import type { OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
+import type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
 import type {
@@ -55,7 +55,7 @@ import type { VersionsApi, VersionTarget } from "./versions/types";
 
 export type { AgentSettings } from "./agents/agentSettingsTypes";
 export type * from "./agents/noteAskOptions";
-export type { OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
+export type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 export type * from "./versions/types";
 
 import type { Localized } from "./providers/catalog/types";
@@ -9166,7 +9166,7 @@ export interface TextStretch {
 export interface MindCheckEarly {
   mindId: string;
   requestId: string;
-  sentences: TextStretch[];
+  sentences: (TextStretch & { text?: string; occurrence?: number })[];
 }
 
 /** Why finding or checking a document's claims sent nothing. */
@@ -13660,28 +13660,6 @@ export type OwnAiCheckProblem =
   /** The program is on disk, but its version or status probe failed (#4260). */
   | "unreachable"
   | "failed";
-
-/**
- * How a Check pressed with no model set up went to the User's own AI (ADR-0032): "started", in the
- * background on that agent, its end told by "agents.ownCheck"; "link", no agent can run it so, and
- * the User's AI is asked by its link as before; "stopped", the User pressed Stop before it began;
- * "problem", the agent that would run it can't now.
- */
-export type OwnAiCheckStart =
-  /**
-   * `conversationId` and `turnId` where a program with no background Check asks in the Note's
-   * conversation instead (#4343): the turn its request went in.
-   */
-  | { kind: "started"; pairing: AgentPairing; conversationId?: string; turnId?: string }
-  | { kind: "link" }
-  | { kind: "stopped" }
-  | {
-      kind: "problem";
-      pairing: AgentPairing;
-      problem: OwnAiCheckProblem;
-      /** For "too-old": the version found and the lowest IncarnaMind needs. */
-      versions?: { found: string; lowest: string };
-    };
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
 export interface OwnAiCheckEnd {

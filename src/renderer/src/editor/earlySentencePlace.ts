@@ -1,0 +1,47 @@
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { MindCheckEarly } from "../../../core/api";
+import { sentencesOf } from "./healthCounts";
+import { positionOf } from "./proposalReview";
+
+export interface EarlySentenceRange {
+  readonly key: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * Locates an early-checking sentence in the editor as it stands now (#4036). When `text` is
+ * carried, the sentence is matched inside its Block by exact text and occurrence so the checking
+ * mark moves with edits before it and vanishes immediately if the sentence is edited or deleted.
+ */
+export function resolveEarlySentence(
+  doc: ProseMirrorNode,
+  sentence: MindCheckEarly["sentences"][number],
+): EarlySentenceRange | null {
+  if (sentence.text === undefined) {
+    const from = positionOf(doc, sentence.from);
+    const to = positionOf(doc, sentence.to);
+    if (from === null || to === null || to <= from) return null;
+    return { key: `${sentence.from.blockId}:${sentence.from.offset}`, from, to };
+  }
+  const blockId = sentence.from.blockId;
+  const wantOccurrence = sentence.occurrence ?? 0;
+  let found: EarlySentenceRange | null = null;
+  doc.descendants((node, pos) => {
+    if (found !== null) return false;
+    if (!node.isTextblock) return true;
+    if (node.attrs.id !== blockId) return false;
+    const match = sentencesOf(node).find(
+      (each) => each.text === sentence.text && each.occurrence === wantOccurrence,
+    );
+    if (match) {
+      const from = pos + match.from;
+      const to = pos + match.to;
+      if (to > from && to <= pos + node.nodeSize - 1) {
+        found = { key: `${blockId}:${wantOccurrence}:${sentence.text}`, from, to };
+      }
+    }
+    return false;
+  });
+  return found;
+}
