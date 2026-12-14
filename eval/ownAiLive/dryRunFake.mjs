@@ -211,7 +211,14 @@ function hanBigrams(text) {
   return out;
 }
 
-function judgeSentenceFromHandles(sentenceText, handles, includeReplacedInCites = false) {
+const SAYS_A_VIEW = /\b(?:we|I) (?:think|believe|recommend)\b|我们认为|我认为|建议/i;
+
+function judgeSentenceFromHandles(
+  sentenceText,
+  handles,
+  includeReplacedInCites = false,
+  forceJudge = false,
+) {
   const zh = /[\u4e00-\u9fff]/.test(sentenceText);
   const words = (s) =>
     s
@@ -275,7 +282,13 @@ function judgeSentenceFromHandles(sentenceText, handles, includeReplacedInCites 
         explanation: zh ? `文档写的是：${best.text}` : `The Document states: ${best.text}`,
       };
     }
-    if (sNums.length > 0 && best.documentId && isAmendment(`${best.document} ${best.passageText}`)) {
+    const detectConflicts = process.env.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS === "1";
+    if (
+      detectConflicts &&
+      sNums.length > 0 &&
+      best.documentId &&
+      isAmendment(`${best.document} ${best.passageText}`)
+    ) {
       const bestSubjectHits = subjectWords(best.text).filter((w) => sSubject.has(w)).length;
       for (const other of handles) {
         if (!other.documentId || other.documentId === best.documentId) continue;
@@ -302,7 +315,12 @@ function judgeSentenceFromHandles(sentenceText, handles, includeReplacedInCites 
         };
       }
     }
-    if (sNums.length > 0 && best.documentId && !isAmendment(`${best.document} ${best.passageText}`)) {
+    if (
+      detectConflicts &&
+      sNums.length > 0 &&
+      best.documentId &&
+      !isAmendment(`${best.document} ${best.passageText}`)
+    ) {
       const bestSubjectHits = subjectWords(best.text).filter((w) => sSubject.has(w)).length;
       const bestYears = yearsOf(best.text);
       for (const other of handles) {
@@ -405,6 +423,9 @@ function judgeSentenceFromHandles(sentenceText, handles, includeReplacedInCites 
     }
     return { verdict: "supported", cites: [best.token, ...extraCites] };
   }
+  if (!forceJudge && SAYS_A_VIEW.test(sentenceText)) {
+    return { verdict: "own view" };
+  }
   return {
     verdict: "not found",
     explanation: zh ? "共享文档未提及该说法。" : "No shared Document in scope states this claim.",
@@ -416,36 +437,46 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
   let task = preloaded.task;
   let sentences = preloaded.sentences ?? [];
   let passages = preloaded.passages ?? [];
+  let batchHow = preloaded.how ?? "";
   let totalMarked = 0;
   let turns = 0;
-  while (sentences.length > 0 && task && turns < 20) {
+  while (sentences.length > 0 && task && turns < 250 && !session.cancelled) {
     turns += 1;
+    const forceJudge = typeof batchHow === "string" && batchHow.includes("pressed Check anyway");
     const byRef = new Map(passages.map((p) => [p.ref, p]));
     const allHandles = extractHandles(passages);
     const results = [];
     for (const s of sentences) {
+      if (session.cancelled) break;
       const ownPassages = (s.passages ?? []).map((ref) => byRef.get(ref)).filter(Boolean);
       const handles = ownPassages.length > 0 ? extractHandles(ownPassages) : allHandles;
       const includeReplacedInCites = sentences.length > 1;
-      let judged = judgeSentenceFromHandles(s.text, handles, includeReplacedInCites);
-      if (judged.verdict === "not found") {
+      let judged = judgeSentenceFromHandles(s.text, handles, includeReplacedInCites, forceJudge);
+      if (judged.verdict === "not found" && !session.cancelled) {
         const query = judged.missingQuery ? String(judged.missingQuery).slice(0, 80) : s.text.slice(0, 80);
         const found = await session.mcp
           .callTool("search", { query, cited: true })
           .catch(() => null);
         const extra = extractHandles(found?.passages ?? []);
         if (extra.length > 0) {
-          judged = judgeSentenceFromHandles(s.text, [...handles, ...extra], includeReplacedInCites);
+          judged = judgeSentenceFromHandles(
+            s.text,
+            [...handles, ...extra],
+            includeReplacedInCites,
+            forceJudge,
+          );
         }
       }
       const { missingQuery: _missingQuery, ...reportJudged } = judged;
       results.push({ n: s.n, ...reportJudged });
     }
+    if (session.cancelled || results.length === 0) break;
     const reported = await session.mcp.callTool("report_check", { mindId, task, results });
     totalMarked += reported.marked ?? 0;
     task = reported.task ?? "";
     sentences = reported.sentences ?? [];
     passages = reported.passages ?? [];
+    if (typeof reported.how === "string") batchHow = reported.how;
   }
   emitReply(`Checked ${totalMarked} sentence(s).`);
 }
@@ -712,7 +743,12 @@ async function onMessage(msg) {
         mcp = new StdioMcpClient(mcpServer);
         await mcp.start();
       }
-      sessions.set(sessionId, { cwd: msg.params?.cwd ?? process.cwd(), mcp, lastMindId: "" });
+      sessions.set(sessionId, {
+        cwd: msg.params?.cwd ?? process.cwd(),
+        mcp,
+        lastMindId: "",
+        cancelled: false,
+      });
       sendAcp({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
       return;
     }
@@ -728,27 +764,47 @@ async function onMessage(msg) {
           mcp = new StdioMcpClient(mcpServer);
           await mcp.start();
         }
-        sessions.set(sessionId, { cwd: msg.params?.cwd ?? process.cwd(), mcp, lastMindId: "" });
+        sessions.set(sessionId, {
+          cwd: msg.params?.cwd ?? process.cwd(),
+          mcp,
+          lastMindId: "",
+          cancelled: false,
+        });
       }
       sendAcp({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
       return;
     }
 
     if (msg.method === "session/prompt") {
-      const hold = process.env.INCARNAMIND_DRY_PROMPT_HOLD_FILE;
-      while (hold && existsSync(hold)) await new Promise((resolve) => setTimeout(resolve, 100));
-      const fault = process.env.INCARNAMIND_DRY_PROMPT_FAULT_FILE;
-      if (fault && existsSync(fault)) throw new Error("Usage limit reached for this model. Try again later.");
       const sessionId = msg.params?.sessionId;
       const session = sessions.get(sessionId);
+      if (session) session.cancelled = false;
+      const hold = process.env.INCARNAMIND_DRY_PROMPT_HOLD_FILE;
+      while (hold && existsSync(hold) && !session?.cancelled) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const fault = process.env.INCARNAMIND_DRY_PROMPT_FAULT_FILE;
+      if (fault && existsSync(fault)) throw new Error("Usage limit reached for this model. Try again later.");
       const promptText = extractPromptText(msg.params?.prompt);
-      if (session?.mcp) await handleNotePrompt(session, sessionId, promptText);
-      else await handleStandalonePrompt(session ?? { cwd: process.cwd() }, sessionId, promptText);
-      sendAcp({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      if (!session?.cancelled) {
+        if (session?.mcp) await handleNotePrompt(session, sessionId, promptText);
+        else await handleStandalonePrompt(session ?? { cwd: process.cwd() }, sessionId, promptText);
+      }
+      sendAcp({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { stopReason: session?.cancelled ? "cancelled" : "end_turn" },
+      });
       return;
     }
 
     if (msg.method === "session/cancel") {
+      const targetId = msg.params?.sessionId;
+      if (targetId && sessions.has(targetId)) {
+        sessions.get(targetId).cancelled = true;
+      } else {
+        for (const s of sessions.values()) s.cancelled = true;
+      }
       if (msg.id !== undefined) sendAcp({ jsonrpc: "2.0", id: msg.id, result: {} });
       return;
     }

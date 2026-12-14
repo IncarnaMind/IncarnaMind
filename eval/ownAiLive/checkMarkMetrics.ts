@@ -166,9 +166,29 @@ async function collectJsonlFiles(dir: string): Promise<string[]> {
   return files;
 }
 
+const PRELOADED_CHECK_RE = /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/g;
+
+const isToolNamed = (toolName: string, base: string): boolean =>
+  toolName === base || toolName.endsWith(`__${base}`);
+
+function collectPreloadedCheckStrings(value: unknown, out: string[]): void {
+  if (typeof value === "string") {
+    if (value.includes("<preloaded-check-data>")) out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectPreloadedCheckStrings(item, out);
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const field of Object.values(value)) collectPreloadedCheckStrings(field, out);
+  }
+}
+
 /**
  * Reads `request-traces` written during a Check run to report requests by Tool and the first
- * `check_mind_yourself` draw's sentence count and payload bytes (#4036).
+ * draw's sentence count and payload bytes — from either `check_mind_yourself` (background Check)
+ * or `<preloaded-check-data>` in `program.send` (Note's conversation Check) (#4036).
  */
 export async function readCheckTraceMetrics(
   runDataDir: string,
@@ -209,14 +229,38 @@ export async function readCheckTraceMetrics(
       } catch {
         continue;
       }
-      if (parsed.event !== "tool.end") continue;
       if (parsed.at && parsed.at < sinceIso) continue;
+      if (parsed.event === "program.send") {
+        const texts: string[] = [];
+        collectPreloadedCheckStrings(parsed.data, texts);
+        for (const text of texts) {
+          for (const match of text.matchAll(PRELOADED_CHECK_RE)) {
+            const jsonText = match[1];
+            if (!jsonText) continue;
+            try {
+              const payload = JSON.parse(jsonText) as { sentences?: unknown[] };
+              if (Array.isArray(payload.sentences) && payload.sentences.length > 0) {
+                firstDrawCandidates.push({
+                  at: parsed.at ?? "",
+                  sentences: payload.sentences.length,
+                  bytes: Buffer.byteLength(jsonText, "utf8"),
+                  wireBytes: Buffer.byteLength(match[0], "utf8"),
+                });
+              }
+            } catch {
+              // ignore malformed preloaded check block
+            }
+          }
+        }
+        continue;
+      }
+      if (parsed.event !== "tool.end") continue;
       const toolName = parsed.data?.name;
       if (!toolName) continue;
       requestsByTool[toolName] = (requestsByTool[toolName] ?? 0) + 1;
 
       if (
-        toolName === "report_check" &&
+        isToolNamed(toolName, "report_check") &&
         parsed.data?.ok === true &&
         parsed.at &&
         startedAtMs !== undefined
@@ -227,7 +271,7 @@ export async function readCheckTraceMetrics(
         }
       }
 
-      if (toolName === "check_mind_yourself" && parsed.data?.ok === true) {
+      if (isToolNamed(toolName, "check_mind_yourself") && parsed.data?.ok === true) {
         type DrawPayload = { sentences?: unknown[] };
         const rawResult = parsed.data.result as
           | ({

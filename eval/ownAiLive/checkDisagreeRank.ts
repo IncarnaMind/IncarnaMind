@@ -21,8 +21,6 @@ import {
   type Document,
   MIND_CONTENT_FIELD,
   type MindContentSnapshot,
-  type NoteTurnEvent,
-  type OwnAiCheckEnd,
 } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
@@ -31,20 +29,17 @@ import { boundedQuote } from "../../src/shared/claimParts";
 import { xlsxOf } from "../../tests/helpers/office";
 import {
   type CheckOneAskRecord,
-  chooseAllowOnce,
   readWireLines,
   sumTokensFromWire,
   waitForDocumentsReady,
-  waitWithTimeout,
 } from "./checkOne";
 import type { LiveProgramId, PromptLang } from "./fixtures";
+import type { LiveConversationMode, LiveCoreHost } from "./hostTypes";
 import {
-  applyVerifiedNoteMode,
-  type LiveConversationMode,
-  type LiveCoreHost,
-  pressNoteCheck,
-  toNoteMode,
-} from "./hostTypes";
+  prepareWholeNoteCheck,
+  runWholeNoteCheck,
+  wholeNoteCheckFailureMessage,
+} from "./wholeNoteCheck";
 
 const mindSchema = getSchema(noteExtensions());
 
@@ -828,126 +823,31 @@ export async function runCheckDisagreeRank(options: {
     seedDoc.destroy();
   }
 
-  const noteMode = options.mode ? toNoteMode(options.mode) : undefined;
-  let acpPairingId: string | null = null;
-  let requestModel: string | undefined;
-  if (!options.sealedCheck) {
-    const agents = await host.listNoteAgents(mindId);
-    const pairing = agents.find((a) => String(a.client) === options.programId) ?? agents[0];
-    if (pairing) acpPairingId = pairing.id;
-    const modelInfo = await host.noteModels(mindId, null);
-    if (noteMode !== undefined && options.mode !== undefined) {
-      await applyVerifiedNoteMode(
-        host,
-        mindId,
-        options.programId,
-        options.mode,
-        noteMode,
-        modelInfo,
-      );
-    }
-    if (options.model && options.programId !== "goose") {
-      const matched = modelInfo.models.find(
-        (m) => m.value === options.model || m.resolvedModel === options.model,
-      );
-      if (matched) requestModel = matched.value;
-    }
-  }
+  const checkSetup = await prepareWholeNoteCheck({
+    host,
+    mindId,
+    programId: options.programId,
+    sealedCheck: options.sealedCheck,
+    ...(options.mode && { mode: options.mode }),
+    ...(options.model && { model: options.model }),
+  });
 
-  const errors: string[] = [];
-  const asks: CheckOneAskRecord[] = [];
   const wireStart = (await readWireLines(wireOut)).length;
   const t0 = Date.now();
-
-  if (options.sealedCheck) {
-    let resolveEnd: ((end: OwnAiCheckEnd) => void) | null = null;
-    const endPromise = new Promise<OwnAiCheckEnd>((resolve) => {
-      resolveEnd = resolve;
-    });
-    const unsub = await host.onOwnCheck((end) => {
-      if (end.mindId === mindId) resolveEnd?.(end);
-    });
-    try {
-      const start = await host.checkItem({ item: { kind: "note", mindId } });
-      if (start.kind !== "own-ai" || start.start.kind !== "started") {
-        errors.push(`Whole-Note checkItem did not start own-AI run: ${JSON.stringify(start)}`);
-      } else {
-        const waited = await waitWithTimeout(endPromise, timeoutMs);
-        if (waited.status === "timeout") {
-          errors.push(`Whole-Note check timed out after ${Math.round(timeoutMs / 1000)}s`);
-        } else if (waited.value.outcome !== "landed") {
-          errors.push(`Whole-Note check ended with outcome=${waited.value.outcome}`);
-        }
-      }
-    } finally {
-      unsub();
-    }
-  } else if (!acpPairingId) {
-    errors.push(`No hosted Note agent found for ${options.programId}`);
-  } else {
-    let activeConversationId: string | null = null;
-    let activeTurnId: string | null = null;
-    const answeredIds = new Set<string>();
-    const buffered: NoteTurnEvent[] = [];
-    let resolveDone: ((ev: NoteTurnEvent) => void) | null = null;
-    const donePromise = new Promise<NoteTurnEvent>((resolve) => {
-      resolveDone = resolve;
-    });
-    const answerQuestions = (ev: NoteTurnEvent) => {
-      for (const q of ev.questions) {
-        if (answeredIds.has(q.id)) continue;
-        answeredIds.add(q.id);
-        const chosen = chooseAllowOnce(q);
-        asks.push({
-          id: q.id,
-          action: `${q.action.kind}${q.action.value ? `:${q.action.value}` : ""}`,
-          answers: q.answers,
-          chosen,
-        });
-        void host.answerInNote(ev.conversationId, q.id, chosen).catch((err) => {
-          errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
-        });
-      }
-    };
-    const processEvent = (ev: NoteTurnEvent) => {
-      if (ev.turnId !== activeTurnId) return;
-      answerQuestions(ev);
-      if (ev.state !== "working") resolveDone?.(ev);
-    };
-    const unsub = await host.onNoteTurn((ev) => {
-      if (!activeTurnId) {
-        if (!activeConversationId || ev.conversationId === activeConversationId)
-          answerQuestions(ev);
-        buffered.push(ev);
-        return;
-      }
-      processEvent(ev);
-    });
-    try {
-      const start = await pressNoteCheck(host, mindId, acpPairingId, {
-        ...(noteMode !== undefined && { mode: noteMode }),
-        ...(requestModel && { model: requestModel }),
-      });
-      if (start.kind !== "started") {
-        errors.push(`Whole-Note ${start.error}`);
-      } else {
-        activeConversationId = start.conversationId;
-        activeTurnId = start.turnId;
-        for (const ev of buffered) processEvent(ev);
-        buffered.length = 0;
-        const nowEv = await host.noteTurnNow(start.conversationId);
-        if (nowEv) processEvent(nowEv);
-        const waited = await waitWithTimeout(donePromise, timeoutMs);
-        if (waited.status === "timeout") {
-          errors.push(`Whole-Note check timed out after ${Math.round(timeoutMs / 1000)}s`);
-        } else if (waited.value.state !== "landed") {
-          errors.push(`Whole-Note check ended with state=${waited.value.state}`);
-        }
-      }
-    } finally {
-      unsub();
-    }
-  }
+  const wholeOutcome = await runWholeNoteCheck({
+    host,
+    mindId,
+    programId: options.programId,
+    sealedCheck: options.sealedCheck,
+    setup: checkSetup,
+    ...(options.mode && { mode: options.mode }),
+    ...(options.model && { model: options.model }),
+    timeoutMs,
+  });
+  const errors: string[] = [...wholeOutcome.errors];
+  const wholeFailure = wholeNoteCheckFailureMessage(wholeOutcome);
+  if (wholeFailure) errors.push(wholeFailure);
+  const asks: CheckOneAskRecord[] = [...wholeOutcome.asks];
 
   const wallSec = Math.round(((Date.now() - t0) / 1000) * 10) / 10;
   const wireSlice = (await readWireLines(wireOut)).slice(wireStart);
