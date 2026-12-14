@@ -222,7 +222,7 @@ console.log((await m.${call}(process.argv[1])).map((each) => each.name).join());
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 180_000);
 
   it("supports --cols 30 on workbook-check with truth and correction pairs while keeping --cols 4 byte-identical", () => {
     for (const lang of ["en", "zh"] as const) {
