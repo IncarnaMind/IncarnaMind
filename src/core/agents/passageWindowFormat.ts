@@ -1,0 +1,202 @@
+import { matchingTerms } from "../answers/citing";
+import type { Citation, CitationLocation } from "../api";
+import type { WindowedPassage } from "../documents/search";
+import type { AgentPassage } from "./access";
+import {
+  formatCitedTimedText,
+  formatCitedWindow,
+  type PassageCiteRegistry,
+  type PassagePlace,
+} from "./passageCites";
+
+export const PASSAGE_CHARS = 1200;
+
+export const isLocatedCitation = (citation: Citation | null | undefined): citation is Citation =>
+  citation != null &&
+  (citation.check === "found" ||
+    (citation.check === "cant-check" && citation.checkReason === "unsure-word"));
+
+/** The quote a window is centred on: an unsure-word quote already inside the first window keeps the start. */
+export const windowQuoteOf = (text: string, citation: Citation | null): string | null => {
+  if (!citation) return null;
+  if (citation.check === "found") return citation.quote;
+  const at = text.indexOf(citation.quote);
+  return at >= 0 && at + citation.quote.length <= PASSAGE_CHARS ? null : citation.quote;
+};
+
+/** The part of a Passage's text an agent gets: all of it, or `PASSAGE_CHARS` around `quote`. */
+export function excerptWindow(text: string, quote: string | null) {
+  if (text.length <= PASSAGE_CHARS) return { start: 0, end: text.length };
+  const at = quote ? Math.max(0, text.indexOf(quote)) : 0;
+  const centre = at + (quote?.length ?? 0) / 2;
+  const start = Math.max(
+    0,
+    Math.min(text.length - PASSAGE_CHARS, Math.round(centre - PASSAGE_CHARS / 2)),
+  );
+  return { start, end: start + PASSAGE_CHARS };
+}
+
+export function excerpt(text: string, quote: string | null): string {
+  const { start, end } = excerptWindow(text, quote);
+  if (start === 0 && end === text.length) return text;
+  return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
+}
+
+export interface PassageWindowFormatterDeps {
+  passageReading(
+    passage: WindowedPassage,
+    window: { start: number; end: number },
+  ): { location: string | null; timedText?: string };
+  notCited(passageId: string): boolean;
+  indexPassage(
+    pairingId: string,
+    passageId: string,
+    contentHash: string,
+    text: string,
+    place: PassagePlace,
+  ): ReturnType<PassageCiteRegistry["indexPassage"]>;
+  placeOf(passage: WindowedPassage): PassagePlace;
+  bestSentence(text: string, terms: readonly string[]): string | null;
+  citeSentence(passage: WindowedPassage, sentence: string | null): Citation | null;
+  label(
+    location: CitationLocation | null,
+    pageFrom: number | null,
+    pageTo: number | null,
+    documentId: string,
+    quote: string,
+  ): string | null;
+}
+
+/** Formats one Passage window for an agent result, attaching sentence cite handles when cited (#4232). */
+export function formatAgentPassageWindow(
+  deps: PassageWindowFormatterDeps,
+  pairingId: string,
+  passage: WindowedPassage,
+  window: { start: number; end: number },
+  cited: boolean,
+  foundLocation?: string | null,
+  rawTextShown?: string,
+): AgentPassage {
+  const reading = deps.passageReading(passage, window);
+  let textShown =
+    rawTextShown ??
+    (window.start === 0 && window.end === passage.text.length
+      ? passage.text
+      : `${window.start > 0 ? "…" : ""}${passage.text.slice(window.start, window.end).trim()}${window.end < passage.text.length ? "…" : ""}`);
+  let timedShown = reading.timedText;
+  if (cited && !deps.notCited(passage.passageId)) {
+    const indexed = deps.indexPassage(
+      pairingId,
+      passage.passageId,
+      passage.contentHash,
+      passage.text,
+      deps.placeOf(passage),
+    );
+    textShown = formatCitedWindow(passage.text, window.start, window.end, indexed, true);
+    if (timedShown !== undefined) {
+      timedShown = formatCitedTimedText(timedShown, indexed);
+    }
+  }
+  return {
+    passageId: passage.passageId,
+    documentId: passage.documentId,
+    document: passage.documentName,
+    ...(timedShown !== undefined && { timedText: timedShown }),
+    location: foundLocation !== undefined ? foundLocation : reading.location,
+    text: textShown,
+  };
+}
+
+/** Formats a Passage as a search result around `quote` or the best matching sentence. */
+export function formatSearchPassage(
+  deps: PassageWindowFormatterDeps,
+  pairingId: string,
+  passage: WindowedPassage,
+  terms: readonly string[],
+  cited: boolean,
+  quote?: string,
+  ownStart = 0,
+  best?: Citation | null,
+): AgentPassage {
+  const trimmed = ownStart > 0 && ownStart < passage.text.length;
+  const own = trimmed ? passage.text.slice(ownStart) : passage.text;
+  const quoted = quote === undefined ? null : deps.citeSentence(passage, quote);
+  const known = !trimmed && best !== undefined;
+  const ownSentence = isLocatedCitation(quoted) || known ? null : deps.bestSentence(own, terms);
+  const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
+  const citation = isLocatedCitation(quoted)
+    ? quoted
+    : known
+      ? best
+      : deps.citeSentence(passage, ownMatch ? ownSentence : deps.bestSentence(passage.text, terms));
+  const found = isLocatedCitation(citation) ? citation : null;
+  const useOwn = trimmed && !isLocatedCitation(quoted) && ownMatch;
+  const shownSource = useOwn ? own : passage.text;
+  const windowQuote = windowQuoteOf(shownSource, found);
+  const subWindow = excerptWindow(shownSource, windowQuote);
+  const window = useOwn
+    ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
+    : subWindow;
+  return formatAgentPassageWindow(
+    deps,
+    pairingId,
+    passage,
+    window,
+    cited,
+    found
+      ? deps.label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
+      : undefined,
+    excerpt(shownSource, windowQuote),
+  );
+}
+
+/** Window and Citation label for a Passage's best-matching sentence in a Check task. */
+export function searchPassageWindow(
+  deps: PassageWindowFormatterDeps,
+  passage: WindowedPassage,
+  terms: readonly string[],
+): { start: number; end: number; location: string | null | undefined } {
+  const citation = deps.citeSentence(passage, deps.bestSentence(passage.text, terms));
+  const found = isLocatedCitation(citation) ? citation : null;
+  return {
+    ...excerptWindow(passage.text, windowQuoteOf(passage.text, found)),
+    location: found
+      ? deps.label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
+      : undefined,
+  };
+}
+
+/** Binds Passage window and search formatting to one `createAgentAccess` instance (#4232). */
+export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
+  return {
+    formatPassageWindow: (
+      pairing: { id: string },
+      passage: WindowedPassage,
+      window: { start: number; end: number },
+      cited: boolean,
+      foundLocation?: string | null,
+      rawTextShown?: string,
+    ): AgentPassage =>
+      formatAgentPassageWindow(
+        deps,
+        pairing.id,
+        passage,
+        window,
+        cited,
+        foundLocation,
+        rawTextShown,
+      ),
+    asResult: (
+      pairing: { id: string },
+      passage: WindowedPassage,
+      terms: readonly string[],
+      cited: boolean,
+      quote?: string,
+      ownStart = 0,
+      best?: Citation | null,
+    ): AgentPassage =>
+      formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
+    windowFor: (passage: WindowedPassage, terms: readonly string[]) =>
+      searchPassageWindow(deps, passage, terms),
+  };
+}

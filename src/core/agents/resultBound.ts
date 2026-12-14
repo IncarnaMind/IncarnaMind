@@ -14,8 +14,9 @@ export {
   RESULT_BYTES,
   RESULT_TOKENS,
   type ResultBound,
+  requestBytesFor,
   resultBoundFor,
-  transcriptPreloadBoundFor,
+  transcriptPreloadBytesFor,
 } from "./hostResultLimits";
 
 /**

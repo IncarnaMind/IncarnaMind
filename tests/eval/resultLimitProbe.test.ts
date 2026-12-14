@@ -172,6 +172,23 @@ describe("resultLimitProbe (#4339)", () => {
     );
   });
 
+  it("cuts a request at its bytes even where tool results are cut in characters (#4341)", async () => {
+    const summary = await runResultLimitProbe({
+      dryRun: true,
+      formats: ["request"],
+      kinds: ["chinese"],
+      dryRunCutUnit: "chars",
+      dryRunRequestLimit: 100_000,
+      dryRunRequestOver: "cut",
+      quiet: true,
+    });
+    const verdicts = Object.fromEntries(summary.results.map((row) => [row.caseId, row.verdict]));
+    expect(verdicts).toMatchObject({
+      "chinese-request-64k": "whole",
+      "chinese-request-128k": "cut",
+    });
+  });
+
   it("reports the request Claude Code's stand-in refused, with its words (#4341)", async () => {
     const summary = await runResultLimitProbe({
       dryRun: true,

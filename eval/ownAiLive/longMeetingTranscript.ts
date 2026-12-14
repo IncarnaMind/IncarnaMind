@@ -160,6 +160,9 @@ function seeded(seed: number): () => number {
 
 const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
+/** The fewest lines that hold each fact in a third of its own, on its own side: a short run too. */
+const FACT_LINES = 8;
+
 export function longMeetingTranscript(minutes: number): LongMeetingTranscript {
   const random = seeded(4341 + minutes);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)] as T;
@@ -169,7 +172,7 @@ export function longMeetingTranscript(minutes: number): LongMeetingTranscript {
   let words = 0;
   let topic = pick(TOPICS);
   const lastTemplate = { me: -1, them: -1 };
-  while (words < targetWords) {
+  while (words < targetWords || lines.length < FACT_LINES) {
     const index = lines.length;
     if (index % 12 === 0) topic = pick(TOPICS);
     const self = PEOPLE[Math.floor(index / 2) % PEOPLE.length] ?? "Priya";

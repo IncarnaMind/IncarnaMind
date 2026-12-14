@@ -42,6 +42,7 @@ import {
   workbookRowsApplying,
   workbookSkipKey,
 } from "../../../shared/workbookTable";
+import { workbookTakeCount } from "../../agents/workbookPageSize";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
@@ -92,13 +93,7 @@ import {
   type VerifiedStanding,
 } from "./outsideCache";
 import { outsidePendingMark } from "./outsideMark";
-import {
-  confirmOutsideVerdict,
-  evidenceFallbackFor,
-  otherwiseQuotesOf,
-  reportedResult,
-  workedResult,
-} from "./outsideResult";
+import { otherwiseQuotesOf, resolveOutsideSentenceResult } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import type { OfferedEntry, ReferenceQuestions } from "./referenceEntries";
 import {
@@ -251,6 +246,8 @@ export const newCheckNumbering = (): CheckNumbering => ({
 export interface CheckDraw {
   share: CheckShare;
   most: number;
+  /** Per-cell workbook page cap, used instead of `most` on per-cell workbooks (#4232). */
+  workbookMost?: number;
   /** Sentence line ids placed first in the draw, such as sentences to report again (#4057). */
   prioritize?: ReadonlySet<string>;
   /** Draw only these sentence line ids after sizing a page from a peek (#4057). */
@@ -1505,10 +1502,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           draw && !narrow && draw.taskSuffix === undefined
             ? besideReferences(note.references(), draw.share, open, unheld, notHeld, lineId)
             : { lines: notHeld, offer: null };
-        const sentences = draw ? beside.lines.slice(0, draw.most) : open;
-        const offer = sentences.length > 0 ? beside.offer : null;
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
+        const takeCount = draw
+          ? perCellWorkbook && !draw.onlyIds
+            ? workbookTakeCount(
+                beside.lines,
+                lines,
+                draw.workbookMost ?? draw.most,
+                (item) => contextOf(item.element).cell,
+              )
+            : draw.most
+          : beside.lines.length;
+        const sentences = draw ? beside.lines.slice(0, takeCount) : open;
+        const offer = sentences.length > 0 ? beside.offer : null;
         const sentenceContexts = sentences.map((sentence) => contextOf(sentence.element));
         const contextKeys = sentenceContexts.map(contextKeyOf);
         const contextKeyBySentence = new Map(
@@ -2314,47 +2321,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               }
               continue;
             }
-            const item = decision.entry;
-            // A file cited by path is evidence for the sentence that cites it alone (#3509).
-            const citesItself = new Set(sentence.cited.map((quote) => quote.documentId));
-            const evidence = item.evidence.filter(
-              (citation) =>
-                scope.documentIds.has(citation.documentId) ||
-                (citesItself.has(citation.documentId) && options.citedOutside(citation.documentId)),
-            );
-            const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
-              item,
-              each.otherwise,
-              evidence,
-            );
-            const fallback = evidenceFallbackFor(
-              confirmedItem,
-              evidence,
-              scope.documentIds,
-              scope.scopeAllDocumentIds,
-              citesItself,
-              options.citedOutside,
-            );
             const values =
               sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
-            const result = worked
-              ? workedResult(
-                  confirmedItem,
-                  worked,
-                  evidence,
-                  sentence.said.length,
-                  values,
-                  libraryVersions,
-                  fallback,
-                )
-              : reportedResult(
-                  confirmedItem,
-                  evidence,
-                  sentence.said.length,
-                  values,
-                  libraryVersions,
-                  fallback,
-                );
+            const { confirmedItem, confirmedOtherwise, result } = resolveOutsideSentenceResult({
+              item: decision.entry,
+              otherwise: each.otherwise,
+              worked,
+              scopeDocumentIds: scope.documentIds,
+              scopeAllDocumentIds: scope.scopeAllDocumentIds,
+              citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
+              citedOutside: options.citedOutside,
+              length: sentence.said.length,
+              values,
+              libraryVersions,
+            });
             const workbookItem =
               sentence.inWorkbookCell && handoutEval
                 ? handoutEval.items.get(

@@ -140,23 +140,6 @@ export function unverifiedReplyCitation(
   };
 }
 
-export const isLocatedCitation = (citation: Citation | null | undefined): citation is Citation =>
-  citation != null &&
-  (citation.check === "found" ||
-    (citation.check === "cant-check" && citation.checkReason === "unsure-word"));
-
-/** The quote a window is centred on: an unsure-word quote already inside the first window keeps the start. */
-export const windowQuoteOf = (
-  text: string,
-  citation: Citation | null,
-  limit: number,
-): string | null => {
-  if (!citation) return null;
-  if (citation.check === "found") return citation.quote;
-  const at = text.indexOf(citation.quote);
-  return at >= 0 && at + citation.quote.length <= limit ? null : citation.quote;
-};
-
 /** Scan places on `cant-check` check results whose page images should be queued (`citationsMade`, #4346). */
 export const cantCheckScanPlaces = (
   judged: readonly {
