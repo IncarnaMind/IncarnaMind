@@ -1172,7 +1172,11 @@ describe("Note-conversation small first draw (#4036)", () => {
     const sentences = Array.from({ length: 120 }, (_, i) => sentenceEn(i + 1));
     const ctx = await setupConversationNote(run.adapter, { sentences });
     try {
-      const start = await ctx.core.askInNote({ mindId: ctx.mindId, words: "Check this Note." });
+      const start = await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        words: "Check this Note.",
+        purpose: { kind: "check" },
+      });
       await page1Done.at;
       await ctx.core.stopInNote(convOf(start));
       expect((await ctx.ended(1))?.state).toBe("stopped");
@@ -1181,7 +1185,8 @@ describe("Note-conversation small first draw (#4036)", () => {
       await ctx.core.askInNote({
         mindId: ctx.mindId,
         conversationId: convOf(start),
-        words: "Check this Note.",
+        words: "Check.",
+        purpose: { kind: "check" },
       });
       expect((await ctx.ended(2, 60_000))?.state).toBe("landed");
       expect(run.failure()).toBeNull();
@@ -1226,7 +1231,11 @@ describe("Note-conversation small first draw (#4036)", () => {
     const sentences = Array.from({ length: 20 }, (_, i) => sentenceEn(i + 1));
     const ctx = await setupConversationNote(run.adapter, { sentences });
     try {
-      const start = await ctx.core.askInNote({ mindId: ctx.mindId, words: "Check this Note." });
+      const start = await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        words: "Check this Note.",
+        purpose: { kind: "check" },
+      });
       const end1 = await ctx.ended(1);
       expect(end1?.state).toBe("landed");
       expect(end1?.problem).toBe("timeout");
@@ -1235,7 +1244,8 @@ describe("Note-conversation small first draw (#4036)", () => {
       await ctx.core.askInNote({
         mindId: ctx.mindId,
         conversationId: convOf(start),
-        words: "Check this Note.",
+        words: "Check.",
+        purpose: { kind: "check" },
       });
       expect((await ctx.ended(2))?.state).toBe("landed");
       expect(run.failure()).toBeNull();
@@ -1302,16 +1312,21 @@ describe("Note-conversation small first draw (#4036)", () => {
       extraReportLines: added,
     });
     try {
-      const start = await ctx.core.askInNote({ mindId: ctx.mindId, words: "Check this Note." });
+      const start = await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        words: "Check this Note.",
+        purpose: { kind: "check" },
+      });
       await after93.at;
       await ctx.core.stopInNote(convOf(start));
       expect((await ctx.ended(1, 60_000))?.state).toBe("stopped");
       expect((await ctx.counts()).supported).toBe(93);
 
+      const beforeButton = ctx.checkEnds.length;
       const btn = await ctx.core.checkWithOwnAi(ctx.mindId);
       expect(btn.kind).toBe("started");
-      await expect.poll(() => ctx.checkEnds.length, { timeout: 60_000 }).toBe(1);
-      expect(ctx.checkEnds[0]?.outcome).toBe("landed");
+      await expect.poll(() => ctx.checkEnds.length, { timeout: 60_000 }).toBe(beforeButton + 1);
+      expect(ctx.checkEnds[beforeButton]?.outcome).toBe("landed");
       expect((await ctx.counts()).supported).toBe(200);
 
       editMind(ctx.mindClient, (blocks) => [...blocks, ...added.map((s) => note(s))]);
@@ -1320,7 +1335,8 @@ describe("Note-conversation small first draw (#4036)", () => {
       await ctx.core.askInNote({
         mindId: ctx.mindId,
         conversationId: convOf(start),
-        words: "Check this Note.",
+        words: "Check.",
+        purpose: { kind: "check" },
       });
       expect((await ctx.ended(2, 60_000))?.state).toBe("landed");
       expect(run.failure()).toBeNull();
@@ -1333,9 +1349,9 @@ describe("Note-conversation small first draw (#4036)", () => {
     }
   }, 120_000);
 
-  // Follow-up Case 4: "Carry on checking." after 93 of 200 reported -> first page 3, then up to 90 (replaces #4390's "20 left on one page").
-  // protects="Carry on checking." after 93 of 200 reported gets first page 3 then 90 then 14 instead of 90 on page 1 (#4036); fails_when=carry-on turn hands 90 on page 1
-  it("Follow-up Case 4: hands 3 then up to 90 on 'Carry on checking.' after 93 of 200 reported", async () => {
+  // Follow-up Case 4: A Check request by its mark (purpose: check) in a later turn after 93 of 200 reported -> first page 3, then up to 90, then the rest (replaces #4390's "20 left on one page").
+  // protects=a later Check request marked with purpose check after 93 of 200 reported gets first page 3 then 90 then 14 instead of 90 on page 1 (#4036); fails_when=marked later Check turn hands 90 on page 1
+  it("Follow-up Case 4: hands 3 then up to 90 on a marked Check request after 93 of 200 reported", async () => {
     let turn = 0;
     let turn1Page1 = 0;
     let turn1Page2 = 0;
@@ -1364,13 +1380,81 @@ describe("Note-conversation small first draw (#4036)", () => {
         task = next.task ?? "";
         sentences = next.sentences ?? [];
       }
-      return { kind: "finished", reply: "Carried on and finished." };
+      return { kind: "finished", reply: "Finished marked later Check." };
     });
 
     const sentences = Array.from({ length: 200 }, (_, i) => sentenceEn(i + 1));
     const ctx = await setupConversationNote(run.adapter, { sentences });
     try {
-      const start = await ctx.core.askInNote({ mindId: ctx.mindId, words: "Check this Note." });
+      const start = await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        words: "Check this Note.",
+        purpose: { kind: "check" },
+      });
+      expect((await ctx.ended(1, 60_000))?.state).toBe("landed");
+      expect(turn1Page1).toBe(3);
+      expect(turn1Page2).toBe(90);
+      expect((await ctx.counts()).supported).toBe(93);
+
+      await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        conversationId: convOf(start),
+        words: "Check.",
+        purpose: { kind: "check" },
+      });
+      expect((await ctx.ended(2, 60_000))?.state).toBe("landed");
+      expect(run.failure()).toBeNull();
+      expect(turn2Pages).toEqual([3, 90, 14]);
+      const final = await ctx.counts();
+      expect(final.supported).toBe(200);
+      expect(final.notChecked).toBe(0);
+    } finally {
+      ctx.cleanup();
+    }
+  }, 120_000);
+
+  // Follow-up Case 4b: Typed "Carry on checking." after 93 of 200 reported (not marked purpose: check) keeps a full page of up to 90, pinning looksLikeWholeNoteCheck against accidental widening.
+  // protects=typed "Carry on checking." without purpose check is not treated as a Check request and gets up to 90 on page 1 (#4036); fails_when=word matching widens to match carry-on phrases and shrinks page 1 to 3
+  it("Follow-up Case 4b: keeps up to 90 on page 1 for typed 'Carry on checking.' after 93 of 200 reported", async () => {
+    let turn = 0;
+    let turn1Page1 = 0;
+    let turn1Page2 = 0;
+    const turn2Pages: number[] = [];
+
+    const run = makeRunner(async (agent, request) => {
+      turn += 1;
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const cites = new Map<string, string>();
+      const first = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      if (turn === 1) {
+        turn1Page1 = first.sentences.length;
+        const after1 = await reportSupported(agent, mindId, first.task, first.sentences, cites);
+        const page2 = after1.sentences ?? [];
+        turn1Page2 = page2.length;
+        await reportSupported(agent, mindId, after1.task ?? "", page2, cites);
+        return { kind: "finished", reply: "Reported first 93." };
+      }
+      let task = first.task;
+      let sentences = first.sentences;
+      while (sentences.length > 0) {
+        turn2Pages.push(sentences.length);
+        const next = await reportSupported(agent, mindId, task, sentences, cites);
+        task = next.task ?? "";
+        sentences = next.sentences ?? [];
+      }
+      return { kind: "finished", reply: "Carried on with full pages." };
+    });
+
+    const sentences = Array.from({ length: 200 }, (_, i) => sentenceEn(i + 1));
+    const ctx = await setupConversationNote(run.adapter, { sentences });
+    try {
+      const start = await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        words: "Check this Note.",
+        purpose: { kind: "check" },
+      });
       expect((await ctx.ended(1, 60_000))?.state).toBe("landed");
       expect(turn1Page1).toBe(3);
       expect(turn1Page2).toBe(90);
@@ -1383,7 +1467,7 @@ describe("Note-conversation small first draw (#4036)", () => {
       });
       expect((await ctx.ended(2, 60_000))?.state).toBe("landed");
       expect(run.failure()).toBeNull();
-      expect(turn2Pages).toEqual([3, 90, 14]);
+      expect(turn2Pages).toEqual([90, 17]);
       const final = await ctx.counts();
       expect(final.supported).toBe(200);
       expect(final.notChecked).toBe(0);
@@ -1453,7 +1537,11 @@ describe("Note-conversation small first draw (#4036)", () => {
     const sentences = Array.from({ length: 40 }, (_, i) => sentenceEn(i + 1));
     const ctx = await setupConversationNote(run.adapter, { sentences });
     try {
-      const start = await ctx.core.askInNote({ mindId: ctx.mindId, words: "Check this Note." });
+      const start = await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        words: "Check this Note.",
+        purpose: { kind: "check" },
+      });
       expect((await ctx.ended(1))?.state).toBe("landed");
       expect((await ctx.counts()).supported).toBe(3);
 
@@ -1470,7 +1558,8 @@ describe("Note-conversation small first draw (#4036)", () => {
       await ctx.core.askInNote({
         mindId: ctx.mindId,
         conversationId: convOf(start),
-        words: "Carry on checking.",
+        words: "Check.",
+        purpose: { kind: "check" },
       });
       expect((await ctx.ended(3))?.state).toBe("landed");
       expect((await ctx.counts()).supported).toBe(40);

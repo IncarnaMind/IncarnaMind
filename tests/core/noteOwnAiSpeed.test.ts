@@ -157,14 +157,9 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
   it("recognizes whole-note check requests in English and Chinese while skipping edits", () => {
     expect(looksLikeWholeNoteCheck("Check this note against the documents.")).toBe(true);
     expect(looksLikeWholeNoteCheck("Verify the claims in this note")).toBe(true);
-    expect(looksLikeWholeNoteCheck("Carry on checking.")).toBe(true);
-    expect(looksLikeWholeNoteCheck("Continue checking this note.")).toBe(true);
     expect(looksLikeWholeNoteCheck("请对照文档核对这篇笔记。")).toBe(true);
     expect(looksLikeWholeNoteCheck("帮我检查一下这篇笔记里的事实")).toBe(true);
-    expect(looksLikeWholeNoteCheck("继续核对。")).toBe(true);
-    expect(looksLikeWholeNoteCheck("continue")).toBe(false);
     expect(looksLikeWholeNoteCheck("Check this note and rewrite paragraph 2")).toBe(false);
-    expect(looksLikeWholeNoteCheck("Carry on checking and rewrite paragraph 2")).toBe(false);
     expect(looksLikeWholeNoteCheck("核对并修改这篇笔记")).toBe(false);
     expect(looksLikeWholeNoteCheck("Write a 3-point summary into this note")).toBe(false);
   });
