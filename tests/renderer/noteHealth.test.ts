@@ -1,5 +1,6 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { everySentence } from "../../src/core/answers/checks/sentences";
@@ -23,12 +24,14 @@ import {
   healthSummary,
   type NoteHealth,
   noteHealth,
+  sentencesToCheck,
 } from "../../src/renderer/src/editor/healthCounts";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { KeptMark } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { sentenceKey } from "../../src/shared/mindCheck";
 import { countSentence, emptyHealth } from "../../src/shared/noteHealth";
+import { leftOutKeys } from "../../src/shared/referenceEntries";
 import type { Verification } from "../../src/shared/verification";
 import {
   resolveWorkbookBasis,
@@ -388,6 +391,45 @@ describe("A Mind's health", () => {
 
     expect(healthOf(doc).toCheck).toHaveLength(3);
     expect(healthOf(doc, { skipped: [sentenceKey(opinion)] }).toCheck).toHaveLength(2);
+  });
+
+  // protects=a line a check left out with its Block is left out there alone, and only while that Block is an entry of a reference list; a sentence still names the top-level Block it sits in, a table's for a cell (#4244); fails_when=the same words in another Block are left out too, a Block that is no entry stays left out by its key, or a cell's sentence names its cell, so a reply's table counts nothing left to check
+  test("a line left out with its Block is left out there alone, and a cell's sentence names its table (#4244)", () => {
+    const said = "Aldridge, A. (2001). Coastal Sediment Record. Maritime Press, 14(2), 45-62.";
+    const next = "Bhatia, B. (2004). Harbour Dredging Survey. Ocean Journal, 8(1), 10-22.";
+    const block = (id: string, words: string) => ({
+      type: "paragraph",
+      attrs: { id },
+      content: [text(words)],
+    });
+    const doc = docOf(
+      block("body", said),
+      { ...table(block("cell", said)), attrs: { id: "t1" } },
+      { ...heading("References"), attrs: { level: 2, id: "references" } },
+      block("e1", said),
+      block("e2", next),
+    );
+    const state = EditorState.create({ doc });
+    /**
+     * The keys a check leaves `said` out by: in the Block `id`, as an answer about the reference
+     * list writes them, or by its lines' words alone, as main's check does.
+     */
+    const keys = (id: string | null) => {
+      const lines = sentencesToCheck(state)
+        .filter(({ blockId }) => blockId === "body")
+        .map(({ text: words }) => sentenceKey(words));
+      return id === null ? lines : leftOutKeys(id, said, lines);
+    };
+    const places = (...skipped: string[]) => [
+      ...new Set(sentencesToCheck(state, new Set(skipped)).map(({ blockId }) => blockId)),
+    ];
+
+    expect(places()).toEqual(["body", "t1", "e1", "e2"]);
+    expect(places(...keys("e1"))).toEqual(["body", "t1", "e2"]);
+    expect(places(...keys("cell"))).toEqual(["body", "t1", "e1", "e2"]);
+    expect(places(...keys("body"))).toEqual(["body", "t1", "e1", "e2"]);
+    // By its words alone a line is left out everywhere, but for a cell's figure.
+    expect(places(...keys(null))).toEqual(["t1", "e2"]);
   });
 
   test("a sentence the last whole-Mind check didn't examine is still to check, and counted as not examined until a check marks it (#1682)", () => {

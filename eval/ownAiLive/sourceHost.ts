@@ -77,6 +77,7 @@ export interface SourceHostOptions {
   tapCommand: string;
   timeoutMs: number;
   enableSeededMeetings?: boolean;
+  workbookCellPageCap?: number;
 }
 
 export async function openSourceHost(options: SourceHostOptions): Promise<LiveCoreHost> {
@@ -161,6 +162,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     build: "tests",
     requestTraces: createRequestTraceStore(dataDir, traceLog),
     traceAllOwnAiPrograms: true,
+    ...(options.workbookCellPageCap !== undefined && {
+      workbookCellPageCap: options.workbookCellPageCap,
+    }),
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Live Eval",
     keychain: createMemoryKeychain(),
@@ -259,6 +263,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     async setOwnAiProgram(client: AgentClientId, enabled: boolean) {
       await core.setOwnAiProgram(client, enabled);
     },
+    connectAgent: (input) => core.connectAgent(input),
     async setCustomAcpCommand(command: string) {
       const fn = dynamicCore.setCustomAcpCommand;
       if (typeof fn !== "function") {
@@ -294,12 +299,18 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       const snapshots = await core.readMindContents([mindId]);
       return snapshots[0] ?? null;
     },
+    async readFileCheckState(documentId) {
+      return (await core.readCheckDoc({ kind: "file", documentId }))?.state ?? null;
+    },
     applyMindUpdate: (mindId, update) => core.applyMindUpdate(mindId, update),
     async onNoteTurn(listener: (event: NoteTurnEvent) => void) {
       return core.on("agents.noteTurn", listener);
     },
     searchPassages: (query, opts) => core.searchPassages(query, opts),
     checkItem: (input) => core.checkItem(input),
+    readCheckDoc: (item) => core.readCheckDoc(item),
+    askAgent: (input) => core.askAgent(input),
+    stopItemCheck: (item) => core.stopItemCheck(item),
     checkSentences: (input) => core.checkSentences(input),
     async cancelCheck(requestId) {
       core.cancelCheck(requestId);

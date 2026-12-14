@@ -27,7 +27,6 @@ import type {
   OwnAiFailure,
   OwnAiModel,
   OwnAiProgress,
-  OwnAiPrompt,
   OwnAiRunner,
   OwnAiStatus,
 } from "../adapters";
@@ -159,6 +158,7 @@ import {
   type ReadVersion,
   type RunReadTracker,
 } from "./readCoverage";
+import { deliveryOf, fittingRequest, type RequestPreloads } from "./requestPreloads";
 import {
   createRequestTraceChannel,
   type RequestTraceStore,
@@ -2992,7 +2992,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
     const sent: (SentRequest & { words: string; mindId: string } & SentMeta)[] = [];
-    const formatSentAtDelivery = (entry: (typeof sent)[number]): string => {
+    const formatSentAtDelivery = (entry: (typeof sent)[number]) => {
       const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing.id, mindId);
       entry.words = wordsNow;
       // About the whole Note, as the record keeps it: the selection was the first request's.
@@ -3002,29 +3002,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       const s = resolvePromptScope(options, pairing.id, mindId, grant, false, false);
       notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
-      return promptOf(
-        options.titleOf(mindId),
-        mindId,
-        wordsNow,
-        "",
-        "",
-        meeting,
-        options.language?.() ?? null,
-        options.checksWritten?.() ?? false,
-        null,
-        options.noteEmpty?.(mindId) ?? false,
-        isSealedCheckClient(client),
-        checkTaskAtDelivery(entry.checkTask, grant.deliverPreloadedCheckTask),
-        s.searchScope,
-      );
+      return (checkTask: string | undefined) =>
+        promptOf(
+          options.titleOf(mindId),
+          mindId,
+          wordsNow,
+          "",
+          "",
+          meeting,
+          options.language?.() ?? null,
+          options.checksWritten?.() ?? false,
+          null,
+          options.noteEmpty?.(mindId) ?? false,
+          isSealedCheckClient(client),
+          checkTask,
+          s.searchScope,
+        );
     };
-    const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
-      entry.fix || entry.checkTask
-        ? () => formatSentAtDelivery(entry)
-        : formatSentAtDelivery(entry);
     const handing = createSentHanding({
       sent,
-      promptFor: promptForSent,
+      client,
+      prepare: formatSentAtDelivery,
+      deliverCheck: () => grant.deliverPreloadedCheckTask,
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) => entry.mindId === mindId,
@@ -4830,42 +4829,48 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let preloadedMeetingTranscript: string | undefined;
     let transcriptPreloadAttempted = false;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
-    const promptForTurn = (resume: boolean, recordDelivery = false) => {
+    const instructions = instructionsOf(options.language?.() ?? null);
+    /** `only`: what goes in it, else what was prepared that the program takes whole. */
+    const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
       const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing.id, mindId);
       turn.request = wordsNow;
       const live = withMeetingTemplate(
         options.liveMeeting?.(mindId, isMeetingNotes) ?? null,
         resolvedMeetingTemplate,
       );
-      const meeting = attachDeliveredMeetingTranscript(
-        live,
-        preloadedMeetingTranscript,
-        grant.deliverPreloadedMeetingTranscript,
-        recordDelivery,
-        current ?? latest,
-      );
       const ok = !resume && !fallbackPartBound.has(conversation.id);
       const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, true);
-      notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
-      return promptOf(
-        options.titleOf(mindId),
-        mindId,
-        wordsNow,
-        turn.reviseProposal ? "" : turn.quote,
-        turn.caret,
-        meeting,
-        options.language?.() ?? null,
-        options.checksWritten?.() ?? false,
-        s.folderParts,
-        options.noteEmpty?.(mindId) ?? false,
-        sealedCheck,
-        preloadedCheckTask
-          ? grant.deliverPreloadedCheckTask
-            ? (grant.deliverPreloadedCheckTask(preloadedCheckTask, recordDelivery) ?? undefined)
-            : preloadedCheckTask
-          : undefined,
-        s.searchScope,
-      );
+      const requestWith = (preloads: RequestPreloads, record?: boolean) => {
+        const meeting = attachDeliveredMeetingTranscript(
+          live,
+          preloads.transcript ? preloadedMeetingTranscript : undefined,
+          grant.deliverPreloadedMeetingTranscript,
+          record === true,
+          current ?? latest,
+        );
+        const prompt = promptOf(
+          options.titleOf(mindId),
+          mindId,
+          wordsNow,
+          turn.reviseProposal ? "" : turn.quote,
+          turn.caret,
+          meeting,
+          options.language?.() ?? null,
+          options.checksWritten?.() ?? false,
+          s.folderParts,
+          options.noteEmpty?.(mindId) ?? false,
+          sealedCheck,
+          preloads.offer
+            ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
+            : undefined,
+          s.searchScope,
+        );
+        return { meeting, prompt };
+      };
+      const ready = { transcript: !!preloadedMeetingTranscript, offer: !!preloadedCheckTask };
+      const sent = fittingRequest(client, instructions, ready, requestWith, recordDelivery, only);
+      notePromptDisclosures(conversation.id, sent.meeting, s.disclosureParts);
+      return sent.prompt;
     };
     const runOnce = async (resume: boolean, sid: string) => {
       if (signal.aborted) {
@@ -4924,13 +4929,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               tools: "all",
               own: { ask: trace ? traceQuestion(trace, ask) : ask, meanwhile },
               ...(trace && { trace }),
-              instructions: instructionsOf(options.language?.() ?? null),
+              instructions,
               prompt: promptForTurn(resume, false),
               buildPrompt: () => promptForTurn(resume, false),
               ...((turn.fix !== undefined ||
                 preloadedCheckTask !== undefined ||
                 preloadedMeetingTranscript !== undefined) && {
-                deliverPrompt: () => promptForTurn(resume, true),
+                deliverPrompt: deliveryOf((record, only) => promptForTurn(resume, record, only)),
               }),
               onProgramVersion: (reported) =>
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),

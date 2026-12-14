@@ -436,6 +436,7 @@ export { ownCheckProblemKey };
  */
 export function useAskedAgent(
   asked: AskedFor | null,
+  { item = false }: { item?: boolean } = {},
 ): { asked: AgentAsked; words: string; short: string } | null {
   const t = useT();
   const key = asked ? keyOf(asked) : null;
@@ -448,6 +449,7 @@ export function useAskedAgent(
   const count = now.problem?.count;
   const problemKey = ownCheckProblemKey(problem, now.agent.client, {
     background: Boolean(now.background),
+    item,
     ...(count !== undefined && { count }),
   });
   const why =
@@ -467,7 +469,7 @@ export function useAskedAgent(
       : now.state === "asked"
         ? t(now.copied ? "agents.asked.copied" : "agents.asked.opened", { agent })
         : now.state === "working"
-          ? t(inConversation.workingKey(now.for.kind, onFile, now.queued === true), { agent })
+          ? t(inConversation.workingKey(now.for.kind, onFile, now.queued === true, item), { agent })
           : t("agents.asked.quiet", { agent });
   const short =
     now.state === "failed" && (problem === "evidence-unkept" || problem === "partly-checked")

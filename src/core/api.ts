@@ -10,7 +10,7 @@ import type {
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
 import type { OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
-import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
+import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type {
   ClaimPartJudgmentKey,
   FigureScheduleModel,
@@ -9179,7 +9179,11 @@ export interface MindCheckRun {
   /** The Mind's sentences with a check then. */
   sentences: number;
   stop: RunStop | null;
-  /** The sentences it found make no claim, by `sentenceKey`, so a later run doesn't send them again. */
+  /**
+   * The sentences it found make no claim, by `sentenceKey`, so a later run doesn't send them again;
+   * and the lines of the Blocks it left out whole, such as a file's reference entries, by
+   * `blockLineKey` (#4244).
+   */
   skipped: string[];
   /**
    * The sentences the model decided nothing about, even asked twice (#1682), by `sentenceKey`:
@@ -13697,8 +13701,7 @@ export type OwnAiCheckProblem =
   | "access"
   /** The Note is checked against Documents outside the Folders shared with this agent (#3819). */
   | "beyond-reach"
-  /** None of the Documents it is checked against is read yet: some are still being read (#3906). */
-  | "reading"
+  | OwnAiScopeProblem
   | "local-mode"
   | "taken-back"
   /** It showed something other than its words, its reasoning and the check's Tools, and was stopped. */
@@ -13900,7 +13903,7 @@ export interface NoteRequestInput {
 export type NoteTurnProblem =
   | Exclude<
       OwnAiCheckProblem,
-      | "reading"
+      | OwnAiScopeProblem
       | "partly-checked"
       | "changed"
       | "evidence-unkept"

@@ -1,6 +1,7 @@
 /**
  * Converts a judged sentence returned by the User's own AI into a `ClaimCheckResult` (#3342, #4299).
  */
+import { changeProblem, givenChange } from "../../../shared/claimChange";
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
 import { isLibraryCitation } from "../../../shared/libraryFacts";
@@ -8,11 +9,40 @@ import type {
   CheckedVersion,
   Citation,
   CitationAttributes,
+  ClaimChange,
+  ClaimCheckAttributes,
   ClaimCheckFailure,
   ClaimCheckResult,
 } from "../../api";
 import type { FigureOccurrence } from "./figureOccurrences";
-import type { JudgedSentence, Worked } from "./judgedOutside";
+import type { ChangeNotKept, JudgedSentence, JudgedVerdict, Worked } from "./judgedOutside";
+
+/** The verdicts a change is for: words of the sentence the quotes say otherwise of. */
+const CHANGED: ReadonlySet<JudgedVerdict> = new Set([
+  "overstated",
+  "partly-supported",
+  "contradicted",
+]);
+
+/**
+ * The change a mark keeps, or why the one given isn't kept: one for a verdict that takes one, on a
+ * sentence that isn't a chart, of the sentence's words only, whose words to change are in it once.
+ * None for a result that isn't checked: the agent is asked to report that sentence again anyway.
+ */
+export function changeOf(
+  judged: JudgedSentence,
+  result: ClaimCheckResult,
+  text: string,
+  chart: boolean,
+): { change: ClaimChange } | { notKept: ChangeNotKept } | null {
+  const change = givenChange(judged.change);
+  if (!change || result.verdict === "not-checked") return null;
+  if (chart || !CHANGED.has(judged.verdict)) return { notKept: "takes-none" };
+  const problem = changeProblem(change);
+  if (problem) return { notKept: problem };
+  const at = text.indexOf(change.replace);
+  return at >= 0 && at === text.lastIndexOf(change.replace) ? { change } : { notKept: "not-once" };
+}
 
 /**
  * Confirms an outside verdict against its in-scope `otherwise` quotes (#4299): a sentence returned
@@ -95,6 +125,45 @@ export function confirmedReplacedOf(
     });
   }
   return kept;
+}
+
+export function scopedOutsideEvidence(
+  itemEvidence: readonly Citation[],
+  replaced: readonly Citation[] | undefined,
+  citedOnSentence: readonly { documentId?: string }[],
+  scopeIds: ReadonlySet<string>,
+  citedOutside: (documentId: string) => boolean,
+): { evidence: Citation[]; scopedReplaced: Citation[] | undefined } {
+  const citesItself = new Set(citedOnSentence.map((quote) => quote.documentId));
+  const inCheckScope = (citation: Citation) =>
+    scopeIds.has(citation.documentId) ||
+    (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
+  return {
+    evidence: itemEvidence.filter(inCheckScope),
+    scopedReplaced: replaced?.filter(inCheckScope),
+  };
+}
+
+export function attachOutsideMarkExtras(
+  base: ClaimCheckAttributes,
+  result: ClaimCheckResult,
+  change: ClaimChange | null,
+  confirmedOtherwise: readonly Citation[],
+  scopedReplaced: readonly Citation[] | undefined,
+  evidence: readonly Citation[],
+  worked: Worked | null | undefined,
+): ClaimCheckAttributes {
+  const otherwise = otherwiseQuotesOf(result, confirmedOtherwise);
+  const replaced = confirmedReplacedOf(result, scopedReplaced, [
+    ...evidence,
+    ...(worked?.ok ? worked.backing.evidence : []),
+  ]);
+  return {
+    ...base,
+    ...(change && { change }),
+    ...(otherwise.length > 0 && { otherwise }),
+    ...(replaced.length > 0 && { replaced }),
+  };
 }
 
 /**

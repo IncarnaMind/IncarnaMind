@@ -58,7 +58,7 @@ describe("A pressed check whose grant fails to end (#3961)", () => {
       },
       consented: async () => true,
       heldBack: () => null,
-      stillReading: () => false,
+      emptyScope: () => null,
       progress: () => ({ done: 1, total: 1 }),
       onReachChange: () => () => undefined,
       ended: (end) => ended.push(end),

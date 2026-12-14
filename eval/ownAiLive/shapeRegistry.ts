@@ -70,6 +70,7 @@ export interface OpenHostOptions {
   sourceOnly?: boolean;
   sourceOnlyReason?: string;
   enableSeededMeetings?: boolean;
+  workbookCellPageCap?: number;
 }
 
 export interface DedicatedShapeContext {
@@ -85,6 +86,9 @@ export interface DedicatedShapeContext {
   questions?: number;
   mode?: LiveConversationMode;
   model?: string;
+  workbookCaps?: readonly number[];
+  workbookCells?: readonly (100 | 500)[];
+  workbookCols?: number;
   timeoutMs: number;
   startedAt: string;
   workspaceDir: string;

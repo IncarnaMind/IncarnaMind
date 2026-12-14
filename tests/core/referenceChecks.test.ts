@@ -7,11 +7,10 @@ import {
   differences,
   holdsTitle,
   titleCoverage,
-  titleOf,
   type WorkRecord,
 } from "../../src/core/referenceChecks/match";
 import { migrate, openDatabase } from "../../src/core/storage";
-import { checkableReferences } from "../../src/shared/referenceList";
+import { checkableReferences, titleOf } from "../../src/shared/referenceList";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { heading, note, writeMind } from "../helpers/minds";

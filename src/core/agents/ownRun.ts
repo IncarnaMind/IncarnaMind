@@ -7,7 +7,9 @@
  * all, leaves the check to the link.
  */
 import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
+import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { type CheckShare, markRefused } from "../answers/checks/judgedOutside";
+import type { NoDocuments } from "../answers/checks/verify";
 import type {
   AgentLaunch,
   AgentPairing,
@@ -92,6 +94,7 @@ export interface OwnAiChecksOptions {
     onShareTask?: (task: string) => void,
     requestTrace?: CheckRun["requestTrace"],
     narrow?: CheckRun["narrow"],
+    firstWorker?: boolean,
   ): CheckRunGrant;
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
   acquireShare?(mindId: string): NoteCheckShareLease;
@@ -115,8 +118,8 @@ export interface OwnAiChecksOptions {
   consented(pairing: AgentPairing): Promise<boolean>;
   /** Why a run of the agent for the Note may no longer go on, or null while it may. */
   heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
-  /** None of the Note's Documents is read yet, and some are being read. */
-  stillReading(mindId: string): boolean;
+  /** Why the Note's check would search no Document, told before any request is spent (#4244). */
+  emptyScope(mindId: string, allDocuments: boolean): NoDocuments | null;
   /** About how many of the Note's sentences hold no result yet. */
   toJudge?(mindId: string): number;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
@@ -283,10 +286,17 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         return picked.kind === "link" && checkUnsupported ? checkUnsupported : picked;
       }
       const { pairing, client } = picked;
-      // A reply's Check doesn't wait for its Note's Documents as the Note's Check does (#3906):
-      // it says they are being read, and starts nothing.
-      if (options.stillReading(target.scopeMindId))
-        return { kind: "problem", pairing, problem: "reading" };
+      // Nothing starts with no Document to search: a reply's Check doesn't wait for its Note's
+      // Documents being read as the Note's Check does (#3906), and a file's copies are left out
+      // of its own check (#4244).
+      const empty = options.emptyScope(
+        target.scopeMindId,
+        target.kind === "note" && target.narrow?.allDocuments === true,
+      );
+      if (empty) {
+        const problem = empty.unsearchable === "reading" ? "reading" : "no-documents";
+        return { kind: "problem", pairing, problem };
+      }
       if (options.ensureReachable) {
         try {
           await options.ensureReachable();
@@ -364,7 +374,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
     const signal = AbortSignal.any([options.lifetime, stop.signal, canceled, deadline]);
-    const traceScope = target.kind === "reply" ? target.conversationId : target.scopeMindId;
+    const traceScope =
+      target.kind === "reply"
+        ? target.conversationId
+        : (fileCheckIdOf(target.scopeMindId) ?? target.scopeMindId);
     const trace = traceBackgroundCheck(options, traceScope, pairing.id, client, signal);
     const clock = options.clock ?? Date.now;
     const startedAtMs = clock();
@@ -683,6 +696,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               shareLease?.claim,
               runTrace?.current,
               narrow,
+              first,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {

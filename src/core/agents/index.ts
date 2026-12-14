@@ -108,7 +108,7 @@ import {
   prepareMeetingTranscriptOn,
 } from "./preloadMeetingTranscript";
 import { createAgentRequests, type KeptRequest } from "./requests";
-import { partBoundFor, resultBoundFor, transcriptPreloadBoundFor } from "./resultBound";
+import { partBoundFor, resultBoundFor, transcriptPreloadBytesFor } from "./resultBound";
 import {
   AgentEndpointError,
   type AgentListener,
@@ -848,7 +848,7 @@ export function createAgents(options: AgentsOptions) {
     ...options.access,
     admit,
     resultBound: (id) => resultBoundFor(findPairing(id)?.client),
-    transcriptPreloadBound: (id) => transcriptPreloadBoundFor(findPairing(id)?.client),
+    transcriptPreloadBytes: (id) => transcriptPreloadBytesFor(findPairing(id)?.client),
     partBound: partBoundOf,
     handedPlans: new Map(),
     reachOf,
@@ -1761,6 +1761,7 @@ export function createAgents(options: AgentsOptions) {
       onShareTask?: (task: string) => void,
       requestTrace?: CheckRun["requestTrace"],
       narrow?: CheckRun["narrow"],
+      firstWorker?: boolean,
     ) {
       askedChecks.withdraw(mindId);
       return checkGrantFor(pairingId, {
@@ -1776,6 +1777,7 @@ export function createAgents(options: AgentsOptions) {
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),
         ...(narrow && { narrow }),
+        ...(firstWorker !== undefined && { firstWorker }),
       });
     },
 

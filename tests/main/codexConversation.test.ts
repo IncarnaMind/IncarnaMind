@@ -1747,7 +1747,7 @@ rl.on("line", (line) => {
     expect(truncatedFractions).toEqual([10_000 / 36_500]);
   });
 
-  // protects=a refusal thrown inside deliverPrompt on Codex's post-kept .then() path finishes delivery cleanly with the request as built without the preloads, and never produces an unhandled rejection (#4253 item 2, #4341); fails_when=deliverPrompt throwing triggers unhandledRejection, or the delivered Codex prompt differs from the one built without the preloaded Transcript and check offer
+  // protects=a refusal thrown inside deliverPrompt on Codex's post-kept .then() path finishes delivery cleanly with the request as built without the preloads, the User's words and the Folder's parts as they would be without them, and never produces an unhandled rejection (#4253 item 2, #4341); fails_when=deliverPrompt throwing triggers unhandledRejection, or the delivered Codex prompt differs from the one built without the preloaded Transcript and check offer
   it("handles a throwing deliverPrompt cleanly inside kept().then() without unhandled rejection or preload (#4253)", async () => {
     const script = join(bin, "codex-deliver-prompt-guard.mjs");
     const promptLog = join(bin, "codex-turn-prompt.txt");
@@ -1803,11 +1803,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         stopped: true,
         unconfirmed: [],
       };
+      const words = "List every action item from the Transcript below.";
+      const folder = {
+        folderId: "folder-1",
+        name: "Launch",
+        documents: 2,
+        whole: { parts: 1, tokens: 1_200 },
+      };
       const requestOf = (preloaded: boolean) =>
         promptOf(
           "Q3 Brief",
           "mind-1",
-          "Check this note.",
+          words,
           "",
           "",
           preloaded
@@ -1819,12 +1826,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             : meeting,
           LANGUAGE_NAMES.en,
           false,
-          null,
+          folder,
           false,
           false,
           preloaded ? '{"task":"t1","passages":[{"text":"stale secret"}]}' : undefined,
         );
       const promptWithPreload = requestOf(true);
+      const plainPrompt = requestOf(false);
+      expect(promptWithPreload).not.toContain("small enough to read whole for any request");
       const end = await runCodexConversation({
         path: join(bin, "codex"),
         cwd: bin,
@@ -1832,9 +1841,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         tools: "all",
         instructions: "Use tools.",
         prompt: promptWithPreload,
-        deliverPrompt: () => {
-          throw new Error("pairing revoked during delivery");
-        },
+        deliverPrompt: Object.assign(
+          () => {
+            throw new Error("pairing revoked during delivery");
+          },
+          { plain: plainPrompt },
+        ),
         thread: null,
         kept: async () => {},
         own: { ask: async () => "deny" },
@@ -1846,8 +1858,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       expect(end).toEqual({ kind: "finished", reply: "Handled cleanly." });
       expect(unhandled).toEqual([]);
       const delivered = await readFile(promptLog, "utf8");
-      expect(delivered).toBe(requestOf(false));
-      expect(delivered).toContain("Check this note.");
+      expect(delivered).toBe(plainPrompt);
+      expect(delivered).toContain(`the User's request: ${words}\n`);
+      expect(delivered).toContain("small enough to read whole for any request");
       expect(delivered).toContain("check_mind_yourself");
       expect(delivered).toContain("report_check");
       expect(delivered).toContain("Read it with read_passages (cited: true) before writing notes.");

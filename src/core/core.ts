@@ -147,6 +147,7 @@ import {
 } from "./answers/checks/fileChecks";
 import { createFileCheckTargets, exportCheckCommentsOf } from "./answers/checks/fileCheckTargets";
 import { createFileShapes } from "./answers/checks/fileShapes";
+import { outsideCheckAccess } from "./answers/checks/outsideCheckAccess";
 import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
 import { checkedSentences, everySentence, keepsAView } from "./answers/checks/sentences";
@@ -425,6 +426,7 @@ import {
   undoMeetingJoin,
 } from "./meetings/oneItem";
 import * as briefPrep from "./meetings/prepareBrief";
+import { assertReviewUnchanged } from "./meetings/reviewUnchanged";
 import { createSharedScreens } from "./meetings/screens";
 import { createSpeakerPass } from "./meetings/speakerPass";
 import { createMeetingSpeakerReview } from "./meetings/speakerReview";
@@ -7709,19 +7711,8 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (...args) => checks.checkTaskOutside(...args),
-      checkSheets: (mindId, documentIds, libVersion) =>
-        checks.checkSheetsOutside(mindId, documentIds, libVersion),
-      sheetDelivery: checks.sheetDeliveryOutside,
-      landJudged: (...args) => checks.landJudgedOutside(...args),
-      finalizeUnkept: (mindId, share, runKey) =>
-        checks.finalizeUnkeptOutside(mindId, share, runKey),
-      clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
-      giveBack: (task, share, redoIds) => checks.giveBackOutside(task, share, redoIds),
-      trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
-      keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
-      markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
-        checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
+      ...outsideCheckAccess(checks, adapters),
+      ...checks.referenceQuestions,
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       allowFixQuote: (pairingId, mindId, sentence) => allowFixQuote(pairingId, mindId, sentence),
@@ -8215,7 +8206,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
-    stillReading: (mindId) => checks.stillReading(mindId),
+    emptyScope: (mindId, allDocuments) => checks.emptyScope(mindId, allDocuments),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     progress: (mindId, share) => checks.progressOutside(mindId, share),
     finalizeUnkept: (mindId, share, runPrefix) =>
@@ -9273,15 +9264,7 @@ export function createCore(adapters: CoreAdapters): Core {
     setTranscriptSpeakers: async (input) => {
       if (!isRecord(input)) throw new InvalidInputError({ key: "error.transcript.speakersUnheld" });
       if (Object.hasOwn(input, "expectedSpeakers") || Object.hasOwn(input, "expectedContentHash")) {
-        const current = documents.get(input.documentId);
-        if (
-          (input.expectedContentHash !== undefined &&
-            input.expectedContentHash !== current.contentHash) ||
-          (Object.hasOwn(input, "expectedSpeakers") &&
-            JSON.stringify(input.expectedSpeakers) !== JSON.stringify(current.speakers))
-        ) {
-          throw new InvalidInputError({ key: "error.meeting.reviewChanged" });
-        }
+        assertReviewUnchanged(input, documents.get(input.documentId));
       }
       const updated = documents.setSpeakers(input.documentId, input.speakers);
       events.emit("documents.speakersChanged", [updated]);
