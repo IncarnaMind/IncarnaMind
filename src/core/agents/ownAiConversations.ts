@@ -27,7 +27,6 @@ import type {
   OwnAiFailure,
   OwnAiModel,
   OwnAiProgress,
-  OwnAiPrompt,
   OwnAiRunner,
   OwnAiStatus,
 } from "../adapters";
@@ -2993,7 +2992,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
     const sent: (SentRequest & { words: string; mindId: string } & SentMeta)[] = [];
-    const formatSentAtDelivery = (entry: (typeof sent)[number]): string => {
+    const formatSentAtDelivery = (entry: (typeof sent)[number]) => {
       const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing.id, mindId);
       entry.words = wordsNow;
       // About the whole Note, as the record keeps it: the selection was the first request's.
@@ -3003,29 +3002,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       const s = resolvePromptScope(options, pairing.id, mindId, grant, false, false);
       notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
-      return promptOf(
-        options.titleOf(mindId),
-        mindId,
-        wordsNow,
-        "",
-        "",
-        meeting,
-        options.language?.() ?? null,
-        options.checksWritten?.() ?? false,
-        null,
-        options.noteEmpty?.(mindId) ?? false,
-        isSealedCheckClient(client),
-        checkTaskAtDelivery(entry.checkTask, grant.deliverPreloadedCheckTask),
-        s.searchScope,
-      );
+      return (checkTask: string | undefined) =>
+        promptOf(
+          options.titleOf(mindId),
+          mindId,
+          wordsNow,
+          "",
+          "",
+          meeting,
+          options.language?.() ?? null,
+          options.checksWritten?.() ?? false,
+          null,
+          options.noteEmpty?.(mindId) ?? false,
+          isSealedCheckClient(client),
+          checkTask,
+          s.searchScope,
+        );
     };
-    const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
-      entry.fix || entry.checkTask
-        ? () => formatSentAtDelivery(entry)
-        : formatSentAtDelivery(entry);
     const handing = createSentHanding({
       sent,
-      promptFor: promptForSent,
+      client,
+      prepare: formatSentAtDelivery,
+      deliverCheck: () => grant.deliverPreloadedCheckTask,
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) => entry.mindId === mindId,

@@ -121,7 +121,8 @@ export function createPreloadOfferState<R>(deps: {
       const own = drawn.get(taskJson);
       if (!own) return null;
       const current = own.prepared;
-      if (!own.handed) {
+      // A request only built to measure it is handed nothing: a draw goes once it is sent (#4341).
+      if (record && !own.handed) {
         own.handed = true;
         pending = own.offer;
       }

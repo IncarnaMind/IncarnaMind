@@ -1,20 +1,51 @@
 import type { Logger, OwnAiPrompt } from "../adapters";
 import type { NoteRequestPurpose } from "./noteAskPurpose";
+import { fittingRequest, type RequestPreloads } from "./requestPreloads";
 
 export interface SentRequest {
   turnId: string;
   purpose?: NoteRequestPurpose;
   /** The Note's check data drawn for a Check sent meanwhile: null when there was none to draw. */
   checkTask?: string | null;
+  /** A fix request's structure, its words written only as it goes (#4059). */
+  fix?: unknown;
 }
+
+type DeliverCheck = (drawn: string, record?: boolean) => string | null;
 
 /** A Check's check data as its request goes, through the run's own delivery when it has one. */
 export const checkTaskAtDelivery = (
   task: string | null | undefined,
-  deliver: ((drawn: string, record?: boolean) => string | null) | undefined,
+  deliver: DeliverCheck | undefined,
   record = true,
 ): string | undefined =>
   task ? ((deliver ? deliver(task, record) : task) ?? undefined) : undefined;
+
+/**
+ * A request sent meanwhile as the run sends it: built as it goes when its words or check data can
+ * change by then, with its Check's check data only while the request still fits what `client`
+ * takes whole; else without it, the AI reading the Note through its Tools as a first request's
+ * does, and the draw left undelivered (#4341). `prepare` runs once, as the request goes.
+ */
+function sentPrompt<E extends SentRequest>(
+  client: string,
+  entry: E,
+  deliver: () => DeliverCheck | undefined,
+  prepare: (entry: E) => (checkTask: string | undefined) => string,
+): OwnAiPrompt {
+  const build = () => {
+    const withCheck = prepare(entry);
+    const prepared = { transcript: false, offer: Boolean(entry.checkTask) };
+    const request = (preloads: RequestPreloads, record = false) => ({
+      prompt: withCheck(
+        preloads.offer ? checkTaskAtDelivery(entry.checkTask, deliver(), record) : undefined,
+      ),
+    });
+    // Sent into the running session: no instructions are wrapped into it.
+    return fittingRequest(client, "", prepared, request, true, undefined).prompt;
+  };
+  return entry.fix || entry.checkTask ? build : build();
+}
 
 /**
  * How a run hands its AI the requests sent while it goes (#3765), oldest first. A Check sent
@@ -25,7 +56,11 @@ export const checkTaskAtDelivery = (
  */
 export function createSentHanding<E extends SentRequest>(deps: {
   sent: E[];
-  promptFor(entry: E): OwnAiPrompt;
+  /** The run's program, whose limit a request sent meanwhile stays under. */
+  client: string;
+  /** What is done once as a request goes, and what then builds it with the check data, if any. */
+  prepare(entry: E): (checkTask: string | undefined) => string;
+  deliverCheck(): DeliverCheck | undefined;
   /** Whether this run's program and Note take check data with a Check. */
   drawsChecks(): boolean;
   drawCheck(again: boolean): Promise<string | null>;
@@ -65,7 +100,7 @@ export function createSentHanding<E extends SentRequest>(deps: {
         return;
       }
       handed.add(entry);
-      write(entry.turnId, deps.promptFor(entry));
+      write(entry.turnId, sentPrompt(deps.client, entry, deps.deliverCheck, deps.prepare));
     }
   }
 
