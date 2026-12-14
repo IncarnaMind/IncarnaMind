@@ -4,8 +4,12 @@
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
 import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } from "../../api";
+import { type EvidenceFallback, evidenceFallbackFor, notCheckedFallback } from "./evidenceFallback";
 import type { FigureOccurrence } from "./figureOccurrences";
 import type { JudgedSentence, Worked } from "./judgedOutside";
+
+export type { EvidenceFallback };
+export { evidenceFallbackFor };
 
 /**
  * Confirms an outside verdict against its in-scope `otherwise` quotes (#4299): a sentence returned
@@ -36,6 +40,66 @@ export function otherwiseQuotesOf(
     : [...new Set(confirmedOtherwise.map((citation) => boundedQuote(citation.quote)))];
 }
 
+export interface OutsideSentenceResultInput {
+  readonly item: JudgedSentence;
+  readonly otherwise: readonly Citation[] | undefined;
+  readonly worked: Worked | undefined;
+  readonly scopeDocumentIds: ReadonlySet<string>;
+  readonly scopeAllDocumentIds: readonly string[] | null;
+  readonly citesItself: ReadonlySet<string | undefined>;
+  readonly citedOutside: (documentId: string) => boolean;
+  readonly length: number;
+  readonly values: readonly FigureOccurrence[] | null;
+  readonly libraryVersions: readonly CheckedVersion[];
+}
+
+/** Confirms an outside sentence's evidence, fallback reason, and final `ClaimCheckResult`. */
+export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput): {
+  confirmedItem: JudgedSentence;
+  confirmedOtherwise: Citation[];
+  result: ClaimCheckResult;
+} {
+  const { item, scopeDocumentIds, citesItself, citedOutside } = input;
+  // A file cited by path is evidence for the sentence that cites it alone (#3509).
+  const evidence = item.evidence.filter(
+    (citation) =>
+      scopeDocumentIds.has(citation.documentId) ||
+      (citesItself.has(citation.documentId) && citedOutside(citation.documentId)),
+  );
+  const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
+    item,
+    input.otherwise,
+    evidence,
+  );
+  const fallback = evidenceFallbackFor(
+    confirmedItem,
+    evidence,
+    scopeDocumentIds,
+    input.scopeAllDocumentIds,
+    citesItself,
+    citedOutside,
+  );
+  const result = input.worked
+    ? workedResult(
+        confirmedItem,
+        input.worked,
+        evidence,
+        input.length,
+        input.values,
+        input.libraryVersions,
+        fallback,
+      )
+    : reportedResult(
+        confirmedItem,
+        evidence,
+        input.length,
+        input.values,
+        input.libraryVersions,
+        fallback,
+      );
+  return { confirmedItem, confirmedOtherwise, result };
+}
+
 /**
  * The result of a verdict that names a calculation or a run, shown as the check's own worked-out
  * marks are: Supported or Contradicted on what it read, with its line of working; Not checked
@@ -48,10 +112,11 @@ export function workedResult(
   length: number,
   values: readonly FigureOccurrence[] | null,
   libraryVersions: readonly CheckedVersion[],
+  fallback?: EvidenceFallback,
 ): ClaimCheckResult {
   const { verdict } = judged;
   if (verdict !== "supported" && verdict !== "contradicted") {
-    const result = resultOf(judged, cited, libraryVersions);
+    const result = resultOf(judged, cited, libraryVersions, fallback);
     return onChartValues(
       worked.ok && result.verdict !== "not-checked"
         ? {
@@ -80,7 +145,7 @@ export function workedResult(
     (citation) => cited.includes(citation) && !evidence.includes(citation),
   );
   const [first, ...more] = [...evidence, ...extraOtherwise];
-  if (!first) return unchecked("no-evidence", null);
+  if (!first) return fallback ? notCheckedFallback(fallback) : unchecked("no-evidence", null);
   const result: ClaimCheckResult = {
     verdict,
     evidence: first,
@@ -122,8 +187,9 @@ export function reportedResult(
   length: number,
   values: readonly FigureOccurrence[] | null,
   libraryVersions: readonly CheckedVersion[],
+  fallback?: EvidenceFallback,
 ): ClaimCheckResult {
-  const result = onChartValues(resultOf(judged, evidence, libraryVersions), values);
+  const result = onChartValues(resultOf(judged, evidence, libraryVersions, fallback), values);
   if (result.verdict === "not-checked" || evidence.length === 0) return result;
   const ownView = judged.verdict === "own-view";
   if (evidence.length === 1 && (result.verdict !== "unsupported" || ownView)) return result;
@@ -159,6 +225,7 @@ function resultOf(
   { verdict, explanation, evidenceProblem }: JudgedSentence,
   evidence: readonly Citation[],
   libraryVersions: readonly CheckedVersion[],
+  fallback?: EvidenceFallback,
 ): ClaimCheckResult {
   const [quoted] = evidence;
   const read = {
@@ -188,6 +255,7 @@ function resultOf(
   if (verdict === "supported" || verdict === "contradicted") {
     // The one thing IncarnaMind confirms: the verdict's quote is in its Document.
     if (!quoted) {
+      if (fallback) return notCheckedFallback(fallback);
       return {
         verdict: "not-checked",
         reason: evidenceProblem === "no-cite" ? "no-quote" : "no-evidence",
@@ -197,6 +265,7 @@ function resultOf(
     }
     return { verdict, evidence: quoted, says: explanation, unsupported: null, ...judgment };
   }
+  if (!quoted && fallback) return notCheckedFallback(fallback);
   return {
     verdict: "unsupported",
     evidence: null,

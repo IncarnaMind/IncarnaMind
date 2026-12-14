@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { FakeScanScript } from "../../src/core/documents/scan/fake";
 import type {
   FixtureDocument,
   LiveProgramId,
@@ -71,6 +72,7 @@ export interface OpenHostOptions {
   sourceOnlyReason?: string;
   enableSeededMeetings?: boolean;
   workbookCellPageCap?: number;
+  scanScript?: FakeScanScript;
 }
 
 export interface DedicatedShapeContext {

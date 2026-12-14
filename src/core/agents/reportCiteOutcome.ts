@@ -1,0 +1,263 @@
+import { isLibraryDocumentId } from "../../shared/libraryFacts";
+import type {
+  CantCheckCites,
+  JudgedSentence,
+  JudgedVerdict,
+  Worked,
+} from "../answers/checks/judgedOutside";
+import type { Citation, CitationRecheck } from "../api";
+import type { AgentCitation } from "./citations";
+import { cantCheckCitationNow, foundCitationNow } from "./citedPlaces";
+import type { PassageCiteResolve, PassagePlace } from "./passageCites";
+
+export type ReportCiteOutcome =
+  | { kind: "found"; citation: Citation }
+  | { kind: "unsure-word"; citation: Citation; unsure: readonly string[] }
+  | { kind: "no-text"; citation: Citation }
+  | { kind: "document-removed" }
+  | { kind: "changed"; document: string | null; documentId: string | null }
+  | { kind: "unknown" }
+  | { kind: "not-found" };
+
+export interface LiveHandleLookup {
+  readonly status: "found" | "cant-check" | "not-found" | "changed" | "unknown";
+  readonly citation: Citation | null;
+  readonly document: string | null;
+  readonly documentId: string | null;
+}
+
+/** Maps a resolved `[:P.Sxx]` sentence handle into its `report_check` lookup outcome (#4346). */
+export function outcomeFromLiveHandle(
+  resolved: LiveHandleLookup,
+  inspectDeletedPlace: () => PassagePlace | undefined,
+  liveDocIds: ReadonlySet<string>,
+): ReportCiteOutcome {
+  if (resolved.status === "found" && resolved.citation) {
+    return { kind: "found", citation: resolved.citation };
+  }
+  if (resolved.status === "changed") {
+    return { kind: "changed", document: resolved.document, documentId: resolved.documentId };
+  }
+  if (resolved.status === "cant-check" && resolved.citation) {
+    if (resolved.citation.checkReason === "unsure-word") {
+      return {
+        kind: "unsure-word",
+        citation: resolved.citation,
+        unsure: resolved.citation.unsure ?? [],
+      };
+    }
+    if (
+      resolved.citation.checkReason === "no-text" ||
+      resolved.citation.checkReason === "picture"
+    ) {
+      return { kind: "no-text", citation: resolved.citation };
+    }
+    if (resolved.citation.checkReason === "document-removed") {
+      return { kind: "document-removed" };
+    }
+    return { kind: "not-found" };
+  }
+  if (resolved.status === "not-found") return { kind: "not-found" };
+  // A deleted Document was once in scope for this handle; a live unshared Document stays unknown.
+  const place = inspectDeletedPlace();
+  if (place && !liveDocIds.has(place.documentId)) return { kind: "document-removed" };
+  return { kind: "unknown" };
+}
+
+/** Extracts the stored `PassagePlace` from a handle lookup so deleted Documents can be distinguished. */
+export function placeOfResolve(looked: PassageCiteResolve): PassagePlace | undefined {
+  return looked.status === "unknown" ? undefined : looked.place;
+}
+
+/** Maps a kept `[cite:…]` token into its `report_check` lookup outcome (#4346). */
+export function outcomeFromKeptToken(
+  kept: AgentCitation | null,
+  usableInScope: boolean,
+  notCited: boolean,
+  liveById: ReadonlyMap<string, { name?: string }>,
+  recheck: (citation: AgentCitation) => CitationRecheck,
+): ReportCiteOutcome {
+  if (!kept) return { kind: "unknown" };
+  const liveDoc = liveById.get(kept.documentId);
+  if (!liveDoc) {
+    return isLibraryDocumentId(kept.documentId)
+      ? { kind: "not-found" }
+      : { kind: "document-removed" };
+  }
+  if (!usableInScope || notCited) return { kind: "not-found" };
+  const now = recheck(kept);
+  const found = foundCitationNow(kept, now);
+  if (found) return { kind: "found", citation: found };
+  if (now.check === "cant-check" && now.checkReason === "document-removed") {
+    return { kind: "document-removed" };
+  }
+  const documentName = liveDoc.name ?? kept.documentName;
+  const cantCheck = cantCheckCitationNow(kept, now, documentName);
+  if (cantCheck) {
+    return cantCheck.checkReason === "unsure-word"
+      ? { kind: "unsure-word", citation: cantCheck, unsure: cantCheck.unsure ?? [] }
+      : { kind: "no-text", citation: cantCheck };
+  }
+  if (now.contentHash !== null && now.contentHash !== kept.contentHash) {
+    return { kind: "changed", document: documentName, documentId: kept.documentId };
+  }
+  return { kind: "not-found" };
+}
+
+function unresolvedRetryProblem(list: readonly ReportCiteOutcome[], includeUnknown = true) {
+  const changedDocs = [
+    ...new Set(
+      list.flatMap((item) => (item.kind === "changed" && item.document ? [item.document] : [])),
+    ),
+  ];
+  if (list.some((item) => item.kind === "changed")) {
+    return { problem: "changed-cite" as const, changedDocs };
+  }
+  if (includeUnknown && list.some((item) => item.kind === "unknown")) {
+    return { problem: "unknown-cite" as const, changedDocs };
+  }
+  return null;
+}
+
+function cantCheckFrom(list: readonly ReportCiteOutcome[]): CantCheckCites | undefined {
+  const unsureQuotes = list.flatMap((item) => (item.kind === "unsure-word" ? [item.citation] : []));
+  const noTextQuotes = list.flatMap((item) => (item.kind === "no-text" ? [item.citation] : []));
+  const documentRemoved = list.some((item) => item.kind === "document-removed");
+  if (unsureQuotes.length === 0 && noTextQuotes.length === 0 && !documentRemoved) return undefined;
+  return {
+    ...(unsureQuotes.length > 0 && { unsureQuotes }),
+    ...(noTextQuotes.length > 0 && { noTextQuotes }),
+    ...(documentRemoved && { documentRemoved: true }),
+  };
+}
+
+export interface ClassifiedReportEvidence {
+  readonly evidence: readonly Citation[];
+  readonly worked: Worked | null | undefined;
+  readonly evidenceProblem?: JudgedSentence["evidenceProblem"];
+  readonly cantCheckCites?: CantCheckCites;
+  readonly changedDocs: readonly string[];
+  readonly suppressWorkingProblem: boolean;
+  readonly suppressRunProblem: boolean;
+}
+
+/**
+ * Classifies one reported sentence's cite and working lookup outcomes so `judgedOutside` and
+ * `outsideResult` preserve `unsure-word`, `no-text`, `document-removed`, and `changed-cite` (#4346).
+ */
+export function classifyReportEvidence(input: {
+  readonly verdict: JudgedVerdict;
+  readonly cited: readonly Citation[];
+  readonly outcomes: readonly ReportCiteOutcome[];
+  readonly workingOutcomes: readonly { outcome: ReportCiteOutcome; isHandle: boolean }[];
+  readonly workingFailed: boolean;
+  readonly run: Worked | null | undefined;
+}): ClassifiedReportEvidence {
+  const { verdict, cited, outcomes, workingOutcomes, workingFailed, run } = input;
+  const decisive = verdict === "supported" || verdict === "contradicted";
+  const quoteDependent = verdict === "overstated" || verdict === "partly-supported";
+
+  // A working whose input is unsure-word, no-text or document-removed cannot settle on other cites.
+  if (decisive && workingFailed) {
+    const workingAll = workingOutcomes.map((item) => item.outcome);
+    const workingCantCheck = cantCheckFrom(workingAll);
+    if (workingCantCheck) {
+      return {
+        evidence: [],
+        worked: undefined,
+        cantCheckCites: workingCantCheck,
+        changedDocs: [],
+        suppressWorkingProblem: true,
+        suppressRunProblem: false,
+      };
+    }
+    // Keep workedFrom's per-input error for unknown [cite:…] tokens; handles and changed cites use retry guidance.
+    const workingRetry =
+      unresolvedRetryProblem(workingAll, false) ??
+      unresolvedRetryProblem(
+        workingOutcomes.filter((item) => item.isHandle).map((item) => item.outcome),
+      );
+    if (workingRetry) {
+      return {
+        evidence: cited,
+        worked: run,
+        evidenceProblem: workingRetry.problem,
+        changedDocs: workingRetry.changedDocs,
+        suppressWorkingProblem: true,
+        suppressRunProblem: false,
+      };
+    }
+  }
+
+  if (decisive && run && !run.ok && run.reason === "number-not-worked-out") {
+    const runCantCheck = cantCheckFrom(outcomes);
+    if (runCantCheck) {
+      return {
+        evidence: [],
+        worked: undefined,
+        cantCheckCites: runCantCheck,
+        changedDocs: [],
+        suppressWorkingProblem: false,
+        suppressRunProblem: true,
+      };
+    }
+    const runRetry = unresolvedRetryProblem(outcomes);
+    if (runRetry) {
+      return {
+        evidence: cited,
+        worked: run,
+        evidenceProblem: runRetry.problem,
+        changedDocs: runRetry.changedDocs,
+        suppressWorkingProblem: false,
+        suppressRunProblem: true,
+      };
+    }
+  }
+
+  const cantCheck = cantCheckFrom(outcomes);
+
+  if (decisive && cited.length === 0 && run === undefined) {
+    if (outcomes.length === 0) {
+      return {
+        evidence: cited,
+        worked: run,
+        evidenceProblem: "no-cite",
+        changedDocs: [],
+        suppressWorkingProblem: false,
+        suppressRunProblem: false,
+      };
+    }
+    if (cantCheck) {
+      return {
+        evidence: cited,
+        worked: run,
+        cantCheckCites: cantCheck,
+        changedDocs: [],
+        suppressWorkingProblem: false,
+        suppressRunProblem: false,
+      };
+    }
+    if (!outcomes.some((item) => item.kind === "not-found")) {
+      const retry = unresolvedRetryProblem(outcomes);
+      if (retry) {
+        return {
+          evidence: cited,
+          worked: run,
+          evidenceProblem: retry.problem,
+          changedDocs: retry.changedDocs,
+          suppressWorkingProblem: false,
+          suppressRunProblem: false,
+        };
+      }
+    }
+  }
+
+  return {
+    evidence: cited,
+    worked: run,
+    ...((decisive || quoteDependent) && cantCheck && { cantCheckCites: cantCheck }),
+    changedDocs: [],
+    suppressWorkingProblem: false,
+    suppressRunProblem: false,
+  };
+}

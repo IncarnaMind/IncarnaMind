@@ -319,6 +319,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       check.state = "not-checked";
       check.reason = "malformed";
       check.detail = null;
+      check.evidence = null;
       delete check.detailDocumentId;
     } else if (check.state !== "checking") {
       const result = resultFromParts(parts);
@@ -333,6 +334,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       if (result.verdict === "not-checked") {
         check.reason = result.reason;
         check.detail = result.detail;
+        check.evidence = result.evidence ?? null;
         if (result.detailDocumentId) check.detailDocumentId = result.detailDocumentId;
         else delete check.detailDocumentId;
       } else {
@@ -349,7 +351,6 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       }
     }
     if (check.state === "not-checked") {
-      check.evidence = null;
       check.says = null;
       check.unsupported = null;
       check.calculation = null;
@@ -448,6 +449,9 @@ export const UNCHECKABLE_FAILURES: ReadonlySet<ClaimCheckFailure> = new Set([
   "outside-scope",
   "library-unsettled",
   "too-long",
+  "unsure-word",
+  "no-text",
+  "document-removed",
 ]);
 
 /** Whether a check's result is one a check cannot settle for this sentence, rather than one still to make. */

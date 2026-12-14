@@ -10,6 +10,7 @@ import {
   type NoteTurnEvent,
 } from "../../src/core";
 import { agentSocketPath } from "../../src/core/agents";
+import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { scriptedLocalServers } from "../../src/core/providers/localServers";
@@ -78,6 +79,7 @@ export interface SourceHostOptions {
   timeoutMs: number;
   enableSeededMeetings?: boolean;
   workbookCellPageCap?: number;
+  scanScript?: FakeScanScript;
 }
 
 export async function openSourceHost(options: SourceHostOptions): Promise<LiveCoreHost> {
@@ -192,6 +194,10 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     embeddingModelSource: NO_MODEL_FILES,
     crossEncoder: createFakeCrossEncoder(),
     rerankingModelSource: NO_MODEL_FILES,
+    ...(options.scanScript && {
+      textRecognizer: createFakeTextRecognizer({ script: options.scanScript }),
+      textRecognitionModelSource: NO_MODEL_FILES,
+    }),
     modelDownloads: { fetch: LOCAL_FETCH, copies: {} },
     sourceProviders: {
       openalex: NOWHERE,
