@@ -275,6 +275,7 @@ import {
   sentenceSpansOf,
   sentenceTag,
 } from "./passageCites";
+import { createPassageWindowFormatter } from "./passageWindowFormat";
 import {
   type DocumentHits,
   documentHits,
@@ -405,10 +406,11 @@ import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
 import {
   alignWorkbookRowBoundary,
+  fitWorkbookDirectSheetCount,
+  fitWorkbookTaskPage,
   hasWorkbookCells,
-  splitFirstWorkbookRow,
-  WORKBOOK_CELL_PAGE_CAP,
   WORKBOOK_EVIDENCE_OMITTED_NOTE,
+  workbookDrawCaps,
 } from "./workbookPageSize";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "./workbookRowPassages";
 import {
@@ -6217,43 +6219,13 @@ export function createAgentAccess(
       ? deps.citing.citeQuote(passage.passageId, sentence)
       : null;
 
-  const formatPassageWindow = (
-    pairing: AdmittedPairing,
-    passage: WindowedPassage,
-    window: { start: number; end: number },
-    cited: boolean,
-    foundLocation?: string | null,
-    rawTextShown?: string,
-  ): AgentPassage => {
-    const reading = passageReading(passage, window);
-    let textShown =
-      rawTextShown ??
-      (window.start === 0 && window.end === passage.text.length
-        ? passage.text
-        : `${window.start > 0 ? "…" : ""}${passage.text.slice(window.start, window.end).trim()}${window.end < passage.text.length ? "…" : ""}`);
-    let timedShown = reading.timedText;
-    if (cited && !deps.notCited(passage.passageId)) {
-      const indexed = passageCites.indexPassage(
-        pairing.id,
-        passage.passageId,
-        passage.contentHash,
-        passage.text,
-        placeOf(passage),
-      );
-      textShown = formatCitedWindow(passage.text, window.start, window.end, indexed, true);
-      if (timedShown !== undefined) {
-        timedShown = formatCitedTimedText(timedShown, indexed);
-      }
-    }
-    return {
-      passageId: passage.passageId,
-      documentId: passage.documentId,
-      document: passage.documentName,
-      ...(timedShown !== undefined && { timedText: timedShown }),
-      location: foundLocation !== undefined ? foundLocation : reading.location,
-      text: textShown,
-    };
-  };
+  const formatPassageWindow = createPassageWindowFormatter({
+    passageReading,
+    notCited: (id) => deps.notCited(id),
+    indexPassage: (id, passageId, contentHash, text, place) =>
+      passageCites.indexPassage(id, passageId, contentHash, text, place),
+    placeOf,
+  });
 
   const citeBest = (passage: WindowedPassage, terms: readonly string[]) =>
     citeSentence(passage, bestSentence(passage.text, terms));
@@ -7371,11 +7343,12 @@ export function createAgentAccess(
       }
     }
 
-    const workbookCap = Math.max(1, Math.floor(deps.workbookCellPageCap ?? WORKBOOK_CELL_PAGE_CAP));
-    const workbookFirstDraw =
-      workbookCap > NEXT_DRAW && grant?.kind === "check" && grant.firstWorker === false
-        ? workbookCap
-        : Math.min(FIRST_DRAW, workbookCap);
+    const workbookCaps = workbookDrawCaps(
+      deps.workbookCellPageCap,
+      FIRST_DRAW,
+      NEXT_DRAW,
+      grant?.kind === "check" ? grant.firstWorker : undefined,
+    );
     const take = (count: number, workbookCount: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
         ...sharedTask,
@@ -7386,7 +7359,7 @@ export function createAgentAccess(
     for (;;) {
       const drawn = take(
         draws === 0 ? FIRST_DRAW : NEXT_DRAW,
-        draws === 0 ? workbookFirstDraw : workbookCap,
+        draws === 0 ? workbookCaps.first : workbookCaps.next,
       );
       if (!drawn.ok || drawn.value.sentences.length === 0) {
         return drawn.ok
@@ -7478,36 +7451,32 @@ export function createAgentAccess(
           (value) => resultFitsBound(value, within),
           allowDropRequired,
         );
-      const fitFor = (entries: typeof read): ReturnType<typeof fitted> => {
-        if (!sentSheets) return fitWith({}, bound, {}, entries, true);
-        const sheetNotes = omittedSheetLines(
-          sentSheetFraming && sentSheetFraming.length > 0
-            ? buildSheetFramingPlan(sentSheetFraming, prioritySheetsFor(drawn.value.sentences))
-            : undefined,
-        );
-        const paged = { sheets: [], sheetsNext: Number.MAX_SAFE_INTEGER, sheetNotes };
-        const beside = sentencesBesideSheets(
-          build({ task, sentences: [], passages: [], left: share.left, how, ...paged }),
-          sentSheets,
-        );
-        const out = beside.whole
-          ? fitWith({ sheets: sentSheets, sheetNotes }, bound, paged, entries, false)
-          : fitWith(paged, beside.within, paged, entries, false);
-        // A sentence or first workbook row too long for its share beside the sheets still goes whole, with its sheets in parts (#4232).
-        const retryFull =
-          out.sentences.length === 0 ||
-          splitFirstWorkbookRow(out.sentences, entries, out.consumed, out.tooLong.length);
-        return retryFull ? fitWith(paged, bound, paged, entries, true) : out;
-      };
-      let fit = fitFor(read);
-      if (
-        fit.tooLong.length === 0 &&
-        fit.consumed < drawn.value.sentences.length &&
-        hasWorkbookCells(drawn.value.sentences)
-      ) {
-        const aligned = alignWorkbookRowBoundary(drawn.value.sentences, fit.consumed, false);
-        if (aligned < fit.consumed) fit = fitFor(read.slice(0, aligned));
-      }
+      const sheetNotes = sentSheets
+        ? omittedSheetLines(
+            sentSheetFraming && sentSheetFraming.length > 0
+              ? buildSheetFramingPlan(sentSheetFraming, prioritySheetsFor(drawn.value.sentences))
+              : undefined,
+          )
+        : undefined;
+      const paged = sentSheets
+        ? { sheets: [], sheetsNext: Number.MAX_SAFE_INTEGER, sheetNotes }
+        : {};
+      const beside = sentSheets
+        ? sentencesBesideSheets(
+            build({ task, sentences: [], passages: [], left: share.left, how, ...paged }),
+            sentSheets,
+          )
+        : null;
+      const fit = fitWorkbookTaskPage({
+        entries: read,
+        drawnSentences: drawn.value.sentences,
+        hasSentSheets: sentSheets !== undefined,
+        besideWhole: beside?.whole ?? false,
+        fitWhole: (entries) =>
+          fitWith({ sheets: sentSheets, sheetNotes }, bound, paged, entries, false),
+        fitBeside: (entries) => fitWith(paged, beside?.within ?? bound, paged, entries, false),
+        fitFull: (entries) => fitWith(paged, bound, paged, entries, true),
+      });
       if (fit.consumed < drawn.value.sentences.length) {
         deps.trim(mindId, task, share, fit.consumed);
       }
@@ -7910,24 +7879,19 @@ export function createAgentAccess(
           const paged = (count: number) =>
             wrap(pageOf(count, [], Number.MAX_SAFE_INTEGER, sheetNotes, how));
           const beside = sentencesBesideSheets(paged(0), sheets);
-          const count = beside.whole
-            ? fitWhile(eligible.length, (each) =>
+          return fitWorkbookDirectSheetCount({
+            isWorkbookDirect,
+            besideWhole: beside.whole,
+            eligibleCount: eligible.length,
+            fitWithSheets: () =>
+              fitWhile(eligible.length, (each) =>
                 wrap(pageOf(each, sheets, undefined, sheetNotes, how)),
-              ).count
-            : fitWhileBound(eligible.length, paged, beside.within).count;
-          if (
-            isWorkbookDirect &&
-            !beside.whole &&
-            count === eligible.length &&
-            !resultFitsBound(wrap(pageOf(count, sheets, undefined, sheetNotes, how)), bound)
-          ) {
-            const withFull = fitWhile(eligible.length, (each) =>
-              wrap(pageOf(each, sheets, undefined, sheetNotes, how)),
-            ).count;
-            if (withFull > 0) return withFull;
-          }
-          // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
-          return count > 0 ? count : fitWhile(eligible.length, paged).count;
+              ).count,
+            fitBeside: () => fitWhileBound(eligible.length, paged, beside.within).count,
+            fitsWholeAt: (each) =>
+              resultFitsBound(wrap(pageOf(each, sheets, undefined, sheetNotes, how)), bound),
+            fitPagedFallback: () => fitWhile(eligible.length, paged).count,
+          });
         };
         const rawShownCount = fitting(rules.how, handedOn);
         const shownCount =

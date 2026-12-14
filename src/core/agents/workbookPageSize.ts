@@ -114,3 +114,82 @@ export function splitFirstWorkbookRow(
   const next = entries[consumed]?.sentence;
   return next !== undefined && sameFirstWorkbookRow(placed, next);
 }
+
+/** First-draw and steady-state workbook typed-cell draw caps for a shared Check worker (#4232). */
+export function workbookDrawCaps(
+  override: number | undefined,
+  firstDraw: number,
+  nextDraw: number,
+  firstWorker: boolean | undefined,
+): { first: number; next: number } {
+  const next = Math.max(1, Math.floor(override ?? WORKBOOK_CELL_PAGE_CAP));
+  const first = next > nextDraw && firstWorker === false ? next : Math.min(firstDraw, next);
+  return { first, next };
+}
+
+/**
+ * Fits a shared Check draw beside optional workbook sheets and trims any trailing partial workbook
+ * row back to a clean row boundary (#4232).
+ */
+export function fitWorkbookTaskPage<
+  Entry extends { sentence: { cell?: string } },
+  Fit extends {
+    sentences: readonly { cell?: string }[];
+    consumed: number;
+    tooLong: readonly unknown[];
+  },
+>(options: {
+  entries: Entry[];
+  drawnSentences: readonly { cell?: string }[];
+  hasSentSheets: boolean;
+  besideWhole: boolean;
+  fitWhole: (entries: Entry[]) => Fit;
+  fitBeside: (entries: Entry[]) => Fit;
+  fitFull: (entries: Entry[]) => Fit;
+}): Fit {
+  const fitFor = (entries: Entry[]): Fit => {
+    if (!options.hasSentSheets) return options.fitFull(entries);
+    const out = options.besideWhole ? options.fitWhole(entries) : options.fitBeside(entries);
+    // A sentence or first workbook row too long for its share beside the sheets still goes whole, with its sheets in parts (#4232).
+    const retryFull =
+      out.sentences.length === 0 ||
+      splitFirstWorkbookRow(out.sentences, entries, out.consumed, out.tooLong.length);
+    return retryFull ? options.fitFull(entries) : out;
+  };
+  const first = fitFor(options.entries);
+  if (
+    first.tooLong.length === 0 &&
+    first.consumed < options.drawnSentences.length &&
+    hasWorkbookCells(options.drawnSentences)
+  ) {
+    const aligned = alignWorkbookRowBoundary(options.drawnSentences, first.consumed, false);
+    if (aligned < first.consumed) return fitFor(options.entries.slice(0, aligned));
+  }
+  return first;
+}
+
+/**
+ * Direct/Antigravity workbook page fit beside sheets (#4232): when every cell fits the beside
+ * share but whole sheets overflow the bound, re-fits with full sheets so rows stay bounded.
+ */
+export function fitWorkbookDirectSheetCount(options: {
+  isWorkbookDirect: boolean;
+  besideWhole: boolean;
+  eligibleCount: number;
+  fitWithSheets: () => number;
+  fitBeside: () => number;
+  fitsWholeAt: (count: number) => boolean;
+  fitPagedFallback: () => number;
+}): number {
+  const count = options.besideWhole ? options.fitWithSheets() : options.fitBeside();
+  if (
+    options.isWorkbookDirect &&
+    !options.besideWhole &&
+    count === options.eligibleCount &&
+    !options.fitsWholeAt(count)
+  ) {
+    const withFull = options.fitWithSheets();
+    if (withFull > 0) return withFull;
+  }
+  return count > 0 ? count : options.fitPagedFallback();
+}
