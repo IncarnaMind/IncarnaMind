@@ -37,7 +37,7 @@ import {
   installAskedAgent,
   useAgentAsked,
 } from "../../src/renderer/src/askedAgent";
-import { useEarlyChecks } from "../../src/renderer/src/earlyChecks";
+import { installEarlyChecks, useEarlyChecks } from "../../src/renderer/src/earlyChecks";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { cardHeadWords } from "../../src/renderer/src/editor/checkCardStage";
 import { resolveEarlySentence } from "../../src/renderer/src/editor/earlySentencePlace";
@@ -142,140 +142,148 @@ describe("window early checking marks and live progress (#4036)", () => {
   // protects=two Notes checking concurrently keep early marks and live progress isolated per Note, and heardOwnAiStart never clobbers progress from agents.ownCheckStarted/Progress; fails_when=counts reset to 0/0 or leak between Notes
   it("isolates two concurrent Notes in useEarlyChecks and useAgentAsked and formats 0/total and k/total in EN and ZH", () => {
     installAskedAgent();
+    const stopEarly = installEarlyChecks();
+    try {
+      // Note A starts with 0/200; Note B starts with 0/30.
+      heardOwnCheckStarted({
+        mindId: "mind-a",
+        pairing: PAIRING,
+        at: "2026-12-13T18:00:00.000Z",
+        progress: { done: 0, total: 200 },
+      });
+      // core.checkItem resolving without progress preserves the existing progress rather than clobbering it.
+      heardOwnAiStart("mind-a", { kind: "started", pairing: PAIRING });
+      expect(useAgentAsked.getState().byKey["mind:mind-a"]?.progress).toEqual({
+        done: 0,
+        total: 200,
+      });
 
-    // Note A starts with 0/200; Note B starts with 0/30.
-    heardOwnCheckStarted({
-      mindId: "mind-a",
-      pairing: PAIRING,
-      at: "2026-12-13T18:00:00.000Z",
-      progress: { done: 0, total: 200 },
-    });
-    // core.checkItem resolving without progress preserves the existing progress rather than clobbering it.
-    heardOwnAiStart("mind-a", { kind: "started", pairing: PAIRING });
-    expect(useAgentAsked.getState().byKey["mind:mind-a"]?.progress).toEqual({
-      done: 0,
-      total: 200,
-    });
+      heardOwnCheckStarted({
+        mindId: "mind-b",
+        pairing: PAIRING,
+        at: "2026-12-13T18:00:01.000Z",
+        progress: { done: 0, total: 30 },
+      });
 
-    heardOwnCheckStarted({
-      mindId: "mind-b",
-      pairing: PAIRING,
-      at: "2026-12-13T18:00:01.000Z",
-      progress: { done: 0, total: 30 },
-    });
+      // Advance Note A to 3/200; Note B remains at 0/30.
+      emit("agents.ownCheckProgress", {
+        mindId: "mind-a",
+        pairingId: PAIRING.id,
+        done: 3,
+        total: 200,
+      });
+      expect(useAgentAsked.getState().byKey["mind:mind-a"]?.progress).toEqual({
+        done: 3,
+        total: 200,
+      });
+      expect(useAgentAsked.getState().byKey["mind:mind-b"]?.progress).toEqual({
+        done: 0,
+        total: 30,
+      });
 
-    // Advance Note A to 3/200; Note B remains at 0/30.
-    emit("agents.ownCheckProgress", {
-      mindId: "mind-a",
-      pairingId: PAIRING.id,
-      done: 3,
-      total: 200,
-    });
-    expect(useAgentAsked.getState().byKey["mind:mind-a"]?.progress).toEqual({
-      done: 3,
-      total: 200,
-    });
-    expect(useAgentAsked.getState().byKey["mind:mind-b"]?.progress).toEqual({
-      done: 0,
-      total: 30,
-    });
+      // Late checkItem IPC resolution carrying initial 0/200 never regresses progress past 3/200.
+      heardOwnAiStart("mind-a", {
+        kind: "started",
+        pairing: PAIRING,
+        progress: { done: 0, total: 200 },
+      });
+      expect(useAgentAsked.getState().byKey["mind:mind-a"]?.progress).toEqual({
+        done: 3,
+        total: 200,
+      });
 
-    // Late checkItem IPC resolution carrying initial 0/200 never regresses progress past 3/200.
-    heardOwnAiStart("mind-a", {
-      kind: "started",
-      pairing: PAIRING,
-      progress: { done: 0, total: 200 },
-    });
-    expect(useAgentAsked.getState().byKey["mind:mind-a"]?.progress).toEqual({
-      done: 3,
-      total: 200,
-    });
+      // Emit early checking marks for both Notes and confirm strict per-Note isolation.
+      emit("mindCheck.early", {
+        mindId: "mind-a",
+        requestId: "pressed-1:",
+        sentences: [
+          {
+            from: { blockId: "a1", offset: 0 },
+            to: { blockId: "a1", offset: 10 },
+            text: "Claim A1.",
+          },
+        ],
+      });
+      emit("mindCheck.early", {
+        mindId: "mind-b",
+        requestId: "pressed-2:",
+        sentences: [
+          {
+            from: { blockId: "b1", offset: 0 },
+            to: { blockId: "b1", offset: 10 },
+            text: "说法 B1。",
+          },
+        ],
+      });
+      expect(useEarlyChecks.getState().byMind["mind-a"]?.sentences).toHaveLength(1);
+      expect(useEarlyChecks.getState().byMind["mind-b"]?.sentences).toHaveLength(1);
 
-    // Emit early checking marks for both Notes and confirm strict per-Note isolation.
-    emit("mindCheck.early", {
-      mindId: "mind-a",
-      requestId: "pressed-1:",
-      sentences: [
+      // Clearing Note A leaves Note B untouched.
+      emit("mindCheck.early", { mindId: "mind-a", requestId: "pressed-1:", sentences: [] });
+      expect(useEarlyChecks.getState().byMind["mind-a"]).toBeUndefined();
+      expect(useEarlyChecks.getState().byMind["mind-b"]?.sentences[0]?.text).toBe("说法 B1。");
+
+      // Verify rendered EN and ZH Check button and card head counts for 0/200 and 3/200.
+      const tEn = (
+        key: Parameters<typeof translate>[1],
+        params?: Parameters<typeof translate>[2],
+      ) => translate("en", key, params);
+      const tZh = (
+        key: Parameters<typeof translate>[1],
+        params?: Parameters<typeof translate>[2],
+      ) => translate("zh-CN", key, params);
+
+      const btnEn0 = checkButtonOf(
         {
-          from: { blockId: "a1", offset: 0 },
-          to: { blockId: "a1", offset: 10 },
-          text: "Claim A1.",
+          state: null,
+          running: { words: "Checking in Claude Code", done: 0, total: 200 },
+          asked: null,
+          failed: null,
+          waiting: false,
+          justChecked: false,
+          wholeCheck: false,
         },
-      ],
-    });
-    emit("mindCheck.early", {
-      mindId: "mind-b",
-      requestId: "pressed-2:",
-      sentences: [
+        tEn,
+        "en",
+      );
+      expect(btnEn0?.kind).toBe("checking");
+      expect(btnEn0?.words).toContain("0");
+      expect(btnEn0?.words).toContain("200");
+
+      const headEn3 = cardHeadWords(
+        { kind: "checking", words: "Checking", done: 3, total: 200 },
+        tEn,
+        "en",
+      );
+      expect(headEn3.aside).toContain("3");
+      expect(headEn3.aside).toContain("200");
+
+      const btnZh0 = checkButtonOf(
         {
-          from: { blockId: "b1", offset: 0 },
-          to: { blockId: "b1", offset: 10 },
-          text: "说法 B1。",
+          state: null,
+          running: { words: "正在 Claude Code 中核对", done: 0, total: 200 },
+          asked: null,
+          failed: null,
+          waiting: false,
+          justChecked: false,
+          wholeCheck: false,
         },
-      ],
-    });
-    expect(useEarlyChecks.getState().byMind["mind-a"]?.sentences).toHaveLength(1);
-    expect(useEarlyChecks.getState().byMind["mind-b"]?.sentences).toHaveLength(1);
+        tZh,
+        "zh-CN",
+      );
+      expect(btnZh0?.kind).toBe("checking");
+      expect(btnZh0?.words).toContain("0");
+      expect(btnZh0?.words).toContain("200");
 
-    // Clearing Note A leaves Note B untouched.
-    emit("mindCheck.early", { mindId: "mind-a", requestId: "pressed-1:", sentences: [] });
-    expect(useEarlyChecks.getState().byMind["mind-a"]).toBeUndefined();
-    expect(useEarlyChecks.getState().byMind["mind-b"]?.sentences[0]?.text).toBe("说法 B1。");
-
-    // Verify rendered EN and ZH Check button and card head counts for 0/200 and 3/200.
-    const tEn = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
-      translate("en", key, params);
-    const tZh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
-      translate("zh-CN", key, params);
-
-    const btnEn0 = checkButtonOf(
-      {
-        state: null,
-        running: { words: "Checking in Claude Code", done: 0, total: 200 },
-        asked: null,
-        failed: null,
-        waiting: false,
-        justChecked: false,
-        wholeCheck: false,
-      },
-      tEn,
-      "en",
-    );
-    expect(btnEn0?.kind).toBe("checking");
-    expect(btnEn0?.words).toContain("0");
-    expect(btnEn0?.words).toContain("200");
-
-    const headEn3 = cardHeadWords(
-      { kind: "checking", words: "Checking", done: 3, total: 200 },
-      tEn,
-      "en",
-    );
-    expect(headEn3.aside).toContain("3");
-    expect(headEn3.aside).toContain("200");
-
-    const btnZh0 = checkButtonOf(
-      {
-        state: null,
-        running: { words: "正在 Claude Code 中核对", done: 0, total: 200 },
-        asked: null,
-        failed: null,
-        waiting: false,
-        justChecked: false,
-        wholeCheck: false,
-      },
-      tZh,
-      "zh-CN",
-    );
-    expect(btnZh0?.kind).toBe("checking");
-    expect(btnZh0?.words).toContain("0");
-    expect(btnZh0?.words).toContain("200");
-
-    const headZh3 = cardHeadWords(
-      { kind: "checking", words: "核对中", done: 3, total: 200 },
-      tZh,
-      "zh-CN",
-    );
-    expect(headZh3.aside).toContain("3");
-    expect(headZh3.aside).toContain("200");
+      const headZh3 = cardHeadWords(
+        { kind: "checking", words: "核对中", done: 3, total: 200 },
+        tZh,
+        "zh-CN",
+      );
+      expect(headZh3.aside).toContain("3");
+      expect(headZh3.aside).toContain("200");
+    } finally {
+      stopEarly();
+    }
   });
 });
