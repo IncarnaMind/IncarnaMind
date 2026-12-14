@@ -156,6 +156,8 @@ export const messages = {
     "Sentence {sentences} comes first: your report gave it no result.",
   "agents.check.redoUnreported.other":
     "Sentences {sentences} come first: your report gave them no result.",
+  "agents.check.references":
+    "references lists paragraphs of the file’s reference list. In report_check, give references: the b of each that is an entry, a work the file cites rather than something it says. Those are left out of the check; the others come later as sentences to judge.",
   "agents.check.replyExplainInChinese":
     "Marked with an explanation in English, and the reply is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.replyExplainInEnglish":
