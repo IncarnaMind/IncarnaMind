@@ -117,12 +117,13 @@ export function createPreloadOfferState<R>(deps: {
         nextSilent = undefined;
       }
     },
-    deliver(taskJson: string, record = true): string | null {
+    deliver(taskJson: string, record?: boolean): string | null {
       const own = drawn.get(taskJson);
       if (!own) return null;
       const current = own.prepared;
-      // A request only built to measure it is handed nothing: a draw goes once it is sent (#4341).
-      if (record && !own.handed) {
+      // A request built with `record` false still goes, as a runner that sends `prompt` sends it;
+      // one built with no `record` is only measured, and is handed nothing (#4341).
+      if (record !== undefined && !own.handed) {
         own.handed = true;
         pending = own.offer;
       }
@@ -167,7 +168,7 @@ export function createPreloadOfferState<R>(deps: {
             }
           },
         },
-        record,
+        record === true,
       );
     },
   };

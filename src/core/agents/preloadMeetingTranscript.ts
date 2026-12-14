@@ -25,7 +25,8 @@ export interface AgentPreloadAccess extends PreloadTranscriptAccess {
   preloadCheckTask?(mindId: string, again?: boolean): Promise<string | null>;
   /**
    * Revalidates live reach and records disclosure/activity once when the preloaded check offer is
-   * delivered (#4213): the one `preloadCheckTask` gave as `drawn`, null for any other (#4343).
+   * delivered with `record` (#4213): the one `preloadCheckTask` gave as `drawn`, null for any other
+   * (#4343). With no `record`, the request is only measured and nothing changes (#4341).
    */
   deliverPreloadedCheckTask?(drawn: string, record?: boolean): string | null;
 }

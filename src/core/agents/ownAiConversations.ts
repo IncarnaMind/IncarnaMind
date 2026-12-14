@@ -4840,12 +4840,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       const ok = !resume && !fallbackPartBound.has(conversation.id);
       const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, true);
-      const requestWith = (preloads: RequestPreloads, record = false) => {
+      const requestWith = (preloads: RequestPreloads, record?: boolean) => {
         const meeting = attachDeliveredMeetingTranscript(
           live,
           preloads.transcript ? preloadedMeetingTranscript : undefined,
           grant.deliverPreloadedMeetingTranscript,
-          record,
+          record === true,
           current ?? latest,
         );
         const prompt = promptOf(

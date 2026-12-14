@@ -17,7 +17,7 @@ type DeliverCheck = (drawn: string, record?: boolean) => string | null;
 export const checkTaskAtDelivery = (
   task: string | null | undefined,
   deliver: DeliverCheck | undefined,
-  record = true,
+  record: boolean | undefined,
 ): string | undefined =>
   task ? ((deliver ? deliver(task, record) : task) ?? undefined) : undefined;
 
@@ -36,7 +36,7 @@ function sentPrompt<E extends SentRequest>(
   const build = () => {
     const withCheck = prepare(entry);
     const prepared = { transcript: false, offer: Boolean(entry.checkTask) };
-    const request = (preloads: RequestPreloads, record = false) => ({
+    const request = (preloads: RequestPreloads, record?: boolean) => ({
       prompt: withCheck(
         preloads.offer ? checkTaskAtDelivery(entry.checkTask, deliver(), record) : undefined,
       ),
