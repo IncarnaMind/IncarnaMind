@@ -133,11 +133,11 @@ function preloadedPart(prompt: string | null): string | null {
 }
 
 /**
- * `openHost`: a fresh core for each length, as the stand-in speech engine says its lines in turn
- * for as long as it lives.
+ * `openHost`: a fresh core for each run, as the stand-in speech engine says its lines in turn for
+ * as long as it lives; `run` counts the runs from 1, so a length asked twice gets folders of its own.
  */
 export async function runLongMeetingNotes(options: {
-  openHost: (minutes: number) => Promise<{ host: LiveCoreHost; runDataDir: string }>;
+  openHost: (minutes: number, run: number) => Promise<{ host: LiveCoreHost; runDataDir: string }>;
   programId: LiveProgramId;
   programTitle: string;
   dryRun: boolean;
@@ -152,8 +152,8 @@ export async function runLongMeetingNotes(options: {
   const startedAt = new Date().toISOString();
   let model: string | null = options.model ?? null;
   const runs: LongMeetingRun[] = [];
-  for (const minutes of options.minutes ?? LONG_MEETING_MINUTES) {
-    const { host, runDataDir } = await options.openHost(minutes);
+  for (const [index, minutes] of (options.minutes ?? LONG_MEETING_MINUTES).entries()) {
+    const { host, runDataDir } = await options.openHost(minutes, index + 1);
     try {
       const run = await runOneLength({ ...options, host, runDataDir, minutes });
       model = run.model ?? model;
