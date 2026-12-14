@@ -105,6 +105,20 @@ export function createFileChecks(options: FileChecksOptions) {
     return found;
   };
 
+  const batches = new Map<
+    string,
+    { depth: number; dirty: { check: FileCheck; doc: Y.Doc } | null }
+  >();
+
+  const evictDocs = () => {
+    for (const [id, old] of docs) {
+      if (docs.size <= KEPT_DOCS) break;
+      if (batches.has(id)) continue;
+      old.destroy();
+      docs.delete(id);
+    }
+  };
+
   const loaded = (check: FileCheck): Y.Doc => {
     const kept = docs.get(check.id);
     if (kept) {
@@ -116,17 +130,21 @@ export function createFileChecks(options: FileChecksOptions) {
     const doc = new Y.Doc();
     if (row && row.doc.byteLength > 0) Y.applyUpdate(doc, row.doc);
     docs.set(check.id, doc);
-    for (const [id, old] of docs) {
-      if (docs.size <= KEPT_DOCS) break;
-      old.destroy();
-      docs.delete(id);
-    }
+    evictDocs();
     return doc;
   };
 
   const save = (check: FileCheck, doc: Y.Doc) => {
+    const alive = db.get<{ id: string }>(
+      "SELECT id FROM file_checks WHERE id = ? AND deleted_at IS NULL",
+      [check.id],
+    );
+    if (!alive) {
+      meta.delete(check.id);
+      return;
+    }
     const at = options.now();
-    db.run("UPDATE file_checks SET doc = ?, updated_at = ? WHERE id = ?", [
+    db.run("UPDATE file_checks SET doc = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", [
       Y.encodeStateAsUpdate(doc),
       at,
       check.id,
@@ -134,11 +152,6 @@ export function createFileChecks(options: FileChecksOptions) {
     const updated = keepMeta({ ...check, updatedAt: at });
     options.changed?.(updated);
   };
-
-  const batches = new Map<
-    string,
-    { depth: number; dirty: { check: FileCheck; doc: Y.Doc } | null }
-  >();
 
   /** Runs `change` on the check's document and keeps what it changed. */
   const edit = <T>(targetId: string, change: (doc: Y.Doc) => T): T => {
@@ -170,15 +183,30 @@ export function createFileChecks(options: FileChecksOptions) {
     const entry = existing ?? { depth: 0, dirty: null };
     entry.depth += 1;
     if (!existing) batches.set(id, entry);
+    let out: { value: T } | undefined;
+    let bodyError: unknown;
     try {
-      return run();
-    } finally {
-      entry.depth -= 1;
-      if (entry.depth === 0) {
-        batches.delete(id);
+      out = { value: run() };
+    } catch (error) {
+      bodyError = error;
+    }
+    entry.depth -= 1;
+    let saveError: unknown;
+    let saveFailed = false;
+    if (entry.depth === 0) {
+      batches.delete(id);
+      try {
         if (entry.dirty) save(entry.dirty.check, entry.dirty.doc);
+      } catch (error) {
+        saveFailed = true;
+        saveError = error;
+      } finally {
+        evictDocs();
       }
     }
+    if (!out) throw bodyError;
+    if (saveFailed) throw saveError;
+    return out.value;
   };
 
   const content: CheckContent = {
@@ -241,6 +269,8 @@ export function createFileChecks(options: FileChecksOptions) {
       });
       for (const [keptId, kept] of meta) {
         if (kept.kind === kind && kept.itemId === itemId && kept.version === version) {
+          const open = batches.get(keptId);
+          if (open) open.dirty = null;
           meta.delete(keptId);
           docs.get(keptId)?.destroy();
           docs.delete(keptId);
@@ -273,6 +303,8 @@ export function createFileChecks(options: FileChecksOptions) {
         at,
         check.id,
       ]);
+      const open = batches.get(check.id);
+      if (open) open.dirty = null;
       meta.delete(check.id);
       docs.get(check.id)?.destroy();
       docs.delete(check.id);
