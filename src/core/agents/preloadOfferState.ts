@@ -104,18 +104,26 @@ export function createPreloadOfferState<R>(deps: {
         if (!state.accepted) return null;
         const versions =
           task.passages && task.passages.length > 0 ? drawnVersions(task.passages) : new Map();
-        const prepared = createPreparedPreloadDelivery<R>(mindId, task, plainFallback, versions);
+        const prepared = createPreparedPreloadDelivery<R>(
+          mindId,
+          task,
+          plainFallback,
+          versions,
+          state.accepted.sent,
+        );
         drawn.set(prepared.taskJson, { prepared, offer: state.accepted, handed: false });
         return prepared.taskJson;
       } finally {
         nextSilent = undefined;
       }
     },
-    deliver(taskJson: string, record = true): string | null {
+    deliver(taskJson: string, record?: boolean): string | null {
       const own = drawn.get(taskJson);
       if (!own) return null;
       const current = own.prepared;
-      if (!own.handed) {
+      // A request built with `record` false still goes, as a runner that sends `prompt` sends it;
+      // one built with no `record` is only measured, and is handed nothing (#4341).
+      if (record !== undefined && !own.handed) {
         own.handed = true;
         pending = own.offer;
       }
@@ -135,8 +143,8 @@ export function createPreloadOfferState<R>(deps: {
         reach,
         versions,
         {
-          onFallback: (plainSent) => {
-            if (pending?.task === own.offer.task) pending = { ...pending, sent: plainSent };
+          onSent: (sent) => {
+            if (pending?.task === own.offer.task) pending = { ...pending, sent };
           },
           onDisclose: (docIds, count) => {
             deps.recordDisclosure(docIds);
@@ -160,7 +168,7 @@ export function createPreloadOfferState<R>(deps: {
             }
           },
         },
-        record,
+        record === true,
       );
     },
   };
