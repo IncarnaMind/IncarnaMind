@@ -561,8 +561,13 @@ export interface CreateMindInput {
  * - 69: `claimCheck` marks may carry `agent` (the connected AI program's name, #4303). An older
  *   editor's mark schema doesn't know `agent` and would strip it on write, so it opens these Notes
  *   read-only. Older content is version 68 content as it is: marks without `agent` read as before.
+ * - 70: `claimCheck` marks may carry `replaced` (confirmed quotes from older dated Documents set
+ *   aside by a newer dated Document on a supported mark, #4376). An older editor's mark schema
+ *   doesn't know `replaced` and would strip it on write, so it opens these Notes read-only. Older
+ *   content is version 69 content as it is: marks without `replaced` show no explanation on
+ *   supported.
  */
-export const CONTENT_SCHEMA_VERSION = 69;
+export const CONTENT_SCHEMA_VERSION = 70;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -8840,6 +8845,11 @@ export interface ClaimCheckBasis {
    * the Citations hold them (#3715); the others say so. Absent where it named none.
    */
   otherwise?: string[];
+  /**
+   * Confirmed older-Document quotes that a newer dated Document replaced on a supported mark
+   * (#4376). Absent where none were confirmed.
+   */
+  replaced?: CitationAttributes[];
   /** "supported" and "contradicted": what the Document says, in one plain sentence. */
   says: string | null;
   /** "unsupported": why. */

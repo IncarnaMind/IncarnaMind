@@ -441,18 +441,34 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
     expect(container.querySelector('[data-testid="claim-part-more"]')).toBeNull();
   });
 
-  // protects=a Supported mark carrying an explanation (such as why a newer dated Document replaced an older one) shows it on the card above the quote on both single-quote and two-quote cards, while one with no explanation or a verbatim copy of the quote shows none (#4376); fails_when=the explanation is hidden on Supported, placed after the quote, or shown when absent or equal to the quote
-  test("Supported explanation shows when carried and stays absent when omitted or identical to the quote (#4376)", async () => {
+  // protects=a Supported mark shows its explanation and a muted Replaced quote row only when it carries at least one visible confirmed replaced quote, clicking the replaced quote opens its Passage, a mark without replaced shows no explanation, and a walled replaced Document hides the replaced quote, its Document name, and the explanation (#4376); fails_when=an explanation shows without confirmed replaced evidence, the Replaced row is missing or fails to open its Passage, or a walled replaced Document leaks
+  test("Supported explanation shows only with a visible confirmed replaced quote and is hidden when absent or walled (#4376)", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
     const isZh = language === "zh-CN";
     const sentence = isZh
       ? "4 号泊位升级费用为 280 万英镑。"
       : "The Berth 4 upgrade cost £2.8 million.";
-    const quote = isZh
+    const newerQuote = isZh
       ? "2026 年 6 月修订案：4 号泊位升级费用调整为 280 万英镑，取代 2025 年预算。"
       : "June 2026 amendment: Berth 4 upgrade cost revised to £2.8 million, superseding the 2025 budget.";
+    const olderQuote = isZh
+      ? "2025 年预算：4 号泊位升级费用预计为 240 万英镑。"
+      : "2025 estimate: Berth 4 upgrade cost projected at £2.4 million.";
     const replacedSays = isZh
-      ? "已被 2026 年 6 月修订案替代。"
-      : "Replaced by the June 2026 amendment.";
+      ? "2026 年 6 月修订案替代了 2025 年 240 万英镑的预算。"
+      : "The June 2026 amendment replaces the 2025 estimate of £2.4 million.";
+    const olderCitation: CitationAttributes = {
+      passageId: "passage-old-2025",
+      documentId: "old-2025",
+      documentName: isZh ? "2025 年旧版概算表" : "2025 Estimate",
+      contentHash: "v-old",
+      pageFrom: 3,
+      pageTo: 3,
+      location: null,
+      quote: olderQuote,
+      check: "found",
+      checkReason: null,
+    };
     const singleBase: ClaimCheckAttributes = {
       id: "check-supported-single",
       request: "request",
@@ -461,47 +477,82 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
       reason: null,
       detail: null,
       checkedAt: "2026-11-01T10:00:00.000Z",
-      providerId: "anthropic",
+      providerId: null,
       modelId: "claude-sonnet-5-5",
+      agent: "Claude Code",
       citedCaseUnchecked: false,
       citedCaseFound: false,
       scope: { folderId: null, widened: false },
       text: sentence,
-      evidence: passage(quote),
+      evidence: passage(newerQuote),
+      replaced: [olderCitation],
       says: replacedSays,
       unsupported: null,
       calculation: null,
       versions: [{ documentId: "review", contentHash: "v1" }],
       excluded: [],
     };
+    const openDocs = [
+      { id: "review", name: "Service centre review", contentHash: "v1", status: "ready" },
+      {
+        id: "old-2025",
+        name: olderCitation.documentName,
+        contentHash: "v-old",
+        status: "ready",
+      },
+    ];
+    const seedLibrary = (walled: boolean) => {
+      useAppStore.setState({
+        documents: openDocs,
+        library: walled
+          ? {
+              groups: [{ id: "wall-1", name: "Secret", parentId: null, keepInside: true }],
+              documentWalls: { "old-2025": { wallId: "wall-1", byUser: true } },
+              assignments: [{ documentId: "old-2025", groupId: "wall-1" }],
+            }
+          : { groups: [], documentWalls: {}, assignments: [] },
+      } as never);
+    };
 
+    // 1. Open replaced Document: explanation above supporting quote, muted Replaced row below, clickable.
+    seedLibrary(false);
+    opened.length = 0;
     await card(language, sentence, singleBase, { state: "supported" });
     expect(texts("claim-badge")).toEqual([t("claim.state.supported")]);
     expect(texts("claim-says")).toEqual([replacedSays]);
-    expect(order(["claim-says", "claim-quote"])).toEqual(["claim-says", "claim-quote"]);
-
-    const twoQuote = checkOf(
-      sentence,
-      wholePart(sentence, {
-        verdict: "supported",
-        evidence: [passage(quote), passage(example.seasonQuotes[1] ?? quote)],
-        says: replacedSays,
-        restsOnEveryQuote: true,
-      }),
-    );
-    await card(language, sentence, twoQuote, { state: "supported" });
-    expect(texts("claim-says")).toEqual([replacedSays]);
-    expect(order(["claim-says", "claim-part-citation"])).toEqual([
+    expect(texts("claim-replaced-label")).toEqual([t("claim.group.replaced")]);
+    expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
+    expect(texts("claim-replaced-source")[0]).toContain(olderCitation.documentName ?? "");
+    expect(order(["claim-says", "claim-quote", "claim-replaced-group"])).toEqual([
       "claim-says",
-      "claim-part-citation",
+      "claim-quote",
+      "claim-replaced-group",
     ]);
+    const openReplaced = container.querySelector<HTMLButtonElement>(
+      '[data-testid="claim-replaced-open-quote"]',
+    );
+    expect(openReplaced).not.toBeNull();
+    await act(() => {
+      openReplaced?.click();
+    });
+    expect(opened).toEqual([{ quote: olderQuote }]);
 
-    await card(language, sentence, { ...singleBase, says: null }, { state: "supported" });
+    // 2. Supported mark with explanation but NO replaced quotes (older stored mark / AI restating): no line, no Replaced row.
+    const { replaced: _omitted, ...withoutReplaced } = singleBase;
+    await card(language, sentence, withoutReplaced, { state: "supported" });
     expect(texts("claim-says")).toEqual([]);
-    expect(texts("claim-quote")).toEqual([quote]);
+    expect(texts("claim-replaced-group")).toEqual([]);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
 
-    await card(language, sentence, { ...singleBase, says: quote }, { state: "supported" });
+    // 3. Walled replaced Document: hides Replaced row, replaced Document name, replaced quote, and explanation.
+    seedLibrary(true);
+    await card(language, sentence, singleBase, { state: "supported" });
     expect(texts("claim-says")).toEqual([]);
+    expect(texts("claim-replaced-group")).toEqual([]);
+    expect(container.textContent).not.toContain(olderQuote);
+    expect(container.textContent).not.toContain(olderCitation.documentName ?? "");
+    expect(container.textContent).not.toContain(replacedSays);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
   });
 
   // protects=where the AI named which quotes say otherwise, the card groups them first and the rest under Says so, each group showing its first quote and a count that opens the rest (#3715); fails_when=a quote it named as saying otherwise shows under Says so, or the groups come in the other order

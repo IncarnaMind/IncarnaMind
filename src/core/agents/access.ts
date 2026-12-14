@@ -359,6 +359,11 @@ import {
   text,
   whole,
 } from "./refusals";
+import {
+  type ReportCiteOutcome,
+  resolveReportResultCites,
+  unresolvedCiteProblem,
+} from "./reportCheckInputs";
 import type {
   AgentRequests,
   KeptRequest,
@@ -14877,11 +14882,6 @@ export function createAgentAccess(
           const inScope = reach.documentIds;
           const worked = new Set<string>();
           const workings: { n: number; problem: string }[] = [];
-          type ReportCiteOutcome =
-            | { kind: "found"; citation: Citation }
-            | { kind: "changed"; document: string | null; documentId: string | null }
-            | { kind: "unknown" }
-            | { kind: "not-found" };
           const resolvedCites = new Map<string, ReportCiteOutcome>();
           const resolveReportCite = (given: string): ReportCiteOutcome => {
             const trimmed = given.trim();
@@ -14934,38 +14934,9 @@ export function createAgentAccess(
               return [];
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             if (verdict === undefined) return [];
-            const rawStrings = (given: unknown): string[] =>
-              (Array.isArray(given) ? given : []).filter(
-                (cite): cite is string => typeof cite === "string" && cite.trim() !== "",
-              );
-            const rawOtherwise = rawStrings(each.otherwise);
-            const rawNamed = rawStrings(each.cites);
-            const otherwiseOutcomes = rawOtherwise.map(resolveReportCite);
-            const namedOutcomes = rawNamed.map(resolveReportCite);
-            const otherwise = otherwiseOutcomes.flatMap((item) =>
-              item.kind === "found" ? [item.citation] : [],
-            );
-            const named = namedOutcomes.flatMap((item) =>
-              item.kind === "found" ? [item.citation] : [],
-            );
-            const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
+            const { otherwise, replaced, cited, outcomes, workingOutcomes } =
+              resolveReportResultCites(each, resolveReportCite);
             const change = givenChange(each.change);
-            const workingOutcomes =
-              isRecord(each.working) && Array.isArray(each.working.inputs)
-                ? each.working.inputs.flatMap((entry) => {
-                    if (
-                      !isRecord(entry) ||
-                      typeof entry.cite !== "string" ||
-                      entry.cite.trim() === ""
-                    ) {
-                      return [];
-                    }
-                    const trimmed = entry.cite.trim();
-                    return parseSentenceHandle(trimmed) !== null
-                      ? [resolveReportCite(trimmed)]
-                      : [];
-                  })
-                : [];
             const working = isRecord(each.working)
               ? workedFrom(each.working, citationOfToken, cited)
               : undefined;
@@ -14977,33 +14948,16 @@ export function createAgentAccess(
                 ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
                 : undefined;
             if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
-            const outcomes = [...namedOutcomes, ...otherwiseOutcomes];
-            const unresolvedFrom = (list: readonly ReportCiteOutcome[]) => {
-              const changedDocs = [
-                ...new Set(
-                  list.flatMap((item) =>
-                    item.kind === "changed" && item.document ? [item.document] : [],
-                  ),
-                ),
-              ];
-              if (list.some((item) => item.kind === "changed")) {
-                return { problem: "changed-cite" as const, changedDocs };
-              }
-              if (list.some((item) => item.kind === "unknown")) {
-                return { problem: "unknown-cite" as const, changedDocs };
-              }
-              return null;
-            };
             const runCiteProblem =
               (verdict === "supported" || verdict === "contradicted") &&
               run &&
               !run.ok &&
               run.reason === "number-not-worked-out"
-                ? unresolvedFrom(outcomes)
+                ? unresolvedCiteProblem(outcomes)
                 : null;
             const workingCiteProblem =
               (verdict === "supported" || verdict === "contradicted") && working && !working.ok
-                ? unresolvedFrom(workingOutcomes)
+                ? unresolvedCiteProblem(workingOutcomes)
                 : null;
             if (working && !working.ok && !workingCiteProblem) {
               workings.push({ n: each.n, problem: working.problem });
@@ -15038,7 +14992,7 @@ export function createAgentAccess(
               if (outcomes.length === 0) {
                 evidenceProblem = "no-cite";
               } else if (!outcomes.some((item) => item.kind === "not-found")) {
-                const foundProblem = unresolvedFrom(outcomes);
+                const foundProblem = unresolvedCiteProblem(outcomes);
                 if (foundProblem) {
                   evidenceProblem = foundProblem.problem;
                   if (foundProblem.changedDocs.length > 0) {
@@ -15059,6 +15013,7 @@ export function createAgentAccess(
                     ? clip(each.explanation.trim(), EXPLANATION_CHARS)
                     : null,
                 otherwise,
+                ...(replaced.length > 0 && { replaced }),
                 change,
                 ...(rowsApply && { rowsApply }),
               },

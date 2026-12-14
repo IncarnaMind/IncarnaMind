@@ -10706,6 +10706,14 @@
       margin-top: 4px;
     }
   }
+  .claim-group--replaced {
+    --check-ink: var(--color-ink-secondary);
+    --check-wash: var(--color-chip);
+
+    .claim-part-citation {
+      color: var(--color-ink-secondary);
+    }
+  }
   .claim-group-label,
   .claim-folded-group {
     display: inline-flex;

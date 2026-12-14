@@ -1057,6 +1057,12 @@ export function createAgentServer(
               .describe(
                 "Of its [:…]/[cite:…], each one whose quote says otherwise than the sentence, a contradicting one too.",
               ),
+            replaced: z
+              .array(z.string())
+              .optional()
+              .describe(
+                "On supported only: of its [:…]/[cite:…], each one whose quote a newer dated Document replaced.",
+              ),
             change: z
               .object({
                 replace: z
@@ -1097,7 +1103,12 @@ export function createAgentServer(
               .describe(
                 "Or, for a figure you worked out yourself from numbers Passages give, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure.",
               ),
-            explanation: z.string().optional(),
+            explanation: z
+              .string()
+              .optional()
+              .describe(
+                "One plain sentence in the note's language explaining the verdict; omit on supported unless a newer dated Document replaced an older one.",
+              ),
           }),
         ),
         // Any value is taken, so a malformed answer never refuses the report: what can't be read

@@ -3,7 +3,14 @@
  */
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
-import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } from "../../api";
+import { isLibraryCitation } from "../../../shared/libraryFacts";
+import type {
+  CheckedVersion,
+  Citation,
+  CitationAttributes,
+  ClaimCheckFailure,
+  ClaimCheckResult,
+} from "../../api";
 import type { FigureOccurrence } from "./figureOccurrences";
 import type { JudgedSentence, Worked } from "./judgedOutside";
 
@@ -34,6 +41,60 @@ export function otherwiseQuotesOf(
   return result.verdict === "not-checked"
     ? []
     : [...new Set(confirmedOtherwise.map((citation) => boundedQuote(citation.quote)))];
+}
+
+/**
+ * Confirmed older-Document quotes a newer dated Document replaced on a `supported` mark (#4376):
+ * kept only on `supported`, each found in its Document and from a Document other than the
+ * supporting `cites` Documents.
+ */
+export function confirmedReplacedOf(
+  result: ClaimCheckResult,
+  replaced: readonly Citation[] | undefined,
+  supporting: readonly Citation[],
+): CitationAttributes[] {
+  if (result.verdict !== "supported" || !replaced?.length) return [];
+  const supportingDocs = new Set<string>();
+  for (const cite of supporting) {
+    if (cite.documentId) supportingDocs.add(cite.documentId);
+  }
+  if (result.evidence?.documentId) supportingDocs.add(result.evidence.documentId);
+  for (const part of result.parts ?? []) {
+    for (const cite of part.evidence) {
+      if (cite.documentId) supportingDocs.add(cite.documentId);
+    }
+  }
+  const seen = new Set<string>();
+  const kept: CitationAttributes[] = [];
+  for (const citation of replaced) {
+    if (!citation.documentId || isLibraryCitation(citation)) continue;
+    if (supportingDocs.has(citation.documentId)) continue;
+    const quote = boundedQuote(citation.quote);
+    const key = JSON.stringify([
+      citation.documentId,
+      citation.contentHash,
+      citation.passageId,
+      citation.pageFrom,
+      citation.pageTo,
+      quote,
+    ]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push({
+      passageId: citation.passageId,
+      documentId: citation.documentId,
+      documentName: citation.documentName,
+      contentHash: citation.contentHash,
+      pageFrom: citation.pageFrom,
+      pageTo: citation.pageTo,
+      location: citation.location,
+      quote,
+      ...(citation.yourNoteAt !== undefined && { yourNoteAt: citation.yourNoteAt }),
+      check: citation.check,
+      checkReason: citation.checkReason,
+    });
+  }
+  return kept;
 }
 
 /**

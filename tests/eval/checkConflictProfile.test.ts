@@ -120,6 +120,19 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
         expect(disagreeWhole?.otherwiseCount).toBeGreaterThanOrEqual(1);
         expect(disagreeWhole?.hasChange).toBe(false);
       }
+      const amendmentCases = run.cases.filter((c) => c.caseId === "dated-amendment");
+      expect(amendmentCases.length).toBeGreaterThanOrEqual(2);
+      for (const c of amendmentCases) {
+        expect(c.replacedCount, `${run.lang} ${c.scope}:dated-amendment`).toBeGreaterThanOrEqual(1);
+        expect(c.replacedConfirmed, `${run.lang} ${c.scope}:dated-amendment`).toBe(true);
+        expect(c.showsSupportedLine, `${run.lang} ${c.scope}:dated-amendment`).toBe(true);
+      }
+      const controlCases = run.cases.filter((c) => c.caseId.startsWith("control-"));
+      expect(controlCases.length).toBeGreaterThanOrEqual(3);
+      for (const c of controlCases) {
+        expect(c.replacedCount, `${run.lang} ${c.scope}:${c.caseId}`).toBe(0);
+        expect(c.showsSupportedLine, `${run.lang} ${c.scope}:${c.caseId}`).toBe(false);
+      }
     }
   }, 120_000);
 
@@ -241,7 +254,25 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
       id: "dated-amendment",
       expected: "supported",
       text: "Standard payment terms for Meridian Hardware invoices are net 45 days from receipt.",
+      replacedDoc: "Master-Supply-Agreement-Jan-2025.md",
     };
+    const amendmentConfirmed = gradeCase("whole-note", amendmentSeed, {
+      state: "supported",
+      unsupportedWord: null,
+      otherwiseCount: 0,
+      replacedCount: 1,
+      replacedDocs: ["Master-Supply-Agreement-Jan-2025.md"],
+      showsSupportedLine: true,
+      evidenceDocs: ["Amendment-No-1-June-2026.md"],
+      agreeingDocs: ["Amendment-No-1-June-2026.md"],
+      otherwiseDocs: [],
+      hasChange: false,
+      says: "Amendment replaces original.",
+    });
+    expect(amendmentConfirmed.passed).toBe(true);
+    expect(amendmentConfirmed.replacedConfirmed).toBe(true);
+    expect(amendmentConfirmed.showsSupportedLine).toBe(true);
+
     const amendmentWithOtherwise = gradeCase("one-sentence", amendmentSeed, {
       state: "supported",
       unsupportedWord: null,
@@ -270,6 +301,7 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
       hasChange: false,
       says: "Supported.",
     };
+    expect(gradeCase("whole-note", neighbourSeed, neighbourMark).showsSupportedLine).toBe(false);
     const neighbourWithExtraSearch = gradeCase("one-sentence", neighbourSeed, neighbourMark, {
       wallSec: 1.2,
       aiRequests: 4,

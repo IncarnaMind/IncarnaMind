@@ -238,12 +238,14 @@ export function checkLevelReadRefs(check: ClaimCheckAttributes): ExtraReadRef[] 
   const refs = new Map<string, ExtraReadRef>();
   const addBasis = (basis: {
     evidence?: Partial<CitationAttributes> | null;
+    replaced?: readonly Partial<CitationAttributes>[];
     versions?: readonly CheckedVersion[];
     readBeyondEvidence?: readonly string[];
     readDocuments?: readonly { documentId: string }[];
     working?: { rows: readonly { citation: Partial<CitationAttributes> }[] };
   }) => {
     if (basis.evidence) addRef(refs, basis.evidence.documentId, basis.evidence.contentHash);
+    for (const cite of basis.replaced ?? []) addRef(refs, cite.documentId, cite.contentHash);
     for (const version of basis.versions ?? []) {
       addRef(refs, version.documentId, version.contentHash);
     }
@@ -490,9 +492,7 @@ export function markReadSet(
     );
     ids.add(live?.id ?? rawId);
   };
-  if (check.evidence) {
-    recordId(check.evidence.documentId, check.evidence.contentHash);
-  }
+  if (check.evidence) recordId(check.evidence.documentId, check.evidence.contentHash);
   for (const ref of checkLevelReadRefs(check)) recordId(ref.id, ref.contentHash);
   for (const part of check.parts ?? []) {
     for (const cite of part.evidence ?? []) recordId(cite.documentId, cite.contentHash);

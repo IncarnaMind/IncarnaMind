@@ -275,6 +275,33 @@ function judgeSentenceFromHandles(sentenceText, handles) {
         explanation: zh ? `文档写的是：${best.text}` : `The Document states: ${best.text}`,
       };
     }
+    if (sNums.length > 0 && best.documentId && isAmendment(`${best.document} ${best.passageText}`)) {
+      const bestSubjectHits = subjectWords(best.text).filter((w) => sSubject.has(w)).length;
+      for (const other of handles) {
+        if (!other.documentId || other.documentId === best.documentId) continue;
+        if (isAmendment(`${other.document} ${other.passageText}`)) continue;
+        const otherNums = nums(other.text);
+        if (otherNums.length === 0 || !sNums.some((n) => !otherNums.includes(n))) continue;
+        const sharedEnough = zh
+          ? (() => {
+              const oHan = hanBigrams(other.text);
+              let c = 0;
+              for (const bg of sHan) if (oHan.has(bg)) c += 1;
+              return c >= Math.max(4, Math.ceil(bestScore * 0.45));
+            })()
+          : subjectWords(other.text).filter((w) => sSubject.has(w)).length >=
+            Math.max(4, Math.ceil(bestSubjectHits * 0.45));
+        if (!sharedEnough) continue;
+        return {
+          verdict: "supported",
+          cites: [best.token],
+          replaced: [other.token],
+          explanation: zh
+            ? `${best.document}替代了${other.document}中的旧条款。`
+            : `${best.document} replaces the earlier terms in ${other.document}.`,
+        };
+      }
+    }
     if (sNums.length > 0 && best.documentId && !isAmendment(`${best.document} ${best.passageText}`)) {
       const bestSubjectHits = subjectWords(best.text).filter((w) => sSubject.has(w)).length;
       const bestYears = yearsOf(best.text);

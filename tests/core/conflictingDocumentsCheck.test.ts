@@ -118,7 +118,7 @@ describe("conflicting Documents in own-AI Check (#4299)", () => {
       );
       expect(how).toContain("with no added search");
       expect(how).toContain("unless a dated newer Document updates the older one");
-      expect(how).toContain("the older Document's quote goes in neither `cites` nor `otherwise`");
+      expect(how).toContain("the older Document's quote goes in `replaced`");
       expect(how).toContain("say in `explanation` that it was replaced");
       expect(how).toContain("disagree with nothing telling which Document is right");
     }
@@ -127,9 +127,7 @@ describe("conflicting Documents in own-AI Check (#4299)", () => {
     );
     expect(judgingRules()).not.toContain("unless another given Passage says otherwise");
     expect(judgingRules()).not.toContain("unless a dated newer Document updates the older one");
-    expect(judgingRules()).not.toContain(
-      "the older Document's quote goes in neither `cites` nor `otherwise`",
-    );
+    expect(judgingRules()).not.toContain("the older Document's quote goes in `replaced`");
   });
 
   // protects=when the AI returns verdict supported with a confirmed quote under otherwise, code confirmation lands it as contradicted (needs a look) with both quotes and no change; plain supported without otherwise stays supported; both Documents arrive preloaded in en and zh-CN; fails_when=supported with otherwise lands as supported or keeps a change

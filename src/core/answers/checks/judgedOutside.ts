@@ -90,6 +90,7 @@ import {
 } from "./outsideCache";
 import { outsidePendingMark } from "./outsideMark";
 import {
+  confirmedReplacedOf,
   confirmOutsideVerdict,
   otherwiseQuotesOf,
   reportedResult,
@@ -166,6 +167,8 @@ export interface JudgedSentence extends WorkbookRowsApplying {
   explanation: string | null;
   /** Of `evidence`, the Citations whose quotes the agent said say otherwise than the sentence. */
   otherwise?: readonly Citation[];
+  /** On `supported` only, older-Document Citations whose quotes a newer dated Document replaced (#4376). */
+  replaced?: readonly Citation[];
   /** The change the agent gave, kept only where its verdict takes one and its words can be (#3715). */
   change?: ClaimChange | null;
   /** Why a supported/contradicted result lacked a confirmed Citation (#4040). */
@@ -2273,11 +2276,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const item = decision.entry;
             // A file cited by path is evidence for the sentence that cites it alone (#3509).
             const citesItself = new Set(sentence.cited.map((quote) => quote.documentId));
-            const evidence = item.evidence.filter(
-              (citation) =>
-                scope.documentIds.has(citation.documentId) ||
-                (citesItself.has(citation.documentId) && options.citedOutside(citation.documentId)),
-            );
+            const inCheckScope = (citation: Citation) =>
+              scope.documentIds.has(citation.documentId) ||
+              (citesItself.has(citation.documentId) && options.citedOutside(citation.documentId));
+            const evidence = item.evidence.filter(inCheckScope);
+            const scopedReplaced = each.replaced?.filter(inCheckScope);
             const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
               item,
               each.otherwise,
@@ -2345,10 +2348,15 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const change =
               givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
             const otherwise = otherwiseQuotesOf(result, confirmedOtherwise);
+            const replaced = confirmedReplacedOf(result, scopedReplaced, [
+              ...evidence,
+              ...(worked?.ok ? worked.backing.evidence : []),
+            ]);
             const fullMark: ClaimCheckAttributes = {
               ...options.withResult(mark, result, at, blocks, mindId, sentence.said),
               ...(change && { change }),
               ...(otherwise.length > 0 && { otherwise }),
+              ...(replaced.length > 0 && { replaced }),
             };
             // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
             const badEvidence = rawEvidenceProblem(fullMark);

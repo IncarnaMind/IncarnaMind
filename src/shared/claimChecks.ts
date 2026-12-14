@@ -261,6 +261,11 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
   const otherwise = Array.isArray(value.otherwise)
     ? value.otherwise.filter((quote): quote is string => typeof quote === "string")
     : [];
+  const replaced = Array.isArray(value.replaced)
+    ? value.replaced.filter(
+        (item): item is CitationAttributes => isRecord(item) && typeof item.documentId === "string",
+      )
+    : [];
   const judgedWith = readJudgedWith(value.judgedWith);
   const judgedRows = text(value.judgedRows);
   const readBeyondEvidence =
@@ -286,6 +291,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(state === "contradicted" && correction && { correction }),
     ...(change && { change }),
     ...(otherwise.length > 0 && { otherwise }),
+    ...(replaced.length > 0 && { replaced }),
     says: text(value.says),
     unsupported: readUnsupportedReason(value.unsupported),
     calculation: readClaimCalculation(value.calculation),
@@ -355,6 +361,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       check.calculation = null;
       check.citedCaseUnchecked = false;
       check.citedCaseFound = false;
+      delete check.replaced;
     }
   }
   return check;

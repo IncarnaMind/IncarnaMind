@@ -52,7 +52,6 @@ import {
 import { stoppedAtBudget } from "../../../shared/readBudget";
 import { comparableSentence } from "../../../shared/sentences";
 import { checkedByMe } from "../../../shared/signOffs";
-import { supportedExplanation } from "../../../shared/supportedExplanation";
 import { unreadFiguresOf } from "../../../shared/unreadFigures";
 import { verificationOf } from "../../../shared/verification";
 import { savedPageSource } from "../../../shared/webSource";
@@ -218,6 +217,7 @@ import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
 import { isQuietFocus } from "./quietFocus";
 import { quoteGroups } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
+import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
 import { signOffWords } from "./SignOff";
 import {
@@ -2379,13 +2379,10 @@ export function ClaimCard({
     );
 
   const soleQuotes = soleRow ? partQuotes(soleRow.part) : [];
+  const replaced = useVisibleReplaced(doc, check, state === "supported" && !partsShown);
+  const rawSupportedSays = soleRow ? (soleRow.part.says ?? check.says) : check.says;
   const supportedNote =
-    state === "supported"
-      ? supportedExplanation(
-          soleRow ? (soleRow.part.says ?? check.says) : check.says,
-          soleRow ? soleQuotes.map((q) => q.quote) : [check.evidence?.quote, citedQuote?.quote],
-        )
-      : null;
+    replaced.showExplanation && rawSupportedSays?.trim() ? rawSupportedSays.trim() : null;
 
   const problem: { text: string; testId: string } | null =
     reason !== null
@@ -2860,6 +2857,7 @@ export function ClaimCard({
               </p>
             )}
             {quoteGroupsShown}
+            <ReplacedQuotes quotes={replaced.quotes} onOpen={onOpen} />
             {noneLine}
             {soleRow?.part.citedCaseUnchecked && soleRow.part.verdict === "unsupported" && (
               <p className="citation-card-note" data-testid="claim-part-court-decision">

@@ -136,6 +136,33 @@ function conflictingEntryFor(matchText, best, entries, sentNumbers, zh) {
   return null;
 }
 
+function replacedEntryFor(matchText, best, entries, sentNumbers, zh) {
+  if (sentNumbers.length === 0 || !best.documentId) return null;
+  if (!isAmendmentText(`${best.document} ${best.passageText}`)) return null;
+  const normNum = (s) => s.replace(/,/g, "");
+  const sentSubject = new Set(subjectWords(matchText));
+  const bestSubjectHits = subjectWords(best.line).filter((w) => sentSubject.has(w)).length;
+  const sentHan = hanBigrams(matchText);
+  for (const entry of entries) {
+    if (!entry.documentId || entry.documentId === best.documentId) continue;
+    if (isAmendmentText(`${entry.document} ${entry.passageText}`)) continue;
+    const otherNums = numbersOf(entry.line).map(normNum);
+    if (otherNums.length === 0 || !sentNumbers.some((num) => !otherNums.includes(num))) continue;
+    if (zh) {
+      const otherHan = hanBigrams(entry.line);
+      let shared = 0;
+      for (const bg of sentHan) {
+        if (otherHan.has(bg)) shared += 1;
+      }
+      if (shared >= Math.max(4, Math.ceil(best.sharedHan * 0.45))) return entry;
+    } else {
+      const otherSubject = subjectWords(entry.line).filter((w) => sentSubject.has(w)).length;
+      if (otherSubject >= Math.max(4, Math.ceil(bestSubjectHits * 0.45))) return entry;
+    }
+  }
+  return null;
+}
+
 const detectConflicts = () => process.env.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS === "1";
 
 function bestMatchFor(sentenceText, entries) {
@@ -252,6 +279,20 @@ function judgeWithEntries(sentence, entries, rule, forceJudge = false, frameText
       otherwise: [cite],
       explanation: zh ? `文档写的是：${best.line}` : `The Document says: ${best.line}`,
       change: { replace: from, with: to },
+    };
+  }
+  const replaced = detectConflicts()
+    ? replacedEntryFor(matchText, best, entries, sentNumbers, zh)
+    : null;
+  if (replaced) {
+    return {
+      n: sentence.n,
+      verdict: "supported",
+      cites: [cite],
+      replaced: [replaced.handle],
+      explanation: zh
+        ? `${best.document}替代了${replaced.document}中的旧条款。`
+        : `${best.document} replaces the earlier terms in ${replaced.document}.`,
     };
   }
   const conflict = detectConflicts()
