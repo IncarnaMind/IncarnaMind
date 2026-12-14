@@ -195,6 +195,8 @@ function readOpinions(
 }
 
 export function opinionSentenceRanges(note: ProseMirrorNode, doc: Y.Doc) {
+  const rawStored = doc.getMap(MIND_SETTINGS_FIELD).get("opinionSentences");
+  if (!Array.isArray(rawStored) || rawStored.length === 0) return [];
   const opinions = opinionsIn(note, doc);
   if (opinions.length === 0) return [];
   const marked = new Set(

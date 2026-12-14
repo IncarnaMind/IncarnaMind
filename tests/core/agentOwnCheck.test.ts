@@ -4506,10 +4506,11 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           skipped: new Set(),
           workbook: verification?.workbook ?? null,
           verification: verification ?? null,
+          headings: true,
           citationCheck: (attributes) => citationState(attributes, docs, []).check,
         });
-        // 4 short symbols (✓, —, ✗, —) unchecked; their labels only label their rows (#3506).
-        expect(health.toCheck).toHaveLength(4);
+        // 1 sheet heading ("Check", #4374) + 4 short symbols (✓, —, ✗, —) unchecked; their labels only label their rows (#3506).
+        expect(health.toCheck).toHaveLength(5);
         const record = readRecord({
           fragment: client.doc.getXmlFragment("blocks"),
           language: "en",
@@ -4522,7 +4523,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           readQuote: (attrs) => attrs.quote ?? null,
           personId: null,
         });
-        expect(record.notChecked).toBe(4);
+        expect(record.notChecked).toBe(5);
       }
 
       // P2-1: Year 1 | Year 2 | Year 3 projection columns stay independent when Year 1 is accepted!

@@ -7367,7 +7367,8 @@ export function createCore(adapters: CoreAdapters): Core {
     if (lifetime.signal.aborted) return false;
     try {
       return checkTargets.peek(mindId, (fragment) => {
-        const sentences = everySentence(fragment);
+        const verification = fragment.doc ? verificationOf(fragment.doc) : null;
+        const sentences = everySentence(fragment, { headings: verification !== null });
         if (sentences.length === 0) return false;
         const run = fragment.doc ? mindCheckOf(fragment.doc) : null;
         if (run && run.stop === null) {

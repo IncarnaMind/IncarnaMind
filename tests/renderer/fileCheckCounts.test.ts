@@ -1,3 +1,4 @@
+import type { Editor } from "@tiptap/core";
 import { act, createElement } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
@@ -693,5 +694,380 @@ describe("file check counts at start and end (#4374)", () => {
     expect(latestMarks).toBe(2);
     expect(button()?.getAttribute("data-state")).toBe("check");
     expect(card()).toBeNull();
+  });
+
+  // protects=a failed own-AI Check on version 1 does not show Check failed on never-checked version 2 (#4374); fails_when=stale unhashed target leaks v1 failure onto v2
+  test("failed own-AI Check on v1 shows plain Check on never-checked v2", async () => {
+    const doc1 = docxDocument("doc-v12", "hash-v1");
+    const doc2 = docxDocument("doc-v12", "hash-v2");
+    const targetId = "file:doc-v12:v1";
+    readCheckDocImpl = () => Promise.resolve(null);
+    checkItemImpl = async () => ({
+      kind: "own-ai",
+      targetId,
+      start: { kind: "started", pairing: CLAUDE_PAIRING },
+    });
+    const ui = await mountButton("en", doc1);
+    await act(() => {
+      ui.button()?.click();
+    });
+    await flushMicrotasks();
+    emit("agents.ownCheck", {
+      mindId: targetId,
+      pairingId: CLAUDE_PAIRING.id,
+      outcome: "failed",
+      problem: "failed",
+    });
+    await flushMicrotasks();
+    expect(ui.button()?.getAttribute("data-state")).toBe("failed");
+
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { FileCheckButton } = await import("../../src/renderer/src/viewer/FileCheckButton");
+    await act(() => {
+      useAppStore.setState({ documents: [doc2] } as never);
+    });
+    await act(() =>
+      mounted?.root.render(createElement(FileCheckButton, { document: doc2, contentHash: null })),
+    );
+    await flushMicrotasks();
+    expect(ui.button()?.getAttribute("data-state")).toBe("check");
+    expect(ui.button()?.querySelector(".note-check-words")?.textContent?.trim()).toBe("Check");
+    ui.stop();
+  });
+
+  // protects=remounting a file view while its final read is pending never flashes Check when the discarded read lands (#4374); fails_when=discarded read clears checking before the remounted view's read lands
+  test("remount while final read is pending stays Checking until the remounted read lands", async () => {
+    const doc = docxDocument("doc-remount", "hash-remount");
+    const targetId = "file:remount";
+    const mid = makeCheckDoc(
+      doc.id,
+      doc.contentHash,
+      targetId,
+      ["contradicted", "supported"],
+      false,
+    );
+    const fin = makeCheckDoc(
+      doc.id,
+      doc.contentHash,
+      targetId,
+      ["contradicted", "contradicted", "supported", "supported", "supported", "supported"],
+      true,
+    );
+    let n = 0;
+    let phase: "mid" | "final" = "mid";
+    const pend: { resolve: (d: CheckDoc | null) => void }[] = [];
+    readCheckDocImpl = () => {
+      n += 1;
+      if (phase === "mid") return Promise.resolve(n === 1 ? null : mid);
+      return new Promise<CheckDoc | null>((resolve) => pend.push({ resolve }));
+    };
+    checkItemImpl = async () => ({
+      kind: "own-ai",
+      targetId,
+      start: { kind: "started", pairing: CLAUDE_PAIRING },
+    });
+    let ui = await mountButton("en", doc);
+    await act(() => {
+      ui.button()?.click();
+    });
+    await flushMicrotasks();
+    emit("checkDoc.changed", {
+      targetId,
+      of: { kind: "file", documentId: doc.id, contentHash: doc.contentHash },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+
+    phase = "final";
+    emit("agents.ownCheck", {
+      mindId: targetId,
+      pairingId: CLAUDE_PAIRING.id,
+      outcome: "landed",
+      problem: null,
+    });
+    await flushMicrotasks();
+    expect(pend).toHaveLength(1);
+    expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+
+    // Unmount and remount while the first final read is still in flight.
+    ui.stop();
+    await act(() => mounted?.root.render(null));
+    await flushMicrotasks();
+    ui = await mountButton("en", doc);
+    await flushMicrotasks();
+    expect(pend).toHaveLength(2);
+    expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+
+    // First (discarded) read resolves: button must stay Checking, never flash Check.
+    pend[0]?.resolve(fin);
+    await flushMicrotasks();
+    expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+
+    // Remounted view's read resolves: goes directly to final counts.
+    pend[1]?.resolve(fin);
+    await flushMicrotasks();
+    expect(ui.button()?.getAttribute("data-state")).toBe("look");
+    expect(ui.button()?.querySelector(".note-check-words")?.textContent?.trim()).toBe(
+      "2 need a look",
+    );
+    expect(ui.history.some((each) => each.state === "check")).toBe(false);
+    ui.stop();
+  });
+
+  // protects=a final read that never returns is bounded by timeout, shows the last state read, and logs with the file's id; a rejected final read stays as on main (#4374); fails_when=button stays Checking forever on hung read or loses last state on rejection
+  test("hung final read times out to last read state with file id logged, and rejected read behaves as on main", async () => {
+    const { FINAL_READ_TIMEOUT_MS } = await import("../../src/renderer/src/fileCheckStore");
+    const docHung = docxDocument("doc-hung-1", "hash-hung-1");
+    const targetHung = "file:hung-1";
+    const midHung = makeCheckDoc(
+      docHung.id,
+      docHung.contentHash,
+      targetHung,
+      ["contradicted", "supported"],
+      false,
+    );
+    let hungReads = 0;
+    readCheckDocImpl = () => {
+      hungReads += 1;
+      if (hungReads === 1) return Promise.resolve(null);
+      if (hungReads === 2) return Promise.resolve(midHung);
+      return new Promise<CheckDoc | null>(() => undefined);
+    };
+    checkItemImpl = async () => ({
+      kind: "own-ai",
+      targetId: targetHung,
+      start: { kind: "started", pairing: CLAUDE_PAIRING },
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const ui = await mountButton("en", docHung);
+      await act(() => {
+        ui.button()?.click();
+      });
+      await flushMicrotasks();
+      emit("checkDoc.changed", {
+        targetId: targetHung,
+        of: { kind: "file", documentId: docHung.id, contentHash: docHung.contentHash },
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      await flushMicrotasks();
+      emit("agents.ownCheck", {
+        mindId: targetHung,
+        pairingId: CLAUDE_PAIRING.id,
+        outcome: "landed",
+        problem: null,
+      });
+      await flushMicrotasks();
+      expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+
+      await act(async () => {
+        vi.advanceTimersByTime(FINAL_READ_TIMEOUT_MS);
+      });
+      await flushMicrotasks();
+      // Left "checking" and displays the last read state (midHung: 1 needs a look, 4 not checked yet).
+      expect(ui.button()?.getAttribute("data-state")).toBe("check");
+      expect(ui.button()?.getAttribute("title")).toContain("1 needs a look");
+      expect(
+        ui.card()?.querySelector('[data-testid="file-health-look"]')?.getAttribute("data-count"),
+      ).toBe("1");
+      expect(
+        ui.card()?.querySelector('[data-testid="file-health-toCheck"]')?.getAttribute("data-count"),
+      ).toBe("4");
+      expect(errorSpy.mock.calls.some((args) => String(args[0] ?? "").includes(docHung.id))).toBe(
+        true,
+      );
+      ui.stop();
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    // Rejected final read stays as on main: clears checking immediately, reports error, keeps last state read.
+    const docRej = docxDocument("doc-rej-1", "hash-rej-1");
+    const targetRej = "file:rej-1";
+    const midRej = makeCheckDoc(
+      docRej.id,
+      docRej.contentHash,
+      targetRej,
+      ["contradicted", "supported"],
+      false,
+    );
+    let rejReads = 0;
+    readCheckDocImpl = () => {
+      rejReads += 1;
+      if (rejReads === 1) return Promise.resolve(null);
+      if (rejReads === 2) return Promise.resolve(midRej);
+      return Promise.reject(new Error("boom"));
+    };
+    checkItemImpl = async () => ({
+      kind: "own-ai",
+      targetId: targetRej,
+      start: { kind: "started", pairing: CLAUDE_PAIRING },
+    });
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const reported: unknown[] = [];
+    const origReport = useAppStore.getState().reportError;
+    useAppStore.setState({ reportError: (err: unknown) => reported.push(err) } as never);
+    try {
+      const ui = await mountButton("en", docRej);
+      await act(() => {
+        ui.button()?.click();
+      });
+      await flushMicrotasks();
+      emit("checkDoc.changed", {
+        targetId: targetRej,
+        of: { kind: "file", documentId: docRej.id, contentHash: docRej.contentHash },
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      await flushMicrotasks();
+      emit("agents.ownCheck", {
+        mindId: targetRej,
+        pairingId: CLAUDE_PAIRING.id,
+        outcome: "landed",
+        problem: null,
+      });
+      await flushMicrotasks();
+      expect(ui.button()?.getAttribute("data-state")).toBe("check");
+      expect(ui.button()?.getAttribute("title")).toContain("1 needs a look");
+      expect(
+        ui.card()?.querySelector('[data-testid="file-health-look"]')?.getAttribute("data-count"),
+      ).toBe("1");
+      expect(reported.length).toBeGreaterThan(0);
+      ui.stop();
+    } finally {
+      useAppStore.setState({ reportError: origReport } as never);
+    }
+  });
+
+  // protects=a new run started while the previous run's final read is still in flight is not cleared when the old read settles (kills MU13, #4374); fails_when=ended omits the startedAt guard
+  test("starting a new own-AI Check while prior final read is slow keeps the new run Checking", async () => {
+    const doc = docxDocument("doc-restart", "hash-restart");
+    const targetId = "file:restart";
+    const fin = makeCheckDoc(
+      doc.id,
+      doc.contentHash,
+      targetId,
+      ["contradicted", "supported", "supported", "supported", "supported", "supported"],
+      true,
+    );
+    const slow = deferred<CheckDoc | null>();
+    let reads = 0;
+    readCheckDocImpl = () => {
+      reads += 1;
+      return reads === 1 ? Promise.resolve(null) : slow.promise;
+    };
+    checkItemImpl = async () => ({
+      kind: "own-ai",
+      targetId,
+      start: { kind: "started", pairing: CLAUDE_PAIRING },
+    });
+    const ui = await mountButton("en", doc);
+    await act(() => {
+      ui.button()?.click();
+    });
+    await flushMicrotasks();
+    // Run 1 finishes, triggering slow final read.
+    emit("agents.ownCheck", {
+      mindId: targetId,
+      pairingId: CLAUDE_PAIRING.id,
+      outcome: "landed",
+      problem: null,
+    });
+    await flushMicrotasks();
+    expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+
+    // Advance fake clock so Run 2 gets a distinct startedAt timestamp and start Run 2.
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    const { heardOwnCheckStarted } = await import("../../src/renderer/src/askedAgent");
+    await act(() => {
+      heardOwnCheckStarted({
+        mindId: targetId,
+        pairing: CLAUDE_PAIRING,
+        at: new Date().toISOString(),
+      });
+    });
+    await flushMicrotasks();
+
+    // Run 1's slow final read finally settles: Run 2 must stay Checking!
+    slow.resolve(fin);
+    await flushMicrotasks();
+    expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+    ui.stop();
+  });
+
+  // protects=useHealth counts headings when verification is present and omits them on a plain Note (kills MU8, #4374); fails_when=NoteHealth stops passing headings: verificationOf(doc) !== null
+  test("useHealth counts headings only for verified file docs and omits them for Notes", async () => {
+    const { getSchema } = await import("@tiptap/core");
+    const { EditorState } = await import("@tiptap/pm/state");
+    const { useHealth } = await import("../../src/renderer/src/editor/NoteHealth");
+    const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const schema = getSchema(noteExtensions());
+    const pmDoc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 2, [BLOCK_ID_ATTRIBUTE]: "h-1" },
+          content: [
+            { type: "text", text: "The 07:40 crossing carried 412 passengers in Q3 2026." },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { [BLOCK_ID_ATTRIBUTE]: "p-1" },
+          content: [{ type: "text", text: "Weekday freight vans share the sole ramp." }],
+        },
+      ],
+    });
+    const fakeEditor = {
+      isDestroyed: false,
+      state: EditorState.create({ doc: pmDoc }),
+      view: null,
+      on: () => undefined,
+      off: () => undefined,
+    } as unknown as Editor;
+
+    await act(() => {
+      useAppStore.setState({
+        status: { kind: "ready" },
+        documents: [],
+        library: null,
+        keptCitationTexts: [],
+        settings: { language: "en", device: {} } as never,
+      });
+    });
+
+    const emptySet = new Set<string>();
+    let observedToCheck = -1;
+    function Probe({ ydoc }: { ydoc: Y.Doc }) {
+      const { health } = useHealth(fakeEditor, emptySet, emptySet, emptySet, emptySet, ydoc, false);
+      observedToCheck = health.toCheck.length;
+      return null;
+    }
+
+    const fileDoc = new Y.Doc();
+    writeVerification(fileDoc.getMap(MIND_SETTINGS_FIELD), {
+      documentId: "doc-nh",
+      documentName: "Briefing.docx",
+      pages: { "h-1": 1, "p-1": 1 },
+      claims: null,
+      comments: false,
+    });
+    await act(() => mounted?.root.render(createElement(Probe, { ydoc: fileDoc })));
+    expect(observedToCheck).toBe(2);
+
+    const noteDoc = new Y.Doc();
+    await act(() => mounted?.root.render(createElement(Probe, { ydoc: noteDoc })));
+    expect(observedToCheck).toBe(1);
+
+    fileDoc.destroy();
+    noteDoc.destroy();
   });
 });

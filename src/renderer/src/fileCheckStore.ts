@@ -20,12 +20,19 @@ export type CheckedItem = Extract<CheckItem, { kind: "file" | "canvas" }>;
 /** How long a burst of changes to a check document waits before it is read again. */
 export const READ_AGAIN_MS = 150;
 
+/** Maximum wait for a check document's final read before showing the last state read (#4374). */
+export const FINAL_READ_TIMEOUT_MS = 10_000;
+
+/** Bound on remembered version-to-target mappings kept across unmount/remount. */
+const MAX_TARGETS = 64;
+
 interface Entry {
   key: string;
   item: CheckedItem;
   refs: number;
   seq: number;
   targetId: string | null;
+  inFlight: Promise<CheckDoc | null> | null;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -57,25 +64,42 @@ const matchesItem = (a: CheckedItem, b: CheckedItem): boolean =>
 
 export const checkedItemKey = (item: CheckedItem): string => JSON.stringify(item);
 
+const itemIdOf = (item: CheckedItem): string =>
+  item.kind === "file" ? item.documentId : item.canvasId;
+
+function withTargets(
+  current: Readonly<Record<string, string>>,
+  updates: readonly [string, string][],
+): Readonly<Record<string, string>> {
+  const next: Record<string, string> = { ...current };
+  for (const [key, targetId] of updates) {
+    delete next[key];
+    next[key] = targetId;
+  }
+  const keys = Object.keys(next);
+  if (keys.length > MAX_TARGETS) {
+    for (const oldKey of keys.slice(0, keys.length - MAX_TARGETS)) {
+      if (!entries.has(oldKey)) delete next[oldKey];
+    }
+  }
+  return next;
+}
+
 function putDoc(key: string, doc: CheckDoc | null): void {
   useCheckDocStore.setState((state) => {
     const docs = { ...state.docs, [key]: doc };
-    const targets = doc ? { ...state.targets, [key]: doc.targetId } : state.targets;
+    const targets = doc ? withTargets(state.targets, [[key, doc.targetId]]) : state.targets;
     return { docs, targets };
   });
 }
 
 function putTarget(keys: readonly string[], targetId: string): void {
   useCheckDocStore.setState((state) => {
-    let changed = false;
-    const targets = { ...state.targets };
+    const updates: [string, string][] = [];
     for (const key of keys) {
-      if (targets[key] !== targetId) {
-        targets[key] = targetId;
-        changed = true;
-      }
+      if (state.targets[key] !== targetId) updates.push([key, targetId]);
     }
-    return changed ? { targets } : state;
+    return updates.length > 0 ? { targets: withTargets(state.targets, updates) } : state;
   });
 }
 
@@ -83,7 +107,7 @@ function readEntry(entry: Entry): Promise<CheckDoc | null> {
   clearTimeout(entry.timer);
   entry.timer = undefined;
   const seq = ++entry.seq;
-  return core
+  const pending = core
     .readCheckDoc(entry.item)
     .then((found) => {
       if (entries.get(entry.key) === entry && entry.seq === seq) {
@@ -96,7 +120,12 @@ function readEntry(entry: Entry): Promise<CheckDoc | null> {
       if (entries.get(entry.key) === entry && entry.seq === seq)
         useAppStore.getState().reportError(error);
       return null;
+    })
+    .finally(() => {
+      if (entry.inFlight === pending) entry.inFlight = null;
     });
+  entry.inFlight = pending;
+  return pending;
 }
 
 function onChanged(changed: CheckDocChanged): void {
@@ -124,6 +153,7 @@ function retain(key: string, item: CheckedItem): () => void {
       refs: 1,
       seq: 0,
       targetId: useCheckDocStore.getState().targets[key] ?? null,
+      inFlight: null,
     };
     entries.set(key, entry);
     if (!offChanged) offChanged = core.on("checkDoc.changed", onChanged);
@@ -142,10 +172,8 @@ function retain(key: string, item: CheckedItem): () => void {
     }
     useCheckDocStore.setState((state) => {
       const docs = { ...state.docs };
-      const targets = { ...state.targets };
       delete docs[key];
-      delete targets[key];
-      return { docs, targets };
+      return { docs };
     });
   };
 }
@@ -170,12 +198,8 @@ export function getItemTarget(item: CheckedItem): string | null {
 }
 
 /** Records a newly created check target id for any mounted view of `item` before the run starts. */
-export function noteItemTarget(item: CheckedItem, targetId: string, alias?: CheckedItem): void {
+export function noteItemTarget(item: CheckedItem, targetId: string): void {
   const keys = [checkedItemKey(item)];
-  if (alias) {
-    const aliasKey = checkedItemKey(alias);
-    if (!keys.includes(aliasKey)) keys.push(aliasKey);
-  }
   for (const entry of entries.values()) {
     if (!matchesItem(item, entry.item)) continue;
     entry.targetId = targetId;
@@ -185,17 +209,39 @@ export function noteItemTarget(item: CheckedItem, targetId: string, alias?: Chec
 }
 
 /** Cancels pending debounces and reads the latest check document now for all mounted views of `item`. */
-export async function readCheckDocNow(
-  item: CheckedItem,
-  targetId?: string,
-  alias?: CheckedItem,
-): Promise<void> {
-  if (targetId) noteItemTarget(item, targetId, alias);
+export async function readCheckDocNow(item: CheckedItem, targetId?: string): Promise<void> {
+  if (targetId) noteItemTarget(item, targetId);
   const reads: Promise<CheckDoc | null>[] = [];
   for (const entry of entries.values()) {
     if (matchesItem(item, entry.item)) reads.push(readEntry(entry));
   }
-  if (reads.length > 0) await Promise.all(reads);
+  if (reads.length === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      console.error(
+        `Final check document read timed out after ${FINAL_READ_TIMEOUT_MS}ms for ${itemIdOf(item)}${targetId ? ` (${targetId})` : ""}.`,
+      );
+      resolve();
+    }, FINAL_READ_TIMEOUT_MS);
+  });
+  await Promise.race([Promise.all(reads).then(() => undefined), timeout]);
+  clearTimeout(timer);
+}
+
+function entriesForTarget(targetId: string): Entry[] {
+  const { docs, targets } = useCheckDocStore.getState();
+  const matched: Entry[] = [];
+  for (const entry of entries.values()) {
+    if (
+      entry.targetId === targetId ||
+      docs[entry.key]?.targetId === targetId ||
+      targets[entry.key] === targetId
+    ) {
+      matched.push(entry);
+    }
+  }
+  return matched;
 }
 
 /**
@@ -203,18 +249,39 @@ export async function readCheckDocNow(
  * file/Canvas view targeting `targetId`, so nothing shows "done" on stale mid-run counts (#4374).
  */
 export function afterCheckDocRefresh(targetId: string, finish: () => void): void {
-  const docs = useCheckDocStore.getState().docs;
-  const reads: Promise<CheckDoc | null>[] = [];
-  for (const entry of entries.values()) {
-    if (entry.targetId === targetId || docs[entry.key]?.targetId === targetId) {
-      reads.push(readEntry(entry));
-    }
-  }
-  if (reads.length === 0) {
+  const initial = entriesForTarget(targetId);
+  if (initial.length === 0) {
     finish();
     return;
   }
-  void Promise.all(reads).finally(finish);
+  let settled = false;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    finish();
+  };
+  const fileIds = [...new Set(initial.map((entry) => itemIdOf(entry.item)))];
+  const timer = setTimeout(() => {
+    if (settled) return;
+    console.error(
+      `Final check document read timed out after ${FINAL_READ_TIMEOUT_MS}ms for ${fileIds.join(", ")} (${targetId}).`,
+    );
+    settle();
+  }, FINAL_READ_TIMEOUT_MS);
+  void (async () => {
+    let reads = initial.map((entry) => readEntry(entry));
+    while (reads.length > 0 && !settled) {
+      await Promise.all(reads);
+      if (settled) return;
+      const followUp: Promise<CheckDoc | null>[] = [];
+      for (const entry of entriesForTarget(targetId)) {
+        if (entry.inFlight && !reads.includes(entry.inFlight)) followUp.push(entry.inFlight);
+      }
+      reads = followUp;
+    }
+    settle();
+  })();
 }
 
 /** Subscribes to own-AI check endings after the final check document and working badge have settled. */

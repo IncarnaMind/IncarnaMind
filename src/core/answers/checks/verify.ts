@@ -506,8 +506,14 @@ export function createVerify(options: VerifyOptions) {
             const now = settings && readVerification(settings);
             if (settings && now) {
               writeVerification(settings, { ...now, claims: [...allClaims] });
-              if (!isPerCellWorkbook(now))
-                recordVerifiedSkips(settings, startedAt, group, groupClaims, found.opinions);
+              recordVerifiedSkips(
+                settings,
+                startedAt,
+                group,
+                groupClaims,
+                found.opinions,
+                isPerCellWorkbook(now),
+              );
             }
             recordOpinions(blocks, found.opinions);
           });

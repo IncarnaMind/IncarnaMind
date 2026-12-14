@@ -229,9 +229,9 @@ export async function pressCheck(
     });
     if (runs && start.kind !== "refused") {
       const versioned = versionedOf(item, startHash);
-      noteItemTarget(versioned, start.targetId, item);
+      noteItemTarget(versioned, start.targetId);
       if (start.kind === "app" || (start.kind === "own-ai" && start.start.kind === "stopped")) {
-        await readCheckDocNow(versioned, start.targetId, item);
+        await readCheckDocNow(versioned, start.targetId);
       }
     }
     return await follow(
@@ -261,8 +261,8 @@ export async function checkInBackground(item: CheckItem, pairingId: string): Pro
   }
   if (start.kind === "own-ai" && (item.kind === "file" || item.kind === "canvas")) {
     const versioned = versionedOf(item, startHash);
-    noteItemTarget(versioned, start.targetId, item);
-    if (start.start.kind === "stopped") await readCheckDocNow(versioned, start.targetId, item);
+    noteItemTarget(versioned, start.targetId);
+    if (start.start.kind === "stopped") await readCheckDocNow(versioned, start.targetId);
   }
   return start.kind === "own-ai" && (await follow(item, start, undefined, startHash));
 }

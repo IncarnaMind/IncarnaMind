@@ -1,4 +1,4 @@
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { pendingPart, planOf } from "../../../shared/claimParts";
 import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import {
@@ -126,25 +126,39 @@ export function removeOpinion(blocks: Y.XmlFragment, id: string): void {
 export function recordVerifiedSkips(
   settings: Y.Map<unknown>,
   at: string,
-  sorted: readonly Pick<SelectedSentence, "blockId" | "text" | "occurrence">[],
+  sorted: readonly Pick<SelectedSentence, "element" | "blockId" | "text" | "occurrence">[],
   claims: readonly { blockId: string; text: string; occurrence?: number }[],
   opinions: readonly SortedSentence[],
+  perCellWorkbook = false,
 ): void {
+  const skipLines = perCellWorkbook
+    ? sorted.filter(
+        (line) =>
+          !(
+            line.element.parent instanceof Y.XmlElement &&
+            line.element.parent.nodeName === "tableCell"
+          ),
+      )
+    : sorted;
+  const skipBlocks = perCellWorkbook ? new Set(skipLines.map((line) => line.blockId)) : null;
+  const scopedClaims = skipBlocks
+    ? claims.filter((claim) => skipBlocks.has(claim.blockId))
+    : claims;
+  const liveOpinions = opinions.filter(
+    (each) => each.parts.length > 0 && (!skipBlocks || skipBlocks.has(each.blockId)),
+  );
   const previous = readMindCheck(settings);
   const skipped = new Set<string>(previous?.skipped ?? []);
-  const liveOpinions = opinions.filter(
-    (each) => each.parts.length > 0 && !each.parts.some((part) => part.kind === "fact"),
-  );
-  for (const line of sorted) {
+  for (const line of skipLines) {
     if (
-      claims.some((c) => sameSentence(line, { ...c, occurrence: c.occurrence ?? 0 })) ||
+      scopedClaims.some((c) => sameSentence(line, { ...c, occurrence: c.occurrence ?? 0 })) ||
       liveOpinions.some((o) => sameSentence(line, o))
     ) {
       continue;
     }
     skipped.add(sentenceKey(line.text));
   }
-  for (const claim of claims) skipped.delete(sentenceKey(claim.text));
+  for (const claim of scopedClaims) skipped.delete(sentenceKey(claim.text));
   for (const opinion of liveOpinions) skipped.delete(sentenceKey(opinion.text));
   writeMindCheck(settings, {
     at: previous?.at ?? at,

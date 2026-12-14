@@ -66,19 +66,15 @@ import {
   isOnlyWorkedOutRow,
   isWorkbookClaimCell,
   isWorkbookSectionRow,
+  parseWorkbookSkipKey,
   resolveWorkbookBasis,
-  type WorkbookCellInput,
   type WorkbookRowCell,
-  type WorkbookRowInput,
-  type WorkbookTableInput,
   workbookCellClaim,
-  workbookCellRowNumber,
-  workbookCellSpans,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
-import { cellRawWords, cellWords, proposed, workbookRowCells } from "./workbookCells";
+import { cellWords, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
 
@@ -197,86 +193,6 @@ const lineText = (paragraph: ProseMirrorNode): string =>
   paragraph.textBetween(0, paragraph.content.size, "\n", (leaf) =>
     leaf.type.name === "hardBreak" ? "\n" : INLINE_NODE,
   );
-
-function workbookTablesFromDoc(
-  doc: ProseMirrorNode,
-  verification: Verification | null,
-  workbook: WorkbookCheck,
-): WorkbookTableInput[] {
-  const formulaIds = new Set(workbook.formulaBlocks);
-  const typedIds = workbook.typedBlocks ? new Set(workbook.typedBlocks) : null;
-  const cellsMap = workbook.cells;
-  const tables: WorkbookTableInput[] = [];
-  let previousNonTable = "";
-  doc.forEach((child) => {
-    if (proposed(child)) return;
-    if (child.type.name !== "table") {
-      previousNonTable = child.isTextblock ? cellWords(child) : "";
-      return;
-    }
-    const caption = previousNonTable;
-    previousNonTable = "";
-    const firstRow = child.firstChild;
-    const headed = firstRow?.firstChild?.type.name === "tableHeader";
-    const headings: string[] = [];
-    if (headed && firstRow) {
-      firstRow.forEach((headerCell) => {
-        const para = headerCell.firstChild;
-        headings.push(para ? cellWords(para) : "");
-      });
-    }
-    const rows: WorkbookRowInput[] = [];
-    child.forEach((rowNode) => {
-      if (rowNode.type.name !== "tableRow") return;
-      let isHeader = false;
-      let sheetPage: number | null = null;
-      let excelRow: number | null = null;
-      const cells: WorkbookCellInput[] = [];
-      rowNode.forEach((cellNode) => {
-        if (cellNode.type.name === "tableHeader") isHeader = true;
-        const para = cellNode.firstChild;
-        const rawId = para?.attrs[BLOCK_ID_ATTRIBUTE];
-        const blockId = typeof rawId === "string" ? rawId : "";
-        if (blockId !== "") {
-          if (sheetPage === null && verification) {
-            const page = verification.pages[blockId];
-            if (page !== undefined) sheetPage = page;
-          }
-          if (excelRow === null && cellsMap) {
-            const ref = cellsMap[blockId];
-            if (ref) excelRow = workbookCellRowNumber(ref);
-          }
-        }
-        const rawText = para ? cellRawWords(para) : "";
-        const text = rawText.trim();
-        const isFormula = blockId !== "" && formulaIds.has(blockId);
-        const isTyped = blockId !== "" && typedIds?.has(blockId) === true;
-        const cellRef = blockId !== "" ? cellsMap?.[blockId] : undefined;
-        const sentences: { blockId: string; occurrence: number; text: string }[] = [];
-        if (!isHeader && blockId !== "") {
-          const occurrences = new Map<string, number>();
-          for (const span of workbookCellSpans(rawText)) {
-            const sentenceText = rawText.slice(span.from, span.to);
-            const occurrence = occurrences.get(sentenceText) ?? 0;
-            occurrences.set(sentenceText, occurrence + 1);
-            sentences.push({ blockId, occurrence, text: sentenceText });
-          }
-        }
-        cells.push({
-          blockId,
-          text,
-          isFormula,
-          isTyped,
-          ...(cellRef && { cellRef }),
-          sentences,
-        });
-      });
-      rows.push({ excelRow, sheetPage, isHeader, cells });
-    });
-    tables.push({ caption, headings, rows });
-  });
-  return tables;
-}
 
 const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
   let holds = false;
@@ -414,6 +330,7 @@ function claimOverlapping(
   from: number,
   to: number,
 ): ShownClaim | null {
+  if (claims.length === 0) return null;
   if (!disjoint) return claims.find((each) => each.from < to && each.to > from) ?? null;
   let low = 0;
   let high = claims.length;
@@ -433,6 +350,7 @@ function claimsWithin(
   from: number,
   to: number,
 ): ShownClaim[] {
+  if (claims.length === 0) return [];
   if (!disjoint) return claims.filter((claim) => claim.from >= from && claim.to <= to);
   let low = 0;
   let high = claims.length;
@@ -487,8 +405,12 @@ function eachSentence(
   const verification = input.verification ?? null;
   const workbook = verification?.workbook ?? input.workbook ?? null;
   const perCellWorkbook = workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
+  const hasWorkbookSkip =
+    perCellWorkbook &&
+    skipped.size > 0 &&
+    [...skipped].some((entry) => parseWorkbookSkipKey(entry) !== null);
   const resolvedBasis =
-    perCellWorkbook && workbook
+    hasWorkbookSkip && workbook
       ? resolveWorkbookBasis(
           workbookTablesFromDoc(doc, verification, workbook),
           verification?.sheets,
@@ -501,14 +423,21 @@ function eachSentence(
   const skippedCells = new Set<number>();
   const workbookCells = new Map<
     number,
-    { rowLabel: string; colHeading: string; column: number; rowCells: WorkbookRowCell[] }
+    { colHeading: string; column: number; rowCells: WorkbookRowCell[] }
   >();
   let tableHeadings: string[] = [];
-  const walk = (node: ProseMirrorNode, pos: number, blockId: unknown, table: boolean): void => {
+  const walk = (
+    node: ProseMirrorNode,
+    pos: number,
+    blockId: unknown,
+    table: boolean,
+    cellPos: number | null,
+  ): void => {
     const descend = () => {
       const nextTable = table || node.type.name === "table";
+      const nextCellPos = node.type.name === "tableCell" ? pos : null;
       node.forEach((child, offset) => {
-        walk(child, pos + 1 + offset, blockId, nextTable);
+        walk(child, pos + 1 + offset, blockId, nextTable, nextCellPos);
       });
     };
     const isHeading = input.headings === true && node.type.name === "heading";
@@ -586,7 +515,6 @@ function eachSentence(
         }));
         cells.forEach((c, col) => {
           workbookCells.set(c.from, {
-            rowLabel: workbookRowLabel(rowCells, col),
             colHeading: tableHeadings[col] ?? "",
             column: col,
             rowCells,
@@ -648,14 +576,7 @@ function eachSentence(
       return;
     }
     const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
-    const value = table && inValueCell(doc, pos);
-    const cellInfo = (() => {
-      if (!workbook || !table) return undefined;
-      const $pos = doc.resolve(pos);
-      return $pos.parent.type.name === "tableCell"
-        ? workbookCells.get($pos.before($pos.depth))
-        : undefined;
-    })();
+    const cellInfo = workbook && table && cellPos !== null ? workbookCells.get(cellPos) : undefined;
     for (const sentence of sentencesOf(node, perCellWorkbook && cellInfo !== undefined)) {
       const from = pos + sentence.from;
       const to = pos + sentence.to;
@@ -670,23 +591,32 @@ function eachSentence(
       ) {
         continue;
       }
-      const cellClaim = cellInfo
-        ? workbookCellClaim(words.trim(), cellInfo.rowLabel, cellInfo.colHeading)
-        : undefined;
       const skippedByWorkbook = !workbook
-        ? skipped.has(sentence.key) && !(value && hasFigures)
+        ? skipped.has(sentence.key) && !(table && hasFigures && inValueCell(doc, pos))
         : cellInfo
-          ? perCellWorkbook && resolvedBasis && typeof ownId === "string"
-            ? resolvedBasis.isSkipped(ownId, sentence.occurrence, words)
-            : cellClaim !== undefined && skipped.has(sentenceKey(cellClaim))
+          ? perCellWorkbook
+            ? resolvedBasis !== null &&
+              typeof ownId === "string" &&
+              resolvedBasis.isSkipped(ownId, sentence.occurrence, words)
+            : skipped.size > 0 &&
+              skipped.has(
+                sentenceKey(
+                  workbookCellClaim(
+                    words.trim(),
+                    workbookRowLabel(cellInfo.rowCells, cellInfo.column),
+                    cellInfo.colHeading,
+                  ),
+                ),
+              )
           : skipped.has(sentence.key);
       const state = checkedSentence({
-        text: perCellWorkbook && cellClaim !== undefined ? cellClaim : words,
+        text: words,
         hasFigures: hasFigures || (perCellWorkbook && cellInfo !== undefined),
         check: claim?.shown ?? null,
         // As the core sends it: a value cell's figure is never left out by another sentence's words.
         skipped: skippedByWorkbook || keptOn(input.omitted ?? [], { from, to, text: words }),
         kept: keptOn(kept, { from, to, text: words }),
+        allLines: input.headings === true && !table,
       });
       visit({
         from,
@@ -703,7 +633,7 @@ function eachSentence(
     }
   };
   doc.forEach((child, offset) => {
-    walk(child, offset, child.attrs[BLOCK_ID_ATTRIBUTE], false);
+    walk(child, offset, child.attrs[BLOCK_ID_ATTRIBUTE], false, null);
   });
 }
 

@@ -65,13 +65,15 @@ export function ItemCheckButton({
   const t = useT();
   const language = useLanguage();
   const { item } = place;
+  const versionedItem: CheckedItem =
+    item.kind === "file" && !item.contentHash && version ? { ...item, contentHash: version } : item;
   const key = itemKey(item);
-  const checkedKey = checkedItemKey(item);
+  const checkedKey = checkedItemKey(versionedItem);
   const appRunning = useItemChecks((state) => state.running[key] === true);
   const rawOutcome = useItemChecks((state) => state.outcomes[key]);
   const outcomeHash = useItemChecks((state) => state.outcomeHashes[key]);
   const outcome = version && outcomeHash && outcomeHash !== version ? undefined : rawOutcome;
-  const knownTargetId = useItemTarget(item);
+  const knownTargetId = useItemTarget(versionedItem);
   const targetId = file?.checkDoc.targetId ?? knownTargetId;
   const asked = useAskedAgent(targetId ? { kind: "check", mindId: targetId } : null);
   const everyResult = useEveryCheckResult(key);
