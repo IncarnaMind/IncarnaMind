@@ -26,10 +26,10 @@ const YEAR_ALONE = /^(?:\(.*\)|(?:1[5-9]|20)\d\d[a-z]?|n\.\s?d\.?)[.,;:]?$/u;
 /** A year in brackets going straight on into words, as "Smith, J. (2025) reported" or "张三 (2025) 报告称" does. */
 const YEAR_RUNS_ON = /\((?:1[5-9]|20)\d\d[a-z]?\)\s*[\p{Ll}\p{Script=Han}]/u;
 /**
- * An author as a sentence names one: "J. Smith", "John A. Smith". A one-author AMA entry, "Cole M.
- * Harbour dredging survey.", reads alike, so it is looked up and checked as a sentence.
+ * An author as a sentence names one: "J. Smith". Not "John A. Smith", which reads as a one-author
+ * AMA or Vancouver entry does, "Cole M. Harbour dredging survey.": the model's answer tells those.
  */
-const AUTHOR = "(?:\\p{Lu}[\\p{L}'’-]+\\s+)?(?:\\p{Lu}\\.[\\s-]*)+\\p{Lu}[\\p{L}'’-]+";
+const AUTHOR = "(?:\\p{Lu}\\.[\\s-]*)+\\p{Lu}[\\p{L}'’-]+";
 /** Authors going straight on into words: "J. Smith reported", "J. Smith and K. Jones reported". */
 const NAME_RUNS_ON = new RegExp(
   `^(?:${AUTHOR}(?:,\\s*(?:and\\s+)?|\\s+(?:and|&)\\s+))*${AUTHOR}\\s+(?!(?:and|et al)\\b)\\p{Ll}`,

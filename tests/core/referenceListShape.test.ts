@@ -14,6 +14,7 @@ import {
   B,
   ENTRY_CASES,
   type ListCase,
+  MODEL_CASES,
   RECOMMENDATION,
   SENTENCE_CASES,
   ZA,
@@ -57,6 +58,9 @@ describe("a reference list's two readings: looked up as before, left out by its 
 
   // protects=a sentence that names an author and a year, a line leading into the list and a numbered line out of its numbering are looked up as they were and never left out, even when the model names them; fails_when=one is left out or the lookup differs
   test.each(SENTENCE_CASES)("%s", (...row) => expectCase(row));
+
+  // protects=a sentence that still has an entry's shape, a full name with a middle initial, is looked up as it was and left to the model's answer; fails_when=its shape refuses it, as it would a one-author AMA entry, or the lookup differs
+  test.each(MODEL_CASES)("%s", (...row) => expectCase(row));
 
   // protects=a numbered line in the list's own numbering, which its shape can't tell from an entry, is left to the model's answer: one that reads it as a sentence has it checked; fails_when=it is left out though the model didn't name it
   test.each([

@@ -43,8 +43,6 @@ const SENTENCES = [
   "Smith, J. reviewed the 2025 harbour data. Further calls are expected in 2026.",
   "J. Smith and K. Jones reported in 2025 that 511 vessels called at Berth 1.",
   "Smith, J. et al. reported in 2025 that 511 vessels called at Berth 1.",
-  "John A. Smith reported that 511 vessels called at Berth 1 in 2025. Berth 2 dredging finished in May.",
-  "John A. Smith reported approx. 511 vessels called at Berth 1 in 2025.",
   "J. Smith and K. Jones reported 511 vessels in 2025. Berth 2 was dredged in May.",
   "J. Smith and K. Jones reported approx. 511 vessels in 2025.",
   "J. Smith reported in 2025 that 511 vessels called at Berth 1 (see doi:10.5555/harbour.2025).",
@@ -345,14 +343,14 @@ export const ENTRY_CASES: readonly ListCase[] = [
     [0, 1],
   ],
   [
-    'AMA, a one-word journal, one author read as "Cole M. Harbour" going on into words',
+    "AMA, a one-word journal, one author",
     "References",
     [
       "Aldridge A, Bhatia B. Coastal sediment record. Nature. 2001;14(2):45-62.",
       "Cole M. Harbour dredging survey. Science. 2004;8(1):10-22.",
     ],
     [0, 1],
-    [],
+    [0, 1],
   ],
   [
     "Chicago notes and bibliography, question-mark titles",
@@ -451,6 +449,36 @@ const after = (entries: readonly string[], title: string) => (sentence: string) 
   [`after two entries: ${sentence}`, title, [...entries, sentence], [0, 1, 2], [0, 1]] as const;
 const alone = (title: string) => (sentence: string, at: number, all: readonly string[]) =>
   [`alone: ${sentence}`, title, [sentence, all[(at + 1) % all.length] ?? ""], [0, 1], []] as const;
+
+/** A full name with a middle initial, shaped as a one-author AMA entry is: the model's answer tells it. */
+const MIDDLE_INITIAL = [
+  "John A. Smith reported that 511 vessels called at Berth 1 in 2025. Berth 2 dredging finished in May.",
+  "John A. Smith reported approx. 511 vessels called at Berth 1 in 2025.",
+];
+
+/** Sentences with an entry's shape: looked up as before, left out only when the model names them. */
+export const MODEL_CASES: readonly ListCase[] = [
+  ...MIDDLE_INITIAL.map(
+    (sentence) =>
+      [
+        `after two entries: ${sentence}`,
+        "References",
+        [A, B, sentence],
+        [0, 1, 2],
+        [0, 1, 2],
+      ] as const,
+  ),
+  ...MIDDLE_INITIAL.map(
+    (sentence, at, all) =>
+      [
+        `alone: ${sentence}`,
+        "Literature",
+        [sentence, all[(at + 1) % all.length] ?? ""],
+        [0, 1],
+        [0, 1],
+      ] as const,
+  ),
+];
 
 /** Lines that aren't entries: looked up as before where main's reading took them, never left out. */
 export const SENTENCE_CASES: readonly ListCase[] = [
