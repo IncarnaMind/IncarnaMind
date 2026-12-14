@@ -11,6 +11,19 @@ import {
 
 export const PASSAGE_CHARS = 1200;
 
+export const isLocatedCitation = (citation: Citation | null | undefined): citation is Citation =>
+  citation != null &&
+  (citation.check === "found" ||
+    (citation.check === "cant-check" && citation.checkReason === "unsure-word"));
+
+/** The quote a window is centred on: an unsure-word quote already inside the first window keeps the start. */
+export const windowQuoteOf = (text: string, citation: Citation | null): string | null => {
+  if (!citation) return null;
+  if (citation.check === "found") return citation.quote;
+  const at = text.indexOf(citation.quote);
+  return at >= 0 && at + citation.quote.length <= PASSAGE_CHARS ? null : citation.quote;
+};
+
 /** The part of a Passage's text an agent gets: all of it, or `PASSAGE_CHARS` around `quote`. */
 export function excerptWindow(text: string, quote: string | null) {
   if (text.length <= PASSAGE_CHARS) return { start: 0, end: text.length };
@@ -109,20 +122,18 @@ export function formatSearchPassage(
   const own = trimmed ? passage.text.slice(ownStart) : passage.text;
   const quoted = quote === undefined ? null : deps.citeSentence(passage, quote);
   const known = !trimmed && best !== undefined;
-  const ownSentence = quoted?.check === "found" || known ? null : deps.bestSentence(own, terms);
+  const ownSentence = isLocatedCitation(quoted) || known ? null : deps.bestSentence(own, terms);
   const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
-  const citation =
-    quoted?.check === "found"
-      ? quoted
-      : known
-        ? best
-        : deps.citeSentence(
-            passage,
-            ownMatch ? ownSentence : deps.bestSentence(passage.text, terms),
-          );
-  const found = citation?.check === "found" ? citation : null;
-  const useOwn = trimmed && quoted?.check !== "found" && ownMatch;
-  const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
+  const citation = isLocatedCitation(quoted)
+    ? quoted
+    : known
+      ? best
+      : deps.citeSentence(passage, ownMatch ? ownSentence : deps.bestSentence(passage.text, terms));
+  const found = isLocatedCitation(citation) ? citation : null;
+  const useOwn = trimmed && !isLocatedCitation(quoted) && ownMatch;
+  const shownSource = useOwn ? own : passage.text;
+  const windowQuote = windowQuoteOf(shownSource, found);
+  const subWindow = excerptWindow(shownSource, windowQuote);
   const window = useOwn
     ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
     : subWindow;
@@ -135,8 +146,24 @@ export function formatSearchPassage(
     found
       ? deps.label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
       : undefined,
-    excerpt(useOwn ? own : passage.text, found?.quote ?? null),
+    excerpt(shownSource, windowQuote),
   );
+}
+
+/** Window and Citation label for a Passage's best-matching sentence in a Check task. */
+export function searchPassageWindow(
+  deps: PassageWindowFormatterDeps,
+  passage: WindowedPassage,
+  terms: readonly string[],
+): { start: number; end: number; location: string | null | undefined } {
+  const citation = deps.citeSentence(passage, deps.bestSentence(passage.text, terms));
+  const found = isLocatedCitation(citation) ? citation : null;
+  return {
+    ...excerptWindow(passage.text, windowQuoteOf(passage.text, found)),
+    location: found
+      ? deps.label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
+      : undefined,
+  };
 }
 
 /** Binds Passage window and search formatting to one `createAgentAccess` instance (#4232). */
@@ -169,6 +196,8 @@ export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
       best?: Citation | null,
     ): AgentPassage =>
       formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
+    windowFor: (passage: WindowedPassage, terms: readonly string[]) =>
+      searchPassageWindow(deps, passage, terms),
   };
 }
 /** Memoizes `(terms, passage)` window lookups across one `withPassages` batch. */

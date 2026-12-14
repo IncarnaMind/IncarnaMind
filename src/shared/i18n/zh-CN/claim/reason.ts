@@ -18,6 +18,7 @@ export const messages = {
   "claim.reason.consent-widened": "核对现在发送的内容比你当初允许的更多",
   "claim.reason.cost-cap": "核对这句话可能超出你设置的每月上限。",
   "claim.reason.cut-short": "模型的回复达到长度上限，已截断。",
+  "claim.reason.document-removed": "这个文档已删除。",
   "claim.reason.empty": "模型的回复是空的。",
   "claim.reason.evidence-unkept": "IncarnaMind 未能保留这句话的依据。请再试一次。",
   "claim.reason.failed": "无法核对：{detail}",
@@ -33,6 +34,7 @@ export const messages = {
   "claim.reason.malformed": "无法读取模型的回复。",
   "claim.reason.no-evidence": "不显示结论：模型给出的引文不在那个文档中。",
   "claim.reason.no-quote": "不显示结论：模型没有给出引文。",
+  "claim.reason.no-text": "所引位置没有文字，例如扫描页。",
   "claim.reason.number-not-worked-out":
     "不显示结论：没有引文给出这个数字，也没能算出它。请对照文档核实。",
   "claim.reason.number-unquoted":
@@ -65,6 +67,10 @@ export const messages = {
   "claim.reason.two-readings": "“{shown}”可能是 {first}，也可能是 {second}，所以未核对。",
   "claim.reason.two-readings.unknown": "这里的数字有多种读法，所以未核对。",
   "claim.reason.unread": "不显示结论：模型没有读取你的文档。",
+  "claim.reason.unsure-word":
+    "无法核对这段引文：扫描件中的“{detail}”可能识别有误，请对照原页核对。",
+  "claim.reason.unsure-word.unnamed":
+    "无法核对这段引文：扫描件中有词可能识别有误，请对照原页核对。",
   "claim.reason.workbook-changed": "工作簿现在已得不出这个数：请重新提问，按现在的内容再算一次。",
   "claim.reason.workbook-circular": "它的公式相互引用，因此无法核对这个数。",
   "claim.reason.workbook-differs":

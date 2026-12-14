@@ -11,6 +11,7 @@ import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
 import type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
+import type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
 import type {
   ClaimPartJudgmentKey,
   FigureScheduleModel,
@@ -561,8 +562,15 @@ export interface CreateMindInput {
  * - 69: `claimCheck` marks may carry `agent` (the connected AI program's name, #4303). An older
  *   editor's mark schema doesn't know `agent` and would strip it on write, so it opens these Notes
  *   read-only. Older content is version 68 content as it is: marks without `agent` read as before.
+ * - 70: `claimCheck` marks in `not-checked` state may carry located `cant-check` `evidence`
+ *   (with `checkReason: "unsure-word" | "no-text" | "picture"` and `unsure`), `reason` values
+ *   `"unsure-word"`, `"no-text"` and `"document-removed"`, and JSON-encoded unsure stretches in
+ *   `detail` (#4346). An older build's `readCheckBasis` and `readClaimParts` drop those reasons,
+ *   clear `evidence` on `not-checked` marks, and strip `unsure` on write, so it opens these Notes
+ *   read-only. Older content is version 69 content as it is: `not-checked` marks without `evidence`
+ *   and older reasons read as before.
  */
-export const CONTENT_SCHEMA_VERSION = 69;
+export const CONTENT_SCHEMA_VERSION = 70;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -8135,78 +8143,7 @@ export type ClaimVerdict = "supported" | "unsupported" | "contradicted";
  *   sentence and it holds a part left out as an opinion: the assistant's own conclusion, which no
  *   Document states (#3019). Only the sentence reads so; its parts keep their own results.
  */
-export type ClaimCheckFailure =
-  | "refused"
-  | "malformed"
-  | "empty"
-  | "no-evidence"
-  | "no-quote"
-  | "number-unquoted"
-  | "number-not-worked-out"
-  | "unread"
-  | "rate-limit"
-  | "cost-cap"
-  | "plan-limit"
-  | "out-of-credit"
-  | "failed"
-  /** No reply within the check's time limit; its detail is the limit, in seconds. */
-  | "timed-out"
-  | "stopped"
-  | "answer-failed"
-  | "too-many"
-  | "consent-revoked"
-  | "local-mode"
-  | "consent-widened"
-  | "absence-read-limit"
-  | "absence-unconfirmed"
-  | "absence-other-document"
-  | "found-elsewhere"
-  | "kept-inside"
-  | "outside-scope"
-  /** The sentence checks against Documents the User's own AI cannot read (#4265). */
-  | "beyond-reach"
-  /** The User's own AI is signed out on this computer (#4265). */
-  | "signed-out"
-  | "rows-run-failed"
-  | "rows-run-timed-out"
-  | "rows-unavailable"
-  | "rows-cut"
-  | "cut-short"
-  | "read-budget"
-  | "workbook-changed"
-  | "workbook-differs"
-  | "workbook-external"
-  | "workbook-volatile"
-  | "workbook-circular"
-  | "workbook-not-read"
-  | "workbook-no-saved-value"
-  | "workbook-unsupported"
-  /** A figure whose cell holds text (#2389), which a Check doesn't compare with a number. */
-  | "workbook-text"
-  | "figures-not-read"
-  | "sentence-figures-not-read"
-  | "two-readings"
-  | "sign-word"
-  | "sign-unclear"
-  | "readings-unsettled"
-  /** IncarnaMind could not keep the evidence for this sentence (#3961). */
-  | "evidence-unkept"
-  /** A figure's equal number that the quoted table gives in another row's or column's cell. */
-  | "other-cell"
-  | "library-unsettled"
-  /** An Analysis's figure that IncarnaMind didn't work out again: its code's, from the saved run (#2378). */
-  | "analysis"
-  /** An Analysis's figure whose run the Note no longer keeps, as when its Analysis was deleted (#2378). */
-  | "analysis-gone"
-  /**
-   * An Analysis's figure the claim judge didn't read as named by its sentence, or whose own clause
-   * also names another group, a negation or a comparison; its detail is the figure's label (#2378).
-   */
-  | "analysis-unnamed"
-  | "working-not-sent"
-  | "assistant-conclusion"
-  /** Longer than one bounded agent check result can hold whole, so never judged from a part (#3941). */
-  | "too-long";
+export type { ClaimCheckFailure };
 
 /** What a check in an Answer's scope found the Documents don't state of a sentence (#2809). */
 export interface UnstatedParts {
@@ -8569,6 +8506,8 @@ export type ClaimJudgment =
       detail: string | null;
       /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
       detailDocumentId?: string;
+      /** Located quote or page for an `unsure-word` or `no-text` check (#4346). */
+      evidence?: Citation | null;
       versions: CheckedVersion[];
       excluded: LeftOutDocument[];
       recordCites?: RecordCiteResult[];

@@ -1652,6 +1652,7 @@ async function main() {
         ...(hostOpts.checkFirstDrawFirstSessionOnly !== undefined
           ? { checkFirstDrawFirstSessionOnly: hostOpts.checkFirstDrawFirstSessionOnly }
           : {}),
+        ...(hostOpts.scanScript ? { scanScript: hostOpts.scanScript } : {}),
       });
     };
 
