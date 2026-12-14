@@ -4,7 +4,7 @@
  * of prose. Read by the core to check the list, and by the editor to offer
  * the check, so both count the same entries.
  */
-import { AUTHORS_GO_ON, NUMBER_START, outOfNumbering, partsAfterAuthors } from "./referenceShape";
+import { AUTHORS_GO_ON, hasEntryParts, NUMBER_START, outOfNumbering } from "./referenceShape";
 import { ARXIV_ID, normalizeDoi } from "./references";
 
 const HEADING =
@@ -182,15 +182,13 @@ export function titleOf(reference: string): string | null {
 }
 
 /**
- * Whether an entry without a number reads as one by its shape (#4244), as a sentence that names an
- * author and a year doesn't: a DOI, an arXiv number or a web address, or two parts after its
- * authors, its title and where it was published, wherever its year stands. One with no year is
- * read by its place alone, as before: the sentences its place took were taken for their year.
+ * Whether an entry without a number reads as one by its shape too (#4244), as a sentence that
+ * names an author and a year doesn't: a DOI, an arXiv number or a web address, or an entry's parts,
+ * its title and where it was published, wherever its year stands.
  */
 const shapedAsEntry = (text: string) =>
-  yearOf(text) === null ||
   [DOI_IN_TEXT, ARXIV_IN_TEXT, WEB_ADDRESS].some((mark) => mark.test(text)) ||
-  partsAfterAuthors(joinBrokenDoi(text)).length >= 2;
+  hasEntryParts(joinBrokenDoi(text));
 
 /** A web page, which Crossref doesn't hold, would read as "not found". */
 function isCheckable(reference: string): boolean {
@@ -325,13 +323,14 @@ function referenceEntries(blocks: readonly ListBlock[]) {
     }
   }
   closeOpening();
-  return { parts, entries: byShape(entries) };
+  return { parts, entries };
 }
 
 /**
  * The entries read by their place that read as entries by their shape too (#4244): a numbered one
  * numbered as most of its list is, so "1. Recommendation" after "[2]" is not, and one without a
- * number by `shapedAsEntry`. Its lookup and its Check's sentences both read these.
+ * number by `shapedAsEntry`. Only these may be left out of a Check's sentences; the lookup reads
+ * every entry, so a real one the shape misses is still looked up, and checked as a sentence.
  */
 function byShape(entries: readonly Entry[]): Entry[] {
   const out = outOfNumbering(entries);
@@ -346,15 +345,15 @@ export const checkableReferences = (blocks: readonly ListBlock[]): ListedReferen
     .map(({ blockId, text }) => ({ blockId, text }));
 
 /**
- * The entries the reference check reads, in order, and the Blocks that hold
- * anything else as well: a heading, or words no entry was read from (#4244).
+ * The entries the reference check reads, in order, and the Blocks that hold anything else as
+ * well: a heading, words no entry was read from, or an entry its shape doesn't confirm (#4244).
  */
 export function parsedReferences(blocks: readonly ListBlock[]): {
   entries: ParsedReference[];
   other: ReadonlySet<string>;
 } {
   const { parts, entries } = referenceEntries(blocks);
-  const read = new Set(entries.flatMap((entry) => entry.parts));
+  const read = new Set(byShape(entries).flatMap((entry) => entry.parts));
   return {
     entries: entries.map((entry) => ({
       blockIds: [...new Set(entry.parts.map((at) => parts[at]?.blockId ?? entry.blockId))],
