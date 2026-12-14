@@ -74,14 +74,23 @@ function passageCoversCell(
 }
 
 /**
+ * Whether any line in `text` (after stripping cite markers) mentions all terms of `rowLabel`.
+ * Returns false when `rowLabel` has no keyword terms.
+ */
+export function textHoldsRow(text: string, rowLabel: string | undefined): boolean {
+  const rowTerms = rowLabel ? keywordTerms(rowLabel) : [];
+  if (rowTerms.length === 0) return false;
+  return stripCiteMarkers(text)
+    .split(/\r?\n/)
+    .some((line) => segmentHoldsRow(line, rowTerms));
+}
+
+/**
  * Whether any line in the Passage (after stripping cite markers) mentions all terms of the
  * cell's row label. Returns false when the cell has no row label.
  */
 export function passageHoldsRow(passage: AgentPassage, sentence: AgentCheckSentence): boolean {
-  const rowTerms = sentence.row ? keywordTerms(sentence.row) : [];
-  if (rowTerms.length === 0) return false;
-  const cleanText = stripCiteMarkers(passage.text);
-  return cleanText.split(/\r?\n/).some((line) => segmentHoldsRow(line, rowTerms));
+  return textHoldsRow(passage.text, sentence.row);
 }
 
 /**
@@ -104,52 +113,41 @@ export function workbookPassagesCoverCell(
   );
 }
 
-function addUnseenDocuments<T extends { readonly passage: AgentPassage }>(
-  target: T[],
-  seenDocs: Set<string>,
-  items: readonly T[],
-): void {
-  for (const item of items) {
-    if (seenDocs.has(item.passage.documentId)) continue;
-    seenDocs.add(item.passage.documentId);
-    target.push(item);
-  }
-}
-
 /**
- * Selects the ordered Passages for one workbook cell when the row ran one or more per-cell
- * fallback searches: puts covering Passages first (at most one per Document) and keeps Passages
- * from any other Document so a restatement or contradiction in another file is never dropped.
+ * Selects the ordered Passages for one workbook cell from its searched Passages:
+ * keeps every Passage that holds the cell's row label (covering Passages first, then all other
+ * row-matching Passages — including same-Document corrections and other-Document restatements),
+ * dropping non-row noise so a row stays whole without losing evidence. When no Passage holds the
+ * row label (or the cell has no row label), keeps every searched Passage unchanged.
  */
 export function selectPassagesForWorkbookCell<T extends { readonly passage: AgentPassage }>(
   sentence: AgentCheckSentence,
-  base: readonly T[],
-  extras: readonly T[],
-  rowHasFallbacks: boolean,
+  searched: readonly T[],
 ): T[] {
-  if (!rowHasFallbacks) return [...base];
-  const primary = extras.length > 0 ? extras : base;
+  if (!sentence.row?.trim() || searched.length === 0) return [...searched];
   const covering: T[] = [];
   const rowMatching: T[] = [];
-  const other: T[] = [];
-  for (const item of primary) {
+  for (const item of searched) {
     if (workbookPassagesCoverCell(sentence, [item.passage])) covering.push(item);
     else if (passageHoldsRow(item.passage, sentence)) rowMatching.push(item);
-    else other.push(item);
   }
-  if (covering.length > 0) {
-    const picked: T[] = [];
-    const seenDocs = new Set<string>();
-    addUnseenDocuments(picked, seenDocs, covering);
-    addUnseenDocuments(picked, seenDocs, rowMatching);
-    addUnseenDocuments(picked, seenDocs, other);
-    if (extras.length > 0) addUnseenDocuments(picked, seenDocs, base);
-    return picked;
-  }
-  const ordered = [...rowMatching, ...other];
-  if (extras.length > 0) {
-    const seenDocs = new Set(ordered.map((item) => item.passage.documentId));
-    addUnseenDocuments(ordered, seenDocs, base);
-  }
-  return ordered;
+  if (covering.length === 0 && rowMatching.length === 0) return [...searched];
+  return [...covering, ...rowMatching];
+}
+
+/** Attaches passage refs and matching minted citation tokens to a drawn sentence. */
+export function withPassageRefs(
+  sentence: AgentCheckSentence,
+  named: readonly string[],
+  cites: readonly { token: string; passage: AgentPassage }[],
+  refOf: ReadonlyMap<AgentPassage, string>,
+): AgentCheckSentence {
+  const cited = [
+    ...new Set(
+      cites
+        .filter(({ passage }) => named.includes(refOf.get(passage) ?? ""))
+        .map(({ token }) => token),
+    ),
+  ];
+  return { ...sentence, passages: [...named], ...(cited.length > 0 && { cited }) };
 }

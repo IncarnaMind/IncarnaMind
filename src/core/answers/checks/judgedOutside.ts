@@ -41,7 +41,7 @@ import {
   workbookRowsApplying,
   workbookSkipKey,
 } from "../../../shared/workbookTable";
-import { alignWorkbookRowBoundaryLazy } from "../../agents/workbookPageSize";
+import { alignWorkbookRowBoundaryLazy, workbookRowKeyOf } from "../../agents/workbookPageSize";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
@@ -1501,6 +1501,25 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   return item ? contextOf(item.element).cell : undefined;
                 },
                 true,
+                (i, rowKey) => {
+                  const item = notHeld[i];
+                  if (!item) return 0;
+                  const at = lines.indexOf(item);
+                  if (at < 0) return 0;
+                  let lo = at;
+                  while (lo > 0) {
+                    const prev = lines[lo - 1];
+                    if (!prev || workbookRowKeyOf(contextOf(prev.element).cell) !== rowKey) break;
+                    lo -= 1;
+                  }
+                  let hi = at + 1;
+                  while (hi < lines.length) {
+                    const next = lines[hi];
+                    if (!next || workbookRowKeyOf(contextOf(next.element).cell) !== rowKey) break;
+                    hi += 1;
+                  }
+                  return hi - lo;
+                },
               )
             : draw.oneTurnUpTo !== undefined && notHeld.length <= draw.oneTurnUpTo
               ? notHeld.length

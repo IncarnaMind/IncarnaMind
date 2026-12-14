@@ -217,7 +217,7 @@ import {
   type ProposeDeckChangesInput,
   type ReadDeckToolInput,
 } from "./deckEdits";
-import { fitWorkbookCheckPassages } from "./fitWorkbookPassages";
+import { fitCheckTaskPassages } from "./fitWorkbookPassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -301,11 +301,7 @@ import {
   NOTE_PICTURE_LIMITS,
   readPictures,
 } from "./pictures";
-import {
-  attachPreloadOfferPassages,
-  fitCheckPassages,
-  resolveCitedForTask,
-} from "./preloadCheckPassages";
+import { attachPreloadOfferPassages, resolveCitedForTask } from "./preloadCheckPassages";
 import {
   activatePreloadOffer,
   giveBackHeldTasks,
@@ -409,7 +405,13 @@ import { recordToolDisclosure } from "./toolDisclosure";
 import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
-import { alignWorkbookRowBoundary, hasWorkbookCells } from "./workbookPageSize";
+import {
+  alignWorkbookRowBoundary,
+  hasWorkbookCells,
+  splitFirstWorkbookRow,
+  WORKBOOK_CELL_PAGE_CAP,
+  WORKBOOK_EVIDENCE_OMITTED_NOTE,
+} from "./workbookPageSize";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "./workbookRowPassages";
 import {
   type AgentAnalysed,
@@ -6352,7 +6354,6 @@ export function createAgentAccess(
         return computed;
       },
       refreshScope: () => {
-        // What the agent reaches may have changed during the search: only what it reaches now is sent.
         const pairing = deps.admit(pairingId);
         noteToCheck(pairing, mindId);
         const reach = checkReach(pairing);
@@ -6368,20 +6369,14 @@ export function createAgentAccess(
     });
   };
 
-  const fitted = (
-    found: Awaited<ReturnType<typeof withPassages>>,
-    build: (
-      sentences: AgentCheckSentence[],
-      passages: AgentCheckPassage[],
-      frames: AgentCheckFrame[],
-    ) => object,
-    frameById: ReadonlyMap<number, AgentCheckFrame>,
-    alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
-    fits: (value: object) => boolean = resultFits,
-  ) =>
-    hasWorkbookCells(found.map((each) => each.sentence))
-      ? fitWorkbookCheckPassages(found, build, frameById, alone, fits)
-      : fitCheckPassages(found, build, frameById, alone, fits);
+  const fitted: typeof fitCheckTaskPassages = (
+    found,
+    build,
+    frameById,
+    alone,
+    fits = resultFits,
+    allowDropRequired = true,
+  ) => fitCheckTaskPassages(found, build, frameById, alone, fits, allowDropRequired);
 
   /**
    * The task this connection was last given per Note in a shared check: asking again for sentences
@@ -7471,17 +7466,18 @@ export function createAgentAccess(
         within: ResultBound,
         alonePart: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes">,
         entries: typeof read = read,
+        allowDropRequired = true,
       ) =>
         fitted(
           entries,
-          (sentences, passages, sentFrames) =>
+          (sentences, passages, sentFrames, evidenceOmitted) =>
             build({
               task,
               ...(sentFrames.length > 0 && { frames: sentFrames }),
               sentences,
               passages,
               left: share.left + (drawn.value.sentences.length - sentences.length),
-              how,
+              how: evidenceOmitted ? `${how}\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : how,
               ...sheetsPart,
             }),
           frameById,
@@ -7499,9 +7495,10 @@ export function createAgentAccess(
               }),
             ),
           (value) => resultFitsBound(value, within),
+          allowDropRequired,
         );
       const fitFor = (entries: typeof read): ReturnType<typeof fitted> => {
-        if (!sentSheets) return fitWith({}, bound, {}, entries);
+        if (!sentSheets) return fitWith({}, bound, {}, entries, true);
         const sheetNotes = omittedSheetLines(
           sentSheetFraming && sentSheetFraming.length > 0
             ? buildSheetFramingPlan(sentSheetFraming, prioritySheetsFor(drawn.value.sentences))
@@ -7513,10 +7510,13 @@ export function createAgentAccess(
           sentSheets,
         );
         const out = beside.whole
-          ? fitWith({ sheets: sentSheets, sheetNotes }, bound, paged, entries)
-          : fitWith(paged, beside.within, paged, entries);
-        // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
-        return out.sentences.length === 0 ? fitWith(paged, bound, paged, entries) : out;
+          ? fitWith({ sheets: sentSheets, sheetNotes }, bound, paged, entries, false)
+          : fitWith(paged, beside.within, paged, entries, false);
+        // A sentence or first workbook row too long for its share beside the sheets still goes whole, with its sheets in parts (#4232).
+        const retryFull =
+          out.sentences.length === 0 ||
+          splitFirstWorkbookRow(out.sentences, entries, out.consumed, out.tooLong.length);
+        return retryFull ? fitWith(paged, bound, paged, entries, true) : out;
       };
       let fit = fitFor(read);
       if (
@@ -7578,7 +7578,7 @@ export function createAgentAccess(
             ...(fit.frames && { frames: fit.frames }),
             sentences: fit.sentences,
             passages: fit.passages,
-            how,
+            how: fit.evidenceOmitted ? `${how}\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : how,
             ...(buttonTooLongVerdicts.length > 0 && {
               tooLongVerdicts: buttonTooLongVerdicts,
             }),

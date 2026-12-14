@@ -88,6 +88,7 @@ interface ProfileArgs {
   workbookCells?: (100 | 500)[];
   firstDraws?: number[];
   firstDrawFirstSessionOnly?: boolean;
+  workbookCols?: number;
   docCounts?: number[];
   questions?: number;
   timeoutSec: number;
@@ -271,6 +272,12 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
       out.firstDraws = parsed;
     } else if (arg === "--first-draw-first-session-only") {
       out.firstDrawFirstSessionOnly = true;
+    } else if (arg === "--cols") {
+      const n = Number(next().trim());
+      if (!Number.isInteger(n) || n < 1) {
+        throw new Error("--cols must be a positive integer");
+      }
+      out.workbookCols = n;
     } else if (arg === "--docs") {
       const parsed = next()
         .split(",")
@@ -1449,6 +1456,7 @@ async function main() {
         "  --timeout-s <sec>   Per-request timeout in seconds (default: 300)",
         "  --dry-run           Run against eval/ownAiLive/dryRunFake.mjs with empty temp HOME",
         "  --keep-data         Keep the per-run workspace (wire-events.jsonl, request-traces/)",
+        "  --cols <n>          Numeric columns per row for workbook tables (default: 4)",
       ].join("\n")}\n`,
     );
     return;
@@ -1666,6 +1674,7 @@ async function main() {
         ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
         ...(args.firstDraws ? { firstDraws: args.firstDraws } : {}),
         ...(args.firstDrawFirstSessionOnly ? { firstDrawFirstSessionOnly: true } : {}),
+        ...(args.workbookCols !== undefined ? { workbookCols: args.workbookCols } : {}),
         timeoutMs,
         startedAt,
         workspaceDir,

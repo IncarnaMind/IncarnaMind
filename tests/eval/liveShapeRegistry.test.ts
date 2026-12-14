@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadRegisteredShapes, loadStandardCases } from "../../eval/ownAiLive/shapeRegistry";
+import { buildWorkbookCheckFixture } from "../../eval/ownAiLive/workbookCheckFixtures";
 
 const ROOT = process.cwd();
 
@@ -38,6 +39,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
       "scoped",
       "check-one",
       "check-conflict",
+      "workbook-check",
       "meeting-templates",
       "long-meeting-notes",
       "update-citation",
@@ -54,7 +56,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
 
   it("keeps profile.ts, fixtures.ts and the dry-run fake free of per-shape branches and lists", () => {
     const perShapeNames =
-      /"(?:question|summary|check|scoped|check-one|check-conflict|meeting-templates|long-meeting-notes|update-citation|cross-lang)"/;
+      /"(?:question|summary|check|scoped|check-one|check-conflict|workbook-check|meeting-templates|long-meeting-notes|update-citation|cross-lang)"/;
     for (const rel of [
       "eval/ownAiLive/profile.ts",
       "eval/ownAiLive/fixtures.ts",
@@ -70,9 +72,10 @@ describe("live-profile self-registering shapes (#4321)", () => {
     const help = runProfile(["--help"]);
     expect(help.status).toBe(0);
     expect(help.stdout).toContain(
-      "question,summary,check,scoped,check-one,check-conflict,meeting-templates,long-meeting-notes,update-citation,cross-lang",
+      "question,summary,check,scoped,check-one,check-conflict,workbook-check,meeting-templates,long-meeting-notes,update-citation,cross-lang",
     );
     expect(help.stdout).toContain("(default: question,summary,check)");
+    expect(help.stdout).toContain("--cols <n>");
 
     const bad = runProfile(["--program", "antigravity", "--shapes", "check", "--dry-run"]);
     expect(bad.status).not.toBe(0);
@@ -218,4 +221,89 @@ console.log((await m.${call}(process.argv[1])).map((each) => each.name).join());
       rmSync(work, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it("supports --cols 30 on workbook-check with truth and correction pairs while keeping --cols 4 byte-identical", () => {
+    for (const lang of ["en", "zh"] as const) {
+      const def = buildWorkbookCheckFixture(100, lang);
+      const explicit4 = buildWorkbookCheckFixture(100, lang, 4);
+      expect(Buffer.compare(def.workbookBytes, explicit4.workbookBytes)).toBe(0);
+      expect(explicit4.documents).toEqual(def.documents);
+      expect(explicit4.cells).toEqual(def.cells);
+      expect(explicit4.folderName).toBe(def.folderName);
+      expect(explicit4.workbookFilename).toBe(def.workbookFilename);
+
+      const wide = buildWorkbookCheckFixture(100, lang, 30);
+      expect(wide.cols).toBe(30);
+      expect(wide.cells).toHaveLength(150);
+      expect(wide.cells.some((c) => c.isCorrection)).toBe(true);
+      expect(wide.cells.some((c) => c.faultKind === "supported")).toBe(true);
+      expect(wide.cells.some((c) => c.faultKind === "neighbour-row")).toBe(true);
+      expect(wide.cells.some((c) => c.faultKind === "wrong-unit")).toBe(true);
+      expect(wide.cells.some((c) => c.faultKind === "not-in-docs")).toBe(true);
+      expect(wide.documents.length).toBeGreaterThanOrEqual(2);
+    }
+
+    const work = mkdtempSync(join(tmpdir(), "im-4372-cols30-"));
+    try {
+      const wbOut = join(work, "wb-cols30.md");
+      const res = runProfile([
+        "--program",
+        "claude-code",
+        "--shapes",
+        "workbook-check",
+        "--cells",
+        "100",
+        "--cols",
+        "30",
+        "--cap",
+        "10",
+        "--langs",
+        "en,zh",
+        "--dry-run",
+        "--data-dir",
+        join(work, "data"),
+        "--out",
+        wbOut,
+      ]);
+      expect(res.status, res.stdout).toBe(0);
+      const json = JSON.parse(readFileSync(join(work, "wb-cols30.json"), "utf8")) as {
+        cols: number;
+        runs: Array<{
+          cols: number;
+          lang: string;
+          endStatus: string;
+          totalCells: number;
+          rightTotal: number;
+          wrongTotal: number;
+          neverReported: number;
+          boundBytes: number;
+          errors: string[];
+          trace: {
+            maxCellsOnPage: number;
+            largestPageBytes: number;
+            splitRows: string[];
+            truthPassagesHeld: number;
+            truthPassagesTotal: number;
+          };
+        }>;
+      };
+      expect(json.cols).toBe(30);
+      expect(json.runs).toHaveLength(2);
+      for (const run of json.runs) {
+        expect(run.cols, run.lang).toBe(30);
+        expect(run.endStatus, run.lang).toBe("ended");
+        expect(run.errors, run.lang).toEqual([]);
+        expect(run.totalCells, run.lang).toBe(150);
+        expect(run.wrongTotal, run.lang).toBe(0);
+        expect(run.neverReported, run.lang).toBe(0);
+        expect(run.rightTotal, run.lang).toBe(150);
+        expect(run.trace.splitRows, run.lang).toEqual([]);
+        expect(run.trace.maxCellsOnPage, run.lang).toBe(30);
+        expect(run.trace.largestPageBytes, run.lang).toBeLessThanOrEqual(run.boundBytes);
+        expect(run.trace.truthPassagesHeld, run.lang).toBe(run.trace.truthPassagesTotal);
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

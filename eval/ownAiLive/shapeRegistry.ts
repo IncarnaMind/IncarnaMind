@@ -92,6 +92,7 @@ export interface DedicatedShapeContext {
   workbookCells?: readonly (100 | 500)[];
   firstDraws?: readonly number[];
   firstDrawFirstSessionOnly?: boolean;
+  workbookCols?: number;
   timeoutMs: number;
   startedAt: string;
   workspaceDir: string;
