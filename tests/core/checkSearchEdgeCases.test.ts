@@ -642,4 +642,63 @@ describe("Check search edge cases, parity, caps, and option wiring (#4346)", () 
       db.close();
     }
   });
+
+  // protects=#4346: proper-subset scopes (including 25%, 35%, 50%, 75%) take the scoped SQL scan so SQLite filters before bm25(), while full-Library scopes skip the join; fails_when=a 25%-75% scope falls through to the unscoped scan or full-Library scope runs the scoped join
+  it("uses the scoped SQL scan for every proper subset (25%-75%) and the direct FTS scan for full-Library calls", async () => {
+    const docs = Array.from({ length: 20 }, (_, i) => ({
+      name: `Harbour-Report-${String(i).padStart(2, "0")}.md`,
+      content: `# Report ${i}\n\nHarbour berth maintenance schedule review item ${i} cost £${(2 + i * 0.1).toFixed(1)} million.\n`,
+    }));
+    const { dataDir, docIds } = await runOwnCheckPassages(docs, ["Harbour berth maintenance."]);
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const seenSql: string[] = [];
+      const origEachRow = db.eachRow?.bind(db);
+      const origAll = db.all.bind(db);
+      const spyDb: typeof db = {
+        ...db,
+        eachRow: origEachRow
+          ? (sql, params, onRow) => {
+              seenSql.push(sql);
+              return origEachRow(sql, params, onRow);
+            }
+          : undefined,
+        all: (sql, params) => {
+          seenSql.push(sql);
+          return origAll(sql, params);
+        },
+      };
+
+      const passageSqlOf = () =>
+        seenSql.find(
+          (s) => s.includes("FROM passages_fts") && !s.includes("passages_fts_docsize"),
+        ) ?? "";
+
+      for (const count of [2, 5, 7, 10, 15]) {
+        const scope = docIds.slice(0, count);
+        seenSql.length = 0;
+        const hits = checkKeywordSearch(spyDb, "harbour berth maintenance schedule", 50, scope);
+        expect(passageSqlOf(), `scope ${count}/20 must use scoped SQL`).toContain(
+          "passages_fts.rowid BETWEEN",
+        );
+        expect(new Set(hits)).toEqual(
+          new Set(keywordSearch(db, "harbour berth maintenance schedule", 50, scope)),
+        );
+      }
+
+      for (const fullScope of [docIds, undefined] as const) {
+        seenSql.length = 0;
+        const hits = checkKeywordSearch(spyDb, "harbour berth maintenance schedule", 50, fullScope);
+        const sql = passageSqlOf();
+        expect(sql, "full-Library scope should use direct FTS scan").not.toContain(
+          "passages_fts.rowid BETWEEN",
+        );
+        expect(new Set(hits)).toEqual(
+          new Set(keywordSearch(db, "harbour berth maintenance schedule", 50, fullScope)),
+        );
+      }
+    } finally {
+      db.close();
+    }
+  }, 120_000);
 });

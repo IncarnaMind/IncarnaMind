@@ -219,8 +219,9 @@ function gatherCandidates(
       onName(r.rowid, r.score);
   }
 
-  // Bound Passage scans by scope when the scope is a small share of the Library, matching rankedPage.
-  if (scopeOwnerIndices !== null && scopeOwnerIndices.length * 4 < cat.docsWithPassagesCount) {
+  // Bound Passage scans by scope for any proper subset of the Library so SQLite filters
+  // before scoring `bm25(passages_fts)`; full-Library calls skip the join and filter in memory.
+  if (scopeOwnerIndices !== null && scopeOwnerIndices.length < cat.docsWithPassagesCount) {
     let minSeq = Number.MAX_SAFE_INTEGER;
     let maxSeq = -1;
     const ownerIds: string[] = [];
