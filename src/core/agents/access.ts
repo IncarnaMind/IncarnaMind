@@ -219,7 +219,6 @@ import {
 import { CHECK_PASSAGE_SEARCH_PARAMETERS, selectSearchedCheckPassages } from "./diversePassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
-  extractCitationTokens,
   findInlineQuoteTags,
   type InlineScanOptions,
   type ParsedInlineTag,
@@ -314,6 +313,7 @@ import {
 } from "./preloadCheckTask";
 import { type AgentPreloadAccess, createAccessPreloadStates } from "./preloadMeetingTranscript";
 import {
+  appendPreviewMintedCitations,
   buildCodeSpanScanOptions,
   previewScopeStamp,
   rememberPreviewResult,
@@ -10558,34 +10558,7 @@ export function createAgentAccess(
       )[0] ?? safe;
 
     if (!persist && resolveMinted) {
-      const seenMinted = new Set<string>();
-      const mintedTokens = extractCitationTokens(rewritten).filter((tok) =>
-        /^[a-z0-9]{8}$/.test(tok),
-      );
-      if (mintedTokens.length > 0) {
-        const uncached = mintedTokens.filter((tok) => !cache?.has(`minted:${tok}`));
-        if (uncached.length > 0) {
-          const checked = resolveMinted(uncached);
-          uncached.forEach((tok, idx) => {
-            cache?.set(`minted:${tok}`, checked[idx]?.citation ?? null);
-          });
-        }
-        for (const tok of mintedTokens) {
-          if (seenMinted.has(tok)) continue;
-          seenMinted.add(tok);
-          const cached = cache
-            ? (cache.get(`minted:${tok}`) ?? null)
-            : (resolveMinted([tok])[0]?.citation ?? null);
-          if (cached !== null) {
-            citations.push({
-              token: tok,
-              documentName: cached.documentName,
-              quote: cached.quote,
-              citation: cached,
-            });
-          }
-        }
-      }
+      appendPreviewMintedCitations(rewritten, citations, cache, resolveMinted);
     }
 
     if (persist) {

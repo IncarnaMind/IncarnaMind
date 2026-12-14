@@ -1,7 +1,11 @@
 import type { LiveDocument } from "../../shared/citations";
 import type { Citation, NoteCitation } from "../api";
-import type { InlineScanOptions, SentenceRef } from "./inlineCitations";
-import { sentenceRefKey } from "./inlineCitations";
+import {
+  extractCitationTokens,
+  type InlineScanOptions,
+  type SentenceRef,
+  sentenceRefKey,
+} from "./inlineCitations";
 import type {
   PassageCiteResolve,
   PassageHandleInfo,
@@ -98,6 +102,39 @@ export function rememberPreviewResult(
     result,
     codeSpans: prev && prev.stamp === stamp ? prev.codeSpans : new Map(),
   });
+}
+
+export function appendPreviewMintedCitations(
+  rewritten: string,
+  citations: NoteCitation[],
+  cache: Map<string, Citation | null> | undefined,
+  resolveMinted: (tokens: readonly string[]) => Array<{ citation: Citation | null }>,
+): void {
+  const seenMinted = new Set<string>();
+  const mintedTokens = extractCitationTokens(rewritten).filter((tok) => /^[a-z0-9]{8}$/.test(tok));
+  if (mintedTokens.length === 0) return;
+  const uncached = mintedTokens.filter((tok) => !cache?.has(`minted:${tok}`));
+  if (uncached.length > 0) {
+    const checked = resolveMinted(uncached);
+    uncached.forEach((tok, idx) => {
+      cache?.set(`minted:${tok}`, checked[idx]?.citation ?? null);
+    });
+  }
+  for (const tok of mintedTokens) {
+    if (seenMinted.has(tok)) continue;
+    seenMinted.add(tok);
+    const cached = cache
+      ? (cache.get(`minted:${tok}`) ?? null)
+      : (resolveMinted([tok])[0]?.citation ?? null);
+    if (cached !== null) {
+      citations.push({
+        token: tok,
+        documentName: cached.documentName,
+        quote: cached.quote,
+        citation: cached,
+      });
+    }
+  }
 }
 
 export interface CodeSpanOwnershipDeps {
