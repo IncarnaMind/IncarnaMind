@@ -9,3 +9,10 @@ export type OwnAiEnvProblem =
   | "standing-server"
   /** Restricted mode (`GEMINI_RESTRICTED_MODE=true`) in the shell environment stops our Tools from starting (#4049). */
   | "restricted-mode";
+
+/** Why a check on the User's own AI has nothing to search: told before anything is asked. */
+export type OwnAiScopeProblem =
+  /** None of the Documents it is checked against is read yet: some are still being read (#3906). */
+  | "reading"
+  /** No Document to check against: none at all, or only copies of the file checked (#4244). */
+  | "no-documents";

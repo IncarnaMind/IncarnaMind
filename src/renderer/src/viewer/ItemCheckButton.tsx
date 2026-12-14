@@ -75,7 +75,9 @@ export function ItemCheckButton({
   const outcome = version && outcomeHash && outcomeHash !== version ? undefined : rawOutcome;
   const knownTargetId = useItemTarget(versionedItem);
   const targetId = file?.checkDoc.targetId ?? knownTargetId;
-  const asked = useAskedAgent(targetId ? { kind: "check", mindId: targetId } : null);
+  const asked = useAskedAgent(targetId ? { kind: "check", mindId: targetId } : null, {
+    item: true,
+  });
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
@@ -116,6 +118,7 @@ export function ItemCheckButton({
       wholeCheck: evaluation?.wholeCheck ?? false,
       hasCheckDoc: file !== null,
       referenceCount: file?.references.length ?? 0,
+      referencesLeftOut: file?.referencesLeftOut ?? 0,
       running: progress,
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
       outcome,
@@ -239,6 +242,13 @@ export function ItemCheckButton({
             onAgain={!running && !cardProblem ? runCheck : null}
           >
             {note}
+            {file && file.referencesLeftOut > 0 && (
+              <p data-testid="file-check-references-left-out" className="check-card-note">
+                {t(file.referencesLeftOut === 1 ? "references.leftOut.one" : "references.leftOut", {
+                  count: new Intl.NumberFormat(language).format(file.referencesLeftOut),
+                })}
+              </p>
+            )}
             {listKind && file && (
               <FileCheckList kind={listKind} file={file} everyResult={everyResult} goTo={shownAt} />
             )}

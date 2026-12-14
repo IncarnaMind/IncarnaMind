@@ -165,6 +165,12 @@ const checkSentence = z.object({
 });
 
 const checkPassage = passageOut.extend({ ref: z.string() });
+const referenceBlocks = z
+  .array(z.object({ b: z.number(), text: z.string() }))
+  .optional()
+  .describe(
+    "Paragraphs of the file's reference list to say which are entries of, in report_check.",
+  );
 
 const GIVEN_PASSAGES =
   "The Passages the sentences name by ref: those their Citations quote, then those a search for their words found.";
@@ -434,6 +440,7 @@ export function createAgentServer(
         page: z.number().optional(),
         matched: z.object({ passages: z.number(), documents: z.number() }).optional(),
         unmatched: z.array(z.string()).optional(),
+        languages: z.string().optional(),
         note: z.string().optional(),
         phrases: z
           .array(z.object({ phrase: z.string(), documents: z.number(), without: z.number() }))
@@ -1013,6 +1020,7 @@ export function createAgentServer(
           .optional()
           .describe("Shared Note framing entries referenced by sentences[].frame."),
         sentences: z.array(checkSentence),
+        references: referenceBlocks,
         passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
         left: z.number().optional().describe(LEFT_TO_GIVE),
         sheets: z
@@ -1107,6 +1115,10 @@ export function createAgentServer(
           .describe(
             'With `sheets`, an object: for each row without figures it lists, "all" (every figure on its sheet) or the rows of the figures it applies to. One left out applies to every figure.',
           ),
+        references: z
+          .unknown()
+          .optional()
+          .describe("With `references` given, the b of each one that is a reference entry."),
       }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -1136,6 +1148,7 @@ export function createAgentServer(
           .array(checkSentence)
           .optional()
           .describe("The note's next sentences to judge."),
+        references: referenceBlocks,
         passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
         left: z.number().optional().describe(LEFT_TO_GIVE),
         how: z.string().optional(),

@@ -4,14 +4,20 @@ export const messages = {
   "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
   "agents.ownCheck.openSettings": "打开设置",
   "agents.ownCheck.problem.access": "{agent} 已无法读取这篇笔记，核对已停止。",
+  "agents.ownCheck.problem.access.item": "{agent} 已无法读取这份内容，核对已停止。",
   "agents.ownCheck.problem.bad-config":
     "{agent} 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。修正后再试一次。",
   "agents.ownCheck.problem.beyond-reach":
     "这篇笔记要核对的文档超出了 {agent} 的可读范围。请在“设置”中检查它的文件夹权限。",
+  "agents.ownCheck.problem.beyond-reach.item":
+    "这份内容要核对的文档超出了 {agent} 的可读范围。请在“设置”中检查它的文件夹权限。",
   "agents.ownCheck.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",
   "agents.ownCheck.problem.changed": "核对期间笔记已改动，{agent} 已停止。再试一次。",
+  "agents.ownCheck.problem.changed.item": "核对期间内容已改动，{agent} 已停止。再试一次。",
   "agents.ownCheck.problem.check-unsupported":
     "这个版本的 {agent} 不能在这里运行后台核对。请改在这篇笔记的对话里让它核对。",
+  "agents.ownCheck.problem.check-unsupported.item":
+    "这个版本的 {agent} 不能在这里运行后台核对。请改在 {agent} 中让它核对。",
   "agents.ownCheck.problem.compaction": "核对已停止：{agent} 压缩对话十分钟仍未完成。再试一次。",
   "agents.ownCheck.problem.evidence-unkept":
     "IncarnaMind 未能保留部分句子的依据。其余标记保持不变。",
@@ -24,14 +30,20 @@ export const messages = {
     "你所在组织设置的钩子或插件让 {agent} 无法在这里运行。改为在 {agent} 中提问。",
   "agents.ownCheck.problem.isolation.sealed":
     "{agent} 尝试执行这次核对以外的操作，已停止。请改在这篇笔记的对话里让它核对。",
+  "agents.ownCheck.problem.isolation.sealed.item":
+    "{agent} 尝试执行这次核对以外的操作，已停止。请改在 {agent} 中让它核对。",
   "agents.ownCheck.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "agents.ownCheck.problem.managed-settings":
     "这台电脑上的设置使 {agent} 只能用于笔记对话。请改在这篇笔记的对话里让它核对。",
+  "agents.ownCheck.problem.managed-settings.item":
+    "这台电脑上的设置不允许 {agent} 运行后台核对。请改在 {agent} 中让它核对。",
   "agents.ownCheck.problem.missing":
     "这台电脑上没有安装 {agent}。安装它，或在“设置 › AI”中改用另一个 AI。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
   "agents.ownCheck.problem.no-marks":
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",
+  "agents.ownCheck.problem.no-marks.item":
+    "{agent} 已结束，但没有做任何标记。再试一次，或在 {agent} 中提问。",
   "agents.ownCheck.problem.outside":
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.partly-checked": "部分核对未能完成。其余标记保持不变。再试一次。",
@@ -47,9 +59,13 @@ export const messages = {
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",
   "agents.ownCheck.problem.service.apiKey":
     "{agent} 未完成就停止了。可以在这篇笔记的对话里让它核对，或再试一次。",
+  "agents.ownCheck.problem.service.apiKey.item":
+    "{agent} 未完成就停止了。可以在 {agent} 中让它核对，或再试一次。",
   "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "agents.ownCheck.problem.signed-out.apiKey":
     "{agent} 在这里没有可用于后台核对的 API 密钥。请改在这篇笔记的对话里让它核对。",
+  "agents.ownCheck.problem.signed-out.apiKey.item":
+    "{agent} 在这里没有可用于后台核对的 API 密钥。请改在 {agent} 中让它核对。",
   "agents.ownCheck.problem.signed-out.other":
     "{agent} 尚未在这台电脑上登录。先登录 {agent}，再点“重新核对”。",
   "agents.ownCheck.problem.stalled": "{agent} 没有回应了，核对已停止。再试一次。",

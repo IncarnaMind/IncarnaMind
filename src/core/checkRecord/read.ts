@@ -43,7 +43,7 @@ import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
 import { versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
-import { mindCheckOf, sentenceKey } from "../../shared/mindCheck";
+import { isSkippedLine, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import {
   type CheckRow,
@@ -104,6 +104,7 @@ import { noteFooting } from "../figureSchedule";
 import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
 import { layout } from "../proposals/write";
+import { skippedIn } from "../referenceChecks/list";
 import {
   candidatesOfPart,
   canShowPassage,
@@ -972,7 +973,7 @@ export function readRecord(sources: RecordSources): {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const tableCache = createTableCache();
   const workbookCells = workbookCellsOf(verification);
-  const skipped = new Set((doc ? mindCheckOf(doc)?.skipped : undefined) ?? []);
+  const skipped = skippedIn(fragment);
   const resolvedBasis =
     verification && perCellWorkbook
       ? resolveWorkbookBasisFromBlocks(fragment, verification, skipped)
@@ -980,13 +981,12 @@ export function readRecord(sources: RecordSources): {
   const every = everySentence(fragment, { headings: verification !== null });
   const opinions = doc ? resolveOpinions(every, readOpinionSentences(doc)) : [];
   const leftOut = (sentence: SelectedSentence, workbookClaim?: string) =>
-    (workbookCells
-      ? workbookClaim !== undefined
-        ? resolvedBasis
-          ? resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text)
-          : skipped.has(sentenceKey(workbookClaim))
-        : skipped.has(sentenceKey(sentence.text))
-      : skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
+    (workbookCells && workbookClaim !== undefined
+      ? resolvedBasis
+        ? resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text)
+        : skipped.has(sentenceKey(workbookClaim))
+      : isSkippedLine(skipped, sentence.blockId, sentenceKey(sentence.text)) &&
+        (workbookCells !== undefined || !inValueCell(sentence.figures))) ||
     opinions.some(
       (each) =>
         each.blockId === sentence.blockId &&
