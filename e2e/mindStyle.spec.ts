@@ -86,6 +86,7 @@ for (const { language, width } of [
   const words = WORDS[language];
 
   test(`Style: a preset, an installed font and a text size, each at once and with Undo (${language}, ${width} px)`, async () => {
+    test.setTimeout(90_000);
     const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setLanguage(window, language);
@@ -182,7 +183,9 @@ for (const { language, width } of [
     const search = picker.getByTestId("mind-style-font-search");
     await expect(search).toBeFocused();
     const options = picker.getByTestId("mind-style-font-option");
-    await expect(options.first()).toBeVisible();
+    // macOS Chromium enumerates CoreText fonts at BEST_EFFORT on the first queryLocalFonts() call
+    // in a fresh process, which can pass Playwright's 5 s default on a busy Mac (#1741).
+    await expect(options.first()).toBeVisible({ timeout: 35_000 });
     const families = await options.evaluateAll((rows) =>
       rows.map((row) => row.getAttribute("data-font") ?? ""),
     );
