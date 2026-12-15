@@ -170,7 +170,7 @@ export function createAcpSharedServerPool(
     let rpcRef: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
     const proc = openPersistentJsonProcess(child, {
       agent,
-      end: tree.end,
+      tree,
       onIdleMessage(msg) {
         const method = text(msg.method);
         if (method !== "" && "id" in msg) {
