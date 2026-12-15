@@ -9,6 +9,7 @@
  *     and logged at most once per folder per run across five sweeps (zero when switch is off).
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
 import {
   chmod,
@@ -17,6 +18,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   symlink,
   utimes,
@@ -27,6 +29,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
 import type { Logger, OwnAiRunner } from "../../src/core/adapters";
+import { UnverifiedConversationFolderError } from "../../src/core/agents/conversationFilesAdapter";
 import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_INDEX_HEADER,
@@ -223,38 +226,105 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     expect(existsSync(join(restoredRoot, "conv-local", MANIFEST_FILE))).toBe(false);
     expect(localLog.warnings).toHaveLength(0);
 
-    // (3) chmod / utimes (ctime/mtime drift) on a symlinked folder still verifies & removes on attempt 3.
+    // (3) chmod / utimes (ctime/mtime drift):
+    // - symlink pointing INSIDE root verifies via SHA-256 and removes on attempt 3;
+    // - recorded old root verifies via SHA-256 and removes on attempt 3;
+    // - symlink pointing OUTSIDE root is NEVER removed from (even with matching SHA-256), keeps
+    //   record, and reports the target folder path.
     const symRoot = join(base, "sym-root");
+    const symOldRoot = join(base, "sym-old-root");
     const symOutside = join(base, "sym-outside");
     const symState = join(base, "sym-state.json");
     await mkdir(symRoot, { recursive: true });
+    await mkdir(symOldRoot, { recursive: true });
     await mkdir(symOutside, { recursive: true });
+
+    const oldChmodStore = createConversationFilesStore({
+      folderOf: (key) => join(symOldRoot, key),
+      conversationsRoot: () => symOldRoot,
+      stateFile: symState,
+    });
+    await oldChmodStore.sync(
+      "conv-old-chmod",
+      [sampleItem("Docs/OldChmod.txt", "Old root chmod body\n")],
+      `${CONVERSATION_INDEX_HEADER}\n`,
+      undefined,
+      1_000,
+    );
+    if (process.platform !== "win32") {
+      await chmod(
+        join(symOldRoot, "conv-old-chmod", CONVERSATION_LIBRARY_DIR, "Docs/OldChmod.txt"),
+        0o644,
+      );
+    }
+
     const symStore = createConversationFilesStore({
       folderOf: (key) => join(symRoot, key),
       conversationsRoot: () => symRoot,
       stateFile: symState,
     });
+    for (let i = 1; i < MAX_UNSAFE_RECORD_SKIPS; i += 1) {
+      await expect(symStore.clear("conv-old-chmod")).rejects.toThrow();
+    }
+    await expect(symStore.clear("conv-old-chmod")).resolves.toBeUndefined();
+    expect(existsSync(join(symOldRoot, "conv-old-chmod", CONVERSATION_LIBRARY_DIR))).toBe(false);
+    expect(existsSync(join(symOldRoot, "conv-old-chmod", MANIFEST_FILE))).toBe(false);
+
     await symStore.sync(
-      "conv-chmod",
+      "conv-chmod-inside",
       [sampleItem("Docs/Chmod.txt", "Chmod body\n")],
       `${CONVERSATION_INDEX_HEADER}\n`,
       undefined,
       1_000,
     );
-    const movedChmod = join(symOutside, "conv-chmod");
-    await simulateBackupRestore(join(symRoot, "conv-chmod"), movedChmod);
-    await rm(join(symRoot, "conv-chmod"), { recursive: true, force: true });
+    const movedChmodInside = join(symRoot, "moved-chmod-inside");
+    await simulateBackupRestore(join(symRoot, "conv-chmod-inside"), movedChmodInside);
+    await rm(join(symRoot, "conv-chmod-inside"), { recursive: true, force: true });
     if (process.platform !== "win32") {
-      await chmod(join(movedChmod, CONVERSATION_LIBRARY_DIR, "Docs/Chmod.txt"), 0o644);
+      await chmod(join(movedChmodInside, CONVERSATION_LIBRARY_DIR, "Docs/Chmod.txt"), 0o644);
     }
-    await symlink(movedChmod, join(symRoot, "conv-chmod"));
+    await symlink(movedChmodInside, join(symRoot, "conv-chmod-inside"));
 
     for (let i = 1; i < MAX_UNSAFE_RECORD_SKIPS; i += 1) {
-      await expect(symStore.clear("conv-chmod")).rejects.toThrow();
+      await expect(symStore.clear("conv-chmod-inside")).rejects.toThrow();
     }
-    await expect(symStore.clear("conv-chmod")).resolves.toBeUndefined();
-    expect(existsSync(join(movedChmod, CONVERSATION_LIBRARY_DIR))).toBe(false);
-    expect(existsSync(join(movedChmod, MANIFEST_FILE))).toBe(false);
+    await expect(symStore.clear("conv-chmod-inside")).resolves.toBeUndefined();
+    expect(existsSync(join(movedChmodInside, CONVERSATION_LIBRARY_DIR))).toBe(false);
+    expect(existsSync(join(movedChmodInside, MANIFEST_FILE))).toBe(false);
+
+    await symStore.sync(
+      "conv-chmod-outside",
+      [sampleItem("Docs/ChmodOut.txt", "Outside chmod body\n")],
+      `${CONVERSATION_INDEX_HEADER}\n`,
+      undefined,
+      1_000,
+    );
+    const movedChmodOutside = join(symOutside, "conv-chmod-outside");
+    await simulateBackupRestore(join(symRoot, "conv-chmod-outside"), movedChmodOutside);
+    await rm(join(symRoot, "conv-chmod-outside"), { recursive: true, force: true });
+    if (process.platform !== "win32") {
+      await chmod(join(movedChmodOutside, CONVERSATION_LIBRARY_DIR, "Docs/ChmodOut.txt"), 0o644);
+    }
+    await symlink(movedChmodOutside, join(symRoot, "conv-chmod-outside"));
+    const realMovedOutside = await realpath(movedChmodOutside);
+
+    for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS + 1; i += 1) {
+      let caught: unknown;
+      try {
+        await symStore.clear("conv-chmod-outside");
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(UnverifiedConversationFolderError);
+      expect((caught as UnverifiedConversationFolderError).folderPath).toBe(realMovedOutside);
+    }
+    expect(
+      await readFile(
+        join(movedChmodOutside, CONVERSATION_LIBRARY_DIR, "Docs/ChmodOut.txt"),
+        "utf8",
+      ),
+    ).toBe("Outside chmod body\n");
+    expect(existsSync(join(movedChmodOutside, MANIFEST_FILE))).toBe(true);
   });
 
   it("next request after backup restore works, reads fresh updated copies, reuses library/ without multiplying fallback folders, and stays bounded across requests and sweeps", async () => {
@@ -590,13 +660,15 @@ describe("conversation files after backup restore, new Mac migration, or metadat
       1_000,
     );
 
-    // Inject unknown top-level fields (e.g. bindings from another PR) and an unknown per-file field.
+    // Inject unknown top-level fields (e.g. bindings from another PR) and unknown entry fields
+    // on both a file entry and the index entry.
     const manifestPath = join(root, "conv-ext", MANIFEST_FILE);
     const existing = JSON.parse(await readFile(manifestPath, "utf8")) as ManifestData;
     const withUnknown: Record<string, unknown> = {
       ...existing,
       bindings: { "Docs/Keep.txt": { docId: "doc-1", version: 3 } },
       futureFlag: true,
+      index: existing.index ? { ...existing.index, extraIndexField: "keep-index-meta" } : undefined,
       files: {
         ...existing.files,
         "Docs/Keep.txt": { ...existing.files["Docs/Keep.txt"], extraEntryField: "preserve-me" },
@@ -614,6 +686,7 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     if (!parsed) return;
     expect(parsed.bindings).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
     expect(parsed.futureFlag).toBe(true);
+    expect(parsed.index?.extraIndexField).toBe("keep-index-meta");
     expect(parsed.files["Docs/Keep.txt"]?.extraEntryField).toBe("preserve-me");
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
     expect(Object.hasOwn(parsed, "__proto__")).toBe(false);
@@ -621,7 +694,8 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     // Ownership verification still succeeds when unknown fields are present.
     expect(await verifyManifestOwnsDirWithIds(join(root, "conv-ext"), parsed)).not.toBeNull();
 
-    // Rewriting the manifest via store.sync (adding a second file -> dirty=true) preserves unknown fields.
+    // Rewriting the manifest via store.sync (adding a second file -> dirty=true) preserves unknown
+    // top-level fields AND unknown entry fields on unchanged files and unchanged index.
     await store.sync(
       "conv-ext",
       [
@@ -635,6 +709,9 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     const rewritten = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
     expect(rewritten.bindings).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
     expect(rewritten.futureFlag).toBe(true);
+    expect((rewritten.index as Record<string, unknown> | undefined)?.extraIndexField).toBe(
+      "keep-index-meta",
+    );
     const rewrittenFiles = rewritten.files as Record<string, Record<string, unknown>>;
     expect(rewrittenFiles["Docs/Keep.txt"]?.extraEntryField).toBe("preserve-me");
     expect(rewrittenFiles["Docs/Added.txt"]?.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -653,5 +730,65 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     >;
     expect(rewrittenAgain.bindings).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
     expect(rewrittenAgain.futureFlag).toBe(true);
+  });
+
+  it("requires CONVERSATION_INDEX_HEADER on the SHA-256 hash fallback path even when INDEX.txt matches its manifest sha256", async () => {
+    const base = await makeTempDir("im-4392-index-header-hash-");
+    const oldRoot = join(base, "old-convs");
+    const restoredRoot = join(base, "restored-convs");
+    await mkdir(oldRoot, { recursive: true });
+
+    const seed = createConversationFilesStore({
+      folderOf: (key) => join(oldRoot, key),
+      conversationsRoot: () => oldRoot,
+      stateFile: join(base, "old-state.json"),
+    });
+    await seed.sync(
+      "conv-no-header",
+      [sampleItem("Docs/Doc.txt", "Some content\n")],
+      "User's own index without IncarnaMind header\n",
+      undefined,
+      1_000,
+    );
+
+    // Double-check the manifest actually has a matching sha256 for the non-header INDEX.txt.
+    const oldManifest = JSON.parse(
+      await readFile(join(oldRoot, "conv-no-header", MANIFEST_FILE), "utf8"),
+    ) as ManifestData;
+    const expectedIdxHash = createHash("sha256")
+      .update("User's own index without IncarnaMind header\n", "utf8")
+      .digest("hex");
+    expect(oldManifest.index?.sha256).toBe(expectedIdxHash);
+
+    // Restore to newRoot so (ino, ctimeNs, mtimeNs) drift and verification must use the SHA-256 path.
+    await simulateBackupRestore(oldRoot, restoredRoot);
+    await rm(oldRoot, { recursive: true, force: true });
+
+    const convDir = join(restoredRoot, "conv-no-header");
+    const restoredManifest = JSON.parse(
+      await readFile(join(convDir, MANIFEST_FILE), "utf8"),
+    ) as ManifestData;
+
+    // Must fail verification because INDEX.txt lacks CONVERSATION_INDEX_HEADER on the hash path.
+    expect(await verifyManifestOwnsDirWithIds(convDir, restoredManifest)).toBeNull();
+
+    const { log, warnings } = captureWarnings();
+    const store = createConversationFilesStore({
+      folderOf: (key) => join(restoredRoot, key),
+      conversationsRoot: () => restoredRoot,
+      stateFile: join(base, "fresh-state.json"),
+      log,
+    });
+    expect(await store.evict?.({ nowMs: 500_000, idleMs: 1_000 })).toBe(0);
+    await store.clearAll();
+    expect(
+      await readFile(join(convDir, CONVERSATION_LIBRARY_DIR, CONVERSATION_INDEX_FILE), "utf8"),
+    ).toBe("User's own index without IncarnaMind header\n");
+    expect(await readFile(join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Doc.txt"), "utf8")).toBe(
+      "Some content\n",
+    );
+    expect(
+      warnings.filter((w) => w.event === "agents.conversationFiles.ambiguousOrphan"),
+    ).toHaveLength(1);
   });
 });

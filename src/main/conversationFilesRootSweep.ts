@@ -196,8 +196,8 @@ async function clearRootConversations(
         logAmbiguousOrphans,
         log,
       });
-      if (found && outcome === "skipped") {
-        await restoreKey?.(found.key, found.entry).catch(() => undefined);
+      if (outcome === "skipped") {
+        if (found) await restoreKey?.(found.key, found.entry).catch(() => undefined);
         throw new UnverifiedConversationFolderError(await noticeFolderPath(child));
       }
     },

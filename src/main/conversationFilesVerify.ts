@@ -1,6 +1,6 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_INDEX_HEADER,
@@ -91,6 +91,53 @@ export async function noticeFolderPath(folder: string): Promise<string> {
   } catch {
     return folder;
   }
+}
+
+/** Verifies a conversation folder before syncing: refuses symlinks, non-dirs, and paths outside `root`. */
+export async function verifySyncConversationDir(
+  folder: string,
+  root?: string | null,
+): Promise<string | null> {
+  try {
+    const info = await lstat(folder);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error("Conversation folder is not a real directory.");
+    }
+    const realFolder = await realpath(folder);
+    if (root) {
+      const realRoot = await realpath(root);
+      if (!isStrictlyInside(realRoot, realFolder)) {
+        throw new Error("Conversation folder is outside the conversations root.");
+      }
+    }
+    return realFolder;
+  } catch (error: unknown) {
+    if (errorCode(error) !== "ENOENT") throw error;
+  }
+  if (root) {
+    const realRoot = await realpath(root).catch(() => null);
+    if (realRoot) {
+      let ancestor = dirname(folder);
+      while (ancestor && ancestor !== dirname(ancestor)) {
+        try {
+          const info = await lstat(ancestor);
+          if (info.isSymbolicLink() || !info.isDirectory()) {
+            throw new Error("Conversation folder parent is not a real directory.");
+          }
+          const realAncestor = await realpath(ancestor);
+          const resolvedTarget = resolve(realAncestor, relative(ancestor, folder));
+          if (!isStrictlyInside(realRoot, resolvedTarget)) {
+            throw new Error("Conversation folder is outside the conversations root.");
+          }
+          break;
+        } catch (error: unknown) {
+          if (errorCode(error) !== "ENOENT") throw error;
+          ancestor = dirname(ancestor);
+        }
+      }
+    }
+  }
+  return null;
 }
 
 /** True when `targetDir` is absent on disk (`ENOENT`/`ENOTDIR`). */
