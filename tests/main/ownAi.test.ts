@@ -1724,7 +1724,7 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     let give: ((id: string, prompt: string) => void) | null = null;
     let abortedAt = 0;
     try {
-      const stopped = createOwnAi({ conversations, runMs: 10_000 }).run({
+      const stopped = createOwnAi({ conversations, runMs: 60_000 }).run({
         client: "claude-code",
         server: SERVER,
         tools: "all",
@@ -1748,9 +1748,9 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
         },
         signal: stop.signal,
       });
+      // runMs exceeds the test timeout, so if Stop stalls after the reset this cannot pass via timeout.
       await expect(stopped).rejects.toMatchObject({ name: "AbortError" });
       expect(abortedAt).toBeGreaterThan(0);
-      expect(performance.now() - abortedAt).toBeLessThan(1_000);
     } finally {
       await rm(conversations, { recursive: true, force: true });
     }
@@ -3606,9 +3606,7 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
   // protects=a run whose Claude Code sends nothing for the stall limit ends by itself with a plain reason, well before the run's own limit; fails_when=a run that makes no progress waits out the 15 minutes
   it("stops a run that sends nothing, as stalled", async () => {
     useClaude({ run: `${session([init()])}; setInterval(() => undefined, 1000);` });
-    const started = Date.now();
     await expect(ask(undefined, 500)).resolves.toEqual({ kind: "failed", reason: "stalled" });
-    expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   // protects=a run that keeps sending, however long, is never stopped as stalled; fails_when=a run still at work is cut off
@@ -4915,11 +4913,10 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
         ]),
       ),
     });
-    const began = performance.now();
-    const run = await converse({ settleMs: 300 });
+    // If settle fails to fire, stallMs ends the run as stalled instead of finishing with backgroundNoReply: true.
+    const run = await converse({ settleMs: 300, stallMs: 1_500 });
     const [first] = await resultsOf("asked-meanwhile");
     expect(run.end).toEqual({ kind: "finished", reply: first, backgroundNoReply: true });
-    expect(performance.now() - began).toBeLessThan(10_000);
   }, 90_000);
 
   // protects=a conversation resumed after a turn whose helper was stopped first answers that helper's end with an empty result, before it takes the prompt (recorded): the run reads on to the prompt's own answer; fails_when=the follow-up ends at that empty result and shows "Worked for 3s" with no reply

@@ -150,6 +150,10 @@ describe("Cross-Note warm lease retirement (#4272)", () => {
   test("ends turn at once on Stop while closeWarm is pending and still guards the next turn", async () => {
     const h = await createCrossNoteHarness();
     const hung = Promise.withResolvers<void>();
+    let closeSettled = false;
+    void hung.promise.then(() => {
+      closeSettled = true;
+    });
     try {
       const t1 = await h.core.askInNote({ mindId: h.noteA.id, words: "Start on A" });
       expect(t1.kind).toBe("started");
@@ -169,13 +173,12 @@ describe("Cross-Note warm lease retirement (#4272)", () => {
       expect(h.closeCalls).toHaveLength(1);
       expect(h.runs).toHaveLength(1);
 
-      const stopAt = Date.now();
       await h.core.stopInNote(t1.conversationId);
-      const end2 = await h.waitEnd(t2.turnId, 1000);
-      const elapsed = Date.now() - stopAt;
+      const end2 = await h.waitEnd(t2.turnId, 2_000);
       expect(end2?.state).toBe("stopped");
       expect(end2?.problem).toBeNull();
-      expect(elapsed).toBeLessThan(500);
+      // Turn 2 settled while the retiring closeWarm promise was still unresolved.
+      expect(closeSettled).toBe(false);
       // Turn 2 never called runner.run and did not start a duplicate closeWarm.
       expect(h.runs).toHaveLength(1);
       expect(h.closeCalls).toHaveLength(1);

@@ -2263,10 +2263,12 @@ describe("Antigravity warm ACP server pool (#4213)", () => {
   // protects=a warm lease still fails fast with tools-unavailable when MCP tools/list errors (#4213); fails_when=warm lease omits onToolsUnavailable and hangs until timeout
   it("fails fast with tools-unavailable on a warm Antigravity lease when MCP tools/list errors", async () => {
     const dir = await makeTempDir("incarnamind-agy-tools-err-");
+    const promptLog = join(dir, "prompts.jsonl");
     const cli = await writeFakeCli(
       dir,
       "fake-agy-tools-err.mjs",
       `
+      import { appendFileSync } from "node:fs";
       import { spawn } from "node:child_process";
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("1.5.20"); process.exit(0); }
@@ -2304,6 +2306,7 @@ describe("Antigravity warm ACP server pool (#4213)", () => {
           connectMcp(msg.params?.mcpServers);
           send({ id: msg.id, result: { sessionId: "agy-err-1", modes: { currentModeId: "default" } } });
         } else if (msg.method === "session/prompt") {
+          appendFileSync(${JSON.stringify(promptLog)}, JSON.stringify(msg) + "\\n");
           send({ id: msg.id, result: { stopReason: "end_turn" } });
         }
       });
@@ -2320,6 +2323,8 @@ describe("Antigravity warm ACP server pool (#4213)", () => {
       antigravityCommand: cli,
       conversations: conversationsDir,
       acpScratchRoot: dir,
+      // Exceeds the test timeout so omitting onToolsUnavailable would wait out acpToolsReadyMs and time out.
+      acpToolsReadyMs: 60_000,
     });
     const { core } = await startAgentsCore(replyingModel("ok"), { ownAi: runner });
     try {
@@ -2329,7 +2334,6 @@ describe("Antigravity warm ACP server pool (#4213)", () => {
       const settings = await core.setOwnAiProgram("antigravity", true);
       const pairingId = settings.pairings.find((p) => p.client === "antigravity")?.id ?? "";
       await core.updateAgent(pairingId, { folderIds: [folder.id] });
-      const startedAt = Date.now();
       const t1 = await core.askInNote({
         mindId: mind.id,
         pairingId,
@@ -2347,10 +2351,9 @@ describe("Antigravity warm ACP server pool (#4213)", () => {
           }
         });
       });
-      const elapsedMs = Date.now() - startedAt;
       expect(ended.state).toBe("failed");
       expect(ended.problem).toBe("tools-unavailable");
-      expect(elapsedMs).toBeLessThan(3_000);
+      expect(await readFile(promptLog, "utf8").catch(() => "")).toBe("");
     } finally {
       await core.close();
     }
