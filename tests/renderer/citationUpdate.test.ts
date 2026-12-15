@@ -127,9 +127,8 @@ vi.mock("../../src/renderer/src/walls", () => ({
 
 const { canUpdateCitedSentence, citationQuoteGone, citationUpdateKey, followNewVersion } =
   await import("../../src/renderer/src/citationUpdate");
-const { finishCitationUpdate, ownAiUpdateOf, startCitationUpdate } = await import(
-  "../../src/renderer/src/citationUpdateState"
-);
+const { finishCitationUpdate, ownAiUpdateOf, startCitationUpdate, TURN_APPLY_WAIT_MS } =
+  await import("../../src/renderer/src/citationUpdateState");
 const { goneCitationPositions, showLook } = await import(
   "../../src/renderer/src/editor/citationLooks"
 );
@@ -413,6 +412,40 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     expect(startCitationUpdate(key)).toBe(false);
 
     settleApply();
+    await vi.waitFor(() => expect(startCitationUpdate(key)).toBe(true));
+    finishCitationUpdate(key);
+  });
+
+  // protects=askOwnAiToUpdate bounds the wait on turnApplied at TURN_APPLY_WAIT_MS (10 s) so an apply that never settles finishes Update and allows a second Update (#1741); fails_when=a never-settling turnApplied keeps activeUpdates locked until reload
+  test("finishes Update after TURN_APPLY_WAIT_MS when turnApplied never settles and accepts a second Update (#1741)", async () => {
+    turnAppliedMock.mockReturnValueOnce(new Promise<void>(() => undefined));
+    let call = 0;
+    askInNote.mockImplementation(async (_mindId, _asked, opts) => {
+      call += 1;
+      opts?.onTurn?.({ conversationId: "conv-1", turnId: `turn-hung-${call}`, status: "working" });
+      return "started";
+    });
+    const key = citationUpdateKey("mind", { id: "cit-hung", documentId: "doc-1" });
+    update({ ownAi: { ...OWN_AI, updatingKey: key } });
+    await vi.waitFor(() => expect(askInNote).toHaveBeenCalledOnce());
+    expect(startCitationUpdate(key)).toBe(false);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      emitTurnEnd("turn-hung-1", { state: "landed", changed: 1 });
+      await vi.advanceTimersByTimeAsync(TURN_APPLY_WAIT_MS - 1);
+      expect(turnAppliedMock).toHaveBeenCalledWith("turn-hung-1");
+      expect(startCitationUpdate(key)).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(update({ ownAi: { ...OWN_AI, updatingKey: key } })).toBe(true);
+    await vi.waitFor(() => expect(askInNote).toHaveBeenCalledTimes(2));
+    emitTurnEnd("turn-hung-2", { state: "landed", changed: 1 });
     await vi.waitFor(() => expect(startCitationUpdate(key)).toBe(true));
     finishCitationUpdate(key);
   });

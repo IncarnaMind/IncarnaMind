@@ -41,6 +41,7 @@ import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { useLanguage, useT } from "../i18n";
 import { ComparisonCellCard } from "./ComparisonCellCard";
 import { ComparisonRefillEstimate } from "./ComparisonRefillEstimate";
+import { resolveDocPos } from "./docPos";
 import { useMindId } from "./mindContext";
 import { signOffWords } from "./SignOff";
 import { useComparisonCellSignOff } from "./signOffActions";
@@ -105,11 +106,10 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
   const language = useLanguage();
   const mindId = useMindId();
   const anchor = useRef<HTMLDivElement>(null);
-  const pos = getPos();
+  const at = resolveDocPos(editor.state.doc, getPos());
   let tableId = "";
   let documentId = "";
-  if (typeof pos === "number" && pos >= 0 && pos <= editor.state.doc.content.size) {
-    const at = editor.state.doc.resolve(pos);
+  if (at) {
     for (let depth = at.depth; depth > 0; depth--) {
       const ancestor = at.node(depth);
       if (!documentId && ancestor.type.name === "comparisonRow") {
