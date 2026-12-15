@@ -161,7 +161,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       stateOf,
       (mindId, callId) => deps.drafts.clearForCall(deps.conversationId, mindId, callId),
       resolveMode,
-      deps.t("agents.propose.replyFallbackOther"),
+      () => deps.t("agents.propose.replyFallbackOther"),
     );
 
   const handleDrainTimeout = async (): Promise<boolean> => {

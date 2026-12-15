@@ -145,7 +145,7 @@ export async function reconcileAndClearLandings<TTurn extends ReplyWritingTurn>(
   stateOf: (of: TTurn) => TurnReplyWritingState,
   clearDraft: (mindId: string, callId: string) => void,
   resolveMode: () => ClearLandingsMode,
-  fallbackNotice: string,
+  fallbackNotice: () => string,
 ): Promise<boolean> {
   const records = [...new Set([...allInFlight, ...reconciling])];
   if (records.length === 0) return true;
@@ -177,7 +177,7 @@ export async function reconcileAndClearLandings<TTurn extends ReplyWritingTurn>(
       record.timedOut = true;
       clearDraft(record.mindId, record.callId);
       if (mode === "timeout") {
-        const fallback = `${fallbackNotice}\n\n${record.trimmed}`;
+        const fallback = `${fallbackNotice()}\n\n${record.trimmed}`;
         record.segment.fallback = fallback;
         state.fallbackReplies.push(fallback);
         if (record.endedTurn) state.endedInUnplacedWriting = true;
