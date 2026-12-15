@@ -8,7 +8,6 @@
  * core writes the result.
  */
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pageScale } from "../../shared/figures";
@@ -45,11 +44,12 @@ import { extractCsv } from "./formats/csv";
 import { htmlTitleOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
-import { isPackageKind, packageSizeError } from "./formats/zip";
+import { isPackageKind } from "./formats/zip";
 import { joinCjkLineWraps } from "./lineWrap";
 import { buildPassagesWithKeywords, keywordRows } from "./ownText";
 import { type BuiltPassage, buildPassages } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
+import { finishReadStamp, refuseTooLargePackage, startReadStamp } from "./readFreshness";
 import { documentTitle } from "./title";
 import { unreadMessage } from "./unreadMessage";
 import type { PictureProblem } from "./web/pictures";
@@ -472,6 +472,8 @@ export type ProcessingResult =
         contentHash: string;
         /** How many bytes were read. */
         size: number;
+        /** True when `stat()` changed while the file was being read/extracted (#462). */
+        changedWhileReading?: true;
       })
   /** Nothing was processed. */
   | FileUnreadable
@@ -657,42 +659,17 @@ async function readBytes(file: string): Promise<Uint8Array | FileUnreadable> {
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-/**
- * A Word, PowerPoint or Excel file too large to open (see
- * `packageSizeError`), refused before it is read: its bytes are only hashed
- * as they stream past, for the version it is. Null for a file that isn't.
- */
-async function refuseTooLarge(file: string, kind: DocumentKind): Promise<ProcessingResult | null> {
-  try {
-    const { size } = await stat(file);
-    const refused = packageSizeError(size);
-    if (!refused) return null;
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
-    return {
-      outcome: "failed",
-      reason: refused.reason,
-      message: refused.message,
-      contentHash: hash.digest("hex"),
-      size,
-      creationDate: null,
-      title: null,
-      reference: readReference({ kind, firstPages: [] }),
-      properties: null,
-    };
-  } catch (error) {
-    return unreadable(error);
-  }
-}
-
 /** Never throws: every problem becomes a "failed" result. */
 export async function processFile(
   job: ProcessingJob,
   channel: ReadingChannel | null = null,
   password?: string,
 ): Promise<ProcessingResult> {
-  const refused = isPackageKind(job.kind) ? await refuseTooLarge(job.file, job.kind) : null;
+  const refused = isPackageKind(job.kind)
+    ? await refuseTooLargePackage(job.file, job.kind, unreadable)
+    : null;
   if (refused) return refused;
+  const beforeStamp = await startReadStamp(job.file);
   const bytes = await readBytes(job.file);
   if (!(bytes instanceof Uint8Array)) return bytes;
   const version = { contentHash: sha256(bytes), size: bytes.byteLength };
@@ -730,7 +707,11 @@ export async function processFile(
           return readFile(join(dirname(job.file), src));
         }
       : null;
-  const { processed, firstPages, unreadable } = await processBytes(
+  const {
+    processed,
+    firstPages,
+    unreadable: unreadableParts,
+  } = await processBytes(
     job.kind,
     bytes,
     reading,
@@ -738,13 +719,17 @@ export async function processFile(
     readPicture,
     job.readHiddenSheets === true,
   );
-  if (unreadable.length > 0)
-    channel?.log("documents.partsNotRead", { parts: unreadable.join(", ") });
+  if (unreadableParts.length > 0)
+    channel?.log("documents.partsNotRead", { parts: unreadableParts.join(", ") });
   if (reading?.signal.aborted) return { outcome: "stopped" };
   const firstUnit = processed.outcome === "ready" ? (processed.pages[0]?.text ?? null) : null;
+  // Use `version.size`, not `bytes.byteLength`: image OCR transfers `bytes.buffer` to the core,
+  // detaching it in the worker so `bytes.byteLength` becomes 0.
+  const freshness = await finishReadStamp(job.file, beforeStamp, version.size);
   return {
     ...processed,
     ...version,
+    ...freshness,
     ...(await readMetadataOf(job.kind, bytes, firstUnit, firstPages, password)),
   };
 }
