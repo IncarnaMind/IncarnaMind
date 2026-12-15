@@ -6,14 +6,6 @@ import type {
 } from "./replyWritingTypes";
 
 const BOUNDARY_CHARS = 32;
-const MAX_CLAIM_CLOSING_CHARS = 160;
-const STRUCTURED_LINE = /^\s*(?:#|\*|-|\d+[.)]|>|\||```|~~~)/;
-const CLAIM_CLOSING_EN =
-  /^(?:all\s+)?(?:done|finished|complete|completed|updated|saved|applied|written|added|inserted|all\s+set)[.!…\s]*$/i;
-const CLAIM_SENTENCE_EN =
-  /^(?:(?:done|all\s+done|finished)[.!—–,\s]+)?(?:(?:i(?:'ve|’ve|\s+have)?|that(?:'s|’s|\s+has\s+been)|this\s+has\s+been|the\s+(?:text|section|draft|summary|paragraph|changes?|notes?|content)\s+(?:is|are|has\s+been|have\s+been))\s+)?(?:added|written|placed|inserted|updated|saved|applied|put)(?:\s+[^.!?\n]{0,80})?\s+(?:(?:to|in|into)\s+(?:this|the|your)\s+note|(?:this|the|your)\s+note)[.!]*$/i;
-const CLAIM_CLOSING_ZH =
-  /^(?:(?:已)?完成|好了|写好了|搞定了|已(?:为你|经)?(?:将[^\n。！？]{0,40})?(?:写入|添加(?:到|进)?|放入|插入(?:到)?|更新(?:了)?)(?:这篇)?笔记)[。！？!.\s]*$/;
 
 /** O(1) non-whitespace check for typical text without flattening/copying long streaming strings. */
 export function hasNonWhitespace(text: string): boolean {
@@ -22,33 +14,6 @@ export function hasNonWhitespace(text: string): boolean {
     if (code > 32 && code !== 0xa0 && code !== 0xfeff && code !== 0x3000) return true;
   }
   return /\S/.test(text);
-}
-
-function isWriteClaimClosing(line: string): boolean {
-  const trimmed = line.trim();
-  if (trimmed === "" || trimmed.length > MAX_CLAIM_CLOSING_CHARS) return false;
-  if (trimmed.includes("\n") || STRUCTURED_LINE.test(trimmed)) return false;
-  if (trimmed.includes("[:") || trimmed.includes("[cite:")) return false;
-  return (
-    CLAIM_CLOSING_EN.test(trimmed) ||
-    CLAIM_SENTENCE_EN.test(trimmed) ||
-    CLAIM_CLOSING_ZH.test(trimmed)
-  );
-}
-
-/**
- * Strips a trailing short closing line that claims the writing landed (such as "Done." or "已完成。")
- * from fallback copy text kept in the reply when a writing could not be placed (#4392).
- */
-export function stripTrailingClaimClosing(text: string): string {
-  const trimmed = text.trim();
-  if (trimmed === "") return "";
-  const breakAt = trimmed.lastIndexOf("\n");
-  if (breakAt === -1) return trimmed;
-  const tail = trimmed.slice(breakAt + 1);
-  const head = trimmed.slice(0, breakAt).trimEnd();
-  if (head === "" || !isWriteClaimClosing(tail)) return trimmed;
-  return head;
 }
 
 export function markUninformedFailure(

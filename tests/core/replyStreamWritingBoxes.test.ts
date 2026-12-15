@@ -442,69 +442,119 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     expect(zhLine).toMatch(/回复/);
   });
 
-  // protects=Box 4 (#4392): with no Tool call after a clashing writing, a closing "Done." in the same stream does not appear inside the copy text or in the reply, while genuine body paragraphs stay intact; fails_when=closing "Done." stays inside copy text or reply
-  it("Box 4: removes closing Done. from both copy text and reply when a clashing writing had no Tool call after it", async () => {
+  // protects=Box 4 (#4392): with no Tool call after a clashing writing, the whole stream stays intact once in the copy text under the notice (including genuine last lines like "Updated." or "已完成。") and the reply never repeats closing words; fails_when=closing words repeat in the reply or the copy text drops its last line
+  it("Box 4: shows the full clashing stream once in the copy text without repeating closing words in the reply", async () => {
+    const countOf = (haystack: string, needle: string) =>
+      needle === "" ? 0 : haystack.split(needle).length - 1;
     const cases: {
       name: string;
       lang: "en" | "zh-CN";
       said: string[];
       finalReply: string;
-      mustContain: string;
-      mustNotContain: string;
+      expectedCopy: string;
+      closingToken: string;
+      expectedClosingCount: number;
     }[] = [
       {
         name: "Done. appended in same stream paragraph",
         lang: "en",
         said: ["Harbour traffic rose 14% in Q2.", "Harbour traffic rose 14% in Q2.\n\nDone."],
         finalReply: "Harbour traffic rose 14% in Q2.\n\nDone.",
-        mustContain: "Harbour traffic rose 14% in Q2.",
-        mustNotContain: "Done.",
+        expectedCopy: "Harbour traffic rose 14% in Q2.\n\nDone.",
+        closingToken: "Done.",
+        expectedClosingCount: 1,
       },
       {
         name: "Done. sent as separate said message without Tool call",
         lang: "en",
         said: ["Harbour traffic rose 14% in Q2.", "Done."],
         finalReply: "Done.",
-        mustContain: "Harbour traffic rose 14% in Q2.",
-        mustNotContain: "Done.",
+        expectedCopy: "Harbour traffic rose 14% in Q2.\n\nDone.",
+        closingToken: "Done.",
+        expectedClosingCount: 1,
       },
       {
-        name: "Done. only in finalReply",
+        name: "Done. in final-reply-only stream",
+        lang: "en",
+        said: [],
+        finalReply: "Harbour traffic rose 14% in Q2.\n\nDone.",
+        expectedCopy: "Harbour traffic rose 14% in Q2.\n\nDone.",
+        closingToken: "Done.",
+        expectedClosingCount: 1,
+      },
+      {
+        name: "Done. only in finalReply after streamed writing",
         lang: "en",
         said: ["Harbour traffic rose 14% in Q2."],
         finalReply: "Done.",
-        mustContain: "Harbour traffic rose 14% in Q2.",
-        mustNotContain: "Done.",
+        expectedCopy: "Harbour traffic rose 14% in Q2.",
+        closingToken: "Done.",
+        expectedClosingCount: 0,
       },
       {
-        name: "Chinese closing claim stripped from copy text",
+        name: "Chinese closing in same stream",
         lang: "zh-CN",
         said: ["第二季度港口客运量增长了 14%。\n\n已完成。"],
         finalReply: "第二季度港口客运量增长了 14%。\n\n已完成。",
-        mustContain: "第二季度港口客运量增长了 14%。",
-        mustNotContain: "已完成。",
+        expectedCopy: "第二季度港口客运量增长了 14%。\n\n已完成。",
+        closingToken: "已完成。",
+        expectedClosingCount: 1,
+      },
+      {
+        name: "Genuine last paragraph kept whole",
+        lang: "en",
+        said: ["Harbour traffic rose 14% in Q2.\n\nRevenue rose 12% in the same period."],
+        finalReply: "Harbour traffic rose 14% in Q2.\n\nRevenue rose 12% in the same period.",
+        expectedCopy: "Harbour traffic rose 14% in Q2.\n\nRevenue rose 12% in the same period.",
+        closingToken: "Revenue rose 12% in the same period.",
+        expectedClosingCount: 1,
+      },
+      {
+        name: "True last line Updated. kept whole",
+        lang: "en",
+        said: ["Status log for Berth 4.\n\nUpdated."],
+        finalReply: "Status log for Berth 4.\n\nUpdated.",
+        expectedCopy: "Status log for Berth 4.\n\nUpdated.",
+        closingToken: "Updated.",
+        expectedClosingCount: 1,
+      },
+      {
+        name: "True last line 已完成。 kept whole",
+        lang: "zh-CN",
+        said: ["四号泊位进度清单。\n\n已完成。"],
+        finalReply: "四号泊位进度清单。\n\n已完成。",
+        expectedCopy: "四号泊位进度清单。\n\n已完成。",
+        closingToken: "已完成。",
+        expectedClosingCount: 1,
       },
     ];
 
+    let activeCase = cases[0];
+    let mid = gate();
+    let edited = gate();
+    const env = await setupEnv(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      structured(
+        await agent.callTool({
+          name: "start_writing",
+          arguments: { mindId, paragraph: "¶1+", version: read.version },
+        }),
+      );
+      for (const chunk of activeCase?.said ?? []) {
+        request.progress?.({ kind: "said", text: chunk });
+      }
+      mid.reached();
+      await edited.shut;
+      return { kind: "finished", reply: activeCase?.finalReply ?? "" };
+    });
+
     for (const tc of cases) {
-      const mid = gate();
-      const edited = gate();
-      const env = await setupEnv(async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        const read = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶1+", version: read.version },
-          }),
-        );
-        for (const chunk of tc.said) request.progress?.({ kind: "said", text: chunk });
-        mid.reached();
-        await edited.shut;
-        return { kind: "finished", reply: tc.finalReply };
-      });
+      activeCase = tc;
+      mid = gate();
+      edited = gate();
       await env.core.updateSettings({ user: { language: tc.lang } });
       const mind = await env.core.createMind({ title: tc.name, folderId: env.folder.id });
       const client = await connectToMind(env.core, mind.id);
@@ -524,50 +574,11 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
       const end = await env.waitEnd(start);
       client.doc.destroy();
 
+      const notice = translate(tc.lang, "agents.propose.replyFallbackChanged");
       expect(end.state, tc.name).toBe("landed");
-      expect(end.reply, tc.name).toContain(tc.mustContain);
-      expect(end.reply, tc.name).not.toContain(tc.mustNotContain);
+      expect(end.reply, tc.name).toBe(`${notice}\n\n${tc.expectedCopy}`);
+      expect(countOf(end.reply, tc.closingToken), tc.name).toBe(tc.expectedClosingCount);
     }
-
-    // Negative control: genuine trailing prose paragraph in a clashing writing is preserved intact.
-    const midKeep = gate();
-    const editedKeep = gate();
-    const envKeep = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      const body = "Harbour traffic rose 14% in Q2.\n\nRevenue rose 12% in the same period.";
-      request.progress?.({ kind: "said", text: body });
-      midKeep.reached();
-      await editedKeep.shut;
-      return { kind: "finished", reply: body };
-    });
-    const mindKeep = await envKeep.core.createMind({
-      title: "Genuine tail preserved",
-      folderId: envKeep.folder.id,
-    });
-    const clientKeep = await connectToMind(envKeep.core, mindKeep.id);
-    await writeMind(clientKeep, [note("Initial line.")]);
-    await clientKeep.settled();
-    const startKeep = await envKeep.core.askInNote({
-      mindId: mindKeep.id,
-      pairingId: envKeep.pairing.id,
-      words: "Add paragraph",
-    });
-    await midKeep.at;
-    await writeMind(clientKeep, [note("User edited line.")]);
-    await clientKeep.settled();
-    editedKeep.open();
-    const endKeep = await envKeep.waitEnd(startKeep);
-    clientKeep.doc.destroy();
-    expect(endKeep.reply).toContain("Revenue rose 12% in the same period.");
   });
 
   // protects=Box 5 (#4392): on a newer-version Note where the AI calls a Tool after the failed writing and then speaks, words said before the writing are preserved alongside the post-Tool words; fails_when=pre-writing prose is overwritten and dropped

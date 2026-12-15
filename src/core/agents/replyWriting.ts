@@ -8,7 +8,6 @@ import {
   finalWritingTail,
   markUninformedFailure,
   nextWritingDelta,
-  stripTrailingClaimClosing,
 } from "./replyWritingText";
 import {
   type ActiveReplyWriting,
@@ -129,7 +128,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
         }
         const notice = !deps.isStopped() ? replyFallbackNotice(error, deps.t) : null;
         if (notice !== null) {
-          state.fallbackReplies.push(`${notice}\n\n${stripTrailingClaimClosing(trimmed)}`);
+          state.fallbackReplies.push(`${notice}\n\n${trimmed}`);
           return;
         }
         state.landingFailed = true;
