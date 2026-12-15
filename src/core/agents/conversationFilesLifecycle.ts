@@ -185,3 +185,40 @@ export function createCoreConversationFilesLifecycle(
     },
   };
 }
+
+/** Wires `createCoreConversationFilesLifecycle` with `core.ts`'s store, consent, and plan-eviction hooks (#4392). */
+export function wireCoreConversationFilesLifecycle<
+  TPairing extends { readonly id: string },
+  TService,
+>(deps: {
+  readonly enabled: boolean;
+  readonly ownAiConversations: Parameters<typeof createCoreConversationFilesLifecycle>[1];
+  readonly agents: {
+    recordFilesClearFailed(pairingId: string): void;
+    settings(): { readonly pairings: readonly TPairing[] };
+  };
+  readonly consent: { allows(flowId: "hosted-agents", service: TService): boolean };
+  readonly serviceOf: (pairing: TPairing) => TService;
+  readonly store?: ConversationFilesAdapter;
+  readonly nowMs: () => number;
+  readonly forgetPlan: (conversationId: string) => void;
+  readonly lifetime: AbortSignal;
+  readonly log?: Logger;
+}) {
+  return createCoreConversationFilesLifecycle(
+    deps.enabled,
+    deps.ownAiConversations,
+    deps.agents,
+    deps.lifetime,
+    deps.log,
+    {
+      store: deps.store,
+      nowMs: deps.nowMs,
+      onEvicted: deps.forgetPlan,
+      isPairingConsented: (id) => {
+        const pairing = deps.agents.settings().pairings.find((each) => each.id === id);
+        return Boolean(pairing && deps.consent.allows("hosted-agents", deps.serviceOf(pairing)));
+      },
+    },
+  );
+}

@@ -101,11 +101,8 @@ import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
-import {
-  createConversationFilesCleaner,
-  createCoreConversationFilesHooks,
-  createCoreConversationFilesLifecycle,
-} from "./agents/conversationFilesSync";
+import { createCoreConversationFiles } from "./agents/conversationFilesHooks";
+import { wireCoreConversationFilesLifecycle } from "./agents/conversationFilesLifecycle";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
@@ -3217,7 +3214,6 @@ export function createCore(adapters: CoreAdapters): Core {
    * Sends a Mind to Recently deleted; its tabs close. `at`: Undo of a Restore deleting it again.
    * Its Meeting goes with it, stopped first as Stop stops it, and its Transcript Document (#1253).
    */
-  let clearMindFiles: ((mindId: string) => Promise<void>) | undefined;
   let clearMindsFiles: ((mindIds: readonly string[]) => Promise<void>) | undefined;
   const removeMind = (mindId: unknown, at: string = now(), clearFiles = true) => {
     const recording = typeof mindId === "string" ? meetings.liveOf(mindId) : null;
@@ -3236,7 +3232,7 @@ export function createCore(adapters: CoreAdapters): Core {
     content.removed(deleted.id, at);
     mindsChanged();
     layouts.closeDeleted();
-    return clearFiles ? clearMindFiles?.(deleted.id) : undefined;
+    return clearFiles ? clearMindsFiles?.([deleted.id]) : undefined;
   };
 
   /** Sends a conversation to Recently deleted; what an Answer being written has is kept, before it goes. */
@@ -5772,7 +5768,7 @@ export function createCore(adapters: CoreAdapters): Core {
       content.removed(deleted.id, at);
       mindsChanged();
       layouts.closeDeleted();
-      void clearMindFiles?.(deleted.id);
+      void clearMindsFiles?.([deleted.id]);
     },
     restoreMind: (mindId) =>
       recentlyDeleted.restore([{ kind: "mind", id: mindId }], { reopen: true }),
@@ -8372,8 +8368,7 @@ export function createCore(adapters: CoreAdapters): Core {
     folderDocuments: (pairingId, folderIds, mindId) =>
       agents.folderDocuments(pairingId, folderIds, mindId, { hosted: true }),
   });
-  const nowMs = () => (adapters.now?.() ?? new Date()).getTime();
-  const conversationFiles = createCoreConversationFilesHooks({
+  const { conversationFiles, conversationFilesClear, nowMs } = createCoreConversationFiles({
     adapters,
     db,
     agents,
@@ -8383,17 +8378,9 @@ export function createCore(adapters: CoreAdapters): Core {
     documents,
     minds,
     mindMarkdown: agentMarkdown,
-    nowMs,
     activeConversationIds: () => ownAiConversations.activeConversationIds(),
     lifetime: lifetime.signal,
   });
-  const conversationFilesClear = createConversationFilesCleaner(
-    adapters.conversationFilesStore,
-    conversationFiles,
-    (id) => {
-      if (!lifetime.signal.aborted) agents.recordFilesClearFailed(id);
-    },
-  );
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     ...(conversationFiles && { conversationFiles }),
@@ -8582,23 +8569,18 @@ export function createCore(adapters: CoreAdapters): Core {
     void agents.syncListening();
     events.emit("agents.changed", agents.settings());
   });
-  const convFilesLifecycle = createCoreConversationFilesLifecycle(
-    conversationFilesClear !== undefined,
+  const convFilesLifecycle = wireCoreConversationFilesLifecycle({
+    enabled: conversationFilesClear !== undefined,
     ownAiConversations,
     agents,
-    lifetime.signal,
-    adapters.log,
-    {
-      store: adapters.conversationFilesStore,
-      nowMs,
-      onEvicted: (id) => conversationFiles?.forgetPlan(id),
-      isPairingConsented: (id) => {
-        const pairing = agents.settings().pairings.find((each) => each.id === id);
-        return Boolean(pairing && consent.allows("hosted-agents", serviceOf(pairing)));
-      },
-    },
-  );
-  clearMindFiles = convFilesLifecycle.clearMind;
+    consent,
+    serviceOf,
+    store: adapters.conversationFilesStore,
+    nowMs,
+    forgetPlan: (id) => conversationFiles?.forgetPlan(id),
+    lifetime: lifetime.signal,
+    log: adapters.log,
+  });
   clearMindsFiles = convFilesLifecycle.clearMinds;
   clearFilesOnLocalMode = convFilesLifecycle.onLocalMode;
   ownAiConversations

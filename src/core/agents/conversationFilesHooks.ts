@@ -245,3 +245,27 @@ export function createCoreConversationFilesHooks(deps: {
     recordFileRead: deps.agents.recordFileRead,
   };
 }
+
+/** Wires mirrored-file turn hooks, cleaner, and clock helper for `createCore` (#4392). */
+export function createCoreConversationFiles(
+  deps: Omit<Parameters<typeof createCoreConversationFilesHooks>[0], "nowMs" | "adapters"> & {
+    adapters: Parameters<typeof createCoreConversationFilesHooks>[0]["adapters"] & {
+      now?(): Date;
+    };
+    agents: Parameters<typeof createCoreConversationFilesHooks>[0]["agents"] & {
+      recordFilesClearFailed(pairingId: string): void;
+    };
+    lifetime: AbortSignal;
+  },
+) {
+  const nowMs = () => (deps.adapters.now?.() ?? new Date()).getTime();
+  const conversationFiles = createCoreConversationFilesHooks({ ...deps, nowMs });
+  const conversationFilesClear = createConversationFilesCleaner(
+    deps.adapters.conversationFilesStore,
+    conversationFiles,
+    (id) => {
+      if (!deps.lifetime.aborted) deps.agents.recordFilesClearFailed(id);
+    },
+  );
+  return { conversationFiles, conversationFilesClear, nowMs };
+}
