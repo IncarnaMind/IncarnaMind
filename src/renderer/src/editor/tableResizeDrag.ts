@@ -59,11 +59,10 @@ export function startColumnOrCornerDrag(
   let latestWidths: number[] | null = null;
   let lastClientX: number | null = null;
   let frame = 0;
+  let dragStarted = false;
 
   cb.setDragging(true);
   tableEl.dataset.tableDragging = "true";
-  document.body.dataset.tableResizing = mode;
-  applyTableWidthsToDom(tableEl, colgroup, startWidths.length, startWidths);
 
   const paint = (clientX: number) => {
     const deltaPx = (clientX - startX) / scale;
@@ -104,6 +103,13 @@ export function startColumnOrCornerDrag(
   };
 
   const onMove = (move: PointerEvent) => {
+    if (!dragStarted) {
+      if (move.clientX === startX) return;
+      dragStarted = true;
+      // Mount the fixed cursor shield only once a real drag moves so bare clicks and double-clicks
+      // still deliver mousedown/mouseup/dblclick to the table cell instead of body::after (#1741).
+      document.body.dataset.tableResizing = mode;
+    }
     lastClientX = move.clientX;
     if (frame) return;
     frame = requestAnimationFrame(() => {
@@ -131,6 +137,7 @@ export function startColumnOrCornerDrag(
       commitTableColumnWidths(editor, tablePos, latestWidths);
       return;
     }
+    if (!dragStarted) return;
     applyTableWidthsToDom(
       tableEl,
       colgroup,
@@ -176,10 +183,10 @@ export function startRowDrag(
   let latestHeight: number | null = null;
   let lastClientY: number | null = null;
   let frame = 0;
+  let dragStarted = false;
 
   cb.setDragging(true);
   tableEl.dataset.tableDragging = "true";
-  document.body.dataset.tableResizing = "row";
 
   const paint = (clientY: number) => {
     const deltaPx = (clientY - startY) / scale;
@@ -201,6 +208,11 @@ export function startRowDrag(
     notifyTableLayout(editor);
   };
   const onMove = (move: PointerEvent) => {
+    if (!dragStarted) {
+      if (move.clientY === startY) return;
+      dragStarted = true;
+      document.body.dataset.tableResizing = "row";
+    }
     lastClientY = move.clientY;
     if (frame) return;
     frame = requestAnimationFrame(() => {
@@ -228,6 +240,7 @@ export function startRowDrag(
       commitTableRowHeight(editor, tablePos, rowIndex, latestHeight);
       return;
     }
+    if (!dragStarted) return;
     trEl.style.height = prevStyleHeight;
     notifyTableLayout(editor);
   };

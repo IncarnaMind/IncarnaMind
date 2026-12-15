@@ -16,7 +16,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { ResizeGuideOverlay } from "../../src/renderer/src/editor/TableResizeGuide";
-import { isLiveTableResizeMutation } from "../../src/renderer/src/editor/tableResizeDom";
+import {
+  clampRowHeight,
+  resizeColumnBorder,
+  resizeTableCorner,
+} from "../../src/renderer/src/editor/tableResizeCalc";
+import {
+  isLiveTableResizeMutation,
+  measureMaxTableWidth,
+  measureMinColWidth,
+  measureMinRowHeight,
+} from "../../src/renderer/src/editor/tableResizeDom";
 import {
   type DragCallbacks,
   startColumnOrCornerDrag,
@@ -174,12 +184,14 @@ describe("tableResizeDrag performance and geometry (#1741)", () => {
     );
     expect(draggingStates).toEqual([true]);
     expect(tableEl.dataset.tableDragging).toBe("true");
-    expect(document.body.dataset.tableResizing).toBe("col");
+    // Before pointermove, body[data-table-resizing] must stay unset so body::after never intercepts mousedown/dblclick.
+    expect(document.body.dataset.tableResizing).toBeUndefined();
 
     // Clear startup events and simulate two pointermove events coalescing into one rAF frame.
     queuedFrames.length = 0;
     events.length = 0;
     dispatchWindowEvent("pointermove", { clientX: 235 });
+    expect(document.body.dataset.tableResizing).toBe("col");
     dispatchWindowEvent("pointermove", { clientX: 250 });
     expect(queuedFrames).toHaveLength(1);
     flushFrames();
@@ -406,5 +418,167 @@ describe("tableResizeDrag performance and geometry (#1741)", () => {
     expect(css).toContain('body[data-table-resizing="col"]::after');
     expect(css).toContain('body[data-table-resizing="row"]::after');
     expect(css).toContain('body[data-table-resizing="corner"]::after');
+  });
+
+  // protects=bare clicks and double-clicks on column or row borders never mount body[data-table-resizing]::after on pointerdown, so mousedown/mouseup/dblclick still land on the table cell (#1741); fails_when=pointerdown mounts the viewport shield before pointermove and swallows dblclick auto-fit
+  test("pointerdown without drag movement never mounts body[data-table-resizing] on column or row borders", () => {
+    const { editor, tableEl } = createEditorInFrame([makeTable(3, [40, 140, 160])]);
+    Object.defineProperty(tableEl, "rows", {
+      configurable: true,
+      value: tableEl.querySelectorAll("tr"),
+    });
+    const tr = tableEl.rows[0];
+    if (!tr) throw new Error("Expected first row");
+    tableEl.getBoundingClientRect = () =>
+      ({ left: 100, top: 80, right: 440, bottom: 200, width: 340, height: 120 }) as DOMRect;
+    tr.getBoundingClientRect = () =>
+      ({ left: 100, top: 80, right: 440, bottom: 120, width: 340, height: 40 }) as DOMRect;
+
+    const noopCb: DragCallbacks = {
+      setDragging: () => undefined,
+      setCursor: () => undefined,
+      emitGuide: () => undefined,
+      setCleanup: () => undefined,
+    };
+
+    // Two clicks (double-click gesture) on column 0 edge, including a 0-px jitter pointermove.
+    for (let click = 0; click < 2; click++) {
+      startColumnOrCornerDrag(
+        editor,
+        "col",
+        tableEl,
+        0,
+        0,
+        { clientX: 140, clientY: 100 } as PointerEvent,
+        noopCb,
+      );
+      expect(document.body.dataset.tableResizing).toBeUndefined();
+      dispatchWindowEvent("pointermove", { clientX: 140 });
+      expect(document.body.dataset.tableResizing).toBeUndefined();
+      dispatchWindowEvent("pointerup");
+      expect(document.body.dataset.tableResizing).toBeUndefined();
+    }
+
+    // Two clicks (double-click gesture) on row 0 lower edge.
+    for (let click = 0; click < 2; click++) {
+      startRowDrag(editor, tableEl, 0, 0, { clientX: 120, clientY: 120 } as PointerEvent, noopCb);
+      expect(document.body.dataset.tableResizing).toBeUndefined();
+      dispatchWindowEvent("pointermove", { clientY: 120 });
+      expect(document.body.dataset.tableResizing).toBeUndefined();
+      dispatchWindowEvent("pointerup");
+      expect(document.body.dataset.tableResizing).toBeUndefined();
+    }
+
+    // Actual drag movement does mount body[data-table-resizing] and clears it on pointerup.
+    startRowDrag(editor, tableEl, 0, 0, { clientX: 120, clientY: 120 } as PointerEvent, noopCb);
+    dispatchWindowEvent("pointermove", { clientY: 150 });
+    expect(document.body.dataset.tableResizing).toBe("row");
+    dispatchWindowEvent("pointerup");
+    expect(document.body.dataset.tableResizing).toBeUndefined();
+  });
+
+  // protects=hand drags (interior border, outer right edge, min-width cap, corner handle, and row edge, including pointerup before rAF) commit the exact same widths and heights as main's pure resize math (#1741); fails_when=frame coalescing or pre-write layout reads alter committed drag sizes
+  test("drags commit identical column widths and row heights to the pure resize calculations", () => {
+    const startWidths = [120, 140, 160];
+    const { editor, tableEl } = createEditorInFrame([makeTable(3, startWidths)]);
+    Object.defineProperty(tableEl, "rows", {
+      configurable: true,
+      value: tableEl.querySelectorAll("tr"),
+    });
+    const tr = tableEl.rows[0];
+    if (!tr) throw new Error("Expected first row");
+    tableEl.getBoundingClientRect = () =>
+      ({ left: 100, top: 80, right: 520, bottom: 200, width: 420, height: 120 }) as DOMRect;
+    tr.getBoundingClientRect = () =>
+      ({ left: 100, top: 80, right: 520, bottom: 120, width: 420, height: 40 }) as DOMRect;
+
+    const minColW = measureMinColWidth(tableEl, 1);
+    const minCols = [minColW, minColW, minColW];
+    const maxW = measureMaxTableWidth(editor, tableEl, 1);
+    const minRowH = measureMinRowHeight(tableEl, 1);
+    const noopCb: DragCallbacks = {
+      setDragging: () => undefined,
+      setCursor: () => undefined,
+      emitGuide: () => undefined,
+      setCleanup: () => undefined,
+    };
+
+    const currentWidths = () => {
+      const node = editor.state.doc.nodeAt(0);
+      return node ? tableNodeColumnWidths(node) : null;
+    };
+
+    // 1. Interior border drag (+64 px across 4 pointermoves, coalesced into 1 rAF).
+    const expectedInterior = resizeColumnBorder(startWidths, 0, 64, minCols, maxW);
+    startColumnOrCornerDrag(
+      editor,
+      "col",
+      tableEl,
+      0,
+      0,
+      { clientX: 220, clientY: 100 } as PointerEvent,
+      noopCb,
+    );
+    for (const dx of [16, 32, 48, 64]) dispatchWindowEvent("pointermove", { clientX: 220 + dx });
+    flushFrames();
+    dispatchWindowEvent("pointerup");
+    expect(currentWidths()).toEqual(expectedInterior);
+
+    // 2. Outer right edge drag (-80 px) with pointerup arriving BEFORE rAF flushes.
+    const expectedOuter = resizeColumnBorder(expectedInterior, 2, -80, minCols, maxW);
+    startColumnOrCornerDrag(
+      editor,
+      "col",
+      tableEl,
+      0,
+      2,
+      { clientX: 520, clientY: 100 } as PointerEvent,
+      noopCb,
+    );
+    dispatchWindowEvent("pointermove", { clientX: 480 });
+    dispatchWindowEvent("pointermove", { clientX: 440 });
+    dispatchWindowEvent("pointerup");
+    expect(currentWidths()).toEqual(expectedOuter);
+
+    // 3. Minimum column width clamp (-300 px on col 0).
+    const expectedMin = resizeColumnBorder(expectedOuter, 0, -300, minCols, maxW);
+    startColumnOrCornerDrag(
+      editor,
+      "col",
+      tableEl,
+      0,
+      0,
+      { clientX: 220, clientY: 100 } as PointerEvent,
+      noopCb,
+    );
+    dispatchWindowEvent("pointermove", { clientX: -80 });
+    flushFrames();
+    dispatchWindowEvent("pointerup");
+    expect(currentWidths()).toEqual(expectedMin);
+
+    // 4. Corner drag (-120 px scaling whole table keeping column shares).
+    const expectedCorner = resizeTableCorner(expectedMin, -120, minCols, maxW);
+    startColumnOrCornerDrag(
+      editor,
+      "corner",
+      tableEl,
+      0,
+      0,
+      { clientX: 440, clientY: 200 } as PointerEvent,
+      noopCb,
+    );
+    dispatchWindowEvent("pointermove", { clientX: 380 });
+    dispatchWindowEvent("pointermove", { clientX: 320 });
+    dispatchWindowEvent("pointerup");
+    expect(currentWidths()).toEqual(expectedCorner);
+
+    // 5. Row drag (+44 px) commits exact clampRowHeight result.
+    const expectedRowH = clampRowHeight(40 + 44, minRowH);
+    startRowDrag(editor, tableEl, 0, 0, { clientX: 120, clientY: 120 } as PointerEvent, noopCb);
+    dispatchWindowEvent("pointermove", { clientY: 142 });
+    dispatchWindowEvent("pointermove", { clientY: 164 });
+    dispatchWindowEvent("pointerup");
+    const rowNode = editor.state.doc.nodeAt(0)?.child(0);
+    expect(rowNode?.attrs.height).toBe(expectedRowH);
   });
 });
