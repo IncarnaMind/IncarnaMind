@@ -21,7 +21,7 @@ import { translateNow, useT } from "../i18n";
 import { useNoAiConnected } from "../ownAiPanel";
 import { preparePicture } from "../pictureFile";
 import { useAppStore } from "../store";
-import { visiblePartOf } from "./captureRect";
+import { afterHiddenIn, visiblePartOf } from "./captureRect";
 import { piecesOf, textNodes } from "./domQuote";
 import { putQuoteInComposer } from "./selectionActions";
 
@@ -377,9 +377,9 @@ export function AreaOverlay({
       // The pick shows it is being read at once: a cursor is never in the picture, so it can start
       // before the capture (#118).
       setTaking(true);
-      requestAnimationFrame(() => requestAnimationFrame(() => void take(picked)));
+      afterHiddenIn(section, '[data-testid="viewer-area-drawing"]', () => void take(picked));
     },
-    [take, highlight, mode?.purpose, noAi],
+    [section, take, highlight, mode?.purpose, noAi],
   );
 
   useEffect(() => {

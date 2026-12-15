@@ -32,7 +32,7 @@ import { useNoAiConnected } from "../ownAiPanel";
 import { preparePicture } from "../pictureFile";
 import { openDocumentPicture, pictureClickHandlers } from "../pictureViewer";
 import { useAppStore, type ViewerTarget } from "../store";
-import { visiblePartOf } from "./captureRect";
+import { afterOverlayHidden, visiblePartOf } from "./captureRect";
 import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileStates } from "./FileStates";
@@ -389,10 +389,8 @@ function Slides({
           const was = ask?.style.visibility ?? "";
           if (ask) ask.style.visibility = "hidden";
           try {
-            // Let the hidden button be painted before the picture is taken, as the area path waits.
-            await new Promise<void>((done) =>
-              requestAnimationFrame(() => requestAnimationFrame(() => done())),
-            );
+            // Let the hidden button finish painting and presenting before the picture is taken (#1741).
+            await afterOverlayHidden();
             const bytes = await files.captureArea({
               x: visible.left,
               y: visible.top,
