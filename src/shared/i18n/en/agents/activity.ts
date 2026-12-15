@@ -34,5 +34,6 @@ export const messages = {
   "agents.activity.save_as_word": "Made the Word file “{text}”",
   "agents.activity.search": "Searched “{text}”",
   "agents.activity.show_citation": "Opened it in IncarnaMind for you",
+  "agents.activity.start_writing": "Started writing in the note “{text}”",
   "agents.activity.update_canvas": "Changed the Canvas “{text}”",
 } as const satisfies Record<string, string>;

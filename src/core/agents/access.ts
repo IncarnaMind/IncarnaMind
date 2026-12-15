@@ -131,6 +131,7 @@ import {
   type CitationLocation,
   type CitationRecheck,
   type ClaimChange,
+  CONTENT_SCHEMA_VERSION,
   type DocumentStatus,
   type Effect,
   GENERATED_MARK,
@@ -153,12 +154,13 @@ import { keywordTerms } from "../documents/keywords";
 import { MAX_NAMED_PARTIAL, notReadSummary } from "../documents/notRead";
 import type { SearchPage, WindowedPassage } from "../documents/search";
 import type { SearchToolParameters } from "../documents/searchTool";
-import { isRecord } from "../errors";
+import { isRecord, MindReadOnlyError } from "../errors";
 import type { WordMade, WordSaved, WordSource } from "../exports/agentWordFiles";
 import type { Language } from "../language";
 import { type LibraryLists, libraryVersion } from "../library/lists";
 import type { NoteTranscript } from "../meetings/oneItem";
 import { isKnownKind } from "../mindAccess";
+import { contentVersionOf } from "../mindContent";
 import type { Footnote } from "../mindText";
 import { insertBlocks } from "../noteAdding";
 import type { CheckReportUsage, CheckVerdictEntry, OutsideCallInfo } from "../ownAiUsage";
@@ -243,7 +245,6 @@ import {
   changeEndOf,
   fittedNamedPage,
   mergeReadKnown,
-  movedAnchorFor,
   namedNumbersIn,
   nextKnownNames,
   nextWriteSeq,
@@ -252,16 +253,25 @@ import {
   safeInlineBreak,
   TOP_ENDED_AT,
   type ToldVersionsState,
-  versionFromOtherAgent,
-  versionFromOtherNote,
 } from "./namedNotePlaces";
 import { defaultNoteSearchScope, summarizeFolderParts } from "./noteSearchScope";
+import {
+  type AskedChange,
+  advanceReplyWritingTarget,
+  assertNotFirstWaiting,
+  isFirstWriteAddOnly,
+  PARAGRAPH_NAME,
+  parseInsertionPlace,
+  placeChanges,
+  type Say,
+} from "./noteWritePlace";
 import {
   InvalidNoteWrite,
   invalidNoteWrite,
   noteWriteProblem,
   refusedChangeProblem,
 } from "./noteWriteRefusal";
+import { resolveBuiltOnTold } from "./noteWriteVersion";
 import {
   type JudgingRules,
   OWN_VERDICTS,
@@ -876,6 +886,18 @@ export interface AgentProposeInput {
   changes: AgentChange[];
 }
 
+export interface AgentStartWritingInput {
+  mindId: string;
+  /** One insertion place ending in `+` (`¶0+`, `¶end+`, `¶3+`, or `¶+`). */
+  paragraph: string;
+  /** `version` from `read_mind` with `named` or the last `propose_changes`; omit only for a first add into an empty Note. */
+  version?: string;
+}
+
+export interface AgentStartWritingResult {
+  message: string;
+}
+
 export interface AgentProposed extends AgentToldCitations {
   mindId: string;
   /**
@@ -1409,6 +1431,8 @@ export interface AgentAccess extends AgentPreloadAccess {
    * in any other, as changes that wait for the User (#352).
    */
   proposeChanges(input: AgentProposeInput, callId?: string): Promise<AgentProposed>;
+  /** Validates a Note insertion place and routes the following reply stream into the Note (#4392). */
+  startWriting(input: AgentStartWritingInput): Promise<AgentStartWritingResult>;
   /** Writes a new Note in one of the pairing's Folders (#3306): there at once, as the agent's text. */
   createMind(input: AgentCreateInput): Promise<AgentCreated>;
   /** Has a Note the agent wrote checked claim by claim against its Folder's Documents (#3317). */
@@ -2425,18 +2449,6 @@ function marksBeforeTheirStop(text: string, mark: string): string {
   return out + text.slice(copied);
 }
 
-/** A change as asked, its paragraph's name read but not yet found in the Note. */
-type AskedChange =
-  | { kind: "rewrite"; name: string; n: number; text: string }
-  | { kind: "remove"; name: string; n: number }
-  | { kind: "add"; name: string; n: number | null; end?: true; text: string };
-
-/** "¶3", "¶3+", "¶+" or "¶end+"; "¶3✓", as read_mind marks this run's own change, is ¶3. */
-const PARAGRAPH_NAME = /^¶(?:(\d{1,5})[✓✗]?(\+?)|(end)\+|\+)$/;
-
-/** A message in the interface language. */
-type Say = (key: MessageKey, params?: MessageParams) => string;
-
 /** A change's text: non-empty words without call markup, returning trimmed text and counted chars. */
 function changeText(value: unknown, name: string, t: Say): { text: string; chars: number } {
   if (typeof value !== "string" || value.trim() === "") {
@@ -2608,54 +2620,6 @@ function countedBy(blocks: Y.XmlFragment, requests: Iterable<string>): ChangeCou
     total.tablesRemoved += each.tablesRemoved;
   }
   return total;
-}
-
-/** Whether every change is an add that can land in an empty Note without a prior read (#4033). */
-const isFirstWriteAddOnly = (changes: readonly AskedChange[]): boolean =>
-  changes.every(
-    (change) =>
-      change.kind === "add" && (change.end === true || change.n === null || change.n === 0),
-  );
-
-/** The changes, each for the named paragraph it is for, by its place in `note`. */
-function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): NamedChange[] {
-  const titled = note.paragraphs[0]?.name === "¶0";
-  const count = note.paragraphs.length - (titled ? 1 : 0);
-  const last = note.paragraphs.at(-1)?.name ?? null;
-  const endN = last !== null ? Number(last.slice(1)) : 0;
-  const named = new Set<number>();
-  let before: number | null = null;
-  return asked.map((change): NamedChange => {
-    const n = change.kind === "add" && change.end ? endN : (change.n ?? before ?? endN);
-    const at = note.paragraphs.findIndex((paragraph) => paragraph.name === `¶${n}`);
-    if (at < 0) {
-      // "¶0+" adds at the top, in a Note with no title as in one with nothing yet (#3747).
-      if (n === 0 && change.kind === "add") {
-        before = n;
-        return { kind: "add", after: null, text: change.text };
-      }
-      throw new InvalidNoteWrite(
-        note.paragraphs.length === 0
-          ? t("agents.propose.noParagraphs", { name: change.name })
-          : titled && count === 0
-            ? t("agents.propose.outOfRange.titleOnly", { name: change.name })
-            : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
-                name: change.name,
-                count,
-              }),
-        "paragraph",
-      );
-    }
-    before = n;
-    if (change.kind === "add") return { kind: "add", after: at, text: change.text };
-    if (named.has(at)) {
-      throw invalidNoteWrite(t, "paragraph", "agents.propose.twice", { name: change.name });
-    }
-    named.add(at);
-    return change.kind === "remove"
-      ? { kind: "remove", at }
-      : { kind: "rewrite", at, text: change.text };
-  });
 }
 
 /** A sentence a phrase search looks in, with the Passage it is read from and its handle's span. */
@@ -3586,6 +3550,7 @@ export function createAgentAccess(
     if (grant?.kind === "conversation") grant.markReadsUnknown?.();
   };
   const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
+  const internalProposeInputs = new WeakSet<AgentProposeInput>();
   const rulesTracker = createCheckRulesTracker({
     bound,
     fits: resultFits,
@@ -3662,7 +3627,17 @@ export function createAgentAccess(
     failureSummary?: () => string,
     starting?: (pairing: AdmittedPairing) => CallStarting,
     silentPreload?: SilentPreloadState<T>,
+    skipBeforeToolCall = false,
   ): Promise<T> {
+    if (
+      conversationFiles &&
+      !skipBeforeToolCall &&
+      !silentPreload &&
+      grant?.kind === "conversation" &&
+      grant.beforeToolCall
+    ) {
+      await grant.beforeToolCall();
+    }
     const started = deps.clock();
     // A conversation's run hears the rest of a call it started through what it gave as it started.
     let hears: CallHears | null = null;
@@ -13305,254 +13280,6 @@ export function createAgentAccess(
           );
         };
         const reaches = reachesIn(inScope, deps.liveDocuments());
-        // Built on a version it was told, the change goes where the Blocks it named then are now,
-        // while the Note's words stand as they were then: its own change landing, a window saving
-        // the Note again or a Check moved it on, not the User (#3917). A paragraph it changes must
-        // still be as much the User's, and cite only what the pairing reaches, as it was then.
-        // `read`: the names as that version told them, which the agent holds as it writes.
-        const throwIfOutOfRange = (blocksMap: ReadonlyMap<number, string>) => {
-          const hasTitle = blocksMap.has(0);
-          for (const change of resolvedAsked) {
-            if ((change.kind === "add" && change.end) || change.n === null) continue;
-            if (change.n === 0 && change.kind === "add") continue;
-            if (blocksMap.get(change.n) !== undefined) continue;
-            throw new InvalidNoteWrite(
-              blocksMap.size === 0
-                ? t("agents.propose.noParagraphs", { name: change.name })
-                : hasTitle && blocksMap.size === 1
-                  ? t("agents.propose.outOfRange.titleOnly", { name: change.name })
-                  : t(hasTitle ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
-                      name: change.name,
-                      count: blocksMap.size - (hasTitle ? 1 : 0),
-                    }),
-              "paragraph",
-            );
-          }
-        };
-        const builtOnTold = (
-          blocks: Y.XmlFragment,
-          note: NamedNote,
-        ): {
-          changes: AskedChange[];
-          read: readonly { name: string; blockId: string }[];
-          prevKnown: ReadonlySet<number> | null;
-          prevMovedFrom: number | null;
-          placedAtEndFromRead: boolean;
-          placedAfterAccepted: string | null;
-        } => {
-          if (version === "") {
-            if (!isFirstWriteAddOnly(resolvedAsked)) {
-              throw invalidNoteWrite(t, "reread", "agents.propose.version");
-            }
-            if (!isEmptyNoteForFirstWrite(blocks)) {
-              throw new AgentRefusedError("changed", t("agents.propose.versionNotEmpty"));
-            }
-            return {
-              changes: resolvedAsked,
-              read: note.paragraphs.map(({ name, blockId }) => ({ name, blockId })),
-              prevKnown: new Set<number>(),
-              prevMovedFrom: null,
-              placedAtEndFromRead: false,
-              placedAfterAccepted: null,
-            };
-          }
-          const kept = deps.versions.get(key);
-          const then = kept?.told.find((each) => each.version === version);
-          const firstAsked = resolvedAsked[0];
-          const opensWithBareAdd =
-            firstAsked?.kind === "add" && !firstAsked.end && firstAsked.n === null;
-          if (!then && note.version === version) {
-            if (opensWithBareAdd) {
-              throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddNoRecord");
-            }
-            const currentBlocks = new Map(
-              note.paragraphs.map((paragraph) => [
-                Number(paragraph.name.slice(1)),
-                paragraph.blockId,
-              ]),
-            );
-            throwIfOutOfRange(currentBlocks);
-            const unknowns: number[] = [];
-            for (const change of resolvedAsked) {
-              if (change.kind === "add" && change.end) continue;
-              if (change.n === null) continue;
-              if (change.kind === "add" && change.n === 0) continue;
-              unknowns.push(change.n);
-            }
-            if (unknowns.length > 0) {
-              unknowns.sort((a, b) => a - b);
-              const firstU = unknowns[0];
-              const lastU = unknowns.at(-1);
-              throw new AgentRefusedError(
-                "changed",
-                firstU !== undefined && lastU !== undefined
-                  ? t("agents.propose.namesNoRecordFrom", {
-                      from: `¶${firstU}`,
-                      to: `¶${lastU}`,
-                    })
-                  : t("agents.propose.namesNoRecord"),
-              );
-            }
-            return {
-              changes: resolvedAsked,
-              read: [],
-              prevKnown: new Set<number>(),
-              prevMovedFrom: null,
-              placedAtEndFromRead: false,
-              placedAfterAccepted: null,
-            };
-          }
-          const settled = settledOf(blocks, pairing.id, reaches);
-          // A version still current holds the words it was told; an older one must settle as it.
-          if (!then || (note.version !== version && then.settled !== settled.version)) {
-            if (!then && versionFromOtherNote(deps.versions, pairing.id, mind.id, version)) {
-              throw invalidNoteWrite(t, "reread", "agents.problem.wrongNoteVersion");
-            }
-            const rawVersion = settledOf(blocks, "", () => false).version;
-            const otherAgent =
-              kept?.wrote !== settled.version &&
-              versionFromOtherAgent(
-                deps.versions,
-                pairing.id,
-                mind.id,
-                rawVersion,
-                (otherPairingId) => settledOf(blocks, otherPairingId, () => false).version,
-              );
-            // Its own last change left the Note's words as they are now: nothing else changed them.
-            const cause =
-              kept?.wrote === settled.version
-                ? "changedByYou"
-                : otherAgent
-                  ? "changedByAnotherAgent"
-                  : !then
-                    ? "versionOutOfDate"
-                    : "changedByUser";
-            throw new AgentRefusedError("changed", t(`agents.problem.${cause}`));
-          }
-          const now = new Map(
-            note.paragraphs.map((paragraph) => [
-              paragraph.blockId,
-              Number(paragraph.name.slice(1)),
-            ]),
-          );
-          const noteTitled = note.paragraphs[0]?.name === "¶0";
-          const latest = kept?.told.at(-1);
-          const effective = latest && latest.settled === settled.version ? latest : then;
-          let goesOn: number | undefined;
-          let placedAtEndFromRead = false;
-          let placedAfterAccepted: string | null = null;
-          if (opensWithBareAdd) {
-            if (effective.act === "waiting") {
-              const stillWaiting =
-                effective.waitingRequest !== undefined &&
-                pendingProposals(blocks).some((ref) => ref.request === effective.waitingRequest);
-              if (stillWaiting) {
-                throw invalidNoteWrite(t, "waiting", "agents.propose.bareAddWaiting");
-              }
-              const accepted =
-                effective.settled === settled.version &&
-                (effective.waitingRequest === undefined ||
-                  !blocks.doc ||
-                  decisionsOn(blocks.doc, effective.waitingRequest).rejected === 0);
-              if (!accepted) {
-                throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddDeclined");
-              }
-              const ended = effective.waitingEnd
-                ? resolveChangeEnd(effective.waitingEnd, note)
-                : null;
-              const resolvedEnd =
-                ended === null ? undefined : ended === TOP_ENDED_AT ? 0 : now.get(ended);
-              if (resolvedEnd === undefined) {
-                throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddAcceptedUnknown");
-              }
-              goesOn = resolvedEnd;
-              placedAfterAccepted =
-                resolvedEnd === 0 ? (noteTitled ? "¶0" : "top") : `¶${resolvedEnd}`;
-            } else if (effective.act === "read") {
-              placedAtEndFromRead = true;
-            } else {
-              const resolvedEnd =
-                effective.endedAt === undefined
-                  ? undefined
-                  : effective.endedAt === TOP_ENDED_AT
-                    ? 0
-                    : now.get(effective.endedAt);
-              if (resolvedEnd === undefined) {
-                throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddUnknown");
-              }
-              goesOn = resolvedEnd;
-            }
-          }
-          throwIfOutOfRange(then.blocks);
-          if (then.known !== null) {
-            const unknownSet = new Set<number>();
-            for (const change of resolvedAsked) {
-              if ((change.kind === "add" && change.end) || change.n === null) continue;
-              if (change.n === 0 && change.kind === "add") continue;
-              if (then.known.has(change.n)) continue;
-              unknownSet.add(change.n);
-            }
-            if (unknownSet.size > 0) {
-              const unknowns = [...unknownSet].sort((a, b) => a - b);
-              const firstU = unknowns[0] ?? 0;
-              const lastU = unknowns.at(-1) ?? firstU;
-              const from = `¶${firstU}`;
-              const to = `¶${lastU}`;
-              const movedFrom = then.movedFrom;
-              if (movedFrom !== null && unknowns.every((n) => n >= movedFrom)) {
-                const { after, startFrom } = movedAnchorFor(
-                  firstU,
-                  movedFrom,
-                  then.known,
-                  then.blocks,
-                );
-                throw new AgentRefusedError(
-                  "changed",
-                  after !== null
-                    ? t("agents.propose.movedUnknown", { after, from, to })
-                    : t("agents.propose.movedUnknown.start", { startFrom, from, to }),
-                );
-              }
-              const names = firstU === lastU ? from : `${from}–${to}`;
-              throw new AgentRefusedError(
-                "changed",
-                t("agents.propose.unreadName", { names, from, to }),
-              );
-            }
-          }
-          const changes = resolvedAsked.map((change, index) => {
-            if (change.kind === "add" && change.end) return change;
-            if (change.n === null) {
-              return index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
-            }
-            const blockId = then.blocks.get(change.n);
-            if (blockId === undefined) return change;
-            if (change.kind !== "add") {
-              const was = then.kept.get(blockId);
-              const is = settled.kept.get(blockId);
-              if (was?.users !== is?.users) {
-                throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
-              }
-              if (was?.reach !== is?.reach) {
-                throw new AgentRefusedError("changed", t("agents.problem.citedOutOfReach"));
-              }
-            }
-            const n = now.get(blockId);
-            // With the words as they were, only its own change can have taken the paragraph out.
-            if (n === undefined)
-              throw new AgentRefusedError("changed", t("agents.problem.changedByYou"));
-            return { ...change, n };
-          });
-          const read = [...then.blocks].map(([n, blockId]) => ({ name: `¶${n}`, blockId }));
-          return {
-            changes,
-            read,
-            prevKnown: then.known,
-            prevMovedFrom: then.movedFrom,
-            placedAtEndFromRead,
-            placedAfterAccepted,
-          };
-        };
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
           const {
@@ -13562,7 +13289,18 @@ export function createAgentAccess(
             prevMovedFrom,
             placedAtEndFromRead,
             placedAfterAccepted,
-          } = builtOnTold(blocks, note);
+          } = resolveBuiltOnTold({
+            blocks,
+            note,
+            version,
+            resolvedAsked,
+            versions: deps.versions,
+            key,
+            pairingId: pairing.id,
+            mindId: mind.id,
+            reaches,
+            t,
+          });
           if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) {
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
@@ -14076,12 +13814,130 @@ export function createAgentAccess(
           disclosedDocumentIds,
         });
       };
-      return call("propose_changes", named, effects, async (admitted, hears) => {
-        try {
-          return await runPropose(admitted, hears);
-        } finally {
-          if (!draftLanded && mindId !== "") hears?.clearDraft?.(mindId, callId);
+      return call(
+        "propose_changes",
+        named,
+        effects,
+        async (admitted, hears) => {
+          try {
+            return await runPropose(admitted, hears);
+          } finally {
+            if (!draftLanded && mindId !== "") hears?.clearDraft?.(mindId, callId);
+          }
+        },
+        undefined,
+        undefined,
+        undefined,
+        internalProposeInputs.has(input),
+      );
+    },
+
+    startWriting(input) {
+      const mindId = typeof input?.mindId === "string" ? input.mindId : "";
+      const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];
+      const known = deps.minds().find((mind) => mind.id === mindId);
+      const named = known ? mindName(known) : "";
+      return call("start_writing", named, effects, async (admitted) => {
+        if (!conversationFiles || grant?.kind !== "conversation") {
+          throw new AgentRefusedError("invalid", t("agents.problem.runNoPath"));
         }
+        if (!admitted.propose) {
+          throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
+        }
+        const mind = mindInScope(admitted, text(input?.mindId, "mindId", 200));
+        const rawVersion = input?.version;
+        if (rawVersion !== undefined && typeof rawVersion !== "string") {
+          throw invalidNoteWrite(t, "reread", "agents.propose.version");
+        }
+        const version = typeof rawVersion === "string" ? rawVersion.trim() : "";
+        if (version.length > 100) {
+          throw invalidNoteWrite(t, "reread", "agents.propose.version");
+        }
+        const inScope = new Set(scopeOf(admitted, undefined));
+        const own = wrote(admitted, mind.id);
+        const madeFor = grant.front.mindId === mind.id ? { ...grant.front } : null;
+        const reviseTarget = madeFor?.reviseProposal ?? null;
+        const naming = namingOf(own, mind.id, reviseTarget);
+        const asked = parseInsertionPlace(input?.paragraph, t, () =>
+          deps.mindBlocks(
+            mind.id,
+            (blocks) =>
+              namedNote(blocks, namedWords(admitted, inScope, []), naming).paragraphs.at(-1)
+                ?.name ?? null,
+          ),
+        );
+        assertUpdateCitationScope(grant, mind.id, t);
+        const lastLanded = grant.replyWritingLanded?.(mind.id);
+        if (
+          version === "" &&
+          !isFirstWriteAddOnly([asked]) &&
+          !lastLanded?.acceptedFromVersions.has("")
+        ) {
+          throw invalidNoteWrite(t, "reread", "agents.propose.version");
+        }
+        const key = versionKey(admitted, mind.id);
+        const reaches = reachesIn(inScope, deps.liveDocuments());
+        const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
+        const validated = deps.mindBlocks(mind.id, (blocks) => {
+          if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) {
+            throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+          }
+          const note = namedNote(blocks, namedWords(admitted, inScope, []), naming);
+          const target = advanceReplyWritingTarget({
+            blocks,
+            note,
+            asked,
+            version,
+            lastLanded,
+            versions: deps.versions,
+            key,
+            pairingId: admitted.id,
+            reaches,
+            t,
+          });
+          const built = resolveBuiltOnTold({
+            blocks,
+            note,
+            version: target.version,
+            resolvedAsked: [target.asked],
+            versions: deps.versions,
+            key,
+            pairingId: admitted.id,
+            mindId: mind.id,
+            reaches,
+            t,
+          });
+          assertNotFirstWaiting(blocks, note, forUser, t);
+          placeChanges(built.changes, note, t);
+          return { paragraph: target.paragraph, version: target.version };
+        });
+        const callId = `reply-write-${deps.newId()}`;
+        grant.beginReplyWriting?.({
+          callId,
+          mindId: mind.id,
+          paragraph: validated.paragraph,
+          version: validated.version,
+          inputVersion: version,
+          land: async (writtenText) => {
+            const nextInput: AgentProposeInput = {
+              mindId: mind.id,
+              ...(validated.version !== "" ? { version: validated.version } : {}),
+              changes: [{ paragraph: validated.paragraph, text: writtenText }],
+            };
+            internalProposeInputs.add(nextInput);
+            const proposed = await this.proposeChanges(nextInput, callId);
+            const settled = deps.versions.get(key)?.told.at(-1)?.settled ?? "";
+            return { version: proposed.version, settled };
+          },
+        });
+        return {
+          result: {
+            message: `Write the text now as your reply in Markdown; everything you reply from here goes into the Note at ${validated.paragraph}; no opening line and no closing line.`,
+          },
+          count: null,
+          documentIds: [],
+          effects,
+        };
       });
     },
 

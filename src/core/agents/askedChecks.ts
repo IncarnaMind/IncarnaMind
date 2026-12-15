@@ -26,6 +26,7 @@ import { isSealedCheckClient } from "./clients";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "./conversationFilesPrompt";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
+import type { ReplyWritingHears } from "./replyWritingTypes";
 
 export { ASKED_CHECK_MS };
 
@@ -131,12 +132,13 @@ export interface CheckRun {
  * carries the User's request and the Note's `mindId` (never a queued external handoff).
  */
 export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
-  (tool) => tool !== "read_request",
+  (tool) => tool !== "read_request" && tool !== "start_writing",
 );
 
 /**
  * Conversation tools tailored to `client`: omits `check_this_note` for clients that cannot run
- * sealed background checks, and omits the six reading Tools when `conversationFiles` is on (#4392).
+ * sealed background checks, and omits the six reading Tools (while offering `start_writing`)
+ * when `conversationFiles` is on (#4392).
  */
 export const conversationToolsFor = (
   client: string | null | undefined,
@@ -147,7 +149,7 @@ export const conversationToolsFor = (
       ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
       : CONVERSATION_TOOLS;
   return options?.conversationFiles === true
-    ? base.filter((tool) => !CONVERSATION_FILES_OMITTED_TOOLS.has(tool))
+    ? [...base.filter((tool) => !CONVERSATION_FILES_OMITTED_TOOLS.has(tool)), "start_writing"]
     : base;
 };
 
@@ -198,7 +200,7 @@ export interface CallStarting {
 }
 
 /** What a conversation's run hears of its own calls, and only its own (#3627). */
-export interface ConversationHears {
+export interface ConversationHears extends ReplyWritingHears {
   requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   /**
    * Each call of the run as IncarnaMind starts it, once it is let in. What it returns hears the

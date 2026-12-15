@@ -87,7 +87,6 @@ import {
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { LANGUAGE_NAMES } from "../language";
 import {
-  type CheckVerdictTracker,
   checkRunFields,
   conversationRequestOutcome,
   createCheckVerdictTracker,
@@ -131,9 +130,10 @@ import {
 } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
-import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
+import { noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { discardTurn, persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
+import { type ActiveCall, changedNothing, landedIn, type Taken, taking } from "./ownAiTurnState";
 import { checkCameBack } from "./ownCheckProblems";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps } from "./persistedSteps";
@@ -144,15 +144,14 @@ import {
   prepareMeetingTranscriptForTurn,
 } from "./preloadMeetingTranscript";
 import {
-  createRunReadTracker,
   type EarlierReadingState,
   earlierReadingFrom,
   type LiveDocumentLookup,
   parseReadVersions,
   parseTurnReading,
   type ReadVersion,
-  type RunReadTracker,
 } from "./readCoverage";
+import { createReplyWritingController } from "./replyWriting";
 import { deliveryOf, fittingRequest, type RequestPreloads } from "./requestPreloads";
 import {
   createRequestTraceChannel,
@@ -3724,6 +3723,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       keepsDoing,
       remainingDoing: (of) => remainingDoing(of),
     });
+    const replyWriting = createReplyWritingController<Taken>({
+      enabled: options.conversationFiles !== undefined,
+      conversationId: conversation.id,
+      drafts,
+      resolveTarget: (targetMindId, version) =>
+        options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
+      isStopped: () => signal.aborted || over || lost !== null,
+      keepsDoing,
+      hasActiveOwn,
+      tellWorking,
+      onLandError: (error) => {
+        options.log.warn("agents.ownAiConversation.replyWriteFailed", {
+          conversationId: conversation.id,
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      },
+    });
     let activeGrant: ConversationTurnGrant | null = null;
     const progress = (step: OwnAiProgress) => {
       if (step.kind === "said" && step.text.trim()) trace?.current()?.firstText();
@@ -3732,6 +3748,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       // A title in the stream is a preview. Only the program's classified event can change read scope.
       if (step.kind === "own" && step.preview) {
         if (!current || signal.aborted || over) return;
+        replyWriting.onOwnProgress(current, step);
         if (mirroredSteps.handleOwn(current, step)) {
           tellWorking();
           return;
@@ -3765,14 +3782,27 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? ({ kind: "failed", reason: "tools-unavailable" } as const)
             : step.end;
         if (shouldRecheckOwnAiPreflight(answered)) invalidatePreflight(client);
-        if (current)
-          close(
-            current,
-            answeredOf(current, answered),
-            answered.kind === "finished" ? answered.reply.trim() : "",
-            answered.kind === "finished" && answered.endedAtAsk === true,
-            answered.kind === "finished" ? answered.newest : undefined,
-          );
+        const closing = current;
+        if (closing) {
+          const finish = () => {
+            const outcome = answeredOf(closing, replyWriting.effectiveEnd(closing, answered));
+            close(
+              closing,
+              outcome,
+              replyWriting.resolveReply(closing, answered, outcome.state, outcome.problem),
+              answered.kind === "finished" && answered.endedAtAsk === true,
+              answered.kind === "finished" ? answered.newest : undefined,
+            );
+          };
+          if (replyWriting.hasActiveOrPending(closing)) {
+            current = null;
+            void replyWriting
+              .finishOnTurnEnd(closing, answered, signal.aborted || Boolean(lost))
+              .then(finish);
+          } else {
+            finish();
+          }
+        }
         return;
       }
       if (step.kind === "compacting" || step.kind === "compacted") {
@@ -3875,6 +3905,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "own") {
+        replyWriting.onOwnProgress(now, step);
         if (mirroredSteps.handleOwn(now, step)) {
           tellWorking();
           return;
@@ -3917,6 +3948,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (step.kind === "said") {
         if (step.text.trim() === "") return;
+        if (replyWriting.onSaid(now, step.text)) return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
@@ -3937,6 +3969,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         // (without mutating `readDocIds`, `named` or `activeCalls`); once a server call is active,
         // `calling()` / `ended()` own the line, and `done` clears any stream-only preview (#4046).
         if (!isAgentTool(step.name)) return;
+        replyWriting.onToolProgress(now, step);
         if (step.done) {
           const completed = step.id
             ? runSteps.finishCall(step.id, step.failed === true)
@@ -4065,7 +4098,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           otherGoing = true;
         }
       }
-      if (drafts.hasActiveFor(conversation.id, front.mindId)) {
+      if (drafts.hasActiveFor(conversation.id, front.mindId) || replyWriting.isActive(of)) {
         return { kind: "writing", tool: "propose_changes", text: "" };
       }
       return (
@@ -4577,6 +4610,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             continuation: call.readCursor.restart,
           }),
         });
+      } else if (call.tool === "start_writing" && call.outcome === "done") {
+        if (started) {
+          const at = of.steps.indexOf(started);
+          if (at >= 0) of.steps.splice(at, 1);
+        }
       } else {
         const step: Extract<NoteStep, { kind: "call" }> = {
           kind: "call",
@@ -4732,6 +4770,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           () => lost === "access",
         ),
       ...convFiles.filesTurnHears(filesHooks, conversation.id),
+      ...replyWriting.hearsFor(() => current ?? latest),
       ...(turn.narrow && { narrow: turn.narrow }),
     };
     const sealedCheck = isSealedCheckClient(client);
@@ -5046,6 +5085,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (end.kind === "finished" && !signal.aborted) begun();
         if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
           // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
+          replyWriting.discardAll();
           drafts.clearConversation(conversation.id);
           fresh = true;
           sessionStartTurnId = turnId;
@@ -5056,6 +5096,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           sessions.restart(conversation.id);
           renewId();
           end = await runOnce(false, sessionId);
+        }
+        if (current && end) {
+          await replyWriting.finishOnTurnEnd(current, end, signal.aborted || Boolean(lost));
         }
       }
     } finally {
@@ -5132,13 +5175,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ? ({ state: "failed", problem: lost } as const)
         : signal.aborted && !(finalEnd.kind === "finished" && finalEnd.backgroundStopped)
           ? ({ state: "stopped", problem: null } as const)
-          : answeredOf(current, finalEnd);
-      const reply =
-        finalEnd.kind === "finished"
-          ? finalEnd.reply.trim() || (outcome.state !== "landed" ? current.written.trim() : "")
-          : outcome.problem === "read-only"
-            ? ""
-            : current.written.trim();
+          : answeredOf(current, replyWriting.effectiveEnd(current, finalEnd));
+      const reply = replyWriting.resolveReply(current, finalEnd, outcome.state, outcome.problem);
       close(
         current,
         outcome,
@@ -6484,145 +6522,3 @@ interface Held extends SentMeta {
   /** It couldn't be kept as never sent: it goes only when the User sends it. */
   stays?: boolean;
 }
-
-interface ActiveCall {
-  tool: AgentToolName;
-  summary: string;
-  readBatch?: NoteReadBatch;
-  documentIds?: readonly string[];
-}
-
-/** A request of a run as its AI works on it, the first or one sent meanwhile and taken (#3765). */
-interface Taken extends NoteChangesState {
-  turnId: string;
-  startedAt: string;
-  scope?: SearchScope;
-  tracker: RunReadTracker;
-  waitedMs: number;
-  askingSince: number | null;
-  compacted: boolean;
-  doing: NoteDoing | null;
-  written: string;
-  lastToldReply: string;
-  lastReplyToldAt: number;
-  previewCache: Map<string, Citation | null>;
-  previewInput: string;
-  previewResult: { reply: string; citations: NoteCitation[] };
-  named: Map<string, Set<string>>;
-  readDocIds: Set<string>;
-  applied: NoteChangeApplied[];
-  waiting: Map<string, { mindId: string; title: string; count: number }>;
-  waitingRequests: Set<string>;
-  made: { mindId: string; title: string }[];
-  readOnly: boolean;
-  keptYours: boolean;
-  /** A call of IncarnaMind's that wrote something finished: marks, a page, a file. */
-  wrote: boolean;
-  steps: NoteStep[];
-  /** The Documents its searches found and its reads reached, and how many Passages of each it read. */
-  found: Set<string>;
-  readOf: Map<string, number>;
-  /** Reading steps whose tool output has not yet been confirmed delivered without truncation (#3948). */
-  unconfirmedReads: {
-    step: Extract<NoteStep, { kind: "call" }>;
-    documentId?: string;
-    priorRead: number;
-    total: number;
-    continuation?: string;
-  }[];
-  calledSince: boolean;
-  filesPrepareFailed?: boolean;
-  /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
-  calls: number;
-  activeCalls: ActiveCall[];
-  closing: (() => void) | null;
-  /** The changes it applied in the Note asked from, by their request ids. */
-  own: Set<string>;
-  turnChecks: ReturnType<typeof createTurnChecks>;
-  checkAtSend?: OwnAiNoteCheck | undefined;
-  wholeCheck?: { check: OwnAiNoteCheck; pending: boolean };
-  /** Whether usage data was enabled when this turn started and stayed enabled (#4048). */
-  usageTracked: boolean;
-  /** Whether `propose_changes` succeeded during this turn (#4048). */
-  wroteNote: boolean;
-  /** Whether `propose_changes` or `create_mind` carried verified Citations (#4048). */
-  wroteCitations: boolean;
-  /** A Check's request: whether its marks came back, or nothing was left to check (#4343). */
-  checked?: boolean;
-  /** Whether `propose_changes` or `report_check` already landed its result on this Note (#4213). */
-  landedOnNote: "written" | "checked" | null;
-  /** Checks run via `check_mind_yourself` + `report_check` in this turn, keyed by Note id (#4048). */
-  checks: Map<string, { startedAt: number; verdicts: CheckVerdictTracker; hadReport: boolean }>;
-  /** Blocks added or rewritten in place by a `meeting-notes` turn (#4270). */
-  meetingWrite: noteAskPurpose.MeetingWriteAccumulator;
-}
-
-const taking = (
-  turnId: string,
-  startedAt: string,
-  usageTracked: boolean,
-  turnChecks: ReturnType<typeof createTurnChecks>,
-  scope?: SearchScope,
-): Taken => ({
-  turnId,
-  startedAt,
-  ...(scope && { scope }),
-  tracker: createRunReadTracker(),
-  waitedMs: 0,
-  askingSince: null,
-  compacted: false,
-  doing: null,
-  written: "",
-  lastToldReply: "",
-  lastReplyToldAt: Number.NEGATIVE_INFINITY,
-  previewCache: new Map(),
-  previewInput: "",
-  previewResult: { reply: "", citations: [] },
-  named: new Map(),
-  readDocIds: new Set(),
-  applied: [],
-  waiting: new Map(),
-  waitingRequests: new Set(),
-  noteChanges: new Map(),
-  made: [],
-  readOnly: false,
-  keptYours: false,
-  wrote: false,
-  steps: [],
-  found: new Set(),
-  readOf: new Map(),
-  unconfirmedReads: [],
-  calledSince: false,
-  calls: 0,
-  activeCalls: [],
-  closing: null,
-  own: new Set(),
-  turnChecks,
-  usageTracked,
-  wroteNote: false,
-  wroteCitations: false,
-  landedOnNote: null,
-  checks: new Map(),
-  meetingWrite: { addedIds: [], rewrittenBefore: {}, requests: [] },
-});
-
-/**
- * Kinds of a step of the AI's own that leave nothing changed, a tool of its own known only by its
- * name (ToolSearch, TaskStop) among them, and the answers that let one run.
- */
-const LOOKS = new Set(["read", "web", "search", "other"]);
-const RAN = new Set(["once", "suggested", "request"]);
-
-/** Whether a request made, changed or saved something in IncarnaMind: a Note, a change, a file. */
-const landedIn = (of: Taken) =>
-  of.wrote || of.applied.length > 0 || of.waiting.size > 0 || of.made.length > 0;
-
-/** Whether a request changed, made or saved nothing, in IncarnaMind or with a tool of the AI's own. */
-const changedNothing = (of: Taken) =>
-  !landedIn(of) &&
-  of.steps.every(
-    (step) =>
-      step.kind !== "own" ||
-      LOOKS.has(step.action.kind) ||
-      (step.by !== undefined && !RAN.has(step.by)),
-  );

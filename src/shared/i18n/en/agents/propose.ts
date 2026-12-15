@@ -102,6 +102,8 @@ export const messages = {
     "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, ¶end+ to add at the end, or ¶+ to add after the change before.",
   "agents.propose.name.last":
     "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it (the last in this note is {last}), ¶end+ to add at the end, or ¶+ to add after the change before.",
+  "agents.propose.insertOnly":
+    "start_writing only inserts at a place ending in + (¶0+, ¶end+, ¶3+, or ¶+), not {name}. Use propose_changes to change or remove existing text.",
   "agents.propose.namesFromTo": "{from} to {to}",
   "agents.propose.namesJoin": ", ",
   "agents.propose.namesMore": "{count} more",
