@@ -5174,7 +5174,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           });
         }
       } else {
-        replyWriting.cancelInFlight();
+        await replyWriting.cancelInFlight();
       }
       if (!signal.aborted && !lost && current && current.lastToldReply === "") {
         try {

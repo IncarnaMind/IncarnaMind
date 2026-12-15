@@ -11,6 +11,12 @@ export interface ReplyWritingLandResult {
   readonly settled: string;
 }
 
+export interface ReplyWritingLandControl {
+  readonly signal: AbortSignal;
+  /** Marks that this landing was handed to an open editor whose final outcome must reconcile after abort. */
+  markHandover(): void;
+}
+
 /** Registration handed from `start_writing` to the active Note conversation turn (#4392). */
 export interface ReplyWritingStart {
   readonly callId: string;
@@ -18,7 +24,7 @@ export interface ReplyWritingStart {
   readonly paragraph: string;
   readonly version: string;
   readonly inputVersion: string;
-  land(text: string, isCancelled?: () => boolean): Promise<ReplyWritingLandResult | null>;
+  land(text: string, control?: ReplyWritingLandControl): Promise<ReplyWritingLandResult | null>;
 }
 
 /** Hooks wired on `ConversationHears` when conversation-files mode is active (#4392). */
@@ -66,6 +72,11 @@ export interface InFlightLanding<TTurn extends ReplyWritingTurn = ReplyWritingTu
   readonly segment: ReplySegment;
   readonly trimmed: string;
   readonly endedTurn: boolean;
+  readonly cancel: AbortController;
+  handedToEditor: boolean;
+  landed: boolean;
+  settled: boolean;
+  reconciled: boolean;
   timedOut: boolean;
   promise: Promise<void>;
   readonly waitDone: Promise<void>;
@@ -81,7 +92,7 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   readonly inputVersion: string;
   readonly land: (
     text: string,
-    isCancelled?: () => boolean,
+    control?: ReplyWritingLandControl,
   ) => Promise<ReplyWritingLandResult | null>;
   readonly replyBeforeStart: string;
   readonly seenToolIdsAtStart: ReadonlySet<string>;

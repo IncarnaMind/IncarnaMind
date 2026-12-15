@@ -7,9 +7,9 @@ import {
   type ClearLandingsMode,
   createInFlightLanding,
   drainPendingLandings,
-  keepTimedOutLandings,
   LANDING_DRAIN_MS,
   type PendingTurnEnd,
+  reconcileAndClearLandings,
 } from "./replyWritingDrain";
 import { finalizeWritingTurn, recordLandedVersion } from "./replyWritingReply";
 import {
@@ -66,6 +66,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
 }) {
   const byTurn = new WeakMap<TTurn, TurnReplyWritingState>();
   const allInFlight = new Set<InFlightLanding<TTurn>>();
+  const reconciling = new Set<InFlightLanding<TTurn>>();
   let active: ActiveReplyWriting<TTurn> | null = null;
   let landingFor: TTurn | null = null;
 
@@ -97,16 +98,27 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     landingFor = entry.of;
     let landingPromise: ReturnType<ReplyWritingStart["land"]>;
     try {
-      landingPromise = entry.land(fullText, () => record.timedOut);
+      landingPromise = entry.land(fullText, {
+        signal: record.cancel.signal,
+        markHandover: () => {
+          record.handedToEditor = true;
+        },
+      });
     } finally {
       landingFor = prevLandingFor;
     }
     const landing = landingPromise
       .then((landed) => {
-        if (!record.timedOut && landed) recordLandedVersion(state, entry, landed);
+        if (landed) {
+          record.landed = true;
+          recordLandedVersion(state, entry, landed);
+        }
       })
       .catch((error: unknown) => {
-        if (record.timedOut) return;
+        if (record.cancel.signal.aborted) {
+          deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
+          return;
+        }
         deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
         recordLandingFailure({
           state,
@@ -121,6 +133,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
         });
       })
       .finally(() => {
+        record.settled = true;
         state.inFlight.delete(landing);
         allInFlight.delete(record);
         record.wakeWaiters();
@@ -141,25 +154,28 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
   const clearMode = (): ClearLandingsMode =>
     deps.isLost?.() ? "discard" : deps.isStopped() ? "stopped" : "timeout";
 
-  const clearLandingsAs = (mode: ClearLandingsMode): void => {
-    keepTimedOutLandings(
+  const reconcileAndClear = (resolveMode: () => ClearLandingsMode): Promise<boolean> =>
+    reconcileAndClearLandings(
       allInFlight,
+      reconciling,
       stateOf,
       (mindId, callId) => deps.drafts.clearForCall(deps.conversationId, mindId, callId),
-      mode,
+      resolveMode,
       deps.t("agents.propose.replyFallbackOther"),
     );
+
+  const handleDrainTimeout = async (): Promise<boolean> => {
+    const allLanded = await reconcileAndClear(clearMode);
+    if (!allLanded) {
+      if (clearMode() === "timeout") deps.onDrainTimeout?.();
+      discardAll();
+    }
+    return allLanded;
   };
 
-  const handleDrainTimeout = (): void => {
-    deps.onDrainTimeout?.();
-    clearLandingsAs(clearMode());
+  const cancelInFlight = async (): Promise<void> => {
     discardAll();
-  };
-
-  const cancelInFlight = (): void => {
-    clearLandingsAs(clearMode());
-    discardAll();
+    await reconcileAndClear(clearMode);
   };
 
   const drainPending = (
@@ -184,7 +200,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       signal: deps.signal,
       startActive: () => startActiveFor(of),
       discardAll,
-      clearAs: clearLandingsAs,
+      reconcileAndClear,
       t: deps.t,
       ...(tool !== undefined && { tool }),
     });

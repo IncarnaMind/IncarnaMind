@@ -558,9 +558,9 @@ export async function acceptOpenNoteWrite(
   const typingQuietMs = options.typingQuietMs ?? DEFAULT_TYPING_QUIET_MS;
   const deadline = Date.now() + settleWaitMs;
   const prepared = releasePrepared(input.token);
+  if (cancelledRequests.has(input.request)) return "changed";
   if (!prepared || prepared.mindId !== input.mindId) return "not-open";
   const { mindId, editor, doc, gens } = prepared;
-  if (cancelledRequests.has(input.request)) return "changed";
   if (editor.isDestroyed || !editor.isEditable) return "not-open";
   if (anyComposing(mindId)) {
     const settled = await waitForCompositionEnd(

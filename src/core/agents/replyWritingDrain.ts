@@ -57,6 +57,11 @@ export function createInFlightLanding<TTurn extends ReplyWritingTurn>(
     segment: entry.segment,
     trimmed,
     endedTurn,
+    cancel: new AbortController(),
+    handedToEditor: false,
+    landed: false,
+    settled: false,
+    reconciled: false,
     timedOut: false,
     promise: Promise.resolve(),
     waitDone,
@@ -101,7 +106,7 @@ async function raceWithDeadline(
 export async function drainPendingLandings(
   allInFlight: ReadonlySet<{ readonly promise: Promise<void> }>,
   pendingEnds: ReadonlySet<PendingTurnEnd>,
-  onTimeout: () => void,
+  onTimeout: () => Promise<boolean> | boolean,
   signal?: AbortSignal,
   limitMs = LANDING_DRAIN_MS,
 ): Promise<boolean> {
@@ -116,7 +121,11 @@ export async function drainPendingLandings(
   })();
   await raceWithDeadline(drain, signal, limitMs);
   if (!settled) {
-    onTimeout();
+    const allLanded = await onTimeout();
+    if (allLanded) {
+      if (pendingEnds.size > 0) await Promise.all([...pendingEnds].map((each) => each.done));
+      return true;
+    }
     for (const each of [...pendingEnds]) each.forceFinish();
   }
   return settled;
@@ -124,35 +133,68 @@ export async function drainPendingLandings(
 
 export type ClearLandingsMode = "timeout" | "stopped" | "discard";
 
-export function keepTimedOutLandings<TTurn extends ReplyWritingTurn>(
+/**
+ * Cancels every unsettled landing and reconciles any landing already handed to an open editor
+ * before recording copy text or stopped text. A landing that the editor already applied stays
+ * landed (no copy text, no "not placed" notice). Returns true when every landing reconciled as
+ * landed.
+ */
+export async function reconcileAndClearLandings<TTurn extends ReplyWritingTurn>(
   allInFlight: Set<InFlightLanding<TTurn>>,
+  reconciling: Set<InFlightLanding<TTurn>>,
   stateOf: (of: TTurn) => TurnReplyWritingState,
   clearDraft: (mindId: string, callId: string) => void,
-  mode: ClearLandingsMode,
+  resolveMode: () => ClearLandingsMode,
   fallbackNotice: string,
-): void {
-  for (const record of [...allInFlight]) {
-    record.timedOut = true;
+): Promise<boolean> {
+  const records = [...new Set([...allInFlight, ...reconciling])];
+  if (records.length === 0) return true;
+  const handovers: InFlightLanding<TTurn>[] = [];
+  for (const record of records) {
+    if (!record.settled && !record.cancel.signal.aborted) {
+      record.cancel.abort();
+    }
+    if (record.handedToEditor && !record.settled) {
+      reconciling.add(record);
+      handovers.push(record);
+    }
+  }
+  try {
+    if (handovers.length > 0) {
+      await Promise.all(handovers.map((record) => record.promise));
+    }
+  } finally {
+    for (const record of handovers) reconciling.delete(record);
+  }
+  const mode = resolveMode();
+  for (const record of records) {
+    if (record.reconciled) continue;
+    record.reconciled = true;
     allInFlight.delete(record);
     const state = stateOf(record.of);
     state.inFlight.delete(record.promise);
-    clearDraft(record.mindId, record.callId);
-    if (mode === "timeout") {
-      const fallback = `${fallbackNotice}\n\n${record.trimmed}`;
-      record.segment.fallback = fallback;
-      state.fallbackReplies.push(fallback);
-      if (record.endedTurn) state.endedInUnplacedWriting = true;
-    } else if (mode === "stopped" && record.trimmed !== "") {
-      record.segment.stoppedText = record.trimmed;
+    if (!record.landed) {
+      record.timedOut = true;
+      clearDraft(record.mindId, record.callId);
+      if (mode === "timeout") {
+        const fallback = `${fallbackNotice}\n\n${record.trimmed}`;
+        record.segment.fallback = fallback;
+        state.fallbackReplies.push(fallback);
+        if (record.endedTurn) state.endedInUnplacedWriting = true;
+      } else if (mode === "stopped" && record.trimmed !== "") {
+        record.segment.stoppedText = record.trimmed;
+      }
     }
     record.wakeWaiters();
   }
+  return records.every((record) => record.landed);
 }
 
 /**
  * Bounds a pre-Tool-call wait on pending reply landings to `limitMs` while honouring Stop (#4392).
- * On timeout or Stop, clears the held landings (keeping copy text on timeout, already-said text
- * without a notice on Stop) and throws a plain refusal so the incoming Tool call does not execute.
+ * On timeout or Stop, cancels and reconciles held landings (keeping copy text on timeout,
+ * already-said text without a notice on Stop, or proceeding normally if an editor hand-over had
+ * already applied before cancel arrived).
  */
 export async function awaitLandingsBeforeToolCall<TTurn extends ReplyWritingTurn>(opts: {
   allInFlight: Set<InFlightLanding<TTurn>>;
@@ -161,7 +203,7 @@ export async function awaitLandingsBeforeToolCall<TTurn extends ReplyWritingTurn
   signal?: AbortSignal;
   startActive(): void;
   discardAll(): void;
-  clearAs(mode: ClearLandingsMode): void;
+  reconcileAndClear(resolveMode: () => ClearLandingsMode): Promise<boolean>;
   t(key: MessageKey, params?: MessageParams): string;
   tool?: string;
   limitMs?: number;
@@ -169,7 +211,7 @@ export async function awaitLandingsBeforeToolCall<TTurn extends ReplyWritingTurn
   const stopMode = (): ClearLandingsMode => (opts.isLost?.() ? "discard" : "stopped");
   if (opts.isStopped() || opts.signal?.aborted) {
     opts.discardAll();
-    opts.clearAs(stopMode());
+    await opts.reconcileAndClear(stopMode);
     throw new StoppedCall(opts.t("agents.problem.stopped"));
   }
   opts.startActive();
@@ -181,16 +223,23 @@ export async function awaitLandingsBeforeToolCall<TTurn extends ReplyWritingTurn
   });
   await raceWithDeadline(allDone, opts.signal, opts.limitMs ?? LANDING_DRAIN_MS);
   if (opts.isStopped() || opts.signal?.aborted) {
-    opts.clearAs(stopMode());
+    await opts.reconcileAndClear(stopMode);
     throw new StoppedCall(opts.t("agents.problem.stopped"));
   }
   if (!done || records.some((each) => each.timedOut)) {
-    opts.clearAs(opts.isStopped() ? stopMode() : "timeout");
-    throw new AgentRefusedError(
-      "failed",
-      opts.tool
-        ? opts.t("agents.propose.previousWritingTimedOut", { tool: opts.tool })
-        : opts.t("agents.propose.previousWritingTimedOutNoTool"),
+    await opts.reconcileAndClear(() =>
+      opts.isStopped() || opts.signal?.aborted ? stopMode() : "timeout",
     );
+    if (opts.isStopped() || opts.signal?.aborted) {
+      throw new StoppedCall(opts.t("agents.problem.stopped"));
+    }
+    if (records.some((each) => each.timedOut)) {
+      throw new AgentRefusedError(
+        "failed",
+        opts.tool
+          ? opts.t("agents.propose.previousWritingTimedOut", { tool: opts.tool })
+          : opts.t("agents.propose.previousWritingTimedOutNoTool"),
+      );
+    }
   }
 }
