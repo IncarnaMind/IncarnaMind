@@ -112,9 +112,11 @@ async function cardOf(window: Page): Promise<Locator> {
   return card;
 }
 
-/** The answers on a card, as their buttons read. */
-const answersOf = (card: Locator) =>
-  card.getByTestId("own-ask-answers").getByRole("button").allInnerTexts();
+/** The answers on a card, as their buttons read once OwnAsk's two-frame paint gate clears (#3942). */
+async function answersOf(card: Locator): Promise<string[]> {
+  await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+  return card.getByTestId("own-ask-answers").getByRole("button").allInnerTexts();
+}
 
 /** The steps of the AI's own in the conversation's last turn. */
 async function lastSteps(window: Page): Promise<string[]> {

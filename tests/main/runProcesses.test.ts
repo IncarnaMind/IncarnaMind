@@ -9,12 +9,20 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { endLeftRuns, type ProcessRow, stillOurs, wholeTree } from "../../src/main/agentCommand";
+import {
+  endLeftRuns,
+  MAX_LINE_BYTES,
+  openPersistentJsonProcess,
+  type ProcessRow,
+  stillOurs,
+  wholeTree,
+} from "../../src/main/agentCommand";
 import {
   createProcessRecordWriter,
   listProcessRecordNames,
   writeProcessRecord,
 } from "../../src/main/agentProcessRecords";
+import { keptBytes } from "../../src/main/keptBytes";
 
 const row = (pid: number, ppid: number, pgid: number, started: string): ProcessRow => ({
   pid,
@@ -253,4 +261,91 @@ describe("what a run left running when IncarnaMind crashed", () => {
       }
     },
   );
+
+  // protects=a warm session's wholeTree watcher stops polling /bin/ps while idle between turns and resumes during active turns (#4184); fails_when=wholeTree keeps spawning /bin/ps on a 2s interval while paused
+  it.skipIf(process.platform === "win32")(
+    "pauses periodic process-tree polling while idle and resumes on demand",
+    async () => {
+      vi.useFakeTimers();
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        detached: true,
+        stdio: "ignore",
+      });
+      const pid = child.pid ?? 0;
+      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+      let polls = 0;
+      const list = async (): Promise<ProcessRow[]> => {
+        polls += 1;
+        return [row(pid, process.pid, pid, "Mon Dec 14 10:00:00 2026")];
+      };
+      try {
+        const tree = wholeTree(child, closed, undefined, list);
+        await Promise.resolve();
+        expect(polls).toBe(1);
+
+        tree.pause();
+        await Promise.resolve();
+        const atPause = polls;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(polls).toBe(atPause);
+
+        tree.resume();
+        await Promise.resolve();
+        const atResume = polls;
+        expect(atResume).toBeGreaterThan(atPause);
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(polls).toBeGreaterThanOrEqual(atResume + 3);
+
+        tree.pause();
+        await Promise.resolve();
+        const afterSecondPause = polls;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(polls).toBe(afterSecondPause);
+      } finally {
+        vi.useRealTimers();
+        if (alive(pid)) process.kill(pid, "SIGKILL");
+      }
+    },
+  );
+
+  // protects=openPersistentJsonProcess pauses its process-tree watcher while idle and resumes it only while a turn runs (#4184); fails_when=warm session wrappers leave process polling active between turns
+  it("pauses and resumes its process tree around turns in openPersistentJsonProcess", async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        'process.stdin.setEncoding("utf8");process.stdin.on("data",(d)=>{for(const l of d.split("\\n"))if(l.trim())process.stdout.write(JSON.stringify({ok:true})+"\\n");});',
+      ],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    const events: string[] = [];
+    const tree = {
+      pause: () => events.push("pause"),
+      resume: () => events.push("resume"),
+      end: () => {
+        events.push("end");
+        child.kill("SIGKILL");
+      },
+    };
+    const proc = openPersistentJsonProcess(child, { agent: "Test", tree });
+    try {
+      expect(events).toEqual(["pause"]);
+      const result = await proc.runTurn<boolean>({
+        signal: new AbortController().signal,
+        kept: keptBytes(1024),
+        lineMaxBytes: MAX_LINE_BYTES,
+        begin(stdin) {
+          stdin.write('{"go":1}\n');
+        },
+        onMessage(message) {
+          return message.ok === true ? true : undefined;
+        },
+      });
+      expect(result).toBe(true);
+      expect(events).toEqual(["pause", "resume", "pause"]);
+    } finally {
+      await proc.close();
+    }
+    expect(events).toEqual(["pause", "resume", "pause", "end"]);
+  });
 });
