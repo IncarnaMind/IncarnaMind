@@ -6,7 +6,6 @@ export const messages = {
   "editor.ai.checkAgainstDocuments.keywords": "核对 查找出处",
   "editor.ai.edit": "用 AI 编辑…",
   "editor.ai.explain": "解释",
-  "editor.ai.explain.ask": "解释“{quote}”",
   "editor.ai.improve": "润色",
   "editor.ai.markAsMine": "标为我写的",
   "editor.ai.shorten": "精简",

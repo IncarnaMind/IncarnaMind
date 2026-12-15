@@ -114,7 +114,7 @@ const NO_UNDO_YET: Record<string, string> = {};
 const ADDS_A_PICKED_FILE = new Set(["folder.addDocuments"]);
 
 /** Commands that only make a Mind: it gets no undo line and no ⌘Z step, because Delete takes it back (#1191). */
-const MAKES_A_MIND = new Set(["document.startMind", "folder.newMind", "mind.aiUseStatement"]);
+const MAKES_A_MIND = new Set(["folder.newMind", "mind.aiUseStatement"]);
 
 /** Commands that make a Mind and put words in it: the note's Undo takes the words back, then the Mind goes. */
 const MAKES_A_MIND_WITH_A_NOTE = new Set(["annotation.addToNote", "annotation.collect"]);

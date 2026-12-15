@@ -7,7 +7,7 @@
  * Pure: no store, no bridge, so the tests import it.
  */
 
-import type { Mind, SearchScope } from "../../core/api";
+import type { SearchScope } from "../../core/api";
 
 /** What the Library's sheet shows: every Document, those in no Folder, or a Folder's. */
 export type LibraryView =
@@ -56,22 +56,4 @@ export function bridgeFrom(
     count,
     scope: { folderIds: [], tagIds: [], documentIds: [...new Set(shownIds)] },
   };
-}
-
-/**
- * The most recent Mind, which "Ask about this Folder" writes in: the one
- * shown before the Library covered it, or else the one edited last (`minds`
- * lists them so). Never an example Mind. Null with none: a new one is made.
- */
-export function mindToAskIn({
-  minds,
-  openMindId,
-  exampleMindIds,
-}: {
-  minds: readonly Mind[];
-  openMindId: string | null;
-  exampleMindIds: readonly string[];
-}): string | null {
-  const own = minds.filter((mind) => !exampleMindIds.includes(mind.id));
-  return (own.find((mind) => mind.id === openMindId) ?? own[0])?.id ?? null;
 }

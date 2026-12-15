@@ -44,7 +44,6 @@ registerMenu("document", [
   "document.peek",
   "document.openMind",
   "document.ask",
-  "document.startMind",
   "document.showAnnotations",
   "document.exportAnnotations",
   "document.moveTo",

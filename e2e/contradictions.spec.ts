@@ -101,8 +101,12 @@ async function citedClaim(window: Page): Promise<Locator> {
   await window.keyboard.type(CLAIM);
   const line = editor.locator(":scope > p").first();
   await slideSelect(window, line, "Harbours publish", { line, words: "6 months." });
-  const menu = window.getByTestId("selection-menu");
-  await pointAndClick(window, menu.getByTestId("selection-action-check-against-documents"));
+  await pointAndClick(window, window.getByTestId("sidebar-search"));
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(">Check against Documents");
+  const item = window.getByTestId("palette").locator('[data-key="command:check.againstDocuments"]');
+  await expect(item).toBeVisible();
+  await pointAndClick(window, item);
   const mark = window.getByTestId("claim-mark");
   await expect(mark).toHaveAttribute("data-check", "supported");
   await markShownFor(window, mark);
@@ -125,7 +129,7 @@ async function runFromPalette(window: Page, query: string, label: string) {
 test("Check for contradictions: the estimate first, then a cited claim another Document contradicts gets “≠”, its card naming that Document", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "Office.pdf"), OFFICE);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await bridge(window).cloudModel();
@@ -175,7 +179,7 @@ test("Check for contradictions: the estimate first, then a cited claim another D
 test("the one Check in a Folder checks the cited sentence and its contradiction in one press, then says nothing changed", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "Office.pdf"), OFFICE);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await bridge(window).cloudModel();
@@ -209,7 +213,7 @@ test("the one Check in a Folder checks the cited sentence and its contradiction 
 
 test("In Chinese and a narrow window: a Mind in no Folder, and a Folder of only the cited Document, say so; the Mind's menu has the command", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -244,7 +248,6 @@ test("A new version of a Document in the Folder has the Mind's cited claims chec
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     contradictionWatchDelayMs: 0,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -294,7 +297,7 @@ for (const [first, then] of [
   test(`the question for contradictions follows the language switched to while it is open (${first} to ${then})`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
     await writeFile(join(sources, "Office.pdf"), OFFICE);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
     await bridge(window).cloudModel();

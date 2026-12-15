@@ -51,8 +51,6 @@ export const messages = {
   "documents.retryAction.many": "Retry {count} Documents",
   "documents.savedOutside": "These pages were saved, but not into the Folder you chose: {names}",
   "documents.savedOutside.each": "{name} ({folder})",
-  "documents.startMind": "Start a note from this Document",
-  "documents.startMind.many": "Start a note from these {count} Documents",
   "documents.status.extracting": "Extracting text…",
   "documents.status.failed": "Failed: {reason}",
   "documents.status.noText": "No text found",

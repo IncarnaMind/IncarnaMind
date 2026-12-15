@@ -52,8 +52,6 @@ export const messages = {
   "documents.retryAction.many": "重试 {count} 个文档",
   "documents.savedOutside": "这些网页已保存，但没有存入你选择的文件夹：{names}",
   "documents.savedOutside.each": "{name}（{folder}）",
-  "documents.startMind": "从此文档新建笔记",
-  "documents.startMind.many": "用这 {count} 个文档新建笔记",
   "documents.status.extracting": "正在提取文字…",
   "documents.status.failed": "失败：{reason}",
   "documents.status.noText": "未找到文字",

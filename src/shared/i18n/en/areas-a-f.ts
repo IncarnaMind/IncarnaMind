@@ -59,7 +59,6 @@ import { messages as errorMessages } from "./error";
 import { messages as eventBarMessages } from "./eventBar";
 import { messages as evidenceMessages } from "./evidence";
 import { messages as examplesMessages } from "./examples";
-import { messages as explainMessages } from "./explain";
 import { messages as exportMessages } from "./export";
 import { messages as feedbackMessages } from "./feedback";
 import { messages as figureMessages } from "./figure";
@@ -132,7 +131,6 @@ export const messages = {
   ...eventBarMessages,
   ...evidenceMessages,
   ...examplesMessages,
-  ...explainMessages,
   ...exportMessages,
   ...feedbackMessages,
   ...figureMessages,

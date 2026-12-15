@@ -81,7 +81,7 @@ import {
   type TabNotice,
   WINDOW_ID,
 } from "./layoutSlice";
-import { type LibraryBridge, mindToAskIn } from "./libraryBridges";
+import type { LibraryBridge } from "./libraryBridges";
 import type { WordsInLine } from "./lineNames";
 import { formatCount, folderName as linkedFolderName } from "./linkedFolders";
 import { isListedDocument } from "./meetingTranscript";
@@ -349,13 +349,6 @@ export interface AppState extends LayoutSlice {
   startQuestion(): void;
   /** Called once the Question asked for is started. */
   questionStarted(): void;
-  /**
-   * "Ask about this Folder" in the Library: a Question with the bridge's
-   * Search scope at the end of the most recent Mind (see `mindToAskIn`), or
-   * of a new Mind if there is none, with the cursor in it. A Question in a Mind
-   * already there is the note's own to undo.
-   */
-  askAbout(bridge: LibraryBridge): Promise<void>;
   /**
    * "Start a Mind from this Folder": a new Mind titled as the Library's
    * sheet, whose first Block is a Question with the bridge's Search scope.
@@ -1418,21 +1411,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     questionStarted: () => set({ questionToStart: null }),
-
-    async askAbout({ scope }) {
-      const { minds, layout } = get();
-      const mindId = mindToAskIn({
-        minds,
-        openMindId: currentMindIdOf(layout),
-        exampleMindIds: exampleMindIds(get()),
-      });
-      if (!mindId) {
-        await get().createMind({ startQuestion: true, scope });
-        return;
-      }
-      get().openMind(mindId);
-      set({ questionToStart: { mindId, scope } });
-    },
 
     // From a Folder as it is, the new Mind is the Folder's.
     startMindFrom: ({ kind, scope, title }) =>

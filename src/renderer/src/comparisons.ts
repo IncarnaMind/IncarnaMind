@@ -14,7 +14,7 @@ import type {
   Document,
   RunEstimate,
 } from "../../core/api";
-import { MAX_COMPARISON_DOCUMENTS } from "../../shared/comparisons";
+import { comparisonQuestionsOf, MAX_COMPARISON_DOCUMENTS } from "../../shared/comparisons";
 import { leftOutOfEvidence } from "../../shared/evidence";
 import { clientId } from "./clientId";
 import { startingChecks } from "./compareScope";
@@ -179,6 +179,18 @@ export async function startCompareDocuments(
     documentIds: startingIds(source, sheetDocuments(source, selected)),
     ...(questions && { questions }),
   });
+}
+
+export function startCompareWithColumns(
+  mindId: string,
+  afterBlockId: string,
+  attrs: Record<string, unknown>,
+): Promise<void> {
+  const questions = comparisonQuestionsOf(attrs).map((question) => ({
+    text: question.text,
+    ...(question.label && { label: question.label }),
+  }));
+  return startCompareDocuments(mindId, afterBlockId, questions);
 }
 
 export function chooseCompareSource(mindId: string, source: SheetSource): void {

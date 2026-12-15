@@ -1,3 +1,4 @@
+import { ownAiOnlyNow } from "../ownAiPanel";
 import { taskOffers } from "../taskActions";
 import { taskNow } from "../taskFocus";
 import { requestTaskMenu } from "../taskMenu";
@@ -13,6 +14,7 @@ export const taskCommands: readonly Command[] = [
     keywords: ["command.showTasks.keywords"],
     group: "open",
     reversible: true,
+    when: () => !ownAiOnlyNow(),
     run: requestTaskMenu,
   },
   {

@@ -124,9 +124,9 @@ describe("⌘K with something selected", () => {
   );
 
   test.each([
-    ["en", "note", "Start a note from these 2 Documents", "New note"],
+    ["en", "documents", "Delete 2 Documents", "Add Documents…"],
     ["en", "delete", "Delete 2 Documents", "Show Recently deleted"],
-    ["zh-CN", "笔记", "用这 2 个文档新建笔记", "新建笔记"],
+    ["zh-CN", "文档", "删除 2 个文档", "添加文档…"],
   ] as const)(
     "with Documents picked in the Library (%s), %s lists their own action first",
     (language, query, own, other) => {
@@ -141,14 +141,14 @@ describe("⌘K with something selected", () => {
   );
 
   test("with nothing selected, the closer match comes first, as before", () => {
-    // The Document in front is not a selection: New note keeps its place above its action.
+    // The Document in front is not a selection: New Folder keeps its place above its action.
     const onDocument = actions(
-      "note",
+      "folder",
       { selection: [], focus: { kind: "document", id: "d-1" }, surface: "palette" },
       "en",
     ).map((item) => item.name);
-    expect(onDocument.indexOf("New note")).toBeLessThan(
-      onDocument.indexOf("Start a note from this Document"),
+    expect(onDocument.indexOf("New Folder")).toBeLessThan(
+      onDocument.indexOf("New Folder with this Document"),
     );
     expect(keys("check", { selection: [], focus: aNote, surface: "palette" })[0]).toBe(
       "command:mind.check",
@@ -188,19 +188,19 @@ describe("⌘K with something selected", () => {
   );
 
   test.each([
-    ["en", "note"],
-    ["zh-CN", "笔记"],
+    ["en", "document"],
+    ["zh-CN", "文档"],
   ] as const)(
     "in the Library (%s), the row opened is no selection; one picked is, until Esc",
     (language, typed) => {
       const row = rowIn("library");
       const opened: ObjectRef = { kind: "document", id: "d-1" };
       useSelection.getState().choose("library", opened);
-      expect(firstFrom(row, typed, language)).toBe("command:mind.new");
+      expect(firstFrom(row, typed, language)).toBe("command:documents.add");
       useSelection.getState().extendTo("library", opened);
-      expect(firstFrom(row, typed, language)).toBe("command:document.startMind");
+      expect(firstFrom(row, typed, language)).toBe("command:document.ask");
       useSelection.getState().clear();
-      expect(firstFrom(row, typed, language)).toBe("command:mind.new");
+      expect(firstFrom(row, typed, language)).toBe("command:documents.add");
     },
   );
 
