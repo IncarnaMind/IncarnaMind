@@ -35,39 +35,23 @@ const paragraph = (id: string, ...content: JSONContent[]): JSONContent => ({
   content,
 });
 
-function countStatements<T>(run: () => Promise<T>): Promise<{ result: T; statements: number }> {
-  let statements = 0;
-  const origGet = StatementSync.prototype.get;
-  const origAll = StatementSync.prototype.all;
-  const origRun = StatementSync.prototype.run;
-  const spyGet = vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (
-    this: StatementSync,
-    ...args: unknown[]
-  ) {
-    statements++;
-    return origGet.apply(this, args as []);
-  });
-  const spyAll = vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (
-    this: StatementSync,
-    ...args: unknown[]
-  ) {
-    statements++;
-    return origAll.apply(this, args as []);
-  });
-  const spyRun = vi.spyOn(StatementSync.prototype, "run").mockImplementation(function (
-    this: StatementSync,
-    ...args: unknown[]
-  ) {
-    statements++;
-    return origRun.apply(this, args as []);
-  });
-  return run()
-    .then((result) => ({ result, statements }))
-    .finally(() => {
-      spyGet.mockRestore();
-      spyAll.mockRestore();
-      spyRun.mockRestore();
-    });
+async function countStatements<T>(
+  run: () => Promise<T>,
+): Promise<{ result: T; statements: number }> {
+  const spyGet = vi.spyOn(StatementSync.prototype, "get");
+  const spyAll = vi.spyOn(StatementSync.prototype, "all");
+  const spyRun = vi.spyOn(StatementSync.prototype, "run");
+  try {
+    const result = await run();
+    return {
+      result,
+      statements: spyGet.mock.calls.length + spyAll.mock.calls.length + spyRun.mock.calls.length,
+    };
+  } finally {
+    spyGet.mockRestore();
+    spyAll.mockRestore();
+    spyRun.mockRestore();
+  }
 }
 
 function insertBulkDocuments(
@@ -377,7 +361,7 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
       const before = await countStatements(() => core.saveCheckRecord(mind.id));
       expect(before.result.status).toBe("saved");
       if (before.result.status !== "saved") throw new Error("Expected saved");
-      const htmlBefore = printer.printed.at(-1)?.html ?? "";
+      const printedBefore = printer.printed.at(-1);
       const csvBefore = await readFile(before.result.file.path.replace(/\.pdf$/, ".csv"), "utf8");
 
       insertBulkDocuments(dataDir, 15_000, openFolder.id);
@@ -386,11 +370,12 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
       const after = await countStatements(() => core.saveCheckRecord(mind.id));
       expect(after.result.status).toBe("saved");
       if (after.result.status !== "saved") throw new Error("Expected saved");
-      const htmlAfter = printer.printed.at(-1)?.html ?? "";
+      const printedAfter = printer.printed.at(-1);
       const csvAfter = await readFile(after.result.file.path.replace(/\.pdf$/, ".csv"), "utf8");
 
       expect(after.statements).toBeLessThanOrEqual(before.statements + 5);
-      expect(htmlAfter).toBe(htmlBefore);
+      expect(printedBefore?.body).toContain("https://port.example/notice");
+      expect(printedAfter).toEqual(printedBefore);
       expect(csvAfter).toBe(csvBefore);
       expect(csvAfter).toContain("https://port.example/notice");
     } finally {
