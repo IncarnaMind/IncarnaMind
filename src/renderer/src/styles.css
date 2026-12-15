@@ -708,7 +708,7 @@
   .title-bar {
     -webkit-app-region: drag;
   }
-  .title-bar :is(button, input, select, textarea, a, [role="tab"]),
+  .title-bar :is(button, input, select, textarea, a, [role="tab"], .tab-slot),
   .pane-divider,
   .pane-divider::after,
   [popover],
@@ -890,6 +890,7 @@
   }
   /* 10px at each end: room for the shown tab's feet when it is first or last. */
   .tab-list {
+    position: relative;
     display: flex;
     flex: 0 1 auto;
     align-items: flex-end;
@@ -907,6 +908,11 @@
       display: none;
     }
   }
+  .tab-list-aria {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
   /* Fades out on a side where tabs are scrolled out of sight. */
   .tab-list[data-hidden-before] {
     mask-image: linear-gradient(to right, transparent, #000 32px);
@@ -923,33 +929,25 @@
       transparent
     );
   }
-  .tab {
+  .tab-slot {
     position: relative;
     display: flex;
     flex: 0 1 220px;
-    align-items: center;
+    align-items: flex-end;
     /* As well as the basis: the strip sizes to its tabs' widths, which would otherwise be their text's. */
     width: 220px;
     /* Its chrome and the start of its name (#905): the strip scrolls rather than shrink a tab past it. */
     min-width: calc(70px + var(--tab-label-min, 0px));
     height: 34px;
-    color: var(--color-ink-secondary);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
-    cursor: default;
-    outline: none;
-    user-select: none;
     touch-action: none;
 
-    &[aria-selected="true"] {
+    &[data-selected] {
       z-index: 1;
       /* Its title stays readable while the others shrink. */
       min-width: max(min(132px, 100%), calc(70px + var(--tab-label-min, 0px)));
       height: 32px;
-      border-radius: 10px 10px 0 0;
-      background: var(--color-sheet);
-      /* The same in every group, as Chrome's (#1100): the caret shows which group the User is in. */
-      color: var(--color-ink);
     }
     /* A 1px divider on a tab's right edge; hidden by the tab pointed at, on both its sides. */
     &[data-divider]::after {
@@ -961,18 +959,38 @@
       width: 1px;
       background: var(--color-tab-divider);
     }
-    &[data-divider]:is(:hover, :has(+ .tab:hover))::after {
+    &[data-divider]:is(:hover, :has(+ .tab-slot:hover))::after {
       display: none;
     }
     &[data-dragging] {
       opacity: 0.45;
     }
   }
+  .tab {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    color: var(--color-ink-secondary);
+    cursor: default;
+    outline: none;
+    user-select: none;
+
+    &[aria-selected="true"] {
+      border-radius: 10px 10px 0 0;
+      background: var(--color-sheet);
+      /* The same in every group, as Chrome's (#1100): the caret shows which group the User is in. */
+      color: var(--color-ink);
+    }
+  }
   /*
    * Set by useTabStripFit where the shown tab and a part of the names hidden beside it don't fit:
    * the shown tab gives up the start of its name and keeps the 132px the design gives it.
    */
-  .tab-list[data-squeezed] > .tab[aria-selected="true"] {
+  .tab-list[data-squeezed] > .tab-slot[data-selected] {
     min-width: min(132px, var(--tab-room));
   }
   /*
@@ -989,14 +1007,14 @@
     min-width: 0;
     height: 28px;
     margin: 2px 4px 4px;
-    padding: 0 4px 0 8px;
+    padding: 0 calc(var(--tab-tail-w, 18px) + 12px) 0 8px;
     border-radius: 8px;
   }
   .tab[aria-selected="true"] .tab-inner {
     align-self: stretch;
     height: auto;
     margin: 0;
-    padding: 0 8px 4px 12px;
+    padding: 0 calc(var(--tab-tail-w, 18px) + 16px) 4px 12px;
     border-radius: 10px 10px 0 0;
   }
   /* The tab is the keyboard stop; its shape shows the focus. */
@@ -1004,11 +1022,30 @@
     outline: 2px solid var(--color-accent);
     outline-offset: -2px;
   }
-  .tab:not([aria-selected="true"]):hover .tab-inner {
+  .tab-slot:not([data-selected]):hover .tab-inner {
     background: var(--color-tab-hover);
   }
-  .tab:not([aria-selected="true"]):active .tab-inner {
+  .tab-slot:not([data-selected]):active .tab-inner {
     background: var(--color-tab-press);
+  }
+  .tab-tail {
+    position: absolute;
+    top: 2px;
+    right: 8px;
+    bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: default;
+    user-select: none;
+    pointer-events: none;
+
+    > * {
+      pointer-events: auto;
+    }
+  }
+  .tab-slot[data-selected] > .tab-tail {
+    top: 0;
   }
   /* The shown tab's feet: 10px concave curves outside its bottom corners, in the sheet. */
   .tab-foot {
@@ -1087,8 +1124,10 @@
     font-style: italic;
   }
   .tab-rename {
-    flex: 1 1 auto;
-    min-width: 0;
+    position: absolute;
+    top: 5px;
+    right: calc(var(--tab-tail-w, 18px) + 16px);
+    left: 36px;
     height: 22px;
     padding: 0 4px;
     border: 1px solid var(--color-accent);
@@ -1099,6 +1138,9 @@
     font-weight: 400;
     outline: none;
     user-select: text;
+  }
+  .tab-slot[data-selected] > .tab-rename {
+    top: 3px;
   }
   /* ✕ (or a pinned tab's pin), round and 18px: always on the shown tab; on the others while pointed at or focused. */
   .tab-close {
@@ -1118,7 +1160,14 @@
       color: var(--color-ink);
     }
   }
-  .tab:is([aria-selected="true"], [data-pinned], :hover, :focus-visible) .tab-close {
+  .tab-slot:is(
+      [data-selected],
+      [data-pinned],
+      :hover,
+      :has(> .tab:focus-visible),
+      :has(.tab-close:focus-visible)
+    )
+    .tab-close {
     opacity: 1;
   }
   /* The menu's button, out of sight at the tab's foot: a right-click opens the menu under the tab. */

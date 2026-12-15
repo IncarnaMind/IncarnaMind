@@ -137,70 +137,79 @@ function RecentRow({
             : "hover:bg-frame has-[:focus-visible]:bg-frame"
       } ${dragged ? draggedRowClass : ""}`}
     >
-      {rename.renaming ? (
-        <span className="flex min-w-0 flex-1 items-center gap-3 px-2">
-          <MindLineIcon className="shrink-0 text-ink-meta" />
-          <InlineName
-            value={mind.title}
-            label={t("mind.renameLabel", { title })}
-            placeholder={title}
-            clearable
-            {...rename.field((name) => useAppStore.getState().renameMind(mind.id, name))}
-          />
-        </span>
-      ) : (
-        <button
-          type="button"
-          ref={rename.nameProps.ref}
-          data-row-main
-          data-testid="home-recent-open"
-          title={title}
-          onClick={homeClick(select, () => openMind(mind.id))}
-          {...onMiddleClick(() => openMind(mind.id, { behind: true }))}
-          onKeyDown={rename.nameProps.onKeyDown}
-          className="flex min-h-[52px] min-w-0 flex-1 items-center gap-3 rounded-sm py-1.5 pr-1 pl-2 text-left -outline-offset-2"
-        >
-          <MindLineIcon className="shrink-0 text-ink-meta" />
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span data-testid="row-text" className="truncate text-ink">
-              {title}
-            </span>
-            {state ? (
-              <span
-                data-testid="home-recent-state"
-                data-state={state.kind}
-                data-tone={state.tone}
-                className="home-recent-state truncate text-ui leading-[18px]"
-              >
-                {stateLine(state, exportedWord, t, language)}
+      {/* biome-ignore lint/a11y/useSemanticElements: a cell of a flex grid row, not a table cell. */}
+      {/* biome-ignore lint/a11y/useFocusableInteractive: its name button takes the focus. */}
+      <div role="gridcell" className="flex min-w-0 flex-1 items-center">
+        {rename.renaming ? (
+          <span className="flex min-w-0 flex-1 items-center gap-3 px-2">
+            <MindLineIcon className="shrink-0 text-ink-meta" />
+            <InlineName
+              value={mind.title}
+              label={t("mind.renameLabel", { title })}
+              placeholder={title}
+              clearable
+              {...rename.field((name) => useAppStore.getState().renameMind(mind.id, name))}
+            />
+          </span>
+        ) : (
+          <button
+            type="button"
+            ref={rename.nameProps.ref}
+            data-row-main
+            data-testid="home-recent-open"
+            title={title}
+            onClick={homeClick(select, () => openMind(mind.id))}
+            {...onMiddleClick(() => openMind(mind.id, { behind: true }))}
+            onKeyDown={rename.nameProps.onKeyDown}
+            className="flex min-h-[52px] min-w-0 flex-1 items-center gap-3 rounded-sm py-1.5 pr-1 pl-2 text-left -outline-offset-2"
+          >
+            <MindLineIcon className="shrink-0 text-ink-meta" />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span data-testid="row-text" className="truncate text-ink">
+                {title}
               </span>
-            ) : (
-              snippet && (
+              {state ? (
                 <span
-                  data-testid="home-recent-snippet"
-                  className="truncate text-ui leading-[18px] text-ink-meta"
+                  data-testid="home-recent-state"
+                  data-state={state.kind}
+                  data-tone={state.tone}
+                  className="home-recent-state truncate text-ui leading-[18px]"
                 >
-                  {snippet}
+                  {stateLine(state, exportedWord, t, language)}
                 </span>
-              )
-            )}
-          </span>
-          <span
-            data-testid="home-recent-folder"
-            className="max-w-[180px] min-w-0 shrink truncate text-right text-ui text-ink-meta @max-[760px]/home:hidden"
-          >
-            {folder}
-          </span>
-          <span
-            data-testid="home-recent-time"
-            className="w-[76px] shrink-0 text-right text-ui whitespace-nowrap text-ink-meta @max-[480px]/home:hidden"
-          >
-            {timeAgo(new Date(mind.updatedAt), now, language, t)}
-          </span>
-        </button>
-      )}
+              ) : (
+                snippet && (
+                  <span
+                    data-testid="home-recent-snippet"
+                    className="truncate text-ui leading-[18px] text-ink-meta"
+                  >
+                    {snippet}
+                  </span>
+                )
+              )}
+            </span>
+            <span
+              data-testid="home-recent-folder"
+              className="max-w-[180px] min-w-0 shrink truncate text-right text-ui text-ink-meta @max-[760px]/home:hidden"
+            >
+              {folder}
+            </span>
+            <span
+              data-testid="home-recent-time"
+              className="w-[76px] shrink-0 text-right text-ui whitespace-nowrap text-ink-meta @max-[480px]/home:hidden"
+            >
+              {timeAgo(new Date(mind.updatedAt), now, language, t)}
+            </span>
+          </button>
+        )}
+      </div>
       {!rename.renaming && (
-        <div className="shrink-0 pr-1 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+        // biome-ignore lint/a11y/useSemanticElements: a cell of a flex grid row, not a table cell.
+        // biome-ignore lint/a11y/useFocusableInteractive: its menu button takes the focus when opened.
+        <div
+          role="gridcell"
+          className="shrink-0 pr-1 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100"
+        >
           <ObjectMenu
             target={object}
             label={t("mind.more", { title })}

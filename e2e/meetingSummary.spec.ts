@@ -366,7 +366,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await afterShot("source");
       const sourceTab = window.getByTestId("document-tab");
       await expect(sourceTab).toHaveCount(1);
-      await pointAndClick(window, sourceTab.getByTestId("tab-close"));
+      await pointAndClick(window, sourceTab.locator("..").getByTestId("tab-close"));
       await expect(sourceTab).toHaveCount(0);
 
       await settleFirstFill(window);
@@ -763,7 +763,7 @@ for (const [language, request, reply] of [
         .poll(async () => (await mark.allTextContents()).join("").replace(/\s/g, ""))
         .toBe(reply.replace(/\s/g, ""));
       const sourceTab = window.getByTestId("document-tab");
-      await pointAndClick(window, sourceTab.getByTestId("tab-close"));
+      await pointAndClick(window, sourceTab.locator("..").getByTestId("tab-close"));
       await expect(sourceTab).toHaveCount(0);
       if ((await disclosure.getAttribute("aria-expanded")) !== "true")
         await pointAndClick(window, disclosure);

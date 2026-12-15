@@ -472,7 +472,7 @@ test("All's Made by AI shows one item per thing however many versions, updates l
     const tabs = (which = "") => window.locator(`[role="tab"][data-tab-id]${which}`);
     const closeTabs = async (which: string) => {
       for (let left = await tabs(which).count(); left > 0; left--) {
-        await pointAndClick(window, tabs(which).first().getByTestId("tab-close"));
+        await pointAndClick(window, tabs(which).first().locator("..").getByTestId("tab-close"));
         await expect(tabs(which)).toHaveCount(left - 1);
       }
     };

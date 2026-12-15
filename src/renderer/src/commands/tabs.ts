@@ -29,7 +29,8 @@ interface Target {
 
 /** The tab the keyboard is on, if it is on one. */
 const keyboardTab = () =>
-  document.activeElement?.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId;
+  document.activeElement?.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId ??
+  document.activeElement?.closest<HTMLElement>("[data-tab-slot]")?.dataset.tabSlot;
 
 function targetOf(ctx: CommandContext): Target | null {
   const { layout } = useAppStore.getState();

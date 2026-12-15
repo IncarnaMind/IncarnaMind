@@ -11,7 +11,7 @@ function anchorFor(ctx: CommandContext, mindId: string): HTMLButtonElement | nul
   return (
     own ||
     buttonAt(
-      `[role="tab"][aria-selected="true"][data-mind-id="${CSS.escape(mindId)}"] [data-object-menu]`,
+      `.tab-slot:has(> [role="tab"][aria-selected="true"][data-mind-id="${CSS.escape(mindId)}"]) [data-object-menu]`,
     )
   );
 }

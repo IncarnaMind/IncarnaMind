@@ -74,7 +74,10 @@ const secondsOf = (time: string | null) =>
   (time ?? "").split(":").reduce((total, part) => total * 60 + Number(part), 0);
 
 const tabTime = (window: Page, mindId: string) =>
-  window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`).getByTestId("mind-tab-time");
+  window
+    .locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`)
+    .locator("..")
+    .getByTestId("mind-tab-time");
 
 /** Stop at the control, then wait until the Transcript is saved to its file again. */
 async function stopAndSave(window: Page, meetingId: string): Promise<Meeting> {

@@ -40,7 +40,8 @@ export async function dismissNotice(window: Page): Promise<void> {
 /** Closes the Documents opened beside the Mind, and the card and the notice that follow them. */
 export async function clearAside(window: Page): Promise<void> {
   const tabs = window.getByTestId("document-tab");
-  while ((await tabs.count()) > 0) await tabs.first().getByTestId("tab-close").click();
+  while ((await tabs.count()) > 0)
+    await tabs.first().locator("..").getByTestId("tab-close").click();
   await window.keyboard.press("Escape");
   // A click on nothing puts away the Citation's card, which Esc leaves open. Only then: with the
   // sidebar folded the click lands on whatever its rows are under it.

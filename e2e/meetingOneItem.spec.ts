@@ -167,7 +167,8 @@ test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Not
       transcriptId,
     );
   const noteTab = window.getByTestId("mind-tab").first();
-  const tabRows = () => transcriptRows(window, noteTab, noteTab.getByTestId("tab-actions"));
+  const tabRows = () =>
+    transcriptRows(window, noteTab, noteTab.locator("..").getByTestId("tab-actions"));
   await pointAndClick(
     window,
     (await tabRows()).getByRole("menuitem", { name: "Don’t cite the Transcript" }),

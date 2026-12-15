@@ -399,7 +399,7 @@ test("hidden and closed tab orders including tab closed after write 1", async ()
       await openKestrelNote(window, otherNote);
       if (row.how === "close") {
         const tab = window.getByRole("tab", { name: new RegExp(title) }).first();
-        await pointAndClick(window, tab.getByTestId("tab-close"));
+        await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
         await expect(window.getByRole("tab", { name: new RegExp(title) })).toHaveCount(0);
       }
       for (const step of row.steps) {

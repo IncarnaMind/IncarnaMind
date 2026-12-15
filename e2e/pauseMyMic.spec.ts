@@ -478,7 +478,7 @@ test("the Transcript sheet's foot never wraps: from 1,600 px down to 900 px, in 
         await openMeetingSheet(window);
       }
       if (!beside && (await besideTabs.count()) > 0) {
-        await pointAndClick(window, besideTabs.first().getByTestId("tab-close"));
+        await pointAndClick(window, besideTabs.first().locator("..").getByTestId("tab-close"));
       }
       await expect(besideTabs).toHaveCount(beside ? 1 : 0);
       for (let width = 1600; width >= 900; width -= 50) {

@@ -151,7 +151,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     await pointAndClick(
       window,
-      window.getByRole("tab", { selected: true }).getByTestId("tab-close"),
+      window.getByRole("tab", { selected: true }).locator("..").getByTestId("tab-close"),
     );
 
     await expect(editor).toBeVisible();
@@ -186,7 +186,10 @@ test("a Citation far down a long note is in view, with its card, when the note c
   const card = window.getByTestId("citation-card");
   await pointAndClick(window, card.getByTestId("citation-open"));
   await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
-  await pointAndClick(window, window.getByRole("tab", { selected: true }).getByTestId("tab-close"));
+  await pointAndClick(
+    window,
+    window.getByRole("tab", { selected: true }).locator("..").getByTestId("tab-close"),
+  );
 
   await expect(card).toBeVisible();
   await expect(chip).toBeInViewport({ ratio: 1 });

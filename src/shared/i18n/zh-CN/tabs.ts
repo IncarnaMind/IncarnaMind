@@ -33,6 +33,7 @@ export const messages = {
   "tabs.notice.pinned": "“{title}”已置顶：可从标签页菜单关闭，或先取消置顶。",
   "tabs.pinned": "{title} · 已置顶在这一栏最左侧",
   "tabs.preview": "{title} · 预览：打开下一个时会替换它。双击即可保留",
+  "tabs.recordingTime": "{status} {time}",
   "tabs.resize": "调整各栏宽度：← 和 → 也可移动；双击可让各栏等宽",
   "tabs.split": "向右拆分（{shortcut}）",
   "tabs.tabMenu": "“{title}”的更多操作",
