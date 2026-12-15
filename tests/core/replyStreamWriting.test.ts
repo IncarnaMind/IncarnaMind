@@ -1352,4 +1352,244 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     );
     expect(end.reply).not.toContain("Ferries carried 212,000 passengers.");
   });
+
+  // protects=when a writing is cut off by Stop, a deleted Note, lost access, or Local mode, none of the written text leaks into the reply whether the program ends finished or failed (#4392); fails_when=cut-off written text appears in the request reply
+  it("never leaks written text into the reply on Stop, deleted Note, lost access, or Local mode (finished or failed end)", async () => {
+    const causes = ["deleteMind", "lostAccess", "localMode", "stop"] as const;
+    const endKinds = ["finished", "failed"] as const;
+
+    for (const cause of causes) {
+      for (const endKind of endKinds) {
+        const midStream = gate();
+        const acted = gate();
+        const env = await setupEnv(
+          async (agent, request) => {
+            const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+            const read = structured<{ version: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+            );
+            structured(
+              await agent.callTool({
+                name: "start_writing",
+                arguments: { mindId, paragraph: "¶1+", version: read.version },
+              }),
+            );
+            request.progress?.({ kind: "said", text: "Half of the writing" });
+            midStream.reached();
+            await acted.shut;
+            request.progress?.({ kind: "said", text: "Half of the writing and the rest of it." });
+            return endKind === "finished"
+              ? { kind: "finished", reply: "Half of the writing and the rest of it." }
+              : { kind: "failed", reason: "other" };
+          },
+          { conversationFiles: true, client: "claude-code" },
+        );
+
+        const otherFolder = await env.core.createLibraryGroup({ name: "Other", description: "" });
+        const mind = await env.core.createMind({
+          title: `${cause}-${endKind}`,
+          folderId: env.folder.id,
+        });
+        const client = await connectToMind(env.core, mind.id);
+        await writeMind(client, [note("Baseline line.")]);
+        await client.settled();
+        client.doc.destroy();
+
+        const start = await env.core.askInNote({
+          mindId: mind.id,
+          pairingId: env.pairing.id,
+          words: "Write a paragraph",
+        });
+        await midStream.at;
+
+        if (cause === "deleteMind") {
+          await env.core.deleteMind(mind.id);
+        } else if (cause === "lostAccess") {
+          await env.core.updateAgent(env.pairing.id, { folderIds: [otherFolder.id] });
+        } else if (cause === "localMode") {
+          await env.core.setLocalOnly(true);
+        } else if (cause === "stop" && start.kind === "started") {
+          await env.core.stopInNote(start.conversationId);
+        }
+        acted.open();
+
+        const end = await env.waitEnd(start);
+        expect(end.reply, `${cause}/${endKind}`).toBe("");
+        expect(end.applied, `${cause}/${endKind}`).toEqual([]);
+        expect(await env.core.noteDrafts(), `${cause}/${endKind}`).toEqual([]);
+        if (cause === "stop") {
+          expect(end.state, `${cause}/${endKind}`).toBe("stopped");
+        } else {
+          expect(end.state, `${cause}/${endKind}`).toBe("failed");
+        }
+      }
+    }
+  });
+
+  // protects=a Note bumped to a newer content schema before landing ends failed with no text kept, never landed with the generic fallback line (#4392); fails_when=newer-schema refusal lands with a fallback reply
+  it("fails with no kept text when the Note moves to a newer content schema before landing", async () => {
+    const midStream = gate();
+    const bumped = gate();
+    const env = await setupEnv(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      structured(
+        await agent.callTool({
+          name: "start_writing",
+          arguments: { mindId, paragraph: "¶1+", version: read.version },
+        }),
+      );
+      request.progress?.({ kind: "said", text: "Text for a newer schema note." });
+      midStream.reached();
+      await bumped.shut;
+      return { kind: "finished", reply: "Text for a newer schema note." };
+    });
+
+    const mind = await env.core.createMind({ title: "Newer schema", folderId: env.folder.id });
+    const client = await connectToMind(env.core, mind.id);
+    await writeMind(client, [note("Original line.")]);
+    await client.settled();
+
+    const start = await env.core.askInNote({
+      mindId: mind.id,
+      pairingId: env.pairing.id,
+      words: "Add more",
+    });
+    await midStream.at;
+    client.doc.transact(() => {
+      client.doc
+        .getMap(MIND_SETTINGS_FIELD)
+        .set(CONTENT_SCHEMA_VERSION_KEY, CONTENT_SCHEMA_VERSION + 1);
+    });
+    await client.settled();
+    bumped.open();
+
+    const end = await env.waitEnd(start);
+    client.doc.destroy();
+
+    expect(end.state).toBe("failed");
+    expect(end.reply).toBe("");
+    expect(end.applied).toEqual([]);
+    expect(await env.core.noteDrafts()).toEqual([]);
+  });
+
+  // protects=written text is removed from final replies by position in the reply stream, preserving repeated words in closing sentences and handling Chinese text with no whitespace around it (#4392); fails_when=later closing words are eaten or Chinese written text leaks into the reply
+  it("removes written text by stream position without eating closing words or leaving Chinese text behind", async () => {
+    const cases: {
+      name: string;
+      preSaid?: string;
+      written: string;
+      postTool?: boolean;
+      postSaid?: string;
+      finalReply: string;
+      expectedReply: string;
+    }[] = [
+      {
+        name: "word repeated in closing sentence",
+        preSaid: "Intro words.",
+        written: "Summary",
+        postTool: true,
+        postSaid: "The Summary above covers the year.",
+        finalReply: "Intro words.\n\nSummary\n\nThe Summary above covers the year.",
+        expectedReply: "Intro words.\n\nThe Summary above covers the year.",
+      },
+      {
+        name: "written sentence quoted in joined closing remark",
+        written: "Ferries carried 212,000 passengers.",
+        postTool: true,
+        postSaid: "As I said: Ferries carried 212,000 passengers. That is all.",
+        finalReply:
+          "Ferries carried 212,000 passengers.\n\nAs I said: Ferries carried 212,000 passengers. That is all.",
+        expectedReply: "As I said: Ferries carried 212,000 passengers. That is all.",
+      },
+      {
+        name: "written sentence quoted in closing-only reply",
+        written: "Ferries carried 212,000 passengers.",
+        postTool: true,
+        postSaid: "As I said: Ferries carried 212,000 passengers. That is all.",
+        finalReply: "As I said: Ferries carried 212,000 passengers. That is all.",
+        expectedReply: "As I said: Ferries carried 212,000 passengers. That is all.",
+      },
+      {
+        name: "Chinese text with no whitespace around the writing",
+        preSaid: "我写好了：",
+        written: "渡轮全年运送了乘客。",
+        postTool: true,
+        postSaid: "请查看。",
+        finalReply: "我写好了：渡轮全年运送了乘客。请查看。",
+        expectedReply: "我写好了：请查看。",
+      },
+      {
+        name: "markdown heading block in joined reply",
+        preSaid: "Checked the harbour log.",
+        written: "## Summary\n\nFerries carried 212,000 passengers.",
+        postTool: true,
+        postSaid: "Done.",
+        finalReply:
+          "Checked the harbour log.\n\n## Summary\n\nFerries carried 212,000 passengers.\n\nDone.",
+        expectedReply: "Checked the harbour log.\n\nDone.",
+      },
+      {
+        name: "Chinese separated by blank lines",
+        preSaid: "已查看记录。",
+        written: "渡轮全年运送了 212,000 名乘客。",
+        postTool: true,
+        postSaid: "如需补充请告诉我。",
+        finalReply: "已查看记录。\n\n渡轮全年运送了 212,000 名乘客。\n\n如需补充请告诉我。",
+        expectedReply: "已查看记录。\n\n如需补充请告诉我。",
+      },
+      {
+        name: "short word Yes against Yes, I wrote it.",
+        written: "Yes",
+        postTool: true,
+        postSaid: "Yes, I wrote it.",
+        finalReply: "Yes, I wrote it.",
+        expectedReply: "Yes, I wrote it.",
+      },
+      {
+        name: "short word Yes joined before Yes, I wrote it.",
+        written: "Yes",
+        postTool: true,
+        postSaid: "Yes, I wrote it.",
+        finalReply: "Yes\n\nYes, I wrote it.",
+        expectedReply: "Yes, I wrote it.",
+      },
+    ];
+
+    for (const tc of cases) {
+      const env = await setupEnv(
+        async (agent, request) => {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          if (tc.preSaid) request.progress?.({ kind: "said", text: tc.preSaid });
+          structured(
+            await agent.callTool({
+              name: "start_writing",
+              arguments: { mindId, paragraph: "¶0+" },
+            }),
+          );
+          request.progress?.({ kind: "said", text: tc.written });
+          if (tc.postTool) {
+            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } });
+          }
+          if (tc.postSaid) request.progress?.({ kind: "said", text: tc.postSaid });
+          return { kind: "finished", reply: tc.finalReply };
+        },
+        { conversationFiles: true, client: "claude-code" },
+      );
+
+      const mind = await env.core.createMind({ title: tc.name, folderId: env.folder.id });
+      const end = await env.waitEnd(
+        await env.core.askInNote({
+          mindId: mind.id,
+          pairingId: env.pairing.id,
+          words: "Write it",
+        }),
+      );
+      expect(end.state, tc.name).toBe("landed");
+      expect(end.applied.length, tc.name).toBeGreaterThan(0);
+      expect(end.reply, tc.name).toBe(tc.expectedReply);
+    }
+  });
 });

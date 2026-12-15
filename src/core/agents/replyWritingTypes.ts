@@ -39,6 +39,11 @@ export interface ReplyWritingTurn {
   keptYours: boolean;
 }
 
+export interface ReplySegment {
+  readonly kind: "prose" | "writing";
+  text: string;
+}
+
 export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   readonly of: TTurn;
   readonly callId: string;
@@ -50,6 +55,7 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   readonly replyBeforeStart: string;
   readonly seenToolIdsAtStart: ReadonlySet<string>;
   readonly seenOwnIdsAtStart: ReadonlySet<string>;
+  readonly segment: ReplySegment;
   segmentText: string;
   chunks: string[];
   receivedSaid: boolean;
@@ -60,9 +66,10 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
 export interface TurnReplyWritingState {
   used: boolean;
   endedInWriting: boolean;
+  abortedInWriting: boolean;
   suppressEndReply: boolean;
   landingFailed: boolean;
-  readonly consumedTexts: Set<string>;
+  readonly segments: ReplySegment[];
   readonly fallbackReplies: string[];
   readonly landedByMind: Map<string, ReplyWritingLandedVersion>;
   readonly seenToolIds: Set<string>;
@@ -73,9 +80,10 @@ export interface TurnReplyWritingState {
 export const emptyReplyWritingState = (): TurnReplyWritingState => ({
   used: false,
   endedInWriting: false,
+  abortedInWriting: false,
   suppressEndReply: false,
   landingFailed: false,
-  consumedTexts: new Set(),
+  segments: [],
   fallbackReplies: [],
   landedByMind: new Map(),
   seenToolIds: new Set(),
@@ -92,12 +100,13 @@ const NO_FALLBACK_PROBLEMS: ReadonlySet<AgentProblem> = new Set([
   "no-folders",
   "read-only",
   "local-mode",
+  "failed",
 ]);
 
 /**
  * Returns the localized plain notice line when a refused landing should keep the written text as
  * the request's reply instead of losing it, or `null` for Stop, deleted Note, lost access,
- * read-only, Local mode, or unexpected non-refusal failures (#4392).
+ * read-only, newer schema, Local mode, or unexpected failures (#4392).
  */
 export function replyFallbackNotice(
   error: unknown,
@@ -118,40 +127,103 @@ export function replyFallbackNotice(
   return t("agents.propose.replyFallbackOther");
 }
 
-const isBoundary = (text: string, index: number): boolean =>
-  index < 0 || index >= text.length || /\s/.test(text[index] ?? "");
+const GLUE_PUNCT = /[\s：:，,。！？；—\-(（[]/;
 
-/**
- * Removes written reply runs from a final (possibly joined) reply wherever each stands as a whole
- * whitespace-delimited run, preserving surrounding words (#4392).
- */
-export function stripConsumedRuns(reply: string, consumed: ReadonlySet<string>): string {
-  let out = reply.trim();
-  if (out === "" || consumed.size === 0) return out;
-  const sorted = [...consumed].filter((text) => text !== "").sort((a, b) => b.length - a.length);
-  for (const run of sorted) {
-    let from = 0;
-    while (from <= out.length) {
-      const idx = out.indexOf(run, from);
-      if (idx === -1) break;
-      const endIdx = idx + run.length;
-      if (isBoundary(out, idx - 1) && isBoundary(out, endIdx)) {
-        const before = out.slice(0, idx).replace(/[ \t]+$/, "");
-        const after = out.slice(endIdx).replace(/^[ \t]+/, "");
-        if (before === "") out = after.replace(/^\n+/, "");
-        else if (after === "") out = before.replace(/\n+$/, "");
-        else {
-          const hadBreak = before.endsWith("\n") || after.startsWith("\n");
-          out = `${before.replace(/\n+$/, "")}${hadBreak ? "\n\n" : " "}${after.replace(/^\n+/, "")}`;
-        }
-        from = Math.max(0, before.length);
-      } else {
-        from = idx + 1;
-      }
+function spliceRemovedRanges(
+  text: string,
+  removals: readonly { start: number; end: number }[],
+): string {
+  let out = text;
+  for (let i = removals.length - 1; i >= 0; i -= 1) {
+    const range = removals[i];
+    if (!range) continue;
+    const before = out.slice(0, range.start);
+    const after = out.slice(range.end);
+    if (before.trim() === "") {
+      out = after.replace(/^\s+/, "");
+    } else if (after.trim() === "") {
+      out = before.replace(/\s+$/, "");
+    } else if (before.endsWith("\n") || after.startsWith("\n")) {
+      const sep =
+        before.endsWith("\n\n") ||
+        after.startsWith("\n\n") ||
+        (before.endsWith("\n") && after.startsWith("\n"))
+          ? "\n\n"
+          : "\n";
+      out = `${before.replace(/\n+$/, "")}${sep}${after.replace(/^\n+/, "")}`;
+    } else {
+      out = `${before}${after}`;
     }
   }
   return out.replace(/\n{3,}/g, "\n\n").trim();
 }
+
+/**
+ * Removes each written segment at its recorded position in the reply stream (at most once per
+ * writing), leaving earlier and later prose — including closing sentences that repeat words from
+ * the writing — untouched (#4392).
+ */
+export function stripWrittenSegments(reply: string, segments: readonly ReplySegment[]): string {
+  const raw = reply.trim();
+  if (raw === "") return "";
+  const nonEmpty = segments
+    .map((seg) => ({ kind: seg.kind, text: seg.text.trim() }))
+    .filter((seg) => seg.text !== "");
+  const lastWriteIdx = nonEmpty.findLastIndex((seg) => seg.kind === "writing");
+  if (lastWriteIdx === -1) return raw;
+
+  const postProse = nonEmpty
+    .slice(lastWriteIdx + 1)
+    .filter((seg) => seg.kind === "prose")
+    .map((seg) => seg.text);
+  if (
+    postProse.length > 0 &&
+    (raw === postProse.at(-1) ||
+      raw === postProse.join("\n\n") ||
+      raw === postProse.join("\n") ||
+      raw === postProse.join(""))
+  ) {
+    return raw;
+  }
+
+  let pos = 0;
+  const removals: { start: number; end: number }[] = [];
+  for (let i = 0; i < nonEmpty.length; i += 1) {
+    const seg = nonEmpty[i];
+    if (!seg) continue;
+    if (seg.kind === "prose") {
+      const idx = raw.indexOf(seg.text, pos);
+      if (idx !== -1) pos = idx + seg.text.length;
+      continue;
+    }
+    const nextProse = nonEmpty.slice(i + 1).find((each) => each.kind === "prose")?.text ?? null;
+    let searchFrom = pos;
+    while (searchFrom <= raw.length) {
+      const idx = raw.indexOf(seg.text, searchFrom);
+      if (idx === -1) break;
+      const endIdx = idx + seg.text.length;
+      const immediatelyAfterAnchor = raw.slice(pos, idx).trim() === "";
+      const lineOrEndBefore = idx === 0 || raw[idx - 1] === "\n";
+      const lineOrEndAfter = endIdx === raw.length || raw[endIdx] === "\n";
+      const followedByNextProse =
+        nextProse !== null && raw.slice(endIdx).trimStart().startsWith(nextProse);
+      const valid =
+        (lineOrEndBefore && lineOrEndAfter) ||
+        (immediatelyAfterAnchor && (pos > 0 || followedByNextProse || lineOrEndAfter)) ||
+        (followedByNextProse &&
+          (lineOrEndBefore || pos > 0 || GLUE_PUNCT.test(raw[idx - 1] ?? "")));
+      if (valid) {
+        removals.push({ start: idx, end: endIdx });
+        pos = endIdx;
+        break;
+      }
+      searchFrom = idx + 1;
+    }
+  }
+  return removals.length === 0 ? raw : spliceRemovedRanges(raw, removals);
+}
+
+const NO_REPLY_PROBLEMS: ReadonlySet<string> = new Set(["read-only", "access", "local-mode"]);
 
 export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
   enabled: boolean,
@@ -174,10 +246,18 @@ export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
         ? ""
         : of.written.trim();
   if (!enabled || !state?.used) return fallback;
-  if (end.kind !== "finished") {
-    return appendFallbacks(problem === "read-only" ? "" : of.written.trim());
+  if (
+    state.abortedInWriting ||
+    state.landingFailed ||
+    outcomeState === "stopped" ||
+    (problem != null && NO_REPLY_PROBLEMS.has(problem))
+  ) {
+    return outcomeState === "stopped" || problem === "read-only" ? "" : of.written.trim();
   }
-  const stripped = stripConsumedRuns(end.reply, state.consumedTexts);
+  if (end.kind !== "finished") {
+    return appendFallbacks(of.written.trim());
+  }
+  const stripped = stripWrittenSegments(end.reply, state.segments);
   if (state.endedInWriting || state.suppressEndReply) {
     const base = stripped !== "" ? stripped : of.written.trim();
     return appendFallbacks(base);

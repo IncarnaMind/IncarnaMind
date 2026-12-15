@@ -5,6 +5,7 @@ import type { OwnAiProgress } from "./ownAiProgress";
 import {
   type ActiveReplyWriting,
   emptyReplyWritingState,
+  type ReplySegment,
   type ReplyWritingHears,
   type ReplyWritingStart,
   type ReplyWritingTurn,
@@ -85,8 +86,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     const state = stateOf(entry.of);
     const fullText = entry.chunks.join("");
     const trimmed = fullText.trim();
-    if (entry.segmentText.trim() !== "") state.consumedTexts.add(entry.segmentText.trim());
-    if (trimmed !== "") state.consumedTexts.add(trimmed);
+    entry.segment.text = trimmed;
     state.suppressEndReply = true;
     if (trimmed === "" || deps.isStopped()) {
       deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
@@ -145,6 +145,8 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     const state = stateOf(of);
     state.used = true;
     state.endedInWriting = false;
+    const segment: ReplySegment = { kind: "writing", text: "" };
+    state.segments.push(segment);
     active = {
       of,
       callId: start.callId,
@@ -156,6 +158,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       replyBeforeStart: of.written,
       seenToolIdsAtStart: new Set(state.seenToolIds),
       seenOwnIdsAtStart: new Set(state.seenOwnIds),
+      segment,
       segmentText: "",
       chunks: [],
       receivedSaid: false,
@@ -186,8 +189,11 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       if (!deps.enabled) return false;
       const entry = active;
       if (!entry || entry.of !== of) {
-        const state = byTurn.get(of);
-        if (state) state.suppressEndReply = false;
+        const state = stateOf(of);
+        state.suppressEndReply = false;
+        const last = state.segments.at(-1);
+        if (last?.kind === "prose" && text.startsWith(last.text)) last.text = text;
+        else state.segments.push({ kind: "prose", text });
         return false;
       }
       entry.receivedSaid = true;
@@ -246,8 +252,13 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
         if (active && active.of === of) {
           const entry = active;
           active = null;
-          if (state) state.endedInWriting = true;
+          entry.segment.text = entry.chunks.join("").trim();
+          const turnState = stateOf(of);
+          turnState.endedInWriting = true;
+          turnState.abortedInWriting = true;
           deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
+        } else if (abortedOrLost && state?.used) {
+          state.abortedInWriting = true;
         }
         if (state && state.inFlight.size > 0) await Promise.all(state.inFlight);
         return;

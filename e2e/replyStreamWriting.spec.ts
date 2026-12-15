@@ -250,7 +250,7 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
     await openNote(window, noteA);
     await expectNoteARealContent();
 
-    // (c): One Undo removes the entire writing cleanly.
+    // (c): One Undo removes the entire writing cleanly (asserting it drew live before landing).
     const noteB = await writeNote(
       window,
       "Undo writing note",
@@ -269,8 +269,17 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
           ],
         },
       ],
+      finishStep: 1,
     });
     await sendAsk(window, "Add the findings to this Note");
+    const undoDraft = frontMind(window).getByTestId("streamed-draft");
+    await expect(undoDraft).toBeVisible({ timeout: 20_000 });
+    await expect(undoDraft).toContainText("Added findings");
+    await expect(undoDraft).toContainText("First finding from the transcripts.");
+    await stepTo(1);
+    await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0, {
+      timeout: 20_000,
+    });
     await expect(frontMind(window).locator("h2", { hasText: "Added findings" })).toBeVisible({
       timeout: 20_000,
     });
@@ -290,7 +299,8 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
     await expect(frontMind(window)).toContainText("Original paragraph that must remain.");
     await expect(frontMind(window)).not.toContainText("First finding from the transcripts.");
 
-    // (d): Stop mid-writing leaves the Note exactly as before and nothing drawn.
+    // (d): Stop mid-writing (even when the program returns finished after Stop) leaves the Note
+    // untouched, nothing drawn, and none of the written text in the conversation.
     const noteC = await writeNote(
       window,
       "Stop mid-writing note",
@@ -306,6 +316,8 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
         },
       ],
       finishStep: 99,
+      finishAfterCancel: true,
+      afterCancelChunk: "Trailing words after Stop must never leak.",
     });
     await sendAsk(window, "Write a long summary here");
     const stopDraft = frontMind(window).getByTestId("streamed-draft");
@@ -324,12 +336,79 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
     await expect(frontMind(window)).not.toContainText("Partial heading");
     await expect(frontMind(window)).not.toContainText("half-written bullet");
 
+    const stopConversation = focusedGroup.locator(
+      '[data-testid="note-column"], [data-testid="note-ask-panel"]',
+    );
+    if (!(await stopConversation.isVisible())) {
+      await pointAndClick(window, focusedGroup.getByTestId("note-ask-handle-toggle"));
+    }
+    await expect(stopConversation).toBeVisible();
+    await expect(stopConversation.getByTestId("note-column-reply")).toHaveCount(0);
+    await expect(stopConversation).not.toContainText("Partial heading");
+    await expect(stopConversation).not.toContainText("half-written bullet");
+    await expect(stopConversation).not.toContainText("Trailing words after Stop");
+
     // Reopen Note C to confirm nothing persisted either.
     await closeActiveTab(window);
     await openNote(window, noteC);
     await expect(frontMind(window)).toContainText("Unchanged baseline sentence.");
     await expect(frontMind(window)).not.toContainText("Partial heading");
     await expect(frontMind(window).locator("h2")).toHaveCount(0);
+
+    // (e): Refused landing (User edits above the insertion place mid-stream) keeps the Note as the
+    // User left it and places the notice line + the whole written text once in the conversation reply.
+    const noteD = await writeNote(
+      window,
+      "Refused landing note",
+      [{ text: "Original top line." }],
+      { folderId },
+    );
+    await openNote(window, noteD);
+    await setScenario({
+      paragraph: "¶1+",
+      stages: [
+        {
+          chunks: ["## Saved fallback\n\n", "Every word of this writing survives in the reply."],
+        },
+      ],
+      finishStep: 1,
+    });
+    await sendAsk(window, "Add a summary below the top line");
+    const fallbackDraft = frontMind(window).getByTestId("streamed-draft");
+    await expect(fallbackDraft).toBeVisible({ timeout: 20_000 });
+    await expect(fallbackDraft).toContainText("Saved fallback");
+
+    // User types above the insertion place while the reply is streaming.
+    await pointAndClick(window, frontMind(window).locator("p", { hasText: "Original top line." }));
+    await window.keyboard.type(" Edited by user.");
+    await expect(frontMind(window)).toContainText("Edited by user.");
+
+    await stepTo(1);
+    await expect(
+      window.locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-stop"]'),
+    ).toHaveCount(0, { timeout: 20_000 });
+    await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0);
+    await expect(frontMind(window)).toContainText("Original top line.");
+    await expect(frontMind(window)).toContainText("Edited by user.");
+    await expect(frontMind(window)).not.toContainText("Saved fallback");
+    await expect(frontMind(window)).not.toContainText("Every word of this writing survives");
+
+    const fallbackConversation = focusedGroup.locator(
+      '[data-testid="note-column"], [data-testid="note-ask-panel"]',
+    );
+    if (!(await fallbackConversation.isVisible())) {
+      await pointAndClick(window, focusedGroup.getByTestId("note-ask-handle-toggle"));
+    }
+    await expect(fallbackConversation).toBeVisible();
+    const replyEl = fallbackConversation.getByTestId("note-column-reply").last();
+    await expect(replyEl).toBeVisible({ timeout: 10_000 });
+    await expect(replyEl).toContainText(
+      "Could not place this in the note because the note changed while it was being written.",
+    );
+    await expect(replyEl).toContainText("Saved fallback");
+    await expect(replyEl).toContainText("Every word of this writing survives in the reply.");
+    const replyText = (await replyEl.innerText()) ?? "";
+    expect(replyText.split("Every word of this writing survives in the reply.").length - 1).toBe(1);
   } finally {
     await app.close();
   }

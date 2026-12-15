@@ -130,6 +130,14 @@ async function runPrompt(msg) {
       await waitGate(scenario.finishStep);
     }
 
+    if (cancelState.cancelled && scenario.finishAfterCancel) {
+      if (typeof scenario.afterCancelChunk === "string" && scenario.afterCancelChunk !== "") {
+        emitChunk(sessionId, scenario.afterCancelChunk);
+      }
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
     send({
       id: msg.id,
       result: { stopReason: cancelState.cancelled ? "cancelled" : "end_turn" },
