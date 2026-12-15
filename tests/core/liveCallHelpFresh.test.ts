@@ -485,7 +485,7 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
     }
   });
 
-  test("Case 10: a Linked-folder Transcript and a saved Transcript stay in FIFO order while a live call Transcript jumps ahead", async () => {
+  test("Case 10: a Linked-folder Transcript stays in FIFO order while a live call and its Stop save jump ahead", async () => {
     const calls: ModelCall[] = [];
     const models = scriptedModels(recordingModel(calls));
     let enteredDecode = () => {};
@@ -600,7 +600,7 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
         beforeLive.id,
       ]);
 
-      // (c) Once Stop saves the Transcript, it waits in normal FIFO order behind earlier Documents.
+      // (c) Once Stop saves the meeting's own Transcript, that one read jumps ahead of earlier Documents.
       const blocker3Entered = armBlocker();
       const [blocker3] = (
         await core.addDocuments([await writeSourceFile(sources, "Blocker3.heic", heifBytes())])
@@ -629,8 +629,8 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
       await stopping;
       await waitForProcessing(core, [blocker3.id, beforeSaved.id, liveDocId]);
       expect(extractingOrder.filter((id) => [beforeSaved.id, liveDocId].includes(id))).toEqual([
-        beforeSaved.id,
         liveDocId,
+        beforeSaved.id,
       ]);
     } finally {
       stopOrder();

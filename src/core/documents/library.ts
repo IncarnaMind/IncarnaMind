@@ -193,7 +193,7 @@ export function suggestLayout(relatives: Iterable<string>): LinkedFolderLayout {
 /** What the library needs from the rest of the Documents module. */
 export interface LibraryHooks {
   /** Processing is due (a new file, or a new version): queue it, unless its Linked folder is paused. */
-  process(documentId: string): void;
+  process(documentId: string, changed?: boolean): void;
   /**
    * A Document found queued, its file still the version it was: queue it if its job was dropped.
    * A job still queued, waiting its turn in the scan lane or under way keeps its place.
@@ -752,7 +752,7 @@ export function createLibrary(options: LibraryOptions) {
     }
     if (placeChanged) noteMoved(row, place, changes);
     // A new version is processed; its text replaces the old one's in search once indexed.
-    if (newVersion) hooks.process(row.id);
+    if (newVersion) hooks.process(row.id, true);
     else if (current.status === "queued") hooks.stillQueued(row.id);
     return true;
   }
