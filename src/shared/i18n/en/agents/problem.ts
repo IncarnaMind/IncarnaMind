@@ -37,6 +37,8 @@ export const messages = {
   "agents.problem.documentChanged":
     "“{document}” changed since you began reading it. Read it again from its start.",
   "agents.problem.failed": "Something went wrong in IncarnaMind. Try again.",
+  "agents.problem.files-clear-failed":
+    "IncarnaMind couldn’t remove the conversation’s copies of your Documents.",
   "agents.problem.hostedIndeterminate":
     "IncarnaMind couldn’t tell where this request came from, so it didn’t run it. Try again in a moment. If it keeps happening, restart this program.",
   "agents.problem.hostedStanding":

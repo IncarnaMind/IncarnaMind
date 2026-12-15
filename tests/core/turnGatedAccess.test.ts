@@ -90,6 +90,7 @@ describe("turnGatedAccess proxy property forwarding", () => {
       expect.arrayContaining([
         "allowedTools",
         "conversationFiles",
+        "libraryDir",
         "withheldToolRefusal",
         "resultBound",
         "partBound",
@@ -109,6 +110,7 @@ describe("turnGatedAccess proxy property forwarding", () => {
         partBound: { tokens: 6_000, bytes: 24_000 },
         allowedTools: ["list_minds", "read_mind"],
         conversationFiles: true,
+        libraryDir: "incarnamind-library",
         withheldToolRefusal: (name) => (name === "search" ? "Use library/." : null),
       },
     ];
@@ -123,6 +125,7 @@ describe("turnGatedAccess proxy property forwarding", () => {
         base.allowedTools,
         {
           conversationFiles: base.conversationFiles,
+          libraryDir: base.libraryDir,
           withheldToolRefusal: base.withheldToolRefusal,
         },
       );
@@ -133,6 +136,7 @@ describe("turnGatedAccess proxy property forwarding", () => {
         base.allowedTools,
         {
           conversationFiles: base.conversationFiles,
+          libraryDir: base.libraryDir,
           withheldToolRefusal: base.withheldToolRefusal,
         },
       );

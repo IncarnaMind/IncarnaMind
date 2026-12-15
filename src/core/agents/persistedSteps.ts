@@ -109,7 +109,17 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
     if (step.kind === "said" || step.kind === "reasoning") continue;
     // A turn Stop ended keeps the calls it cut off, so it reads the same reopened; in any other
     // turn such a call never ran. A program's own step may have done its work, so it always stays.
-    if (step.kind === "call" && step.stopped && !stoppedTurn) continue;
+    if ((step.kind === "call" || step.kind === "libraryIndex") && step.stopped && !stoppedTurn) {
+      continue;
+    }
+    if (step.kind === "libraryIndex") {
+      out.push({
+        kind: "libraryIndex",
+        ...(typeof step.done === "boolean" && { done: step.done }),
+        ...(step.stopped && { stopped: true as const }),
+      });
+      continue;
+    }
     if (step.kind === "own") {
       const size = parseActionSize(step.action.size);
       const by = step.by !== undefined && OWN_ANSWERED.has(step.by) ? step.by : undefined;
@@ -157,7 +167,13 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
     const out: NoteStep[] = [];
     for (const each of parsed) {
       if (!isRecord(each) || typeof each.kind !== "string") continue;
-      if (
+      if (each.kind === "libraryIndex") {
+        out.push({
+          kind: "libraryIndex",
+          ...(typeof each.done === "boolean" && { done: each.done }),
+          ...(each.stopped === true && { stopped: true as const }),
+        });
+      } else if (
         each.kind === "own" &&
         isRecord(each.action) &&
         typeof each.action.kind === "string" &&

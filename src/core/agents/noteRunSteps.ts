@@ -141,7 +141,7 @@ export function createNoteRunSteps() {
           step.completedAt = Date.now();
           delete step.going;
         }
-        if (step.kind === "call" && step.going) {
+        if ((step.kind === "call" || step.kind === "libraryIndex") && step.going) {
           if (as === "failed") {
             if (step.done === undefined) step.done = false;
           } else {

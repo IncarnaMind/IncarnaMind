@@ -11,6 +11,8 @@ import type {
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
+  /** Read the conversation's mirrored Library index file (`INDEX.txt`), shown with its own plain line (#4392). */
+  | { kind: "libraryIndex"; going?: true; stopped?: true; done?: boolean }
   | {
       kind: "reasoning";
       id: string;

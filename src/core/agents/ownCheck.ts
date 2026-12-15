@@ -4,6 +4,7 @@
  */
 import type { JudgedVerdict } from "../answers/checks/judgedOutside";
 import { judgingRules } from "../answers/checks/prompt";
+import { CONVERSATION_LIBRARY_DIR, conversationIndexRel } from "./conversationFilesFormat";
 
 /** The result an agent gives a sentence, in the words its rules use. */
 export const OWN_VERDICTS = {
@@ -83,11 +84,11 @@ const CLAIM_SCOPE = [
   "A conclusion that follows for certain from the facts is checkable, even when hedged: supported when it follows from them, contradicted when they make it false. Check any factual reason or comparison the writer asserts for a conclusion: where the stated facts run the other way, it is contradicted, a forecast too. A ranking that names several items (the largest, the fastest, the leading ones) must hold for every item it names on one measure: where the Documents' figures for those items make it true on no single measure, it is contradicted. Reporting what a Document recommends, requires or forecasts is also a factual assertion.",
 ];
 
-const filesOnlyFirst = () =>
-  `For each sentence: read the relevant Document files in \`library/\` (listed in \`library/INDEX.txt\`). Give each deciding quote in \`cites\` as \`{ "file": "library/...", "quote": "exact words copied from the file" }\`; IncarnaMind confirms the exact words in that Document. A supported or contradicted result needs one, unless it rests on a run; for overstated, partly supported and own view, cite what the Documents do state.`;
+const filesOnlyFirst = (dir: string) =>
+  `For each sentence: read the relevant Document files in \`${dir}/\` (listed in \`${conversationIndexRel(dir)}\`). Give each deciding quote in \`cites\` as \`{ "file": "${dir}/...", "quote": "exact words copied from the file" }\`; IncarnaMind confirms the exact words in that Document. A supported or contradicted result needs one, unless it rests on a run; for overstated, partly supported and own view, cite what the Documents do state.`;
 
-const givenFirstWithFiles = () =>
-  `For each sentence: read first the Passages its \`passages\` names by \`ref\` from this task's \`passages\`: those its Citations quote, then the closest Passages IncarnaMind found for its words. Its \`cited\` holds the [cite:…] of each quote it cites: when that quote decides it, give that [cite:…] in \`cites\` as it is after reading the sentence's other given Passages for one that says otherwise. Each other sentence of a given Passage comes after its own [:…]: give the one just before the words that decide the sentence, as it is. Only when the given Passages don't settle the sentence — or when the deciding Passage is cut short (ending in …) or holds an amount in brackets or parentheses (...) in prose — open the Document's file in \`library/\` (listed in \`library/INDEX.txt\`) and pass \`{ "file": "library/...", "quote": "exact words copied from the file" }\` in \`cites\` (or \`otherwise\` / \`replaced\`), which IncarnaMind confirms in that Document. A supported or contradicted result needs a Citation, unless it rests on a run; for overstated, partly supported and own view, cite what the Documents do state.`;
+const givenFirstWithFiles = (dir: string) =>
+  `For each sentence: read first the Passages its \`passages\` names by \`ref\` from this task's \`passages\`: those its Citations quote, then the closest Passages IncarnaMind found for its words. Its \`cited\` holds the [cite:…] of each quote it cites: when that quote decides it, give that [cite:…] in \`cites\` as it is after reading the sentence's other given Passages for one that says otherwise. Each other sentence of a given Passage comes after its own [:…]: give the one just before the words that decide the sentence, as it is. Only when the given Passages don't settle the sentence — or when the deciding Passage is cut short (ending in …) or holds an amount in brackets or parentheses (...) in prose — open the Document's file in \`${dir}/\` (listed in \`${conversationIndexRel(dir)}\`) and pass \`{ "file": "${dir}/...", "quote": "exact words copied from the file" }\` in \`cites\` (or \`otherwise\` / \`replaced\`), which IncarnaMind confirms in that Document. A supported or contradicted result needs a Citation, unless it rests on a run; for overstated, partly supported and own view, cite what the Documents do state.`;
 
 const searchFirst = (folderId: string | null) =>
   `For each sentence: search the Documents with \`search\` (\`cited: true\`${folderId === null ? "" : `, folderIds ["${folderId}"]`}), in the Documents' language, again with other words if the Passages don't decide it (three searches at most); whenever a Passage is cut short (ending in …) or holds an amount in brackets or parentheses (...) in prose, call \`read_passages\` (\`cited: true\`) to read the rest of that Document before deciding. Give the [:…] just before the deciding words, as it is, with no call to \`cite\`. A supported or contradicted result needs one, unless it rests on a run; for overstated, partly supported and own view, cite what the Passages do state.`;
@@ -130,6 +131,8 @@ export interface JudgingRules {
   rows: boolean;
   /** Conversation runs with Documents mirrored in `library/` and no `search` / `read_passages` / `cite` Tools (#4392). */
   conversationFiles?: boolean;
+  /** Mirrored Library subfolder name when different from `library` (#4392). */
+  libraryDir?: string;
 }
 
 const SHEETS_LINE =
@@ -144,9 +147,16 @@ export const howToJudge = (
   folderId: string | null,
   given = false,
   framed = false,
-  holds: { sheets?: boolean; notRead?: boolean; rows?: boolean; conversationFiles?: boolean } = {},
+  holds: {
+    sheets?: boolean;
+    notRead?: boolean;
+    rows?: boolean;
+    conversationFiles?: boolean;
+    libraryDir?: string;
+  } = {},
 ): string => {
   const files = holds.conversationFiles === true;
+  const dir = holds.libraryDir || CONVERSATION_LIBRARY_DIR;
   const claimScope = files
     ? CLAIM_SCOPE.map((line) =>
         line.replace(
@@ -160,13 +170,13 @@ export const howToJudge = (
         .replace("(with no added search)", "(before looking further)")
         .replace(
           "check its location heading and search or read that Document for context on that item first.",
-          "check its location heading and read that Document's file in `library/` for context on that item first.",
+          `check its location heading and read that Document's file in \`${dir}/\` for context on that item first.`,
         )
     : ownJudgingRules();
   const gatherLine = files
     ? given
-      ? givenFirstWithFiles()
-      : filesOnlyFirst()
+      ? givenFirstWithFiles(dir)
+      : filesOnlyFirst(dir)
     : given
       ? givenFirst(folderId)
       : searchFirst(folderId);
@@ -208,4 +218,5 @@ export const rulesText = (rules: JudgingRules): string =>
     notRead: rules.notRead,
     rows: rules.rows,
     ...(rules.conversationFiles && { conversationFiles: true }),
+    ...(rules.libraryDir && { libraryDir: rules.libraryDir }),
   });

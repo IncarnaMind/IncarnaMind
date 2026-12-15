@@ -38,6 +38,7 @@ export const messages = {
   "noteColumn.failed.create_mind.any": "Couldn’t create the note",
   "noteColumn.failed.hand_over_file": "Couldn’t add “{summary}” to your Library",
   "noteColumn.failed.hand_over_file.any": "Couldn’t add the file to your Library",
+  "noteColumn.failed.libraryIndex": "Couldn’t read the Library index",
   "noteColumn.failed.named": "Couldn’t finish “{summary}”",
   "noteColumn.failed.propose_changes": "Couldn’t change “{summary}”",
   "noteColumn.failed.propose_changes.any": "Couldn’t change the note",

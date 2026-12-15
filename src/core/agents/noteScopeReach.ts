@@ -125,3 +125,68 @@ export function resolveNoteScopeOutside(
   }
   return null;
 }
+
+/**
+ * Resolves the effective Search scope for a Note conversation request: explicit turn scope, saved
+ * Note scope, lent example Documents, the Note's own Folder when it holds a readable Document, or
+ * its own meeting Transcript (#4275, #4392). Shared by `ownAiConversations` and `conversationFiles`.
+ */
+export function createResolveAskScope(deps: {
+  db: Database;
+  readMindScope(mindId: string): SearchScope | null;
+  resolveScope(scope: SearchScope, mindId: string): readonly string[] | null;
+  exampleDocumentsOf(mindId: string): readonly string[] | null | undefined;
+  folderOfMind(mindId: string): string | null;
+  folderDocuments(pairingId: string, folderIds: readonly string[], mindId: string): string[];
+}) {
+  return (
+    pairingId: string,
+    mindId: string,
+    explicitScope?: SearchScope,
+  ): { documentIds: string[]; explicit: boolean } | null => {
+    const heldTranscripts = noteTranscripts(deps.db);
+    const otherTranscriptIds = new Set(
+      heldTranscripts.filter((each) => each.mindId !== mindId).map((each) => each.documentId),
+    );
+    const excludeOtherTranscripts = (
+      ids: readonly string[],
+      explicitDocIds?: readonly string[],
+    ) => {
+      const explicitlyNamed = explicitDocIds ? new Set(explicitDocIds) : null;
+      return ids.filter((id) => !otherTranscriptIds.has(id) || explicitlyNamed?.has(id) === true);
+    };
+    if (explicitScope && hasSearchScope(explicitScope)) {
+      return {
+        documentIds: excludeOtherTranscripts(
+          deps.resolveScope(explicitScope, mindId) ?? [],
+          explicitScope.documentIds,
+        ),
+        explicit: true,
+      };
+    }
+    const chosen = deps.readMindScope(mindId);
+    if (chosen !== null) {
+      return hasSearchScope(chosen)
+        ? {
+            documentIds: excludeOtherTranscripts(
+              deps.resolveScope(chosen, mindId) ?? [],
+              chosen.documentIds,
+            ),
+            explicit: true,
+          }
+        : null;
+    }
+    const exampleDocs = deps.exampleDocumentsOf(mindId);
+    if (exampleDocs && exampleDocs.length > 0) {
+      return { documentIds: [...exampleDocs], explicit: false };
+    }
+    const folderId = deps.folderOfMind(mindId);
+    if (folderId !== null) {
+      const inFolder = excludeOtherTranscripts(deps.folderDocuments(pairingId, [folderId], mindId));
+      if (inFolder.length > 0) return { documentIds: inFolder, explicit: false };
+    }
+    const ownTranscript = heldTranscripts.find((each) => each.mindId === mindId)?.documentId;
+    if (ownTranscript) return { documentIds: [ownTranscript], explicit: false };
+    return null;
+  };
+}

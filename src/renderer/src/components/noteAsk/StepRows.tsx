@@ -41,7 +41,7 @@ const COMMAND_TOOLS: ReadonlySet<AgentToolName> = new Set(["run_analysis", "calc
 
 /** What a row's mark says instead of the step's kind. A step not run says so in its words. */
 function stepStatus(step: NoteStep, going: boolean): StepStatus | undefined {
-  if (step.kind !== "call" && step.kind !== "own") return undefined;
+  if (step.kind !== "call" && step.kind !== "own" && step.kind !== "libraryIndex") return undefined;
   if (step.going) return "running";
   if (!going && isFailedStep(step)) return "failed";
   if (step.stopped || (step.kind === "own" && step.by === "stopped")) return "stopped";
@@ -155,6 +155,10 @@ export function commandStepLabel(
 export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (step.kind === "reasoning") return t("noteAsk.pill.thinking");
   if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
+  if (step.kind === "libraryIndex") {
+    if (!going && step.done === false) return t("noteColumn.failed.libraryIndex");
+    return t(going ? "noteAsk.doing.libraryIndex" : "noteAsk.did.libraryIndex");
+  }
   if (step.kind === "own") {
     if (step.action.kind === "command") return commandStepLabel(step, going, t);
     if (step.action.kind !== "other" || step.by !== undefined) return step.action.value;

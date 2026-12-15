@@ -14543,13 +14543,15 @@ export type AgentProblem =
   | "invalid"
   | "no-python"
   | "repeated"
+  | "files-clear-failed"
   | "failed";
 
 /** One call an outside agent made, as its activity list shows it. */
 export interface AgentActivity {
   id: string;
   pairingId: string;
-  tool: AgentToolName;
+  /** The Tool called, or null for an activity line not tied to a Tool call (e.g. failed file cleanup). */
+  tool: AgentToolName | null;
   /** What it asked, to show: the search words, the Question, the quotes it cited; "" for none. */
   summary: string;
   outcome: "done" | "refused" | "failed";
