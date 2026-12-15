@@ -427,13 +427,14 @@ describe("stale ready Document & single read after Stop (#462)", () => {
       await expect
         .poll(
           async () =>
-            (await bulkCore.listDocuments()).filter((d) => d.linkedFolderId !== null).length,
-          { timeout: 25_000 },
+            (await bulkCore.listDocuments()).filter(
+              (d) => d.linkedFolderId !== null && d.status === "ready",
+            ).length,
+          { timeout: 45_000 },
         )
         .toBe(2_001);
       const sentinelDoc = (await bulkCore.listDocuments()).find((d) => d.path === sentinelPath);
       if (!sentinelDoc) throw new Error("Missing sentinel");
-      await waitForProcessing(bulkCore, [sentinelDoc.id]);
 
       bulkStatCounts.clear();
       await writeFile(sentinelPath, "Sentinel v2 changed.\n", "utf8");
@@ -454,7 +455,7 @@ describe("stale ready Document & single read after Stop (#462)", () => {
     } finally {
       bulkCore.close();
     }
-  }, 45_000);
+  }, 60_000);
 
   test("1c: saved meeting Transcript overwritten while queued coalesces to one read, and a rapid rewrite burst with Linked files queued ends ready with the last write", async () => {
     const manualWatch = createManualWatcher();

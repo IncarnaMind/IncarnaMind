@@ -85,7 +85,6 @@ import {
   type ClaimCheckFailure,
   type ClaimCheckPart,
   type ClaimCheckScope,
-  type Document,
   GENERATED_MARK,
   type KeptCitationText,
   QUESTION_BLOCK,
@@ -93,6 +92,7 @@ import {
   type SignOffNow,
 } from "../api";
 import type { ModelDescription, ModelLookup } from "../chatModelNames";
+import type { CheckRecordDocument } from "../documents/sideTables";
 import { noteFooting } from "../figureSchedule";
 import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
@@ -249,7 +249,7 @@ export interface RecordSources {
   fragment: Y.XmlFragment;
   /** The interface language, for a snapshot's "Your note: …, 12 Oct". */
   language: Language;
-  documents: readonly Document[];
+  documents: readonly CheckRecordDocument[];
   kept: readonly KeptCitationText[];
   folderId: string | null;
   /** The Mind's own title (`TITLE_FRAMES`). */
@@ -262,7 +262,7 @@ export interface RecordSources {
   /** The Documents whoever the record is for reaches: an outside agent's; null for the User. */
   reach?: ReadonlySet<string> | null;
   /** The version of the Library lists whoever the record is for reaches (#2525); null when none. */
-  libraryVersion?: string | null;
+  libraryVersion?: string | (() => string | null | undefined) | null;
   /** The walled Folder that keeps a Document inside it, seen from the Mind; null when it may read it. */
   keptInside?: ((documentId: string) => string | null) | null;
   /** Whether any kept-inside Folder exists outside this Mind, even if currently empty (#4050). */

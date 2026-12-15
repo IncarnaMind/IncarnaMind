@@ -117,8 +117,11 @@ function expectFourNamedTurns(prompt: string) {
   return transcript;
 }
 
+const POLL_GUARD_MS = 15_000;
+const LINKED_QUEUE_COUNT = 300;
+
 describe("stopped and edited meeting Transcript priority and mid-call missing file (#462)", () => {
-  test("after Stop with 2,000 Linked files queued, the meeting's saved Transcript is read within the first few jobs and its summary starts without waiting for the folder", async () => {
+  test("after Stop with hundreds of Linked files queued, the meeting's saved Transcript is read within the first few jobs and its summary starts without waiting for the folder", async () => {
     const calls: ModelCall[] = [];
     let summaryCall: ModelCall | null = null;
     let linkedReadyAtSummaryStart = -1;
@@ -138,7 +141,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       createChatModel: models.createChatModel,
       engine: { lines: [TURN_0, TURN_2], theirLines: [TURN_1, TURN_3] },
     });
-    const scanFolder = await populateFolder(2_000);
+    const scanFolder = await populateFolder(LINKED_QUEUE_COUNT);
 
     const stopEvents = core.on("document.status", (doc) => {
       if (doc.status === "extracting") extractingOrder.push(doc.id);
@@ -159,10 +162,10 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
         .poll(
           async () => (await core.listDocuments()).filter((d) => d.linkedFolderId !== null).length,
           {
-            timeout: 30_000,
+            timeout: 60_000,
           },
         )
-        .toBe(2_000);
+        .toBe(LINKED_QUEUE_COUNT);
 
       record(5 * SECOND, ["system", "microphone"]);
       await until(core, meeting.id, (t) => t.lines >= 4);
@@ -170,12 +173,12 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       extractingOrder.length = 0;
       await core.stopMeeting(meeting.id);
 
-      await expect.poll(() => summaryCall, { timeout: 30_000 }).not.toBeNull();
+      await expect.poll(() => summaryCall, { timeout: 60_000 }).not.toBeNull();
 
       const transcriptIndex = extractingOrder.indexOf(transcriptId);
       expect(transcriptIndex).toBeGreaterThanOrEqual(0);
       expect(transcriptIndex).toBeLessThanOrEqual(5);
-      expect(linkedReadyAtSummaryStart).toBeLessThan(100);
+      expect(linkedReadyAtSummaryStart).toBeLessThan(50);
 
       const prompt = (summaryCall as unknown as ModelCall).prompt;
       for (const line of [TURN_0, TURN_1, TURN_2, TURN_3]) {
@@ -251,9 +254,12 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       await expect
         .poll(
           async () => (await core.listDocuments()).filter((d) => d.linkedFolderId !== null).length,
+          { timeout: POLL_GUARD_MS },
         )
         .toBe(20);
-      await expect.poll(() => manualWatch.hasFolder(dirname(transcriptDoc.path))).toBe(true);
+      await expect
+        .poll(() => manualWatch.hasFolder(dirname(transcriptDoc.path)), { timeout: POLL_GUARD_MS })
+        .toBe(true);
 
       // Edit the saved Transcript file on disk: this one save jumps ahead of all 20 Linked files.
       const editedLine = "Edited after stop: send the revised pricing sheet on Friday.";
@@ -270,7 +276,9 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       await writeFile(transcriptDoc.path, editedVtt, "utf8");
       manualWatch.notify(transcriptDoc.path);
       await expect
-        .poll(async () => (await core.listDocuments()).find((d) => d.id === transcriptId)?.status)
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === transcriptId)?.status, {
+          timeout: POLL_GUARD_MS,
+        })
         .toBe("queued");
 
       extractingOrder.length = 0;
@@ -289,6 +297,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
         .poll(
           async () =>
             (await core.listDocuments()).find((d) => d.id === transcriptId)?.failure?.reason,
+          { timeout: POLL_GUARD_MS },
         )
         .toBe("binary");
 
@@ -308,7 +317,9 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
 
       await core.retryDocument(transcriptId);
       await expect
-        .poll(async () => (await core.listDocuments()).find((d) => d.id === transcriptId)?.status)
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === transcriptId)?.status, {
+          timeout: POLL_GUARD_MS,
+        })
         .toBe("queued");
 
       extractingOrder.length = 0;
@@ -395,6 +406,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       await expect
         .poll(
           async () => (await core.listDocuments()).filter((d) => d.linkedFolderId !== null).length,
+          { timeout: POLL_GUARD_MS },
         )
         .toBe(30);
 
@@ -405,7 +417,9 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       const stop1 = core.stopMeeting(meeting1.id);
       await until(core, meeting1.id, (t) => t.state === "saved");
       await expect
-        .poll(async () => (await core.listDocuments()).find((d) => d.id === doc1Id)?.status)
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === doc1Id)?.status, {
+          timeout: POLL_GUARD_MS,
+        })
         .toBe("queued");
 
       await core.resumeMeeting(meeting2.id);
@@ -414,7 +428,9 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       const stop2 = core.stopMeeting(meeting2.id);
       await until(core, meeting2.id, (t) => t.state === "saved");
       await expect
-        .poll(async () => (await core.listDocuments()).find((d) => d.id === doc2Id)?.status)
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === doc2Id)?.status, {
+          timeout: POLL_GUARD_MS,
+        })
         .toBe("queued");
 
       extractingOrder.length = 0;

@@ -64,9 +64,12 @@ export function createObservedVersionTracker(deps: ObservedVersionDeps) {
   let nextSeq = 0;
 
   return {
-    noteStart(documentId: string): void {
+    noteStart(documentId: string, initialHash?: string | null): void {
       const current = observed.get(documentId);
-      started.set(documentId, { seq: current?.seq ?? 0, hash: current?.hash ?? null });
+      started.set(documentId, {
+        seq: current?.seq ?? 0,
+        hash: current?.hash ?? initialHash ?? null,
+      });
     },
     forget(documentId: string): void {
       observed.delete(documentId);

@@ -1,6 +1,5 @@
-import { basename } from "node:path";
 import type { LinkedFolderLayout } from "../api";
-import { type FileIdentity, isInside, parentOf } from "./files";
+import { type FileIdentity, parentOf } from "./files";
 
 /** A folder is laid out flat when this share of its folders with files hold exactly one. */
 const FLAT_SHARE = 0.9;
@@ -24,14 +23,6 @@ export function suggestLayout(relatives: Iterable<string>): LinkedFolderLayout {
   if (perFolder.size < FLAT_MIN_FOLDERS) return "tree";
   const single = [...perFolder.values()].filter((count) => count === 1).length;
   return single / perFolder.size >= FLAT_SHARE ? "flat" : "tree";
-}
-
-/** The paths not inside another of them. */
-export function topmostPaths(paths: string[]): string[] {
-  const sorted = [...new Set(paths)].sort((a, b) => a.length - b.length);
-  const kept: string[] = [];
-  for (const path of sorted) if (!kept.some((each) => isInside(each, path))) kept.push(path);
-  return kept;
 }
 
 /**
@@ -129,15 +120,3 @@ const EDITED_SIZE_BYTES = 16 * 1024;
 /** Whether two file sizes are close enough to match a Document moved and edited across disks. */
 export const closeInSize = (a: number, b: number): boolean =>
   Math.abs(a - b) <= Math.max(EDITED_SIZE_BYTES, EDITED_SIZE_SHARE * Math.max(a, b));
-
-/** The file names that more than one of these paths has. */
-export function repeatedNames(paths: Iterable<string>): Set<string> {
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const path of paths) {
-    const name = basename(path);
-    if (seen.has(name)) repeated.add(name);
-    seen.add(name);
-  }
-  return repeated;
-}
