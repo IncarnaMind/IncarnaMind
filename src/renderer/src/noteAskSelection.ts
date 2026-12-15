@@ -1,9 +1,31 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
-import type { NoteSelectionBlock } from "../../core/api";
-import { clipText } from "../../shared/fixRequest";
+import type { NoteComposedRequest, NoteSelectionBlock } from "../../core/api";
+import type { Language } from "../../core/language";
+import { translate } from "../../shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { NODE_CHARACTER } from "../../shared/proposals";
+
+/** Builds the request text and structured app-composed payload for a selection toolbar action (#822). */
+export function selectionEditRequest(
+  ownAi: "improve" | "shorten" | "translate" | "edit",
+  instruction: string | undefined,
+  interfaceLanguage: Language,
+): { words: string; composed?: NoteComposedRequest } {
+  if (ownAi === "edit") return { words: (instruction ?? "").trim() };
+  if (ownAi === "translate") {
+    const target = instruction?.trim() ?? "";
+    if (target === "") return { words: "" };
+    return {
+      words: translate(interfaceLanguage, "noteAsk.action.translate", { language: target }),
+      composed: { kind: "selection", action: "translate", language: target, interfaceLanguage },
+    };
+  }
+  return {
+    words: translate(interfaceLanguage, `noteAsk.action.${ownAi}` as "noteAsk.action.improve"),
+    composed: { kind: "selection", action: ownAi, interfaceLanguage },
+  };
+}
 
 const CARET_WORDS = 80;
 
@@ -50,6 +72,6 @@ export function selectedForRequest(
   });
   const quote = state.doc.textBetween(from, to, " ", "").trim();
   return quote !== "" && selection.length > 0
-    ? { quote: clipText(quote, MAX_NOTE_ASK_CHARS), selection }
+    ? { quote: quote.slice(0, MAX_NOTE_ASK_CHARS), selection }
     : null;
 }

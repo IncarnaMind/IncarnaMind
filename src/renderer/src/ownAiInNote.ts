@@ -14,6 +14,7 @@ import type {
   NoteAnswer,
   NoteChangeApplied,
   NoteCitation,
+  NoteComposedRequest,
   NoteFixRequest,
   NoteHeldEdit,
   NoteMode,
@@ -111,6 +112,8 @@ export interface NoteAsked {
   fixAsk?: true;
   /** Structured fix request gated in the core against the actual pairing's reach and walls (#4059). */
   fix?: NoteFixRequest;
+  /** Structured app-composed request built whole in the core (#822). */
+  composed?: NoteComposedRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
   /** Explicit purpose carried from the control that sent the request (#4267). */
@@ -956,6 +959,7 @@ export async function askInNote(
       ...(asked.caret && !asked.selection && { caret: asked.caret }),
       ...(asked.fixAsk === true && { fixAsk: true }),
       ...(asked.fix !== undefined && { fix: asked.fix }),
+      ...(asked.composed !== undefined && { composed: asked.composed }),
       ...(asked.reviseProposal !== undefined && { reviseProposal: asked.reviseProposal }),
     });
   } catch (error) {
@@ -1462,6 +1466,7 @@ export async function askFromSelection(
   state: EditorState,
   mindId: string,
   words: string,
+  composed?: NoteComposedRequest,
 ): Promise<"started" | "problem" | "link" | "none" | "busy"> {
   const asks = useNoteAsks.getState();
   const agent = backgroundAgentNow(mindId);
@@ -1490,6 +1495,7 @@ export async function askFromSelection(
         words,
         quote: selected.quote,
         selection: selected.selection,
+        ...(composed !== undefined && { composed }),
       },
       {
         ...(agent && cols.seeded[agent.id] && { conversationId: activeId }),

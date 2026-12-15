@@ -28,8 +28,6 @@ export const messages = {
     "我笔记里的这句话{verdict}。请根据我的文档改正它，删去文档里没有的内容，其他内容不要改动：\n\n{sentence}{quote}",
   "agents.ask.inNote.fixAll":
     "我笔记里有 {count} 句需要留意。请根据我的文档逐句改正，删去文档里没有的内容，其他内容不要改动：\n\n{sentences}",
-  "agents.ask.inNote.fixAll.more":
-    "……以及笔记中另外 {count} 句标出的内容，请从笔记中读取并一并改正。",
   "agents.ask.inNote.quote": "\n\n我的文档写的是：{quote}",
   "agents.ask.inNote.updateCitation":
     "我笔记里这句话引用的文档已更新。请只修改这句话，使它与新版{document}一致，改用新版本的引用，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n{sentence}\n\n新版本写的是：{quote}",

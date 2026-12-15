@@ -2441,8 +2441,8 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
     await client.settled();
 
     const { pairing } = await fx.core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
+      name: "Antigravity",
+      client: "antigravity",
       folderIds: [openFolder.id],
       propose: true,
     });
@@ -2752,7 +2752,7 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
     };
     const fx = await setupFixture("en", true, ownAi);
     const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
-    const longQuote = `Long open quote ${"detail text ".repeat(50)}end-quote.`;
+    const longQuote = `Long open quote ${"detail text ".repeat(1_800)}end-quote.`;
     const [longDoc] = await addAndProcess(fx.core, [
       await writeSourceFile(fx.sources, "Long Open.txt", longQuote),
     ]);
@@ -2801,8 +2801,8 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
     await client.settled();
 
     const { pairing } = await fx.core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
+      name: "Antigravity",
+      client: "antigravity",
       folderIds: [openFolder.id],
       propose: true,
     });

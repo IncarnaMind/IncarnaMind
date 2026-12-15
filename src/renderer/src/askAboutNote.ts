@@ -12,6 +12,7 @@ import {
   CITATION_NODE,
   type CitationAttributes,
   CLAIM_CHECK_MARK,
+  MAX_ASKED_SENTENCES,
 } from "../../core/api";
 import { canShowPassage, evaluateSentenceMarkWall } from "../../core/checkRecord/wallGate";
 import { readClaimCheck } from "../../shared/claimChecks";
@@ -208,7 +209,9 @@ export function askToFix(
   const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
   const target = inNote ? (backgroundAgentNow(mindId) ?? agent) : agent;
   const gated = gateFixQuotes(mindId, state, sentences, target);
-  if (!inNote) return askAgent(agent, mindId, { kind: "fix", sentences: gated });
+  if (!inNote) {
+    return askAgent(agent, mindId, { kind: "fix", sentences: gated.slice(0, MAX_ASKED_SENTENCES) });
+  }
   const language = mindTextLanguageOf(state);
   const asked: NoteAsked = {
     words: fixRequestWords(gated, language),
@@ -232,7 +235,7 @@ export function askToFix(
   return sendInNote(mindId, asked, () =>
     askAgent(agent, mindId, {
       kind: "fix",
-      sentences: gateFixQuotes(mindId, state, sentences, agent),
+      sentences: gateFixQuotes(mindId, state, sentences, agent).slice(0, MAX_ASKED_SENTENCES),
     }),
   );
 }
@@ -242,13 +245,20 @@ export function askToFix(
  * ticked/hosted AI can read this Note, otherwise through `askFirstAgent` (#3612, #4275).
  */
 export async function searchWebWithOwnAi(mindId: string, sentence: string): Promise<void> {
-  const text = webSearchRequestWords(sentence, languageNow());
+  const language = languageNow();
+  const text = webSearchRequestWords(sentence, language);
   const raw = typeof core.listNoteAgents === "function" ? await core.listNoteAgents(mindId) : [];
   const hosted = Array.isArray(raw) ? raw : [];
   if (hosted.length > 0) {
     const went = await sendInNote(
       mindId,
-      { words: text, quote: "", selection: null, caret: "" },
+      {
+        words: text,
+        quote: "",
+        selection: null,
+        caret: "",
+        composed: { kind: "web-search", sentence, language },
+      },
       async () =>
         (await askFirstAgent(mindId, { kind: "question", text }, { reportNone: true })) === "asked",
     );

@@ -1,14 +1,17 @@
 /**
- * App-composed requests sent into a Note's conversation must fit the 4,000-character limit on
- * their own so the User is never asked to shorten text the app wrote (#822).
+ * Note conversation request length limits (#822):
+ * - Typed text limit is shared at MAX_NOTE_ASK_CHARS (20,000).
+ * - App-composed requests (fix, fix all, web-search, update-citation, meeting-notes, card-followup)
+ *   are built whole in the core without cutting and without counting app framing against 20,000.
+ * - A composed request exceeding the connected program's whole-request bound (`requestBytesFor`) is
+ *   refused before sending with plain words, nothing sent and nothing cut.
  */
 import { describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
-import { type AskedSentence, MAX_ASKED_SENTENCES, type NoteTurnEvent } from "../../src/core/api";
+import type { AskedSentence, NoteTurnEvent } from "../../src/core/api";
 import { InvalidInputError } from "../../src/core/errors";
-import { fixRequestWords, updateCitationRequestWords } from "../../src/shared/fixRequest";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
 
@@ -26,7 +29,7 @@ function instantRunner(prompts: string[]): OwnAiRunner {
   };
 }
 
-async function setupCore() {
+async function setupCore(client: "claude-code" | "antigravity" = "claude-code") {
   const dataDir = await createTempDataFolder();
   const prompts: string[] = [];
   const core = startCore(dataDir, {
@@ -41,8 +44,8 @@ async function setupCore() {
   const mind = await core.createMind({ title: "Audit Note", folderId: folder.id });
   await core.setAgentsEnabled(true);
   const { pairing } = await core.connectAgent({
-    name: "Claude Code",
-    client: "claude-code",
+    name: client === "antigravity" ? "Antigravity" : "Claude Code",
+    client,
     folderIds: [folder.id],
     propose: true,
   });
@@ -81,162 +84,268 @@ async function askAndLand(core: Core, input: Parameters<Core["askInNote"]>[0]) {
   return start;
 }
 
-function makeFlaggedSentences(count: number, language: "en" | "zh-CN"): AskedSentence[] {
-  return Array.from({ length: count }, (_, index) =>
+function makeQuote300(index: number, language: "en" | "zh-CN"): string {
+  const prefix =
     language === "en"
+      ? `Quote #${index + 1} [Q-${index + 1}]: `
+      : `引文第${index + 1}条[Q-${index + 1}]：`;
+  const fill =
+    language === "en"
+      ? "audited consolidated revenue and operating margin schedule "
+      : "经审计合并营业收入及营业利润率附表明细数据记录";
+  const body = fill.repeat(Math.ceil(300 / fill.length));
+  const full = `${prefix}${body}`;
+  return `${full.slice(0, 294)}END${String(index + 1).padStart(3, "0")}`;
+}
+
+function makeFlaggedSentences(count: number, language: "en" | "zh-CN"): AskedSentence[] {
+  return Array.from({ length: count }, (_, index) => {
+    const quote = makeQuote300(index, language);
+    return language === "en"
       ? {
-          sentence: `Sentence ${index + 1} reports consolidated quarterly revenue of $${120 + index}.4 million across regional subsidiaries after intercompany eliminations and tax adjustments.`,
+          sentence: `Sentence ${index + 1} reports consolidated quarterly revenue of $${120 + index}.4 million across regional subsidiaries [S-${index + 1}].`,
           verdict: index % 2 === 0 ? "contradicted" : "overstated",
           checkId: `check-${index + 1}`,
-          quote: `In Table ${index + 1} of the audited financial statements, regional revenue for segment ${index + 1} totaled $${100 + index}.2 million prior to one-time restructuring charges.`,
+          quote,
         }
       : {
-          sentence: `第 ${index + 1} 句称合并季度营业收入为 ${120 + index}.4 亿元，且各地区子公司在内部抵销与税务调整后的毛利率同比提升五个百分点并保持稳定增长。`,
+          sentence: `第 ${index + 1} 句称合并季度营业收入为 ${120 + index}.4 亿元且各地区子公司毛利率同比提升 [S-${index + 1}]。`,
           verdict: index % 2 === 0 ? "contradicted" : "overstated",
           checkId: `check-zh-${index + 1}`,
-          quote: `经审计财务报表附注第 ${index + 1} 节显示，该分部在一次性重组费用之前的营业收入为 ${100 + index}.2 亿元，毛利率较上年同期略有下降。`,
-        },
-  );
+          quote,
+        };
+  });
 }
 
 describe("Note conversation request length limits (#822)", () => {
-  // protects=app-composed Fix all requests with up to 30 flagged sentences from a large Note fit within MAX_NOTE_ASK_CHARS and never fail with error.noteAsk.tooLong (#822); fails_when=fixRequestWords or core.askInNote rejects a 30-sentence fix request for length
-  it("accepts Fix all for 30 flagged English sentences from a large Note within 4,000 characters", async () => {
-    const { core, mind, pairing } = await setupCore();
+  // protects=Fix all with 132 flagged English sentences each carrying a 300-character quote delivers every sentence and every quote whole to the AI program (#822); fails_when=fix all is refused for length, truncated to 30 sentences, or clips any sentence or quote
+  it("sends Fix all with 132 English sentences and 300-character quotes whole", async () => {
+    const { core, mind, pairing, prompts } = await setupCore("claude-code");
     try {
-      const sentences = makeFlaggedSentences(MAX_ASKED_SENTENCES, "en");
-      const words = fixRequestWords(sentences, "en");
-      expect(words.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
+      const sentences = makeFlaggedSentences(132, "en");
+      for (const each of sentences) expect(each.quote?.length).toBe(300);
 
-      const start = await askAndLand(core, {
+      await askAndLand(core, {
         mindId: mind.id,
         pairingId: pairing.id,
-        words,
+        words: "",
         fixAsk: true,
         fix: { sentences, language: "en" },
       });
-      const turns = await core.noteTurnsForMind(mind.id);
-      const turn = turns.find((each) => each.id === start.turnId);
-      expect(turn).toBeDefined();
-      expect(turn?.request.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
-      expect(turn?.request).toContain("30");
+      expect(prompts).toHaveLength(1);
+      const delivered = prompts[0] ?? "";
+      for (const each of sentences) {
+        expect(delivered).toContain(each.sentence);
+        expect(delivered).toContain(each.quote ?? "");
+      }
     } finally {
-      await core.close();
+      core.close();
     }
   });
 
-  // protects=app-composed Fix all requests in Chinese fit within MAX_NOTE_ASK_CHARS (#822); fails_when=Chinese Fix all request exceeds 4,000 characters or core refuses it
-  it("accepts Fix all for 30 flagged Chinese sentences within 4,000 characters", async () => {
-    const { core, mind, pairing } = await setupCore();
+  // protects=Fix all with 132 flagged Chinese sentences each carrying a 300-character quote delivers every sentence and every quote whole to the AI program (#822); fails_when=Chinese fix all is refused for length, truncated to 30 sentences, or clips any sentence or quote
+  it("sends Fix all with 132 Chinese sentences and 300-character quotes whole", async () => {
+    const { core, mind, pairing, prompts } = await setupCore("claude-code");
     try {
-      const sentences = makeFlaggedSentences(MAX_ASKED_SENTENCES, "zh-CN");
-      const words = fixRequestWords(sentences, "zh-CN");
-      expect(words.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
+      const sentences = makeFlaggedSentences(132, "zh-CN");
+      for (const each of sentences) expect(each.quote?.length).toBe(300);
 
-      const start = await askAndLand(core, {
+      await askAndLand(core, {
         mindId: mind.id,
         pairingId: pairing.id,
-        words,
+        words: "",
         fixAsk: true,
         fix: { sentences, language: "zh-CN" },
       });
-      const turns = await core.noteTurnsForMind(mind.id);
-      const turn = turns.find((each) => each.id === start.turnId);
-      expect(turn?.request.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
-      expect(turn?.request).toContain("30");
+      expect(prompts).toHaveLength(1);
+      const delivered = prompts[0] ?? "";
+      for (const each of sentences) {
+        expect(delivered).toContain(each.sentence);
+        expect(delivered).toContain(each.quote ?? "");
+      }
     } finally {
-      await core.close();
+      core.close();
     }
   });
 
-  // protects=a single flagged 6,000-character sentence (e.g. a table row or long paragraph) is clipped cleanly by fixRequestWords and accepted by parseFixRequest (#822); fails_when=parseFixRequest or formatFixRequest throws error.noteAsk.tooLong on a sentence longer than 4,000 characters
-  it("accepts Fix one for a 6,000-character table sentence with a quote", async () => {
-    const { core, mind, pairing } = await setupCore();
+  // protects=app-composed web search, citation update, and meeting notes send 5,000-character sentences, quotes, and titles whole without cutting (#822); fails_when=any composed request is refused or truncated
+  it("sends web search, citation update, and meeting notes with 5,000-character parts whole", async () => {
+    const { core, mind, pairing, prompts } = await setupCore("claude-code");
     try {
-      const longSentence = `Table summary: ${"Row entry with revenue and margin figures. ".repeat(150)}`;
-      expect(longSentence.length).toBeGreaterThan(6000);
-      const one: AskedSentence = {
-        sentence: longSentence,
-        verdict: "contradicted",
-        checkId: "check-table",
-        quote: "Audited source table states revenue was $42.1M. ".repeat(10),
-      };
-      const words = fixRequestWords([one], "en");
-      expect(words.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
-      expect(words).toContain("…");
+      const longSentence = `START-S ${"consolidated financial statement sentence ".repeat(125)}END-S`;
+      const longQuote = `START-Q ${"updated source passage wording ".repeat(162)}END-Q`;
+      const longTitle = `START-T ${"Quarterly Board Audit Review ".repeat(175)}END-T`;
+      expect(longSentence.length).toBeGreaterThan(5000);
+      expect(longQuote.length).toBeGreaterThan(5000);
+      expect(longTitle.length).toBeGreaterThan(5000);
 
-      const start = await askAndLand(core, {
+      await askAndLand(core, {
         mindId: mind.id,
         pairingId: pairing.id,
-        words,
-        fixAsk: true,
-        fix: { sentences: [one], language: "en" },
+        words: "",
+        composed: { kind: "web-search", sentence: longSentence, language: "en" },
       });
-      const turns = await core.noteTurnsForMind(mind.id);
-      const turn = turns.find((each) => each.id === start.turnId);
-      expect(turn?.request.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
-      expect(turn?.request).toContain("…");
-    } finally {
-      await core.close();
-    }
-  });
+      expect(prompts[0]).toContain(longSentence);
 
-  // protects=core.askInNote derives fix requests from input.fix rather than refusing raw input.words for length (#822); fails_when=core refuses a fix payload because input.words exceeded MAX_NOTE_ASK_CHARS
-  it("derives fix turn text from input.fix without refusing oversized raw input.words", async () => {
-    const { core, mind, pairing } = await setupCore();
-    try {
-      const sentences = makeFlaggedSentences(25, "en");
-      const start = await askAndLand(core, {
+      await askAndLand(core, {
         mindId: mind.id,
         pairingId: pairing.id,
-        words: "x".repeat(MAX_NOTE_ASK_CHARS + 500),
+        words: "",
         fixAsk: true,
-        fix: { sentences, language: "en" },
+        purpose: { kind: "update-citation" },
+        composed: {
+          kind: "update-citation",
+          sentence: longSentence,
+          documentName: longTitle,
+          newQuote: longQuote,
+          language: "en",
+        },
       });
-      const turns = await core.noteTurnsForMind(mind.id);
-      const turn = turns.find((each) => each.id === start.turnId);
-      expect(turn?.request.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
+      expect(prompts[1]).toContain(longSentence);
+      expect(prompts[1]).toContain(longTitle);
+      expect(prompts[1]).toContain(longQuote);
+
+      await askAndLand(core, {
+        mindId: mind.id,
+        pairingId: pairing.id,
+        words: "",
+        purpose: { kind: "meeting-notes" },
+        composed: {
+          kind: "meeting-notes",
+          memo: false,
+          templateTitle: longTitle,
+          language: "en",
+        },
+      });
+      expect(prompts[2]).toContain(longTitle);
     } finally {
-      await core.close();
+      core.close();
     }
   });
 
-  // protects=the 4,000-character limit for User-typed requests stays unchanged in this PR (#822); fails_when=a plain User-typed request over 4,000 characters is accepted by core.askInNote
-  it("keeps refusing plain User-typed requests over 4,000 characters", async () => {
-    const { core, mind, pairing } = await setupCore();
+  // protects=Change Card follow-up measures only the User's typed words against 20,000 while sending app-composed summary whole (#822); fails_when=long summary triggers error.noteAsk.tooLong or typed text over 20,000 is accepted
+  it("keeps Change Card follow-up summary whole and checks only typed text against 20,000", async () => {
+    const { core, mind, pairing, prompts } = await setupCore("claude-code");
     try {
+      const longSummary = `SUMMARY-START ${"proposed rewrite detail ".repeat(220)}SUMMARY-END`;
+      expect(longSummary.length).toBeGreaterThan(5000);
+      const exact20k = `${"t".repeat(MAX_NOTE_ASK_CHARS - 3)}END`;
+      expect(exact20k.length).toBe(MAX_NOTE_ASK_CHARS);
+
+      await askAndLand(core, {
+        mindId: mind.id,
+        pairingId: pairing.id,
+        words: "",
+        composed: {
+          kind: "card-followup",
+          change: longSummary,
+          request: exact20k,
+          language: "en",
+        },
+      });
+      expect(prompts[0]).toContain(longSummary);
+      expect(prompts[0]).toContain(exact20k);
+
       await expect(
         core.askInNote({
           mindId: mind.id,
           pairingId: pairing.id,
-          words: "a".repeat(MAX_NOTE_ASK_CHARS + 1),
+          words: "",
+          composed: {
+            kind: "card-followup",
+            change: "Short change",
+            request: "u".repeat(MAX_NOTE_ASK_CHARS + 1),
+            language: "en",
+          },
         }),
       ).rejects.toThrow(InvalidInputError);
     } finally {
-      await core.close();
+      core.close();
     }
   });
 
-  // protects=updateCitationRequestWords strictly bounds its output even when the Document name itself is huge (#822); fails_when=a very long documentName pushes updateCitationRequestWords over 4,000 characters
-  it("bounds updateCitationRequestWords even with a 4,000-character Document name", () => {
-    const hugeName = `${"Annual-Consolidated-Financial-Report-".repeat(120)}.pdf`;
-    const en = updateCitationRequestWords(
-      {
-        sentence: "Revenue grew 12% year over year. ".repeat(20),
-        documentName: hugeName,
-        newQuote: "Revenue grew 8% year over year. ".repeat(20),
-      },
-      "en",
-    );
-    const zh = updateCitationRequestWords(
-      {
-        sentence: "全年营收同比增长百分之十二。".repeat(30),
-        documentName: hugeName,
-        newQuote: "全年营收同比增长百分之八。".repeat(30),
-      },
-      "zh-CN",
-    );
-    expect(en.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
-    expect(zh.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
+  // protects=User-typed Note requests accept 20,000 characters whole and refuse 20,001 with error.noteAsk.tooLong (#822); fails_when=20,000 is refused or 20,001 is accepted
+  it("accepts 20,000 typed characters whole and refuses 20,001", async () => {
+    const { core, mind, pairing, prompts } = await setupCore("claude-code");
+    try {
+      const exact = `HEAD-${"a".repeat(MAX_NOTE_ASK_CHARS - 9)}-END`;
+      expect(exact.length).toBe(MAX_NOTE_ASK_CHARS);
+      await askAndLand(core, {
+        mindId: mind.id,
+        pairingId: pairing.id,
+        words: exact,
+      });
+      expect(prompts[0]).toContain(exact);
+
+      let caught: unknown;
+      try {
+        await core.askInNote({
+          mindId: mind.id,
+          pairingId: pairing.id,
+          words: "a".repeat(MAX_NOTE_ASK_CHARS + 1),
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(InvalidInputError);
+      expect((caught as InvalidInputError).wording).toEqual({
+        key: "error.noteAsk.tooLong",
+        values: { max: MAX_NOTE_ASK_CHARS },
+      });
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=a composed request over the connected program's host request bound (Antigravity 160,000 UTF-8 bytes) is refused before sending with plain words, nothing sent and nothing cut (#822); fails_when=the oversized request is sent, cut, or creates a turn
+  it("refuses a composed request over the program's bound before sending, with nothing sent", async () => {
+    const { core, mind, pairing, prompts } = await setupCore("antigravity");
+    try {
+      // 170 Chinese sentences with 300-char Chinese quotes (~183 kB UTF-8 with instructions)
+      // exceed Antigravity's 160,000-byte whole-request bound.
+      const tooManyZh = makeFlaggedSentences(170, "zh-CN");
+      let fixErr: unknown;
+      try {
+        await core.askInNote({
+          mindId: mind.id,
+          pairingId: pairing.id,
+          words: "",
+          fixAsk: true,
+          fix: { sentences: tooManyZh, language: "zh-CN" },
+        });
+      } catch (error) {
+        fixErr = error;
+      }
+      expect(fixErr).toBeInstanceOf(InvalidInputError);
+      expect((fixErr as InvalidInputError).wording).toEqual({
+        key: "error.noteAsk.fixAllTooMuchForProgram",
+        values: { agent: "Antigravity" },
+      });
+      expect(prompts).toHaveLength(0);
+      expect(await core.noteTurnsForMind(mind.id)).toHaveLength(0);
+
+      // Non-fix-all composed request over 160,000 bytes also refuses cleanly before sending.
+      const hugeSentence = "a".repeat(160_000);
+      let webErr: unknown;
+      try {
+        await core.askInNote({
+          mindId: mind.id,
+          pairingId: pairing.id,
+          words: "",
+          composed: { kind: "web-search", sentence: hugeSentence, language: "en" },
+        });
+      } catch (error) {
+        webErr = error;
+      }
+      expect(webErr).toBeInstanceOf(InvalidInputError);
+      expect((webErr as InvalidInputError).wording).toEqual({
+        key: "error.noteAsk.tooMuchForProgram",
+        values: { agent: "Antigravity" },
+      });
+      expect(prompts).toHaveLength(0);
+      expect(await core.noteTurnsForMind(mind.id)).toHaveLength(0);
+    } finally {
+      core.close();
+    }
   });
 });

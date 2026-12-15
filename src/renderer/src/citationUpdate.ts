@@ -125,9 +125,10 @@ async function askOwnAiToUpdate({
   const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
   const target = inNote ? (backgroundAgentNow(mindId) ?? undefined) : undefined;
   const newQuote = visibleNewQuote(mindId, ownAi.documentId, ownAi.newQuote, target);
+  const language = mindTextLanguageOf(editor.state);
   const words = updateCitationRequestWords(
     { sentence, documentName: ownAi.documentName, newQuote },
-    mindTextLanguageOf(editor.state),
+    language,
   );
   dismissCard?.();
   try {
@@ -145,6 +146,13 @@ async function askOwnAiToUpdate({
       quote: "",
       selection: null,
       fixAsk: true,
+      composed: {
+        kind: "update-citation",
+        sentence,
+        documentName: ownAi.documentName,
+        newQuote,
+        language,
+      },
       purpose: ownAi.target
         ? { kind: "update-citation", target: ownAi.target }
         : { kind: "update-citation" },

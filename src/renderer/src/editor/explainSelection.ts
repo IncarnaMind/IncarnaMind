@@ -5,7 +5,7 @@
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { needsAnAi } from "../editWithAi";
-import { translateNow } from "../i18n";
+import { languageNow, translateNow } from "../i18n";
 import { askFromSelection, noteAskShownNow } from "../ownAiInNote";
 import { selectionForEdit } from "./editSelection";
 import { closeSelectionMenu } from "./selectionDismissal";
@@ -24,6 +24,7 @@ export async function explainSelection(editor: Editor, mindId: string): Promise<
       editor.state,
       mindId,
       translateNow("noteAsk.action.explain"),
+      { kind: "selection", action: "explain", interfaceLanguage: languageNow() },
     );
     if (went === "started" || went === "problem" || went === "busy") {
       closeSelectionMenu(editor);

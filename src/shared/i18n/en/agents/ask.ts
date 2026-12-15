@@ -27,8 +27,6 @@ export const messages = {
     "This sentence in my note {verdict}. Correct it from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentence}{quote}",
   "agents.ask.inNote.fixAll":
     "These {count} sentences in my note need a look. Correct each from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentences}",
-  "agents.ask.inNote.fixAll.more":
-    "… and {count} more flagged sentences in my note — read them from my note and correct them too.",
   "agents.ask.inNote.quote": "\n\nMy Documents say: {quote}",
   "agents.ask.inNote.updateCitation":
     "The Document cited by this sentence in my note changed. Update only this sentence to match what the new version of {document} says, cite the new version, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n{sentence}\n\nThe new version says: {quote}",

@@ -116,11 +116,7 @@ import { handedTitleOf } from "./handedFiles";
 import { editHeldMessage } from "./heldEdit";
 import { extractCitationTokens } from "./inlineCitations";
 import * as activeNoteConversation from "./noteActiveConversation";
-import {
-  formatFixRequest,
-  parseFixRequest as parseFixPayload,
-  syncFixRequestInDb,
-} from "./noteAskFix";
+import { createNoteRequestSizing } from "./noteAskComposed";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import * as noteAskPurpose from "./noteAskPurpose";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
@@ -193,7 +189,7 @@ const QUIET_MS = 30_000;
 const MODE_ANSWER_MS = 3000;
 const isAgentTool = (name: string): name is AgentToolName =>
   (AGENT_TOOLS as readonly string[]).includes(name);
-const MAX_QUOTE = 4000;
+const MAX_QUOTE = MAX_NOTE_ASK_CHARS;
 const MAX_CARET = 200;
 const MAX_SELECTED_BLOCKS = 200;
 
@@ -1903,34 +1899,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   }
 
-  const parseFixRequest = (value: unknown): NoteFixRequest | null =>
-    parseFixPayload(value, MAX_WORDS, MAX_QUOTE);
-
-  const fixWordsFor = (pairingId: string, targetMindId: string, fix: NoteFixRequest): string =>
-    formatFixRequest(
-      fix,
-      (each) => options.allowFixQuote?.(pairingId, targetMindId, each) === true,
-      words,
-      MAX_WORDS,
-    );
-  const syncFixRequest = (
-    id: string,
-    currentWords: string,
-    fix: NoteFixRequest | undefined,
-    pairingId: string,
-    targetMindId: string,
-    onlyWaiting = false,
-  ): string =>
-    fix
-      ? syncFixRequestInDb(
-          db,
-          options.now,
-          id,
-          currentWords,
-          fixWordsFor(pairingId, targetMindId, fix),
-          onlyWaiting,
-        )
-      : currentWords;
+  const { fixWordsFor, syncFixRequest, parseIncoming } = createNoteRequestSizing({
+    db,
+    now: options.now,
+    ...(options.agentClient && { agentClient: options.agentClient }),
+    agentName: options.agentName,
+    titleOf: options.titleOf,
+    ...(options.language && { language: options.language }),
+    ...(options.allowFixQuote && { allowFixQuote: options.allowFixQuote }),
+    words,
+    maxWords: MAX_WORDS,
+    maxQuote: MAX_QUOTE,
+  });
 
   async function askNow(
     input: NoteRequestInput,
@@ -1939,15 +1919,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     narrow?: SingleSentenceCheckScope,
   ): Promise<NoteRequestStart> {
     if (options.lifetime.aborted) return { kind: "link" };
-    const fixInput = parseFixRequest(input.fix);
-    // App-composed fix payloads derive their text from `fix` (#822).
-    const request = fixInput !== null ? "" : words(input.words, MAX_WORDS);
-    if (request === "" && fixInput === null) {
-      throw new InvalidInputError({ key: "error.agent.askRequest" });
-    }
-    const requestFor = (pairing: AgentPairing, targetMindId: string): string =>
-      fixInput ? fixWordsFor(pairing.id, targetMindId, fixInput) : request;
-    const quote = input.quote === undefined ? "" : words(input.quote, MAX_QUOTE);
+    const { fixInput, quote, requestFor } = parseIncoming(input);
     const caret = input.caret === undefined ? "" : words(input.caret, MAX_CARET);
     const selection = selectionOf(input.selection);
     const scope =
@@ -2006,7 +1978,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       // By the time the AI takes a held request, the Check it was sent during may have ended.
       const checkAtSend = options.checkInProgress?.(heldMindId);
       const noteTitle = options.titleOf(heldMindId);
-      const turnRequest = requestFor(pairing, heldMindId);
+      const turnRequest = requestFor(pairing, heldMindId, reviseProposal ? quote : "", "");
       insertTurn(
         turnId,
         conversationId,
@@ -2164,7 +2136,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         targetPairing.id,
         mindId,
         noteTitle,
-        requestFor(targetPairing, mindId),
+        requestFor(targetPairing, mindId, quote, caret),
         quote,
         purposeJson,
         "working",
@@ -2331,7 +2303,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const turnId = options.newId();
     const at = options.now();
     const noteTitle = options.titleOf(mindId);
-    const turnRequest = requestFor(pairing, mindId);
+    let turnRequest: string;
+    try {
+      turnRequest = requestFor(pairing, mindId, quote, caret);
+    } catch (error) {
+      finishDiscovery();
+      releaseCheckKeys();
+      throw error;
+    }
     insertTurn(
       turnId,
       conversation.id,
@@ -2888,7 +2867,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return true;
     }
     const wordsNow = message.fix
-      ? fixWordsFor(message.pairing.id, message.mindId, message.fix)
+      ? fixWordsFor(message.pairing, message.mindId, message.fix)
       : message.words;
     message.words = wordsNow;
     try {
@@ -2985,7 +2964,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // requests store their structured `fix` and format strictly at delivery (#4059).
     const sent: (SentRequest & { words: string } & convFiles.SentFilesEntry & SentMeta)[] = [];
     const formatSentAtDelivery = (entry: (typeof sent)[number]) => {
-      const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing.id, mindId);
+      const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing, mindId);
       entry.words = wordsNow;
       // About the whole Note, as the record keeps it: the selection was the first request's.
       const meeting = withMeetingTemplate(
@@ -3720,7 +3699,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!carrying) {
         let firstWords: string;
         try {
-          firstWords = first.fix ? fixWordsFor(pairing.id, first.mindId, first.fix) : first.words;
+          firstWords = first.fix ? fixWordsFor(pairing, first.mindId, first.fix) : first.words;
         } catch (error) {
           options.log.warn("agents.ownAiConversation.carriedFormatFailed", {
             turnId: first.turnId,
@@ -4910,7 +4889,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
-      const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing.id, mindId);
+      const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing, mindId);
       turn.request = wordsNow;
       const live = withMeetingTemplate(
         options.liveMeeting?.(mindId, isMeetingNotes) ?? null,
@@ -5815,7 +5794,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           turnId,
           message.words,
           message.fix,
-          message.pairing.id,
+          message.pairing,
           message.mindId,
           true,
         );
