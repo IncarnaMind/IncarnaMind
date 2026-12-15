@@ -525,7 +525,7 @@ test("a Mind written in the app, beside a Word Mind, keeps the app's look and ha
 
   const nativeTab = second.getByRole("tab", { selected: true });
   await pointAndClick(window, nativeTab, { button: "right" });
-  const nativeMenu = nativeTab.getByTestId("tab-actions");
+  const nativeMenu = nativeTab.locator("..").getByTestId("tab-actions");
   await expect(nativeMenu.getByTestId("mind.duplicate")).toBeVisible();
   await expect(nativeMenu.locator('[data-testid^="mind.look"]')).toHaveCount(0);
   await window.keyboard.press("Escape");
@@ -534,7 +534,7 @@ test("a Mind written in the app, beside a Word Mind, keeps the app's look and ha
   // The Word Mind's own tab offers the other look and the original.
   const wordTab = first.getByRole("tab", { selected: true });
   await pointAndClick(window, wordTab, { button: "right" });
-  const wordMenu = wordTab.getByTestId("tab-actions");
+  const wordMenu = wordTab.locator("..").getByTestId("tab-actions");
   await expect(wordMenu.getByTestId("mind.look.plain")).toBeVisible();
   await expect(wordMenu.getByTestId("mind.look.word")).toHaveCount(0);
   await expect(wordMenu.getByTestId("mind.openOriginal")).toBeVisible();

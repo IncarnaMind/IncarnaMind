@@ -125,7 +125,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(newTab).toBeFocused();
       await pointAndClick(
         window,
-        window.getByRole("tab", { name: "Alpha 资料", exact: true }).getByTestId("tab-close"),
+        window
+          .getByRole("tab", { name: "Alpha 资料", exact: true })
+          .locator("..")
+          .getByTestId("tab-close"),
       );
       await expect(tabsOf(window)).toHaveCount(1);
       await expect(activeTab(window)).toHaveAccessibleName("Beta 笔记");

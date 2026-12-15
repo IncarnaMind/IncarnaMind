@@ -76,23 +76,28 @@ export function DeletedRow({
         selected ? "bg-accent-wash" : "hover:bg-row-hover"
       }`}
     >
-      <input
-        type="checkbox"
-        data-testid="deleted-select"
-        aria-label={t("deleted.select", { name })}
-        checked={selected}
-        onChange={(event) => {
-          const { toggle, extendTo } = useSelection.getState();
-          if ((event.nativeEvent as MouseEvent).shiftKey) extendTo("deleted", target);
-          else toggle("deleted", target);
-        }}
-        className={`${boxClass} absolute top-3 left-1.5 ${
-          selected || selecting
-            ? ""
-            : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
-        }`}
-      />
-      <div className="flex min-h-[39px] flex-wrap items-center gap-x-3 gap-y-1 py-1 pr-1.5 pl-8">
+      {/* biome-ignore lint/a11y/useSemanticElements: a cell of a flex grid row, not a table cell. */}
+      {/* biome-ignore lint/a11y/useFocusableInteractive: the row's checkbox and buttons take the focus. */}
+      <div
+        role="gridcell"
+        className="flex min-h-[39px] flex-wrap items-center gap-x-3 gap-y-1 py-1 pr-1.5 pl-8"
+      >
+        <input
+          type="checkbox"
+          data-testid="deleted-select"
+          aria-label={t("deleted.select", { name })}
+          checked={selected}
+          onChange={(event) => {
+            const { toggle, extendTo } = useSelection.getState();
+            if ((event.nativeEvent as MouseEvent).shiftKey) extendTo("deleted", target);
+            else toggle("deleted", target);
+          }}
+          className={`${boxClass} absolute top-3 left-1.5 ${
+            selected || selecting
+              ? ""
+              : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+          }`}
+        />
         <span className="flex min-w-0 flex-[1_1_216px] items-center gap-2">
           <KindIcon item={item} />
           <span

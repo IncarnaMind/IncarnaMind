@@ -95,8 +95,8 @@ export function useTabStripFit(
     let restedAt = 0;
 
     const place = (reveal: boolean, afterScroll = false, keep = -1) => {
-      const tabs = Array.from(element.querySelectorAll<HTMLElement>(':scope > [role="tab"]'));
-      const shown = tabs.findIndex((tab) => tab.dataset.tabId === shownId);
+      const tabs = Array.from(element.querySelectorAll<HTMLElement>(":scope > [data-tab-slot]"));
+      const shown = tabs.findIndex((tab) => tab.dataset.tabSlot === shownId);
       const was = element.scrollLeft;
       // The strip's room, less what the ⌄ takes when a tab hides (its space shows only then, so
       // the fit asks for it in advance and the button comes and goes in the same layout), and less
@@ -285,7 +285,7 @@ export function useTabStripFit(
           element.scrollLeft <= 1
             ? 0
             : atEnd
-              ? element.querySelectorAll(':scope > [role="tab"]').length - 1
+              ? element.querySelectorAll(":scope > [data-tab-slot]").length - 1
               : -1;
         place(false, true, keep);
       }, WHEEL_QUIET_MS);
@@ -300,7 +300,7 @@ export function useTabStripFit(
       const moved = element.scrollLeft - restedAt;
       if (Math.abs(moved) < 1) return;
       const view = element.getBoundingClientRect();
-      const whole = Array.from(element.querySelectorAll(':scope > [role="tab"]')).flatMap(
+      const whole = Array.from(element.querySelectorAll(":scope > [data-tab-slot]")).flatMap(
         (tab, index) => {
           const at = tab.getBoundingClientRect();
           return at.left >= view.left - 1 && at.right <= view.right + 1 ? [index] : [];
@@ -346,7 +346,7 @@ export function useTabStripFit(
         attributeFilter: ["data-words", "data-held"],
       });
     }
-    for (const tab of element.querySelectorAll(':scope > [role="tab"]')) resized.observe(tab);
+    for (const tab of element.querySelectorAll(":scope > [data-tab-slot]")) resized.observe(tab);
     element.addEventListener("wheel", onWheel, { passive: true });
     element.addEventListener("scrollend", onScrollEnd);
     element.addEventListener("focusin", onKeyboard);

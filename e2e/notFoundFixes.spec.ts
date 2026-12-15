@@ -354,7 +354,10 @@ test("closing the Note's tab ends the wait: the Document offers no Use as Citati
   await chooseIn(window, card, "Harbour times");
   const line = window.getByTestId("citation-pick-line");
   await expect(line).toBeVisible();
-  await pointAndClick(window, window.getByTestId("mind-tab").getByTestId("tab-close"));
+  await pointAndClick(
+    window,
+    window.getByTestId("mind-tab").locator("..").getByTestId("tab-close"),
+  );
   await expect(window.getByTestId("mind-tab")).toHaveCount(0);
   await expect(line).toHaveCount(0);
   await selectOwn(window);
@@ -371,7 +374,11 @@ test("closing the Document's tab ends the wait: opened again, it offers no Use a
   const line = window.getByTestId("citation-pick-line");
   await pointAndClick(
     window,
-    window.getByRole("tab").filter({ hasText: "Harbour times" }).getByTestId("tab-close"),
+    window
+      .getByRole("tab")
+      .filter({ hasText: "Harbour times" })
+      .locator("..")
+      .getByTestId("tab-close"),
   );
   await expect(line).toHaveCount(0);
   await openDocumentFromAll(window, "Harbour times");

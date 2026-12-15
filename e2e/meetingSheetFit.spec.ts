@@ -89,7 +89,7 @@ test("a paused call's tab holds the time it recorded, by its key and by the core
     await setLanguage(window, language);
     const control = await recordMeeting(window);
     const tab = window.locator('[data-testid="mind-tab"]:has([data-testid="mind-tab-recording"])');
-    const time = tab.getByTestId("mind-tab-time");
+    const time = tab.locator("..").getByTestId("mind-tab-time");
     if (after > 0) await expect(time).toHaveText(/^0:0[3-9]$/, { timeout: 30_000 });
     if (pause === "key") await window.keyboard.press("ControlOrMeta+Shift+KeyP");
     else {

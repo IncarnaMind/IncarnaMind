@@ -112,7 +112,7 @@ async function unfoldBesidePage(window: Page): Promise<void> {
 async function closePage(window: Page): Promise<void> {
   await pointAndClick(
     window,
-    window.getByRole("tab", { name: "Tides", exact: true }).getByTestId("tab-close"),
+    window.getByRole("tab", { name: "Tides", exact: true }).locator("..").getByTestId("tab-close"),
   );
   await expect(window.getByTestId("viewer")).toHaveCount(0);
 }

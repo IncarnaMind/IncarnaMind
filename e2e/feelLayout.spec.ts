@@ -45,7 +45,7 @@ test("switching tabs back and forth", async () => {
   await openMind(window, "Harbour log");
   for (const id of ["home-tab", "library-tab"]) {
     const tab = window.getByTestId(id);
-    if ((await tab.count()) > 0) await tab.getByTestId("tab-close").click();
+    if ((await tab.count()) > 0) await tab.locator("..").getByTestId("tab-close").click();
   }
   await pointAndClick(window, tabNamed(window, "Weather"));
   await expect(tabNamed(window, "Weather")).toHaveAttribute("aria-selected", "true");

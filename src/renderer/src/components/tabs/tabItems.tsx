@@ -1,13 +1,29 @@
-import { createContext, useContext } from "react";
-import type { Meeting, TabItem } from "../../../../core/api";
+import {
+  createContext,
+  type RefObject,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { LayoutTab, Meeting, TabItem } from "../../../../core/api";
 import { useCanvases } from "../../canvases";
+import { shortcutLabel } from "../../commands/keymap";
+import { withKeys } from "../../editor/withShortcut";
 import { useT } from "../../i18n";
 import { isLive, isWaitingForPermission, useMeetingOf, useMeetingTime } from "../../meetings";
 import { clockTime } from "../../meetingTime";
 import { useMindStatus } from "../../mindStatus";
 import { useAppStore } from "../../store";
 import { tabTitle } from "../../tabs";
-import { DocumentLineIcon, GridLineIcon, HomeLineIcon, MindLineIcon } from "../icons";
+import {
+  CloseLineIcon,
+  DocumentLineIcon,
+  GridLineIcon,
+  HomeLineIcon,
+  MindLineIcon,
+  PinLineIcon,
+} from "../icons";
 
 /** The tab a piece of UI is in, and its group: a Citation in a Mind opens beside that group. */
 export interface TabPlace {
@@ -80,17 +96,123 @@ function MindIcon({ mindId }: { mindId: string }) {
   );
 }
 
-/** A Mind's Meeting time on its tab, ticking while it records; nothing when it has none live. */
-export function MeetingTabTime({ mindId }: { mindId: string }) {
-  const meeting = useMeetingOf(mindId);
-  if (!isLive(meeting) || isWaitingForPermission(meeting)) return null;
-  return <LiveMeetingTime meeting={meeting} />;
+/** Whether a Mind's tab shows a live recording clock right now. */
+export function useHasMeetingTabTime(mindId: string | null): boolean {
+  const meeting = useMeetingOf(mindId ?? "");
+  return mindId !== null && isLive(meeting) && !isWaitingForPermission(meeting);
 }
 
-function LiveMeetingTime({ meeting }: { meeting: Meeting }) {
+/** Measures a tab's trailing controls while a live clock widens them, so the title reserves the same room. */
+export function useTabTailWidth(
+  tail: RefObject<HTMLSpanElement | null>,
+  hasLiveTime: boolean,
+): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!hasLiveTime) {
+      setWidth(null);
+      return;
+    }
+    const element = tail.current;
+    if (!element) return;
+    const measure = () => setWidth(element.offsetWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [tail, hasLiveTime]);
+  return width;
+}
+
+/** Trailing tab controls (recording timer and close/unpin) rendered outside role="tab" (#3600). */
+export function TabTail({
+  tab,
+  title,
+  timeId,
+  tailRef,
+  onShow,
+}: {
+  tab: LayoutTab;
+  title: string;
+  timeId?: string;
+  tailRef: RefObject<HTMLSpanElement | null>;
+  onShow(): void;
+}) {
+  const t = useT();
+  const { changeLayout, closeTab } = useAppStore.getState();
+  const pressedUndrawnClose = useRef(false);
   return (
-    <span role="timer" data-testid="mind-tab-time" className="tab-time">
-      {clockTime(useMeetingTime(meeting))}
+    <span ref={tailRef} className="tab-tail">
+      {tab.item.kind === "mind" && <MeetingTabTime mindId={tab.item.mindId} id={timeId} />}
+      {tab.pinned ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="tab-unpin"
+          aria-label={t("tabs.unpin", { title })}
+          title={t("tabs.unpin", { title })}
+          onClick={(event) => {
+            event.stopPropagation();
+            void changeLayout({ type: "pin", tabId: tab.id, pinned: false });
+          }}
+          className="tab-close"
+        >
+          <PinLineIcon />
+        </button>
+      ) : (
+        <button
+          type="button"
+          // The tab is the keyboard stop; ⌘W closes it from there.
+          tabIndex={-1}
+          data-testid="tab-close"
+          aria-label={t("tabs.close", { title })}
+          title={withKeys(t, t("tabs.close", { title }), shortcutLabel("tab.close"))}
+          onPointerDown={(event) => {
+            // A tap is hit-tested before it hovers the tab, so it can land on a ✕ not yet drawn;
+            // the tab's hover then draws it under the finger before the click arrives.
+            pressedUndrawnClose.current = getComputedStyle(event.currentTarget).opacity === "0";
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            // A press from the keyboard or a screen reader counts no clicks and closes, as its name says.
+            const onTheTab = pressedUndrawnClose.current && event.detail > 0;
+            pressedUndrawnClose.current = false;
+            if (onTheTab) onShow();
+            else closeTab(tab.id);
+          }}
+          className="tab-close"
+        >
+          <CloseLineIcon />
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** A Mind's Meeting time on its tab, ticking while it records; nothing when it has none live. */
+export function MeetingTabTime({ mindId, id }: { mindId: string; id?: string }) {
+  const meeting = useMeetingOf(mindId);
+  if (!isLive(meeting) || isWaitingForPermission(meeting)) return null;
+  return <LiveMeetingTime meeting={meeting} id={id} />;
+}
+
+function LiveMeetingTime({ meeting, id }: { meeting: Meeting; id?: string }) {
+  const t = useT();
+  const time = clockTime(useMeetingTime(meeting));
+  const status = t(
+    meeting.status === "recording" ? "meetings.bar.recording" : "meetings.bar.paused",
+  );
+  return (
+    <span
+      id={id}
+      role="timer"
+      aria-live="off"
+      aria-label={t("tabs.recordingTime", { status, time })}
+      data-testid="mind-tab-time"
+      className="tab-time"
+    >
+      {time}
     </span>
   );
 }

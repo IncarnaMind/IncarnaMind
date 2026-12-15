@@ -129,7 +129,11 @@ for (const language of ["en", "zh-CN"] as const) {
         await motionSettled(window);
         await expectWholeLine(window, LONG_NAME);
 
-        await window.locator('[role="tab"][aria-selected="true"]').getByTestId("tab-close").click();
+        await window
+          .locator('[role="tab"][aria-selected="true"]')
+          .locator("..")
+          .getByTestId("tab-close")
+          .click();
         open -= 1;
         await expect(tabs).toHaveCount(open);
         await expect(message).toHaveText(renameMessage ?? "");
@@ -151,7 +155,11 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(tabs).toHaveCount(open);
         await expect(frontMindName(window)).toHaveText(LONG_NAME);
 
-        await window.locator('[role="tab"][aria-selected="true"]').getByTestId("tab-close").click();
+        await window
+          .locator('[role="tab"][aria-selected="true"]')
+          .locator("..")
+          .getByTestId("tab-close")
+          .click();
         open -= 1;
         await expect(tabs).toHaveCount(open);
         await expect(line).toBeEmpty();

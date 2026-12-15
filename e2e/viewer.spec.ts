@@ -739,7 +739,7 @@ test("a Document deleted while it is open, or already deleted, shows Document re
   await expect(viewer.locator("[data-page-number]")).toHaveCount(0);
 
   // A Citation of a deleted Document opens the panel on the message and its stored quote.
-  await window.getByTestId("document-tab").getByTestId("tab-close").click();
+  await window.getByTestId("document-tab").locator("..").getByTestId("tab-close").click();
   await openDocumentAt(window, { documentId, pageFrom: 2, quote: "Revenue grew by ten percent" });
   await expect(window.getByTestId("viewer-removed")).toContainText(
     "has been deleted from IncarnaMind",
@@ -793,7 +793,7 @@ test("the open viewer follows its file on disk: the new version once indexed, an
   await expect(text).toContainText("The second draft, rewritten.");
   await expect(viewer.getByTestId("viewer-open-externally")).toHaveCount(0);
   // Opened again, it can't be shown: its file is missing, the Document isn't deleted...
-  await window.getByTestId("document-tab").getByTestId("tab-close").click();
+  await window.getByTestId("document-tab").locator("..").getByTestId("tab-close").click();
   await openDocumentFromAll(window, "Notes");
   const gone = window.getByTestId("viewer-removed");
   await expect(gone).toContainText("The file for Notes is missing from its folder");

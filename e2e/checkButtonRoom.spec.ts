@@ -186,7 +186,7 @@ const stripsNow = (window: Page) =>
         tab: box(tab),
         chrome: tab && title ? tab.offsetWidth - title.offsetWidth : 0,
         titleWhole: title ? title.clientWidth > 0 && title.scrollWidth <= title.clientWidth : false,
-        close: box(tab?.querySelector('[data-testid="tab-close"]')),
+        close: box(tab?.parentElement?.querySelector('[data-testid="tab-close"]')),
         plus: box(strip.querySelector('[data-testid="new-tab"]')),
         exportShown: drawn(strip.querySelector('[data-testid="export-mind"]')),
         versionShown: drawn(strip.querySelector('[data-testid="version-chip"]')),

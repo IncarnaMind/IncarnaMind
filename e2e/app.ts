@@ -2031,7 +2031,7 @@ export const requestsMade = (app: ElectronApplication) =>
 export async function tabMenu(window: Page): Promise<Locator> {
   const tab = window.getByRole("tab", { selected: true }).first();
   await pointAndClick(window, tab, { button: "right" });
-  const menu = tab.getByTestId("tab-actions");
+  const menu = tab.locator("..").getByTestId("tab-actions");
   await expect(menu).toBeVisible();
   return menu;
 }

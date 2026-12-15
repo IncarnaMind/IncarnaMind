@@ -215,7 +215,7 @@ test("the first-run guide keeps the band's padding, so a Writing line shows abov
   if (!exampleId) throw new Error("No Mind is in front.");
   const exampleTab = window.locator(`[data-testid="mind-tab"][data-mind-id="${exampleId}"]`);
   await newMind(window);
-  await pointAndClick(window, exampleTab.getByTestId("tab-close"));
+  await pointAndClick(window, exampleTab.locator("..").getByTestId("tab-close"));
   await markSteps(window, { seen: false });
   await expect(window.getByTestId("start-guide")).toBeVisible();
   const editor = window.locator('[data-testid="mind-editor"]:visible');

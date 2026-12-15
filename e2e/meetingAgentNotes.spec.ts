@@ -209,7 +209,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // Opened again later, the Note with its accepted notes doesn't offer Write notes again.
       const tab = window.getByTestId("mind-tab").first();
       await tab.hover();
-      await pointAndClick(window, tab.getByTestId("tab-close"));
+      await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
       await expect(window.getByTestId("mind-editor")).toHaveCount(0);
       await openFromAllByKey(window, `mind:${meeting.mindId}`);
       await expect(window.getByTestId("mind-editor").getByTestId("citation")).toBeVisible();
