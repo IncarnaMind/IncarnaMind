@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-const { inFlightFs } = vi.hoisted(() => ({
+const { inFlightFs, fsBehavior } = vi.hoisted(() => ({
   inFlightFs: new Set<Promise<unknown>>(),
+  fsBehavior: {
+    readdirError: (_path: string): unknown => null,
+  },
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -22,7 +25,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
   return {
     ...actual,
-    readdir: (...args: Parameters<typeof actual.readdir>) => track(actual.readdir(...args)),
+    readdir: (...args: Parameters<typeof actual.readdir>) => {
+      const injected = fsBehavior.readdirError(String(args[0]));
+      if (injected !== null) return track(Promise.reject(injected));
+      return track(actual.readdir(...args));
+    },
     lstat: (...args: Parameters<typeof actual.lstat>) => track(actual.lstat(...args)),
   };
 });
@@ -32,15 +39,20 @@ interface FakeWatchCall {
   readonly armedAt: number;
   readonly onEvent: (filename: string | null) => void;
   readonly onError: (error: unknown) => void;
+  readonly onDropped?: () => void;
   closed: boolean;
 }
 
 const watchBehavior: {
-  nextError: () => unknown;
+  nextError: (root: string) => unknown;
+  workerCrashOnError: boolean;
   calls: FakeWatchCall[];
+  active: Set<FakeWatchCall>;
 } = {
   nextError: () => null,
+  workerCrashOnError: false,
   calls: [],
+  active: new Set(),
 };
 
 vi.mock("../../src/core/documents/osWatch", () => ({
@@ -49,28 +61,50 @@ vi.mock("../../src/core/documents/osWatch", () => ({
     _recursive: boolean,
     onEvent: (filename: string | null) => void,
     onError: (error: unknown) => void,
+    onDropped?: () => void,
   ): () => void {
     const call: FakeWatchCall = {
       root,
       armedAt: Date.now(),
       onEvent,
       onError,
+      ...(onDropped && { onDropped }),
       closed: false,
     };
     watchBehavior.calls.push(call);
-    const err = watchBehavior.nextError();
+    watchBehavior.active.add(call);
+    const err = watchBehavior.nextError(root);
     if (err !== null) {
       queueMicrotask(() => {
-        if (!call.closed) onError(err);
+        if (call.closed) return;
+        if (watchBehavior.workerCrashOnError) {
+          const siblings = [...watchBehavior.active].filter(
+            (other) => other !== call && !other.closed,
+          );
+          watchBehavior.active.clear();
+          call.closed = true;
+          for (const sibling of siblings) sibling.closed = true;
+          onError(err);
+          for (const sibling of siblings) {
+            if (sibling.onDropped) sibling.onDropped();
+            else sibling.onError(err);
+          }
+          return;
+        }
+        watchBehavior.active.delete(call);
+        onError(err);
       });
     }
     return () => {
       call.closed = true;
+      watchBehavior.active.delete(call);
     };
   },
 }));
 
+import { createUnreadableLogger } from "../../src/core/documents/libraryWatchers";
 import { createResilientOsWatch } from "../../src/core/documents/osWatchRetry";
+import { fsWatchFolder } from "../../src/core/documents/watcher";
 
 const tempDirs: string[] = [];
 
@@ -109,7 +143,10 @@ async function flushWork(): Promise<void> {
 afterEach(async () => {
   vi.useRealTimers();
   watchBehavior.calls = [];
+  watchBehavior.active.clear();
+  watchBehavior.workerCrashOnError = false;
   watchBehavior.nextError = () => null;
+  fsBehavior.readdirError = () => null;
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (!dir) continue;
@@ -425,4 +462,131 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
       }
     },
   );
+
+  // protects=when a faulty folder's watch error ends the shared watch worker, healthy sibling folders re-arm at once at each fault time while only the faulting folder follows exponential backoff (#4407); fails_when=healthy sibling folder backs off alongside the faulting folder
+  test("healthy folder re-arms at once at every fault time while faulty folder follows exponential backoff", async () => {
+    const healthyRoot = await makeTempDir("healthy-sibling");
+    const faultyRoot = await makeTempDir("faulty-sibling");
+    const healthyRootId = await rootIdOf(healthyRoot);
+    const faultyRootId = await rootIdOf(faultyRoot);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(0);
+
+    watchBehavior.workerCrashOnError = true;
+    watchBehavior.nextError = (root) => (root === faultyRoot ? errnoError("ENOSPC") : null);
+
+    const healthyUnreadable: string[] = [];
+    const faultyUnreadable: string[] = [];
+    const healthyWatch = createResilientOsWatch({
+      root: healthyRoot,
+      recursive: true,
+      settleMs: 300,
+      isClosed: () => false,
+      isKnownUnreadable: () => false,
+      onEvent: () => undefined,
+      onUnreadable: (code) => healthyUnreadable.push(code),
+      onProbeGone: () => undefined,
+      onProbeUnreadable: () => undefined,
+    });
+    const faultyWatch = createResilientOsWatch({
+      root: faultyRoot,
+      recursive: true,
+      settleMs: 300,
+      isClosed: () => false,
+      isKnownUnreadable: () => false,
+      onEvent: () => undefined,
+      onUnreadable: (code) => faultyUnreadable.push(code),
+      onProbeGone: () => undefined,
+      onProbeUnreadable: () => undefined,
+    });
+
+    try {
+      healthyWatch.arm(healthyRootId);
+      faultyWatch.arm(faultyRootId);
+      await flushWork();
+      expect(healthyWatch.isActive()).toBe(true);
+      expect(faultyWatch.isActive()).toBe(false);
+
+      for (let sec = 1; sec <= 190; sec += 1) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        await flushWork();
+        healthyWatch.onCleanSweep(healthyRootId);
+        faultyWatch.onCleanSweep(faultyRootId);
+        await flushWork();
+        expect(healthyWatch.isActive()).toBe(true);
+      }
+
+      const faultyArmTimes = watchBehavior.calls
+        .filter((call) => call.root === faultyRoot)
+        .map((call) => call.armedAt);
+      const faultyGaps = faultyArmTimes
+        .slice(1)
+        .map((time, idx) => time - (faultyArmTimes[idx] ?? 0));
+      const healthyArmTimes = watchBehavior.calls
+        .filter((call) => call.root === healthyRoot)
+        .map((call) => call.armedAt);
+
+      expect(faultyArmTimes).toEqual([
+        0, 1_000, 3_000, 7_000, 15_000, 31_000, 63_000, 123_000, 183_000,
+      ]);
+      expect(faultyGaps).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]);
+      // Initial arm at t=0, followed by an immediate re-arm at every fault time (no backoff delay).
+      expect(healthyArmTimes).toEqual([0, ...faultyArmTimes]);
+      expect(healthyUnreadable).toEqual([]);
+      expect(faultyUnreadable).toHaveLength(faultyArmTimes.length);
+    } finally {
+      healthyWatch.close();
+      faultyWatch.close();
+    }
+  });
+
+  // protects=fsWatchFolder reports OS watch faults as 'could not watch folder' and real listing failures as 'could not list folder' (#4407); fails_when=a watch fault logs 'could not list folder'
+  test("fsWatchFolder logs watch faults as could not watch folder and listing failures as could not list folder", async () => {
+    const watchRoot = await makeTempDir("log-watch-fault");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const logger = createUnreadableLogger();
+
+    watchBehavior.nextError = (root) => (root === watchRoot ? errnoError("ENOSPC") : null);
+    const watchFactory = fsWatchFolder(30, 60_000);
+    const watchFaultWatcher = watchFactory(
+      watchRoot,
+      { onChange: () => undefined, onError: () => undefined },
+      { onUnreadable: (code, kind) => logger.log("lf-watch", code, kind) },
+    );
+
+    let listRoot: string | null = null;
+    let listWatcher: ReturnType<typeof watchFactory> | null = null;
+    try {
+      await flushWork();
+      const watchLines = warn.mock.calls.map((args) => args.map(String).join(" "));
+      expect(watchLines).toContain("Linked folder lf-watch: could not watch folder (ENOSPC).");
+      expect(watchLines.some((line) => line.includes("could not list"))).toBe(false);
+      watchFaultWatcher.close();
+
+      listRoot = await makeTempDir("log-list-fault");
+      const targetListRoot = listRoot;
+      if (process.platform !== "win32") {
+        await chmod(targetListRoot, 0o000);
+      } else {
+        fsBehavior.readdirError = (dir) => (dir === targetListRoot ? errnoError("EACCES") : null);
+      }
+      watchBehavior.nextError = () => null;
+      listWatcher = watchFactory(
+        targetListRoot,
+        { onChange: () => undefined, onError: () => undefined },
+        { onUnreadable: (code, kind) => logger.log("lf-list", code, kind) },
+      );
+      listWatcher.checkNow?.();
+      await vi.waitFor(() => {
+        const allLines = warn.mock.calls.map((args) => args.map(String).join(" "));
+        expect(allLines).toContain("Linked folder lf-list: could not list folder (EACCES).");
+      });
+    } finally {
+      watchFaultWatcher.close();
+      listWatcher?.close();
+      if (listRoot) await chmod(listRoot, 0o755).catch(() => undefined);
+      warn.mockRestore();
+    }
+  });
 });

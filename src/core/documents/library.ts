@@ -657,11 +657,11 @@ export function createLibrary(options: LibraryOptions) {
       [owner.id, relativePath(owner.path, path)],
     ) !== undefined;
 
-  /** The owner may have been removed or paused since the pass began: then its files are left alone. */
+  /** The owner may have been removed, paused or relocated since the pass began: then its files are left alone. */
   const ownerStillActive = (owner: LinkedFolderRow | null) => {
     if (!owner) return true;
     const current = folderRow(owner.id);
-    return current !== undefined && !current.paused;
+    return current !== undefined && !current.paused && current.path === owner.path;
   };
 
   /** Records what changed about a Document; the pass pushes it once at the end. */

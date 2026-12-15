@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { chmod, lstat, mkdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, test, vi } from "vitest";
 import {
@@ -9,6 +9,8 @@ import {
   repeatedNames,
   topmost,
 } from "../../src/core/documents/batchFound";
+import { isInside, type StatIdentity, statIdentity } from "../../src/core/documents/files";
+import { createUnreadableLogger } from "../../src/core/documents/libraryWatchers";
 import { formatWatchWorkerExit, openOsWatch } from "../../src/core/documents/osWatch";
 import { createResilientOsWatch } from "../../src/core/documents/osWatchRetry";
 import { createSweepScheduler } from "../../src/core/documents/sweepScheduler";
@@ -647,7 +649,7 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
     const importUrl = (rel: string) => JSON.stringify(pathToFileURL(join(repoRoot, rel)).href);
     const scriptPath = join(dataDir, "exit-check.mjs");
     const script = `
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createCore } from ${importUrl("src/core/index.ts")};
 import { createFakeEmbedder } from ${importUrl("src/core/embedding/fake.ts")};
 import { createFakeCrossEncoder } from ${importUrl("src/core/reranking/fake.ts")};
@@ -1055,4 +1057,106 @@ console.log("CORE_CLOSED");
     },
     30_000,
   );
+
+  // protects=a Locate that lands while a batch of new files is staged leaves no Document at the old root and indexes the new root's files once (#4407); fails_when=ownerStillActive only checks existence and pause without checking that the stored root still matches owner.path
+  test("Locate between batch staging and commit leaves no Document at the old root and keeps new root files once", async () => {
+    const oldRoot = await createSourceFolder();
+    const newRoot = await createSourceFolder();
+    const dataDir = await createTempDataFolder();
+
+    await writeSourceFile(oldRoot, "Anchor.md", "# Anchor\n\nShared anchor document.\n");
+    await writeSourceFile(newRoot, "Anchor.md", "# Anchor\n\nShared anchor document.\n");
+    await writeSourceFile(newRoot, "NewOne.md", "# New One\n\nOnly at relocated root.\n");
+    await writeSourceFile(newRoot, "NewTwo.md", "# New Two\n\nSecond file at relocated root.\n");
+
+    let gateArmed = false;
+    let stagedCount = 0;
+    const allStaged = Promise.withResolvers<void>();
+    const releaseStaged = Promise.withResolvers<void>();
+    const gatedStat: StatIdentity = async (path) => {
+      if (gateArmed && basename(path).startsWith("Staged")) {
+        stagedCount += 1;
+        if (stagedCount === 3) allStaged.resolve();
+        await releaseStaged.promise;
+      }
+      return statIdentity(path);
+    };
+
+    const core = startCore(dataDir, {
+      linkedFolders: { watch: silentWatch, stat: gatedStat },
+    });
+    try {
+      const linked = await core.addLinkedFolder(oldRoot);
+      await core.reconcileDocuments();
+      await waitForDocuments(core, (docs) => {
+        expect(documentAt(docs, join(oldRoot, "Anchor.md")).status).toBe("ready");
+      });
+
+      await writeSourceFile(oldRoot, "Staged1.md", "# Staged 1\n\nOld root staged file 1.\n");
+      await writeSourceFile(oldRoot, "Staged2.md", "# Staged 2\n\nOld root staged file 2.\n");
+      await writeSourceFile(oldRoot, "Staged3.md", "# Staged 3\n\nOld root staged file 3.\n");
+
+      gateArmed = true;
+      const oldPass = core.reconcileDocuments();
+      await allStaged.promise;
+
+      const located = await core.locateLinkedFolder(linked.id, newRoot);
+      expect(located.path).toBe(newRoot);
+
+      releaseStaged.resolve();
+      await oldPass;
+      await core.reconcileDocuments();
+
+      const expectedPaths = [
+        join(newRoot, "Anchor.md"),
+        join(newRoot, "NewOne.md"),
+        join(newRoot, "NewTwo.md"),
+      ].sort();
+      const finalDocs = await waitForDocuments(core, (docs) => {
+        const ofFolder = docs.filter((doc) => doc.linkedFolderId === linked.id);
+        expect(ofFolder.map((doc) => doc.path).sort()).toEqual(expectedPaths);
+        for (const doc of ofFolder) expect(doc.status).toBe("ready");
+      });
+
+      const ofFolder = finalDocs.filter((doc) => doc.linkedFolderId === linked.id);
+      expect(ofFolder.some((doc) => isInside(oldRoot, doc.path))).toBe(false);
+      expect(ofFolder.every((doc) => isInside(newRoot, doc.path))).toBe(true);
+      expect(ofFolder).toHaveLength(3);
+    } finally {
+      releaseStaged.resolve();
+      core.close();
+    }
+  });
+
+  // protects=watch faults log 'could not watch folder' with the code while listing failures keep 'could not list folder' (#4407); fails_when=watch faults log 'could not list folder'
+  test("createUnreadableLogger distinguishes watch faults from folder listing failures", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const logger = createUnreadableLogger();
+      logger.log("lf-1", "ENOSPC", "watch");
+      logger.log("lf-1", "ENOSPC", "watch");
+      logger.log(null, "EMFILE", "watch");
+      logger.log("lf-1", "EACCES");
+      logger.log(null, "EPERM", "list");
+
+      const lines = warn.mock.calls.map((args) => args.map(String).join(" "));
+      expect(lines).toEqual([
+        "Linked folder lf-1: could not watch folder (ENOSPC).",
+        "Watched folder: could not watch folder (EMFILE).",
+        "Linked folder lf-1: could not list folder (EACCES).",
+        "Watched folder: could not list folder (EPERM).",
+      ]);
+
+      logger.clear("lf-1");
+      logger.log("lf-1", "ENOSPC", "watch");
+      logger.log("lf-1", "EACCES");
+      const afterClear = warn.mock.calls.slice(4).map((args) => args.map(String).join(" "));
+      expect(afterClear).toEqual([
+        "Linked folder lf-1: could not watch folder (ENOSPC).",
+        "Linked folder lf-1: could not list folder (EACCES).",
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

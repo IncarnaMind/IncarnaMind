@@ -96,11 +96,23 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
     scheduleRetry();
   };
 
-  const arm = (knownRootId?: string) => {
+  const onDropped = () => {
+    if (opts.isClosed() || !active) return;
+    if (watchedRootId !== null) lastRootId = watchedRootId;
+    disarm();
+    opts.onEvent(null);
+    // A sibling folder's fault ended the shared watch worker: re-arm at once with no backoff.
+    queueMicrotask(() => {
+      if (opts.isClosed() || active || opts.isKnownUnreadable()) return;
+      arm(lastRootId ?? undefined, true);
+    });
+  };
+
+  const arm = (knownRootId?: string, preserveArmedAt = false) => {
     if (opts.isClosed() || active) return;
     clearRetry();
     active = true;
-    armedAt = Date.now();
+    if (!preserveArmedAt || armedAt === 0) armedAt = Date.now();
     watchedRootId = knownRootId ?? null;
     if (!knownRootId) {
       void lstat(opts.root)
@@ -122,6 +134,7 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
         opts.onEvent(filename);
       },
       onError,
+      onDropped,
     );
   };
 
