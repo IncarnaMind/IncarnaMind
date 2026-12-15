@@ -1,16 +1,19 @@
-import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   FRESH_BATCH_SIZE,
   mapWithConcurrency,
   repeatedNames,
   topmost,
 } from "../../src/core/documents/batchFound";
+import { formatWatchWorkerExit } from "../../src/core/documents/osWatch";
+import { createSweepScheduler } from "../../src/core/documents/sweepScheduler";
 import { fsWatchFolder, type WatchFolder } from "../../src/core/documents/watcher";
 import {
   diffTreeSnapshots,
   nextSweepDelayMs,
+  scanChangedDirs,
   scanTreeSnapshot,
 } from "../../src/core/documents/watchSweep";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -48,47 +51,82 @@ describe("watchSweep metadata snapshot and adaptive backoff (#4407)", () => {
       shouldSkip: (rel) => rel === "Ignored" || rel.startsWith("Ignored/"),
       isCancelled: () => false,
     });
-    expect(full).toBeInstanceOf(Map);
-    if (!(full instanceof Map)) return;
-    expect(full.has(top)).toBe(true);
-    expect(full.has(nested)).toBe(true);
-    expect(full.has(icloud)).toBe(true);
-    expect([...full.keys()].some((path) => path.includes("Ignored"))).toBe(false);
-    if (linkPath) expect(full.has(linkPath)).toBe(false);
+    expect(full.kind).toBe("ok");
+    if (full.kind !== "ok") return;
+    expect(full.snapshot.files.has(top)).toBe(true);
+    expect(full.snapshot.files.has(nested)).toBe(true);
+    expect(full.snapshot.files.has(icloud)).toBe(true);
+    expect([...full.snapshot.files.keys()].some((path) => path.includes("Ignored"))).toBe(false);
+    if (linkPath) expect(full.snapshot.files.has(linkPath)).toBe(false);
 
     const shallow = await scanTreeSnapshot(root, {
       recursive: false,
       isCancelled: () => false,
     });
-    expect(shallow).toBeInstanceOf(Map);
-    if (!(shallow instanceof Map)) return;
-    expect(shallow.has(top)).toBe(true);
-    expect(shallow.has(nested)).toBe(false);
+    expect(shallow.kind).toBe("ok");
+    if (shallow.kind !== "ok") return;
+    expect(shallow.snapshot.files.has(top)).toBe(true);
+    expect(shallow.snapshot.files.has(nested)).toBe(false);
 
     const cancelled = await scanTreeSnapshot(root, {
       recursive: true,
       isCancelled: () => true,
     });
-    expect(cancelled).toBe("cancelled");
+    expect(cancelled).toEqual({ kind: "cancelled" });
 
     const gone = await scanTreeSnapshot(join(root, "does-not-exist"), {
       recursive: true,
       isCancelled: () => false,
     });
-    expect(gone).toBe("gone");
+    expect(gone).toEqual({ kind: "gone" });
 
     const fileAsRoot = await scanTreeSnapshot(top, {
       recursive: true,
       isCancelled: () => false,
     });
-    expect(fileAsRoot).toBe("gone");
+    expect(fileAsRoot).toEqual({ kind: "gone" });
   });
 
-  test("diffTreeSnapshots finds additions, edits, deletions, and renames", () => {
+  test("scanChangedDirs skips unchanged directories and catches additions and deletions", async () => {
+    const root = await createSourceFolder();
+    const keep = await writeSourceFile(root, "Keep.txt", "keep\n");
+    const sub = join(root, "Sub");
+    const victim = await writeSourceFile(root, "Sub/Victim.txt", "victim\n");
+
+    // Age mtimes past HOT_DIR_MS so unchanged directories take the fast path.
+    const oldTime = new Date(Date.now() - 10_000);
+    await utimes(sub, oldTime, oldTime);
+    await utimes(root, oldTime, oldTime);
+
+    const base = await scanTreeSnapshot(root, { recursive: true, isCancelled: () => false });
+    expect(base.kind).toBe("ok");
+    if (base.kind !== "ok") return;
+
+    const idle = await scanChangedDirs(root, base.snapshot, {
+      recursive: true,
+      isCancelled: () => false,
+    });
+    expect(idle).toEqual({ kind: "unchanged", unreadableDirs: [] });
+
+    const added = await writeSourceFile(root, "Sub/Added.txt", "added\n");
+    await rm(victim);
+    const updated = await scanChangedDirs(root, base.snapshot, {
+      recursive: true,
+      isCancelled: () => false,
+    });
+    expect(updated.kind).toBe("ok");
+    if (updated.kind !== "ok") return;
+    expect(updated.snapshot.files.has(keep)).toBe(true);
+    expect(updated.snapshot.files.has(added)).toBe(true);
+    expect(updated.snapshot.files.has(victim)).toBe(false);
+  });
+
+  test("diffTreeSnapshots finds additions, edits, deletions, renames, and preserves unreadable subtrees", () => {
     const before = new Map<string, string>([
       ["/a.txt", "f:10:100"],
       ["/b.txt", "f:20:200"],
       ["/old.txt", "f:30:300"],
+      ["/locked/secret.txt", "f:40:400"],
     ]);
     const after = new Map<string, string>([
       ["/a.txt", "f:10:100"],
@@ -96,7 +134,7 @@ describe("watchSweep metadata snapshot and adaptive backoff (#4407)", () => {
       ["/new.txt", "f:30:300"],
       ["/added.txt", "f:5:400"],
     ]);
-    expect(diffTreeSnapshots(before, after).sort()).toEqual([
+    expect(diffTreeSnapshots(before, after, ["/locked"]).sort()).toEqual([
       "/added.txt",
       "/b.txt",
       "/new.txt",
@@ -104,14 +142,66 @@ describe("watchSweep metadata snapshot and adaptive backoff (#4407)", () => {
     ]);
   });
 
-  test("nextSweepDelayMs backs off when idle and scales with scan cost up to maxMs", () => {
-    const base = { minMs: 1200, idleMs: 3000, maxMs: 60_000 };
+  test("nextSweepDelayMs backs off when idle and scales with cost up to maxMs", () => {
+    const base = { minMs: 1200, idleMs: 15_000, maxMs: 300_000, budget: 0.002 };
     expect(nextSweepDelayMs(1, { ...base, idleStreak: 0 })).toBe(1200);
     expect(nextSweepDelayMs(1, { ...base, idleStreak: 1 })).toBe(2400);
-    expect(nextSweepDelayMs(1, { ...base, idleStreak: 2 })).toBe(3000);
-    expect(nextSweepDelayMs(120, { ...base, idleStreak: 0 })).toBe(6000);
-    expect(nextSweepDelayMs(120, { ...base, idleStreak: 3 })).toBe(12_000);
-    expect(nextSweepDelayMs(1000, { ...base, idleStreak: 3 })).toBe(60_000);
+    expect(nextSweepDelayMs(1, { ...base, idleStreak: 4 })).toBe(15_000);
+    expect(nextSweepDelayMs(120, { ...base, idleStreak: 0 })).toBe(12_000);
+    expect(nextSweepDelayMs(120, { ...base, idleStreak: 3 })).toBe(60_000);
+    expect(nextSweepDelayMs(1000, { ...base, idleStreak: 3 })).toBe(300_000);
+  });
+});
+
+describe("shared sweepScheduler (#4407)", () => {
+  // protects=ten focus checks within 2 s coalesce into one full round of sweeps across all watched folders without concurrent overlap; fails_when=repeated focus events run multiple redundant full sweeps
+  test("coalesces ten rapid focus checks into one round and takes turns without overlap", async () => {
+    const scheduler = createSweepScheduler({
+      fullIdleFloorMs: 60_000,
+      lightIdleRoundMs: 60_000,
+      focusCoalesceMs: 2_500,
+    });
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const fullCounts = [0, 0, 0];
+    const tasks = fullCounts.map((_, index) => ({
+      minSweepMs: 60_000,
+      needsBaseline: () => false,
+      consumeActivity: () => false,
+      run: async (mode: "light" | "full") => {
+        inFlight += 1;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        await sleep(15);
+        if (mode === "full") fullCounts[index] = (fullCounts[index] ?? 0) + 1;
+        inFlight -= 1;
+        return { changed: false };
+      },
+    }));
+    for (const task of tasks) scheduler.add(task);
+    // Let the initial turn settle before testing focus coalescing.
+    await sleep(80);
+    fullCounts.fill(0);
+
+    for (let i = 0; i < 10; i++) {
+      scheduler.requestCheckNow();
+      await sleep(10);
+    }
+    await sleep(120);
+    for (const task of tasks) scheduler.remove(task);
+
+    expect(peakInFlight).toBe(1);
+    expect(fullCounts).toEqual([1, 1, 1]);
+  });
+
+  test("formatWatchWorkerExit includes folder count and error tag without leaking paths", () => {
+    const err = Object.assign(new Error("EACCES: open '/Users/alice/Private/file.txt'"), {
+      code: "EACCES",
+    });
+    const line = formatWatchWorkerExit(err, 4);
+    expect(line).toContain("4 watched folder(s)");
+    expect(line).toContain("EACCES");
+    expect(line).not.toContain("/Users/alice");
+    expect(formatWatchWorkerExit(new Error("exit:1"), 2)).toContain("exit:1");
   });
 });
 
@@ -414,4 +504,128 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
       indexed: fileCount,
     });
   });
+
+  // protects=chmod 000 on a Linked folder root never marks its Documents missing across idle sweeps, focus checks, or relaunch, logs once with folder id and code (no path), and chmod 755 restores all Documents with the same ids; fails_when=a failed readdir marks Documents missing
+  test.skipIf(process.platform === "win32")(
+    "unreadable root (chmod 000) never marks Documents missing across sweep, focus, and reopen; chmod 755 restores them with same ids",
+    async () => {
+      const root = await createSourceFolder();
+      await Promise.all(
+        Array.from({ length: 55 }, (_, i) =>
+          writeFile(join(root, `Doc-${String(i).padStart(2, "0")}.txt`), `Unreadable test ${i}.\n`),
+        ),
+      );
+      const dataDir = await createTempDataFolder();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      let core = startCore(dataDir, {
+        linkedFolders: { watch: fsWatchFolder(300) },
+      });
+      try {
+        const before = await linkAndProcess(core, root);
+        expect(before).toHaveLength(55);
+        const idsByPath = new Map(before.map((doc) => [doc.path, doc.id]));
+        const [linked] = await core.listLinkedFolders();
+        expect(linked).toBeDefined();
+        if (!linked) return;
+
+        await chmod(root, 0o000);
+
+        // Idle for 3 s with nothing pressed: no Document becomes missing.
+        await sleep(3_200);
+        const afterIdle = await core.listDocuments();
+        expect(afterIdle.filter((doc) => doc.fileStatus === "missing")).toHaveLength(0);
+
+        // Focus check while unreadable: still no Document missing.
+        core.checkWatchedFolders();
+        await sleep(400);
+        const afterFocus = await core.listDocuments();
+        expect(afterFocus.filter((doc) => doc.fileStatus === "missing")).toHaveLength(0);
+
+        // Close and reopen core while root is still chmod 000: goes unavailable, never missing.
+        await core.close();
+        core = startCore(dataDir, {
+          linkedFolders: { watch: fsWatchFolder(300) },
+        });
+        await waitForDocuments(core, (docs) => {
+          expect(docs).toHaveLength(55);
+          expect(docs.every((doc) => doc.fileStatus === "unavailable")).toBe(true);
+        });
+        expect(
+          (await core.listDocuments()).filter((doc) => doc.fileStatus === "missing"),
+        ).toHaveLength(0);
+
+        // Logged with folder id and EACCES code, never exposing the path.
+        const matchingWarns = warn.mock.calls
+          .map((args) => args.map(String).join(" "))
+          .filter((line) => line.includes(linked.id) && line.includes("EACCES"));
+        expect(matchingWarns.length).toBeGreaterThanOrEqual(1);
+        for (const line of matchingWarns) expect(line).not.toContain(root);
+
+        // Restoring permissions + focus check brings all 55 back with the exact same ids.
+        await chmod(root, 0o755);
+        core.checkWatchedFolders();
+        await waitForDocuments(core, (docs) => {
+          expect(docs).toHaveLength(55);
+          expect(docs.every((doc) => doc.fileStatus === "available")).toBe(true);
+          for (const doc of docs) expect(doc.id).toBe(idsByPath.get(doc.path));
+        });
+      } finally {
+        await chmod(root, 0o755).catch(() => undefined);
+        warn.mockRestore();
+        core.close();
+      }
+    },
+    30_000,
+  );
+
+  // protects=chmod 000 on a subfolder keeps its Documents in their state across sweep, focus, and reopen while sibling deletions still go missing; fails_when=an unreadable subfolder marks its Documents missing
+  test.skipIf(process.platform === "win32")(
+    "unreadable subfolder (chmod 000) keeps its Documents as they were while readable deletions still go missing",
+    async () => {
+      const root = await createSourceFolder();
+      const lockedSub = join(root, "Locked");
+      const openDoc = await writeSourceFile(root, "Open.txt", "Readable sibling.\n");
+      const lockedDoc = await writeSourceFile(root, "Locked/Secret.txt", "Inside locked dir.\n");
+      const dataDir = await createTempDataFolder();
+      let core = startCore(dataDir, {
+        linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      });
+      try {
+        const before = await linkAndProcess(core, root);
+        const lockedId = documentAt(before, lockedDoc).id;
+
+        await chmod(lockedSub, 0o000);
+        await rm(openDoc);
+        core.checkWatchedFolders();
+
+        await waitForDocuments(core, (docs) => {
+          expect(documentAt(docs, openDoc).fileStatus).toBe("missing");
+          expect(documentAt(docs, lockedDoc).fileStatus).toBe("available");
+        });
+
+        await core.close();
+        core = startCore(dataDir, {
+          linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+        });
+        await sleep(400);
+        const reopened = await core.listDocuments();
+        expect(documentAt(reopened, lockedDoc)).toMatchObject({
+          id: lockedId,
+          fileStatus: "available",
+        });
+        expect(documentAt(reopened, openDoc).fileStatus).toBe("missing");
+
+        await chmod(lockedSub, 0o755);
+        await rm(lockedDoc);
+        core.checkWatchedFolders();
+        await waitForDocuments(core, (docs) => {
+          expect(documentAt(docs, lockedDoc).fileStatus).toBe("missing");
+        });
+      } finally {
+        await chmod(lockedSub, 0o755).catch(() => undefined);
+        core.close();
+      }
+    },
+    20_000,
+  );
 });

@@ -68,13 +68,18 @@ import {
   nameFromPath,
   parentOf,
   pathIn,
+  probeFolder,
   relativePath,
   type StatIdentity,
   statFile,
   unknownKindReason,
   walk,
 } from "./files";
-import { createLibraryWatchers } from "./libraryWatchers";
+import {
+  createLibraryWatchers,
+  createUnreadableLogger,
+  walkLinkedFolderParts,
+} from "./libraryWatchers";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 import type { WatchFolder } from "./watcher";
 
@@ -549,6 +554,7 @@ export function createLibrary(options: LibraryOptions) {
 
   // --- Watching -------------------------------------------------------------
 
+  const unreadableLog = createUnreadableLogger();
   const folderWatchers = createLibraryWatchers({
     db,
     dataDir: options.dataDir,
@@ -565,6 +571,8 @@ export function createLibrary(options: LibraryOptions) {
     ownsPath,
     ownerOf,
     inAppsFolder,
+    onUnreadable: unreadableLog.log,
+    onReadable: unreadableLog.clear,
     request,
   });
   const startWatcher = folderWatchers.start;
@@ -1206,12 +1214,13 @@ export function createLibrary(options: LibraryOptions) {
             ),
           );
       if (parts.length === 0) continue;
-      if (!(await isFolder(row.path))) {
-        if (closed) return;
+      const probed = await probeFolder(row.path);
+      if (closed) return;
+      if (probed !== "ok") {
+        if (probed !== "gone") unreadableLog.log(row.id, probed.unreadable);
         unreachable(row, changes);
         continue;
       }
-      if (closed) return;
       if (whole) {
         statuses.set(row.id, "scanning");
         announceFolders();
@@ -1230,45 +1239,24 @@ export function createLibrary(options: LibraryOptions) {
       const notRead = unsupported.get(row.id) ?? new Set<string>();
       unsupported.set(row.id, notRead);
       const skip = inAppsFolder(row.path) ? undefined : inAppsFolder;
-      for (const part of parts) {
-        for (const document of documentsUnder(part)) {
-          if (!skip?.(document.path)) known.set(document.path, document);
-        }
-        let files: FoundFile[] = [];
-        let unread: string[] = [];
-        try {
-          ({ files, unsupported: unread } = await walk(part, {
-            root: row.path,
-            ignore,
-            ...(skip && { skip }),
-            detectDataless: options.detectDataless,
-          }));
-        } catch {
-          // Gone: whatever was indexed there is gone too.
-        }
-        if (closed) return;
-        for (const path of placeholders.keys()) {
-          if (!isInside(part, path)) continue;
-          wasPlaceholder.add(path);
-          placeholders.delete(path);
-        }
-        for (const path of notRead) if (isInside(part, path)) notRead.delete(path);
-        for (const path of unread) notRead.add(path);
-        for (const file of files) {
-          if (!file.onlineOnly || known.has(file.path)) {
-            // A known Document's placeholder isn't read either (see `checkKnown`).
-            found.set(file.path, { ...file, owner: row });
-          } else if (!downloading.has(row.id)) {
-            placeholders.set(file.path, file.size);
-          } else if (await statFile(file.path).catch(() => undefined)) {
-            // Asked to download: reading a dataless file downloads it. (An
-            // iCloud stub's file is only there once iCloud has downloaded it.)
-            found.set(file.path, { ...file, onlineOnly: false, owner: row });
-          } else {
-            placeholders.set(file.path, file.size);
-          }
-        }
-      }
+      await walkLinkedFolderParts(row, parts, {
+        ignore,
+        ...(skip && { skip }),
+        detectDataless: options.detectDataless,
+        downloading: downloading.has(row.id),
+        isClosed: () => closed,
+        documentsUnder,
+        known,
+        found,
+        placeholders,
+        wasPlaceholder,
+        notRead,
+        scanned,
+        onUnreadable: unreadableLog.log,
+        onReadable: unreadableLog.clear,
+        onRootUnreachable: () => unreachable(row, changes),
+      });
+      if (closed) return;
     }
 
     if (closed) return;

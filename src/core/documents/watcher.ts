@@ -7,9 +7,9 @@
  *
  * On macOS, `fseventsd` can stall event delivery for 10–30+ seconds under heavy disk load and
  * `FSWatcher.close()` (`uv__fsevents_close`) synchronously blocks the thread while waiting on the
- * daemon (#4407). We therefore host macOS `fs.watch` on one unref'd worker thread so closing never
- * stalls the main process, and pair `fs.watch` with a self-throttling metadata sweep (plus
- * explicit `checkNow()` on window focus) so delayed or dropped OS events are still caught.
+ * daemon (#4407). We host macOS `fs.watch` on one unref'd worker thread so closing never stalls
+ * the main process, and pair `fs.watch` with one shared CPU-budgeted sweep scheduler across all
+ * watched folders (plus coalesced `checkNow()` on window focus/activate/wake).
  *
  * Events come in bursts (an editor saving, a download being written), and
  * name a path without saying what happened to it. Each path is reported once
@@ -17,13 +17,18 @@
  * same at two checks `settleMs` apart, so a file still being written is read
  * once it is complete. What changed is for the caller to work out.
  */
-import { type FSWatcher, watch } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
-import type { Worker } from "node:worker_threads";
-import { diffTreeSnapshots, nextSweepDelayMs, scanTreeSnapshot } from "./watchSweep";
-import type { WatchWorkerMessage, WatchWorkerRequest } from "./watchWorker";
-import startWatchWorker from "./watchWorker?nodeWorker";
+import { isInside } from "./files";
+import { openOsWatch } from "./osWatch";
+import { type ScheduledSweepTask, type SweepMode, sharedSweepScheduler } from "./sweepScheduler";
+import {
+  diffTreeSnapshots,
+  scanChangedDirs,
+  scanTreeSnapshot,
+  type TreeSnapshot,
+  type UnreadableDir,
+} from "./watchSweep";
 
 export interface WatchListener {
   /** Paths (absolute) that changed and have settled: files or folders, there or gone. */
@@ -37,7 +42,7 @@ export interface WatchListener {
 
 export interface FolderWatcher {
   close(): void;
-  /** Checks the folder now for changes the OS watcher may have delayed or missed (#4407). */
+  /** Requests a coalesced safety-net check for changes the OS watcher may have missed (#4407). */
   checkNow?(): void;
 }
 
@@ -46,6 +51,10 @@ export interface WatchOptions {
   recursive?: boolean;
   /** Relative POSIX paths to skip during periodic metadata sweeps (ignored folders, data dir). */
   shouldSkip?: (relativePath: string) => boolean;
+  /** Called when a sweep encounters a root or subfolder that exists but cannot be listed. */
+  onUnreadable?: (code: string) => void;
+  /** Called once a full sweep lists the root cleanly with no unreadable subfolders. */
+  onReadable?: () => void;
 }
 
 /** Starts watching a folder, at any depth unless `recursive` is false. */
@@ -72,96 +81,14 @@ async function signatureOf(path: string): Promise<string> {
  * would stay unseen until the next start (#4352).
  */
 const START_LOOK_MS = 2000;
-const MAX_SWEEP_MS = 60_000;
-
-interface WorkerSubscription {
-  onEvent(filename: string | null): void;
-  onError(error: unknown): void;
-}
-
-let sharedWorker: Worker | null = null;
-let nextWatchId = 1;
-const workerSubs = new Map<number, WorkerSubscription>();
-
-function ensureWatchWorker(): Worker {
-  if (sharedWorker) return sharedWorker;
-  const worker = startWatchWorker({});
-  worker.unref();
-  worker.on("message", (message: WatchWorkerMessage) => {
-    const sub = workerSubs.get(message.id);
-    if (!sub) return;
-    if (message.kind === "event") {
-      sub.onEvent(message.filename);
-    } else {
-      workerSubs.delete(message.id);
-      sub.onError(new Error(message.message));
-    }
-  });
-  const handleWorkerEnd = (error: unknown) => {
-    if (sharedWorker !== worker) return;
-    sharedWorker = null;
-    const active = [...workerSubs.values()];
-    workerSubs.clear();
-    for (const sub of active) sub.onError(error);
-  };
-  worker.on("error", handleWorkerEnd);
-  worker.on("exit", (code) => {
-    if (workerSubs.size > 0) handleWorkerEnd(new Error(`Folder-watch worker exited (${code}).`));
-    else if (sharedWorker === worker) sharedWorker = null;
-  });
-  sharedWorker = worker;
-  return worker;
-}
-
-function openOsWatch(
-  root: string,
-  recursive: boolean,
-  onEvent: (filename: string | null) => void,
-  onError: (error: unknown) => void,
-): () => void {
-  if (process.platform === "darwin") {
-    const id = nextWatchId++;
-    workerSubs.set(id, { onEvent, onError });
-    try {
-      const worker = ensureWatchWorker();
-      const message: WatchWorkerRequest = { kind: "add", id, root, recursive };
-      worker.postMessage(message);
-    } catch (error) {
-      workerSubs.delete(id);
-      queueMicrotask(() => onError(error));
-    }
-    return () => {
-      if (!workerSubs.delete(id)) return;
-      const remove: WatchWorkerRequest = { kind: "remove", id };
-      try {
-        sharedWorker?.postMessage(remove);
-      } catch {
-        // Worker already gone.
-      }
-    };
-  }
-  let watcher: FSWatcher | undefined;
-  try {
-    watcher = watch(root, { recursive, persistent: false }, (_event, filename) => {
-      onEvent(filename ? filename.toString() : null);
-    });
-    watcher.on("error", onError);
-  } catch (error) {
-    queueMicrotask(() => onError(error));
-  }
-  return () => {
-    watcher?.close();
-  };
-}
 
 /**
  * Watches with `fs.watch`, reporting each path once it has settled for `settleMs`, the whole
- * folder once `lookMs` after it started, and catching delayed or dropped events via a
- * self-throttling metadata sweep.
+ * folder once `lookMs` after it started, and catching delayed or dropped events through one
+ * process-wide CPU-budgeted sweep scheduler.
  */
 export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFolder {
   const minSweepMs = Math.max(150, settleMs * 4);
-  const idleSweepMs = Math.max(300, settleMs * 10);
   return (root, listener, options = {}) => {
     interface Pending {
       timer?: ReturnType<typeof setTimeout>;
@@ -171,30 +98,15 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
     let closed = false;
     let closeOsWatch: (() => void) | undefined;
     let startLook: ReturnType<typeof setTimeout> | undefined;
-    let sweepTimer: ReturnType<typeof setTimeout> | undefined;
-    let snapshot: Map<string, string> | null = null;
+    let snapshot: TreeSnapshot | null = null;
+    let baselineAttempted = false;
     let wasGone = false;
+    let rootUnreadable = false;
     let sweeping = false;
-    let recheckWanted = false;
-    let idleStreak = 0;
+    let sawActivity = false;
     const touchedDuringSweep = new Set<string>();
+    const unreadableDirPaths = new Set<string>();
     const recursive = options.recursive ?? true;
-
-    const stop = () => {
-      closed = true;
-      clearTimeout(startLook);
-      clearTimeout(sweepTimer);
-      closeOsWatch?.();
-      closeOsWatch = undefined;
-      for (const entry of pending.values()) clearTimeout(entry.timer);
-      pending.clear();
-    };
-
-    const fail = (error: unknown) => {
-      if (closed) return;
-      stop();
-      listener.onError(error);
-    };
 
     const schedule = (path: string, entry: Pending) => {
       entry.timer = setTimeout(() => void settle(path, entry), settleMs);
@@ -203,7 +115,8 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
 
     const touched = (path: string, initialSignature?: string) => {
       if (closed) return;
-      idleStreak = 0;
+      sawActivity = true;
+      sharedSweepScheduler.notifyActivity();
       if (sweeping) touchedDuringSweep.add(path);
       const entry = pending.get(path);
       if (entry) {
@@ -222,7 +135,6 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       const signature = await signatureOf(path);
       if (closed || pending.get(path) !== entry) return;
       if (entry.signature !== signature) {
-        // Still changing, or not checked yet: look again once more time has passed.
         entry.signature = signature;
         schedule(path, entry);
         return;
@@ -230,83 +142,130 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       pending.delete(path);
       if (sweeping) touchedDuringSweep.add(path);
       if (snapshot) {
-        if (signature === "gone") snapshot.delete(path);
-        else if (signature.startsWith("f:")) snapshot.set(path, signature);
+        if (signature === "gone") snapshot.files.delete(path);
+        else if (signature.startsWith("f:")) snapshot.files.set(path, signature);
       }
       listener.onChange([path]);
     };
 
-    const scheduleSweep = (delayMs: number) => {
-      if (closed) return;
-      clearTimeout(sweepTimer);
-      sweepTimer = setTimeout(() => {
-        sweepTimer = undefined;
-        void runSweep();
-      }, delayMs);
-      sweepTimer.unref?.();
+    const reportUnreadable = (dirs: readonly UnreadableDir[]) => {
+      for (const dir of dirs) options.onUnreadable?.(dir.code);
     };
 
-    const runSweep = async () => {
-      if (closed) return;
-      if (sweeping) {
-        recheckWanted = true;
-        return;
-      }
+    const runSweep = async (mode: SweepMode): Promise<{ changed: boolean }> => {
+      if (closed) return { changed: false };
       sweeping = true;
-      recheckWanted = false;
       touchedDuringSweep.clear();
-      const started = performance.now();
-      const scanned = await scanTreeSnapshot(root, {
+      const scanOpts = {
         recursive,
         shouldSkip: options.shouldSkip,
         isCancelled: () => closed,
-      });
-      const elapsedMs = performance.now() - started;
+      };
+      const scanned =
+        mode === "light" && snapshot !== null
+          ? await scanChangedDirs(root, snapshot, scanOpts)
+          : await scanTreeSnapshot(root, scanOpts);
       sweeping = false;
-      if (closed || scanned === "cancelled") return;
-      if (scanned === "gone") {
+      if (closed || scanned.kind === "cancelled") return { changed: false };
+      if (mode === "full") baselineAttempted = true;
+      if (scanned.kind === "unreadable") {
+        // Keep the prior snapshot intact: a failed listing never implies files were deleted.
+        rootUnreadable = true;
+        options.onUnreadable?.(scanned.code);
+        return { changed: false };
+      }
+      if (scanned.kind === "unchanged") {
+        reportUnreadable(scanned.unreadableDirs);
+        return { changed: false };
+      }
+      if (scanned.kind === "gone") {
         const hadSnapshot = snapshot !== null;
         snapshot = null;
         wasGone = true;
+        rootUnreadable = false;
+        unreadableDirPaths.clear();
         if (hadSnapshot) listener.onChange([root]);
-        idleStreak += 1;
-      } else if (snapshot === null) {
-        snapshot = scanned;
+        return { changed: hadSnapshot };
+      }
+      reportUnreadable(scanned.unreadableDirs);
+      const currentUnreadable = new Set(scanned.unreadableDirs.map((dir) => dir.path));
+      const recoveredDirs: string[] = [];
+      for (const prev of [...unreadableDirPaths]) {
+        if (!currentUnreadable.has(prev)) {
+          unreadableDirPaths.delete(prev);
+          recoveredDirs.push(prev);
+        }
+      }
+      for (const dir of currentUnreadable) unreadableDirPaths.add(dir);
+      if (mode === "full" && scanned.unreadableDirs.length === 0) options.onReadable?.();
+      if (rootUnreadable) {
+        rootUnreadable = false;
+        snapshot = scanned.snapshot;
+        listener.onChange([root]);
+        return { changed: true };
+      }
+      if (snapshot === null) {
+        snapshot = scanned.snapshot;
         if (wasGone) {
           wasGone = false;
           listener.onChange([root]);
+          return { changed: true };
         }
-        if (touchedDuringSweep.size > 0) recheckWanted = true;
-      } else {
-        const changed = diffTreeSnapshots(snapshot, scanned);
-        for (const [path, signature] of scanned) {
-          if (!touchedDuringSweep.has(path) && !pending.has(path)) snapshot.set(path, signature);
-        }
-        for (const path of [...snapshot.keys()]) {
-          if (!scanned.has(path) && !touchedDuringSweep.has(path) && !pending.has(path)) {
-            snapshot.delete(path);
-          }
-        }
-        const toTouch = changed.filter(
-          (path) => !touchedDuringSweep.has(path) && !pending.has(path),
-        );
-        for (const path of toTouch) touched(path, scanned.get(path) ?? "gone");
-        if (toTouch.length > 0) idleStreak = 0;
-        else idleStreak += 1;
+        return { changed: touchedDuringSweep.size > 0 };
       }
-      if (recheckWanted) {
-        recheckWanted = false;
-        scheduleSweep(settleMs);
-        return;
+      const skipPaths = [...currentUnreadable];
+      const insideSkipped = (path: string) => skipPaths.some((dir) => isInside(dir, path));
+      const changed = diffTreeSnapshots(snapshot.files, scanned.snapshot.files, skipPaths);
+      for (const [path, signature] of scanned.snapshot.files) {
+        if (!touchedDuringSweep.has(path) && !pending.has(path)) {
+          snapshot.files.set(path, signature);
+        }
       }
-      scheduleSweep(
-        nextSweepDelayMs(elapsedMs, {
-          minMs: minSweepMs,
-          idleMs: idleSweepMs,
-          maxMs: MAX_SWEEP_MS,
-          idleStreak,
-        }),
-      );
+      for (const path of [...snapshot.files.keys()]) {
+        if (
+          !scanned.snapshot.files.has(path) &&
+          !insideSkipped(path) &&
+          !touchedDuringSweep.has(path) &&
+          !pending.has(path)
+        ) {
+          snapshot.files.delete(path);
+        }
+      }
+      for (const [dir, mtimeMs] of scanned.snapshot.dirs) snapshot.dirs.set(dir, mtimeMs);
+      for (const dir of [...snapshot.dirs.keys()]) {
+        if (!scanned.snapshot.dirs.has(dir) && !insideSkipped(dir)) snapshot.dirs.delete(dir);
+      }
+      const toTouch = changed.filter((path) => !touchedDuringSweep.has(path) && !pending.has(path));
+      for (const path of toTouch) touched(path, scanned.snapshot.files.get(path) ?? "gone");
+      if (recoveredDirs.length > 0) listener.onChange(recoveredDirs);
+      return { changed: toTouch.length > 0 || recoveredDirs.length > 0 };
+    };
+
+    const sweepTask: ScheduledSweepTask = {
+      run: runSweep,
+      minSweepMs,
+      needsBaseline: () => !baselineAttempted && !closed,
+      consumeActivity: () => {
+        const had = sawActivity;
+        sawActivity = false;
+        return had;
+      },
+    };
+
+    const stop = () => {
+      closed = true;
+      sharedSweepScheduler.remove(sweepTask);
+      clearTimeout(startLook);
+      closeOsWatch?.();
+      closeOsWatch = undefined;
+      for (const entry of pending.values()) clearTimeout(entry.timer);
+      pending.clear();
+    };
+
+    const fail = (error: unknown) => {
+      if (closed) return;
+      stop();
+      listener.onError(error);
     };
 
     closeOsWatch = openOsWatch(
@@ -323,21 +282,13 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       if (!closed) listener.onChange([root]);
     }, lookMs);
     startLook.unref?.();
-    // Establish the baseline snapshot asynchronously after the watch starts.
-    scheduleSweep(0);
+    sharedSweepScheduler.add(sweepTask);
 
     return {
       close: stop,
       checkNow() {
         if (closed) return;
-        idleStreak = 0;
-        if (sweeping) {
-          recheckWanted = true;
-          return;
-        }
-        clearTimeout(sweepTimer);
-        sweepTimer = undefined;
-        void runSweep();
+        sharedSweepScheduler.requestCheckNow();
       },
     };
   };
