@@ -104,6 +104,7 @@ describe("the menus", () => {
     expect(moreIn(buildMenu("mind", focusOn("mind")))).toEqual([
       "mind.checkContradictions",
       "mind.useAsSource",
+      "skill.fromMind",
       "folder.newWith",
     ]);
     // The outline: for a Note shown with two headings or more (#3414).

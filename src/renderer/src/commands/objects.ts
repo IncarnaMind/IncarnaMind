@@ -245,6 +245,21 @@ export const documentCommands: readonly Command[] = [
     },
   },
   {
+    id: "document.startMind",
+    label: (ctx, t) =>
+      many(ctx)
+        ? t("documents.startMind.many", { count: countNow(many(ctx)) })
+        : t("documents.startMind"),
+    group: "main",
+    appliesTo: ["document"],
+    when: (ctx) => documentsOf(ctx).length >= 1,
+    reversible: true,
+    run: async (ctx) => {
+      const bridge = bridgeOf(ctx);
+      if (bridge) await store().startMindFrom(bridge);
+    },
+  },
+  {
     id: "document.moveTo",
     label: "documents.moveTo",
     rowKeys: "CmdOrCtrl+Shift+M",

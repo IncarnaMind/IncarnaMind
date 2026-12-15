@@ -187,6 +187,7 @@ const ICONS: Partial<Record<CommandId, CommandIcon>> = {
   "document.retry": RetryLineIcon,
   "document.showAnnotations": HighlightIcon,
   "document.showInFolder": FolderOpenIcon,
+  "document.startMind": MindLineIcon,
   "document.tags": TagLineIcon,
   "document.unlock": UnlockIcon,
   "figure.convertToText": TextIcon,

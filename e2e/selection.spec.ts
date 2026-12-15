@@ -303,6 +303,9 @@ test("the right-click menu on a selected row and the bar act on the whole select
     await pointAndClick(window, opener(rows.nth(1)), { button: "right" });
     const menu = window.getByTestId("document-file-actions").filter({ visible: true });
     await expect(menu.getByTestId("document.ask")).toHaveText("Ask about these 3 Documents");
+    await expect(menu.getByTestId("document.startMind")).toHaveText(
+      "Start a note from these 3 Documents",
+    );
     await expect(menu.getByTestId("document.open")).toHaveCount(0);
     await expect(menu.getByTestId("document.rename")).toHaveCount(0);
     await window.keyboard.press("Escape");

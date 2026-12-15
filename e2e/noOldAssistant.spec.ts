@@ -22,6 +22,7 @@ import {
   dismissChatSetup,
   expectReadyDocuments,
   frontMind,
+  frontMindName,
   interceptOpenExternal,
   launchApp,
   newMind,
@@ -717,8 +718,8 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
   }
 });
 
-// protects=#4257: none of the old assistant doors ("Use these columns", "Make this a Skill", "Show Tasks", dead selection AI commands, or "Try it in the assistant") is offered on any of the four profiles, while saving a meeting template still opens its card; fails_when=any closed door appears on any profile or meeting.saveTemplate fails to open make-skill-editor.
-test("closed old-assistant doors stay absent across all four profiles while meeting templates still open (#4257)", async () => {
+// protects=#4257: the old assistant panel, composer, dead selection AI commands, and Connector "Try it in the assistant" stay absent across all four profiles, while reachable features ("Use these columns" on model profiles, "Make this a Skill", "Show Tasks", "Start a note from these Documents", and meeting templates) keep working; fails_when=a dead surface reappears or any reachable feature stops working.
+test("dead old-assistant surfaces stay closed across four profiles while reachable commands keep working (#4257)", async () => {
   test.setTimeout(180_000);
   const sources = await mkdtemp(join(tmpdir(), "incarnamind-doors-"));
   const docPath = join(sources, "contract.txt");
@@ -861,6 +862,16 @@ test("closed old-assistant doors stay absent across all four profiles while meet
       return count;
     };
 
+    const runPaletteCommand = async (id: string, words: string) => {
+      await pointAndClick(window, window.getByTestId("sidebar-search"));
+      await expect(window.getByTestId("palette-search")).toBeFocused();
+      await window.keyboard.type(`>${words}`);
+      const option = window.getByTestId("palette").locator(`[data-key="command:${id}"]`);
+      await expect(option).toBeVisible();
+      await option.click();
+      await expect(window.getByTestId("palette")).toBeHidden();
+    };
+
     const SELECTION_COMMANDS = [
       ["edit.withAi", "Edit with AI"],
       ["edit.improve", "Improve"],
@@ -869,54 +880,63 @@ test("closed old-assistant doors stay absent across all four profiles while meet
       ["edit.explain", "Explain"],
     ] as const;
 
-    const checkDoors = async (
-      profile: "new" | "ownAi" | "model" | "both",
-      expectConnectorsPage: boolean,
-    ) => {
+    const checkProfile = async (profile: "new" | "ownAi" | "model" | "both", hasModel: boolean) => {
       await noOldAssistant(window);
+      await expect(window.getByTestId("composer")).toHaveCount(0);
+      await expect(window.getByTestId("compare-sheet")).toHaveCount(0);
 
-      // 1. "Use these columns" on the comparison table's menu.
-      await pointAndClick(window, table.getByTestId("comparison-table-menu"));
-      const tableMenu = window.getByTestId("comparison-table-actions");
-      await expect(tableMenu).toBeVisible();
-      await expect(tableMenu.getByTestId("comparison.table.useColumns")).toHaveCount(0);
-      await expect(tableMenu).not.toContainText("Use these columns");
-      await tableMenu.getByRole("menuitem").first().focus();
-      await window.keyboard.press("Escape");
-      await expect(tableMenu).toBeHidden();
-
-      // 2. "Make this a Skill" in the Note's More menu and in ⌘K.
-      await pointAndClick(window, pageMenuButton(window));
-      const pageMenu = window.getByTestId("page-actions");
-      await expect(pageMenu).toBeVisible();
-      await pageMenu.getByTestId("page-more").hover();
-      const moreMenu = window.getByTestId("page-more-menu");
-      await expect(moreMenu).toBeVisible();
-      await expect(moreMenu.getByTestId("skill.fromMind")).toHaveCount(0);
-      await expect(moreMenu).not.toContainText("Make this a Skill");
-      await pageMenu.getByRole("menuitem").first().focus();
-      await window.keyboard.press("Escape");
-      await expect(pageMenu).toBeHidden();
-      expect(await paletteOffers(window, "skill.fromMind", "Make this a Skill"), profile).toBe(0);
-
-      // 3. "Show Tasks" in ⌘K.
-      expect(await paletteOffers(window, "tasks.show", "Show Tasks"), profile).toBe(0);
-
-      // 4. Five selection AI commands in ⌘K (not offered when no AI can edit this Note).
+      // Five selection AI commands are not offered when no AI can reach this Note.
       for (const [id, words] of SELECTION_COMMANDS) {
         await selectDraftParagraph();
         expect(await paletteOffersFromSearch(id, words), `${profile}: ${id}`).toBe(0);
       }
-      // Collapse the selection so SelectionMenu does not hold Escape on the next profile.
+      // Collapse the selection so SelectionMenu does not hold Escape on the next step.
       await pointAndClick(
         window,
         editor.locator("p", { hasText: "Notice period draft sentence." }).first(),
       );
 
-      // 5. "Try it in the assistant" on a Connector's page.
+      if (hasModel) {
+        // Reverse case: "Use these columns for another table" still opens CompareSheet with the table's columns.
+        await pointAndClick(window, table.getByTestId("comparison-table-menu"));
+        const tableMenu = window.getByTestId("comparison-table-actions");
+        await expect(tableMenu).toBeVisible();
+        await tableMenu.getByTestId("comparison.table.useColumns").click();
+        const sheet = window.getByTestId("compare-sheet");
+        await expect(sheet).toBeVisible();
+        await expect(sheet.getByTestId("compare-sheet-question").first()).toHaveValue(
+          "Notice period?",
+        );
+        await sheet.getByTestId("compare-sheet-close").click();
+        await expect(sheet).toHaveCount(0);
+        await noOldAssistant(window);
+
+        // Reverse case: "Make this a Skill" still opens its card in the Note.
+        await pointAndClick(window, pageMenuButton(window));
+        const pageMenu = window.getByTestId("page-actions");
+        await expect(pageMenu).toBeVisible();
+        await pageMenu.getByTestId("page-more").hover();
+        const moreMenu = window.getByTestId("page-more-menu");
+        await expect(moreMenu).toBeVisible();
+        await moreMenu.getByTestId("skill.fromMind").click();
+        const skillCard = window.getByTestId("make-skill-editor");
+        await expect(skillCard).toBeVisible({ timeout: 15_000 });
+        await skillCard.getByTestId("make-skill-editor-cancel").click();
+        await expect(window.getByTestId("make-skill")).toHaveCount(0);
+
+        // Reverse case: "Show Tasks" still opens the Tasks menu listing the finished fill.
+        await runPaletteCommand("tasks.show", "Show Tasks");
+        const popover = window.getByTestId("tasks-popover");
+        await expect(popover).toBeVisible();
+        await expect(popover.getByTestId("tasks-popover-row").first()).toBeVisible();
+        await window.keyboard.press("Escape");
+        await expect(popover).toHaveCount(0);
+      }
+
+      // Dead Connector button "Try it in the assistant" stays absent on the model profiles.
       await openSettings(window, "general");
       const settings = window.getByTestId("settings");
-      if (!expectConnectorsPage) {
+      if (!hasModel) {
         await expect(settings.getByTestId("settings-nav-connectors")).toHaveCount(0);
       } else {
         await settings.getByTestId("settings-nav-connectors").click();
@@ -944,22 +964,36 @@ test("closed old-assistant doors stay absent across all four profiles while meet
     // Profile 1: new (no model, no own AI).
     await clearChatProviders();
     await clearAgents();
-    await checkDoors("new", false);
+    await checkProfile("new", false);
 
     // Profile 2: ownAi (own AI connected to Other folder, no model).
     await connectOutsideAi(seeded.otherId);
-    await checkDoors("ownAi", false);
+    await checkProfile("ownAi", false);
 
     // Profile 3: model (in-app model set up, no own AI).
     await clearAgents();
     await connectLocalChatModel(window);
-    await checkDoors("model", true);
+    await checkProfile("model", true);
 
     // Profile 4: both (in-app model + own AI connected to Other folder).
     await connectOutsideAi(seeded.otherId);
-    await checkDoors("both", true);
+    await checkProfile("both", true);
 
-    // When the User's own AI CAN read this Note, selection AI commands are offered for it.
+    // Reverse case: "Start a note from these Documents" still makes a titled Note from All.
+    await openAll(window);
+    await showAllAs(window, "list");
+    await pointAndClick(window, allItem(window, "contract").getByTestId("all-open"), {
+      button: "right",
+    });
+    const docMenu = window.getByTestId("document-file-actions").filter({ visible: true });
+    await expect(docMenu.getByTestId("document.startMind")).toBeVisible();
+    await docMenu.getByTestId("document.startMind").click();
+    await expect(frontMindName(window)).toHaveText("contract");
+    await noOldAssistant(window);
+
+    // Return to the seeded Note and verify selection AI commands return once own AI can reach it.
+    await openFromAllByKey(window, `mind:${seeded.mindId}`);
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", seeded.mindId);
     if (!connectedPairingId) throw new Error("Expected own AI pairing.");
     await window.evaluate(
       async ({ id, sealedId }) => {

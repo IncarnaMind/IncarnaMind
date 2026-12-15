@@ -2,7 +2,14 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { fromFolderMenu, openFirstNote, openFolderInAll } from "./all";
+import {
+  documentInAll,
+  expectDocumentStatus,
+  fromFolderMenu,
+  openAll,
+  openFirstNote,
+  openFolderInAll,
+} from "./all";
 import {
   addDocuments,
   coreOf,
@@ -22,6 +29,7 @@ import {
   removeDataFolder,
   renameInTab,
   runCommand,
+  saveProvider,
   setLanguage,
   setMotionSpeed,
   setWindowSize,
@@ -72,14 +80,28 @@ const deletedMindIds = (window: Page) =>
     (await core.listDeleted()).filter((item) => item.kind === "mind").map((item) => item.id),
   );
 
+async function documentMenuCommand(window: Page, name: string, command: string): Promise<void> {
+  await openAll(window);
+  const clearFilter = window.getByTestId("all-folder-clear");
+  if (await clearFilter.isVisible()) await clearFilter.click();
+  const row = documentInAll(window, name);
+  await row.hover();
+  await pointAndClick(window, row.getByTestId("document-file-menu"));
+  await pointAndClick(
+    window,
+    window.getByTestId("document-file-actions").filter({ visible: true }).getByTestId(command),
+  );
+}
+
 async function startWithADocument(language: "en" | "zh-CN" = "en") {
-  const running = await launchApp(dataDir);
+  const running = await launchApp(dataDir, { assistantPanel: true });
   const { window } = running;
   await dismissChatSetup(window);
   await writeFile(join(sources, "Tides.txt"), "Neap tides are the smallest of the month.\n");
   // Added by the core, not through the sidebar's picker, which leaves a step of its own for ⌘Z.
   const path = join(sources, "Tides.txt");
   await (await coreOf(window)).evaluate(async (core, file) => core.addDocuments([file]), path);
+  await expectDocumentStatus(window);
   await read(window, (core) => core.createLibraryGroup({ name: "Finance", description: "" }));
   if (language !== "en") await setLanguage(window, language);
   return running;
@@ -99,21 +121,31 @@ async function madeQuietly(window: Page, make: () => Promise<void>): Promise<str
   return made;
 }
 
-test("New note here, ⌘N and +: each makes a Mind with no line and nothing for ⌘Z to take back", async () => {
+test("Ask about a Document with no Mind to ask in, New note here, ⌘N, + and Start a Mind from a Document: each makes a Mind with no line and nothing for ⌘Z to take back", async () => {
   const { window } = await startWithADocument();
+  // With no model and no AI, Ask goes to the User's own AI and makes no Mind (#3767).
+  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+
+  // With no Mind, asking about a Document makes one.
+  await madeQuietly(window, () => documentMenuCommand(window, "Tides", "document.ask"));
 
   await openFolderInAll(window, "Finance");
   await madeQuietly(window, () => fromFolderMenu(window, "folder.newMind"));
-  expect(await read(window, async (core) => (await core.listMinds()).length)).toBe(1);
+  expect(await read(window, async (core) => (await core.listMinds()).length)).toBe(2);
 
   await madeQuietly(window, () => window.keyboard.press("ControlOrMeta+n"));
   await madeQuietly(window, () => newMind(window));
+
+  // Named after the Document, it is no more news than one with no name.
+  await madeQuietly(window, () => documentMenuCommand(window, "Tides", "document.startMind"));
 });
 
 test("a line already showing follows a switch of language, in its words and its Undo", async () => {
   const { window } = await startWithADocument();
   const undoButton = window.getByTestId("undo-action");
-  const started = await madeQuietly(window, () => newMind(window));
+  const started = await madeQuietly(window, () =>
+    documentMenuCommand(window, "Tides", "document.startMind"),
+  );
 
   // A line of plain words, with Undo's accessible name: Undo still takes the change back.
   const font = async () =>
@@ -134,7 +166,7 @@ test("a line already showing follows a switch of language, in its words and its 
 });
 
 test("⌘N twice in a row makes two Minds with no line, and ⌘Z takes neither back: Delete does", async () => {
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await window.keyboard.press("ControlOrMeta+n");
   await window.keyboard.press("ControlOrMeta+n");
@@ -148,7 +180,7 @@ test("⌘N twice in a row makes two Minds with no line, and ⌘Z takes neither b
 });
 
 test("a Mind made, then written in, goes to Recently deleted with its text when deleted, and ⌘Z brings it back with it", async () => {
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await renameInTab(window, "Ferries");
@@ -183,7 +215,7 @@ async function typedWordIsOneStep(window: Page, field: Locator, before: string):
 }
 
 test("typing in a multi-line field is one step: a form in a dialog, and a form in a page", async () => {
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await writeFile(join(sources, "Tides.txt"), "Neap tides are the smallest of the month.\n");
   await addDocuments(window, [join(sources, "Tides.txt")]);
@@ -207,7 +239,7 @@ test("typing in a multi-line field is one step: a form in a dialog, and a form i
 // protects=one Undo takes back a whole word typed while a menu's closing copy is still fading, which
 // leaves the page mid-word; fails_when=that copy's removal ends the typing run (#1140).
 test("typing while a closed menu is still fading is one step, though its copy would leave mid-word", async () => {
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await setMotionSpeed(window, 0.2);
   await window.getByTestId("plus-menu").click();
@@ -226,7 +258,7 @@ test("typing while a closed menu is still fading is one step, though its copy wo
 });
 
 test("Chinese typed by an input method into a multi-line field is one step too", async () => {
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-more").click();
@@ -269,7 +301,7 @@ async function linkPapers(window: Page, app: ElectronApplication) {
 }
 
 test("pausing a Linked folder: ⌘Z sets it back as it was, ⇧⌘Z does it again, with the line in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const { row, linked } = await linkPapers(window, app);
 
@@ -303,14 +335,14 @@ test("pausing a Linked folder: ⌘Z sets it back as it was, ⇧⌘Z does it agai
 });
 
 test("quitting between the change and its Undo leaves the change made, and ⌘Z in the next launch takes back nothing", async () => {
-  const first = await launchApp(dataDir);
+  const first = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(first.window);
   const { row } = await linkPapers(first.window, first.app);
   await (await openLinkedFolderMenu(row)).getByTestId("linkedFolder.pause").click();
   await expect(undoMessage(first.window)).toHaveText("Paused reading in “Papers”");
   await first.app.close();
 
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await showSourceLocations(window);
   await expect
     .poll(() => read(window, async (core) => (await core.listLinkedFolders())[0]?.status))

@@ -90,7 +90,9 @@ describe("a selection of Documents", () => {
 
   test("is offered what applies to every one, and not what opens or renames one", () => {
     const ids = idsIn(buildMenu("document", { ...ctx, here }));
-    expect(ids).toEqual(expect.arrayContaining(["document.ask", "document.delete"]));
+    expect(ids).toEqual(
+      expect.arrayContaining(["document.ask", "document.startMind", "document.delete"]),
+    );
     for (const one of [
       "document.open",
       "document.openTab",
@@ -107,8 +109,13 @@ describe("a selection of Documents", () => {
       isMenuItem(entry) ? [entry] : [],
     );
     const ask = entries.find((entry) => entry.command.id === "document.ask");
+    const start = entries.find((entry) => entry.command.id === "document.startMind");
     expect(ask && menuLabelOf(ask.command, ctx, english)).toBe("Ask about these 3 Documents");
     expect(ask && menuLabelOf(ask.command, ctx, chinese)).toBe("就这 3 个文档提问");
+    expect(start && labelOf(start.command, ctx, english)).toBe(
+      "Start a note from these 3 Documents",
+    );
+    expect(start && labelOf(start.command, ctx, chinese)).toBe("用这 3 个文档新建笔记");
   });
 
   test("offers Delete with the count", () => {

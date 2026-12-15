@@ -17,7 +17,6 @@ import { checkFromAssistant, showCheckCard } from "../mindCheck";
 import { useMindTools } from "../mindTools";
 import { forgetNewMindKeys, holdNewMindKeys } from "../newMindKeys";
 import { useHeldOutlines, useNoteOutlines } from "../noteOutline";
-import { ownAiOnlyNow } from "../ownAiPanel";
 import { useReferenceImport } from "../referenceImport";
 import { useAppStore } from "../store";
 import { useWordImport } from "../wordImport";
@@ -409,7 +408,6 @@ const appCommands: readonly Command[] = [
     group: "main",
     reversible: true,
     when: (ctx) => {
-      if (ownAiOnlyNow()) return false;
       const mindId = mindLiveShown(ctx);
       return onlyOne(ctx) && mindId !== null && canStartSkillDraft(mindId);
     },

@@ -30,7 +30,7 @@ import { fittedColumnWidth } from "../comparisonColumnWidth";
 import { ownComparisonCells, refillComparison } from "../comparisonRefill";
 import { openRowDocument, removeRow, stepRow } from "../comparisonRows";
 import { comparisonCellsInTable } from "../comparisonSelection";
-import { startCompareDocuments, startCompareWithColumns, useComparisons } from "../comparisons";
+import { startCompareDocuments, useComparisons } from "../comparisons";
 import { startTableRename } from "../comparisonTableName";
 import {
   comparisonRowHandles,
@@ -553,12 +553,16 @@ export const comparisonCommands: readonly Command[] = [
     group: "main",
     appliesTo: ["comparisonTable"],
     reversible: true,
-    when: () => !ownAiOnlyNow(),
     enabled: tableEnabled,
     run: (ctx) => {
       const here = tableHere(ctx);
       const node = here ? comparisonTableIn(here.editor, here.tableId)?.table : null;
-      if (here && node) void startCompareWithColumns(here.mindId, here.tableId, node.attrs);
+      if (!here || !node) return;
+      const questions = comparisonQuestionsOf(node.attrs).map((question) => ({
+        text: question.text,
+        ...(question.label && { label: question.label }),
+      }));
+      void startCompareDocuments(here.mindId, here.tableId, questions);
     },
   },
   {
