@@ -646,35 +646,53 @@ export async function measureMotionMomentMedian(
   return combined;
 }
 
-/** Measures idle running animations and Electron CPU usage over a quiet window. */
+/**
+ * Measures idle running animations and Electron CPU usage at rest. Waits for post-interaction
+ * housekeeping to settle, then takes the median of three consecutive quiet windows (matching
+ * `measureMotionMomentMedian`) so a single transient GC burst does not mask sustained idle CPU.
+ */
 export async function measureIdleCpuAndLoops(
   app: ElectronApplication,
   window: Page,
 ): Promise<{ activeAnimations: number; totalCpuPercent: number; byType: Record<string, number> }> {
-  // Prime CPU counters, wait 1.5s at rest, then sample
-  await app.evaluate(({ app: electronApp }) => electronApp.getAppMetrics());
   await window.waitForTimeout(1500);
-  const metrics = await app.evaluate(({ app: electronApp }) =>
-    electronApp.getAppMetrics().map((m) => ({
-      type: m.type,
-      name: m.name ?? "",
-      cpu: Math.round((m.cpu.percentCPUUsage ?? 0) * 100) / 100,
-    })),
-  );
-  const activeAnimations = await window.evaluate(
-    () => document.getAnimations().filter((a) => a.playState === "running").length,
-  );
-  const byType: Record<string, number> = {};
-  let totalCpuPercent = 0;
-  for (const m of metrics) {
-    const key = m.type === "Utility" && m.name ? `Utility:${m.name}` : m.type;
-    byType[key] = Math.round(((byType[key] ?? 0) + m.cpu) * 100) / 100;
-    totalCpuPercent += m.cpu;
+  await app.evaluate(({ app: electronApp }) => electronApp.getAppMetrics());
+  const samples: Array<{
+    activeAnimations: number;
+    totalCpuPercent: number;
+    byType: Record<string, number>;
+  }> = [];
+  for (let i = 0; i < 3; i++) {
+    await window.waitForTimeout(1500);
+    const metrics = await app.evaluate(({ app: electronApp }) =>
+      electronApp.getAppMetrics().map((m) => ({
+        type: m.type,
+        name: m.name ?? "",
+        cpu: Math.round((m.cpu.percentCPUUsage ?? 0) * 100) / 100,
+      })),
+    );
+    const activeAnimations = await window.evaluate(
+      () => document.getAnimations().filter((a) => a.playState === "running").length,
+    );
+    const byType: Record<string, number> = {};
+    let totalCpuPercent = 0;
+    for (const m of metrics) {
+      const key = m.type === "Utility" && m.name ? `Utility:${m.name}` : m.type;
+      byType[key] = Math.round(((byType[key] ?? 0) + m.cpu) * 100) / 100;
+      totalCpuPercent += m.cpu;
+    }
+    samples.push({
+      activeAnimations,
+      totalCpuPercent: Math.round(totalCpuPercent * 100) / 100,
+      byType,
+    });
   }
+  const sorted = [...samples].sort((a, b) => a.totalCpuPercent - b.totalCpuPercent);
+  const median = sorted[Math.floor(sorted.length / 2)] ?? samples[0];
   return {
-    activeAnimations,
-    totalCpuPercent: Math.round(totalCpuPercent * 100) / 100,
-    byType,
+    activeAnimations: Math.max(...samples.map((s) => s.activeAnimations)),
+    totalCpuPercent: median?.totalCpuPercent ?? 0,
+    byType: median?.byType ?? {},
   };
 }
 
