@@ -26,6 +26,7 @@ import { createFakeCrossEncoder } from "../../src/core/reranking/fake";
 import { migrate, migrations, openDatabase, type SqlValue } from "../../src/core/storage";
 import { ensureWorkspace } from "../../src/core/workspace";
 import { createAgentSkillFiles } from "../../src/main/agentSkillFiles";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 
 /** The citation-style engine, styles and locales the app ships (ADR-0016). */
 export const CITATION_STYLES = fileURLToPath(
@@ -248,6 +249,13 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
     },
     // The agents' skills folders are in the test's own home, below.
     agentSkillFiles: createAgentSkillFiles(),
+    ...(rest.ownAi && {
+      conversationFilesStore: createConversationFilesStore({
+        folderOf: (key) => rest.ownAi?.folder?.(key) ?? null,
+        conversationsRoot: () => null,
+        stateFile: join(dataDir, "conversation-files-dirs.json"),
+      }),
+    }),
     ...rest,
     // A home and a Documents folder of its own, so a test never reads or writes the User's.
     paths: Object.defineProperties(
