@@ -188,7 +188,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
     expect(emptyPlan.indexText).toContain("No Documents or other Notes are currently in reach.");
   });
 
-  it("writes owner-only files incrementally, rewrites edited copies, prunes symlinks/extras, clears at once, and syncs 2,000 unchanged docs in under 1 s", async () => {
+  it("writes owner-only files incrementally, rewrites edited copies, prunes symlinks/extras, clears at once, and reuses unchanged 2,000-doc files", async () => {
     const root = await mkdtemp(join(tmpdir(), "im-conv-files-store-"));
     try {
       const convDir = join(root, "conv-1");
@@ -253,22 +253,80 @@ describe("conversationFilesPlan & store (#4392)", () => {
       await store.clear("conv-1");
       expect(existsSync(join(convDir, CONVERSATION_LIBRARY_DIR))).toBe(false);
 
-      // 2,000-Document store benchmark: first-time & later unchanged preparation.
+      // 2,000-Document store check: unchanged sync reads and writes nothing; one change reads and writes one file.
+      let reads2k = 0;
       const twoThousand = Array.from({ length: 2000 }, (_, i) => ({
         relPath: `Batch-${String(Math.floor(i / 100)).padStart(2, "0")}/Doc-${String(i + 1).padStart(4, "0")}.txt`,
         contentKey: `hash-${i}`,
-        readContent: () => `[Page 1]\nDocument ${i + 1} content.`,
+        readContent: () => {
+          reads2k += 1;
+          return `[Page 1]\nDocument ${i + 1} content.`;
+        },
       }));
       const indexText = `${twoThousand.map((each) => `- library/${each.relPath}`).join("\n")}\n`;
       const t0 = performance.now();
       await store.sync("conv-2k", twoThousand, indexText);
       const firstMs = performance.now() - t0;
+      expect(reads2k).toBe(2000);
 
+      const conv2kLib = join(convDir, CONVERSATION_LIBRARY_DIR);
+      const snapshot2k = async () => {
+        const snap = new Map<string, string>();
+        for (const item of twoThousand) {
+          const st = await lstat(join(conv2kLib, item.relPath), { bigint: true });
+          snap.set(item.relPath, `${st.ino}:${st.mtimeNs}:${st.size}`);
+        }
+        return snap;
+      };
+      const snap1 = await snapshot2k();
+      const idxStat1 = await lstat(join(convDir, CONVERSATION_INDEX_REL), { bigint: true });
+      const manStat1 = await lstat(join(convDir, MANIFEST_FILE), { bigint: true });
+
+      reads2k = 0;
       const t1 = performance.now();
       await store.sync("conv-2k", twoThousand, indexText);
       const laterMs = performance.now() - t1;
-      console.log(`[bench:store-2000] firstMs=${firstMs.toFixed(1)} laterMs=${laterMs.toFixed(1)}`);
-      expect(laterMs).toBeLessThan(1000);
+      expect(reads2k).toBe(0);
+      const snap2 = await snapshot2k();
+      expect(
+        twoThousand.filter((each) => snap2.get(each.relPath) !== snap1.get(each.relPath)),
+      ).toEqual([]);
+      const idxStat2 = await lstat(join(convDir, CONVERSATION_INDEX_REL), { bigint: true });
+      const manStat2 = await lstat(join(convDir, MANIFEST_FILE), { bigint: true });
+      expect(`${idxStat2.ino}:${idxStat2.mtimeNs}`).toBe(`${idxStat1.ino}:${idxStat1.mtimeNs}`);
+      expect(`${manStat2.ino}:${manStat2.mtimeNs}`).toBe(`${manStat1.ino}:${manStat1.mtimeNs}`);
+
+      const oneChanged = twoThousand.map((each, i) =>
+        i === 0
+          ? {
+              ...each,
+              contentKey: "hash-0-v2",
+              readContent: () => {
+                reads2k += 1;
+                return "[Page 1]\nDocument 1 content updated addendum.";
+              },
+            }
+          : each,
+      );
+      reads2k = 0;
+      const t2 = performance.now();
+      await store.sync("conv-2k", oneChanged, indexText);
+      const oneChangedMs = performance.now() - t2;
+      expect(reads2k).toBe(1);
+      const snap3 = await snapshot2k();
+      const firstItem = twoThousand[0];
+      if (!firstItem) throw new Error("Expected first 2k item");
+      expect(
+        twoThousand
+          .filter((each) => snap3.get(each.relPath) !== snap1.get(each.relPath))
+          .map((each) => each.relPath),
+      ).toEqual([firstItem.relPath]);
+      expect(await readFile(join(conv2kLib, firstItem.relPath), "utf8")).toContain(
+        "updated addendum",
+      );
+      console.log(
+        `[bench:store-2000] firstMs=${firstMs.toFixed(1)} laterMs=${laterMs.toFixed(1)} oneChangedMs=${oneChangedMs.toFixed(1)}`,
+      );
 
       await store.clearAll();
       expect(existsSync(join(root, "conv-1", CONVERSATION_LIBRARY_DIR))).toBe(false);

@@ -58,12 +58,18 @@ export interface RecordedConversationDir {
   readonly folder: string;
   readonly libraryDir: string;
   readonly fileCount: number;
+  readonly totalBytes?: number;
+  readonly lastUsedAt?: number;
+  readonly pendingClear?: true;
 }
 
 interface StateFilePayload {
   version: 1;
   conversations: Record<string, RecordedConversationDir>;
 }
+
+const optionalNonNegInt = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
 
 function parseState(raw: string): Map<string, RecordedConversationDir> | null {
   const map = new Map<string, RecordedConversationDir>();
@@ -91,10 +97,15 @@ function parseState(raw: string): Map<string, RecordedConversationDir> | null {
         Number.isFinite(entry.fileCount) &&
         entry.fileCount >= 0
       ) {
+        const totalBytes = optionalNonNegInt(entry.totalBytes);
+        const lastUsedAt = optionalNonNegInt(entry.lastUsedAt);
         map.set(key, {
           folder: entry.folder,
           libraryDir: entry.libraryDir,
           fileCount: Math.floor(entry.fileCount),
+          ...(totalBytes !== undefined && { totalBytes }),
+          ...(lastUsedAt !== undefined && { lastUsedAt }),
+          ...(entry.pendingClear === true && { pendingClear: true as const }),
         });
       }
     }
@@ -104,13 +115,22 @@ function parseState(raw: string): Map<string, RecordedConversationDir> | null {
   }
 }
 
+const sameRecord = (a: RecordedConversationDir, b: RecordedConversationDir): boolean =>
+  a.folder === b.folder &&
+  a.libraryDir === b.libraryDir &&
+  a.fileCount === b.fileCount &&
+  a.totalBytes === b.totalBytes &&
+  a.lastUsedAt === b.lastUsedAt &&
+  a.pendingClear === b.pendingClear;
+
 /**
- * Persists each conversation's owned mirrored subfolder name and file count in the app's own data
- * folder, outside every conversation folder (#4392). Lets sync/clear recover and remove the owned
- * folder when a conversation's in-folder manifest is missing, symlinked, or corrupted.
+ * Persists each conversation's owned mirrored subfolder name, size, last-used time, and pending
+ * clear flag in the app's own data folder, outside every conversation folder (#4392). Lets
+ * sync/clear/sweep recover when a manifest is missing/corrupt and retry failed clears.
  */
 export function createConversationFilesState(stateFile?: string, log?: Logger) {
   let loaded: Map<string, RecordedConversationDir> | null = null;
+  let loadedCorrupt = false;
   let loggedCorrupt = false;
   let queue: Promise<void> = Promise.resolve();
 
@@ -136,6 +156,7 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
     }
     if (read.kind === "error") throw read.error;
     if (read.kind === "invalid") {
+      loadedCorrupt = true;
       if (!loggedCorrupt) {
         loggedCorrupt = true;
         log?.warn("agents.conversationFiles.corruptState", { reason: "invalid-file" });
@@ -145,6 +166,7 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
     }
     const parsed = parseState(read.text);
     if (!parsed) {
+      loadedCorrupt = true;
       if (!loggedCorrupt) {
         loggedCorrupt = true;
         log?.warn("agents.conversationFiles.corruptState", { reason: "parse-failed" });
@@ -164,6 +186,7 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
       conversations: Object.fromEntries(map.entries()),
     };
     await writeOwnerFileAtomic(stateFile, JSON.stringify(payload));
+    loadedCorrupt = false;
   };
 
   return {
@@ -191,34 +214,65 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
       return serialize(async () => {
         const map = await load();
         const prev = map.get(key);
-        if (
-          prev &&
-          prev.folder === entry.folder &&
-          prev.libraryDir === entry.libraryDir &&
-          prev.fileCount === entry.fileCount
-        ) {
+        if (prev && sameRecord(prev, entry) && !loadedCorrupt) return;
+        const next = new Map(map);
+        next.set(key, entry);
+        await save(next);
+        loaded = next;
+      });
+    },
+
+    markPendingClear(
+      key: string,
+      fallback?: { readonly folder: string; readonly libraryDir?: string },
+    ): Promise<void> {
+      return serialize(async () => {
+        const map = await load();
+        const prev = map.get(key);
+        if (prev) {
+          if (prev.pendingClear === true && !loadedCorrupt) return;
+          const next = new Map(map);
+          next.set(key, { ...prev, pendingClear: true });
+          await save(next);
+          loaded = next;
           return;
         }
-        map.set(key, entry);
-        await save(map);
+        if (fallback?.folder && fallback.libraryDir && isSafeSingleSegment(fallback.libraryDir)) {
+          const next = new Map(map);
+          next.set(key, {
+            folder: fallback.folder,
+            libraryDir: fallback.libraryDir,
+            fileCount: 0,
+            totalBytes: 0,
+            lastUsedAt: 0,
+            pendingClear: true,
+          });
+          await save(next);
+          loaded = next;
+        }
       });
     },
 
     delete(key: string): Promise<void> {
       return serialize(async () => {
         const map = await load();
-        if (!map.delete(key)) return;
-        await save(map);
+        const next = new Map(map);
+        if (!next.delete(key) && !loadedCorrupt) return;
+        await save(next);
+        loaded = next;
       });
     },
 
     clear(): Promise<void> {
       return serialize(async () => {
         const map = await load();
-        if (map.size === 0) return;
-        map.clear();
-        await save(map);
+        if (map.size === 0 && !loadedCorrupt) return;
+        const next = new Map<string, RecordedConversationDir>();
+        await save(next);
+        loaded = next;
       });
     },
   };
 }
+
+export type ConversationFilesState = ReturnType<typeof createConversationFilesState>;

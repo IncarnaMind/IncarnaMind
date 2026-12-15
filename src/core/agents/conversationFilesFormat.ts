@@ -15,15 +15,65 @@ export const CONVERSATION_LIBRARY_FALLBACK_DIR = "incarnamind-library";
 export const CONVERSATION_INDEX_FILE = "INDEX.txt";
 export const CONVERSATION_INDEX_REL = `${CONVERSATION_LIBRARY_DIR}/${CONVERSATION_INDEX_FILE}`;
 
+/** Exact two-line header written to every mirrored `INDEX.txt`, used to identify orphaned folders (#4392). */
+export const CONVERSATION_INDEX_HEADER =
+  "IncarnaMind Library index\nFiles below are read-only copies of the Documents and other Notes in reach. Editing them does not change the Library.";
+
 export const conversationIndexRel = (libraryDir = CONVERSATION_LIBRARY_DIR): string =>
   `${libraryDir}/${CONVERSATION_INDEX_FILE}`;
 
 /**
- * Maximum UTF-16 code units and UTF-8 bytes per path segment so nested Library Folders plus a
- * conversation folder path stay safely within Windows MAX_PATH (260) while keeping Chinese intact.
+ * Maximum UTF-16 code units and UTF-8 bytes per path segment plus total-path budgets so nested
+ * Library Folders stay safely inside Windows MAX_PATH (260 file / 248 dir) without long-path opt-in.
  */
 export const MAX_SEGMENT_CHARS = 72;
 export const MAX_SEGMENT_UTF8_BYTES = 120;
+export const WINDOWS_SAFE_MAX_FILE_PATH = 250;
+export const WINDOWS_SAFE_MAX_DIR_PATH = 240;
+export const DEFAULT_MAX_REL_PATH_CHARS = 120;
+export const DEFAULT_MAX_DIR_CHARS = 84;
+const MIN_DIR_CHARS = 12;
+const MIN_FILENAME_CHARS = 20;
+const MIN_REL_PATH_CHARS = MIN_DIR_CHARS + 1 + MIN_FILENAME_CHARS;
+
+/** Computes relative path and directory character budgets keeping total Windows paths within MAX_PATH. */
+export function relPathBudgetFor(
+  conversationDir: string,
+  realConversationDir: string,
+  libraryDir = CONVERSATION_LIBRARY_DIR,
+): { readonly maxRelPathChars: number; readonly maxDirChars: number } {
+  const baseLen = Math.max(conversationDir.length, realConversationDir.length);
+  const prefixLen = baseLen + 1 + libraryDir.length + 1;
+  const maxRelPathChars = Math.min(
+    DEFAULT_MAX_REL_PATH_CHARS,
+    Math.max(MIN_REL_PATH_CHARS, WINDOWS_SAFE_MAX_FILE_PATH - prefixLen),
+  );
+  const maxDirChars = Math.min(
+    DEFAULT_MAX_DIR_CHARS,
+    Math.max(
+      MIN_DIR_CHARS,
+      Math.min(WINDOWS_SAFE_MAX_DIR_PATH - prefixLen, maxRelPathChars - MIN_FILENAME_CHARS - 1),
+    ),
+  );
+  return { maxRelPathChars, maxDirChars };
+}
+
+/** Deterministic 8-hex-char identifier for shortened deep Folder paths (pure JS, no Node built-ins). */
+export function shortFolderHash(id: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < id.length; i += 1) {
+    const code = id.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ ((code + i) & 0xffff), 0x85ebca6b);
+  }
+  return ((h1 ^ (h2 >>> 13)) >>> 0).toString(16).padStart(8, "0");
+}
+
+export const isWindowsReservedStem = (name: string): boolean => {
+  const dot = name.indexOf(".");
+  return WINDOWS_RESERVED.test(dot === -1 ? name : name.slice(0, dot));
+};
 
 const UNSAFE_CHARS = /[<>:"/\\|?*]/g;
 const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/i;
@@ -120,10 +170,7 @@ export function formatConversationIndex(input: {
     readonly reason: keyof typeof UNREADY_REASON_TEXT;
   }[];
 }): string {
-  const lines: string[] = [
-    "IncarnaMind Library index",
-    "Files below are read-only copies of the Documents and other Notes in reach. Editing them does not change the Library.",
-  ];
+  const lines: string[] = CONVERSATION_INDEX_HEADER.split("\n");
   if (input.nothingShared) {
     lines.push(
       input.notSharedCount > 0

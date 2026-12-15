@@ -1,6 +1,5 @@
-import { type Dirent, constants as fsConstants } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, rm, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { constants as fsConstants } from "node:fs";
+import { chmod, lstat, mkdir, open, rm, unlink } from "node:fs/promises";
 import { CONVERSATION_LIBRARY_DIR } from "../core/agents/conversationFilesFormat";
 
 export {
@@ -9,6 +8,7 @@ export {
   runBatched,
   runBatchedAll,
 } from "./conversationFilesDirs";
+export { pruneUnexpected } from "./conversationFilesPrune";
 
 export const MANIFEST_FILE = ".incarnamind-library-manifest.json";
 export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
@@ -252,40 +252,4 @@ export async function fileMatchesManifest(
   } catch {
     return false;
   }
-}
-
-/** Prunes unexpected files, symlinks, and empty folders inside `library/` without following symlinks. */
-export async function pruneUnexpected(
-  dir: string,
-  relPrefix: string,
-  wantedFiles: ReadonlySet<string>,
-  wantedDirs: ReadonlySet<string>,
-): Promise<boolean> {
-  let changed = false;
-  let entries: Dirent[];
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (error: unknown) {
-    if (errorCode(error) === "ENOENT") return false;
-    throw error;
-  }
-  for (const entry of entries) {
-    const rel = relPrefix === "" ? entry.name : `${relPrefix}/${entry.name}`;
-    const full = join(dir, entry.name);
-    if (entry.isSymbolicLink()) {
-      await rm(full, { recursive: true, force: true });
-      changed = true;
-    } else if (entry.isDirectory()) {
-      if (!wantedDirs.has(rel)) {
-        await rm(full, { recursive: true, force: true });
-        changed = true;
-      } else if (await pruneUnexpected(full, rel, wantedFiles, wantedDirs)) {
-        changed = true;
-      }
-    } else if (!wantedFiles.has(rel)) {
-      await rm(full, { force: true });
-      changed = true;
-    }
-  }
-  return changed;
 }

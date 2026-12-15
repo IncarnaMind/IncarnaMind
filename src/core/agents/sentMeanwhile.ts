@@ -66,8 +66,8 @@ export function createSentHanding<E extends SentRequest>(deps: {
   drawCheck(again: boolean): Promise<string | null>;
   /** Whether it is of the run's own Note. */
   goesHere(entry: E): boolean;
-  /** Optional async step run right before a steered request is delivered (e.g. refresh `library/`). */
-  beforeSend?(entry: E): Promise<void>;
+  /** Optional async step run right before a steered request is delivered; returning false defers it. */
+  beforeSend?(entry: E): Promise<boolean>;
   /** Called when `beforeSend` throws so the request goes ahead with an unavailable notice (#4392). */
   onBeforeSendFailed?(entry: E): void;
   log: Logger;
@@ -80,8 +80,9 @@ export function createSentHanding<E extends SentRequest>(deps: {
   const prepared = new Set<E>();
 
   const runBeforeSend = async (entry: E) => {
+    let ok = true;
     try {
-      await deps.beforeSend?.(entry);
+      if ((await deps.beforeSend?.(entry)) === false) ok = false;
     } catch (error) {
       deps.log.warn("agents.ownAiConversation.sentPrepareFailed", {
         error: error instanceof Error ? error.name : "unknown",
@@ -89,8 +90,10 @@ export function createSentHanding<E extends SentRequest>(deps: {
       deps.onBeforeSendFailed?.(entry);
     }
     preparing.delete(entry);
-    prepared.add(entry);
-    flush();
+    if (ok) {
+      prepared.add(entry);
+      flush();
+    }
   };
 
   const draw = async (entry: E, again: boolean) => {

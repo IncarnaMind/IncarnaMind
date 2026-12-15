@@ -3026,7 +3026,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) =>
         entry.mindId === mindId && turnFiles.sameScope(entry.mindId, entry.scope),
-      ...convFiles.sentFilesHooks(filesHooks, conversation.id, pairing.id),
+      ...convFiles.sentFilesHooks(filesHooks, conversation.id, pairing.id, turnFiles.sameScope),
       log: options.log,
     });
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
@@ -4907,7 +4907,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         resolvedMeetingTemplate,
       );
       const ok = !resume && !fallbackPartBound.has(conversation.id);
-      const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, true);
+      const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, !filesHooks);
       const requestWith = (preloads: RequestPreloads, record?: boolean) => {
         const meeting = attachDeliveredMeetingTranscript(
           live,
@@ -5593,6 +5593,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const preflight = preflighting.get(conversationId);
       return preflight ? preflightEvent(preflight) : null;
     },
+
+    activeConversationIds: (): ReadonlySet<string> =>
+      new Set([...running.keys(), ...preflighting.keys(), ...held.keys()]),
 
     /** Every request currently running in any own-AI conversation, for a window opening mid-run (#3731). */
     runningTurns(): NoteTurnEvent[] {
