@@ -116,7 +116,9 @@ export function AnalysisTableView({
     editor,
     selector: ({ editor: current }) => {
       const at = getPos();
-      return typeof at === "number" ? current.state.doc.resolve(at).parent.textContent.trim() : "";
+      return typeof at === "number" && at >= 0 && at <= current.state.doc.content.size
+        ? current.state.doc.resolve(at).parent.textContent.trim()
+        : "";
     },
   });
   const label = t("figures.table.label", { number, title });
