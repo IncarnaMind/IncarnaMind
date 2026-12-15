@@ -16,7 +16,7 @@ import {
   statFile,
   walk,
 } from "./files";
-import type { FolderWatcher, WatchFolder } from "./watcher";
+import type { FolderFailureKind, FolderWatcher, WatchFolder } from "./watcher";
 
 export interface WatchedLinkedFolder {
   id: string;
@@ -37,7 +37,7 @@ export interface LibraryWatchersOptions<Row extends WatchedLinkedFolder> {
   ownsPath: (row: Row, path: string) => boolean;
   ownerOf: (path: string, rows: Row[]) => Row | undefined;
   inAppsFolder: (path: string) => boolean;
-  onUnreadable: (folderId: string | null, code: string) => void;
+  onUnreadable: (folderId: string | null, code: string, kind?: FolderFailureKind) => void;
   onReadable: (folderId: string | null) => void;
   request: (change: { folders?: Iterable<string>; paths?: Iterable<string> }) => void;
 }
@@ -84,7 +84,7 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
         shouldSkip: (rel) =>
           !iCloudStubTarget(basename(rel)) &&
           (ignore(rel) || (skipApps && opts.inAppsFolder(join(row.path, rel)))),
-        onUnreadable: (code) => opts.onUnreadable(row.id, code),
+        onUnreadable: (code, kind) => opts.onUnreadable(row.id, code, kind),
         onReadable: () => opts.onReadable(row.id),
       },
     );
@@ -134,7 +134,7 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
         },
         {
           recursive: false,
-          onUnreadable: (code) => opts.onUnreadable(null, code),
+          onUnreadable: (code, kind) => opts.onUnreadable(null, code, kind),
           onReadable: () => opts.onReadable(null),
         },
       );
@@ -176,18 +176,19 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
   return { start, stop, watchSingles, takeFailedSinglePaths, checkNow, closeAll };
 }
 
-/** Logs folder listing failures once per `(folderId, code)` without paths until the folder recovers. */
+/** Logs folder listing or watch failures once per `(folderId, code)` without paths until recovery. */
 export function createUnreadableLogger() {
   const logged = new Set<string>();
   return {
-    log(folderId: string | null, code: string): void {
+    log(folderId: string | null, code: string, kind: FolderFailureKind = "list"): void {
       const key = `${folderId ?? "single"}:${code}`;
       if (logged.has(key)) return;
       logged.add(key);
+      const action = kind === "watch" ? "could not watch folder" : "could not list folder";
       console.warn(
         folderId
-          ? `Linked folder ${folderId}: could not list folder (${code}).`
-          : `Watched folder: could not list folder (${code}).`,
+          ? `Linked folder ${folderId}: ${action} (${code}).`
+          : `Watched folder: ${action} (${code}).`,
       );
     },
     clear(folderId: string | null): void {

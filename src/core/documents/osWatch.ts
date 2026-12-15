@@ -16,10 +16,12 @@ import startWatchWorker from "./watchWorker?nodeWorker";
 interface WorkerSubscription {
   readonly id: number;
   readonly root: string;
-  readonly resolvedRoot: string;
+  roots: readonly string[];
   readonly recursive: boolean;
+  armed: boolean;
   onEvent(filename: string | null): void;
   onError(error: unknown): void;
+  onDropped?: () => void;
 }
 
 const USE_WATCH_WORKER = process.platform === "darwin" || process.platform === "linux";
@@ -78,7 +80,13 @@ function ensureWatchWorker(): Worker {
   worker.on("message", (message: WatchWorkerMessage) => {
     const sub = workerSubs.get(message.id);
     if (!sub) return;
+    if (message.kind === "armed") {
+      sub.armed = true;
+      sub.roots = message.roots;
+      return;
+    }
     if (message.kind === "event") {
+      sub.armed = true;
       sub.onEvent(message.filename);
     } else {
       workerSubs.delete(message.id);
@@ -95,14 +103,23 @@ function ensureWatchWorker(): Worker {
     if (active.length === 0) return;
     console.warn(formatWatchWorkerExit(error, active.length));
     const faultPath = errorPathOf(error);
+    const matchedByPath =
+      faultPath !== null
+        ? active.filter((sub) => sub.roots.some((root) => matchesRoot(root, faultPath)))
+        : [];
     const culprits =
-      faultPath !== null ? active.filter((sub) => matchesRoot(sub.resolvedRoot, faultPath)) : [];
+      matchedByPath.length > 0
+        ? matchedByPath
+        : active.some((sub) => sub.armed)
+          ? active.filter((sub) => !sub.armed)
+          : [];
     const survivors = culprits.length > 0 ? active.filter((sub) => !culprits.includes(sub)) : [];
     if (survivors.length > 0 && canRespawnWorker()) {
       for (const sub of culprits) workerSubs.delete(sub.id);
       try {
         const fresh = ensureWatchWorker();
         for (const sub of survivors) {
+          sub.armed = false;
           const add: WatchWorkerRequest = {
             kind: "add",
             id: sub.id,
@@ -119,6 +136,14 @@ function ensureWatchWorker(): Worker {
       }
     }
     workerSubs.clear();
+    if (culprits.length > 0 && survivors.length > 0) {
+      for (const sub of culprits) sub.onError(error);
+      for (const sub of survivors) {
+        if (sub.onDropped) sub.onDropped();
+        else sub.onError(error);
+      }
+      return;
+    }
     for (const sub of active) sub.onError(error);
   };
   worker.on("error", handleWorkerEnd);
@@ -138,16 +163,19 @@ export function openOsWatch(
   recursive: boolean,
   onEvent: (filename: string | null) => void,
   onError: (error: unknown) => void,
+  onDropped?: () => void,
 ): () => void {
   if (USE_WATCH_WORKER) {
     const id = nextWatchId++;
     workerSubs.set(id, {
       id,
       root,
-      resolvedRoot: resolve(root),
+      roots: [resolve(root)],
       recursive,
+      armed: false,
       onEvent,
       onError,
+      ...(onDropped && { onDropped }),
     });
     try {
       const worker = ensureWatchWorker();
