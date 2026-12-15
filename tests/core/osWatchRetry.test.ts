@@ -3,6 +3,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+const { inFlightFs } = vi.hoisted(() => ({
+  inFlightFs: new Set<Promise<unknown>>(),
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const track = <T>(promise: Promise<T>): Promise<T> => {
+    const settled = promise.then(
+      () => undefined,
+      () => undefined,
+    );
+    inFlightFs.add(settled);
+    void settled.finally(() => {
+      inFlightFs.delete(settled);
+    });
+    return promise;
+  };
+  return {
+    ...actual,
+    readdir: (...args: Parameters<typeof actual.readdir>) => track(actual.readdir(...args)),
+    lstat: (...args: Parameters<typeof actual.lstat>) => track(actual.lstat(...args)),
+  };
+});
+
 interface FakeWatchCall {
   readonly root: string;
   readonly armedAt: number;
@@ -73,17 +97,13 @@ function errnoError(code: string): NodeJS.ErrnoException {
 
 const nextImmediate = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-async function flushIo(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) {
+async function flushWork(): Promise<void> {
+  for (let turn = 0; turn < 100; turn += 1) {
     await nextImmediate();
+    if (inFlightFs.size === 0) return;
+    await Promise.allSettled([...inFlightFs]);
   }
-}
-
-async function waitForArmCount(expected: number): Promise<void> {
-  for (let i = 0; i < 500 && watchBehavior.calls.length < expected; i += 1) {
-    await nextImmediate();
-  }
-  await flushIo();
+  throw new Error(`Timed out waiting for ${inFlightFs.size} fs probe(s) to settle`);
 }
 
 afterEach(async () => {
@@ -121,14 +141,14 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
 
     try {
       watch.arm();
-      await flushIo();
+      await flushWork();
 
       // Drive 190 clean sweeps, one every second, while the watch fails on every arm.
       for (let sec = 1; sec <= 190; sec += 1) {
         await vi.advanceTimersByTimeAsync(1_000);
-        await flushIo();
+        await flushWork();
         watch.onCleanSweep(rootId);
-        await flushIo();
+        await flushWork();
       }
 
       const armTimes = watchBehavior.calls.map((call) => call.armedAt);
@@ -167,25 +187,25 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
 
       try {
         watch.arm(rootId);
-        await flushIo();
+        await flushWork();
         // Second quick fault via clean sweep puts us into backed-off mode (+2s, +4s, +8s).
         watch.onCleanSweep(rootId);
-        await flushIo();
+        await flushWork();
         // Clean sweep during backoff must NOT re-arm.
         const countBeforeBlockedSweep = watchBehavior.calls.length;
         watch.onCleanSweep(rootId);
-        await flushIo();
+        await flushWork();
         expect(watchBehavior.calls.length).toBe(countBeforeBlockedSweep);
 
         await vi.advanceTimersByTimeAsync(2_000);
-        await waitForArmCount(countBeforeBlockedSweep + 1);
+        await flushWork();
         await vi.advanceTimersByTimeAsync(4_000);
-        await waitForArmCount(countBeforeBlockedSweep + 2);
+        await flushWork();
 
         // Next retry at +8s succeeds and receives a live event.
         shouldFail = false;
         await vi.advanceTimersByTimeAsync(8_000);
-        await waitForArmCount(countBeforeBlockedSweep + 3);
+        await flushWork();
         expect(watch.isActive()).toBe(true);
         const healthyCall = watchBehavior.calls.at(-1);
         healthyCall?.onEvent("added.txt");
@@ -195,10 +215,10 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
         const countBeforeFault = watchBehavior.calls.length;
         const faultAt = Date.now();
         healthyCall?.onError(errnoError("ENOSPC"));
-        await flushIo();
+        await flushWork();
 
         await vi.advanceTimersByTimeAsync(2_000);
-        await waitForArmCount(countBeforeFault + 1);
+        await flushWork();
         expect(watchBehavior.calls.length).toBe(countBeforeFault + 1);
         expect(watchBehavior.calls.at(-1)?.armedAt).toBe(faultAt + 2_000);
       } finally {
@@ -231,25 +251,25 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
 
       try {
         watch.arm(rootId);
-        await flushIo();
+        await flushWork();
         watch.onCleanSweep(rootId);
-        await flushIo();
+        await flushWork();
         // Confirm clean sweep is suppressed while backed off.
         const countBeforeSuppressed = watchBehavior.calls.length;
         watch.onCleanSweep(rootId);
-        await flushIo();
+        await flushWork();
         expect(watchBehavior.calls.length).toBe(countBeforeSuppressed);
 
         // Advance +2s (fails -> next +4s), +4s (fails -> next +8s).
         await vi.advanceTimersByTimeAsync(2_000);
-        await waitForArmCount(countBeforeSuppressed + 1);
+        await flushWork();
         await vi.advanceTimersByTimeAsync(4_000);
-        await waitForArmCount(countBeforeSuppressed + 2);
+        await flushWork();
 
         // Retry at +8s succeeds, stays healthy for 59 s, then faults: still backs off to +16s.
         shouldFail = false;
         await vi.advanceTimersByTimeAsync(8_000);
-        await waitForArmCount(countBeforeSuppressed + 3);
+        await flushWork();
         const call59 = watchBehavior.calls.at(-1);
         await vi.advanceTimersByTimeAsync(59_000);
         watch.onCleanSweep(rootId);
@@ -257,15 +277,15 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
         const countBefore59Fault = watchBehavior.calls.length;
         const fault59At = Date.now();
         call59?.onError(errnoError("ENOSPC"));
-        await flushIo();
+        await flushWork();
         await vi.advanceTimersByTimeAsync(2_000);
-        await flushIo();
+        await flushWork();
         expect(watchBehavior.calls.length).toBe(countBefore59Fault);
 
         // Next retry at +16s succeeds and stays healthy for a full 60 s (no live events).
         shouldFail = false;
         await vi.advanceTimersByTimeAsync(14_000);
-        await waitForArmCount(countBefore59Fault + 1);
+        await flushWork();
         expect(watchBehavior.calls.length).toBe(countBefore59Fault + 1);
         expect(watchBehavior.calls.at(-1)?.armedAt).toBe(fault59At + 16_000);
         const call60 = watchBehavior.calls.at(-1);
@@ -276,10 +296,10 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
         const countBefore60Fault = watchBehavior.calls.length;
         const fault60At = Date.now();
         call60?.onError(errnoError("ENOSPC"));
-        await flushIo();
+        await flushWork();
 
         await vi.advanceTimersByTimeAsync(2_000);
-        await waitForArmCount(countBefore60Fault + 1);
+        await flushWork();
         expect(watchBehavior.calls.length).toBe(countBefore60Fault + 1);
         expect(watchBehavior.calls.at(-1)?.armedAt).toBe(fault60At + 2_000);
       } finally {
@@ -316,32 +336,32 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
 
       try {
         watch.arm(rootId);
-        await flushIo();
+        await flushWork();
         expect(watch.isActive()).toBe(true);
 
         // Even after repeated faults into backoff, chmod 000 pauses retries and chmod 755 re-arms at once.
         shouldFail = true;
         watchBehavior.calls.at(-1)?.onError(errnoError("EACCES"));
-        await flushIo();
+        await flushWork();
         watch.onCleanSweep(rootId);
-        await flushIo();
+        await flushWork();
         const countBeforeSuppressed = watchBehavior.calls.length;
         watch.onCleanSweep(rootId);
-        await flushIo();
+        await flushWork();
         expect(watchBehavior.calls.length).toBe(countBeforeSuppressed);
 
         await chmod(root, 0o000);
         knownUnreadable = true;
         watch.clearRetry();
         await vi.advanceTimersByTimeAsync(120_000);
-        await flushIo();
+        await flushWork();
         expect(watchBehavior.calls.length).toBe(countBeforeSuppressed);
 
         await chmod(root, 0o755);
         knownUnreadable = false;
         shouldFail = false;
         watch.onCleanSweep(rootId);
-        await flushIo();
+        await flushWork();
         expect(watch.isActive()).toBe(true);
         expect(watchBehavior.calls.length).toBe(countBeforeSuppressed + 1);
       } finally {
@@ -379,14 +399,14 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
 
       try {
         watch.arm();
-        await flushIo();
+        await flushWork();
         watch.onCleanSweep(oldRootId);
-        await flushIo();
+        await flushWork();
 
         // Confirm clean sweep on the same old root is suppressed during backoff.
         const countWhileBackedOff = watchBehavior.calls.length;
         watch.onCleanSweep(oldRootId);
-        await flushIo();
+        await flushWork();
         expect(watchBehavior.calls.length).toBe(countWhileBackedOff);
 
         // Replace the directory with a brand-new inode; first clean sweep re-arms immediately.
@@ -397,7 +417,7 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
 
         shouldFail = false;
         watch.onCleanSweep(newRootId);
-        await flushIo();
+        await flushWork();
         expect(watch.isActive()).toBe(true);
         expect(watchBehavior.calls.length).toBe(countWhileBackedOff + 1);
       } finally {
