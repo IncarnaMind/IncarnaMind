@@ -7,9 +7,12 @@
  *
  * On macOS, `fseventsd` can stall event delivery for 10–30+ seconds under heavy disk load and
  * `FSWatcher.close()` (`uv__fsevents_close`) synchronously blocks the thread while waiting on the
- * daemon (#4407). We host macOS `fs.watch` on one unref'd worker thread so closing never stalls
- * the main process, and pair `fs.watch` with one shared CPU-budgeted sweep scheduler across all
- * watched folders (plus coalesced `checkNow()` on window focus/activate/wake).
+ * daemon (#4407). On Linux, Node's JS `recursive_watch.js` throws synchronous `EACCES`/`EPERM`/
+ * `ENOTDIR` inside `FSEvent._handle.onchange` when a watched root or subfolder turns unreadable.
+ * We host macOS and Linux `fs.watch` on one unref'd worker thread so closing never stalls the main
+ * process and per-folder Linux watch faults stay isolated from the core process and sibling
+ * folders, and pair `fs.watch` with one shared CPU-budgeted sweep scheduler across all watched
+ * folders (plus coalesced `checkNow()` on window focus/activate/wake).
  *
  * Events come in bursts (an editor saving, a download being written), and
  * name a path without saying what happened to it. Each path is reported once
@@ -227,14 +230,15 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
         }
       }
       for (const dir of currentUnreadable) unreadableDirPaths.add(dir);
+      const wasRootUnreadable = rootUnreadable;
+      rootUnreadable = false;
       if (scanned.unreadableDirs.length > 0) {
         osWatch.clearRetry();
       } else {
         if (needFull) options.onReadable?.();
         osWatch.onCleanSweep(scanned.snapshot.rootId);
       }
-      if (rootUnreadable) {
-        rootUnreadable = false;
+      if (wasRootUnreadable) {
         snapshot = scanned.snapshot;
         listener.onChange([root]);
         return { changed: true };

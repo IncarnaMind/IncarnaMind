@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, test, vi } from "vitest";
@@ -10,6 +10,7 @@ import {
   topmost,
 } from "../../src/core/documents/batchFound";
 import { formatWatchWorkerExit, openOsWatch } from "../../src/core/documents/osWatch";
+import { createResilientOsWatch } from "../../src/core/documents/osWatchRetry";
 import { createSweepScheduler } from "../../src/core/documents/sweepScheduler";
 import { fsWatchFolder, type WatchFolder } from "../../src/core/documents/watcher";
 import {
@@ -761,34 +762,57 @@ console.log("CORE_CLOSED");
     expect(exited.signal).toBeNull();
   }, 45_000);
 
-  // protects=direct OS watch isolation (#4407): when one watched folder turns unreadable (chmod 000) on macOS/Linux, a second folder on the shared watch worker keeps delivering live OS watch events with no uncaught exception; fails_when=Linux recursive_watch throws uncaught EACCES or tears down sibling folders' live watch
-  test.skipIf(process.platform === "win32")(
-    "openOsWatch keeps a second folder's live watch running when the first turns unreadable (chmod 000)",
+  // protects=Linux recursive_watch isolation and live recovery without sweep (#4407): when a watched root or subfolder turns chmod 000 on Linux, no uncaught exception reaches the core process, a sibling folder on the shared watch worker keeps delivering live OS events uninterrupted, and after chmod 755 + clean sweep the affected folder delivers live OS events again; fails_when=Linux recursive_watch throws uncaught EACCES, tears down sibling watches, or fails to re-arm live watching
+  test.skipIf(process.platform !== "linux")(
+    "Linux OS watch isolates chmod 000 on root and subfolder, keeps sibling live, and re-arms live after chmod 755",
     async () => {
       const first = await createSourceFolder();
       const second = await createSourceFolder();
       await writeSourceFile(first, "SeedA.txt", "First folder.\n");
+      await writeSourceFile(first, "Locked/Inside.txt", "Nested file.\n");
       await writeSourceFile(second, "SeedB.txt", "Second folder.\n");
+      const lockedSub = join(first, "Locked");
 
+      const firstEvents: (string | null)[] = [];
+      const firstUnreadable: string[] = [];
       const secondEvents: (string | null)[] = [];
       const secondErrors: unknown[] = [];
-      const closeFirst = openOsWatch(
-        first,
-        true,
-        () => undefined,
-        () => undefined,
-      );
+      let firstKnownUnreadable = false;
+
+      const firstWatch = createResilientOsWatch({
+        root: first,
+        recursive: true,
+        settleMs: 300,
+        isClosed: () => false,
+        isKnownUnreadable: () => firstKnownUnreadable,
+        onEvent: (name) => firstEvents.push(name),
+        onUnreadable: (code) => firstUnreadable.push(code),
+        onProbeGone: () => undefined,
+        onProbeUnreadable: (code) => {
+          firstKnownUnreadable = true;
+          firstUnreadable.push(code);
+        },
+      });
+      firstWatch.arm();
       const closeSecond = openOsWatch(
         second,
         true,
         (name) => secondEvents.push(name),
         (err) => secondErrors.push(err),
       );
+
       try {
-        // Allow worker thread to register both OS watches before changing permissions.
         await sleep(250);
+
+        // 1. Root turns unreadable: faults only the first watch, sibling keeps live delivery.
         await chmod(first, 0o000);
-        await sleep(300);
+        await vi.waitFor(
+          () => {
+            expect(firstWatch.isActive()).toBe(false);
+            expect(firstUnreadable).toContain("EACCES");
+          },
+          { timeout: 5_000, interval: 50 },
+        );
 
         await writeSourceFile(second, "LiveB.txt", "Delivered live on sibling.\n");
         await vi.waitFor(
@@ -800,13 +824,71 @@ console.log("CORE_CLOSED");
           { timeout: 5_000, interval: 50 },
         );
         expect(secondErrors).toEqual([]);
+
+        // 2. Root becomes readable again: clean sweep re-arms live OS watch on first without sweep.
+        await chmod(first, 0o755);
+        firstKnownUnreadable = false;
+        const firstInfo = await lstat(first);
+        firstWatch.onCleanSweep(`${firstInfo.dev}:${firstInfo.ino}`);
+        expect(firstWatch.isActive()).toBe(true);
+        await sleep(250);
+
+        firstEvents.length = 0;
+        await writeSourceFile(first, "LiveA.txt", "Live again after chmod 755.\n");
+        await vi.waitFor(
+          () => {
+            expect(firstEvents.some((name) => name === null || name.includes("LiveA.txt"))).toBe(
+              true,
+            );
+          },
+          { timeout: 5_000, interval: 50 },
+        );
+
+        // 3. Subfolder turns unreadable: faults only first, sibling stays live, chmod 755 re-arms.
+        await chmod(lockedSub, 0o000);
+        await vi.waitFor(
+          () => {
+            expect(firstWatch.isActive()).toBe(false);
+          },
+          { timeout: 5_000, interval: 50 },
+        );
+
+        secondEvents.length = 0;
+        await writeSourceFile(second, "LiveB2.txt", "Still live while subfolder locked.\n");
+        await vi.waitFor(
+          () => {
+            expect(secondEvents.some((name) => name === null || name.includes("LiveB2.txt"))).toBe(
+              true,
+            );
+          },
+          { timeout: 5_000, interval: 50 },
+        );
+        expect(secondErrors).toEqual([]);
+
+        await chmod(lockedSub, 0o755);
+        firstKnownUnreadable = false;
+        firstWatch.onCleanSweep(`${firstInfo.dev}:${firstInfo.ino}`);
+        expect(firstWatch.isActive()).toBe(true);
+        await sleep(250);
+
+        firstEvents.length = 0;
+        await writeSourceFile(first, "Locked/LiveSub.txt", "Live inside unlocked subfolder.\n");
+        await vi.waitFor(
+          () => {
+            expect(firstEvents.some((name) => name === null || name.includes("LiveSub.txt"))).toBe(
+              true,
+            );
+          },
+          { timeout: 5_000, interval: 50 },
+        );
       } finally {
-        closeFirst();
+        firstWatch.close();
         closeSecond();
+        await chmod(lockedSub, 0o755).catch(() => undefined);
         await chmod(first, 0o755).catch(() => undefined);
       }
     },
-    15_000,
+    25_000,
   );
 
   // protects=two Linked folders when the first turns chmod 000 (#4407): no uncaught exception, the second still reports a new file live, the first never marks Documents missing, and after chmod 755 the first reports a new file live again; fails_when=unreadable root crashes the process, kills the sibling watch, or fails to re-arm live watching on recovery
