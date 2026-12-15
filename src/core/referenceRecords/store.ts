@@ -101,6 +101,31 @@ export function referenceOf(db: Database, documentId: string): ReferenceRecord |
   return row ? toRecord(row) : null;
 }
 
+/** Live reference records keyed by Document id, in one query (`documentIds` null loads all). */
+export function referencesOfDocuments(
+  db: Database,
+  documentIds: readonly string[] | null,
+): Map<string, ReferenceRecord> {
+  if (documentIds !== null && documentIds.length === 0) return new Map();
+  const rows =
+    documentIds === null
+      ? db.all<RecordRow & { document_id: string }>(
+          `SELECT document_id, id, fields, looked_up_at, updated_at FROM reference_records
+           WHERE document_id IS NOT NULL AND deleted_at IS NULL ORDER BY rowid`,
+        )
+      : db.all<RecordRow & { document_id: string }>(
+          `SELECT document_id, id, fields, looked_up_at, updated_at FROM reference_records
+           WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
+           ORDER BY rowid`,
+          [JSON.stringify(documentIds)],
+        );
+  const byDocument = new Map<string, ReferenceRecord>();
+  for (const row of rows) {
+    if (!byDocument.has(row.document_id)) byDocument.set(row.document_id, toRecord(row));
+  }
+  return byDocument;
+}
+
 export const same = (a: FieldValue | undefined, b: FieldValue | undefined) =>
   JSON.stringify(a) === JSON.stringify(b);
 

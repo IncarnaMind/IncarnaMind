@@ -187,16 +187,14 @@ function indexOf(documents: readonly LiveDocument[]): DocumentIndex {
 }
 
 /** The live Document a Citation opens: its own, or one with the same content added again after it was deleted. */
-export function liveDocumentOf(
+export function liveDocumentOf<T extends LiveDocument>(
   attributes: Partial<Pick<CitationAttributes, "documentId" | "contentHash">>,
-  documents: readonly LiveDocument[],
-): LiveDocument | undefined {
+  documents: readonly T[],
+): T | undefined {
   const { byId, byContent } = indexOf(documents);
   const own = attributes.documentId || null;
-  return (
-    (own === null ? undefined : byId.get(own)) ??
-    (attributes.contentHash ? byContent.get(attributes.contentHash) : undefined)
-  );
+  return ((own === null ? undefined : byId.get(own)) ??
+    (attributes.contentHash ? byContent.get(attributes.contentHash) : undefined)) as T | undefined;
 }
 
 /**

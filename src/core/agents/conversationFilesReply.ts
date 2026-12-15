@@ -27,6 +27,7 @@ export interface ConversationFilesCleaner {
   clear(conversationId: string): Promise<void>;
   clearMany(conversationIds: readonly string[]): Promise<void>;
   clearAll(): Promise<void>;
+  markPendingClear?(conversationId: string): Promise<void>;
   onClearFailed?(pairingId: string): void;
 }
 

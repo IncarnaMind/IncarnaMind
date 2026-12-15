@@ -12,13 +12,11 @@ import type {
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import {
   chooseLibraryDir,
-  clearRootConversations,
   createSliceYielder,
   isConversationFilesEnabled,
   prepareSyncItems,
   readManifestStatus,
   removeMirroredFolder,
-  runBatchedAll,
   syncFilesSliced,
   verifySyncConversationDir,
   writeManifest,
@@ -36,9 +34,11 @@ import {
   writeOwnerFile,
 } from "./conversationFilesIo";
 import {
-  createConversationFilesState,
-  type RecordedConversationDir,
-} from "./conversationFilesState";
+  clearAllConversationFolders,
+  evictUnrecordedRootFolders,
+  markConversationPendingClear,
+} from "./conversationFilesRootSweep";
+import { createConversationFilesState } from "./conversationFilesState";
 
 export { isConversationFilesEnabled };
 
@@ -100,12 +100,14 @@ export function createConversationFilesStore(
     return folder;
   };
 
+  const loggedUnverifiedFolders = new Set<string>();
   const clearDeps = {
     state,
     knownKeys,
     knownFolders,
     folderOf: options.folderOf,
     currentRoot,
+    loggedUnverifiedFolders,
     log: options.log,
   };
 
@@ -175,7 +177,7 @@ export function createConversationFilesStore(
           await removeMirroredFolder(
             folder,
             { folder, libraryDir, fileCount: readBudget },
-            { root, expectedFolder: folder, log: options.log },
+            { root, expectedFolder: folder, loggedUnverifiedFolders, log: options.log },
           );
           return true;
         };
@@ -237,6 +239,10 @@ export function createConversationFilesStore(
       });
     },
 
+    markPendingClear(conversationKey: string) {
+      return markConversationPendingClear(clearDeps, conversationKey);
+    },
+
     clear(conversationKey: string) {
       bump(conversationKey);
       return enqueue(conversationKey, async () => {
@@ -247,47 +253,8 @@ export function createConversationFilesStore(
       });
     },
 
-    async clearAll() {
-      const root = await currentRoot();
-      const errors: unknown[] = [];
-      let persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }> = [];
-      try {
-        persisted = await state.all();
-      } catch (error) {
-        errors.push(error);
-      }
-      const keys = [...new Set([...knownKeys, ...persisted.map((each) => each.key)])];
-      for (const key of keys) bump(key);
-      const persistedByKey = new Map(persisted.map((each) => [each.key, each.entry]));
-      const attemptedFolders = new Set<string>();
-      const keyErrors = await runBatchedAll(keys, (key) =>
-        enqueue(key, async () => {
-          const outcome = await clearOneConversationFolder(clearDeps, key, {
-            preloadedRecord: persistedByKey.get(key) ?? null,
-            attemptedFolders,
-          });
-          if (outcome === "skipped") {
-            throw new Error("Mirrored Library folder could not be verified or cleared.");
-          }
-        }),
-      );
-      errors.push(...keyErrors);
-      if (root) {
-        errors.push(
-          ...(await clearRootConversations(
-            root,
-            attemptedFolders,
-            persisted,
-            (key) => state.delete(key),
-            options.log,
-          )),
-        );
-      }
-      if (errors.length === 0) await state.clear();
-      if (errors.length === 1) throw errors[0];
-      if (errors.length > 1) {
-        throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
-      }
+    clearAll() {
+      return clearAllConversationFolders(clearDeps, bump, enqueue);
     },
 
     evict(evictOptions: ConversationFilesEvictOptions): Promise<number> {
@@ -299,6 +266,8 @@ export function createConversationFilesStore(
             enqueue(key, () =>
               evictOneConversationKey(evictDeps, key, expectedLastUsedAt, isProtected),
             ),
+          sweepUnrecordedRoot: (opts, protectedNow) =>
+            evictUnrecordedRootFolders(clearDeps, opts, protectedNow),
           log: options.log,
         },
         evictOptions,

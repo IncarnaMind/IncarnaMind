@@ -22,6 +22,7 @@ export function createCoreConversationFilesLifecycle(
   enabled: boolean,
   ownAiConversations: {
     clearConversationFiles(): Promise<void>;
+    markPairingConversationFilesPendingClear?(pairingId: string): Promise<void>;
     clearPairingConversationFiles(pairingId: string): Promise<void>;
     clearMindConversationFiles(mindId: string): Promise<void>;
     clearMindsConversationFiles(mindIds: readonly string[]): Promise<void>;
@@ -142,6 +143,7 @@ export function createCoreConversationFilesLifecycle(
       }
       const pairingId = serviceId.slice("agent:".length);
       revoking.add(pairingId);
+      await ownAiConversations.markPairingConversationFilesPendingClear?.(pairingId);
       try {
         await runDataFlowsChanged();
       } finally {
