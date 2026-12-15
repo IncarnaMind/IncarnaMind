@@ -8,21 +8,31 @@
  * what the User selected there and the Question itself.
  */
 import { clockTime } from "../../shared/clock";
+import type { Document } from "../api";
+import type { Cue } from "../documents/formats/vtt";
+import { livePassageText, type PageText } from "../documents/passages";
 import type { WindowedPassage } from "../documents/search";
-import { tagged } from "../promptData";
+import { asData, tagged } from "../promptData";
 import type { ContextWindow } from "../providers/models";
 import { estimateTokens } from "./context";
 import type { AnswerMessage } from "./engine";
-import { CALL_TAGS } from "./prompt";
+import { CALL_TAGS, languageSpoken } from "./prompt";
 
 /**
  * A recording Meeting's live Transcript as a Question sees it: its Passages in reading order, and
  * whether its Transcript is `behind` (the live text fell behind: the rest is written after the
- * Meeting stops, #1366).
+ * Meeting stops, #1366; or extraction did not finish in time, #462).
  */
 export interface LiveTranscript {
   passages: WindowedPassage[];
   behind: boolean;
+  /**
+   * Lines written to the Transcript file when the index is behind it (#462): read by the model as
+   * the call's current text, with no Passage ids so Citations still point only at existing Passages.
+   */
+  written?: readonly UnconfirmedSpeech[];
+  /** Live Transcript Document id, so stale indexed Passages stay out of `<document-text>` and search. */
+  documentId?: string;
   /**
    * The speech being transcribed as the Question is asked, as the window shows it, oldest first:
    * in no Passage yet, so the model reads it but can't cite it (#3762). Absent: none.
@@ -125,6 +135,162 @@ export function withTranscript(
       .filter(Boolean)
       .join("\n\n"),
   );
+}
+
+/** The newest written lines that fit in `tokens`, in reading order (#462). */
+export function newestSpeechWithin(
+  speech: readonly UnconfirmedSpeech[] | undefined,
+  tokens: number,
+): UnconfirmedSpeech[] {
+  const said = (speech ?? []).filter((each) => each.text.trim() !== "");
+  const kept: UnconfirmedSpeech[] = [];
+  let left = tokens;
+  for (let index = said.length - 1; index >= 0; index--) {
+    const line = said[index] as UnconfirmedSpeech;
+    const cost = estimateTokens(line.text);
+    if (cost > left) break;
+    kept.push(line);
+    left -= cost;
+  }
+  return kept.reverse();
+}
+
+/** Written live-transcript lines formatted as cue lines, without Passage ids (#462). */
+export function writtenTranscriptText(speech: readonly UnconfirmedSpeech[]): string {
+  if (speech.length === 0) return "";
+  const body = speech
+    .map(
+      ({ startMs, text, speaker }) =>
+        `[${clockTime(startMs)}${speaker ? ` ${speaker}` : ""}] ${text.trim()}`,
+    )
+    .join("\n");
+  return asData(body, ["live-transcript", ...CALL_TAGS]);
+}
+
+/**
+ * Prepares the live-transcript view for a Question: either indexed Passages (citable) or, when
+ * the index is still behind the file after waiting, the lines already written to the file (#462).
+ */
+export function readLiveTranscript(
+  heard: LiveTranscript | null,
+  tokens: number,
+  help: string | undefined,
+  question: string,
+  showPassages: (passages: readonly WindowedPassage[]) => string,
+) {
+  const kept = newestWithin(heard?.passages ?? [], tokens);
+  const written = kept.length === 0 ? newestSpeechWithin(heard?.written, tokens) : [];
+  const unconfirmed = unconfirmedText(heard?.unconfirmed);
+  const shown = kept.length > 0 ? showPassages(kept) : writtenTranscriptText(written);
+  const hasTranscript = kept.length > 0 || written.length > 0;
+  const transcriptIds = new Set([
+    ...kept.map((passage) => passage.documentId),
+    ...(heard?.documentId ? [heard.documentId] : []),
+  ]);
+  const staleDocumentId =
+    kept.length === 0 && written.length > 0 && heard?.documentId ? heard.documentId : null;
+  const callLanguage =
+    kept.length > 0
+      ? languageSpoken(kept.slice(-3))
+      : written.length > 0
+        ? languageSpoken(written.slice(-12))
+        : null;
+  const ahead =
+    help === "question"
+      ? question
+      : kept.length > 0
+        ? kept
+            .slice(-2)
+            .map((passage) => passage.text)
+            .join("\n")
+        : written.length > 0
+          ? written
+              .slice(-8)
+              .map((line) => line.text)
+              .join("\n")
+          : null;
+  return {
+    kept,
+    written,
+    unconfirmed,
+    shown,
+    hasTranscript,
+    transcriptIds,
+    staleDocumentId,
+    callLanguage,
+    ahead,
+  };
+}
+
+export function withLiveTranscript(
+  messages: readonly AnswerMessage[],
+  live: Pick<ReturnType<typeof readLiveTranscript>, "shown" | "unconfirmed">,
+  screens: string,
+): AnswerMessage[] {
+  return withTranscript(messages, live.shown, screens, live.unconfirmed);
+}
+
+/** Filters a live call's shared screens to Library Documents inside `documentIds`. */
+export const scopedScreens = (
+  heard: LiveTranscript | null,
+  documentIds: readonly string[] | null,
+): SharedScreenText[] =>
+  (heard?.screen?.readings ?? []).map((screen) => ({
+    ...screen,
+    library: screen.library.filter(
+      ({ documentId }) => documentIds === null || documentIds.includes(documentId),
+    ),
+  }));
+
+/**
+ * Builds the `LiveTranscript` handed to Answers after waiting for extraction (#462): indexed
+ * Passages once any stale version is replaced, or the lines already written to the Transcript file
+ * with `behind: true` when the index is still behind it.
+ */
+export function assembleLiveTranscript(input: {
+  documentId: string;
+  staleHash: string | null;
+  document: Pick<Document, "contentHash" | "status" | "fileStatus"> | null;
+  passages(): WindowedPassage[];
+  pageTexts(contentHash: string): PageText[];
+  confirmedCues(): readonly Cue[];
+  behind: boolean;
+  screen: LiveTranscript["screen"];
+  unconfirmed: readonly UnconfirmedSpeech[];
+}): LiveTranscript {
+  const doc = input.document;
+  const indexBehind =
+    doc?.fileStatus !== "available" ||
+    doc.status === "queued" ||
+    doc.status === "extracting" ||
+    doc.status === "failed" ||
+    doc.status === "no-text" ||
+    (input.staleHash !== null && doc.contentHash === input.staleHash);
+  if (indexBehind) {
+    return {
+      passages: [],
+      written: input.confirmedCues().map(({ startMs, text, speaker }) => ({
+        startMs,
+        text,
+        speaker,
+      })),
+      documentId: input.documentId,
+      behind: true,
+      screen: input.screen,
+      unconfirmed: input.unconfirmed,
+    };
+  }
+  const passages = input.passages();
+  const first = passages[0];
+  return {
+    passages:
+      first && passages.length > 1
+        ? livePassageText(passages, input.pageTexts(first.contentHash))
+        : passages,
+    behind: input.behind,
+    screen: input.screen,
+    unconfirmed: input.unconfirmed,
+  };
 }
 
 /** The messages with `block` in the Question's message, after the Mind read with it (see `withTranscript`). */
