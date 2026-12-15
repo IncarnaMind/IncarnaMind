@@ -461,7 +461,7 @@ describe("conversationFiles end-to-end (#4392)", () => {
       }
       expect(listedToolsJson).not.toContain("[:");
       expect(listedToolsJson).not.toContain("[cite:");
-      expect(handOverRefusal).toContain("copy of a Document or Note");
+      expect(handOverRefusal).toContain("copy of a Document or note");
 
       // Plain reply carries no citations and no raw handle text.
       expect(ended.state).toBe("landed");
@@ -1141,7 +1141,7 @@ describe("conversationFiles end-to-end (#4392)", () => {
       expect(e.state).toBe("landed");
       expect(fallbackInstructions).toContain(`${CONVERSATION_LIBRARY_FALLBACK_DIR}/`);
       expect(fallbackPrompt).toContain(`${CONVERSATION_LIBRARY_FALLBACK_DIR}/INDEX.txt`);
-      expect(fallbackHandOverRefusal).toContain("copy of a Document or Note");
+      expect(fallbackHandOverRefusal).toContain("copy of a Document or note");
       expect(userLibraryHandedId).not.toBe("");
       await pre.core.setLocalOnly(true);
       expect(existsSync(join(fallbackFolder, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);

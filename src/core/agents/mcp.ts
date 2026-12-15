@@ -376,7 +376,10 @@ export function createAgentServer(
           `For other checks, or if \`check_this_note\` is unavailable, use these rules. ${CHECK_INSTRUCTIONS}`,
         )
       : SERVER_INSTRUCTIONS;
-  const withheldToolRefusal = access.withheldToolRefusal;
+  const withheldToolRefusal =
+    filesMode && typeof access.withheldToolRefusal === "function"
+      ? access.withheldToolRefusal
+      : undefined;
   // Defer `setToolRequestHandlers()` to the first `registerTool` when tools are withheld so we
   // can wrap `tools/call` and return one plain refusal line pointing to `library/`.
   const server = new McpServer(
@@ -398,7 +401,7 @@ export function createAgentServer(
           "tools/call",
           (request: { params: { name: string } }, ctx: unknown) => {
             const message = withheldToolRefusal(request.params.name);
-            if (message !== null) {
+            if (typeof message === "string") {
               return refused(new AgentRefusedError("off", message));
             }
             return inner(request, ctx);

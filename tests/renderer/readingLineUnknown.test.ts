@@ -83,7 +83,7 @@ describe("ReadingLine unknown state (#4392)", () => {
     expect(keptLine(tEn, "files-unavailable", "Claude Code")).toBeNull();
     expect(keptLine(tZh, "files-unavailable", "Claude Code")).toBeNull();
     expect(tEn("noteAsk.problem.files-unavailable", { agent: "Claude Code" })).toContain(
-      "couldn’t place your Documents",
+      "couldn’t place the Documents",
     );
     expect(tZh("noteAsk.problem.files-unavailable", { agent: "Claude Code" })).toContain(
       "无法将你的文档放入这个对话的文件夹",

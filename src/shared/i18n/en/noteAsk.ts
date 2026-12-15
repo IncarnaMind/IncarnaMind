@@ -183,7 +183,7 @@ export const messages = {
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
   "noteAsk.problem.failed": "{agent} stopped before it finished.",
   "noteAsk.problem.files-unavailable":
-    "IncarnaMind couldn’t place your Documents in this conversation’s folder, so {agent} answered without them.",
+    "IncarnaMind couldn’t place the Documents for this conversation, so {agent} answered without them.",
   "noteAsk.problem.folder":
     "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
   "noteAsk.problem.isolation":

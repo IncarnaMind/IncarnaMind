@@ -59,6 +59,8 @@ export const createHostedStandingRefusalAccess = (
       if (prop === "resultBound") return base.resultBound;
       if (prop === "partBound") return base.partBound;
       if (prop === "allowedTools") return base.allowedTools;
+      if (prop === "conversationFiles") return base.conversationFiles;
+      if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
       if (prop === "requestTrace") return undefined;
       if (prop === "then" || typeof prop === "symbol") return undefined;
       return () => {
@@ -108,6 +110,8 @@ export const createRecheckingHostedStandingAccess = (
       if (prop === "resultBound") return base.resultBound;
       if (prop === "partBound") return base.partBound;
       if (prop === "allowedTools") return base.allowedTools;
+      if (prop === "conversationFiles") return base.conversationFiles;
+      if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
       if (prop === "requestTrace")
         return () => (settled === "outside" ? base.requestTrace?.() : undefined);
       if (prop === "then" || typeof prop === "symbol") return undefined;
