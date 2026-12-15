@@ -54,6 +54,13 @@ function updateSpanForCitation(
   return whole ? { from: whole.from, to: whole.to, sentenceFrom: whole.from } : null;
 }
 
+function resolveTextblockPos(doc: ProseMirrorNode, pos: number) {
+  // Transient `getPos()` during ProseMirror `updateChildren` + Tiptap `flushSync` can exceed the new doc (#1741).
+  if (pos < 0 || pos >= doc.content.size) return null;
+  const $pos = doc.resolve(pos);
+  return !$pos.parent.isTextblock || $pos.depth === 0 ? null : $pos;
+}
+
 /**
  * The sentence an inline node at `pos` is in, as checks read sentences, with its text as they read
  * it; null outside a paragraph's text.
@@ -62,8 +69,8 @@ export function sentenceAround(
   doc: ProseMirrorNode,
   pos: number,
 ): { from: number; to: number; text: string } | null {
-  const $pos = doc.resolve(pos);
-  if (!$pos.parent.isTextblock || $pos.depth === 0) return null;
+  const $pos = resolveTextblockPos(doc, pos);
+  if (!$pos) return null;
   const places = paragraphPlaces($pos.parent, $pos.before());
   const at = places.inline.find((each) => each.pos === pos)?.at;
   if (at === undefined) return null;
@@ -83,8 +90,8 @@ export function sentenceForUpdate(
   doc: ProseMirrorNode,
   pos: number,
 ): { from: number; to: number; text: string } | null {
-  const $pos = doc.resolve(pos);
-  if (!$pos.parent.isTextblock || $pos.depth === 0) return null;
+  const $pos = resolveTextblockPos(doc, pos);
+  if (!$pos) return null;
   const places = paragraphPlaces($pos.parent, $pos.before());
   const at = places.inline.find((each) => each.pos === pos)?.at;
   if (at === undefined) return null;
@@ -108,8 +115,8 @@ export function citationSentenceSpan(
   doc: ProseMirrorNode,
   pos: number,
 ): CitationSentenceSpan | null {
-  const $pos = doc.resolve(pos);
-  if (!$pos.parent.isTextblock || $pos.depth === 0) return null;
+  const $pos = resolveTextblockPos(doc, pos);
+  if (!$pos) return null;
   const rawId: unknown = $pos.parent.attrs[BLOCK_ID_ATTRIBUTE];
   if (typeof rawId !== "string" || rawId === "") return null;
   const places = paragraphPlaces($pos.parent, $pos.before());

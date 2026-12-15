@@ -249,7 +249,7 @@ function tableAbove(
   editor: ReactNodeViewProps["editor"],
   pos: number | undefined,
 ): { tableId: string; index: number; rows: number } | null {
-  if (typeof pos !== "number") return null;
+  if (typeof pos !== "number" || pos < 0 || pos > editor.state.doc.content.size) return null;
   const at = editor.state.doc.resolve(pos);
   let tableId = "";
   let table = at.nodeAfter;

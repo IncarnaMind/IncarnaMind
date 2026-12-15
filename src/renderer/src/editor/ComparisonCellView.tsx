@@ -108,7 +108,7 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
   const pos = getPos();
   let tableId = "";
   let documentId = "";
-  if (typeof pos === "number") {
+  if (typeof pos === "number" && pos >= 0 && pos <= editor.state.doc.content.size) {
     const at = editor.state.doc.resolve(pos);
     for (let depth = at.depth; depth > 0; depth--) {
       const ancestor = at.node(depth);

@@ -34,6 +34,7 @@ import {
   type NoteAsked,
   noteAskShownNow,
   setColumnOpen,
+  turnApplied,
   useNoteAsks,
 } from "./ownAiInNote";
 import { useAppStore } from "./store";
@@ -187,6 +188,7 @@ async function askOwnAiToUpdate({
         tracked.turnId,
         tracked.queued,
       );
+      await turnApplied(tracked.turnId);
       // ADR-0034: a valid rewrite committed before Stop stays applied with its Undo, so only report
       // "not updated" when nothing changed and nothing is waiting for review.
       if (ended.changed === 0 && !ended.waiting) {
