@@ -273,8 +273,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(editor.locator("table")).toHaveCount(0);
 
     // 2. Slash menu (/table -> grid picker): immediate Undo, Redo, Latin, Chinese composition.
-    await pointAndClick(window, editor.locator("p").first());
-    await afterEditorFocus(window);
+    // Focus stays in the empty Note after undoing 1c; do not click p's center where Linux's wider
+    // "Ctrl+J" end-hint-ask button sits when armed.
+    await expect(editor).toBeFocused();
     await window.keyboard.type(copy.slashTable);
     await expect(window.getByTestId("slash-item-table")).toHaveAttribute("aria-selected", "true");
     await window.keyboard.press("Enter");
