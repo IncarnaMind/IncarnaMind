@@ -69,12 +69,47 @@ class TestBoundary extends Component<
 
 let mounted: ReturnType<typeof mountViewerDom> | null = null;
 let liveEditor: Editor | null = null;
+let bridgeAnswers: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
+
+function mountDom(answers: Record<string, (...args: unknown[]) => Promise<unknown>> = {}) {
+  bridgeAnswers = {
+    listConversations: async () => [],
+    listAgentRequests: async () => [],
+    listRunningChecks: async () => [],
+    recheckCitation: async () => null,
+    checkSentences: async () => ({
+      kind: "checked",
+      sentences: 1,
+      checked: 1,
+      smallModel: false,
+    }),
+    ...answers,
+  };
+  const view = mountViewerDom(() => ({ status: 200, bytes: new Uint8Array() }), {
+    listConversations: (...args: unknown[]) => bridgeAnswers.listConversations(...args),
+    listAgentRequests: (...args: unknown[]) => bridgeAnswers.listAgentRequests(...args),
+    listRunningChecks: (...args: unknown[]) => bridgeAnswers.listRunningChecks(...args),
+    recheckCitation: (...args: unknown[]) => bridgeAnswers.recheckCitation(...args),
+    checkSentences: (...args: unknown[]) => bridgeAnswers.checkSentences(...args),
+  });
+  vi.stubGlobal("getComputedStyle", () => ({
+    fontStyle: "",
+    fontWeight: "",
+    fontSize: "",
+    fontFamily: "",
+    getPropertyValue: () => "12px",
+  }));
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  mounted = view;
+  return view;
+}
 
 afterEach(async () => {
   if (liveEditor && !liveEditor.isDestroyed) liveEditor.destroy();
   liveEditor = null;
   await mounted?.unmount();
   mounted = null;
+  bridgeAnswers = {};
   vi.unstubAllGlobals();
 });
 
@@ -115,8 +150,7 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
 
   // protects=accepting a citation-update proposal while finishCitationUpdate re-renders the outgoing CitationView never throws RangeError from ProseMirror updateChildren flushSync and leaves the new Citation chip rendered (#1741); fails_when=the outgoing CitationView calls doc.resolve with a transient pos > doc.content.size and crashes the panel boundary
   test("real EditorContent + CitationView survives Update proposal accept during finishCitationUpdate without crashing", async () => {
-    mounted = mountViewerDom(() => ({ status: 200, bytes: new Uint8Array() }), {
-      listConversations: () => Promise.resolve([]),
+    mountDom({
       recheckCitation: async () => ({
         check: "not-found",
         checkReason: "quote-not-on-pages",
@@ -143,19 +177,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
         },
       }),
     });
-    vi.stubGlobal("navigator", {
-      userAgent: "node",
-      platform: "Linux",
-      languages: ["en"],
-      maxTouchPoints: 0,
-    });
-    vi.stubGlobal("getComputedStyle", () => ({
-      fontStyle: "",
-      fontWeight: "",
-      fontSize: "",
-      fontFamily: "",
-    }));
-    vi.stubGlobal("requestAnimationFrame", () => 0);
     vi.stubGlobal("MutationObserver", undefined);
     vi.stubGlobal(
       "window",
@@ -309,23 +330,7 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
 
   // protects=CitationView with a stale out-of-range getPos never throws in citationSignOff (sentenceAround) (#1741); fails_when=sentenceAround calls doc.resolve(pos) unchecked
   test("CitationView handles stale getPos past doc.content.size without throwing in signOff", async () => {
-    mounted = mountViewerDom(() => ({ status: 200, bytes: new Uint8Array() }), {
-      listConversations: () => Promise.resolve([]),
-      recheckCitation: async () => null,
-    });
-    vi.stubGlobal("navigator", {
-      userAgent: "node",
-      platform: "Linux",
-      languages: ["en"],
-      maxTouchPoints: 0,
-    });
-    vi.stubGlobal("getComputedStyle", () => ({
-      fontStyle: "",
-      fontWeight: "",
-      fontSize: "",
-      fontFamily: "",
-    }));
-    vi.stubGlobal("requestAnimationFrame", () => 0);
+    const view = mountDom();
     const { useAppStore } = await import("../../src/renderer/src/store");
     useAppStore.setState({
       status: { kind: "ready" },
@@ -347,7 +352,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
       content: [{ type: "paragraph", content: [{ type: "text", text: "Short." }] }],
     });
     const caught: Error[] = [];
-    const view = mounted;
     await act(() =>
       view.root.render(
         createElement(
@@ -400,23 +404,7 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
 
   // protects=CitationView with an open card and a stale out-of-range getPos never throws in answerAround (#1741); fails_when=answerAround calls editor.state.doc.resolve(pos) unchecked
   test("CitationView handles stale getPos past doc.content.size when its card is open (answerAround)", async () => {
-    mounted = mountViewerDom(() => ({ status: 200, bytes: new Uint8Array() }), {
-      listConversations: () => Promise.resolve([]),
-      recheckCitation: async () => null,
-    });
-    vi.stubGlobal("navigator", {
-      userAgent: "node",
-      platform: "Linux",
-      languages: ["en"],
-      maxTouchPoints: 0,
-    });
-    vi.stubGlobal("getComputedStyle", () => ({
-      fontStyle: "",
-      fontWeight: "",
-      fontSize: "",
-      fontFamily: "",
-    }));
-    vi.stubGlobal("requestAnimationFrame", () => 0);
+    const view = mountDom();
     const { useAppStore } = await import("../../src/renderer/src/store");
     useAppStore.setState({
       status: { kind: "ready" },
@@ -436,7 +424,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
       content: [{ type: "paragraph", content: [{ type: "text", text: "Short." }] }],
     });
     const caught: Error[] = [];
-    const view = mounted;
     await act(() =>
       view.root.render(
         createElement(
@@ -478,18 +465,7 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
 
   // protects=resolveDocPos enforces one [0, doc.content.size) rule shared by resolveTextblockPos and NodeView guards, rejecting pos === doc.content.size so AnalysisTableView does not resolve the whole doc (#1741); fails_when=pos === doc.content.size is accepted by NodeView guards or throws
   test("resolveDocPos and AnalysisTableView agree with resolveTextblockPos at pos === doc.content.size (#1741)", async () => {
-    mounted = mountViewerDom(() => ({ status: 200, bytes: new Uint8Array() }), {
-      listConversations: () => Promise.resolve([]),
-      listAgentRequests: () => Promise.resolve([]),
-      listRunningChecks: () => Promise.resolve([]),
-    });
-    vi.stubGlobal("getComputedStyle", () => ({
-      fontStyle: "",
-      fontWeight: "",
-      fontSize: "",
-      fontFamily: "",
-    }));
-    vi.stubGlobal("requestAnimationFrame", () => 0);
+    const view = mountDom();
     const { useAppStore } = await import("../../src/renderer/src/store");
     useAppStore.setState({
       status: { kind: "ready" },
@@ -524,7 +500,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
     expect(citationSentenceSpan(editor.state.doc, end)).toBeNull();
 
     const caught: Error[] = [];
-    const view = mounted;
     await act(() =>
       view.root.render(
         createElement(
@@ -550,29 +525,18 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
 
   // protects=CitationView "Use the Document's wording" reads getPos() at press time rather than render-time wordingFix.citation (#1741); fails_when=shifting the Citation before pressing the button applies against the stale position and fails to replace the wording
   test("CitationView Use the Document's wording reads live getPos() when pressed (#1741)", async () => {
-    mounted = mountViewerDom(() => ({ status: 200, bytes: new Uint8Array() }), {
-      listConversations: () => Promise.resolve([]),
-      recheckCitation: async () => null,
-      checkSentences: async () => ({
-        kind: "checked",
-        sentences: 1,
-        checked: 1,
-        smallModel: false,
-      }),
+    const checkCalls: unknown[] = [];
+    const view = mountDom({
+      checkSentences: async (input: unknown) => {
+        checkCalls.push(input);
+        return {
+          kind: "checked",
+          sentences: 1,
+          checked: 1,
+          smallModel: false,
+        };
+      },
     });
-    vi.stubGlobal("navigator", {
-      userAgent: "node",
-      platform: "Linux",
-      languages: ["en"],
-      maxTouchPoints: 0,
-    });
-    vi.stubGlobal("getComputedStyle", () => ({
-      fontStyle: "",
-      fontWeight: "",
-      fontSize: "",
-      fontFamily: "",
-    }));
-    vi.stubGlobal("requestAnimationFrame", () => 0);
 
     const { useAppStore } = await import("../../src/renderer/src/store");
     useAppStore.setState({
@@ -687,7 +651,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
       expect(citeNode).not.toBeNull();
       let livePos = initialPos;
 
-      const view = mounted;
       await act(() =>
         view.root.render(
           createElement(
@@ -711,7 +674,9 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
         await Promise.resolve();
       });
 
-      const button = view.container.querySelector('[data-testid="citation-use-document-wording"]');
+      const button = view.container.ownerDocument.body.querySelector(
+        '[data-testid="citation-use-document-wording"]',
+      );
       expect(button).not.toBeNull();
 
       // Shift the Citation forward in the document without re-rendering CitationView.
@@ -725,6 +690,7 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
         button?.dispatchEvent(new Event("click", { bubbles: true }));
         await Promise.resolve();
       });
+      await vi.waitFor(() => expect(checkCalls).toHaveLength(1));
 
       expect(editor.state.doc.textContent).toContain(docWording);
       expect(editor.state.doc.textContent).not.toContain(answerWords);
@@ -736,11 +702,7 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
 
   // protects=MarginChecks targetAt and ScopePicker inNote guard out-of-range positions via resolveDocPos, throwing nothing and drawing nothing when given a position past doc.content.size (#1741); fails_when=doc.resolve(pos) throws RangeError on a position past the end
   test("MarginChecks targetAt and ScopePicker inNote guard positions past doc.content.size with no throw and nothing drawn (#1741)", async () => {
-    mounted = mountViewerDom(() => ({ status: 200, bytes: new Uint8Array() }), {
-      listConversations: () => Promise.resolve([]),
-      listAgentRequests: () => Promise.resolve([]),
-      listRunningChecks: () => Promise.resolve([]),
-    });
+    const view = mountDom();
     Object.defineProperty(document, "fonts", {
       configurable: true,
       value: {
@@ -750,14 +712,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
         status: "loaded",
       },
     });
-    vi.stubGlobal("getComputedStyle", () => ({
-      fontStyle: "",
-      fontWeight: "",
-      fontSize: "",
-      fontFamily: "",
-      getPropertyValue: () => "12px",
-    }));
-    vi.stubGlobal("requestAnimationFrame", () => 0);
 
     let onMutate: MutationCallback | null = null;
     class CapturingMutationObserver {
@@ -812,7 +766,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
     const ydoc = new Y.Doc();
     try {
       const caught: Error[] = [];
-      const view = mounted;
       await act(() =>
         view.root.render(
           createElement(
