@@ -1,24 +1,19 @@
-import type { Dirent } from "node:fs";
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { type Dirent, constants as fsConstants } from "node:fs";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import type { Logger } from "../core/adapters";
-import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
+import {
+  CONVERSATION_INDEX_FILE,
+  CONVERSATION_INDEX_HEADER,
+} from "../core/agents/conversationFilesFormat";
 import {
   errorCode,
   fileMatchesManifest,
+  isCandidateMirroredDir,
+  isStrictlyInside,
   type ManifestData,
   toSafeSegments,
 } from "./conversationFilesIo";
-import {
-  isCandidateMirroredDir,
-  isStrictlyInside,
-  type MirrorRemovalResult,
-  type SafeDirCheck,
-} from "./conversationFilesSafe";
-import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
-
-/** Consecutive safety-skip failures before an un-clearable record (e.g. symlink) is dropped (#4392). */
-export const MAX_UNSAFE_RECORD_SKIPS = 3;
+import type { ConversationFilesState } from "./conversationFilesState";
 
 /** Creates a FIFO async queue keyed by string id or canonical folder path (#4392). */
 export function createKeyedQueue() {
@@ -44,45 +39,6 @@ export async function canonicalFolderKey(folder: string): Promise<string> {
   if (existing) return existing;
   const parent = await realpath(dirname(folder)).catch(() => null);
   return parent ? join(parent, basename(folder)) : folder;
-}
-
-/**
- * Updates or drops an un-clearable tracked record after a safety skip (#4392): keeps it for up to
- * `MAX_UNSAFE_RECORD_SKIPS - 1` attempts so transient setups can recover, then drops the dead
- * record on the `MAX_UNSAFE_RECORD_SKIPS`-th failure so later clears and sweeps stop failing forever.
- */
-export async function settleUnsafeRecordedSkip(
-  deps: {
-    readonly state: ConversationFilesState;
-    readonly knownKeys: Set<string>;
-    readonly knownFolders: Map<string, string>;
-    readonly log?: Logger;
-  },
-  params: {
-    readonly key: string;
-    readonly recorded: RecordedConversationDir;
-    readonly root: string | null;
-    readonly dirCheck?: SafeDirCheck;
-    readonly reasonOverride?: string;
-    readonly alreadyDeleted?: boolean;
-    readonly anyRemoved: boolean;
-  },
-): Promise<MirrorRemovalResult> {
-  const { state, knownKeys, knownFolders, log } = deps;
-  const { key, recorded, dirCheck, anyRemoved } = params;
-  const nextSkips = (recorded.unsafeSkipCount ?? 0) + 1;
-  if (nextSkips >= MAX_UNSAFE_RECORD_SKIPS) {
-    if (!params.alreadyDeleted) await state.delete(key);
-    knownKeys.delete(key);
-    knownFolders.delete(key);
-    log?.warn("agents.conversationFiles.droppedUnsafeRecord", {
-      reason:
-        params.reasonOverride ?? (dirCheck && !dirCheck.ok ? dirCheck.reason : "outside-expected"),
-    });
-    return anyRemoved ? "removed" : "already-absent";
-  }
-  await state.set(key, { ...recorded, unsafeSkipCount: nextSkips });
-  return "skipped";
 }
 
 /** Re-marks `pendingClear` after a folder-removal failure if the subfolder still exists (#4392). */
@@ -183,4 +139,59 @@ export async function verifyManifestOwnsDir(
   };
 
   return walk(target, "");
+}
+
+const INDEX_HEADER_BYTES = Buffer.from(CONVERSATION_INDEX_HEADER, "utf8");
+const HEADER_READ_FLAGS =
+  fsConstants.O_RDONLY |
+  (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0) |
+  (typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0);
+
+/** True when `targetDir` is absent on disk (`ENOENT`/`ENOTDIR`). */
+export async function isSubfolderAbsent(folder: string, name: string): Promise<boolean> {
+  try {
+    await lstat(join(folder, name));
+    return false;
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+}
+
+/**
+ * Verifies `targetDir` is a real non-symlink directory inside `realFolder` whose regular
+ * non-symlink `INDEX.txt` starts with `CONVERSATION_INDEX_HEADER` (#4392).
+ */
+export async function hasOurIndexHeader(targetDir: string, realFolder: string): Promise<boolean> {
+  try {
+    const dirInfo = await lstat(targetDir);
+    if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return false;
+    const realTarget = await realpath(targetDir);
+    if (!isStrictlyInside(realFolder, realTarget)) return false;
+    const indexPath = join(targetDir, CONVERSATION_INDEX_FILE);
+    const indexInfo = await lstat(indexPath);
+    if (indexInfo.isSymbolicLink() || !indexInfo.isFile()) return false;
+    const handle = await open(indexPath, HEADER_READ_FLAGS);
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size < INDEX_HEADER_BYTES.length) return false;
+      const buf = Buffer.allocUnsafe(INDEX_HEADER_BYTES.length);
+      let filled = 0;
+      while (filled < INDEX_HEADER_BYTES.length) {
+        const { bytesRead } = await handle.read(
+          buf,
+          filled,
+          INDEX_HEADER_BYTES.length - filled,
+          filled,
+        );
+        if (bytesRead === 0) return false;
+        filled += bytesRead;
+      }
+      return buf.equals(INDEX_HEADER_BYTES);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
 }

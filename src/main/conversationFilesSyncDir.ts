@@ -23,6 +23,7 @@ export async function prepareSyncLibraryDir(params: {
   readonly ensured: Set<string>;
   readonly state: ConversationFilesState;
   readonly isStale?: () => boolean;
+  readonly loggedUnverifiedFolders?: Set<string>;
   readonly log?: Logger;
 }): Promise<
   | { readonly kind: "aborted" }
@@ -64,6 +65,7 @@ export async function prepareSyncLibraryDir(params: {
       await removeMirroredFolder(recorded.folder, recorded, {
         root: params.root,
         expectedFolder: params.folder,
+        loggedUnverifiedFolders: params.loggedUnverifiedFolders,
         log: params.log,
       });
     }

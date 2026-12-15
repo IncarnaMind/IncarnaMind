@@ -25,7 +25,6 @@ import {
 import {
   clearOneConversationFolder,
   evictConversationFiles,
-  evictOneConversationKey,
   prepareSyncLibraryDir,
 } from "./conversationFilesEvict";
 import {
@@ -36,6 +35,7 @@ import {
 } from "./conversationFilesIo";
 import {
   clearAllConversationFolders,
+  evictOneConversationKey,
   evictUnrecordedRootFolders,
   markConversationPendingClear,
 } from "./conversationFilesRootSweep";
@@ -161,6 +161,7 @@ export function createConversationFilesStore(
             ensured,
             state,
             isStale,
+            loggedUnverifiedFolders,
             log: options.log,
           });
           if (prepared.kind === "aborted") return;

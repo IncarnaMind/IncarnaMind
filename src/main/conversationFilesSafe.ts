@@ -1,31 +1,18 @@
 import { lstat, readdir, realpath, rm, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import type { Logger } from "../core/adapters";
+import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import {
-  CONVERSATION_INDEX_FILE,
-  CONVERSATION_LIBRARY_DIR,
-  CONVERSATION_LIBRARY_FALLBACK_DIR,
-} from "../core/agents/conversationFilesFormat";
-import { errorCode, isSafeSingleSegment, MANIFEST_FILE } from "./conversationFilesIo";
+  errorCode,
+  isCandidateMirroredDir,
+  isSafeSingleSegment,
+  isStrictlyInside,
+  MANIFEST_FILE,
+} from "./conversationFilesIo";
 import type { RecordedConversationDir } from "./conversationFilesState";
+import { hasOurIndexHeader, isSubfolderAbsent } from "./conversationFilesVerify";
 
-const FALLBACK_DIR_PATTERN = new RegExp(`^${CONVERSATION_LIBRARY_FALLBACK_DIR}-\\d+$`);
-
-export const isCandidateMirroredDir = (name: string): boolean =>
-  name === CONVERSATION_LIBRARY_DIR ||
-  name === CONVERSATION_LIBRARY_FALLBACK_DIR ||
-  FALLBACK_DIR_PATTERN.test(name);
-
-export function isStrictlyInside(realParent: string, realChild: string): boolean {
-  const rel = relative(realParent, realChild);
-  return (
-    rel !== "" &&
-    rel !== ".." &&
-    !rel.startsWith("../") &&
-    !rel.startsWith("..\\") &&
-    !isAbsolute(rel)
-  );
-}
+export { isCandidateMirroredDir, isStrictlyInside };
 
 async function sameRealDir(candidate: string, realTarget: string): Promise<boolean> {
   try {
@@ -81,7 +68,6 @@ export async function canSafelyClearDir(
   const checked = await verifySafeConversationDir(folder, root);
   if (!checked.ok) return checked.reason === "missing";
   if (
-    !root &&
     expectedFolder &&
     expectedFolder !== folder &&
     !(await sameRealDir(expectedFolder, checked.realFolder))
@@ -216,25 +202,54 @@ export async function removeMirroredFolder(
   const checked = await verifySafeConversationDir(folder, options?.root);
   if (!checked.ok) {
     if (checked.reason === "missing") return "already-absent";
-    options?.log?.warn("agents.conversationFiles.skipUnsafeFolder", { reason: checked.reason });
+    if (!options?.loggedUnverifiedFolders?.has(folder)) {
+      options?.loggedUnverifiedFolders?.add(folder);
+      options?.log?.warn("agents.conversationFiles.skipUnsafeFolder", { reason: checked.reason });
+    }
     return "skipped";
   }
   if (
-    !options?.root &&
     options?.expectedFolder &&
     options.expectedFolder !== folder &&
     !(await sameRealDir(options.expectedFolder, checked.realFolder))
   ) {
-    options.log?.warn("agents.conversationFiles.skipUnsafeFolder", { reason: "outside-expected" });
+    if (!options.loggedUnverifiedFolders?.has(checked.realFolder)) {
+      options.loggedUnverifiedFolders?.add(checked.realFolder);
+      options.log?.warn("agents.conversationFiles.skipUnsafeFolder", {
+        reason: "outside-expected",
+      });
+    }
     return "skipped";
   }
-  const recordedOwned =
+  const matchesOwnFolder = Boolean(options?.expectedFolder);
+  const recordedMatches = Boolean(
     recorded &&
-    isSafeSingleSegment(recorded.libraryDir) &&
-    (recorded.folder === folder || (await sameRealDir(recorded.folder, checked.realFolder)))
-      ? recorded.libraryDir
-      : null;
+      isCandidateMirroredDir(recorded.libraryDir) &&
+      (recorded.folder === folder || (await sameRealDir(recorded.folder, checked.realFolder))),
+  );
   const manifest = await readManifest(folder);
+  let recordedOwned: string | null = null;
+  let recordedAbsent = false;
+  if (recorded && recordedMatches) {
+    const manifestVerifiesRecorded =
+      manifest.kind === "ok" &&
+      manifest.libraryDir === recorded.libraryDir &&
+      manifest.verifiedForUnrecorded === true;
+    if (
+      matchesOwnFolder ||
+      manifestVerifiesRecorded ||
+      (await hasOurIndexHeader(join(folder, recorded.libraryDir), checked.realFolder))
+    ) {
+      recordedOwned = recorded.libraryDir;
+    } else if (await isSubfolderAbsent(folder, recorded.libraryDir)) {
+      recordedAbsent = true;
+    } else if (!options?.loggedUnverifiedFolders?.has(checked.realFolder)) {
+      options?.loggedUnverifiedFolders?.add(checked.realFolder);
+      options?.log?.warn("agents.conversationFiles.skipUnsafeFolder", {
+        reason: "unverified-recorded",
+      });
+    }
+  }
   const manifestOwned =
     manifest.kind === "ok" &&
     (recordedOwned === manifest.libraryDir || manifest.verifiedForUnrecorded === true)
@@ -254,6 +269,12 @@ export async function removeMirroredFolder(
   }
   let sawUnverified = false;
   if (!options?.manifestOnly && options?.logAmbiguousOrphans !== false) {
+    if (
+      !anyRemoved &&
+      (manifest.kind === "invalid" || (manifest.kind === "ok" && manifestOwned === null))
+    ) {
+      sawUnverified = true;
+    }
     const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
@@ -280,7 +301,7 @@ export async function removeMirroredFolder(
     }
   }
   if (anySkipped) return "skipped";
-  if (recorded && !recordedOwned && !anyRemoved) return "skipped";
+  if (recorded && !recordedOwned && !recordedAbsent && !anyRemoved) return "skipped";
   if (anyRemoved) return "removed";
   return "already-absent";
 }
