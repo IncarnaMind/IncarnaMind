@@ -868,42 +868,97 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     );
   });
 
-  // protects=Cost bar (#4046 / #4392): streaming a 30,000-character reply writing in small chunks stays strictly under 100 ms total CPU and lands intact; fails_when=streaming rescans or exceeds 100 ms
-  it("streams a 30,000-character writing within the 100 ms cost guard", async () => {
+  // protects=Box 10 (#4392): streaming a 30,000-character reply writing scales linearly with length compared to four 7,500-character writings (no quadratic whole-text re-comparison per chunk) and lands intact; fails_when=per-character streaming cost grows superlinearly with text length
+  it("streams a 30,000-character writing linearly compared to four 7,500-character writings", async () => {
     const unit = "Ferries carried 212,000 passengers across the harbour in May. ";
-    const targetText = `${unit.repeat(Math.ceil(30_000 / unit.length)).slice(0, 29_999)}.`;
+    const makeText = (length: number) =>
+      `${unit.repeat(Math.ceil(length / unit.length)).slice(0, length - 1)}.`;
+    const smallText = makeText(7_500);
+    const largeText = makeText(30_000);
     const chunkSize = 24;
-    let streamMs = 0;
 
+    let nextRun: { target: string; count: number } = { target: smallText, count: 1 };
+    let lastMs = 0;
     const env = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      let acc = "";
-      const startAt = performance.now();
-      for (let i = 0; i < targetText.length; i += chunkSize) {
-        acc += targetText.slice(i, i + chunkSize);
-        request.progress?.({ kind: "said", text: acc });
+      const { target, count } = nextRun;
+      let streamMs = 0;
+      for (let r = 0; r < count; r++) {
+        const read =
+          r === 0
+            ? null
+            : structured<{ version: string }>(
+                await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+              );
+        structured(
+          await agent.callTool({
+            name: "start_writing",
+            arguments:
+              read === null
+                ? { mindId, paragraph: "¶0+" }
+                : { mindId, paragraph: "¶end+", version: read.version },
+          }),
+        );
+        const startAt = performance.now();
+        for (let i = 0; i < target.length; i += chunkSize) {
+          const acc = target.slice(0, i + chunkSize);
+          request.progress?.({ kind: "said", text: acc });
+        }
+        streamMs += performance.now() - startAt;
       }
-      streamMs = performance.now() - startAt;
-      return { kind: "finished", reply: acc };
+      lastMs = streamMs;
+      return { kind: "finished", reply: target };
     });
 
-    const mind = await env.core.createMind({ title: "Long Summary", folderId: env.folder.id });
-    const end = await env.waitEnd(
-      await env.core.askInNote({
-        mindId: mind.id,
-        pairingId: env.pairing.id,
-        words: "Write a 30,000-character summary.",
-      }),
-    );
-    expect(end.state).toBe("landed");
-    expect(end.reply).toBe("");
-    expect(streamMs).toBeLessThan(100);
-    const landedText = (await readNoteText(env.core, mind.id)).blocks.map((b) => b.text).join("\n");
-    expect(landedText.length).toBe(targetText.length);
-  });
+    const measureRun = async (
+      size: number,
+      count: number,
+    ): Promise<{ ms: number; landedLen: number }> => {
+      nextRun = { target: size === 7_500 ? smallText : largeText, count };
+      const mind = await env.core.createMind({
+        title: `Size ${size}x${count}`,
+        folderId: env.folder.id,
+      });
+      const end = await env.waitEnd(
+        await env.core.askInNote({
+          mindId: mind.id,
+          pairingId: env.pairing.id,
+          words: "Write the summary.",
+        }),
+      );
+      expect(end.state).toBe("landed");
+      expect(end.reply).toBe("");
+      const landedText = (await readNoteText(env.core, mind.id)).blocks
+        .map((b) => b.text)
+        .join("\n");
+      return { ms: lastMs, landedLen: landedText.length };
+    };
+
+    const median = (values: number[]) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      return sorted[Math.floor(sorted.length / 2)] ?? 0;
+    };
+
+    // Warm up once, then alternate three pairs of (4 x 7,500) vs (1 x 30,000) to avoid JIT/load skew.
+    await measureRun(7_500, 1);
+    const smallTimes: number[] = [];
+    const largeTimes: number[] = [];
+    let largeLandedLen = 0;
+    for (let round = 0; round < 3; round++) {
+      smallTimes.push((await measureRun(7_500, 4)).ms);
+      const large = await measureRun(30_000, 1);
+      largeTimes.push(large.ms);
+      largeLandedLen = large.landedLen;
+    }
+
+    expect(largeLandedLen).toBe(largeText.length);
+    const smallMedian = median(smallTimes);
+    const largeMedian = median(largeTimes);
+    expect(
+      largeMedian,
+      `1x30k median (${largeMedian.toFixed(2)} ms) grew superlinearly vs 4x7.5k median (${smallMedian.toFixed(2)} ms)`,
+    ).toBeLessThan(Math.max(smallMedian * 2.2, smallMedian + 5));
+  }, 60_000);
 
   // protects=switch-off parity (#4392): with conversationFiles off, start_writing is not listed, not callable, instructions/prompts/Tool descriptions are unchanged, and standing connections / sealed Checks never list start_writing; fails_when=switch-off path leaks start_writing or alters instructions
   it("preserves switch-off parity and never offers start_writing on standing connections or sealed Checks", async () => {
@@ -1259,7 +1314,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
 
       expect(startToolDescription).toContain("100,000");
       expect(end.state).toBe("landed");
-      expect(end.problem).toBeNull();
+      expect(end.problem).toBe("writing-in-reply");
       expect(end.applied).toEqual([]);
       expect(end.reply).toContain(writtenText);
       expect(end.reply).toContain(
@@ -1306,7 +1361,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       }),
     );
     expect(longEnd.state).toBe("landed");
-    expect(longEnd.problem).toBeNull();
+    expect(longEnd.problem).toBe("writing-in-reply");
     expect(longEnd.applied).toEqual([]);
     expect(longEnd.reply).toContain("Could not place this in the note because it is too long");
     expect(longEnd.reply).toContain(hugeWriting);

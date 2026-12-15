@@ -152,7 +152,13 @@ import {
   parseTurnReading,
   type ReadVersion,
 } from "./readCoverage";
-import { createReplyWritingController } from "./replyWriting";
+import {
+  createReplyWritingController,
+  hasNonWhitespace,
+  isNewerVersionWriteCall,
+  type PendingTurnEnd,
+  trackPendingTurnEnd,
+} from "./replyWriting";
 import { deliveryOf, fittingRequest, type RequestPreloads } from "./requestPreloads";
 import {
   createRequestTraceChannel,
@@ -3441,9 +3447,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ? { state: "failed", problem: "read-only" }
           : of.keptYours && !landedIn(of)
             ? { state: "failed", problem: "kept-yours" }
-            : of.checked === false && of.landedOnNote !== "checked"
-              ? { state: "failed", problem: "no-marks" }
-              : { state: "landed", problem: of.filesPrepareFailed ? "files-unavailable" : null };
+            : of.newerVersion && !landedIn(of)
+              ? { state: "failed", problem: "newer-version" }
+              : of.checked === false && of.landedOnNote !== "checked"
+                ? { state: "failed", problem: "no-marks" }
+                : { state: "landed", problem: of.filesPrepareFailed ? "files-unavailable" : null };
     /**
      * How a request its AI answered itself ended: as `outcomeOf` has it, unless the AI wrote no
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
@@ -3572,7 +3580,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     // Requests whose AI took a later one while a call of theirs still ran, and their ends.
     const closingLater = new Set<Taken>();
-    const pendingTurnEnds = new Set<Promise<void>>();
+    const pendingTurnEnds = new Set<PendingTurnEnd>();
     const closeLater = (of: Taken) => {
       const end = of.closing;
       of.closing = null;
@@ -3597,26 +3605,27 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           : null;
         const end = () => {
           const syntheticEnd: OwnAiEnd = { kind: "finished", reply: "" };
-          if (!replyWriting.usedBy(before)) {
-            close(before, outcomeOf(before, syntheticEnd), "");
-            return;
-          }
-          const outcome = answeredOf(before, replyWriting.effectiveEnd(before, syntheticEnd));
-          close(
+          const { outcome, reply } = replyWriting.finalizeTurn(
             before,
-            outcome,
-            replyWriting.resolveReply(before, syntheticEnd, outcome.state, outcome.problem),
+            syntheticEnd,
+            (effective, used) =>
+              used ? answeredOf(before, effective) : outcomeOf(before, effective),
+            () => "",
           );
+          close(before, outcome, reply);
         };
         if (finishingBefore) {
-          const done = finishingBefore.finally(() => {
-            pendingTurnEnds.delete(done);
-            if (before.calls > 0) {
-              before.closing = end;
-              closingLater.add(before);
-            } else end();
-          });
-          pendingTurnEnds.add(done);
+          trackPendingTurnEnd(
+            pendingTurnEnds,
+            finishingBefore,
+            () => {
+              if (before.calls > 0) {
+                before.closing = end;
+                closingLater.add(before);
+              } else end();
+            },
+            end,
+          );
         } else if (before.calls > 0) {
           before.closing = end;
           closingLater.add(before);
@@ -3770,10 +3779,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           error: error instanceof Error ? error.name : "unknown",
         });
       },
+      onDrainTimeout: () => callStop.abort(),
     });
     let activeGrant: ConversationTurnGrant | null = null;
     const progress = (step: OwnAiProgress) => {
-      if (step.kind === "said" && step.text.trim()) trace?.current()?.firstText();
+      if (step.kind === "said" && trace && hasNonWhitespace(step.delta ?? step.text))
+        trace.current()?.firstText();
       if (step.kind === "tool" && !step.done) trace?.current()?.firstTool();
       if (step.kind === "mode") trace?.mode(step.mode);
       // A title in the stream is a preview. Only the program's classified event can change read scope.
@@ -3816,16 +3827,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const closing = current;
         if (closing) {
           const finish = () => {
-            const usedWriting = replyWriting.usedBy(closing);
-            const outcome = answeredOf(
+            const { outcome, reply } = replyWriting.finalizeTurn(
               closing,
-              usedWriting ? replyWriting.effectiveEnd(closing, answered) : answered,
+              answered,
+              (effective) => answeredOf(closing, effective),
+              () => (answered.kind === "finished" ? answered.reply.trim() : ""),
             );
-            const reply = usedWriting
-              ? replyWriting.resolveReply(closing, answered, outcome.state, outcome.problem)
-              : answered.kind === "finished"
-                ? answered.reply.trim()
-                : "";
             close(
               closing,
               outcome,
@@ -3836,13 +3843,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           };
           if (replyWriting.hasActiveOrPending(closing)) {
             current = null;
-            const done = replyWriting
-              .finishOnTurnEnd(closing, answered, signal.aborted || Boolean(lost))
-              .finally(() => {
-                pendingTurnEnds.delete(done);
-                finish();
-              });
-            pendingTurnEnds.add(done);
+            trackPendingTurnEnd(
+              pendingTurnEnds,
+              replyWriting.finishOnTurnEnd(closing, answered, signal.aborted || Boolean(lost)),
+              finish,
+              finish,
+            );
           } else {
             finish();
           }
@@ -3991,8 +3997,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "said") {
-        if (step.text.trim() === "") return;
-        if (replyWriting.onSaid(now, step.text)) return;
+        if (step.delta !== undefined && replyWriting.isActive(now)) {
+          if (step.delta !== "") replyWriting.onSaid(now, step.text, step.delta);
+          return;
+        }
+        if (!hasNonWhitespace(step.text)) return;
+        if (replyWriting.onSaid(now, step.text, step.delta)) return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
@@ -4012,8 +4022,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         // Stream tool starts and inputs preview the call before IncarnaMind's server runs it
         // (without mutating `readDocIds`, `named` or `activeCalls`); once a server call is active,
         // `calling()` / `ended()` own the line, and `done` clears any stream-only preview (#4046).
-        if (!isAgentTool(step.name)) return;
         replyWriting.onToolProgress(now, step);
+        if (!isAgentTool(step.name)) return;
         if (step.done) {
           const completed = step.id
             ? runSteps.finishCall(step.id, step.failed === true)
@@ -4395,6 +4405,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (of.checked === false && checkCameBack(call)) of.checked = true;
       if (call.outcome === "refused" && call.problem === "read-only") of.readOnly = true;
       if (call.outcome === "refused" && call.writeProblem === "keep-yours") of.keptYours = true;
+      if (isNewerVersionWriteCall(call, mindId)) of.newerVersion = true;
       if (call.outcome === "done" && call.effects.some((each) => each.action === "write"))
         of.wrote = true;
       if (call.outcome === "done" && call.tool === "create_mind") {
@@ -5138,15 +5149,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           end = await runOnce(false, sessionId);
         }
         if (current && end) {
-          await replyWriting.finishOnTurnEnd(current, end, signal.aborted || Boolean(lost));
+          void replyWriting.finishOnTurnEnd(current, end, signal.aborted || Boolean(lost));
         }
       }
     } finally {
       if (!signal.aborted && !lost) {
         try {
-          while (replyWriting.hasAnyPending() || pendingTurnEnds.size > 0) {
-            await replyWriting.waitAllPending();
-            if (pendingTurnEnds.size > 0) await Promise.all([...pendingTurnEnds]);
+          if (!(await replyWriting.drainPending(pendingTurnEnds, signal))) {
+            options.log.warn("agents.ownAiConversation.replyDrainTimedOut", {
+              conversationId: conversation.id,
+            });
           }
         } catch (error) {
           options.log.warn("agents.ownAiConversation.replyDrainFailed", {
@@ -5224,24 +5236,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // conversation again on that.
     const neverTaken = unsent();
     if (current) {
-      const usedWriting = replyWriting.usedBy(current);
-      const outcome = lost
-        ? ({ state: "failed", problem: lost } as const)
-        : signal.aborted && !(finalEnd.kind === "finished" && finalEnd.backgroundStopped)
-          ? ({ state: "stopped", problem: null } as const)
-          : answeredOf(
-              current,
-              usedWriting ? replyWriting.effectiveEnd(current, finalEnd) : finalEnd,
-            );
-      const reply = usedWriting
-        ? replyWriting.resolveReply(current, finalEnd, outcome.state, outcome.problem)
-        : finalEnd.kind === "finished"
-          ? finalEnd.reply.trim() || (outcome.state !== "landed" ? current.written.trim() : "")
-          : outcome.problem === "read-only"
-            ? ""
-            : current.written.trim();
+      const finishedTurn = current;
+      const { outcome, reply } = replyWriting.finalizeTurn(finishedTurn, finalEnd, (effective) =>
+        lost
+          ? ({ state: "failed", problem: lost } as const)
+          : signal.aborted && !(finalEnd.kind === "finished" && finalEnd.backgroundStopped)
+            ? ({ state: "stopped", problem: null } as const)
+            : answeredOf(finishedTurn, effective),
+      );
       close(
-        current,
+        finishedTurn,
         outcome,
         reply,
         !lost && !signal.aborted && finalEnd.kind === "finished" && finalEnd.endedAtAsk === true,

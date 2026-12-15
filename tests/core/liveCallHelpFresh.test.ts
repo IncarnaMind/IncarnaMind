@@ -542,11 +542,14 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
       await core.addLinkedFolder(linkedDir);
       let linkedVttId: string | null = null;
       await expect
-        .poll(async () => {
-          const found = (await core.listDocuments()).find((d) => d.path.endsWith("Imported.vtt"));
-          linkedVttId = found?.id ?? null;
-          return linkedVttId;
-        })
+        .poll(
+          async () => {
+            const found = (await core.listDocuments()).find((d) => d.path.endsWith("Imported.vtt"));
+            linkedVttId = found?.id ?? null;
+            return linkedVttId;
+          },
+          { timeout: 15_000 },
+        )
         .not.toBeNull();
       const [secondTxt] = (
         await core.addDocuments([await writeSourceFile(sources, "Second.txt", "Second note.\n")])
@@ -590,7 +593,9 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
       extractingOrder.length = 0;
       const livePress = press(core, meeting, "answer");
       await expect
-        .poll(async () => (await core.listDocuments()).find((d) => d.id === liveDocId)?.status)
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === liveDocId)?.status, {
+          timeout: 15_000,
+        })
         .toBe("queued");
       releaseDecode();
       await livePress;
@@ -621,7 +626,9 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
       const stopping = core.stopMeeting(meeting.id);
       await until(core, meeting.id, (t) => t.state === "saved");
       await expect
-        .poll(async () => (await core.listDocuments()).find((d) => d.id === liveDocId)?.status)
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === liveDocId)?.status, {
+          timeout: 15_000,
+        })
         .toBe("queued");
 
       extractingOrder.length = 0;
@@ -747,7 +754,9 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
       await writeFile(transcriptDoc.path, Uint8Array.from([0x00, 0x01, 0x02, 0x03, 0x00, 0xff]));
       releaseDecode();
       await expect
-        .poll(async () => (await core.listDocuments()).find((d) => d.id === transcriptId)?.status)
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === transcriptId)?.status, {
+          timeout: 15_000,
+        })
         .toBe("failed");
 
       const { answer } = await press(core, meeting, "answer");

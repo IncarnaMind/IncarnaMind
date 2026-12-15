@@ -150,6 +150,7 @@ import {
 import { createFileCheckTargets, exportCheckCommentsOf } from "./answers/checks/fileCheckTargets";
 import { createFileShapes } from "./answers/checks/fileShapes";
 import { outsideCheckAccess } from "./answers/checks/outsideCheckAccess";
+import { createFigureScheduleReader } from "./answers/checks/readFigureSchedule";
 import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
 import { checkedSentences, keepsAView } from "./answers/checks/sentences";
@@ -369,7 +370,6 @@ import { createExportLedger, ownFileOf } from "./exports/ledger";
 import { isPictureFile, renderMarkdown } from "./exports/markdown";
 import { setTextOnlyDocuments, textOnlyDocuments } from "./exports/sharedPictures";
 import { writeXlsx } from "./exports/xlsx";
-import { figureSchedule } from "./figureSchedule";
 import { createFileLock } from "./fileLock";
 import { freeFileName, safeFileName, writeNewFile } from "./fileNames";
 import { createFirstRun } from "./firstRun";
@@ -700,6 +700,8 @@ export interface Core extends CoreApi, CoreEventSource {
   dropLayout(windowId: string): void;
   /** The computer woke: a Meeting the sleep stopped records again, the sleep marked as a gap. */
   systemAwake(): void;
+  /** Re-checks watched Linked folders and single-file folders for any missed OS watch events (#4407). */
+  checkWatchedFolders(): void;
   /**
    * One of the host's windows makes this call. The host says so before every call it serves,
    * naming the window by a key of its own: that is how the core learns which window holds what.
@@ -2696,8 +2698,7 @@ export function createCore(adapters: CoreAdapters): Core {
       recheckWhereSelected: (quote) => recheckWhereSelected(documents, quote),
       searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds ?? undefined),
       unread: (documentIds) => documents.unreadFiles(documentIds ?? undefined),
-      reading: (documentIds) =>
-        documents.reading(documentIds ?? undefined).map((each) => ({ name: each.name })),
+      reading: (documentIds) => documents.readingNames(documentIds ?? undefined),
       search: searchDocuments,
       highlightText: (documentIds, query) => {
         const wanted = documentIds === null ? null : new Set(documentIds);
@@ -3476,7 +3477,7 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   const userLibraryVersion = (mindId: string | null) => libraryVersion(libraryListsOf(mindId));
   const versionsFor = (mindId: string | null) =>
-    versionsWithLibrary(documentVersions(), userLibraryVersion(mindId));
+    versionsWithLibrary(documentVersions(), () => userLibraryVersion(mindId));
 
   // One object for the life of the core: a total's source footing is cached by it (#2998).
   const scheduleDocuments = {
@@ -3486,64 +3487,20 @@ export function createCore(adapters: CoreAdapters): Core {
       documents.pageTexts(documentId, contentHash, from, to),
   };
 
-  const wallFigureWritingFor = (mindId: string) => {
-    if (!hasWallOutside(mindId)) return null;
-    const { language } = settings.get();
-    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
-      translate(language, key, params);
-    return {
-      gate: createWallGate({
-        documents: documents.names(),
-        keptInside: (documentId) =>
-          mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
-        hasWall: true,
-      }),
-      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-      partsSeparator: t("export.parts.separator"),
-    };
-  };
-  const gatedAutoTitle = (mind: Mind): string => {
-    if (mind.title !== "" || mind.autoTitle === "") return mind.autoTitle;
-    const wallWriting = wallFigureWritingFor(mind.id);
-    if (!wallWriting) return mind.autoTitle;
-    return content.peek(mind.id, (fragment) =>
-      firstLineOf(fragment, {
-        figureText: (element) => gatedFigureText(element, wallWriting),
-      }),
-    );
-  };
-
-  function readFigureSchedule(mindId: string) {
-    const mind = minds.get(mindId);
-    const scope = content.readSettings(mind.id, mindScopeIn);
-    const language = settings.get().language;
-    const wallWriting = wallFigureWritingFor(mind.id);
-    return content.read(mind.id, (blocks) => {
-      const resolvedTitle =
-        wallWriting && mind.title === ""
-          ? mind.autoTitle !== ""
-            ? firstLineOf(blocks, {
-                figureText: (element) => gatedFigureText(element, wallWriting),
-              })
-            : ""
-          : mindName(mind);
-      return figureSchedule({
-        mindId: mind.id,
-        name: resolvedTitle || translate(language, "mind.untitled"),
-        title: resolvedTitle,
-        basis: fingerprintOfBlocks(blocks),
-        blocks,
-        versions: versionsFor(mind.id),
-        folderId: mind.folderId,
-        scope,
-        personId: settings.get().user.personId,
-        language,
-        keptInside: (documentId) =>
-          mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? documentId),
-        documents: scheduleDocuments,
-      });
-    });
-  }
+  const { gatedAutoTitle, readFigureSchedule } = createFigureScheduleReader({
+    hasWallOutside,
+    mayRecheckIn,
+    walledFolderName,
+    documentNames: () => documents.names(),
+    getMind: (id) => minds.get(id),
+    readMindScope: (id) => content.readSettings(id, mindScopeIn),
+    language: () => settings.get().language,
+    personId: () => settings.get().user.personId,
+    peekBlocks: (id, fn) => content.peek(id, fn),
+    readBlocks: (id, fn) => content.read(id, fn),
+    versionsFor,
+    scheduleDocuments,
+  });
 
   /**
    * The Library's lists as an outside agent may count them (#3363): its Documents, its Folders and
@@ -3853,7 +3810,7 @@ export function createCore(adapters: CoreAdapters): Core {
     read: (mindId, look) => content.peek(mindId, look),
     entries: (mindId) => aiUse.list(mindId),
     providers: () => chat.list(),
-    documents: () => documents.list(),
+    documents: () => documents.names(),
     libraryVersion: userLibraryVersion,
     keptCitationTexts: () => documents.keptCitationTexts(),
     language: () => settings.get().language,
@@ -3961,7 +3918,8 @@ export function createCore(adapters: CoreAdapters): Core {
       (typeof mindId === "string" && checkTargets.mind(mindId)) || minds.get(mindId),
     read: (mindId, look) => checkTargets.peek(mindId, look),
     providers: () => chat.list(),
-    documents: () => documents.list(),
+    documents: () => documents.listForCheckRecord(),
+    documentsFor: (refs) => documents.listForCheckRecord(refs),
     libraryVersion: userLibraryVersion,
     keptCitationTexts: () => documents.keptCitationTexts(),
     readableQuote: ({ documentId, contentHash, pageFrom, pageTo, quote }) =>
@@ -3980,7 +3938,8 @@ export function createCore(adapters: CoreAdapters): Core {
     printer: adapters.printer ?? null,
     paper: systemPaper,
     now,
-    figures: (mindId) => (fileCheckIdOf(mindId) === null ? readFigureSchedule(mindId).rows : []),
+    figures: (mindId, known) =>
+      fileCheckIdOf(mindId) === null ? readFigureSchedule(mindId, known).rows : [],
     personId: () => settings.get().user.personId,
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
@@ -7436,7 +7395,7 @@ export function createCore(adapters: CoreAdapters): Core {
         reach,
         title: checkTargets.title(mindId),
       });
-      const liveDocs = documents.list();
+      const liveDocs = documents.names();
       const allLiveInReach = reach === null || liveDocs.every((doc) => reach.has(doc.id));
       let supported = 0;
       let checking = 0;
@@ -8310,7 +8269,7 @@ export function createCore(adapters: CoreAdapters): Core {
     mindId: string,
     sentence: Parameters<NonNullable<Parameters<typeof createAgentAsk>[0]["allowFixQuote"]>>[2],
   ): boolean => {
-    const liveDocs = documents.list();
+    const liveDocs = documents.names();
     const readable = agents.reads(
       pairingId,
       { folderIds: [], documentIds: liveDocs.map((each) => each.id) },
@@ -10097,7 +10056,7 @@ export function createCore(adapters: CoreAdapters): Core {
         // Sorted before it returns: the model it is lent is given back then.
         try {
           const { failed } = await library.organizeAtOnce(
-            ids ?? documents.list().map((each) => each.id),
+            ids ?? documents.ids(),
             lifetime.signal,
             undefined,
             once.permit,
@@ -10115,7 +10074,7 @@ export function createCore(adapters: CoreAdapters): Core {
         usageData.record({
           event: "organize_run",
           fields: {
-            documents: Array.isArray(ids) ? new Set(ids).size : documents.list().length,
+            documents: Array.isArray(ids) ? new Set(ids).size : documents.ids().length,
             all: ids === undefined,
             model: classifier.kind,
           },
@@ -10663,10 +10622,10 @@ export function createCore(adapters: CoreAdapters): Core {
       const schedule = readFigureSchedule(mindId);
       if (schedule.progress) throw new InvalidInputError({ key: "error.figure.checking" });
       const providers = await chat.list();
-      const liveDocs = documents.list();
+      const liveDocs = documents.names();
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
-        documents: documents.names(),
+        documents: liveDocs,
         modelName: (model) => formatScheduleModel(providers, model, settings.get().language),
         gate: createWallGate({
           documents: liveDocs,
@@ -11479,7 +11438,9 @@ export function createCore(adapters: CoreAdapters): Core {
       meetings.awake();
       calendars.awake();
       meetingOffers.refresh();
+      documents.linkedFolders.checkWatchedFolders();
     },
+    checkWatchedFolders: () => documents.linkedFolders.checkWatchedFolders(),
     windowCalled: (window, method, input) => windows.called(window, method, input),
     windowGone: (window) => windows.gone(window),
     windowReloaded: (window) => windows.reloaded(window),

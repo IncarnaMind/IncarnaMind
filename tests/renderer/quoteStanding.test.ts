@@ -228,7 +228,10 @@ async function showInNote(language: Language, open: boolean) {
         createElement(CitationView, {
           node: { attrs: CITATION },
           // Read only, at the Note's top level, with no Note's copy to fix the wording from.
-          editor: { isEditable: false, state: { doc: { resolve: () => ({ depth: 0 }) } } },
+          editor: {
+            isEditable: false,
+            state: { doc: { content: { size: 0 }, resolve: () => ({ depth: 0 }) } },
+          },
           getPos: () => 0,
           deleteNode: () => undefined,
           updateAttributes: () => undefined,

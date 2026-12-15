@@ -85,6 +85,7 @@ export function removeMirroredFolder(
     readonly expectedFolder?: string | null;
     readonly manifestOnly?: boolean;
     readonly shouldAbort?: () => boolean;
+    readonly loggedUnverifiedFolders?: Set<string>;
     readonly log?: Logger;
   },
 ): Promise<MirrorRemovalResult> {
@@ -107,6 +108,8 @@ export async function clearRootConversations(
   persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }>,
   deleteKey: (key: string) => Promise<void>,
   log?: Logger,
+  loggedUnverifiedFolders?: Set<string>,
+  restoreKey?: (key: string, entry: RecordedConversationDir) => Promise<void>,
 ): Promise<unknown[]> {
   let entries: Dirent[] = [];
   try {
@@ -126,8 +129,13 @@ export async function clearRootConversations(
         }
         await deleteKey(found.key);
       }
-      const outcome = await removeMirroredFolder(child, found?.entry, { root, log });
+      const outcome = await removeMirroredFolder(child, found?.entry, {
+        root,
+        loggedUnverifiedFolders,
+        log,
+      });
       if (found && outcome === "skipped") {
+        await restoreKey?.(found.key, found.entry).catch(() => undefined);
         throw new Error("Mirrored Library folder could not be verified or cleared.");
       }
     },

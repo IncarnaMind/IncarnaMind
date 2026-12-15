@@ -11,7 +11,7 @@ export type OwnAiProgress =
   | { kind: "heard" }
   | { kind: "compacting" }
   | { kind: "compacted" }
-  | { kind: "said"; text: string }
+  | { kind: "said"; text: string; delta?: string }
   /** A call of IncarnaMind's server as it starts, receives input or ends. */
   | {
       kind: "tool";

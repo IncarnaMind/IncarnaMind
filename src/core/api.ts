@@ -13855,7 +13855,11 @@ export type NoteTurnProblem =
   /** A meeting rewrite tried to remove something the User added and never corrected itself (#4319). */
   | "kept-yours"
   /** Mirrored conversation Library files could not be prepared for this request (#4392). */
-  | "files-unavailable";
+  | "files-unavailable"
+  /** The Note was written by a newer version of IncarnaMind (#4392). */
+  | "newer-version"
+  /** A reply-stream writing could not be placed in the Note and was kept in the reply instead (#4392). */
+  | "writing-in-reply";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {
@@ -14345,6 +14349,7 @@ export const NOTE_WRITE_PROBLEMS = [
   "reread",
   "waiting",
   "read-only",
+  "newer-version",
   "unavailable",
   "connection",
   "invalid",

@@ -125,10 +125,10 @@ describe("conversationFiles review fixes (#4392)", () => {
       await rm(join(root, "c"), { recursive: true, force: true });
       await symlink(victim, join(root, "c"));
 
-      if (how === "clear") await store.clear("c");
-      else if (how === "clearAll") await store.clearAll();
-      else if (how === "freshClear") await mk().clear("c");
-      else if (how === "freshClearAll") await mk().clearAll();
+      if (how === "clear") await expect(store.clear("c")).rejects.toThrow();
+      else if (how === "clearAll") await expect(store.clearAll()).rejects.toThrow();
+      else if (how === "freshClear") await expect(mk().clear("c")).rejects.toThrow();
+      else if (how === "freshClearAll") await expect(mk().clearAll()).rejects.toThrow();
       else {
         await expect(
           store.sync("c", [syncItem("F/D.txt", "k2", "SECRET2")], "I\n"),
@@ -137,16 +137,16 @@ describe("conversationFiles review fixes (#4392)", () => {
 
       expectVictimIntact(victim);
       if (how !== "sync") {
-        // Skipped unsafe folder drops its record so the next clear never loops on it, and logs a warning.
         expect(warnings.length).toBeGreaterThan(0);
         const raw = JSON.parse(await readFile(stateFile, "utf8")) as {
           conversations: Record<string, unknown>;
         };
-        expect(raw.conversations.c).toBeUndefined();
+        expect(raw.conversations.c).toBeDefined();
       }
     }
 
-    // 1b. App-data record naming a folder outside conversationsRoot removes nothing, drops record, and logs.
+    // 1b. App-data record naming a folder outside conversationsRoot removes nothing outside root,
+    // keeps the record, rejects clear, logs, and still clears the verified current folder.
     {
       const root = await realpath(await createSourceFolder());
       const victim = await createVictimFolder();
@@ -169,13 +169,14 @@ describe("conversationFiles review fixes (#4392)", () => {
       if (st.conversations.c) st.conversations.c.folder = victim;
       await writeFile(stateFile, JSON.stringify(st));
 
-      await mk().clear("c");
+      await expect(mk().clear("c")).rejects.toThrow();
       expectVictimIntact(victim);
+      expect(existsSync(join(root, "c", CONVERSATION_LIBRARY_DIR))).toBe(false);
       expect(warnings.length).toBeGreaterThan(0);
       const after = JSON.parse(await readFile(stateFile, "utf8")) as {
         conversations: Record<string, unknown>;
       };
-      expect(after.conversations.c).toBeUndefined();
+      expect(after.conversations.c).toBeDefined();
     }
 
     // 1c. Owned subfolder replaced by a symlink: removes ONLY the symlink itself, never the target folder.
