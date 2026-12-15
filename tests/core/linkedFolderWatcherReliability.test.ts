@@ -1128,33 +1128,39 @@ console.log("CORE_CLOSED");
     }
   });
 
-  // protects=watch faults log 'could not watch folder' with the code while listing failures keep 'could not list folder' (#4407); fails_when=watch faults log 'could not list folder'
-  test("createUnreadableLogger distinguishes watch faults from folder listing failures", () => {
+  // protects=watch faults log 'could not watch folder' and listing failures log 'could not list folder', while a folder whose watch and listing fail with the same code logs only one line until recovery (#4407); fails_when=watch faults log 'could not list folder' or the same folder and code logs twice across watch and list kinds
+  test("createUnreadableLogger distinguishes watch faults from listing failures and logs one line per folder and code", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       const logger = createUnreadableLogger();
+      // Pure watch failures (no listing failure) keep watch wording and deduplicate repeats.
       logger.log("lf-1", "ENOSPC", "watch");
       logger.log("lf-1", "ENOSPC", "watch");
       logger.log(null, "EMFILE", "watch");
-      logger.log("lf-1", "EACCES");
+      // Watch failure followed by listing failure for the same folder and code: one line total.
+      logger.log("lf-both-w", "EACCES", "watch");
+      logger.log("lf-both-w", "EACCES", "list");
+      // Listing failure followed by watch failure for the same folder and code: one line total.
+      logger.log("lf-both-l", "EACCES", "list");
+      logger.log("lf-both-l", "EACCES", "watch");
       logger.log(null, "EPERM", "list");
+      logger.log(null, "EPERM", "watch");
 
       const lines = warn.mock.calls.map((args) => args.map(String).join(" "));
       expect(lines).toEqual([
         "Linked folder lf-1: could not watch folder (ENOSPC).",
         "Watched folder: could not watch folder (EMFILE).",
-        "Linked folder lf-1: could not list folder (EACCES).",
+        "Linked folder lf-both-w: could not watch folder (EACCES).",
+        "Linked folder lf-both-l: could not list folder (EACCES).",
         "Watched folder: could not list folder (EPERM).",
       ]);
 
-      logger.clear("lf-1");
-      logger.log("lf-1", "ENOSPC", "watch");
-      logger.log("lf-1", "EACCES");
-      const afterClear = warn.mock.calls.slice(4).map((args) => args.map(String).join(" "));
-      expect(afterClear).toEqual([
-        "Linked folder lf-1: could not watch folder (ENOSPC).",
-        "Linked folder lf-1: could not list folder (EACCES).",
-      ]);
+      // Once cleared, a returning fault logs again once (and still deduplicates across kinds).
+      logger.clear("lf-both-w");
+      logger.log("lf-both-w", "EACCES", "list");
+      logger.log("lf-both-w", "EACCES", "watch");
+      const afterClear = warn.mock.calls.slice(5).map((args) => args.map(String).join(" "));
+      expect(afterClear).toEqual(["Linked folder lf-both-w: could not list folder (EACCES)."]);
     } finally {
       warn.mockRestore();
     }

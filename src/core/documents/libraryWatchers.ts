@@ -176,12 +176,12 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
   return { start, stop, watchSingles, takeFailedSinglePaths, checkNow, closeAll };
 }
 
-/** Logs folder listing or watch failures once per `(folderId, kind, code)` without paths until recovery. */
+/** Logs folder listing or watch failures once per `(folderId, code)` without paths until recovery. */
 export function createUnreadableLogger() {
   const logged = new Set<string>();
   return {
     log(folderId: string | null, code: string, kind: FolderFailureKind = "list"): void {
-      const key = `${folderId ?? "single"}:${kind}:${code}`;
+      const key = `${folderId ?? "single"}:${code}`;
       if (logged.has(key)) return;
       logged.add(key);
       const action = kind === "watch" ? "could not watch folder" : "could not list folder";
