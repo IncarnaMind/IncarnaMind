@@ -19,6 +19,7 @@ const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "bad-config",
   "restricted-mode",
   "unreadable",
+  "no-answer",
   "missing",
   "other",
 ]);

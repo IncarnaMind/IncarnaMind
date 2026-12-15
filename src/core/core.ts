@@ -119,6 +119,7 @@ import {
   type OwnAiConversations,
 } from "./agents/ownAiConversations";
 import { probeOwnAiRunsHere } from "./agents/ownAiPreflight";
+import { createDeviceOwnAiPreflightStore } from "./agents/ownAiPreflightStore";
 import { createOwnChanges } from "./agents/ownChanges";
 import { ownCheckCoreFeedback } from "./agents/ownCheckFeedback";
 import { createOwnAiChecks } from "./agents/ownRun";
@@ -8166,6 +8167,12 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   const noteCheckShares = createNoteCheckShares();
   const everInstalledOwnAi = new Set<OwnAiClient>();
+  const ownAiPreflightStore = createDeviceOwnAiPreflightStore(settings);
+  for (const client of ownAiPreflightStore.clients?.() ?? []) everInstalledOwnAi.add(client);
+  adapters.ownAi?.setPreflightStore?.(
+    ownAiPreflightStore,
+    adapters.build ?? adapters.agents?.version,
+  );
   const isTickedOnlyOwnAi = (pairing: AgentPairing) =>
     agents.settings().tickedOnly?.includes(pairing.id) === true;
   const ownAiChecks = createOwnAiChecks({

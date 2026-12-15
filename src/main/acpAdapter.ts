@@ -23,6 +23,8 @@ import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   type AcpBackgroundSupport,
   acpConfigOf,
+  acpInitializeFailure,
+  acpTurnErrorFailure,
   defaultAcpFailure,
   explicitModeOf,
   missingAcpSession,
@@ -49,7 +51,6 @@ import {
   processes,
   readJsonLines,
   StalledError,
-  UnreadableLineError,
   wholeTree,
 } from "./agentCommand";
 import { keptBytes, told } from "./keptBytes";
@@ -1678,6 +1679,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     else run.signal.addEventListener("abort", onRunAbort, { once: true });
     const turnSignal = AbortSignal.any([hardStop.signal, settled.signal]);
 
+    let initialized = Boolean(warm?.initialized);
     let lastUnreadable = "";
     const turnHandlers = {
       signal: turnSignal,
@@ -1724,9 +1726,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               clientInfo: { name: "incarnamind", version: "1" },
             },
             (message) => {
-              if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
-                throw new Error(`${agent} didn't take the ACP handshake.`);
-              }
+              const initFailed = acpInitializeFailure(message, failureOf);
+              if (initFailed !== null) return { kind: "failed", reason: initFailed };
+              initialized = true;
               const result = object(message.result);
               const caps = object(result.agentCapabilities);
               const reported = text(object(result.agentInfo).version);
@@ -1877,16 +1879,15 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           backgroundStopped: true,
         };
       }
-      if (!run.signal.aborted && failedAsync !== null) return failedAsync;
-      if (
-        !run.signal.aborted &&
-        error instanceof UnreadableLineError &&
-        lastUnreadable !== "" &&
-        program.classifyUnreadable
-      ) {
-        const reason = program.classifyUnreadable(lastUnreadable);
-        if (reason !== null) return { kind: "failed", reason };
-      }
+      const caught = acpTurnErrorFailure(
+        error,
+        run.signal.aborted,
+        failedAsync,
+        lastUnreadable,
+        initialized,
+        program.classifyUnreadable,
+      );
+      if (caught !== null) return caught;
       throw error;
     });
   } finally {

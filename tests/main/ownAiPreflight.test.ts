@@ -135,6 +135,7 @@ describe("ownAiPreflight cache and invalidation classifier", () => {
       "check-unsupported",
       "bad-config",
       "unreadable",
+      "no-answer",
       "missing",
       "other",
     ];

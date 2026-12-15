@@ -2,9 +2,9 @@
  * Parses ACP v1 `session/new`, `session/resume`, `session/load`, `session/set_config_option`, and
  * `session/update` mode/model configuration payloads (#4049).
  */
-import type { OwnAiFailure, OwnAiModel } from "../core/adapters";
+import type { OwnAiEnd, OwnAiFailure, OwnAiModel } from "../core/adapters";
 import type { AgentLaunch } from "../core/api";
-import { object } from "./agentCommand";
+import { OutputTooLargeError, object, UnreadableLineError } from "./agentCommand";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -175,6 +175,42 @@ export function defaultAcpFailure(error: unknown): OwnAiFailure {
   if (/rate.?limit|quota|usage.?limit|too many requests|429/i.test(message)) return "plan-limit";
   if (/billing|insufficient.*credit|payment/i.test(message)) return "billing";
   return "service";
+}
+
+/** Classifies a failed ACP `initialize` response: keeps auth/limit/billing reasons, else `"no-answer"`. */
+export function acpInitializeFailure(
+  message: Record<string, unknown>,
+  failureOf: (error: unknown) => OwnAiFailure,
+): OwnAiFailure | null {
+  if (message.error !== undefined) {
+    const classified = failureOf(message.error);
+    return classified === "signed-out" || classified === "plan-limit" || classified === "billing"
+      ? classified
+      : "no-answer";
+  }
+  return object(message.result).protocolVersion === 1 ? null : "no-answer";
+}
+
+/** Classifies a caught ACP turn error before or after `initialize` (#4213); returns null to rethrow. */
+export function acpTurnErrorFailure(
+  error: unknown,
+  aborted: boolean,
+  failedAsync: OwnAiEnd | null,
+  lastUnreadable: string,
+  initialized: boolean,
+  classifyUnreadable?: (line: string) => OwnAiFailure | null,
+): OwnAiEnd | null {
+  if (aborted) return null;
+  if (failedAsync !== null) return failedAsync;
+  if (error instanceof UnreadableLineError && lastUnreadable !== "" && classifyUnreadable) {
+    const reason = classifyUnreadable(lastUnreadable);
+    if (reason !== null) return { kind: "failed", reason };
+  }
+  if (object(error).code === "ENOENT") return { kind: "failed", reason: "missing" };
+  if (!initialized && !(error instanceof OutputTooLargeError)) {
+    return { kind: "failed", reason: "no-answer" };
+  }
+  return null;
 }
 
 /** Whether an ACP JSON-RPC error means the session no longer exists (protocol code `-32002` only). */

@@ -479,23 +479,23 @@ export async function codexStatus(
   path: string,
   onEnvKey?: (key: string) => void,
   onAuthMode?: (mode: "account" | "custom-provider") => void,
-): Promise<OwnAiStatus> {
+): Promise<{ status: OwnAiStatus; version?: string }> {
   const version = await short(path, ["--version"]);
-  if (version.kind === "absent") return { kind: "missing" };
+  if (version.kind === "absent") return { status: { kind: "missing" } };
   const found = version.kind === "exited" ? version.out.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
   if (version.kind !== "exited" || version.code !== 0 || !found || older(found, LOWEST_CODEX)) {
     console.info(
       `Codex ${found ?? "(no version)"} runs no check here; the check goes by its link.`,
     );
-    return { kind: "unsupported" };
+    return { status: { kind: "unsupported" } };
   }
   const auth = await codexAuthState(path, onEnvKey);
   if (auth === "account" || auth === "custom-provider") {
     onAuthMode?.(auth);
-    return { kind: "ready" };
+    return { status: { kind: "ready" }, version: found };
   }
   console.info("Codex isn't signed in here, or didn't say; the check goes by its link.");
-  return { kind: "unsupported" };
+  return { status: { kind: "unsupported" } };
 }
 
 /** Removes the folders of runs whose app is gone: Codex's log database in one holds Note text. */

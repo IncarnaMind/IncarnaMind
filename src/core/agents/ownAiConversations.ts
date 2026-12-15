@@ -220,6 +220,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   unmoved: "unmoved",
   "tools-unavailable": "tools-unavailable",
   "unusable-path": "unusable-path",
+  "no-answer": "no-answer",
   missing: "missing",
   other: "failed",
   "too-much": "too-much",

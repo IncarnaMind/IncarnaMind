@@ -129,6 +129,9 @@ export async function executeSimpleAcpOwn(
     if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
     if (signal.aborted) return { kind: "failed", reason: "timeout" };
     if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+    if (error instanceof Error && "code" in error && String(error.code) === "ENOENT") {
+      return { kind: "failed", reason: "missing" };
+    }
     request.trace?.current()?.record("error", traceError(error));
     console.warn(
       `A request of a Note's conversation on ${agent} failed:`,
@@ -178,6 +181,9 @@ export async function executeSimpleAcpCheck(
     if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
     if (signal.aborted) return { kind: "failed", reason: "timeout" };
     if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+    if (error instanceof Error && "code" in error && String(error.code) === "ENOENT") {
+      return { kind: "failed", reason: "missing" };
+    }
     request.trace?.current()?.record("error", traceError(error));
     console.warn(
       `A check run on ${agent} failed:`,
@@ -273,6 +279,7 @@ export function createCustomAcpController(
   });
   return {
     gen: () => generation,
+    command: () => command,
     setCommand(next: string | null) {
       command = next;
       generation++;

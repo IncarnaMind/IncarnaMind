@@ -25,6 +25,10 @@ import type { PrintDocument } from "../shared/printDocument";
 import type { AgentLauncher } from "./agents";
 import type { NoteConversationClientId } from "./agents/clients";
 import type { ConversationFilesAdapter } from "./agents/conversationFilesAdapter";
+
+export type { OwnAiPreflightStore, PersistedOwnAiCheck } from "./agents/ownAiPreflightStore";
+
+import type { OwnAiPreflightStore } from "./agents/ownAiPreflightStore";
 import type { OwnAiProgress } from "./agents/ownAiProgress";
 import type { OwnAiRunRequest } from "./agents/ownAiRunRequest";
 import type { AnswerEngine } from "./answers/engine";
@@ -1890,6 +1894,7 @@ export type OwnAiFailure =
    */
   | "unusable-path"
   /** The command-line program is no longer installed on this computer. */
+  | "no-answer"
   | "missing"
   | "other";
 
@@ -2003,6 +2008,8 @@ export interface OwnAiRunner {
    * when omitted) so the next request rechecks.
    */
   invalidatePreflight?(client?: OwnAiClient): void;
+  /** Connects per-device persistent storage and our app version for binary preflight checks (#4213). */
+  setPreflightStore?(store: OwnAiPreflightStore, appVersion?: string): void;
   /**
    * Stops warm conversation processes/pooled servers for `client` (or all programs when omitted),
    * optionally narrowed to a single `conversationKey`.
