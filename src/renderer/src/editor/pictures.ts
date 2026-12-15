@@ -8,6 +8,7 @@ import { files } from "../core";
 import { translateNow } from "../i18n";
 import { useNotices } from "../notices";
 import { isHeicPicture, preparePicture } from "../pictureFile";
+import { focusNow } from "./footnoteSchema";
 
 const IMAGE_NAME = /\.(png|jpe?g|heic|heif|webp|gif|bmp|avif)$/i;
 
@@ -111,6 +112,9 @@ export async function insertPictures(
     .chain()
     .insertContentAt(from, atEnd ? [...kept, { type: "paragraph" }] : kept)
     .run();
+  if (!document.activeElement || document.activeElement === document.body) {
+    focusNow(editor);
+  }
 }
 
 /** Asks the User for pictures on the computer and puts them in the Note, where "/" and ⌘K's Picture do. */
@@ -128,7 +132,16 @@ export function choosePictures(editor: Editor, options: PictureInsertOptions = {
     },
     { once: true },
   );
-  input.addEventListener("cancel", () => input.remove(), { once: true });
+  input.addEventListener(
+    "cancel",
+    () => {
+      input.remove();
+      if (!document.activeElement || document.activeElement === document.body) {
+        focusNow(editor);
+      }
+    },
+    { once: true },
+  );
   document.body.append(input);
   input.click();
 }
