@@ -57,11 +57,17 @@ export function NoteModelChoice({
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each run names its model, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
+    if (activePairingId === null) {
+      setResolved({ models: [], chosenModel: null, ran: null });
+      return;
+    }
     let current = true;
-    core.noteModels(mindId, conversationId).then(({ models: listed, chosenModel, ran: last }) => {
-      if (!current) return;
-      setResolved({ models: listed, chosenModel: chosenModel ?? null, ran: last });
-    }, useAppStore.getState().reportError);
+    core
+      .noteModels(mindId, conversationId, activePairingId)
+      .then(({ models: listed, chosenModel, ran: last }) => {
+        if (!current) return;
+        setResolved({ models: listed, chosenModel: chosenModel ?? null, ran: last });
+      }, useAppStore.getState().reportError);
     return () => {
       current = false;
     };
@@ -119,7 +125,7 @@ export function NoteModelChoice({
               onClick={() => {
                 menu.close();
                 core
-                  .chooseNoteModel(mindId, conversationId, each.value)
+                  .chooseNoteModel(mindId, conversationId, each.value, activePairingId)
                   .then(() => setReads((count) => count + 1))
                   .catch(useAppStore.getState().reportError);
               }}

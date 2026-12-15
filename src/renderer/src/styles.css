@@ -3576,7 +3576,12 @@
   .note-ask-input-about--working {
     flex: 0 1 auto;
     min-width: 5rem;
-    & ~ .note-ask-model:not([data-mode]) {
+    & ~ .note-ask-agent--plain {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: max-content;
+    }
+    & ~ .note-ask-model:not([data-mode]):not(.note-ask-agent--plain) {
       flex: 1 0 34px;
       max-width: max-content;
     }
@@ -3705,6 +3710,10 @@
     white-space: nowrap;
     color: var(--color-ink-meta);
   }
+  .note-ask-agent--plain {
+    min-width: 0;
+    padding: 0 4px;
+  }
   .note-ask-model[data-mode] {
     flex: none;
   }
@@ -3727,6 +3736,9 @@
   /* Where the model's name would leave the Note's chip no room, the chevron alone; its label names
      the model. The width is the box's, its rows' padding included. */
   @container note-ask-input (width < 300px) {
+    .note-ask-agent--plain {
+      display: none;
+    }
     .note-ask-model-name {
       display: none;
     }

@@ -22,6 +22,7 @@ import { NoteScopeChip } from "../AskScopeChips";
 import { AskArrowIcon, MindLineIcon, RemoveIcon, StopLineIcon } from "../icons";
 import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
+import { NoteAgentChoice } from "./NoteAgentChoice";
 import { NoteModeChoice } from "./NoteModeChoice";
 import { NoteModelChoice } from "./NoteModelChoice";
 
@@ -322,6 +323,7 @@ export function NoteAskInput({
             />
           )}
         </div>
+        <NoteAgentChoice mindId={mindId} busy={working && !workingElsewhere} />
         <NoteModelChoice mindId={mindId} conversationId={conversationId} busy={working} />
         <NoteModeChoice mindId={mindId} conversationId={conversationId} />
       </div>

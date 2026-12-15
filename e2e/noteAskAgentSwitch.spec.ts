@@ -1,0 +1,248 @@
+import { chmod, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
+import {
+  acceptPlainTextKeys,
+  createDataFolder,
+  dismissChatSetup,
+  expectInputRows,
+  frontMind,
+  launchApp,
+  pointAndClick,
+  removeDataFolder,
+  setLanguage,
+  setWindowSize,
+  writeNote,
+} from "./app";
+
+/*
+ * Two connected AI programs in a Note's box (#4442): the box names the AI from the moment the Note
+ * opens, switches between programs with the shared popover menu (updating conversation, model, and
+ * mode), disables switching while a request runs in that Note while allowing another Note to switch,
+ * and keeps the last model list, chosen model, and mode across a restart without starting a program.
+ */
+
+let dataDir: string;
+let home: string;
+let bin: string;
+
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+  home = await realpath(await createDataFolder());
+  bin = await realpath(await createDataFolder());
+  await writeFile(
+    join(bin, "claude"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+  );
+  await chmod(join(bin, "claude"), 0o755);
+  await writeFile(
+    join(bin, "codex"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCodex.mjs")}" "$@"\n`,
+  );
+  await chmod(join(bin, "codex"), 0o755);
+});
+
+test.afterEach(async () => {
+  for (const folder of [dataDir, home, bin]) await removeDataFolder(folder);
+});
+
+const nextRun = (mode: string) => writeFile(join(bin, "mode"), mode);
+const group = (window: Page) => window.locator('[data-testid="tab-group"][data-focused]');
+
+async function open(window: Page, mindId: string) {
+  await openFromAllByKey(window, `mind:${mindId}`);
+  await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
+}
+
+test("the Note's box names the AI, switches between two connected programs, and keeps model and mode across restart (#4442)", async () => {
+  test.setTimeout(150_000);
+  const launch = () =>
+    launchApp(dataDir, {
+      home,
+      ownAi: join(bin, "claude"),
+      ownCodex: join(bin, "codex"),
+      extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    });
+
+  let { app, window } = await launch();
+  await acceptPlainTextKeys(window);
+  let noteAId = "";
+  let noteBId = "";
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+
+    // Connect Claude Code alone first.
+    const folderId = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Harbour", description: "" });
+      await bridge.setAgentsEnabled(true);
+      await bridge.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      return folder.id;
+    });
+    noteAId = await writeNote(
+      window,
+      "Harbour crossings",
+      [{ text: "The early ferry left ten minutes late." }],
+      { folderId },
+    );
+    noteBId = await writeNote(
+      window,
+      "Pier repairs",
+      [{ text: "The south jetty closed for timber work." }],
+      { folderId },
+    );
+    await open(window, noteAId);
+    const box = group(window).getByTestId("note-ask-box");
+
+    // 1 connected program that has never run: plain text AI name alone, no model or mode.
+    await expect(box.getByTestId("note-ask-agent-only")).toHaveText("Claude Code");
+    await expect(box.getByTestId("note-ask-agent")).toHaveCount(0);
+    await expect(box.getByTestId("note-ask-model")).toHaveCount(0);
+    await expect(box.getByTestId("note-ask-mode-choice")).toHaveCount(0);
+    await expectInputRows(box);
+
+    // Run once on Claude Code: model and mode appear; choose Haiku 5.5 and On its own.
+    await nextRun("explain");
+    await pointAndClick(window, box.getByTestId("note-ask-input"));
+    await window.keyboard.type("What does this say?");
+    await window.keyboard.press("Enter");
+    await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+      timeout: 20_000,
+    });
+    await expect(box.getByTestId("note-ask-model")).toHaveText("Sonnet 5.5");
+    await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("Asks first");
+
+    await pointAndClick(window, box.getByTestId("note-ask-model"));
+    const modelsMenu = window.getByTestId("note-ask-models");
+    await expect(modelsMenu).toBeVisible();
+    await pointAndClick(window, modelsMenu.getByRole("menuitemradio", { name: /Haiku 5\.5/ }));
+    await expect(box.getByTestId("note-ask-model")).toHaveText("Haiku 5.5");
+
+    await pointAndClick(window, box.getByTestId("note-ask-mode-choice"));
+    const modesMenu = window.getByTestId("note-ask-modes");
+    await expect(modesMenu).toBeVisible();
+    await pointAndClick(window, modesMenu.getByTestId("note-ask-mode-auto"));
+    await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("On its own");
+
+    // Connect a second program (Codex) for the same folder: AI name becomes a switcher button.
+    // Newly connected, Codex comes first and has never run: shows its name alone, no model/mode.
+    await window.evaluate(async (fid) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.connectAgent({
+        name: "ChatGPT app and Codex",
+        client: "codex",
+        folderIds: [fid],
+        propose: true,
+      });
+    }, folderId);
+    await expect(box.getByTestId("note-ask-agent")).toHaveText("Codex", { timeout: 10_000 });
+    await expect(box.getByTestId("note-ask-agent-only")).toHaveCount(0);
+    await expect(box.getByTestId("note-ask-model")).toHaveCount(0);
+    await expect(box.getByTestId("note-ask-model-only")).toHaveCount(0);
+    await expect(box.getByTestId("note-ask-mode-choice")).toHaveCount(0);
+    await expectInputRows(box);
+
+    // Send on Codex: Codex answers and shows its model.
+    await nextRun("explain");
+    await pointAndClick(window, box.getByTestId("note-ask-input"));
+    await window.keyboard.type("Note what Codex sees");
+    await window.keyboard.press("Enter");
+    await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+      timeout: 20_000,
+    });
+    await expect(box.getByTestId("note-ask-model-only")).toBeVisible();
+
+    // Switch back to Claude Code via the shared popover menu: Claude Code's model and mode come back.
+    await pointAndClick(window, box.getByTestId("note-ask-agent"));
+    const agentsMenu = window.getByTestId("note-ask-agents");
+    await expect(agentsMenu).toBeVisible();
+    await pointAndClick(window, agentsMenu.getByRole("menuitemradio", { name: "Claude Code" }));
+    await expect(box.getByTestId("note-ask-agent")).toHaveText("Claude Code");
+    await expect(box.getByTestId("note-ask-model")).toHaveText("Haiku 5.5");
+    await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("On its own");
+    await expectInputRows(box);
+
+    // Start a long-running request on Claude Code in noteA: both name and model are disabled here.
+    await nextRun("wait");
+    await pointAndClick(window, box.getByTestId("note-ask-input"));
+    await window.keyboard.type("Keep working");
+    await window.keyboard.press("Enter");
+    await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "working", {
+      timeout: 20_000,
+    });
+    await expect(box.getByTestId("note-ask-agent")).toBeDisabled();
+    await expect(box.getByTestId("note-ask-model")).toBeDisabled();
+
+    // Check Simplified Chinese labels while running.
+    await setLanguage(window, "zh-CN");
+    await expect(box.getByTestId("note-ask-agent")).toHaveAttribute(
+      "title",
+      "这次请求结束后可以换 AI",
+    );
+    await expectInputRows(box);
+    await setLanguage(window, "en");
+
+    // Switch to noteB while Claude Code runs on noteA: noteB can switch to Codex cleanly.
+    await open(window, noteBId);
+    const boxB = group(window).getByTestId("note-ask-box");
+    await expect(boxB.getByTestId("note-ask-agent")).toBeEnabled();
+    await expect(boxB.getByTestId("note-ask-model")).toBeDisabled();
+    await pointAndClick(window, boxB.getByTestId("note-ask-agent"));
+    await expect(agentsMenu).toBeVisible();
+    await pointAndClick(window, agentsMenu.getByRole("menuitemradio", { name: "Codex" }));
+    await expect(boxB.getByTestId("note-ask-agent")).toHaveText("Codex");
+    await expect(boxB.getByTestId("note-ask-note-chip")).toContainText("Pier repairs");
+    await expect(boxB.getByTestId("note-ask-model-only")).toBeVisible();
+
+    // Stop Claude Code on noteA before restarting.
+    await open(window, noteAId);
+    await expect(box.getByTestId("note-ask-agent")).toBeDisabled();
+    await pointAndClick(window, box.getByTestId("note-ask-stop"));
+    await expect(box.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
+  } finally {
+    await app.close();
+  }
+
+  // Restart the app: before any request runs, saved models and mode show immediately.
+  ({ app, window } = await launch());
+  await acceptPlainTextKeys(window);
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await open(window, noteAId);
+    const box = group(window).getByTestId("note-ask-box");
+    await expect(box.getByTestId("note-ask-agent")).toBeVisible({ timeout: 15_000 });
+    // Switch to Claude Code if Codex is first by lastUsedAt, and check persisted Haiku 5.5 + On its own.
+    const currentText = (await box.getByTestId("note-ask-agent").textContent())?.trim();
+    if (currentText !== "Claude Code") {
+      await expect(box.getByTestId("note-ask-model-only")).toBeVisible();
+      await pointAndClick(window, box.getByTestId("note-ask-agent"));
+      await pointAndClick(
+        window,
+        window.getByTestId("note-ask-agents").getByRole("menuitemradio", { name: "Claude Code" }),
+      );
+    }
+    await expect(box.getByTestId("note-ask-agent")).toHaveText("Claude Code");
+    await expect(box.getByTestId("note-ask-model")).toHaveText("Haiku 5.5");
+    await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("On its own");
+    await expectInputRows(box);
+
+    // Switch to Codex: its saved model is also there before any run in this start.
+    await pointAndClick(window, box.getByTestId("note-ask-agent"));
+    await pointAndClick(
+      window,
+      window.getByTestId("note-ask-agents").getByRole("menuitemradio", { name: "Codex" }),
+    );
+    await expect(box.getByTestId("note-ask-agent")).toHaveText("Codex");
+    await expect(box.getByTestId("note-ask-model-only")).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});

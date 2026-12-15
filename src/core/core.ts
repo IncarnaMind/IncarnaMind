@@ -11296,37 +11296,44 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       await ownAiConversations.remove(conversationId);
     },
-    noteModels: async (mindId, conversationId) => {
+    noteModels: async (mindId, conversationId, pairingId) => {
       if (
         typeof mindId !== "string" ||
         (conversationId !== undefined &&
           conversationId !== null &&
-          typeof conversationId !== "string")
+          typeof conversationId !== "string") ||
+        (pairingId !== undefined && pairingId !== null && typeof pairingId !== "string")
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      const { models, ...rest } = await ownAiConversations.models(mindId, conversationId);
+      const { models, ...rest } = await ownAiConversations.models(
+        mindId,
+        conversationId,
+        pairingId,
+      );
       return { models: [...models], ...rest };
     },
-    chooseNoteModel: async (mindId, conversationId, model) => {
+    chooseNoteModel: async (mindId, conversationId, model, pairingId) => {
       if (
         typeof mindId !== "string" ||
         (conversationId !== null && typeof conversationId !== "string") ||
-        (model !== null && typeof model !== "string")
+        (model !== null && typeof model !== "string") ||
+        (pairingId !== undefined && pairingId !== null && typeof pairingId !== "string")
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      await ownAiConversations.chooseModel(mindId, conversationId, model);
+      await ownAiConversations.chooseModel(mindId, conversationId, model, pairingId);
     },
-    chooseNoteMode: async (mindId, conversationId, mode) => {
+    chooseNoteMode: async (mindId, conversationId, mode, pairingId) => {
       if (
         typeof mindId !== "string" ||
         (conversationId !== null && typeof conversationId !== "string") ||
-        (mode !== null && !(NOTE_MODES as readonly string[]).includes(mode))
+        (mode !== null && !(NOTE_MODES as readonly string[]).includes(mode)) ||
+        (pairingId !== undefined && pairingId !== null && typeof pairingId !== "string")
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      await ownAiConversations.chooseMode(mindId, conversationId, mode);
+      await ownAiConversations.chooseMode(mindId, conversationId, mode, pairingId);
     },
     ownAiRunsHere: () =>
       probeOwnAiRunsHere(adapters.ownAi, NOTE_CONVERSATION_CLIENTS, everInstalledOwnAi),

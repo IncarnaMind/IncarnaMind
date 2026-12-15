@@ -49,6 +49,7 @@ import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
   deleteNoteConversation,
+  explicitPairingForMind,
   moveConversation,
   noteConversationTitle,
   openColumnAt,
@@ -456,11 +457,9 @@ export function backgroundAgentNow(mindId: string): AgentPairing | null {
   if (!hiddenForOwnAiNow()) return null;
   const agents = noteAgentsNow(mindId);
   const preferredId = useNoteColumns.getState().selectedPairingByMind[mindId] ?? "";
-  if (preferredId) {
-    const preferred = agents.find((each) => each.id === preferredId);
-    if (preferred) return preferred;
-  }
-  return agents[0] ?? null;
+  return (
+    (preferredId ? agents.find((each) => each.id === preferredId) : undefined) ?? agents[0] ?? null
+  );
 }
 
 /** The name of the agent the Note's input runs on, or "" when none can run here. */
@@ -946,7 +945,7 @@ export async function askInNote(
       mindId,
       words: asked.words,
       clientId,
-      ...(opts.pairingId !== undefined && { pairingId: opts.pairingId }),
+      ...(explicitPairingForMind(mindId, agent?.id, opts.pairingId) !== undefined && { pairingId }),
       ...(purpose !== undefined && { purpose }),
       ...(targetConversationId !== undefined && { conversationId: targetConversationId }),
       ...(opts.intoRunning === true && { intoRunning: true }),

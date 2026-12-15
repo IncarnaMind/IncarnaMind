@@ -1,0 +1,85 @@
+import { useNoteAgents } from "../../askYourAi";
+import { useT } from "../../i18n";
+import { setSelectedPairingForMind } from "../../noteConversations";
+import { useBackgroundAgent } from "../../ownAiInNote";
+import { CheckLineIcon, ChevronRightLineIcon } from "../icons";
+import { menuClass } from "../ui";
+import { usePopoverMenu } from "../usePopoverMenu";
+import { pairingRunnerName } from "./turnAgent";
+
+/**
+ * The connected AI program this Note's box runs on (#4442), beside the model from the moment the
+ * Note opens: plain text when one connected program can read the Note, and a popover menu button
+ * when two or more can. While a request runs in this Note it shows and cannot be changed.
+ */
+export function NoteAgentChoice({ mindId, busy }: { mindId: string; busy: boolean }) {
+  const t = useT();
+  const activePairing = useBackgroundAgent(mindId);
+  const agents = useNoteAgents(mindId);
+  const menu = usePopoverMenu({ align: "end", side: "above" });
+  if (!activePairing) return null;
+  const label = pairingRunnerName(activePairing);
+  const named = t("noteAsk.agentNamed", { agent: label });
+  if (agents.length <= 1) {
+    return (
+      <span
+        data-testid="note-ask-agent-only"
+        data-agent-id={activePairing.id}
+        title={named}
+        className="note-ask-model note-ask-agent note-ask-agent--plain"
+      >
+        <span className="note-ask-model-name">{label}</span>
+      </span>
+    );
+  }
+  return (
+    <>
+      <button
+        {...menu.buttonProps}
+        type="button"
+        data-testid="note-ask-agent"
+        data-agent-id={activePairing.id}
+        aria-label={named}
+        title={busy ? t("noteAsk.agentBusy") : named}
+        disabled={busy}
+        onMouseDown={(event) => event.preventDefault()}
+        className="note-ask-model note-ask-model--button note-ask-agent"
+      >
+        <span className="note-ask-model-name">{label}</span>
+        <ChevronRightLineIcon className="flex-none rotate-90" aria-hidden="true" />
+      </button>
+      <div
+        {...menu.menuProps}
+        role="menu"
+        aria-label={t("noteAsk.agent")}
+        data-testid="note-ask-agents"
+        className={menuClass}
+      >
+        {menu.open &&
+          agents.map((each) => {
+            const name = pairingRunnerName(each);
+            const selected = each.id === activePairing.id;
+            return (
+              <button
+                key={each.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                data-testid="note-ask-agent-option"
+                data-pairing-id={each.id}
+                data-client={each.client ?? undefined}
+                onClick={() => {
+                  menu.close();
+                  setSelectedPairingForMind(mindId, each.id);
+                }}
+                className="note-column-model-item"
+              >
+                <span className="note-column-model-check">{selected && <CheckLineIcon />}</span>
+                <span className="text-ink">{name}</span>
+              </button>
+            );
+          })}
+      </div>
+    </>
+  );
+}
