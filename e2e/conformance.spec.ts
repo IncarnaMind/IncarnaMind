@@ -204,15 +204,16 @@ const stateOf = (run: Run, stage: Stage, key: string): Promise<unknown> =>
   stage.inNote ? noteState(run.window, key) : coreState(run.window);
 
 /**
- * Reads until two reads in a row agree and no Answer is still being written: what a command did,
- * once it has finished.
+ * Reads until two reads in a row agree and no Answer is still being written or Linked folder
+ * scanning: what a command did, once it has finished.
  */
 async function settled(window: Page, readState: () => Promise<unknown>): Promise<unknown> {
   let last = JSON.stringify(await readState());
   for (const giveUp = Date.now() + 30_000; Date.now() < giveUp; ) {
     await motionSettled(window);
     const now = JSON.stringify(await readState());
-    if (now === last && !now.includes('status=\\"streaming\\"')) return JSON.parse(now);
+    const busy = now.includes('status=\\"streaming\\"') || now.includes('"status":"scanning"');
+    if (now === last && !busy) return JSON.parse(now);
     last = now;
   }
   throw new Error(`The core kept changing: ${last.slice(-600)}`);
