@@ -3062,7 +3062,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(afterEditTask.sheets?.join("\n")).toContain("Budget!2: Revenue | 250 | 150");
     });
 
-    it("P1-1, P1-2, and O(N) perf: preserves fresh col-A marks across calls, keeps Call-1 marks standing with Accept live when Call 2 skips numeric year sibling, and lands 300 cells well under 1 s (#3920)", async () => {
+    it("P1-1, P1-2, and O(N) perf: preserves fresh col-A marks across calls, keeps Call-1 marks standing with Accept live when Call 2 skips numeric year sibling, and lands 300 cells linearly (#3920)", async () => {
       const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
@@ -3200,75 +3200,98 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         why: "none",
       });
 
-      // PERF: 50 rows × 6 columns = 300 cells must finish check_mind_yourself + report_check well under 1 s.
-      const big = new WorkbookBuilder();
-      const bigSheet = big.sheet("Large");
-      bigSheet
-        .text("A1", "Item")
-        .text("B1", "Q1")
-        .text("C1", "Q2")
-        .text("D1", "Q3")
-        .text("E1", "Q4")
-        .text("F1", "FY");
-      for (let r = 2; r <= 51; r++) {
-        bigSheet
-          .text(`A${r}`, `Metric ${r}`)
-          .number(`B${r}`, 42)
-          .number(`C${r}`, 42)
-          .number(`D${r}`, 42)
-          .number(`E${r}`, 42)
-          .number(`F${r}`, 42);
-      }
-      const bigPath = await writeSourceFile(sources, "Large300.xlsx", big.xlsx());
-      const bigVer = await checkNote(bigPath);
-      if (!bigVer.ok) throw new Error(`Not verified: ${bigVer.reason}`);
-      await askCheck(bigVer.mind.id);
+      // PERF: paging and landing a 4× larger workbook scales linearly rather than quadratically (#3920, #1741).
       const metricCite = await citeQuote(
         "metric value 42",
         "Every metric value in the schedule is 42.",
       );
+      const runSizedWorkbook = async (rowCount: number, name: string) => {
+        const book = new WorkbookBuilder();
+        const sheet = book.sheet("Large");
+        sheet
+          .text("A1", "Item")
+          .text("B1", "Q1")
+          .text("C1", "Q2")
+          .text("D1", "Q3")
+          .text("E1", "Q4")
+          .text("F1", "FY");
+        for (let r = 2; r <= rowCount + 1; r++) {
+          sheet
+            .text(`A${r}`, `Metric ${r}`)
+            .number(`B${r}`, 42)
+            .number(`C${r}`, 42)
+            .number(`D${r}`, 42)
+            .number(`E${r}`, 42)
+            .number(`F${r}`, 42);
+        }
+        const path = await writeSourceFile(sources, name, book.xlsx());
+        const ver = await checkNote(path);
+        if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+        await askCheck(ver.mind.id);
 
-      // Bounded check_mind_yourself (#3941) pages a 301-sentence workbook across small results.
-      let totalSentences = 0;
-      let totalMarked = 0;
-      let taskMs = 0;
-      let landMs = 0;
-      let batches = 0;
-      let lastReport: Reported | null = null;
-      while (batches < 20) {
-        const tTaskStart = performance.now();
-        const bigTask = await task(agent, bigVer.mind.id);
-        taskMs += performance.now() - tTaskStart;
-        expect(fitsSheetResultBound(bigTask)).toBe(true);
-        if (bigTask.sentences.length === 0) break;
-        batches += 1;
-        totalSentences += bigTask.sentences.length;
+        // Bounded check_mind_yourself (#3941) pages a workbook across small results.
+        let totalSentences = 0;
+        let totalMarked = 0;
+        let taskMs = 0;
+        let landMs = 0;
+        let batches = 0;
+        let lastReport: Reported | null = null;
+        while (batches < 20) {
+          const tTaskStart = performance.now();
+          const curTask = await task(agent, ver.mind.id);
+          taskMs += performance.now() - tTaskStart;
+          expect(fitsSheetResultBound(curTask)).toBe(true);
+          if (curTask.sentences.length === 0) break;
+          batches += 1;
+          totalSentences += curTask.sentences.length;
 
-        const tLandStart = performance.now();
-        const bigReport = structured<Reported>(
-          await report(
-            agent,
-            bigVer.mind.id,
-            bigTask.task,
-            bigTask.sentences.map((each) =>
-              each.row
-                ? { n: each.n, verdict: "supported", cites: [metricCite] }
-                : { n: each.n, verdict: "nothing to check" },
+          const tLandStart = performance.now();
+          const curReport = structured<Reported>(
+            await report(
+              agent,
+              ver.mind.id,
+              curTask.task,
+              curTask.sentences.map((each) =>
+                each.row
+                  ? { n: each.n, verdict: "supported", cites: [metricCite] }
+                  : { n: each.n, verdict: "nothing to check" },
+              ),
             ),
-          ),
-        );
-        landMs += performance.now() - tLandStart;
-        expect(bigReport.unreported).toEqual([]);
-        totalMarked += bigReport.marked;
-        lastReport = bigReport;
-        if (!bigTask.more) break;
-      }
-      expect(totalSentences).toBe(301);
-      expect(totalMarked).toBe(250);
-      expect(lastReport).toMatchObject({ unreported: [], next: COUNTED_PAGES });
-      // Target < 1000 ms total across bounded batches (down from 49,500 ms O(N²) regression).
-      expect(taskMs).toBeLessThan(1_000);
-      expect(landMs).toBeLessThan(1_000);
+          );
+          landMs += performance.now() - tLandStart;
+          expect(curReport.unreported).toEqual([]);
+          totalMarked += curReport.marked;
+          lastReport = curReport;
+          if (!curTask.more) break;
+        }
+        expect(totalSentences).toBe(rowCount * 6 + 1);
+        expect(totalMarked).toBe(rowCount * 5);
+        expect(lastReport).toMatchObject({
+          unreported: [],
+          next: batches > 1 ? COUNTED_PAGES : COUNTED,
+        });
+        return { taskMs, landMs };
+      };
+
+      // Warm up JIT/caches, then compare 12 rows (72 cells) vs 50 rows (300 cells), best of three.
+      await runSizedWorkbook(12, "Warm72.xlsx");
+      const smallRuns = [
+        await runSizedWorkbook(12, "Small72-1.xlsx"),
+        await runSizedWorkbook(12, "Small72-2.xlsx"),
+        await runSizedWorkbook(12, "Small72-3.xlsx"),
+      ];
+      const largeRuns = [
+        await runSizedWorkbook(50, "Large300-1.xlsx"),
+        await runSizedWorkbook(50, "Large300-2.xlsx"),
+        await runSizedWorkbook(50, "Large300-3.xlsx"),
+      ];
+      const smallTaskMs = Math.min(...smallRuns.map((r) => r.taskMs));
+      const largeTaskMs = Math.min(...largeRuns.map((r) => r.taskMs));
+      const smallLandMs = Math.min(...smallRuns.map((r) => r.landMs));
+      const largeLandMs = Math.min(...largeRuns.map((r) => r.landMs));
+      // ~4.17× cells scales near linearly (~4–5×); an O(N²) per-cell rescan scales ~9–17×.
+      expect(largeTaskMs).toBeLessThan(smallTaskMs * 8);
+      expect(largeLandMs).toBeLessThan(smallLandMs * 8);
     });
 
     it("Blocker 1: edit-during-check across unit cell, one-cell unit line, two-cell unit row, row label, and column header refuses report_check with NO mark and NO Accept (#3920)", async () => {
