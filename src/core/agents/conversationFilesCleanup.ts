@@ -34,9 +34,17 @@ export function markPairingPendingClear(
   log?: Logger,
 ): Promise<void> {
   if (!files?.markPendingClear || aborted) return Promise.resolve();
-  const ids = db
-    .all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId])
-    .map((row) => row.id);
+  let ids: string[];
+  try {
+    ids = db
+      .all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId])
+      .map((row) => row.id);
+  } catch (error) {
+    log?.warn("agents.conversationFiles.markPendingClearFailed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return Promise.resolve();
+  }
   return markPendingClearMany(files, ids, aborted, log);
 }
 

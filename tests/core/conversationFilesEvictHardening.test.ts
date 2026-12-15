@@ -5,10 +5,16 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Logger } from "../../src/core/adapters";
 import {
+  clearPairingAfterStop,
+  createCoreConversationFilesLifecycle,
+  markPairingPendingClear,
+} from "../../src/core/agents/conversationFilesCleanup";
+import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_INDEX_HEADER,
   CONVERSATION_LIBRARY_DIR,
 } from "../../src/core/agents/conversationFilesFormat";
+import type { Database } from "../../src/core/storage";
 import {
   createConversationFilesStore,
   createHostConversationFilesAdapters,
@@ -567,10 +573,11 @@ describe("conversationFiles eviction hardening (#4392)", () => {
       log: offLog.log,
     });
     try {
+      // Wait for startCore's own startup sweep and run an un-overridden evict sweep.
+      await new Promise((resolve) => setTimeout(resolve, 100));
       await offAdapters.conversationFilesStore.evict?.({
         nowMs: 2_000,
         idleMs: 60_000,
-        logAmbiguousOrphans: false,
       });
     } finally {
       await coreOff.close();
@@ -597,5 +604,93 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     expect(
       onLog.warnings.filter((w) => w.event === "agents.conversationFiles.ambiguousOrphan"),
     ).toHaveLength(1);
+  });
+
+  test("box 7: a lookup error in markPairingPendingClear logs and still runs the notice, the clear, and revoking cleanup", async () => {
+    // (a) clearPairingAfterStop: db.all throws during markPairingPendingClear, succeeds on clear.
+    const stopLog = captureWarnings();
+    let stopLookups = 0;
+    const stopDb = {
+      all: () => {
+        stopLookups += 1;
+        if (stopLookups === 1) throw new Error("db lookup failed");
+        return [{ id: "conv-stop-1" }];
+      },
+    } as unknown as Database;
+    const clearedBatches: string[][] = [];
+    const stopFiles = {
+      clear: async () => undefined,
+      clearMany: async (ids: readonly string[]) => {
+        clearedBatches.push([...ids]);
+      },
+      clearAll: async () => undefined,
+      markPendingClear: async () => undefined,
+    };
+    await expect(
+      clearPairingAfterStop(stopDb, stopFiles, "pair-stop", false, stopLog.log),
+    ).resolves.toBeUndefined();
+    expect(
+      stopLog.warnings.filter((w) => w.event === "agents.conversationFiles.markPendingClearFailed"),
+    ).toHaveLength(1);
+    expect(clearedBatches).toEqual([["conv-stop-1"]]);
+
+    // (b) withRevokePairing: both a throwing db.all in markPairingPendingClear and a directly
+    // rejecting markPairingConversationFilesPendingClear must log, run the data-flow notice,
+    // clear the pairing's files, and release the revoking guard.
+    for (const mode of ["db-lookup", "direct-reject"] as const) {
+      const revokeLog = captureWarnings();
+      let dataFlowsRan = 0;
+      const clearedPairings: string[] = [];
+      const stopCalls: Array<{ pairingId: string; skipFilesClear?: boolean }> = [];
+      const throwingDb = {
+        all: () => {
+          throw new Error("db lookup failed");
+        },
+      } as unknown as Database;
+      const controller = new AbortController();
+      const lifecycle = createCoreConversationFilesLifecycle(
+        true,
+        {
+          clearConversationFiles: async () => undefined,
+          markPairingConversationFilesPendingClear: (pairingId) =>
+            mode === "db-lookup"
+              ? markPairingPendingClear(throwingDb, stopFiles, pairingId, false, revokeLog.log)
+              : Promise.reject(new Error("mark rejected")),
+          clearPairingConversationFiles: async (pairingId) => {
+            clearedPairings.push(pairingId);
+          },
+          clearMindConversationFiles: async () => undefined,
+          clearMindsConversationFiles: async () => undefined,
+          pairingsWithConversations: () => ["pair-revoke"],
+          stopPairing: async (pairingId, opts) => {
+            stopCalls.push({ pairingId, skipFilesClear: opts?.skipFilesClear });
+          },
+          activeConversationIds: () => new Set(),
+        },
+        { recordFilesClearFailed: () => undefined },
+        controller.signal,
+        revokeLog.log,
+      );
+
+      await expect(
+        lifecycle.withRevokePairing("hosted-agents", "agent:pair-revoke", async () => {
+          dataFlowsRan += 1;
+        }),
+      ).resolves.toBeUndefined();
+      // Let clearPairingFilesWithRetry's background promise settle.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(
+        revokeLog.warnings.filter(
+          (w) => w.event === "agents.conversationFiles.markPendingClearFailed",
+        ),
+      ).toHaveLength(1);
+      expect(dataFlowsRan).toBe(1);
+      expect(clearedPairings).toEqual(["pair-revoke"]);
+
+      lifecycle.onDataFlowsChanged();
+      expect(stopCalls).toEqual([{ pairingId: "pair-revoke", skipFilesClear: false }]);
+      controller.abort();
+    }
   });
 });
