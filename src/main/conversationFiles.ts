@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import type { Dirent } from "node:fs";
-import { readdir, realpath, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import type { OwnAiRunner } from "../core/adapters";
+import { realpath } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { Logger, OwnAiRunner } from "../core/adapters";
 import type {
   ConversationFileSyncItem,
   ConversationFilesAdapter,
@@ -12,21 +11,23 @@ import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat"
 import {
   chooseLibraryDir,
   claimNewLibraryDir,
+  clearRootConversations,
   isConversationFilesEnabled,
+  prepareSyncItems,
   readManifestStatus,
+  removeManifestFile,
   removeMirroredFolder,
+  removeOwnedSubfolder,
   runBatched,
   runBatchedAll,
+  verifySyncConversationDir,
   writeManifest,
 } from "./conversationFilesDirs";
 import {
   ensureOwnerDir,
-  errorCode,
   fileMatchesManifest,
-  MANIFEST_FILE,
   type ManifestEntry,
   pruneUnexpected,
-  toSafeSegments,
   writeOwnerFile,
 } from "./conversationFilesIo";
 import {
@@ -45,6 +46,8 @@ export interface ConversationFilesStoreOptions {
   conversationsRoot?(): Promise<string | null> | string | null;
   /** File in the app's own data folder storing each conversation's owned subfolder name (#4392). */
   stateFile?: string;
+  /** Optional structured logger for unsafe-folder skips and corrupt state recovery. */
+  log?: Logger;
 }
 
 /**
@@ -62,7 +65,9 @@ export function createConversationFilesStore(
   const knownFolders = new Map<string, string>();
   const chains = new Map<string, Promise<void>>();
   const generations = new Map<string, number>();
-  const state = createConversationFilesState(options.stateFile);
+  const state = createConversationFilesState(options.stateFile, options.log);
+  const currentRoot = async (): Promise<string | null> =>
+    (await options.conversationsRoot?.()) ?? null;
 
   const bump = (key: string): number => {
     const next = (generations.get(key) ?? 0) + 1;
@@ -94,16 +99,19 @@ export function createConversationFilesStore(
     async resolveTarget(conversationKey: string): Promise<ConversationFilesTarget | null> {
       const folder = await resolveFolder(conversationKey);
       if (!folder) return null;
+      const root = await currentRoot();
+      const verified = await verifySyncConversationDir(folder, root);
       const recorded = await state.get(conversationKey);
+      const recordedMatches = recorded !== null && recorded.folder === folder;
       const read = await readManifestStatus(folder, recorded?.fileCount ?? 0);
-      if (read.kind === "error") throw read.error;
+      if (!recordedMatches && read.kind === "error") throw read.error;
       const libraryDir =
         read.kind === "ok"
           ? read.manifest.libraryDir
-          : recorded && recorded.folder === folder
+          : recordedMatches
             ? recorded.libraryDir
             : await chooseLibraryDir(folder, null);
-      const realConversationDir = await realpath(folder).catch(() => folder);
+      const realConversationDir = verified ?? (await realpath(folder).catch(() => folder));
       return { libraryDir, conversationDir: folder, realConversationDir };
     },
 
@@ -119,29 +127,34 @@ export function createConversationFilesStore(
         if ((generations.get(conversationKey) ?? 0) !== genAtCall) return;
         const folder = await resolveFolder(conversationKey);
         if (!folder || (generations.get(conversationKey) ?? 0) !== genAtCall) return;
+        const root = await currentRoot();
+        const existingReal = await verifySyncConversationDir(folder, root);
         const ensured = new Set<string>();
         await ensureOwnerDir(folder, ensured);
+        const realFolder = existingReal ?? (await realpath(folder));
 
         const recorded = await state.get(conversationKey);
+        const recordedMatches = recorded !== null && recorded.folder === folder;
         const readBudget = Math.max(items.length, recorded?.fileCount ?? 0);
         const read = await readManifestStatus(folder, readBudget);
-        if (read.kind === "error") throw read.error;
+        if (!recordedMatches && read.kind === "error") throw read.error;
         const prevManifest = read.kind === "ok" ? read.manifest : null;
         let libraryDir: string;
         if (prevManifest) {
           libraryDir = prevManifest.libraryDir;
           if (requestedDir && libraryDir !== requestedDir) return { libraryDir };
           await ensureOwnerDir(join(folder, libraryDir), ensured);
-        } else if (recorded && recorded.folder === folder) {
-          // Record missing, corrupt, or symlinked: remove our owned folder first, then lay out fresh.
-          await rm(join(folder, recorded.libraryDir), { recursive: true, force: true });
-          await rm(join(folder, MANIFEST_FILE), { recursive: true, force: true });
+        } else if (recordedMatches) {
+          await removeOwnedSubfolder(folder, recorded.libraryDir, realFolder);
+          await removeManifestFile(folder);
           libraryDir = recorded.libraryDir;
           if (requestedDir && libraryDir !== requestedDir) return { libraryDir };
           await ensureOwnerDir(join(folder, libraryDir), ensured);
           await writeManifest(folder, { version: 1, libraryDir, files: {} });
         } else {
-          if (recorded) await removeMirroredFolder(recorded.folder, recorded);
+          if (recorded) {
+            await removeMirroredFolder(recorded.folder, recorded, { root, log: options.log });
+          }
           // Claim a brand-new subfolder via exclusive create so a User-made folder is never taken over.
           libraryDir = await claimNewLibraryDir(folder, requestedDir);
           ensured.add(join(folder, libraryDir));
@@ -153,19 +166,18 @@ export function createConversationFilesStore(
 
         const libraryPath = join(folder, libraryDir);
         let dirty = prevManifest === null;
+        const abortIfStale = async (): Promise<boolean> => {
+          if ((generations.get(conversationKey) ?? 0) === genAtCall) return false;
+          await removeMirroredFolder(
+            folder,
+            { folder, libraryDir, fileCount: readBudget },
+            { root, log: options.log },
+          );
+          await state.delete(conversationKey);
+          return true;
+        };
 
-        const wantedFiles = new Set<string>([CONVERSATION_INDEX_FILE]);
-        const wantedDirs = new Set<string>();
-        const preparedItems = items.map((item) => {
-          const segments = toSafeSegments(item.relPath);
-          const normRel = segments.join("/");
-          wantedFiles.add(normRel);
-          for (let i = 1; i < segments.length; i += 1) {
-            wantedDirs.add(segments.slice(0, i).join("/"));
-          }
-          return { item, normRel, absPath: resolve(libraryPath, ...segments) };
-        });
-
+        const { wantedFiles, wantedDirs, preparedItems } = prepareSyncItems(items, libraryPath);
         if (await pruneUnexpected(libraryPath, "", wantedFiles, wantedDirs)) dirty = true;
 
         const nextFiles: Record<string, ManifestEntry> = {};
@@ -181,11 +193,7 @@ export function createConversationFilesStore(
           nextFiles[normRel] = await writeOwnerFile(absPath, item.readContent(), item.contentKey);
         });
 
-        if ((generations.get(conversationKey) ?? 0) !== genAtCall) {
-          await removeMirroredFolder(folder, { folder, libraryDir, fileCount: readBudget });
-          await state.delete(conversationKey);
-          return;
-        }
+        if (await abortIfStale()) return;
 
         const sizes = new Map<string, number>();
         for (const [rel, entry] of Object.entries(nextFiles)) sizes.set(rel, entry.size);
@@ -198,11 +206,7 @@ export function createConversationFilesStore(
           nextIndex = await writeOwnerFile(indexPath, indexText, indexKey);
         }
 
-        if ((generations.get(conversationKey) ?? 0) !== genAtCall) {
-          await removeMirroredFolder(folder, { folder, libraryDir, fileCount: readBudget });
-          await state.delete(conversationKey);
-          return;
-        }
+        if (await abortIfStale()) return;
 
         if (dirty) {
           await writeManifest(folder, {
@@ -224,10 +228,19 @@ export function createConversationFilesStore(
     clear(conversationKey: string) {
       bump(conversationKey);
       return enqueue(conversationKey, async () => {
+        const root = await currentRoot();
         const cached = knownFolders.get(conversationKey);
         const recorded = await state.get(conversationKey);
-        const folder = cached ?? recorded?.folder ?? (await options.folderOf(conversationKey));
-        if (folder) await removeMirroredFolder(folder, recorded);
+        const expectedFolder = !root ? await options.folderOf(conversationKey) : null;
+        const folder =
+          cached ?? recorded?.folder ?? expectedFolder ?? (await options.folderOf(conversationKey));
+        if (folder) {
+          await removeMirroredFolder(folder, recorded, {
+            root,
+            expectedFolder,
+            log: options.log,
+          });
+        }
         knownKeys.delete(conversationKey);
         knownFolders.delete(conversationKey);
         await state.delete(conversationKey);
@@ -235,6 +248,7 @@ export function createConversationFilesStore(
     },
 
     async clearAll() {
+      const root = await currentRoot();
       const errors: unknown[] = [];
       let persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }> = [];
       try {
@@ -250,10 +264,16 @@ export function createConversationFilesStore(
         enqueue(key, async () => {
           const cached = knownFolders.get(key);
           const recorded = persistedByKey.get(key) ?? (await state.get(key));
-          const folder = cached ?? recorded?.folder ?? (await options.folderOf(key));
+          const expectedFolder = !root ? await options.folderOf(key) : null;
+          const folder =
+            cached ?? recorded?.folder ?? expectedFolder ?? (await options.folderOf(key));
           if (folder) {
             attemptedFolders.add(folder);
-            await removeMirroredFolder(folder, recorded);
+            await removeMirroredFolder(folder, recorded, {
+              root,
+              expectedFolder,
+              log: options.log,
+            });
           }
           knownKeys.delete(key);
           knownFolders.delete(key);
@@ -261,25 +281,16 @@ export function createConversationFilesStore(
         }),
       );
       errors.push(...keyErrors);
-      const root = await options.conversationsRoot?.();
       if (root) {
-        let entries: Dirent[] = [];
-        try {
-          entries = await readdir(root, { withFileTypes: true });
-        } catch (error) {
-          if (errorCode(error) !== "ENOENT") errors.push(error);
-        }
-        const rootErrors = await runBatchedAll(
-          entries.filter((entry) => entry.isDirectory()),
-          async (entry) => {
-            const child = join(root, entry.name);
-            if (attemptedFolders.has(child)) return;
-            const found = persisted.find((each) => each.entry.folder === child);
-            await removeMirroredFolder(child, found?.entry);
-            if (found) await state.delete(found.key);
-          },
+        errors.push(
+          ...(await clearRootConversations(
+            root,
+            attemptedFolders,
+            persisted,
+            (key) => state.delete(key),
+            options.log,
+          )),
         );
-        errors.push(...rootErrors);
       }
       if (errors.length === 0) await state.clear();
       if (errors.length === 1) throw errors[0];
@@ -301,6 +312,7 @@ export function createHostConversationFilesAdapters(
   stateFile?: string,
   argv: readonly string[] = process.argv,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  log?: Logger,
 ): { conversationFiles?: true; conversationFilesStore: ConversationFilesAdapter } {
   const enabled = isConversationFilesEnabled(argv, env);
   return {
@@ -309,6 +321,7 @@ export function createHostConversationFilesAdapters(
       folderOf: (key) => ownAi?.folder?.(key) ?? null,
       conversationsRoot,
       ...(stateFile && { stateFile }),
+      ...(log && { log }),
     }),
   };
 }

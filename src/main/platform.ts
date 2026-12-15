@@ -1180,6 +1180,9 @@ export async function createElectronAdapters(
       }
     },
     join(dataDir, "conversation-files-dirs.json"),
+    process.argv,
+    process.env,
+    log,
   );
   return {
     requestTraces: createRequestTraceStore(dataDir, log),

@@ -1719,7 +1719,7 @@ describe("Note-conversation small first draw (#4036)", () => {
     });
     const toolsCalled: string[] = [];
     const offActivity = ctx.core.on("agents.activity", (ev) => {
-      toolsCalled.push(ev.tool);
+      if (ev.tool) toolsCalled.push(ev.tool);
     });
     try {
       const sources = await createSourceFolder();

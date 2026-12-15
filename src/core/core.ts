@@ -8367,6 +8367,9 @@ export function createCore(adapters: CoreAdapters): Core {
   const conversationFilesClear = createConversationFilesCleaner(
     adapters.conversationFilesStore,
     conversationFiles,
+    (id) => {
+      if (!lifetime.signal.aborted) agents.recordFilesClearFailed(id);
+    },
   );
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,

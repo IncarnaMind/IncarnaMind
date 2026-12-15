@@ -1,5 +1,5 @@
 import { type Dirent, constants as fsConstants } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { CONVERSATION_LIBRARY_DIR } from "../core/agents/conversationFilesFormat";
 
@@ -120,7 +120,10 @@ export async function ensureOwnerDir(dir: string, ensured: Set<string>): Promise
   if (ensured.has(dir)) return;
   try {
     const info = await lstat(dir);
-    if (info.isSymbolicLink() || !info.isDirectory()) {
+    if (info.isSymbolicLink()) {
+      await unlink(dir);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+    } else if (!info.isDirectory()) {
       await rm(dir, { recursive: true, force: true });
       await mkdir(dir, { recursive: true, mode: 0o700 });
     }

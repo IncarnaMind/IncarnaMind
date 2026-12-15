@@ -3673,7 +3673,7 @@ export function createAgentAccess(
     let hears: CallHears | null = null;
     const record = (
       outcome: AgentActivity["outcome"],
-      rest: Partial<AgentActivity>,
+      rest: Partial<Omit<AgentActivity, "tool">>,
       requestId?: string,
       saved?: AgentSavedFile,
       checkReport?: CheckReportUsage,

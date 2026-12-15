@@ -35,13 +35,15 @@ const canonicalScopeKey = (scope: SearchScope): string =>
 export function createConversationFilesCleaner(
   store: ConversationFilesAdapter | undefined,
   active: ConversationFilesTurnHooks | undefined,
+  onClearFailed?: (pairingId: string) => void,
 ): ConversationFilesCleaner | undefined {
-  if (active) return active;
+  if (active) return onClearFailed ? { ...active, onClearFailed } : active;
   if (!store) return undefined;
   return {
     clear: (id) => store.clear(id),
     clearMany: (ids) => clearManySettled(ids, (id) => store.clear(id)),
     clearAll: () => store.clearAll(),
+    ...(onClearFailed && { onClearFailed }),
   };
 }
 

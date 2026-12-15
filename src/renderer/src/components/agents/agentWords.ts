@@ -187,6 +187,10 @@ export function activityWords(activity: AgentActivity, t: Translate): string {
     return t("agents.activity.filesClearFailed");
   }
   const text = activity.summary;
+  if (activity.tool === null) {
+    const reason = t(`agents.reason.${activity.problem ?? "failed"}`);
+    return t("agents.activity.failed", { reason });
+  }
   // Changes to a note the agent wrote apply at once, and count none waiting (#3371).
   const applied =
     activity.tool === "propose_changes" && activity.outcome === "done" && activity.count === null;

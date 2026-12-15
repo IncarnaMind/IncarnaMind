@@ -7550,7 +7550,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           }),
           mindBlocks: (_id, read) => read(new Y.Doc().getXmlFragment(MIND_CONTENT_FIELD)),
           record: (activity) => {
-            if (activity.outcome === "done") testedTools.add(activity.tool);
+            if (activity.outcome === "done" && activity.tool) testedTools.add(activity.tool);
           },
           reportError: (error) => {
             throw error;
@@ -8084,7 +8084,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
             documentsOf: () => new Set(),
           },
           record: (activity) => {
-            if (activity.outcome === "done") testedTools.add(activity.tool);
+            if (activity.outcome === "done" && activity.tool) testedTools.add(activity.tool);
           },
         },
         grant,

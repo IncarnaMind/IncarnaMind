@@ -921,11 +921,16 @@ describe("conversationFiles automated review boxes (#4392)", () => {
       const localPromise = core12.setLocalOnly(true);
       expect(await answerStopped).toBe("local-mode");
       expect(controlled.aborted).toBe(true);
-      // Release clearAll -> attempt 1 throws -> setLocalOnly reports the failure, folder stays on disk.
+      // Release clearAll -> attempt 1 throws -> setLocalOnly still resolves normally, reports via Activity (tool: null), folder stays on disk.
       releaseClearAll();
-      await expect(localPromise).rejects.toThrow("disk-clear-blocked");
+      await expect(localPromise).resolves.toMatchObject({ localOnly: true });
       expect(clearAllCalls).toBe(1);
       expect(existsSync(join(localConvsDir, convId, CONVERSATION_LIBRARY_DIR))).toBe(true);
+      const clearFailures = (await core12.listAgentActivity(p.id)).filter(
+        (a) => a.problem === "files-clear-failed",
+      );
+      expect(clearFailures).toHaveLength(1);
+      expect(clearFailures[0]?.tool).toBeNull();
 
       // Retry setLocalOnly(true) even though Local mode is already on -> retries clearAll and succeeds!
       failNextClearAll = false;

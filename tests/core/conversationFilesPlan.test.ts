@@ -910,7 +910,8 @@ describe("conversationFilesPlan & store (#4392)", () => {
         expect(existsSync(join(convFail, MANIFEST_FILE))).toBe(false);
         expect(await readFile(stateFile, "utf8")).not.toContain("conv-fail");
 
-        // Box 15a: an existing in-folder manifest that cannot be opened (chmod 000) is reported, not treated as absent.
+        // Box 15a: without an app-data record, sync/resolveTarget report an unreadable manifest, while clear leaves it alone without error;
+        // WITH an app-data record, the app-data record decides and clear still removes our owned folder.
         const convUnreadable = join(convsDir, "conv-unreadable");
         await store.sync(
           "conv-unreadable",
@@ -931,11 +932,14 @@ describe("conversationFilesPlan & store (#4392)", () => {
               "Index 2\n",
             ),
           ).rejects.toThrow();
-          await expect(freshNoState.clear("conv-unreadable")).rejects.toThrow();
+          await expect(freshNoState.clear("conv-unreadable")).resolves.toBeUndefined();
+          expect(existsSync(join(convUnreadable, CONVERSATION_LIBRARY_DIR))).toBe(true);
+          // With our app-data record, clear removes our owned folder even while manifest is unreadable.
+          await store.clear("conv-unreadable");
+          expect(existsSync(join(convUnreadable, CONVERSATION_LIBRARY_DIR))).toBe(false);
         } finally {
-          await chmod(manifestPath, 0o600);
+          await chmod(manifestPath, 0o600).catch(() => undefined);
         }
-        await store.clear("conv-unreadable");
 
         // Box 15b: an existing app-data state file that cannot be opened is reported, not treated as absent.
         await writeOwnerFileAtomic(stateFile, JSON.stringify({ version: 1, conversations: {} }));

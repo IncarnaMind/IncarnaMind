@@ -165,7 +165,7 @@ export function createConversationFilesAgentHelpers<
     recordFilesClearFailed(pairingId: string): void {
       deps.record({
         pairingId,
-        tool: "read_passages",
+        tool: null,
         summary: "",
         outcome: "failed",
         problem: "files-clear-failed",

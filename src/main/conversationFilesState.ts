@@ -1,6 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { Logger } from "../core/adapters";
 import {
   ensureOwnerDir,
   errorCode,
@@ -108,8 +109,9 @@ function parseState(raw: string): Map<string, RecordedConversationDir> | null {
  * folder, outside every conversation folder (#4392). Lets sync/clear recover and remove the owned
  * folder when a conversation's in-folder manifest is missing, symlinked, or corrupted.
  */
-export function createConversationFilesState(stateFile?: string) {
+export function createConversationFilesState(stateFile?: string, log?: Logger) {
   let loaded: Map<string, RecordedConversationDir> | null = null;
+  let loggedCorrupt = false;
   let queue: Promise<void> = Promise.resolve();
 
   const serialize = <T>(run: () => Promise<T>): Promise<T> => {
@@ -134,10 +136,22 @@ export function createConversationFilesState(stateFile?: string) {
     }
     if (read.kind === "error") throw read.error;
     if (read.kind === "invalid") {
-      throw new Error("Conversation files state record is not a readable regular file.");
+      if (!loggedCorrupt) {
+        loggedCorrupt = true;
+        log?.warn("agents.conversationFiles.corruptState", { reason: "invalid-file" });
+      }
+      loaded = new Map();
+      return loaded;
     }
     const parsed = parseState(read.text);
-    if (!parsed) throw new Error("Conversation files state record could not be parsed.");
+    if (!parsed) {
+      if (!loggedCorrupt) {
+        loggedCorrupt = true;
+        log?.warn("agents.conversationFiles.corruptState", { reason: "parse-failed" });
+      }
+      loaded = new Map();
+      return loaded;
+    }
     loaded = parsed;
     return loaded;
   };

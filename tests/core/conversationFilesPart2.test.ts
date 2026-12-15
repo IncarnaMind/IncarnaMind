@@ -787,7 +787,9 @@ describe("conversationFiles part 2 (#4392)", () => {
       await env8b.core.revokeConsent("hosted-agents", `agent:${env8b.pairing.id}`);
       await vi.waitFor(async () => {
         const activity = await env8b.core.listAgentActivity(env8b.pairing.id);
-        expect(activity.filter((a) => a.problem === "files-clear-failed")).toHaveLength(1);
+        const failures = activity.filter((a) => a.problem === "files-clear-failed");
+        expect(failures).toHaveLength(1);
+        expect(failures[0]?.tool).toBeNull();
       });
       expect(calls8b).toBe(2);
     } finally {

@@ -27,6 +27,7 @@ export interface ConversationFilesCleaner {
   clear(conversationId: string): Promise<void>;
   clearMany(conversationIds: readonly string[]): Promise<void>;
   clearAll(): Promise<void>;
+  onClearFailed?(pairingId: string): void;
 }
 
 /** Hooks wired from `core.ts` into `ownAiConversations.ts` when `--conversation-files` is on (#4392). */

@@ -1878,8 +1878,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         sessions.delete(id);
       }
       for (const id of deletedIds) await closeWarmLeases({ conversationId: id });
-      await (options.conversationFiles ?? options.conversationFilesClear)?.clearMany(deletedIds);
-      for (const id of deletedIds) await purged(id);
+      await filesCleanup.clearAndPurge(deletedIds, purged);
       return deletedIds;
     } finally {
       const deletedSet = new Set(deletedIds);

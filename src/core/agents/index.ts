@@ -330,7 +330,7 @@ const isTool = (tool: string): tool is AgentToolName =>
 const toActivity = (row: ActivityRow, request: string | null): AgentActivity => ({
   id: row.id,
   pairingId: row.pairing_id,
-  tool: isTool(row.tool) ? row.tool : "search",
+  tool: row.tool === "" ? null : isTool(row.tool) ? row.tool : "search",
   summary: row.summary,
   outcome: row.outcome === "refused" || row.outcome === "failed" ? row.outcome : "done",
   problem: (row.problem as AgentProblem | null) ?? null,
@@ -788,7 +788,7 @@ export function createAgents(options: AgentsOptions) {
         [
           id,
           activity.pairingId,
-          activity.tool,
+          activity.tool ?? "",
           activity.summary,
           activity.outcome,
           activity.problem,

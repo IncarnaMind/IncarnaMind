@@ -1,6 +1,10 @@
-import { chmod, lstat, mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import type { Dirent } from "node:fs";
+import { chmod, lstat, mkdir, readdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import type { Logger } from "../core/adapters";
+import type { ConversationFileSyncItem } from "../core/agents/conversationFilesAdapter";
 import {
+  CONVERSATION_INDEX_FILE,
   CONVERSATION_LIBRARY_DIR,
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../core/agents/conversationFilesFormat";
@@ -12,12 +16,27 @@ import {
   parseManifest,
   readOwnerFileStatus,
   SYNC_CONCURRENCY,
+  toSafeSegments,
 } from "./conversationFilesIo";
+import {
+  removeManifestFile,
+  removeMirroredFolder as removeMirroredFolderSafe,
+  removeOwnedSubfolder,
+  verifySafeConversationDir,
+  verifySyncConversationDir,
+} from "./conversationFilesSafe";
 import {
   manifestReadLimit,
   type RecordedConversationDir,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
+
+export {
+  removeManifestFile,
+  removeOwnedSubfolder,
+  verifySafeConversationDir,
+  verifySyncConversationDir,
+};
 
 export type ManifestRead =
   | { readonly kind: "ok"; readonly manifest: ManifestData }
@@ -36,31 +55,50 @@ export async function writeManifest(folder: string, manifest: ManifestData): Pro
   await writeOwnerFileAtomic(join(folder, MANIFEST_FILE), JSON.stringify(manifest));
 }
 
-/**
- * Removes a mirrored folder recorded by our manifest or app-data record; removes our manifest
- * only after the folder itself is gone, leaves unowned `library/` intact, and reports an
- * existing record that cannot be opened (#4392).
- */
-export async function removeMirroredFolder(
+export function removeMirroredFolder(
   folder: string,
   recorded?: RecordedConversationDir | null,
+  options?: {
+    readonly root?: string | null;
+    readonly expectedFolder?: string | null;
+    readonly log?: Logger;
+  },
 ): Promise<void> {
-  const read = await readManifestStatus(folder, recorded?.fileCount ?? 0);
-  const ownedDir =
-    read.kind === "ok"
-      ? read.manifest.libraryDir
-      : recorded && recorded.folder === folder
-        ? recorded.libraryDir
-        : null;
-  if (!ownedDir) {
-    if (read.kind === "error") throw read.error;
-    if (read.kind === "invalid") {
-      throw new Error("Mirrored library record exists but could not be read.");
-    }
-    return;
+  return removeMirroredFolderSafe(
+    folder,
+    recorded,
+    async (dir) => {
+      const read = await readManifestStatus(dir, 0);
+      return read.kind === "ok" ? read.manifest.libraryDir : null;
+    },
+    options,
+  );
+}
+
+/** Walks `root` to clear any remaining owned conversation folders not already visited (#4392). */
+export async function clearRootConversations(
+  root: string,
+  attemptedFolders: ReadonlySet<string>,
+  persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }>,
+  deleteKey: (key: string) => Promise<void>,
+  log?: Logger,
+): Promise<unknown[]> {
+  let entries: Dirent[] = [];
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? [] : [error];
   }
-  await rm(join(folder, ownedDir), { recursive: true, force: true });
-  await rm(join(folder, MANIFEST_FILE), { recursive: true, force: true });
+  return runBatchedAll(
+    entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink()),
+    async (entry) => {
+      const child = join(root, entry.name);
+      if (attemptedFolders.has(child)) return;
+      const found = persisted.find((each) => each.entry.folder === child);
+      await removeMirroredFolder(child, found?.entry, { root, log });
+      if (found) await deleteKey(found.key);
+    },
+  );
 }
 
 export async function runBatched<T>(
@@ -141,6 +179,22 @@ export async function claimNewLibraryDir(folder: string, preferredDir?: string):
     const candidate = `${CONVERSATION_LIBRARY_FALLBACK_DIR}-${n}`;
     if (await tryCreate(candidate)) return candidate;
   }
+}
+
+/** Validates sync item paths and collects expected file and directory sets under `libraryPath`. */
+export function prepareSyncItems(items: readonly ConversationFileSyncItem[], libraryPath: string) {
+  const wantedFiles = new Set<string>([CONVERSATION_INDEX_FILE]);
+  const wantedDirs = new Set<string>();
+  const preparedItems = items.map((item) => {
+    const segments = toSafeSegments(item.relPath);
+    const normRel = segments.join("/");
+    wantedFiles.add(normRel);
+    for (let i = 1; i < segments.length; i += 1) {
+      wantedDirs.add(segments.slice(0, i).join("/"));
+    }
+    return { item, normRel, absPath: resolve(libraryPath, ...segments) };
+  });
+  return { wantedFiles, wantedDirs, preparedItems };
 }
 
 /** True when `--conversation-files` or `INCARNAMIND_CONVERSATION_FILES=1` enables mirrored Library files (#4392). */
