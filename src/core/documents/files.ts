@@ -115,6 +115,10 @@ export const parentOf = (relative: string): string => {
   return at === -1 ? "" : relative.slice(0, at);
 };
 
+/** The Node errno code on `error`, or `"UNKNOWN"` when absent. */
+export const errorCodeOf = (error: unknown): string =>
+  (error as NodeJS.ErrnoException | undefined)?.code ?? "UNKNOWN";
+
 /** The error means there is nothing at the path (or a file where a folder should be). */
 export const isGone = (error: unknown): boolean => {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -210,16 +214,19 @@ export interface WalkResult {
   unsupported: string[];
   /** Absolute paths of the folders walked, `start` included if it is one. */
   folders: string[];
+  /** Subfolders whose `readdir` failed for a reason other than being gone (e.g. `EACCES`) (#4407). */
+  unreadableDirs: { path: string; code: string }[];
 }
 
 /**
  * Lists the supported files at `start` and, if it is a folder, below it, at
  * any depth, from their metadata. Ignored names and symbolic links (which
- * could loop) are skipped; a folder that can't be listed is skipped too.
- * Rejects only if `start` itself can't be read, e.g. it is gone.
+ * could loop) are skipped; a folder that can't be listed is recorded in
+ * `unreadableDirs` so callers never mark its Documents missing.
+ * Rejects only if `start` itself can't be read, e.g. it is gone or unreadable.
  */
 export async function walk(start: string, options: WalkOptions): Promise<WalkResult> {
-  const result: WalkResult = { files: [], unsupported: [], folders: [] };
+  const result: WalkResult = { files: [], unsupported: [], folders: [], unreadableDirs: [] };
   const consider = async (path: string, stats?: Stats): Promise<void> => {
     if (options.skip?.(path)) return;
     const name = basename(path);
@@ -243,7 +250,8 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
         entries = await readdir(path);
       } catch (error) {
         if (path === start) throw error;
-        return; // a folder that can't be listed is left out
+        if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
+        return;
       }
       for (const entry of entries) {
         try {
@@ -318,6 +326,15 @@ export async function isFolder(path: string): Promise<boolean> {
     return (await stat(path)).isDirectory();
   } catch {
     return false;
+  }
+}
+
+/** Checks whether `path` is a reachable directory, absent (`gone`), or refused (`unreadable`). */
+export async function probeFolder(path: string): Promise<"ok" | "gone" | { unreadable: string }> {
+  try {
+    return (await stat(path)).isDirectory() ? "ok" : "gone";
+  } catch (error) {
+    return isGone(error) ? "gone" : { unreadable: errorCodeOf(error) };
   }
 }
 

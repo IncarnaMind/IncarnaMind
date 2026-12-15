@@ -174,7 +174,7 @@ function answerAround(
   editor: ReactNodeViewProps["editor"],
   pos: number | undefined,
 ): { answerId: string; questionId: string } | null {
-  if (pos === undefined) return null;
+  if (pos === undefined || pos < 0 || pos > editor.state.doc.content.size) return null;
   const resolved = editor.state.doc.resolve(pos);
   for (let depth = resolved.depth; depth > 0; depth--) {
     const node = resolved.node(depth);

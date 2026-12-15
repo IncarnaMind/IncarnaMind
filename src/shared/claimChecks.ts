@@ -1010,8 +1010,7 @@ function libraryInReach(
   check: ClaimCheckAttributes,
   now: Pick<ClaimCheckNow, "versions">,
 ): boolean {
-  const current = now.versions?.get(LIBRARY_FACTS);
-  if (current === undefined || check.outside !== true || isUserLibraryCheck(check)) return false;
+  if (check.outside !== true || isUserLibraryCheck(check)) return false;
   const citations = restsOn(check).filter((each) => each.documentId === LIBRARY_FACTS);
   const grantVersions = [...resultsIn(check)].flatMap((each) => [
     ...each.versions.filter((version) => version.documentId === GRANT_LIBRARY_FACTS),
@@ -1024,6 +1023,8 @@ function libraryInReach(
     check.reason === "library-unsettled" &&
     grantVersions.length > 0
   ) {
+    const current = now.versions?.get(LIBRARY_FACTS);
+    if (current === undefined) return false;
     return (
       citations.length === 0 && grantVersions.every((version) => version.contentHash === current)
     );
@@ -1035,6 +1036,8 @@ function libraryInReach(
     ),
   ]);
   if (citations.length === 0 && versions.length === 0) return false;
+  const current = now.versions?.get(LIBRARY_FACTS);
+  if (current === undefined) return false;
   return (
     citations.every(
       (each) =>

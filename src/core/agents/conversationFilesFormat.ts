@@ -15,9 +15,12 @@ export const CONVERSATION_LIBRARY_FALLBACK_DIR = "incarnamind-library";
 export const CONVERSATION_INDEX_FILE = "INDEX.txt";
 export const CONVERSATION_INDEX_REL = `${CONVERSATION_LIBRARY_DIR}/${CONVERSATION_INDEX_FILE}`;
 
-/** Exact two-line header written to every mirrored `INDEX.txt`, used to identify orphaned folders (#4392). */
-export const CONVERSATION_INDEX_HEADER =
-  "IncarnaMind Library index\nFiles below are read-only copies of the Documents and other Notes in reach. Editing them does not change the Library.";
+/** Header written to every mirrored `INDEX.txt` (#4392). */
+export const CONVERSATION_INDEX_HEADER = [
+  "IncarnaMind Library index",
+  "Files below are read-only copies of the Documents and other Notes in reach. Editing them does not change the Library.",
+  "IncarnaMind replaces this folder as a whole; any files added here are removed.",
+].join("\n");
 
 export const conversationIndexRel = (libraryDir = CONVERSATION_LIBRARY_DIR): string =>
   `${libraryDir}/${CONVERSATION_INDEX_FILE}`;

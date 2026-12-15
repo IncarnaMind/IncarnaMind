@@ -37,6 +37,7 @@ import {
   themeWindow,
   windowColour,
 } from "./appearance";
+import { watchAppFocus } from "./appFocus";
 import { showDevelopmentDockIcon, windowIcon } from "./appIcon";
 import { createAppLinkInbox } from "./appLinkInbox";
 import { closingLastWindowQuits, keptRunning, startsWithoutWindow } from "./background";
@@ -1034,22 +1035,19 @@ app.whenReady().then(async () => {
     );
   };
 
-  let appBlurred = false;
-  app.on("browser-window-blur", () => {
-    if (!BrowserWindow.getFocusedWindow()) appBlurred = true;
-  });
-  app.on("browser-window-focus", () => {
-    if (!appBlurred) return;
-    appBlurred = false;
-    refreshLoginShellEnvironments();
-  });
-  app.on("activate", () => {
-    appBlurred = false;
-    refreshLoginShellEnvironments();
-    if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
-      reopenSavedWindows();
-    }
-  });
+  watchAppFocus(
+    app,
+    () => Boolean(BrowserWindow.getFocusedWindow()),
+    () => {
+      refreshLoginShellEnvironments();
+      core?.checkWatchedFolders();
+    },
+    () => {
+      if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
+        reopenSavedWindows();
+      }
+    },
+  );
 
   // A Meeting saves what it has before the computer sleeps, and records again when it wakes.
   powerMonitor.on("suspend", () => core?.systemSleeping());

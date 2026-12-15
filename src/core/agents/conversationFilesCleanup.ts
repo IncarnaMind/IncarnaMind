@@ -5,6 +5,41 @@ import type { ConversationFilesCleaner } from "./conversationFilesReply";
 
 export { createCoreConversationFilesLifecycle } from "./conversationFilesLifecycle";
 
+export async function markPendingClearMany(
+  files: ConversationFilesCleaner | undefined,
+  conversationIds: readonly string[],
+  aborted = false,
+  log?: Logger,
+): Promise<void> {
+  if (!files?.markPendingClear || aborted || conversationIds.length === 0) return;
+  const mark = files.markPendingClear;
+  const { errors } = await clearManyCollectingFailures(
+    conversationIds,
+    (id) => mark(id),
+    CLEAR_CONCURRENCY,
+  );
+  if (errors.length > 0) {
+    const first = errors[0];
+    log?.warn("agents.conversationFiles.markPendingClearFailed", {
+      error: first instanceof Error ? first.name : "unknown",
+    });
+  }
+}
+
+export function markPairingPendingClear(
+  db: Database,
+  files: ConversationFilesCleaner | undefined,
+  pairingId: string,
+  aborted = false,
+  log?: Logger,
+): Promise<void> {
+  if (!files?.markPendingClear || aborted) return Promise.resolve();
+  const ids = db
+    .all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId])
+    .map((row) => row.id);
+  return markPendingClearMany(files, ids, aborted, log);
+}
+
 export function clearPairingConversationFiles(
   db: Database,
   files: ConversationFilesCleaner | undefined,
@@ -80,6 +115,7 @@ export async function clearPairingAfterStop(
   skip?: boolean,
 ): Promise<void> {
   if (skip) return;
+  await markPairingPendingClear(db, files, pairingId, aborted, log);
   try {
     await clearPairingConversationFiles(db, files, pairingId, aborted);
   } catch (error) {
@@ -159,6 +195,7 @@ export function conversationFilesCleanup(
       }
       let failedIds: string[] = [];
       if (files && !lifetime?.aborted && deletedIds.length > 0) {
+        await markPendingClearMany(files, deletedIds, lifetime?.aborted, log);
         const res = await clearManyCollectingFailures(deletedIds, (id) => files.clear(id));
         failedIds = res.failedIds;
         if (res.errors.length > 0) {
@@ -179,6 +216,8 @@ export function conversationFilesCleanup(
       }
     },
     clearConversationFiles: (): Promise<void> => files?.clearAll() ?? Promise.resolve(),
+    markPairingConversationFilesPendingClear: (pairingId: string): Promise<void> =>
+      markPairingPendingClear(db, files, pairingId, lifetime?.aborted, log),
     clearPairingConversationFiles: (pairingId: string): Promise<void> =>
       clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted),
     clearMindConversationFiles: (mindId: string): Promise<void> =>

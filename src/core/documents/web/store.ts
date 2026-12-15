@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { WebPageInfo, WebPageLook, WebPageLookFailure, WebPageOrigin } from "../../api";
 import type { Database } from "../../storage";
 
-interface WebPageRow {
+export interface WebPageRow {
   content_hash: string;
   address: string;
   site_name: string;
@@ -80,15 +80,8 @@ function lookOf(row: WebPageRow): WebPageLook | null {
   }
 }
 
-/** As last fetched; null for a Document that isn't a web page. */
-export function webPageInfo(db: Database, documentId: string): WebPageInfo | null {
-  const rows = db.all<WebPageRow>(
-    `SELECT content_hash, address, site_name, author, published, fetched_at, pictures_left_out,
-       origin, look_status, look_hash, look_saved_at, look_failure
-     FROM web_pages
-     WHERE document_id = ? AND deleted_at IS NULL ORDER BY fetched_at DESC, rowid DESC`,
-    [documentId],
-  );
+/** Builds a Document's `WebPageInfo` from its live `web_pages` rows ordered newest first. */
+export function webPageFromRows(rows: readonly WebPageRow[]): WebPageInfo | null {
   const latest = rows[0];
   if (!latest) return null;
   return {
@@ -102,6 +95,18 @@ export function webPageInfo(db: Database, documentId: string): WebPageInfo | nul
     picturesLeftOut: latest.pictures_left_out,
     look: lookOf(latest),
   };
+}
+
+/** As last fetched; null for a Document that isn't a web page. */
+export function webPageInfo(db: Database, documentId: string): WebPageInfo | null {
+  const rows = db.all<WebPageRow>(
+    `SELECT content_hash, address, site_name, author, published, fetched_at, pictures_left_out,
+       origin, look_status, look_hash, look_saved_at, look_failure
+     FROM web_pages
+     WHERE document_id = ? AND deleted_at IS NULL ORDER BY fetched_at DESC, rowid DESC`,
+    [documentId],
+  );
+  return webPageFromRows(rows);
 }
 
 export function recordLook(
