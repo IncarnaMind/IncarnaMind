@@ -1,10 +1,11 @@
 import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
+  capture,
   createDataFolder,
   dismissChatSetup,
   expectInputRows,
@@ -50,6 +51,51 @@ test.afterEach(async () => {
 
 const nextRun = (mode: string) => writeFile(join(bin, "mode"), mode);
 const group = (window: Page) => window.locator('[data-testid="tab-group"][data-focused]');
+const CAPTURING =
+  Boolean(process.env.INCARNAMIND_SCREENSHOTS) || process.env.INCARNAMIND_KEEP_ARTIFACTS === "1";
+
+async function setTheme(window: Page, appearance: "light" | "dark"): Promise<void> {
+  await window.evaluate(
+    (theme) =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+        device: { appearance: theme },
+      }),
+    appearance,
+  );
+  await expect
+    .poll(() =>
+      window.evaluate(() => document.documentElement.getAttribute("data-theme") ?? "light"),
+    )
+    .toBe(appearance);
+}
+
+async function captureState(
+  app: ElectronApplication,
+  window: Page,
+  state: string,
+  beforeShot?: () => Promise<void>,
+  afterShot?: () => Promise<void>,
+): Promise<void> {
+  if (!CAPTURING) return;
+  for (const [sizeName, width, height] of [
+    ["wide", 1440, 900],
+    ["narrow", 900, 760],
+  ] as const) {
+    await setWindowSize(app, window, width, height);
+    for (const lang of ["en", "zh-CN"] as const) {
+      await setLanguage(window, lang);
+      for (const theme of ["light", "dark"] as const) {
+        await setTheme(window, theme);
+        if (beforeShot) await beforeShot();
+        await capture(window, `${state}-${sizeName}-${theme}-${lang}`);
+        if (afterShot) await afterShot();
+      }
+    }
+  }
+  await setTheme(window, "light");
+  await setLanguage(window, "en");
+  await setWindowSize(app, window, 1440, 900);
+}
 
 async function open(window: Page, mindId: string) {
   await openFromAllByKey(window, `mind:${mindId}`);
@@ -57,7 +103,7 @@ async function open(window: Page, mindId: string) {
 }
 
 test("the Note's box names the AI, switches between two connected programs, and keeps model and mode across restart (#4442)", async () => {
-  test.setTimeout(150_000);
+  test.setTimeout(CAPTURING ? 300_000 : 180_000);
   const launch = () =>
     launchApp(dataDir, {
       home,
@@ -68,6 +114,7 @@ test("the Note's box names the AI, switches between two connected programs, and 
 
   let { app, window } = await launch();
   await acceptPlainTextKeys(window);
+  let folderId = "";
   let noteAId = "";
   let noteBId = "";
   try {
@@ -75,7 +122,7 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await setWindowSize(app, window, 1440, 900);
 
     // Connect Claude Code alone first.
-    const folderId = await window.evaluate(async () => {
+    folderId = await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const folder = await bridge.createLibraryGroup({ name: "Harbour", description: "" });
       await bridge.setAgentsEnabled(true);
@@ -108,6 +155,7 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expect(box.getByTestId("note-ask-model")).toHaveCount(0);
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveCount(0);
     await expectInputRows(box);
+    await captureState(app, window, "01-one-program-never-run");
 
     // Run once on Claude Code: model and mode appear; choose Haiku 5.5 and On its own.
     await nextRun("explain");
@@ -131,6 +179,24 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expect(modesMenu).toBeVisible();
     await pointAndClick(window, modesMenu.getByTestId("note-ask-mode-auto"));
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("On its own");
+  } finally {
+    await app.close();
+  }
+
+  // Restart with one program: saved model and mode show before any request runs in this start.
+  ({ app, window } = await launch());
+  await acceptPlainTextKeys(window);
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await open(window, noteAId);
+    const box = group(window).getByTestId("note-ask-box");
+    await expect(box.getByTestId("note-ask-agent-only")).toHaveText("Claude Code", {
+      timeout: 15_000,
+    });
+    await expect(box.getByTestId("note-ask-model")).toHaveText("Haiku 5.5");
+    await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("On its own");
+    await expectInputRows(box);
+    await captureState(app, window, "02-one-program-restarted");
 
     // Connect a second program (Codex) for the same folder: AI name becomes a switcher button.
     // Newly connected, Codex comes first and has never run: shows its name alone, no model/mode.
@@ -169,6 +235,23 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expect(box.getByTestId("note-ask-model")).toHaveText("Haiku 5.5");
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("On its own");
     await expectInputRows(box);
+    await captureState(app, window, "03-two-programs-closed");
+    await captureState(
+      app,
+      window,
+      "04-two-programs-menu-open",
+      async () => {
+        await pointAndClick(
+          window,
+          group(window).getByTestId("note-ask-box").getByTestId("note-ask-agent"),
+        );
+        await expect(window.getByTestId("note-ask-agents")).toBeVisible();
+      },
+      async () => {
+        await window.keyboard.press("Escape");
+        await expect(window.getByTestId("note-ask-agents")).toBeHidden();
+      },
+    );
 
     // Start a long-running request on Claude Code in noteA: both name and model are disabled here.
     await nextRun("wait");
@@ -180,6 +263,7 @@ test("the Note's box names the AI, switches between two connected programs, and 
     });
     await expect(box.getByTestId("note-ask-agent")).toBeDisabled();
     await expect(box.getByTestId("note-ask-model")).toBeDisabled();
+    await captureState(app, window, "05-request-running");
 
     // Check Simplified Chinese labels while running.
     await setLanguage(window, "zh-CN");
