@@ -286,6 +286,7 @@ export interface MeetingNotesTurn {
   startedAtMs: number;
   finishedAtMs: number;
   firstWordsMs: number | null;
+  firstDraftMs: number | null;
   landedResultMs: number | null;
   conversationId: string | null;
   turnId: string | null;
@@ -306,6 +307,7 @@ export async function runMeetingNotesTurn(options: {
   const { host, pairing, timeoutMs } = options;
   const t0 = Date.now();
   let firstWordsMs: number | null = null;
+  let firstDraftMs: number | null = null;
   let landedResultMs: number | null = null;
   let model: string | null = null;
   const errors: string[] = [];
@@ -317,6 +319,7 @@ export async function runMeetingNotesTurn(options: {
     resolveDone = resolve;
   });
   const buffered: { ev: NoteTurnEvent; atMs: number }[] = [];
+  const bufferedDrafts: { ev: import("../../src/core/api").NoteDraftEvent; atMs: number }[] = [];
 
   const answerQuestions = (ev: NoteTurnEvent) => {
     for (const q of ev.questions) {
@@ -327,12 +330,21 @@ export async function runMeetingNotesTurn(options: {
       });
     }
   };
+  const processDraft = (ev: import("../../src/core/api").NoteDraftEvent, atMs: number) => {
+    if (firstDraftMs !== null || ev.kind !== "delta" || ev.mindId !== options.mindId) return;
+    if (activeConversationId && !ev.draftId.startsWith(`${activeConversationId}:`)) return;
+    firstDraftMs = Math.max(0, atMs - t0);
+  };
   const processEvent = (ev: NoteTurnEvent, atMs: number) => {
     if (ev.turnId !== activeTurnId) return;
     if (firstWordsMs === null && ev.reply.trim().length > 0) {
       firstWordsMs = Math.max(0, atMs - t0);
     }
-    if (landedResultMs === null && ev.doing?.kind === "landed" && ev.doing.what === "written") {
+    if (
+      landedResultMs === null &&
+      ((ev.doing?.kind === "landed" && ev.doing.what === "written") ||
+        (ev.state === "landed" && ev.applied.some((c) => c.mindId === options.mindId)))
+    ) {
       landedResultMs = Math.max(0, atMs - t0);
     }
     answerQuestions(ev);
@@ -349,6 +361,16 @@ export async function runMeetingNotesTurn(options: {
     }
     processEvent(ev, now);
   });
+  const unsubDraft = host.onNoteDraft
+    ? await host.onNoteDraft((ev) => {
+        const now = Date.now();
+        if (!activeConversationId) {
+          bufferedDrafts.push({ ev, atMs: now });
+          return;
+        }
+        processDraft(ev, now);
+      })
+    : null;
 
   try {
     const start = await host.askInNote({
@@ -364,6 +386,8 @@ export async function runMeetingNotesTurn(options: {
     } else {
       activeConversationId = start.conversationId;
       activeTurnId = start.turnId;
+      for (const item of bufferedDrafts) processDraft(item.ev, item.atMs);
+      bufferedDrafts.length = 0;
       for (const item of buffered) processEvent(item.ev, item.atMs);
       buffered.length = 0;
       const nowEv = await host.noteTurnNow(start.conversationId);
@@ -393,11 +417,13 @@ export async function runMeetingNotesTurn(options: {
     errors.push(err instanceof Error ? err.message : String(err));
   } finally {
     unsub();
+    unsubDraft?.();
   }
   return {
     startedAtMs: t0,
     finishedAtMs: Date.now(),
     firstWordsMs,
+    firstDraftMs,
     landedResultMs,
     conversationId: activeConversationId,
     turnId: activeTurnId,

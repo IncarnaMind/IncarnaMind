@@ -270,6 +270,7 @@ async function runOneLength(options: {
         startedAtMs: turn.startedAtMs,
         finishedAtMs: turn.finishedAtMs,
         firstWordsMs: turn.firstWordsMs,
+        firstDraftMs: turn.firstDraftMs,
         landedResultMs: turn.landedResultMs,
         wireEvents: (turnWire as unknown as WireEvent[]).filter(
           (ev) => ev.mode === "note" && ev.tsMs <= turn.finishedAtMs + 50,

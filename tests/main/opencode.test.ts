@@ -275,12 +275,13 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     ).toBe(true);
   });
 
-  // protects=mergeOpenCodeConfig preserves all User keys in inherited OPENCODE_CONFIG_CONTENT (permission string/object, permissions array, provider, model, mcp, instructions) while adding exact IncarnaMind Tool allow rules without prefix-globbing User lookalike servers, and rejects invalid JSON or non-objects cleanly; fails_when=User permission/provider settings are dropped, a prefix-lookalike server deny rule is overridden, or invalid JSON is silently overwritten
+  // protects=mergeOpenCodeConfig preserves all User keys in inherited OPENCODE_CONFIG_CONTENT (permission string/object, permissions array, provider, model, mcp, instructions) while adding exact IncarnaMind Tool allow rules without prefix-globbing User lookalike servers, gates start_writing behind filesMode, and rejects invalid JSON or non-objects cleanly; fails_when=User permission/provider settings are dropped, start_writing leaks with filesMode off, a prefix-lookalike server deny rule is overridden, or invalid JSON is silently overwritten
   it("merges inherited OPENCODE_CONFIG_CONTENT preserving User rules and fails on invalid JSON", () => {
+    const defaultTools = AGENT_TOOLS.filter((tool) => tool !== "start_writing");
     const exactToolMap = Object.fromEntries(
-      AGENT_TOOLS.map((tool) => [`incarnamind_note_${tool}`, "allow"]),
+      defaultTools.map((tool) => [`incarnamind_note_${tool}`, "allow"]),
     );
-    const exactToolRules = AGENT_TOOLS.map((tool) => ({
+    const exactToolRules = defaultTools.map((tool) => ({
       action: `incarnamind_note_${tool}`,
       resource: "*",
       effect: "allow" as const,
@@ -400,6 +401,24 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     ]);
     expect(effectiveActionEffect(mergedRules, "incarnamind_note_x_read_mind")).toBe("deny");
     expect(effectiveActionEffect(mergedRules, "incarnamind_note_read_mind")).toBe("allow");
+    expect(mergedRules.some((r) => r.action === "incarnamind_note_start_writing")).toBe(false);
+
+    // filesMode=true adds incarnamind_note_start_writing; filesMode=false leaves config identical to main.
+    const mergedFiles = mergeOpenCodeConfig(
+      undefined,
+      "incarnamind_note",
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    expect(mergedFiles.kind).toBe("ok");
+    const filesRules = (
+      JSON.parse(mergedFiles.kind === "ok" ? mergedFiles.content : "{}") as {
+        permissions: { action: string; resource: string; effect: string }[];
+      }
+    ).permissions;
+    expect(filesRules.some((r) => r.action === "incarnamind_note_start_writing")).toBe(true);
 
     // Invalid JSON or non-plain-object fails closed.
     for (const bad of ["{not json", "[]", '"hello"', "42", "null", "true"]) {
@@ -470,7 +489,7 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     });
     expect(parsedV2.permissions).toEqual([
       { action: "*", resource: "*", effect: "ask" },
-      ...AGENT_TOOLS.map((tool) => ({
+      ...AGENT_TOOLS.filter((tool) => tool !== "start_writing").map((tool) => ({
         action: `incarnamind_note_${tool}`,
         resource: "*",
         effect: "allow",

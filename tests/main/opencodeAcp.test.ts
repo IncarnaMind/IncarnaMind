@@ -180,11 +180,13 @@ const SERVER = {
   env: { INCARNAMIND_AGENT_TOKEN: TOKEN, INCARNAMIND_AGENT_SOCKET: "/tmp/oc.sock" },
 };
 const INSTRUCTIONS = "You are asked from a Note in IncarnaMind.";
+const DEFAULT_OPENCODE_TOOLS = AGENT_TOOLS.filter((tool) => tool !== "start_writing");
 
 function converse({
   answer = async () => "once" as NoteAnswer,
   resume = false,
   model,
+  conversationFiles,
   signal = new AbortController().signal,
   meanwhile,
   runMs,
@@ -205,6 +207,7 @@ function converse({
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
   resume?: boolean;
   model?: string;
+  conversationFiles?: boolean;
   signal?: AbortSignal;
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
@@ -259,6 +262,7 @@ function converse({
     ...(onOutputTruncated && { onOutputTruncated }),
     conversation: { key: KEY, sessionId: "session-1", resume },
     ...(model !== undefined && { model }),
+    ...(conversationFiles && { conversationFiles: true }),
     listModels: true,
     progress: (step) => steps.push(step),
     started: () => {
@@ -336,11 +340,14 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     });
     expect(config.instructions).toHaveLength(1);
     expect(config.permissions).toEqual(
-      AGENT_TOOLS.map((tool) => ({
+      DEFAULT_OPENCODE_TOOLS.map((tool) => ({
         action: `incarnamind_note_${tool}`,
         resource: "*",
         effect: "allow",
       })),
+    );
+    expect(config.permissions.some((p) => p.action === "incarnamind_note_start_writing")).toBe(
+      false,
     );
     expect(config.share).toBe("disabled");
     expect(config.update).toBe("disable");
@@ -1269,10 +1276,14 @@ rl.on("line", (line) => {
     expect(acpMerged.permission).toMatchObject({
       bash: "ask",
       edit: "ask",
-      ...Object.fromEntries(AGENT_TOOLS.map((tool) => [`incarnamind_note_${tool}`, "allow"])),
+      ...Object.fromEntries(
+        DEFAULT_OPENCODE_TOOLS.map((tool) => [`incarnamind_note_${tool}`, "allow"]),
+      ),
     });
+    expect("incarnamind_note_start_writing" in (acpMerged.permission ?? {})).toBe(false);
     expect("incarnamind_note_*" in (acpMerged.permission ?? {})).toBe(false);
     expect(debugMerged.permission).toEqual(acpMerged.permission);
+    expect("incarnamind_note_start_writing" in (debugMerged.permission ?? {})).toBe(false);
     expect(acpMerged.provider).toEqual({ custom: { baseURL: "https://custom.example" } });
     expect(debugMerged.provider).toEqual(acpMerged.provider);
     expect("snapshot" in acpMerged).toBe(false);
@@ -1281,6 +1292,54 @@ rl.on("line", (line) => {
     expect(debugMerged.mcp?.servers?.incarnamind_note).toBeUndefined();
     expect(debugArgs.configContent).not.toContain("{file:");
     expect(debugArgs.configContent).not.toContain(TOKEN);
+
+    // With conversationFiles on, start_writing is allowed in acp config, permissions, and debug agents.
+    const filesRun = converse({ conversationFiles: true });
+    expect(await filesRun.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    const acpFilesEnv = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
+      OPENCODE_CONFIG_CONTENT: string | null;
+    };
+    const debugFilesArgs = JSON.parse(await readFile(join(bin, "debug-args.json"), "utf8")) as {
+      configContent: string | null;
+    };
+    const acpFilesMerged = JSON.parse(acpFilesEnv.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+      permission?: Record<string, unknown>;
+    };
+    const debugFilesMerged = JSON.parse(debugFilesArgs.configContent ?? "{}") as {
+      permission?: Record<string, unknown>;
+    };
+    expect(acpFilesMerged.permission).toMatchObject({
+      bash: "ask",
+      edit: "ask",
+      ...Object.fromEntries(AGENT_TOOLS.map((tool) => [`incarnamind_note_${tool}`, "allow"])),
+    });
+    expect(acpFilesMerged.permission?.incarnamind_note_start_writing).toBe("allow");
+    expect(debugFilesMerged.permission).toEqual(acpFilesMerged.permission);
+    expect(debugFilesMerged.permission?.incarnamind_note_start_writing).toBe("allow");
+
+    // Without inherited permission map, default permissions array also adds start_writing only when conversationFiles is on.
+    delete shell.OPENCODE_CONFIG_CONTENT;
+    const filesArrayRun = converse({ conversationFiles: true });
+    expect(await filesArrayRun.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    const acpArrayEnv = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
+      OPENCODE_CONFIG_CONTENT: string | null;
+    };
+    const debugArrayArgs = JSON.parse(await readFile(join(bin, "debug-args.json"), "utf8")) as {
+      configContent: string | null;
+    };
+    const acpArrayCfg = JSON.parse(acpArrayEnv.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+      permissions: { action: string; resource: string; effect: string }[];
+    };
+    const debugArrayCfg = JSON.parse(debugArrayArgs.configContent ?? "{}") as {
+      permissions: { action: string; resource: string; effect: string }[];
+    };
+    const expectedAllPermissions = AGENT_TOOLS.map((tool) => ({
+      action: `incarnamind_note_${tool}`,
+      resource: "*",
+      effect: "allow",
+    }));
+    expect(acpArrayCfg.permissions).toEqual(expectedAllPermissions);
+    expect(debugArrayCfg.permissions).toEqual(expectedAllPermissions);
   });
 
   // protects=invalid inherited OPENCODE_CONFIG_CONTENT aborts with bad-config and one warning before spawning acp or debug agents; fails_when=invalid JSON still spawns OpenCode or silently overwrites the User's setting
