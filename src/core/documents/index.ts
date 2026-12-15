@@ -166,7 +166,7 @@ import {
 } from "./search";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
-import { refreshDocumentSnapshot } from "./snapshotRefresh";
+import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
@@ -1871,6 +1871,7 @@ export function createDocuments(options: DocumentsOptions) {
     scansAtOnce: options.scansAtOnce,
     onStart(job, warm) {
       reading.started(job.documentId, warm);
+      observedVersions.noteStart(job.documentId);
       const row = find(job.documentId);
       if (row?.status !== "queued") return undefined;
       setStatus(job.documentId, "extracting");
@@ -1964,19 +1965,17 @@ export function createDocuments(options: DocumentsOptions) {
       heads.delete(job.documentId);
       const recorded = record(job, result);
       if (recorded === undefined) return; // deleted, or queued again, while processing
-      if (
-        result.outcome !== "stopped" &&
-        (result.outcome !== "ready" ||
-          queuedSnapshotHash.get(job.documentId) === result.contentHash)
-      ) {
-        queuedSnapshotHash.delete(job.documentId);
-      }
       const { status, replaced } = recorded;
+      // Any vectors from an earlier processing went with the old Passages.
+      if (replaced) vectors.removeDocument(job.documentId);
+      const rereadPriority = observedVersions.rereadPriority(job, result);
+      if (rereadPriority !== null) {
+        process(job.documentId, rereadPriority, true);
+        return;
+      }
       if (result.outcome === "ready" && !scanned) {
         reading.processed(job.documentId, job.kind, result.size, status === "ready");
       }
-      // Any vectors from an earlier processing went with the old Passages.
-      if (replaced) vectors.removeDocument(job.documentId);
       if (result.outcome === "file-unreadable") {
         if (find(job.documentId)?.path !== job.file) {
           // The file moved while it was being read: read it where it is now.
@@ -2044,8 +2043,21 @@ export function createDocuments(options: DocumentsOptions) {
     },
   });
 
-  /** Hash last queued by `refreshSnapshot` per Document, so a duplicate refresh doesn't restart it. */
-  const queuedSnapshotHash = new Map<string, string>();
+  const observedVersions = createObservedVersionTracker({
+    stateOf: (id) => processor.stateOf(id),
+    prioritize: (id) => processor.prioritize(id),
+    markQueuedIfNeeded: (id) => {
+      const row = find(id);
+      if (!row || (row.status === "queued" && row.failure_reason === null)) return;
+      db.run(
+        `UPDATE documents SET status = 'queued', failure_reason = NULL, failure_message = NULL,
+           updated_at = ? WHERE id = ?`,
+        [now(), id],
+      );
+      announce(id);
+    },
+    process,
+  });
   /** Documents whose metadata job didn't read their metadata this session (see `readNextMetadata`). */
   const metadataSkipped = new Set<string>();
   /** Whether a metadata job is queued or under way: there is at most one. */
@@ -2099,9 +2111,10 @@ export function createDocuments(options: DocumentsOptions) {
    * paused Linked folder's Documents wait, queued, until it is resumed. A
    * failure recorded with it is forgotten: the result decides again.
    */
-  function process(id: string, priority = false): void {
+  function process(id: string, priority = false, keepObserved = false): void {
     const row = find(id);
     if (!row) return;
+    if (!keepObserved) observedVersions.forget(id);
     processor.cancel(id);
     if (row.status !== "queued" || row.failure_reason !== null) {
       db.run(
@@ -2350,15 +2363,17 @@ export function createDocuments(options: DocumentsOptions) {
     localOnly: () => options.localOnly?.() ?? false,
     readsTimedByWriter: options.readsTimedByWriter,
     hooks: {
-      process: (id, changed) => {
+      process: (id, changed, contentHash) => {
         const row = changed ? find(id) : undefined;
         const ownTranscript =
           row?.kind === "transcript" &&
           row.source_kind === "data-folder" &&
           row.meeting_mind_id !== null;
-        process(id, ownTranscript);
+        if (contentHash !== undefined) observedVersions.schedule(id, contentHash, ownTranscript);
+        else process(id, ownTranscript);
       },
-      stillQueued: (id) => {
+      stillQueued: (id, contentHash) => {
+        if (contentHash !== undefined) observedVersions.noteInFlight(id, contentHash, false);
         if (find(id)?.status === "queued" && !processor.has(id)) process(id);
       },
       announce,
@@ -3748,8 +3763,8 @@ export function createDocuments(options: DocumentsOptions) {
           stat: options.linkedFolders.stat,
           find,
           hasJob: (documentId) => processor.has(documentId),
-          queuedHash: queuedSnapshotHash,
-          process,
+          scheduleObserved: observedVersions.schedule,
+          noteInFlight: observedVersions.noteInFlight,
           announce,
         },
         id,

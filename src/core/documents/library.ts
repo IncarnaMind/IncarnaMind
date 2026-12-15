@@ -42,7 +42,6 @@ import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 import type {
   DocumentKind,
   LinkedFolder,
-  LinkedFolderLayout,
   LinkedFolderPreview,
   LinkedFolderStatus,
   SkippedFile,
@@ -74,6 +73,7 @@ import {
   unknownKindReason,
   walk,
 } from "./files";
+import { suggestLayout, topmostPaths } from "./libraryHelpers";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 import type { FolderWatcher, WatchFolder } from "./watcher";
 
@@ -169,42 +169,20 @@ const FOLDER_COLUMNS =
 /** Statuses of a Document once processing has finished with it. */
 const PROCESSED = "('ready', 'no-text', 'failed')";
 
-/** A folder is laid out flat when this share of its folders with files hold exactly one. */
-const FLAT_SHARE = 0.9;
-/**
- * …and there are at least this many such folders: a big, Zotero-like
- * library. A small one keeps its folders, which the User made on purpose.
- */
-const FLAT_MIN_FOLDERS = 20;
+export { suggestLayout };
 
 /** How often Linked folders' progress reaches the UI, at most. */
 const PROGRESS_INTERVAL_MS = 250;
 
-/**
- * The layout a Linked folder gets: flat when nearly every folder in it that
- * holds supported files holds exactly one, as in Zotero's storage folder
- * (storage/<KEY>/paper.pdf). Takes the files' paths relative to it.
- */
-export function suggestLayout(relatives: Iterable<string>): LinkedFolderLayout {
-  const perFolder = new Map<string, number>();
-  for (const relative of relatives) {
-    const parent = parentOf(relative);
-    if (parent !== "") perFolder.set(parent, (perFolder.get(parent) ?? 0) + 1);
-  }
-  if (perFolder.size < FLAT_MIN_FOLDERS) return "tree";
-  const single = [...perFolder.values()].filter((count) => count === 1).length;
-  return single / perFolder.size >= FLAT_SHARE ? "flat" : "tree";
-}
-
 /** What the library needs from the rest of the Documents module. */
 export interface LibraryHooks {
   /** Processing is due (a new file, or a new version): queue it, unless its Linked folder is paused. */
-  process(documentId: string, changed?: boolean): void;
+  process(documentId: string, changed?: boolean, contentHash?: string): void;
   /**
    * A Document found queued, its file still the version it was: queue it if its job was dropped.
    * A job still queued, waiting its turn in the scan lane or under way keeps its place.
    */
-  stillQueued(documentId: string): void;
+  stillQueued(documentId: string, contentHash?: string): void;
   /** Push a Document's current state. */
   announce(documentId: string): void;
   /** A new Document was stored and announced; its processing isn't queued yet. */
@@ -761,12 +739,17 @@ export function createLibrary(options: LibraryOptions) {
    * its size or modified time changed. Returns false if it turned out to be
    * gone after all.
    */
-  async function checkKnown(row: FileRow, file: Found, changes: Changes): Promise<boolean> {
+  async function checkKnown(
+    row: FileRow,
+    file: Found,
+    changes: Changes,
+    explicitPath = false,
+  ): Promise<boolean> {
     const place = placeOf(row.path, file.owner);
     const placeChanged = placeDiffers(row, place);
     const unchanged = row.size === file.size && row.file_mtime_ms === file.mtimeMs;
     // A placeholder isn't read: what was indexed of it stands.
-    if (file.onlineOnly || unchanged) {
+    if (file.onlineOnly || (unchanged && !explicitPath)) {
       // Back after being out of reach, or unreadable: it can be opened again, or still waits.
       if (row.file_status !== "available" && !file.onlineOnly && !(await canOpen(row.path))) {
         setFileStatus(row, "unavailable", changes);
@@ -826,8 +809,10 @@ export function createLibrary(options: LibraryOptions) {
     }
     if (placeChanged) noteMoved(row, place, changes);
     // A new version is processed; its text replaces the old one's in search once indexed.
-    if (newVersion) hooks.process(row.id, true);
-    else if (current.status === "queued") hooks.stillQueued(row.id);
+    if (newVersion) hooks.process(row.id, true, hashed.contentHash);
+    else if (current.status === "queued" || current.status === "extracting") {
+      hooks.stillQueued(row.id, hashed.contentHash);
+    }
     return true;
   }
 
@@ -1287,7 +1272,7 @@ export function createLibrary(options: LibraryOptions) {
       const whole = request.all || request.folders.has(row.id);
       const parts = whole
         ? [row.path]
-        : topmost(
+        : topmostPaths(
             [...request.paths].filter(
               (path) => isInside(row.path, path) && ownerOf(path, linked)?.id === row.id,
             ),
@@ -1408,7 +1393,9 @@ export function createLibrary(options: LibraryOptions) {
       const file = found.get(row.path);
       found.delete(row.path);
       if (closed) return;
-      if (!file || !(await checkKnown(row, file, changes))) removed.push(row);
+      if (!file || !(await checkKnown(row, file, changes, request.paths.has(row.path)))) {
+        removed.push(row);
+      }
     }
 
     // New files, newest first. Files modified at the same moment (a file system
@@ -1460,14 +1447,6 @@ export function createLibrary(options: LibraryOptions) {
       await gone(row, owner, changes);
     }
     finish(changes, scanned);
-  }
-
-  /** The paths not inside another of them. */
-  function topmost(paths: string[]): string[] {
-    const sorted = [...new Set(paths)].sort((a, b) => a.length - b.length);
-    const kept: string[] = [];
-    for (const path of sorted) if (!kept.some((each) => isInside(each, path))) kept.push(path);
-    return kept;
   }
 
   // --- Trying again -----------------------------------------------------------
@@ -1992,7 +1971,7 @@ export function createLibrary(options: LibraryOptions) {
           };
           const existing = documentAt(real);
           if (existing) {
-            if (!(await checkKnown(existing, file, changes))) {
+            if (!(await checkKnown(existing, file, changes, true))) {
               await gone(existing, owner, changes);
               results.push({ skipped: "unreadable" });
             } else {
