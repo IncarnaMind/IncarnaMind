@@ -251,7 +251,13 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
     agentSkillFiles: createAgentSkillFiles(),
     ...(rest.ownAi && {
       conversationFilesStore: createConversationFilesStore({
-        folderOf: (key) => rest.ownAi?.folder?.(key) ?? null,
+        folderOf: async (key) => {
+          const given = await rest.ownAi?.folder?.(key);
+          if (given) return given;
+          const dir = join(dataDir, "conversations", key);
+          mkdirSync(dir, { recursive: true });
+          return dir;
+        },
         conversationsRoot: () => null,
         stateFile: join(dataDir, "conversation-files-dirs.json"),
       }),
