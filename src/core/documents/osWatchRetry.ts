@@ -1,8 +1,9 @@
 /**
  * Bounded OS-watch retry and replacement-inode lifecycle helper for `fsWatchFolder` (#4407).
- * Keeps the sweep scheduler running when `openOsWatch` fails, backs off retries exponentially up
- * to `OS_RETRY_MAX_MS`, skips retries while the folder or a subfolder is known unreadable, and
- * re-arms immediately once a clean sweep observes readability or a replaced root inode.
+ * Keeps the sweep scheduler running when `openOsWatch` fails, pauses retries while the folder or a
+ * subfolder is known unreadable, backs off repeating faults exponentially up to `OS_RETRY_MAX_MS`
+ * (resetting after a live event or `OS_RETRY_MAX_MS` of healthy watching), and re-arms at once on
+ * a clean sweep after unreadability or a replaced root inode.
  */
 import { lstat, readdir } from "node:fs/promises";
 import { errorCodeOf, isGone } from "./files";
@@ -28,10 +29,17 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
   let closeHandle: (() => void) | undefined;
   let active = false;
   let watchedRootId: string | null = null;
+  let lastRootId: string | null = null;
+  let armedAt = 0;
+  let quickFaults = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let probeGen = 0;
+  let probing = false;
   let retryMs = initialRetryMs;
 
   const clearRetry = () => {
+    probeGen += 1;
+    probing = false;
     if (!retryTimer) return;
     clearTimeout(retryTimer);
     retryTimer = undefined;
@@ -45,17 +53,23 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
   };
 
   const scheduleRetry = () => {
-    if (opts.isClosed() || active || retryTimer || opts.isKnownUnreadable()) return;
+    if (opts.isClosed() || active || retryTimer || probing || opts.isKnownUnreadable()) return;
     const delay = retryMs;
     retryMs = Math.min(OS_RETRY_MAX_MS, retryMs * 2);
+    const gen = ++probeGen;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
-      if (opts.isClosed() || active || opts.isKnownUnreadable()) return;
+      if (gen !== probeGen || opts.isClosed() || active || opts.isKnownUnreadable()) return;
+      probing = true;
       void readdir(opts.root).then(
         () => {
+          if (gen !== probeGen) return;
+          probing = false;
           if (!opts.isClosed() && !active && !opts.isKnownUnreadable()) arm();
         },
         (error: unknown) => {
+          if (gen !== probeGen) return;
+          probing = false;
           if (opts.isClosed()) return;
           if (isGone(error)) opts.onProbeGone();
           else opts.onProbeUnreadable(errorCodeOf(error));
@@ -67,6 +81,13 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
 
   const onError = (error: unknown) => {
     if (opts.isClosed()) return;
+    if (watchedRootId !== null) lastRootId = watchedRootId;
+    if (Date.now() - armedAt >= OS_RETRY_MAX_MS) {
+      retryMs = initialRetryMs;
+      quickFaults = 1;
+    } else {
+      quickFaults += 1;
+    }
     disarm();
     const code = errorCodeOf(error);
     if (code !== "UNKNOWN" && code !== "ENOENT" && code !== "ENOTDIR") {
@@ -79,13 +100,15 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
     if (opts.isClosed() || active) return;
     clearRetry();
     active = true;
+    armedAt = Date.now();
     watchedRootId = knownRootId ?? null;
     if (!knownRootId) {
       void lstat(opts.root)
         .then((info) => {
-          if (!opts.isClosed() && active && info.isDirectory()) {
-            watchedRootId = `${info.dev}:${info.ino}`;
-          }
+          if (opts.isClosed() || !info.isDirectory()) return;
+          const id = `${info.dev}:${info.ino}`;
+          if (active) watchedRootId = id;
+          else if (lastRootId === null) lastRootId = id;
         })
         .catch(() => undefined);
     }
@@ -95,6 +118,7 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
       (filename) => {
         if (opts.isClosed()) return;
         retryMs = initialRetryMs;
+        quickFaults = 0;
         opts.onEvent(filename);
       },
       onError,
@@ -107,13 +131,22 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
     clearRetry,
     isActive: () => active,
     onCleanSweep(rootId: string) {
-      retryMs = initialRetryMs;
       if (!active) {
+        const sameRoot = lastRootId === null || lastRootId === rootId;
+        if ((retryTimer || probing) && quickFaults >= 2 && sameRoot) return;
+        retryMs = initialRetryMs;
+        if (!sameRoot || (!retryTimer && !probing)) quickFaults = 0;
         arm(rootId);
       } else if (watchedRootId !== null && watchedRootId !== rootId) {
         disarm();
+        retryMs = initialRetryMs;
+        quickFaults = 0;
         arm(rootId);
       } else {
+        if (Date.now() - armedAt >= OS_RETRY_MAX_MS) {
+          retryMs = initialRetryMs;
+          quickFaults = 0;
+        }
         watchedRootId = rootId;
       }
     },
