@@ -274,6 +274,9 @@ test("the Note's box names the AI, switches between two connected programs, and 
       timeout: 20_000,
     });
     await expect(box.getByTestId("note-ask-agent")).toBeDisabled();
+    await expect(box.getByTestId("note-ask-agent")).toHaveAttribute("aria-disabled", "true");
+    await box.getByTestId("note-ask-agent").click({ force: true });
+    await expect(agentsMenu).toBeHidden();
     await expect(box.getByTestId("note-ask-model")).toBeDisabled();
     await captureState(app, window, "05-request-running");
 
@@ -286,11 +289,19 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expectInputRows(box);
     await setLanguage(window, "en");
 
-    // Switch to noteB while Claude Code runs on noteA: noteB can switch to Codex cleanly.
+    // Switch to noteB while Claude Code runs on noteA: noteB's box is idle and can switch between
+    // Claude Code and Codex freely while noteA's request keeps running.
     await open(window, noteBId);
     const boxB = group(window).getByTestId("note-ask-box");
     await expect(boxB.getByTestId("note-ask-agent")).toBeEnabled();
-    await expect(boxB.getByTestId("note-ask-model")).toBeDisabled();
+    const initialB = (await boxB.getByTestId("note-ask-agent").textContent())?.trim();
+    if (initialB !== "Claude Code") {
+      await pointAndClick(window, boxB.getByTestId("note-ask-agent"));
+      await expect(agentsMenu).toBeVisible();
+      await pointAndClick(window, agentsMenu.getByRole("menuitemradio", { name: "Claude Code" }));
+    }
+    await expect(boxB.getByTestId("note-ask-agent")).toHaveText("Claude Code");
+    await expect(boxB.getByTestId("note-ask-model")).toHaveText("Haiku 5.5");
     await pointAndClick(window, boxB.getByTestId("note-ask-agent"));
     await expect(agentsMenu).toBeVisible();
     await pointAndClick(window, agentsMenu.getByRole("menuitemradio", { name: "Codex" }));
