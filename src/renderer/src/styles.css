@@ -3566,7 +3566,7 @@
   .note-ask-scope-chip {
     flex: 0 1 auto;
     min-width: 0;
-    max-width: min(180px, 50%);
+    max-width: min(180px, 100%);
     gap: 5px;
     color: var(--color-ink);
     &[data-walled] {
@@ -3691,15 +3691,14 @@
     width: 28px;
     height: 28px;
     margin-bottom: 2px;
-    border-radius: 14px;
+    border-radius: 9999px;
     background: var(--color-ink);
     color: var(--color-on-primary);
-    transition: background-color 80ms ease-out;
     &::after {
       content: "";
       position: absolute;
       inset: -2px;
-      border-radius: 16px;
+      border-radius: 9999px;
     }
     &:hover:not(:disabled) {
       background: var(--color-ink-strong);
@@ -3708,8 +3707,8 @@
       transform: scale(0.98);
     }
     &:disabled {
-      background: var(--color-frame);
-      color: var(--color-ink-placeholder);
+      background: var(--color-chip);
+      color: var(--color-ink-meta);
       cursor: default;
     }
   }

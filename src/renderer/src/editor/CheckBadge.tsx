@@ -37,6 +37,7 @@ import {
   useMindCheckRun,
 } from "../mindCheck";
 import { noteStateOf } from "../noteState";
+import { isGoing, useNoteAsks } from "../ownAiInNote";
 import { useAppStore } from "../store";
 import { useCheckUnread } from "../unreadFiles";
 import { useGroupsMerged } from "../useWindowWidth";
@@ -138,11 +139,16 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   // The User's own AI asked to check the Note: the button says how that goes until its marks land (#3587).
   const asked = useAskedAgent({ kind: "check", mindId });
   const backgroundRun = asked?.asked.background === true && asked.asked.state === "working";
-  // Counted again as the AI's marks land, as at a run's end, so the button says what it marked.
+  const writing = useNoteAsks(
+    (state) =>
+      Object.values(state.byConversation).some((ask) => ask.mindId === mindId && isGoing(ask)) ||
+      Object.values(state.pendingByPairing).some((ask) => ask.mindId === mindId && isGoing(ask)),
+  );
+  // Counted again as the AI's marks or writes land, so the button reflects the Note at once.
   const { checkedAll, health, counted } = useMindHealth(
     editor,
     doc,
-    running !== undefined || asked !== null,
+    running !== undefined || asked !== null || writing,
   );
   const everyResult = useEveryCheckResult(doc);
   const unread = useCheckUnread(editor, doc);

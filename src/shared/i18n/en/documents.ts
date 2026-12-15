@@ -69,7 +69,7 @@ export const messages = {
   "documents.statusShort.noText": "No text",
   "documents.statusShort.pagesUnread": "Pages unread",
   "documents.statusShort.pictureUnread": "Picture unread",
-  "documents.statusShort.queued": "Queued",
+  "documents.statusShort.queued": "Waiting",
   "documents.statusShort.scanning": "Reading {read}/{count}",
   "documents.statusShort.waiting": "Waiting",
   "documents.unlockAction": "Unlock…",

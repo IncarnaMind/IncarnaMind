@@ -131,6 +131,12 @@ export function NoteAskInput({
   }, [tagKey, documents]);
   const limitId = useId();
   const input = useRef<HTMLTextAreaElement | null>(null);
+  const questionHere = useAppStore((state) => state.questionToStart?.mindId === mindId);
+  useEffect(() => {
+    if (!questionHere) return;
+    input.current?.focus();
+    useAppStore.getState().questionStarted();
+  }, [questionHere]);
   const composing = useRef<{ words: string; at: number } | null>(null);
   const caretAfter = useRef<{ at: number; words: string } | null>(null);
   const wordsTo = useRef(onWords);
@@ -222,6 +228,7 @@ export function NoteAskInput({
         />
         {canStop && trimmedLength === 0 ? (
           <button
+            key="stop"
             type="button"
             data-testid="note-ask-stop"
             aria-label={t("noteAsk.stop")}
@@ -234,6 +241,7 @@ export function NoteAskInput({
           </button>
         ) : (
           <button
+            key="send"
             type="button"
             data-testid="note-ask-send"
             aria-label={t("noteAsk.send")}
