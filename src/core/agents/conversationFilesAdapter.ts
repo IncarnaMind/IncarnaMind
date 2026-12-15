@@ -26,7 +26,7 @@ export interface ConversationFilesAdapter {
     items: readonly ConversationFileSyncItem[],
     indexText: string | ((sizes: ReadonlyMap<string, number>) => string),
     libraryDir?: string,
-  ): Promise<void>;
+  ): Promise<{ readonly libraryDir: string } | undefined>;
   clear(conversationKey: string): Promise<void>;
   clearAll(): Promise<void>;
 }

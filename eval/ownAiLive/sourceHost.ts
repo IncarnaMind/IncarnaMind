@@ -177,13 +177,11 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     ...(options.checkFirstDrawFirstSessionOnly !== undefined && {
       checkFirstDrawFirstSessionOnly: options.checkFirstDrawFirstSessionOnly,
     }),
-    ...(options.conversationFiles === true && {
-      conversationFiles: true,
-      conversationFilesStore: createConversationFilesStore({
-        folderOf: (key) => ownAi.folder?.(key) ?? null,
-        conversationsRoot: () => conversationsDir,
-        stateFile: join(dataDir, "conversation-files-dirs.json"),
-      }),
+    ...(options.conversationFiles === true && { conversationFiles: true }),
+    conversationFilesStore: createConversationFilesStore({
+      folderOf: (key) => ownAi.folder?.(key) ?? null,
+      conversationsRoot: () => conversationsDir,
+      stateFile: join(dataDir, "conversation-files-dirs.json"),
     }),
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Live Eval",

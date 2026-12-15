@@ -1,10 +1,10 @@
 import type { Logger } from "../adapters";
 import type { Database } from "../storage";
-import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
+import type { ConversationFilesCleaner } from "./conversationFilesReply";
 
 export function clearPairingConversationFiles(
   db: Database,
-  files: ConversationFilesTurnHooks | undefined,
+  files: ConversationFilesCleaner | undefined,
   pairingId: string,
   aborted = false,
 ): Promise<void> {
@@ -18,7 +18,7 @@ export function clearPairingConversationFiles(
 /** Removes mirrored files for every live conversation tied to a Note moved to Recently Deleted (#4392). */
 export function clearMindConversationFiles(
   db: Database,
-  files: ConversationFilesTurnHooks | undefined,
+  files: ConversationFilesCleaner | undefined,
   mindId: string,
   aborted = false,
 ): Promise<void> {
@@ -42,7 +42,7 @@ export function clearMindConversationFiles(
 
 export async function clearPairingAfterStop(
   db: Database,
-  files: ConversationFilesTurnHooks | undefined,
+  files: ConversationFilesCleaner | undefined,
   pairingId: string,
   aborted: boolean,
   log?: Logger,
@@ -98,6 +98,7 @@ export function revokePairingConversationFiles(
 export function createCoreConversationFilesLifecycle(
   enabled: boolean,
   ownAiConversations: {
+    clearConversationFiles(): Promise<void>;
     clearPairingConversationFiles(pairingId: string): Promise<void>;
     clearMindConversationFiles(mindId: string): Promise<void>;
   },
@@ -105,6 +106,7 @@ export function createCoreConversationFilesLifecycle(
   lifetime: AbortSignal,
   log?: Logger,
 ) {
+  let localClearPending = false;
   return {
     clearMind: enabled
       ? (mindId: string): Promise<void> =>
@@ -126,19 +128,42 @@ export function createCoreConversationFilesLifecycle(
         log,
       );
     },
+    /** Clears mirrored files after cloud Answers stop; reports failure and stays retryable (#4392). */
+    async onLocalMode(localOnly: boolean, toggled: boolean): Promise<void> {
+      if (!enabled) return;
+      if (!localOnly) {
+        localClearPending = false;
+        return;
+      }
+      if (!toggled && !localClearPending) return;
+      localClearPending = true;
+      try {
+        await ownAiConversations.clearConversationFiles();
+        localClearPending = false;
+      } catch (error) {
+        log?.warn("agents.conversationFiles.clearOnLocalModeFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        throw error;
+      }
+    },
   };
 }
 
 export function conversationFilesCleanup(
   db: Database,
   options: {
-    conversationFiles?: ConversationFilesTurnHooks;
+    conversationFiles?: ConversationFilesCleaner;
+    conversationFilesClear?: ConversationFilesCleaner;
     lifetime?: AbortSignal;
     log?: Logger;
   },
 ) {
-  const { conversationFiles: files, lifetime, log } = options;
+  const files = options.conversationFiles ?? options.conversationFilesClear;
+  const { lifetime, log } = options;
   return {
+    clearMany: (conversationIds: readonly string[]): Promise<void> =>
+      files && !lifetime?.aborted ? files.clearMany(conversationIds) : Promise.resolve(),
     clearConversationFiles: (): Promise<void> => files?.clearAll() ?? Promise.resolve(),
     clearPairingConversationFiles: (pairingId: string): Promise<void> =>
       clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted),

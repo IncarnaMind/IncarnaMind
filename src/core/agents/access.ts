@@ -218,7 +218,7 @@ import {
   recordReplyCitations,
   unverifiedReplyCitation,
 } from "./citedPlaces";
-import { withheldConversationToolLine } from "./conversationFilesPrompt";
+import { conversationFilesAccessFields } from "./conversationFilesPrompt";
 import {
   createDeckEditTools,
   type ProposeDeckChangesInput,
@@ -1354,7 +1354,9 @@ export interface AgentAccess extends AgentPreloadAccess {
   readonly allowedTools?: readonly AgentToolName[];
   /** True when a Note conversation receives Documents as files in `library/` (#4392). */
   readonly conversationFiles?: boolean;
-  /** Returns a one-line refusal pointing to `library/` if `name` is a withheld reading Tool (#4392). */
+  /** Mirrored subfolder name active for this conversation when different from `library` (#4392). */
+  readonly libraryDir?: string;
+  /** Returns a one-line refusal pointing to the mirrored folder if `name` is withheld (#4392). */
   readonly withheldToolRefusal?: (name: string) => string | null;
   /**
    * The Folder a Note is in as the request from its conversation names it, with the parts its
@@ -3593,7 +3595,10 @@ export function createAgentAccess(
     joinLeft,
     t,
     newTask: () => deps.newId(),
-    ...(conversationFiles && { conversationFiles: true }),
+    ...(conversationFiles && {
+      conversationFiles: true,
+      libraryDir: () => grant.libraryDir?.() ?? null,
+    }),
   });
   const howFor = rulesTracker.howFor;
   const preloads = createAccessPreloadStates<JudgingRules, WindowedPassage>({
@@ -10681,11 +10686,7 @@ export function createAgentAccess(
       return currentPartBound();
     },
     ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
-    ...(conversationFiles && {
-      conversationFiles: true,
-      withheldToolRefusal: (name: string) =>
-        withheldConversationToolLine(name, grant.libraryDir?.() ?? undefined),
-    }),
+    ...(conversationFiles && conversationFilesAccessFields(grant)),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;

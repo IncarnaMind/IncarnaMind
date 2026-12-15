@@ -6,7 +6,7 @@ import {
   errorCode,
   isSafeSingleSegment,
   MAX_MANIFEST_BYTES,
-  readOwnerFile,
+  readOwnerFileStatus,
 } from "./conversationFilesIo";
 
 export const MANIFEST_BYTES_PER_FILE = 1024;
@@ -64,11 +64,11 @@ interface StateFilePayload {
   conversations: Record<string, RecordedConversationDir>;
 }
 
-function parseState(raw: string): Map<string, RecordedConversationDir> {
+function parseState(raw: string): Map<string, RecordedConversationDir> | null {
   const map = new Map<string, RecordedConversationDir>();
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return map;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const obj = parsed as Record<string, unknown>;
     if (
       obj.version !== 1 ||
@@ -76,7 +76,7 @@ function parseState(raw: string): Map<string, RecordedConversationDir> {
       typeof obj.conversations !== "object" ||
       Array.isArray(obj.conversations)
     ) {
-      return map;
+      return null;
     }
     for (const [key, value] of Object.entries(obj.conversations as Record<string, unknown>)) {
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
@@ -97,10 +97,10 @@ function parseState(raw: string): Map<string, RecordedConversationDir> {
         });
       }
     }
-  } catch {
     return map;
+  } catch {
+    return null;
   }
-  return map;
 }
 
 /**
@@ -127,8 +127,18 @@ export function createConversationFilesState(stateFile?: string) {
       loaded = new Map();
       return loaded;
     }
-    const raw = await readOwnerFile(stateFile, MAX_MANIFEST_BYTES);
-    loaded = raw ? parseState(raw) : new Map();
+    const read = await readOwnerFileStatus(stateFile, MAX_MANIFEST_BYTES);
+    if (read.kind === "missing") {
+      loaded = new Map();
+      return loaded;
+    }
+    if (read.kind === "error") throw read.error;
+    if (read.kind === "invalid") {
+      throw new Error("Conversation files state record is not a readable regular file.");
+    }
+    const parsed = parseState(read.text);
+    if (!parsed) throw new Error("Conversation files state record could not be parsed.");
+    loaded = parsed;
     return loaded;
   };
 

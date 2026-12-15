@@ -11,24 +11,30 @@ import type {
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import {
   chooseLibraryDir,
+  claimNewLibraryDir,
+  isConversationFilesEnabled,
+  readManifestStatus,
+  removeMirroredFolder,
+  runBatched,
+  runBatchedAll,
+  writeManifest,
+} from "./conversationFilesDirs";
+import {
   ensureOwnerDir,
+  errorCode,
   fileMatchesManifest,
   MANIFEST_FILE,
-  type ManifestData,
   type ManifestEntry,
-  parseManifest,
   pruneUnexpected,
-  readOwnerFile,
-  runBatched,
   toSafeSegments,
   writeOwnerFile,
 } from "./conversationFilesIo";
 import {
   createConversationFilesState,
-  manifestReadLimit,
   type RecordedConversationDir,
-  writeOwnerFileAtomic,
 } from "./conversationFilesState";
+
+export { isConversationFilesEnabled };
 
 const sha256 = (value: string): string => createHash("sha256").update(value, "utf8").digest("hex");
 
@@ -78,30 +84,6 @@ export function createConversationFilesStore(
     return run;
   };
 
-  const readManifest = async (folder: string, fileCount = 0): Promise<ManifestData | null> => {
-    const raw = await readOwnerFile(join(folder, MANIFEST_FILE), manifestReadLimit(fileCount));
-    return raw ? parseManifest(raw) : null;
-  };
-
-  const writeManifest = async (folder: string, manifest: ManifestData): Promise<void> => {
-    await writeOwnerFileAtomic(join(folder, MANIFEST_FILE), JSON.stringify(manifest));
-  };
-
-  /** Removes a mirrored folder recorded by our manifest or app-data record; leaves unowned `library/` intact. */
-  const removeInFolder = async (
-    folder: string,
-    recorded?: RecordedConversationDir | null,
-  ): Promise<void> => {
-    const manifest = await readManifest(folder, recorded?.fileCount ?? 0);
-    const ownedDir =
-      manifest?.libraryDir ?? (recorded && recorded.folder === folder ? recorded.libraryDir : null);
-    if (!ownedDir) return;
-    await Promise.all([
-      rm(join(folder, ownedDir), { recursive: true, force: true }),
-      rm(join(folder, MANIFEST_FILE), { recursive: true, force: true }),
-    ]);
-  };
-
   const resolveFolder = async (key: string): Promise<string | null> => {
     const folder = await options.folderOf(key);
     if (folder) knownFolders.set(key, folder);
@@ -113,12 +95,14 @@ export function createConversationFilesStore(
       const folder = await resolveFolder(conversationKey);
       if (!folder) return null;
       const recorded = await state.get(conversationKey);
-      const prevManifest = await readManifest(folder, recorded?.fileCount ?? 0);
-      const libraryDir = prevManifest
-        ? prevManifest.libraryDir
-        : recorded && recorded.folder === folder
-          ? recorded.libraryDir
-          : await chooseLibraryDir(folder, null);
+      const read = await readManifestStatus(folder, recorded?.fileCount ?? 0);
+      if (read.kind === "error") throw read.error;
+      const libraryDir =
+        read.kind === "ok"
+          ? read.manifest.libraryDir
+          : recorded && recorded.folder === folder
+            ? recorded.libraryDir
+            : await chooseLibraryDir(folder, null);
       const realConversationDir = await realpath(folder).catch(() => folder);
       return { libraryDir, conversationDir: folder, realConversationDir };
     },
@@ -140,30 +124,35 @@ export function createConversationFilesStore(
 
         const recorded = await state.get(conversationKey);
         const readBudget = Math.max(items.length, recorded?.fileCount ?? 0);
-        const prevManifest = await readManifest(folder, readBudget);
+        const read = await readManifestStatus(folder, readBudget);
+        if (read.kind === "error") throw read.error;
+        const prevManifest = read.kind === "ok" ? read.manifest : null;
         let libraryDir: string;
         if (prevManifest) {
           libraryDir = prevManifest.libraryDir;
+          if (requestedDir && libraryDir !== requestedDir) return { libraryDir };
+          await ensureOwnerDir(join(folder, libraryDir), ensured);
         } else if (recorded && recorded.folder === folder) {
-          // Record missing or unreadable: clear our previously owned folder and lay out fresh.
-          await Promise.all([
-            rm(join(folder, recorded.libraryDir), { recursive: true, force: true }),
-            rm(join(folder, MANIFEST_FILE), { recursive: true, force: true }),
-          ]);
+          // Record missing, corrupt, or symlinked: remove our owned folder first, then lay out fresh.
+          await rm(join(folder, recorded.libraryDir), { recursive: true, force: true });
+          await rm(join(folder, MANIFEST_FILE), { recursive: true, force: true });
           libraryDir = recorded.libraryDir;
+          if (requestedDir && libraryDir !== requestedDir) return { libraryDir };
+          await ensureOwnerDir(join(folder, libraryDir), ensured);
+          await writeManifest(folder, { version: 1, libraryDir, files: {} });
         } else {
-          if (recorded) await removeInFolder(recorded.folder, recorded);
-          const chosen = await chooseLibraryDir(folder, null);
-          libraryDir = requestedDir && chosen === requestedDir ? requestedDir : chosen;
+          if (recorded) await removeMirroredFolder(recorded.folder, recorded);
+          // Claim a brand-new subfolder via exclusive create so a User-made folder is never taken over.
+          libraryDir = await claimNewLibraryDir(folder, requestedDir);
+          ensured.add(join(folder, libraryDir));
+          await state.set(conversationKey, { folder, libraryDir, fileCount: 0 });
+          await writeManifest(folder, { version: 1, libraryDir, files: {} });
+          if (requestedDir && libraryDir !== requestedDir) return { libraryDir };
         }
         await state.set(conversationKey, { folder, libraryDir, fileCount: readBudget });
 
         const libraryPath = join(folder, libraryDir);
-        await ensureOwnerDir(libraryPath, ensured);
         let dirty = prevManifest === null;
-        if (prevManifest === null) {
-          await writeManifest(folder, { version: 1, libraryDir, files: {} });
-        }
 
         const wantedFiles = new Set<string>([CONVERSATION_INDEX_FILE]);
         const wantedDirs = new Set<string>();
@@ -193,7 +182,7 @@ export function createConversationFilesStore(
         });
 
         if ((generations.get(conversationKey) ?? 0) !== genAtCall) {
-          await removeInFolder(folder, { folder, libraryDir, fileCount: readBudget });
+          await removeMirroredFolder(folder, { folder, libraryDir, fileCount: readBudget });
           await state.delete(conversationKey);
           return;
         }
@@ -210,7 +199,7 @@ export function createConversationFilesStore(
         }
 
         if ((generations.get(conversationKey) ?? 0) !== genAtCall) {
-          await removeInFolder(folder, { folder, libraryDir, fileCount: readBudget });
+          await removeMirroredFolder(folder, { folder, libraryDir, fileCount: readBudget });
           await state.delete(conversationKey);
           return;
         }
@@ -228,81 +217,94 @@ export function createConversationFilesStore(
           libraryDir,
           fileCount: Object.keys(nextFiles).length,
         });
+        return { libraryDir };
       });
     },
 
     clear(conversationKey: string) {
       bump(conversationKey);
       return enqueue(conversationKey, async () => {
-        knownKeys.delete(conversationKey);
         const cached = knownFolders.get(conversationKey);
-        knownFolders.delete(conversationKey);
         const recorded = await state.get(conversationKey);
         const folder = cached ?? recorded?.folder ?? (await options.folderOf(conversationKey));
-        if (folder) await removeInFolder(folder, recorded);
+        if (folder) await removeMirroredFolder(folder, recorded);
+        knownKeys.delete(conversationKey);
+        knownFolders.delete(conversationKey);
         await state.delete(conversationKey);
       });
     },
 
     async clearAll() {
-      const persisted = await state.all();
+      const errors: unknown[] = [];
+      let persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }> = [];
+      try {
+        persisted = await state.all();
+      } catch (error) {
+        errors.push(error);
+      }
       const keys = [...new Set([...knownKeys, ...persisted.map((each) => each.key)])];
       for (const key of keys) bump(key);
       const persistedByKey = new Map(persisted.map((each) => [each.key, each.entry]));
-      await Promise.all(
-        keys.map((key) =>
-          enqueue(key, async () => {
-            knownKeys.delete(key);
-            const cached = knownFolders.get(key);
-            knownFolders.delete(key);
-            const recorded = persistedByKey.get(key) ?? (await state.get(key));
-            const folder = cached ?? recorded?.folder ?? (await options.folderOf(key));
-            if (folder) await removeInFolder(folder, recorded);
-            await state.delete(key);
-          }),
-        ),
+      const attemptedFolders = new Set<string>();
+      const keyErrors = await runBatchedAll(keys, (key) =>
+        enqueue(key, async () => {
+          const cached = knownFolders.get(key);
+          const recorded = persistedByKey.get(key) ?? (await state.get(key));
+          const folder = cached ?? recorded?.folder ?? (await options.folderOf(key));
+          if (folder) {
+            attemptedFolders.add(folder);
+            await removeMirroredFolder(folder, recorded);
+          }
+          knownKeys.delete(key);
+          knownFolders.delete(key);
+          await state.delete(key);
+        }),
       );
+      errors.push(...keyErrors);
       const root = await options.conversationsRoot?.();
       if (root) {
         let entries: Dirent[] = [];
         try {
           entries = await readdir(root, { withFileTypes: true });
-        } catch {
-          entries = [];
+        } catch (error) {
+          if (errorCode(error) !== "ENOENT") errors.push(error);
         }
-        await runBatched(
+        const rootErrors = await runBatchedAll(
           entries.filter((entry) => entry.isDirectory()),
           async (entry) => {
             const child = join(root, entry.name);
-            const found = await state.findByFolder(child);
-            await removeInFolder(child, found?.entry);
+            if (attemptedFolders.has(child)) return;
+            const found = persisted.find((each) => each.entry.folder === child);
+            await removeMirroredFolder(child, found?.entry);
+            if (found) await state.delete(found.key);
           },
         );
+        errors.push(...rootErrors);
       }
-      await state.clear();
+      if (errors.length === 0) await state.clear();
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1) {
+        throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
+      }
     },
   };
 }
 
-/** True when `--conversation-files` or `INCARNAMIND_CONVERSATION_FILES=1` enables mirrored Library files (#4392). */
-export function isConversationFilesEnabled(
-  argv: readonly string[] = process.argv,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  return argv.includes("--conversation-files") || env.INCARNAMIND_CONVERSATION_FILES === "1";
-}
-
-/** Builds the `conversationFiles` and `conversationFilesStore` CoreAdapters fields when enabled. */
+/**
+ * Builds the `conversationFiles` and `conversationFilesStore` CoreAdapters fields (#4392):
+ * always wires `conversationFilesStore` so files laid out under a switch-on launch are still
+ * removed in a switch-off launch, while setting `conversationFiles: true` only when enabled.
+ */
 export function createHostConversationFilesAdapters(
   ownAi: OwnAiRunner | undefined,
   conversationsRoot: () => string | null,
   stateFile?: string,
   argv: readonly string[] = process.argv,
   env: Readonly<Record<string, string | undefined>> = process.env,
-): { conversationFiles?: true; conversationFilesStore?: ConversationFilesAdapter } {
-  if (!isConversationFilesEnabled(argv, env)) return {};
+): { conversationFiles?: true; conversationFilesStore: ConversationFilesAdapter } {
+  const enabled = isConversationFilesEnabled(argv, env);
   return {
-    conversationFiles: true,
+    ...(enabled && { conversationFiles: true }),
     conversationFilesStore: createConversationFilesStore({
       folderOf: (key) => ownAi?.folder?.(key) ?? null,
       conversationsRoot,

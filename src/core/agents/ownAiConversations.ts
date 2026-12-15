@@ -310,6 +310,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   everInstalled?: Set<OwnAiClient>;
   /** Per-conversation mirrored Library files hooks when `--conversation-files` is on (#4392). */
   conversationFiles?: convFiles.ConversationFilesTurnHooks;
+  /** Clearing-only hooks always wired so files from a prior switch-on launch are still removed (#4392). */
+  conversationFilesClear?: convFiles.ConversationFilesCleaner;
   /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
   citationsOf(
     pairingId: string,
@@ -1876,7 +1878,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         sessions.delete(id);
       }
       for (const id of deletedIds) await closeWarmLeases({ conversationId: id });
-      await options.conversationFiles?.clearMany(deletedIds);
+      await (options.conversationFiles ?? options.conversationFilesClear)?.clearMany(deletedIds);
       for (const id of deletedIds) await purged(id);
       return deletedIds;
     } finally {
@@ -3010,6 +3012,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
     };
     const filesHooks = options.conversationFiles;
+    const turnFiles = convFiles.createTurnFilesSession(
+      options,
+      conversation.id,
+      pairing.id,
+      mindId,
+      turn.scope,
+    );
     const handing = createSentHanding<(typeof sent)[number]>({
       sent,
       client,
@@ -3017,7 +3026,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       deliverCheck: () => grant.deliverPreloadedCheckTask,
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
-      goesHere: (entry) => entry.mindId === mindId,
+      goesHere: (entry) =>
+        entry.mindId === mindId && turnFiles.sameScope(entry.mindId, entry.scope),
       ...convFiles.sentFilesHooks(filesHooks, conversation.id, pairing.id),
       log: options.log,
     });
@@ -4806,13 +4816,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let preloadedMeetingTranscript: string | undefined;
     let transcriptPreloadAttempted = false;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
-    const turnFiles = convFiles.createTurnFilesSession(
-      filesHooks,
-      conversation.id,
-      pairing.id,
-      options.language,
-      options.log,
-    );
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
       const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing.id, mindId);
@@ -4883,6 +4886,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
+      await turnFiles.prepare(mindId, turn.scope, () => {
+        latest.filesPrepareFailed = true;
+      });
+      if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       if (
         !checkPreloadAttempted &&
         !sealedCheck &&
@@ -4900,10 +4907,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
         if (prepared) preloadedCheckTask = prepared;
       }
-      await turnFiles.prepare(mindId, turn.scope, () => {
-        latest.filesPrepareFailed = true;
-      });
-      if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       const wantModels = !modelsChecked.has(client);
       const toolsFailedController = new AbortController();
       let toolsFailedMidRun = false;

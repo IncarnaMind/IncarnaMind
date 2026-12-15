@@ -102,6 +102,7 @@ import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
 import {
+  createConversationFilesCleaner,
   createCoreConversationFilesHooks,
   createCoreConversationFilesLifecycle,
 } from "./agents/conversationFilesSync";
@@ -111,7 +112,7 @@ import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
-import { noteDefaultSearchDocuments } from "./agents/noteScopeReach";
+import { createResolveAskScope, noteDefaultSearchDocuments } from "./agents/noteScopeReach";
 import { createNoteScopeCallbacks } from "./agents/noteSearchScope";
 import {
   addOwnAiReplyCitedUnits,
@@ -1856,6 +1857,7 @@ export function createCore(adapters: CoreAdapters): Core {
   /** Set once calendars exist: Local mode stops reading Google and Microsoft. */
   let calendarsLocalModeChanged = () => {};
   let claudeCodeInstallLocalModeChanged = () => {};
+  let clearFilesOnLocalMode = async (_localOnly: boolean, _toggled: boolean) => {};
   /**
    * Local mode on or off: embeddings may switch back to the built-in model,
    * rerank pauses, usage data stops, and outside agents pause.
@@ -1872,7 +1874,8 @@ export function createCore(adapters: CoreAdapters): Core {
       );
     }
     const dropped = transcriptionGateChanged();
-    if (wasLocal !== embedding.localOnly()) {
+    const toggled = wasLocal !== embedding.localOnly();
+    if (toggled) {
       usageData.localModeChanged();
       privacyChanged();
       // Documents waiting to be allowed on a cloud service aren't, in Local mode (#2308).
@@ -1888,6 +1891,7 @@ export function createCore(adapters: CoreAdapters): Core {
       if (embedding.localOnly()) await answers.stopCloud();
     }
     await dropped;
+    await clearFilesOnLocalMode(embedding.localOnly(), toggled);
     return embeddingSettings();
   };
 
@@ -7783,9 +7787,6 @@ export function createCore(adapters: CoreAdapters): Core {
     agents.localModeChanged();
     if (embedding.localOnly()) {
       void ownAiConversations.closeWarm().catch((error: unknown) => console.error(error));
-      await ownAiConversations
-        .clearConversationFiles()
-        .catch((error: unknown) => console.error(error));
     }
   };
   agentsModelChanged = (ready) => agents.modelChanged(ready);
@@ -8343,20 +8344,34 @@ export function createCore(adapters: CoreAdapters): Core {
       );
     });
   };
+  const resolveAskScope = createResolveAskScope({
+    db,
+    readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+    resolveScope,
+    exampleDocumentsOf: (mindId) => examples.documentsOf(mindId),
+    folderOfMind: (mindId) => minds.list().find((each) => each.id === mindId)?.folderId ?? null,
+    folderDocuments: (pairingId, folderIds, mindId) =>
+      agents.folderDocuments(pairingId, folderIds, mindId, { hosted: true }),
+  });
   const conversationFiles = createCoreConversationFilesHooks({
     adapters,
     db,
     agents,
     mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
-    resolveScope,
+    askScope: resolveAskScope,
     library,
     documents,
     minds,
     mindMarkdown: agentMarkdown,
   });
+  const conversationFilesClear = createConversationFilesCleaner(
+    adapters.conversationFilesStore,
+    conversationFiles,
+  );
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     ...(conversationFiles && { conversationFiles }),
+    ...(conversationFilesClear && { conversationFilesClear }),
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     ...(adapters.traceAllOwnAiPrograms && { traceAllPrograms: true }),
     db,
@@ -8384,54 +8399,7 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
-    askScope: (pairingId, mindId, explicitScope) => {
-      const heldTranscripts = noteTranscripts(db);
-      const otherTranscriptIds = new Set(
-        heldTranscripts.filter((each) => each.mindId !== mindId).map((each) => each.documentId),
-      );
-      const excludeOtherTranscripts = (
-        ids: readonly string[],
-        explicitDocIds?: readonly string[],
-      ) => {
-        const explicitlyNamed = explicitDocIds ? new Set(explicitDocIds) : null;
-        return ids.filter((id) => !otherTranscriptIds.has(id) || explicitlyNamed?.has(id) === true);
-      };
-      if (explicitScope && hasSearchScope(explicitScope)) {
-        return {
-          documentIds: excludeOtherTranscripts(
-            resolveScope(explicitScope, mindId) ?? [],
-            explicitScope.documentIds,
-          ),
-          explicit: true,
-        };
-      }
-      const chosen = content.readSettings(mindId, mindScopeIn);
-      if (chosen !== null) {
-        return hasSearchScope(chosen)
-          ? {
-              documentIds: excludeOtherTranscripts(
-                resolveScope(chosen, mindId) ?? [],
-                chosen.documentIds,
-              ),
-              explicit: true,
-            }
-          : null;
-      }
-      const exampleDocs = examples.documentsOf(mindId);
-      if (exampleDocs && exampleDocs.length > 0) {
-        return { documentIds: exampleDocs, explicit: false };
-      }
-      const mind = minds.list().find((each) => each.id === mindId);
-      if (mind && mind.folderId !== null) {
-        const inFolder = excludeOtherTranscripts(
-          agents.folderDocuments(pairingId, [mind.folderId], mindId, { hosted: true }),
-        );
-        if (inFolder.length > 0) return { documentIds: inFolder, explicit: false };
-      }
-      const ownTranscript = heldTranscripts.find((each) => each.mindId === mindId)?.documentId;
-      if (ownTranscript) return { documentIds: [ownTranscript], explicit: false };
-      return null;
-    },
+    askScope: resolveAskScope,
     folderDocumentIds: (pairingId, mindId, folderIds) => {
       const transcriptIds = new Set(noteTranscripts(db).map((each) => each.documentId));
       return agents
@@ -8594,13 +8562,14 @@ export function createCore(adapters: CoreAdapters): Core {
     events.emit("agents.changed", agents.settings());
   });
   const convFilesLifecycle = createCoreConversationFilesLifecycle(
-    conversationFiles !== undefined,
+    conversationFilesClear !== undefined,
     ownAiConversations,
     agents,
     lifetime.signal,
     adapters.log,
   );
   clearMindFiles = convFilesLifecycle.clearMind;
+  clearFilesOnLocalMode = convFilesLifecycle.onLocalMode;
   ownAiConversations
     .dropPurged()
     .catch((error: unknown) => console.error("A Note's conversation couldn't be deleted:", error));

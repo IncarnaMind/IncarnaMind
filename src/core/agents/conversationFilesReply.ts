@@ -22,8 +22,15 @@ import type {
   RunReadTracker,
 } from "./readCoverage";
 
+/** Clearing hooks always wired so files laid out under a switch-on launch are removed even when off (#4392). */
+export interface ConversationFilesCleaner {
+  clear(conversationId: string): Promise<void>;
+  clearMany(conversationIds: readonly string[]): Promise<void>;
+  clearAll(): Promise<void>;
+}
+
 /** Hooks wired from `core.ts` into `ownAiConversations.ts` when `--conversation-files` is on (#4392). */
-export interface ConversationFilesTurnHooks {
+export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   prepare(
     conversationId: string,
     pairingId: string,
@@ -36,9 +43,7 @@ export interface ConversationFilesTurnHooks {
     rawPath: string,
     options?: { readonly allowRelative?: boolean },
   ): ConversationFileLookup | null;
-  clear(conversationId: string): Promise<void>;
-  clearMany(conversationIds: readonly string[]): Promise<void>;
-  clearAll(): Promise<void>;
+  scopeKey(pairingId: string, mindId: string, scope?: SearchScope): string;
   recordFileRead(pairingId: string, documentId: string, name: string): void;
 }
 
