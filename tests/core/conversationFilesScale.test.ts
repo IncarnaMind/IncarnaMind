@@ -9,7 +9,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
+import {
+  CONVERSATION_FILES_IDLE_MS,
+  type ConversationFilesAdapter,
+} from "../../src/core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
@@ -83,7 +86,7 @@ async function setup() {
     folderIds: [ALL_SHARED_ID],
     propose: true,
   });
-  return { core, dataDir, conversationsDir, events, pairing, probe, timing, counts };
+  return { core, dataDir, conversationsDir, events, pairing, probe, timing, counts, store };
 }
 
 function ended(core: Core, start: NoteRequestStart, events: NoteTurnEvent[]) {
@@ -107,7 +110,7 @@ function ended(core: Core, start: NoteRequestStart, events: NoteTurnEvent[]) {
 
 describe.each([20, 200, 2000])("conversation files for %i Documents (#4392)", (count) => {
   it("lays out a first conversation, a second one and a later change", async () => {
-    const { core, dataDir, conversationsDir, events, pairing, probe, timing, counts } =
+    const { core, dataDir, conversationsDir, events, pairing, probe, timing, counts, store } =
       await setup();
     try {
       const library = await buildSyntheticLibrary(core, dataDir, count);
@@ -141,6 +144,9 @@ describe.each([20, 200, 2000])("conversation files for %i Documents (#4392)", (c
       const firstSnap = await snapshotFiles(firstFolder);
       const index = await readFile(join(firstFolder, CONVERSATION_INDEX_REL), "utf8");
 
+      const unchanged = await ask(first.conversationId, "Nothing changed.");
+      const afterUnchanged = await snapshotFiles(conversationsDir);
+
       const freeBefore = await freeBytes(conversationsDir);
       const second = await ask(null, "Second conversation.");
       const freeAfter = await freeBytes(conversationsDir);
@@ -152,6 +158,14 @@ describe.each([20, 200, 2000])("conversation files for %i Documents (#4392)", (c
       changeDocumentText(dataDir, changed, "Report 0 now says the metric fell.\n");
       const later = await ask(first.conversationId, "After one change.");
       const afterLater = await snapshotFiles(conversationsDir);
+
+      const evicted = await store.evict?.({
+        nowMs: Date.now() + CONVERSATION_FILES_IDLE_MS + 60_000,
+        idleMs: CONVERSATION_FILES_IDLE_MS,
+      });
+      const afterEvict = await snapshotFiles(conversationsDir);
+      const again = await ask(first.conversationId, "After an hour away.");
+      const afterAgain = await snapshotFiles(conversationsDir);
 
       const row = {
         documents: count,
@@ -165,30 +179,56 @@ describe.each([20, 200, 2000])("conversation files for %i Documents (#4392)", (c
           logicalBytes: firstSnap.logicalBytes,
           allocatedBytes: firstSnap.allocatedBytes,
         },
+        unchanged: {
+          readyMs: Math.round(unchanged.readyMs),
+          blockedMs: Math.round(unchanged.blockedMs),
+          reads: unchanged.reads,
+          filesWritten: filesWritten(afterFirst, afterUnchanged).length,
+        },
         second: {
           readyMs: Math.round(second.readyMs),
           blockedMs: Math.round(second.blockedMs),
           reads: second.reads,
-          filesWritten: filesWritten(afterFirst, afterSecond).length,
+          filesWritten: filesWritten(afterUnchanged, afterSecond).length,
           logicalBytes: secondSnap.logicalBytes,
           freeSpaceDrop: freeBefore - freeAfter,
         },
-        later: {
+        oneChanged: {
           readyMs: Math.round(later.readyMs),
           blockedMs: Math.round(later.blockedMs),
           reads: later.reads,
-          written: filesWritten(afterSecond, afterLater),
+          filesWritten: filesWritten(afterSecond, afterLater).length,
+        },
+        afterEviction: {
+          evicted,
+          bytesLeft: afterEvict.logicalBytes,
+          readyMs: Math.round(again.readyMs),
+          blockedMs: Math.round(again.blockedMs),
+          reads: again.reads,
+          filesWritten: filesWritten(afterEvict, afterAgain).length,
         },
         index: {
           bytes: Buffer.byteLength(index, "utf8"),
-          lines: index.split("\n").length,
+          lines: index.split("\n").length - 1,
         },
       };
       console.log(`[conversation-files-scale] ${JSON.stringify(row)}`);
 
+      const firstName = (folder: string) =>
+        [...firstSnap.files.keys()].map((path) => join(folder, path));
       expect(first.reads).toBe(count);
-      expect(second.reads).toBe(0);
+      expect(filesWritten(empty, afterFirst)).toHaveLength(count + 2);
+      expect(unchanged.reads).toBe(0);
+      expect(filesWritten(afterFirst, afterUnchanged)).toEqual([]);
+      expect(second.reads).toBe(count);
       expect(later.reads).toBe(1);
+      expect(filesWritten(afterSecond, afterLater)).toHaveLength(3);
+      expect(evicted).toBe(2);
+      expect(afterEvict.files.size).toBe(0);
+      expect(again.reads).toBe(count);
+      expect(filesWritten(afterEvict, afterAgain).sort()).toEqual(
+        firstName(first.conversationId).sort(),
+      );
     } finally {
       await core.close();
     }

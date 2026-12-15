@@ -60,4 +60,4 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Run the scale test
-        run: npx --no-install vitest run tests/core/conversationFilesScale.test.ts
+        run: npx --no-install vitest run tests/core/conversationFilesScale.test.ts --silent=false

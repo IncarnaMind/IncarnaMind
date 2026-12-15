@@ -14,9 +14,7 @@ const PAGE_BYTES = 4000;
 /** UTF-8 sizes spread evenly on a log scale from 1 kB to 500 kB, one per Document. */
 export function documentTextBytes(count: number): number[] {
   if (count === 1) return [1024];
-  return Array.from({ length: count }, (_, i) =>
-    Math.round(1024 * 500 ** (i / (count - 1))),
-  );
+  return Array.from({ length: count }, (_, i) => Math.round(1024 * 500 ** (i / (count - 1))));
 }
 
 function pagesOf(doc: number, zh: boolean, targetBytes: number): string[] {
