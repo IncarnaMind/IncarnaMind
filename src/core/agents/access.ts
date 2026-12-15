@@ -380,6 +380,7 @@ import {
   text,
   whole,
 } from "./refusals";
+import { NEWER_VERSION_WRITE_TOOLS } from "./replyWritingTypes";
 import {
   parseWorkedCiteInput,
   type ReportCiteInput,
@@ -461,6 +462,12 @@ import {
   type WorkFor,
   workedFrom,
 } from "./workings";
+
+const assertEditableBlocks = (blocks: Y.XmlFragment) => {
+  if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) {
+    throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+  }
+};
 
 // ---------------------------------------------------------------------------
 // The interface
@@ -3856,14 +3863,14 @@ export function createAgentAccess(
       if (error instanceof StoppedCall) throw error;
       const failedName = failureSummary?.() ?? "";
       const summaryField = failedName ? { summary: clip(failedName, SUMMARY_CHARS) } : {};
-      if (conversationFiles && error instanceof MindReadOnlyError) {
+      if (error instanceof MindReadOnlyError) {
         const refused = new AgentRefusedError(
           "failed",
           error.wording ? t(error.wording.key, error.wording.values) : error.message,
         );
         record("failed", {
           problem: "failed",
-          ...((tool === "propose_changes" || tool === "start_writing") && {
+          ...(NEWER_VERSION_WRITE_TOOLS.has(tool) && {
             writeProblem: "newer-version",
           }),
           ...summaryField,
@@ -9299,7 +9306,7 @@ export function createAgentAccess(
       try {
         return await run(pairing, hears, runScope);
       } catch (error) {
-        if (error instanceof StoppedCall) throw error;
+        if (error instanceof StoppedCall || error instanceof MindReadOnlyError) throw error;
         const refused = error instanceof AgentRefusedError;
         if (!refused) deps.reportError(error);
         const problem = refused ? error.problem : "failed";
@@ -13312,6 +13319,7 @@ export function createAgentAccess(
         };
         const reaches = reachesIn(inScope, deps.liveDocuments());
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
+          assertEditableBlocks(blocks);
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
           const {
             changes,
@@ -13910,9 +13918,7 @@ export function createAgentAccess(
         const reaches = reachesIn(inScope, deps.liveDocuments());
         const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
         const validated = deps.mindBlocks(mind.id, (blocks) => {
-          if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) {
-            throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
-          }
+          assertEditableBlocks(blocks);
           const note = namedNote(blocks, namedWords(admitted, inScope, []), naming);
           const target = advanceReplyWritingTarget({
             blocks,
@@ -14116,6 +14122,7 @@ export function createAgentAccess(
       ];
       return call("check_mind", known ? mindName(known) : "", effects, async (pairing) => {
         const mind = ownNote(pairing, input?.mindId);
+        deps.mindBlocks(mind.id, assertEditableBlocks);
         const { running } = deps.checkRuns;
         const run = checkOf(pairing, mind.id);
         const outcome = await within(run, deps.checkWaitMs ?? CHECK_WAIT_MS);
@@ -14177,6 +14184,7 @@ export function createAgentAccess(
         if (!front || !hears?.checkThisNote)
           throw new AgentRefusedError("invalid", t("agents.check.conversationOnly"));
         const mind = mindInScope(pairing, front.mindId);
+        deps.mindBlocks(mind.id, assertEditableBlocks);
         const signal =
           requestSignal && hears.signal
             ? AbortSignal.any([requestSignal, hears.signal])
@@ -14250,6 +14258,7 @@ export function createAgentAccess(
         async (pairing, hears) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          deps.mindBlocks(mind.id, assertEditableBlocks);
           const askedCheckHolds = deps.askedChecks.holds(pairing.id, mind.id);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
@@ -14680,6 +14689,7 @@ export function createAgentAccess(
         async (pairing, hears, reportRunKey) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          deps.mindBlocks(mind.id, assertEditableBlocks);
           const task = text(input?.task, "task", 200);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
@@ -15498,7 +15508,7 @@ export function createAgentAccess(
                   : undefined,
               );
             } catch (error) {
-              if (error instanceof StoppedCall) throw error;
+              if (error instanceof StoppedCall || error instanceof MindReadOnlyError) throw error;
               if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
@@ -15534,7 +15544,7 @@ export function createAgentAccess(
                 redo,
               );
             } catch (error) {
-              if (error instanceof StoppedCall) throw error;
+              if (error instanceof StoppedCall || error instanceof MindReadOnlyError) throw error;
               if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
