@@ -1906,6 +1906,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
   mindBlocks<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
+  /** True when a Mind's stored content came from a newer `CONTENT_SCHEMA_VERSION` (#4392). */
+  mindReadOnly?: (mindId: string) => boolean;
   /** Changes a Mind's Blocks in one Yjs transaction, stored and sent to its open windows. */
   editMind<T>(mindId: string, change: (blocks: Y.XmlFragment) => T): T;
   /**
@@ -3633,6 +3635,15 @@ export function createAgentAccess(
     );
   };
 
+  const readOnlyMessage = (error: MindReadOnlyError) =>
+    error.wording ? t(error.wording.key, error.wording.values) : error.message;
+
+  const assertEditableMind = (mindId: string) => {
+    if (deps.mindReadOnly?.(mindId)) {
+      throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+    }
+  };
+
   async function call<T>(
     tool: AgentToolName,
     summary: string,
@@ -3864,10 +3875,7 @@ export function createAgentAccess(
       const failedName = failureSummary?.() ?? "";
       const summaryField = failedName ? { summary: clip(failedName, SUMMARY_CHARS) } : {};
       if (error instanceof MindReadOnlyError) {
-        const refused = new AgentRefusedError(
-          "failed",
-          error.wording ? t(error.wording.key, error.wording.values) : error.message,
-        );
+        const refused = new AgentRefusedError("failed", readOnlyMessage(error));
         record("failed", {
           problem: "failed",
           ...(NEWER_VERSION_WRITE_TOOLS.has(tool) && {
@@ -7018,6 +7026,7 @@ export function createAgentAccess(
             : peeked;
         }
         const allPending = peeked.value.sentences;
+        assertEditableMind(mindId);
         const { pageCap, isWorkbookPage } = pageCapFor(allPending);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
@@ -7366,6 +7375,10 @@ export function createAgentAccess(
             }
           : drawn;
       }
+      if (deps.mindReadOnly?.(mindId)) {
+        rollback();
+        throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+      }
       draws += 1;
       const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
@@ -7622,6 +7635,7 @@ export function createAgentAccess(
         ]
       : inOrder;
     if (doneInAgain && pendingSentences.length === 0) doneInAgain.done = true;
+    if (pendingSentences.length > 0) assertEditableMind(mind.id);
     const read = (all: boolean) => sentencesNow(pairing, mind.id, all, scopeMindId, runKey);
     const inNote = way === "handed" || lead !== null ? read(true) : null;
     const now = inNote ? resultsNow(inNote) : null;
@@ -14122,7 +14136,7 @@ export function createAgentAccess(
       ];
       return call("check_mind", known ? mindName(known) : "", effects, async (pairing) => {
         const mind = ownNote(pairing, input?.mindId);
-        deps.mindBlocks(mind.id, assertEditableBlocks);
+        assertEditableMind(mind.id);
         const { running } = deps.checkRuns;
         const run = checkOf(pairing, mind.id);
         const outcome = await within(run, deps.checkWaitMs ?? CHECK_WAIT_MS);
@@ -14184,7 +14198,7 @@ export function createAgentAccess(
         if (!front || !hears?.checkThisNote)
           throw new AgentRefusedError("invalid", t("agents.check.conversationOnly"));
         const mind = mindInScope(pairing, front.mindId);
-        deps.mindBlocks(mind.id, assertEditableBlocks);
+        assertEditableMind(mind.id);
         const signal =
           requestSignal && hears.signal
             ? AbortSignal.any([requestSignal, hears.signal])
@@ -14258,7 +14272,7 @@ export function createAgentAccess(
         async (pairing, hears) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
-          deps.mindBlocks(mind.id, assertEditableBlocks);
+          assertEditableMind(mind.id);
           const askedCheckHolds = deps.askedChecks.holds(pairing.id, mind.id);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
@@ -14689,7 +14703,7 @@ export function createAgentAccess(
         async (pairing, hears, reportRunKey) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
-          deps.mindBlocks(mind.id, assertEditableBlocks);
+          assertEditableMind(mind.id);
           const task = text(input?.task, "task", 200);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
@@ -15508,8 +15522,10 @@ export function createAgentAccess(
                   : undefined,
               );
             } catch (error) {
-              if (error instanceof StoppedCall || error instanceof MindReadOnlyError) throw error;
-              if (error instanceof AgentRefusedError) {
+              if (error instanceof StoppedCall) throw error;
+              if (error instanceof MindReadOnlyError) {
+                drawError = readOnlyMessage(error);
+              } else if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
                 deps.reportError(error);
@@ -15544,8 +15560,10 @@ export function createAgentAccess(
                 redo,
               );
             } catch (error) {
-              if (error instanceof StoppedCall || error instanceof MindReadOnlyError) throw error;
-              if (error instanceof AgentRefusedError) {
+              if (error instanceof StoppedCall) throw error;
+              if (error instanceof MindReadOnlyError) {
+                drawError = readOnlyMessage(error);
+              } else if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
                 deps.reportError(error);

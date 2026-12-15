@@ -1,17 +1,19 @@
 /**
  * Core tests for #4392 (comment 7721752877 box 2):
- * Every Note-writing Tool (`propose_changes`, `start_writing`, `check_mind`,
- * `check_mind_yourself`, and `report_check`) called on a Note whose content came from a newer
- * IncarnaMind (`CONTENT_SCHEMA_VERSION + 1`) refuses with the plain read-only refusal in EN and
- * zh-CN (never `"Something went wrong in IncarnaMind. Try again."`), records `writeProblem:
- * "newer-version"`, and ends the conversation turn with `problem: "newer-version"` so the User
- * sees why nothing was written — with `--conversation-files` both off (default `main`) and on.
+ * Covers every Note-writing/marking Tool on a Note from a newer IncarnaMind
+ * (`CONTENT_SCHEMA_VERSION + 1`) — `propose_changes` (switch off in EN/zh-CN and switch on in EN),
+ * `start_writing` (switch on), `check_mind_yourself`, `check_this_note`, `report_check` (upfront
+ * refusal on empty results, mid-check refusal, and keeping landed marks while returning the
+ * newer-version message at the next-page draw), and `check_mind` on another AI-owned Note — plus a
+ * current-version Note control for the check Tools.
  */
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import * as Y from "yjs";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
+import { markedSentences } from "../../src/core/answers/checks/sentences";
 import {
   ALL_SHARED_ID,
   CONTENT_SCHEMA_VERSION,
@@ -62,6 +64,19 @@ async function markNewerVersion(core: Core, mindId: string): Promise<void> {
     .set(CONTENT_SCHEMA_VERSION_KEY, CONTENT_SCHEMA_VERSION + 1);
   await client.settled();
   client.doc.destroy();
+}
+
+async function buildNewerVersionUpdate(core: Core, mindId: string): Promise<Uint8Array> {
+  const client = await connectToMind(core, mindId);
+  await client.settled();
+  const clone = new Y.Doc();
+  Y.applyUpdate(clone, Y.encodeStateAsUpdate(client.doc));
+  client.doc.destroy();
+  const stateBefore = Y.encodeStateVector(clone);
+  clone.getMap(MIND_SETTINGS_FIELD).set(CONTENT_SCHEMA_VERSION_KEY, CONTENT_SCHEMA_VERSION + 1);
+  const update = Y.encodeStateAsUpdate(clone, stateBefore);
+  clone.destroy();
+  return update;
 }
 
 async function setupEnv(
@@ -373,5 +388,256 @@ describe("Note write Tools on a Note from a newer IncarnaMind (#4392)", { timeou
     expect(refusedText).toBe(expectedRefusal);
     expect(refusedText).not.toBe(genericFailure);
     expect(end.problem).not.toBe("newer-version");
+  });
+
+  // protects=start_writing with --conversation-files on refuses a newer-version Note with error.mind.newerVersionEdit and ends the turn with problem newer-version; fails_when=start_writing drops the refusal or ends with generic failure
+  it("start_writing refuses with newerVersionEdit and reports problem newer-version with switch on", async () => {
+    const expectedRefusal = translate("en", "error.mind.newerVersionEdit");
+    const genericFailure = translate("en", "agents.problem.failed");
+    let refusedText = "";
+    const env = await setupEnv(
+      async (agent, request) => {
+        const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+        const read = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        refusedText = refusal(
+          await agent.callTool({
+            name: "start_writing",
+            arguments: { mindId, paragraph: "¶1+", version: read.version },
+          }),
+        );
+        return { kind: "finished", reply: "" };
+      },
+      { conversationFiles: true, language: "en" },
+    );
+
+    const mind = await env.core.createMind({ title: "Future Stream", folderId: env.folder.id });
+    const client = await connectToMind(env.core, mind.id);
+    await writeMind(client, [note("Written by a newer IncarnaMind.")]);
+    await client.settled();
+    client.doc.destroy();
+    await markNewerVersion(env.core, mind.id);
+
+    const end = await env.waitEnd(
+      await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Stream a paragraph.",
+      }),
+    );
+
+    expect(refusedText).toBe(expectedRefusal);
+    expect(refusedText).not.toBe(genericFailure);
+    expect(end.state).toBe("failed");
+    expect(end.problem).toBe("newer-version");
+  });
+
+  // protects=report_check's upfront newer-version check refuses even when results is empty (a call that never reaches content.edit during landing); fails_when=access.ts:14692 upfront check is removed
+  it("report_check refuses upfront with newerVersionEdit on empty results when upgraded mid-check", async () => {
+    const expectedRefusal = translate("en", "error.mind.newerVersionEdit");
+    const genericFailure = translate("en", "agents.problem.failed");
+    let refusedText = "";
+    let coreRef: Core | null = null;
+    const env = await setupEnv(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+      const drawn = structured<{ task?: string; sentences?: { n: number }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      if (!drawn.task || !drawn.sentences?.length) {
+        throw new Error("Expected check_mind_yourself to return a task.");
+      }
+      if (coreRef) await markNewerVersion(coreRef, mindId);
+      refusedText = refusal(
+        await agent.callTool({
+          name: "report_check",
+          arguments: { mindId, task: drawn.task, results: [] },
+        }),
+      );
+      return { kind: "finished", reply: "" };
+    });
+    coreRef = env.core;
+    await env.addReadyDoc();
+    const mind = await env.core.createMind({
+      title: "Upgraded Empty Report",
+      folderId: env.folder.id,
+    });
+    const client = await connectToMind(env.core, mind.id);
+    await writeMind(client, [note("The harbour opened in 1924.")]);
+    await client.settled();
+    client.doc.destroy();
+
+    const end = await env.waitEnd(
+      await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Check this note.",
+      }),
+    );
+
+    expect(refusedText).toBe(expectedRefusal);
+    expect(refusedText).not.toBe(genericFailure);
+    expect(end.state).toBe("failed");
+    expect(end.problem).toBe("newer-version");
+  });
+
+  // protects=when a Note becomes newer-version after page 1's marks have already landed in report_check, the report succeeds with its landed marks kept and gives the AI error.mind.newerVersionEdit as the next-page draw error instead of turning the report into a refusal or returning nextDrawFailed; fails_when=next-page draw rethrows MindReadOnlyError or falls through to nextDrawFailed
+  it("report_check keeps landed marks and returns newerVersionEdit as the next-page draw error when upgraded between landing and next draw", async () => {
+    const expectedRefusal = translate("en", "error.mind.newerVersionEdit");
+    const nextDrawFailed = translate("en", "agents.check.nextDrawFailed");
+    const reported: { value: { marked?: number; next?: string | null } | null } = { value: null };
+    let firstPageCount = 0;
+    let coreRef: Core | null = null;
+    let newerUpdate: Uint8Array | null = null;
+
+    const env = await setupEnv(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+      const drawn = structured<{ task?: string; sentences?: { n: number }[]; left?: number }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      if (!drawn.task || !drawn.sentences?.length || !drawn.left) {
+        throw new Error(
+          `Expected multi-page check task (got sentences=${drawn.sentences?.length ?? 0}, left=${drawn.left ?? 0}).`,
+        );
+      }
+      firstPageCount = drawn.sentences.length;
+      // Upgrade the Note right after landJudged commits both its marks (1st update) and check settings (2nd update), before drawShared runs for page 2.
+      let mindUpdates = 0;
+      const off = coreRef?.on("mind.update", (event) => {
+        if (event.mindId === mindId && newerUpdate) {
+          mindUpdates += 1;
+          if (mindUpdates === 2) {
+            off?.();
+            void coreRef?.applyMindUpdate(mindId, newerUpdate);
+          }
+        }
+      });
+      reported.value = structured<{ marked?: number; next?: string | null }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: drawn.task,
+            results: drawn.sentences.map((each) => ({
+              n: each.n,
+              verdict: "not found",
+              reason: "No source.",
+            })),
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Reported first page." };
+    });
+    coreRef = env.core;
+    await env.addReadyDoc();
+    const mind = await env.core.createMind({ title: "Two-Page Check", folderId: env.folder.id });
+    const client = await connectToMind(env.core, mind.id);
+    const filler = "Cargo tonnage verified at berth seven during the winter ledger audit. ".repeat(
+      7,
+    );
+    await writeMind(
+      client,
+      Array.from({ length: 30 }, (_, index) =>
+        note(`Entry ${index + 1}: The harbour opened in ${1920 + index}. ${filler}`),
+      ),
+    );
+    await client.settled();
+    client.doc.destroy();
+    newerUpdate = await buildNewerVersionUpdate(env.core, mind.id);
+
+    const end = await env.waitEnd(
+      await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Check this note.",
+      }),
+    );
+
+    expect(end.state).toBe("landed");
+    expect(reported.value?.marked).toBe(firstPageCount);
+    expect(reported.value?.next).toContain(expectedRefusal);
+    expect(reported.value?.next).not.toContain(nextDrawFailed);
+    // Page 1's marks actually stayed persisted in the Note.
+    const verifyClient = await connectToMind(env.core, mind.id);
+    await verifyClient.settled();
+    const landedMarks = markedSentences(verifyClient.blocks).filter(
+      (each) => each.check.state === "unsupported" && each.check.unsupported?.word === "not-found",
+    );
+    verifyClient.doc.destroy();
+    expect(landedMarks.length).toBe(firstPageCount);
+  });
+
+  // protects=current-version Notes still work normally across check_mind_yourself, report_check, check_this_note, and check_mind; fails_when=assertEditableBlocks blocks a current CONTENT_SCHEMA_VERSION Note
+  it("current-version Note control succeeds across check_mind_yourself, report_check, check_this_note, and check_mind", async () => {
+    let drawnCount = 0;
+    let markedCount = 0;
+    let checkThisStatus = "";
+    let checkMindStatus = "";
+    let runCount = 0;
+    const env = await setupEnv(async (agent, request) => {
+      runCount += 1;
+      // check_this_note starts a nested own-check run on the same adapter; let it finish cleanly.
+      if (runCount > 1) return { kind: "finished", reply: "" };
+      const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+      const drawn = structured<{ task?: string; sentences?: { n: number }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      drawnCount = drawn.sentences?.length ?? 0;
+      const reported = structured<{ marked?: number }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: drawn.task ?? "",
+            results: (drawn.sentences ?? []).map((each) => ({
+              n: each.n,
+              verdict: "not found",
+              reason: "No source.",
+            })),
+          },
+        }),
+      );
+      markedCount = reported.marked ?? 0;
+      const thisNote = structured<{ status?: string }>(
+        await agent.callTool({ name: "check_this_note", arguments: {} }),
+      );
+      checkThisStatus = thisNote.status ?? "";
+      const created = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "AI Current Note",
+            markdown: "The harbour opened in 1924.",
+            folderId: env.folder.id,
+          },
+        }),
+      );
+      const checked = structured<{ status?: string }>(
+        await agent.callTool({ name: "check_mind", arguments: { mindId: created.mindId } }),
+      );
+      checkMindStatus = checked.status ?? "";
+      return { kind: "finished", reply: "Checked." };
+    });
+    await env.addReadyDoc();
+    const mind = await env.core.createMind({ title: "Current Check", folderId: env.folder.id });
+    const client = await connectToMind(env.core, mind.id);
+    await writeMind(client, [note("The harbour opened in 1924.")]);
+    await client.settled();
+    client.doc.destroy();
+
+    const end = await env.waitEnd(
+      await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Check this note.",
+      }),
+    );
+
+    expect(end.state).toBe("landed");
+    expect(end.problem).toBeNull();
+    expect(drawnCount).toBe(1);
+    expect(markedCount).toBe(1);
+    expect(checkThisStatus).not.toBe("");
+    expect(checkMindStatus).not.toBe("");
   });
 });
