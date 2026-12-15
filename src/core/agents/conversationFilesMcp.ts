@@ -26,12 +26,16 @@ export interface RegisteredToolDispatchEntry {
 export function installWithheldToolDispatch(
   server: McpServer,
   registered: ReadonlyMap<string, RegisteredToolDispatchEntry>,
-  withheldToolRefusal: (name: string) => string | null,
+  access: {
+    readonly withheldToolRefusal?: (name: string) => string | null;
+    readonly beforeMcpToolCall?: () => Promise<void>;
+  },
   refused: (error: unknown) => CallToolResult,
 ): void {
   server.server.setRequestHandler("tools/call", async (request, ctx) => {
+    if (access.beforeMcpToolCall) await access.beforeMcpToolCall();
     const name = request.params.name;
-    const message = withheldToolRefusal(name);
+    const message = access.withheldToolRefusal?.(name);
     if (typeof message === "string") {
       return refused(new AgentRefusedError("off", message));
     }

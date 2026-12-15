@@ -1,6 +1,5 @@
 import type { Logger } from "../adapters";
 import type { AgentActivity, AgentLaunch, AgentToolName, SearchScope } from "../api";
-import { NOT_IN_A_FOLDER_ID } from "../api";
 import {
   type AdmittedPairing,
   type AgentAccess,
@@ -68,27 +67,11 @@ export function computeConversationReach(input: {
       preferredDocs !== null
         ? new Set(preferredDocs.filter((id) => readableAll.has(id)))
         : readableAll;
-    const scopedFolders =
-      hasChosen && chosen
-        ? new Set(
-            chosen.folderIds.flatMap((id) =>
-              id === NOT_IN_A_FOLDER_ID
-                ? reached.has(id)
-                  ? [id]
-                  : []
-                : deps.foldersInside(id).filter((sub) => reached.has(sub)),
-            ),
-          )
-        : null;
+    // Other Notes match `list_minds` / `read_mind` reach (pairing reach, never narrowed by Search scope) (#4392).
     const mindIds = new Set<string>();
     for (const mind of deps.minds()) {
       if (mind.id === input.mindId) continue;
       if (!pairingReaches(deps, admitted, mind, reached)) continue;
-      if (scopedFolders !== null) {
-        if (scopedFolders.size === 0) continue;
-        const folderKey = mind.folderId ?? NOT_IN_A_FOLDER_ID;
-        if (!scopedFolders.has(folderKey)) continue;
-      }
       mindIds.add(mind.id);
     }
     return { nothingShared: false, documentIds, mindIds, notSharedCount };

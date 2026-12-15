@@ -1,10 +1,22 @@
-import { lstat, realpath, rm, unlink } from "node:fs/promises";
+import { lstat, readdir, realpath, rm, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Logger } from "../core/adapters";
+import {
+  CONVERSATION_INDEX_FILE,
+  CONVERSATION_LIBRARY_DIR,
+  CONVERSATION_LIBRARY_FALLBACK_DIR,
+} from "../core/agents/conversationFilesFormat";
 import { errorCode, isSafeSingleSegment, MANIFEST_FILE } from "./conversationFilesIo";
 import type { RecordedConversationDir } from "./conversationFilesState";
 
-function isStrictlyInside(realParent: string, realChild: string): boolean {
+const FALLBACK_DIR_PATTERN = new RegExp(`^${CONVERSATION_LIBRARY_FALLBACK_DIR}-\\d+$`);
+
+const isCandidateMirroredDir = (name: string): boolean =>
+  name === CONVERSATION_LIBRARY_DIR ||
+  name === CONVERSATION_LIBRARY_FALLBACK_DIR ||
+  FALLBACK_DIR_PATTERN.test(name);
+
+export function isStrictlyInside(realParent: string, realChild: string): boolean {
   const rel = relative(realParent, realChild);
   return (
     rel !== "" &&
@@ -24,6 +36,8 @@ async function sameRealDir(candidate: string, realTarget: string): Promise<boole
     return false;
   }
 }
+
+export type MirrorRemovalResult = "removed" | "already-absent" | "skipped";
 
 export type SafeDirCheck =
   | { readonly ok: true; readonly realFolder: string }
@@ -55,6 +69,26 @@ export async function verifySafeConversationDir(
     if (!isStrictlyInside(realRoot, realFolder)) return { ok: false, reason: "outside-root" };
   }
   return { ok: true, realFolder };
+}
+
+/** True when `folder` passes the same safety boundary check `removeMirroredFolder` enforces (#4392). */
+export async function canSafelyClearDir(
+  folder: string,
+  root?: string | null,
+  expectedFolder?: string | null,
+): Promise<boolean> {
+  if (!root && !expectedFolder) return false;
+  const checked = await verifySafeConversationDir(folder, root);
+  if (!checked.ok) return checked.reason === "missing";
+  if (
+    !root &&
+    expectedFolder &&
+    expectedFolder !== folder &&
+    !(await sameRealDir(expectedFolder, checked.realFolder))
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /** Verifies a conversation folder before syncing: refuses symlinks, non-dirs, and paths outside `root`. */
@@ -109,24 +143,25 @@ export async function removeOwnedSubfolder(
   folder: string,
   ownedDir: string,
   realFolder: string,
-): Promise<void> {
-  if (!isSafeSingleSegment(ownedDir)) return;
+): Promise<MirrorRemovalResult> {
+  if (!isSafeSingleSegment(ownedDir)) return "skipped";
   const target = join(folder, ownedDir);
   let info: Awaited<ReturnType<typeof lstat>>;
   try {
     info = await lstat(target);
   } catch (error: unknown) {
     const code = errorCode(error);
-    if (code === "ENOENT" || code === "ENOTDIR") return;
+    if (code === "ENOENT" || code === "ENOTDIR") return "already-absent";
     throw error;
   }
   if (info.isSymbolicLink() || !info.isDirectory()) {
     await unlink(target);
-    return;
+    return "removed";
   }
   const realTarget = await realpath(target);
-  if (!isStrictlyInside(realFolder, realTarget)) return;
+  if (!isStrictlyInside(realFolder, realTarget)) return "skipped";
   await rm(target, { recursive: true, force: true });
+  return "removed";
 }
 
 /** Removes our in-folder manifest safely without following symlinks (#4392). */
@@ -147,27 +182,39 @@ export async function removeManifestFile(folder: string): Promise<void> {
   await rm(manifestPath, { recursive: true, force: true });
 }
 
+export type ManifestLookupResult =
+  | { readonly kind: "ok"; readonly libraryDir: string }
+  | { readonly kind: "missing" | "invalid" | "error" };
+
 /**
- * Removes a mirrored folder recorded by our app-data record or valid in-folder manifest (#4392).
- * Never follows symlinks or deletes outside `root`; removes the subfolder before the manifest;
- * ignores unreadable in-folder records when no app-data record claims the folder.
+ * Removes mirrored folders owned ONLY by our app-data record or valid in-folder manifest (#4392).
+ * A subfolder with neither is never removed regardless of its `INDEX.txt`; it is logged once
+ * without names when ambiguous. Returns `"removed"`, `"already-absent"`, or `"skipped"`.
  */
 export async function removeMirroredFolder(
   folder: string,
   recorded: RecordedConversationDir | null | undefined,
-  readManifest: (folder: string) => Promise<string | null>,
+  readManifest: (folder: string) => Promise<ManifestLookupResult>,
   options?: {
     readonly root?: string | null;
     readonly expectedFolder?: string | null;
+    readonly manifestOnly?: boolean;
+    readonly shouldAbort?: () => boolean;
     readonly log?: Logger;
   },
-): Promise<void> {
+): Promise<MirrorRemovalResult> {
+  if (options?.shouldAbort?.()) return "skipped";
+  if (!options?.root && !options?.expectedFolder) {
+    options?.log?.warn("agents.conversationFiles.skipUnsafeFolder", {
+      reason: "unknown-root-and-folder",
+    });
+    return "skipped";
+  }
   const checked = await verifySafeConversationDir(folder, options?.root);
   if (!checked.ok) {
-    if (checked.reason !== "missing") {
-      options?.log?.warn("agents.conversationFiles.skipUnsafeFolder", { reason: checked.reason });
-    }
-    return;
+    if (checked.reason === "missing") return "already-absent";
+    options?.log?.warn("agents.conversationFiles.skipUnsafeFolder", { reason: checked.reason });
+    return "skipped";
   }
   if (
     !options?.root &&
@@ -176,7 +223,7 @@ export async function removeMirroredFolder(
     !(await sameRealDir(options.expectedFolder, checked.realFolder))
   ) {
     options.log?.warn("agents.conversationFiles.skipUnsafeFolder", { reason: "outside-expected" });
-    return;
+    return "skipped";
   }
   const recordedOwned =
     recorded &&
@@ -184,8 +231,46 @@ export async function removeMirroredFolder(
     (recorded.folder === folder || (await sameRealDir(recorded.folder, checked.realFolder)))
       ? recorded.libraryDir
       : null;
-  const ownedDir = recordedOwned ?? (await readManifest(folder));
-  if (!ownedDir) return;
-  await removeOwnedSubfolder(folder, ownedDir, checked.realFolder);
-  await removeManifestFile(folder);
+  const manifest = await readManifest(folder);
+  const manifestOwned = manifest.kind === "ok" ? manifest.libraryDir : null;
+  if (options?.shouldAbort?.()) return "skipped";
+  const visited = new Set<string>();
+  let anyRemoved = false;
+  let anySkipped = false;
+  for (const name of [recordedOwned, manifestOwned]) {
+    if (!name || visited.has(name)) continue;
+    if (options?.shouldAbort?.()) return "skipped";
+    const outcome = await removeOwnedSubfolder(folder, name, checked.realFolder);
+    visited.add(name);
+    if (outcome === "removed") anyRemoved = true;
+    else if (outcome === "skipped") anySkipped = true;
+  }
+  let sawUnverified = false;
+  if (!options?.manifestOnly) {
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      if (visited.has(entry.name) || !isCandidateMirroredDir(entry.name)) continue;
+      const hasIndex = await lstat(join(folder, entry.name, CONVERSATION_INDEX_FILE))
+        .then(() => true)
+        .catch(() => false);
+      if (hasIndex || (manifest.kind === "invalid" && !anyRemoved)) {
+        sawUnverified = true;
+      }
+    }
+  }
+  if (anyRemoved) {
+    await removeManifestFile(folder);
+  } else if (manifestOwned !== null && !anySkipped) {
+    await removeManifestFile(folder);
+  }
+  if (sawUnverified) {
+    options?.log?.warn("agents.conversationFiles.ambiguousOrphan", {
+      reason: "unverified-subfolder",
+    });
+  }
+  if (anySkipped) return "skipped";
+  if (recorded && !recordedOwned && !anyRemoved) return "skipped";
+  if (anyRemoved) return "removed";
+  return "already-absent";
 }

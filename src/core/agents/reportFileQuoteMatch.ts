@@ -138,3 +138,51 @@ export function collectOverlaps(
   }
   return out;
 }
+
+const coversPage = (passage: ReportFilePassage, page: number | null): boolean =>
+  page === null ||
+  passage.pageFrom === null ||
+  passage.pageTo === null ||
+  (passage.pageFrom <= page && passage.pageTo >= page);
+
+/** Partitions overlapped Units across minimal covering citable Passages in document order (#4392). */
+export function partitionCoveredPassages(
+  covered: readonly SegmentOverlap[],
+  citable: readonly ReportFilePassage[],
+  covering: readonly ReportFilePassage[],
+): { parts: { passageId: string; quote: string }[] | null; allNotCited: boolean } {
+  const parts: { passageId: string; quote: string }[] = [];
+  let i = 0;
+  while (i < covered.length) {
+    const seg = covered[i];
+    if (!seg) break;
+    const matching = citable.filter((p) => coversPage(p, seg.page));
+    if (matching.length === 0) {
+      const blockedByNotCited = covering.some((p) => coversPage(p, seg.page));
+      return { parts: null, allNotCited: blockedByNotCited };
+    }
+    let best = matching[0];
+    let bestEnd = i + 1;
+    for (const candidate of matching) {
+      let end = i + 1;
+      while (end < covered.length && coversPage(candidate, covered[end]?.page ?? null)) {
+        end += 1;
+      }
+      if (end > bestEnd) {
+        best = candidate;
+        bestEnd = end;
+      }
+    }
+    if (!best) return { parts: null, allNotCited: false };
+    const sliceQuote = covered
+      .slice(i, bestEnd)
+      .map((each) => each.parts.join(" … ").trim())
+      .filter((text) => text !== "")
+      .join("\n")
+      .trim();
+    if (sliceQuote === "") return { parts: null, allNotCited: false };
+    parts.push({ passageId: best.passageId, quote: sliceQuote });
+    i = bestEnd;
+  }
+  return { parts, allNotCited: false };
+}
