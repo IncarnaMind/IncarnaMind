@@ -218,7 +218,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       if (!deps.enabled) return false;
       const entry = active;
       if (!entry || entry.of !== of) {
-        appendProseSegment(stateOf(of), text);
+        appendProseSegment(stateOf(of), text, partId);
         return false;
       }
       entry.receivedSaid = true;

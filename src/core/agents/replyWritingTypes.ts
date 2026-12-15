@@ -61,6 +61,8 @@ export interface ReplyWritingPart {
 export interface ReplySegment {
   readonly kind: "prose" | "writing";
   text: string;
+  /** Optional stream part id of a prose segment so distinct parts with identical text stay separate (#4392). */
+  partId?: string | undefined;
   /** Distinct streamed said parts accumulated into this writing, in order (#4392). */
   parts?: ReplyWritingPart[];
   /** Notice and copy text kept in the reply when this writing could not be placed in the Note (#4392). */
@@ -100,6 +102,7 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
     control?: ReplyWritingLandControl,
   ) => Promise<ReplyWritingLandResult | null>;
   readonly replyBeforeStart: string;
+  readonly priorSegments: readonly string[];
   readonly seenToolIdsAtStart: ReadonlySet<string>;
   readonly seenOwnIdsAtStart: ReadonlySet<string>;
   readonly segment: ReplySegment;

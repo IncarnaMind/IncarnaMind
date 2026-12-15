@@ -23,6 +23,14 @@ export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
   start: ReplyWritingStart,
   segment: ReplySegment,
 ): ActiveReplyWriting<TTurn> {
+  const priorSegments: string[] = [];
+  for (const existing of state.segments) {
+    if (existing === segment) break;
+    const trimmed = existing.text.trim();
+    if (trimmed !== "") priorSegments.push(trimmed);
+  }
+  const beforeTrimmed = of.written.trim();
+  if (priorSegments.length === 0 && beforeTrimmed !== "") priorSegments.push(beforeTrimmed);
   return {
     of,
     callId: start.callId,
@@ -32,6 +40,7 @@ export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
     inputVersion: start.inputVersion,
     land: start.land,
     replyBeforeStart: of.written,
+    priorSegments,
     seenToolIdsAtStart: new Set(state.seenToolIds),
     seenOwnIdsAtStart: new Set(state.seenOwnIds),
     segment,
@@ -45,14 +54,20 @@ export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
   };
 }
 
-export function appendProseSegment(state: TurnReplyWritingState, text: string): void {
+export function appendProseSegment(
+  state: TurnReplyWritingState,
+  text: string,
+  partId?: string,
+): void {
   state.suppressEndReply = false;
   const last = state.segments.at(-1);
-  if (last?.kind === "prose" && text.startsWith(last.text)) {
+  const samePart = partId === undefined || last?.partId === undefined || partId === last.partId;
+  if (last?.kind === "prose" && samePart && text.startsWith(last.text)) {
     last.text = text;
+    if (partId !== undefined) last.partId = partId;
     return;
   }
-  state.segments.push({ kind: "prose", text });
+  state.segments.push({ kind: "prose", text, ...(partId !== undefined && { partId }) });
 }
 
 function partsOf(segment: ReplySegment): ReplyWritingPart[] {
@@ -124,23 +139,73 @@ export function nextWritingDelta<TTurn extends ReplyWritingTurn>(
   return `${sep}${text}`;
 }
 
+function stripLeadingSequence(
+  text: string,
+  items: readonly string[],
+  mustStartWith?: string,
+): string | null {
+  let rest = text.trimStart();
+  for (const item of items) {
+    if (!rest.startsWith(item)) return null;
+    rest = rest.slice(item.length).trimStart();
+  }
+  if (mustStartWith === undefined) return rest;
+  // A runner that sent the same prose twice without partIds collapses into one prior segment;
+  // keep stripping leading copies of the last prior segment while the remainder still starts
+  // with the streamed writing (#4392).
+  const lastPrior = items.at(-1);
+  while (lastPrior && rest.startsWith(lastPrior)) {
+    const after = rest.slice(lastPrior.length).trimStart();
+    if (!after.startsWith(mustStartWith)) break;
+    rest = after;
+  }
+  return rest.startsWith(mustStartWith) ? rest : null;
+}
+
+function stripJoinedPrefix(
+  finalText: string,
+  prior: readonly string[],
+  mustStartWith?: string,
+): string {
+  if (prior.length === 0) return finalText;
+  for (let start = 0; start < prior.length; start += 1) {
+    const stripped = stripLeadingSequence(finalText, prior.slice(start), mustStartWith);
+    if (stripped !== null) return stripped;
+  }
+  return finalText;
+}
+
 export function finalWritingTail<TTurn extends ReplyWritingTurn>(
   entry: ActiveReplyWriting<TTurn>,
   finalText: string,
 ): string | null {
   if (entry.receivedSaid) {
-    if (finalText.length > entry.segmentText.length && finalText.startsWith(entry.segmentText)) {
-      const tail = finalText.slice(entry.segmentText.length);
-      updateCurrentPart(entry, finalText, undefined);
+    const earlierParts = (entry.segment.parts ?? [])
+      .slice(0, -1)
+      .map((each) => each.text.trim())
+      .filter((text) => text !== "");
+    const candidate = stripJoinedPrefix(
+      finalText,
+      [...entry.priorSegments, ...earlierParts],
+      entry.segmentText,
+    );
+    if (candidate.length > entry.segmentText.length && candidate.startsWith(entry.segmentText)) {
+      const tail = candidate.slice(entry.segmentText.length);
+      updateCurrentPart(entry, candidate, undefined);
       return tail;
     }
     return null;
   }
-  if (finalText.trim() !== "" && finalText.trim() !== entry.replyBeforeStart.trim()) {
-    entry.segmentLength = finalText.length;
-    entry.segmentText = finalText;
-    entry.segment.parts = [{ text: finalText }];
-    return finalText;
+  const afterPrior = stripJoinedPrefix(finalText, entry.priorSegments);
+  const strippedPrior = afterPrior !== finalText;
+  if (
+    afterPrior.trim() !== "" &&
+    (strippedPrior || afterPrior.trim() !== entry.replyBeforeStart.trim())
+  ) {
+    entry.segmentLength = afterPrior.length;
+    entry.segmentText = afterPrior;
+    entry.segment.parts = [{ text: afterPrior }];
+    return afterPrior;
   }
   return null;
 }
