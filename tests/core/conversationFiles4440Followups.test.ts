@@ -14,7 +14,17 @@
  */
 
 import { existsSync, lstatSync, statSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -45,6 +55,8 @@ import {
   removeVerifiedSubfolder,
   verifyManifestOwnsDirWithIds,
 } from "../../src/main/conversationFilesVerifiedRemove";
+import { activityWords } from "../../src/renderer/src/components/agents/agentWords";
+import { translate } from "../../src/shared/i18n";
 import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -226,7 +238,7 @@ async function setupCoreEnv(options: {
 describe("PR #4440 review follow-ups (#4392)", () => {
   describe("Item 1: verify-then-remove for inside-root safety failures (6 × 3 case table)", () => {
     for (const placement of ["inside-root", "outside-root"] as const) {
-      it(`link to a folder (${placement}): intact removes only verified copy; missing or tampered keeps record and fails without touching target`, async () => {
+      it(`link to a folder (${placement}): inside-root intact removes only verified copy; outside-root or missing/tampered keeps record, fails with target folder, and touches nothing`, async () => {
         const base = await makeTempDir(`im-4440-link-${placement}-`);
         const root = join(base, "conversations");
         const outside = join(base, "outside");
@@ -244,8 +256,11 @@ describe("PR #4440 review follow-ups (#4392)", () => {
 
         const destParent = placement === "inside-root" ? root : outside;
 
-        // (a) Record intact: 3rd clear verifies target by manifest, removes ONLY our copy + manifest,
-        // keeps sibling User file & symlink untouched, and drops the record.
+        // (a) Record intact:
+        // - inside-root: 3rd clear verifies target by manifest, removes ONLY our copy + manifest,
+        //   keeps sibling User file & symlink untouched, and drops the record.
+        // - outside-root: NEVER removes anything outside our root; keeps record, keeps failing with
+        //   the target folder path, and leaves library/, manifest, sibling file, and link untouched.
         await store.sync(
           "conv-intact",
           [sampleItem("Docs/Secret.txt", "Secret copy\n")],
@@ -257,25 +272,54 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         await rename(join(root, "conv-intact"), intactMoved);
         await writeFile(join(intactMoved, "user-note.txt"), "User sibling file\n", "utf8");
         await symlink(intactMoved, join(root, "conv-intact"));
+        const realIntactMoved = await realpath(intactMoved);
 
-        for (let i = 1; i < MAX_UNSAFE_RECORD_SKIPS; i += 1) {
-          await expect(store.clear("conv-intact")).rejects.toBeInstanceOf(
-            UnverifiedConversationFolderError,
+        if (placement === "inside-root") {
+          for (let i = 1; i < MAX_UNSAFE_RECORD_SKIPS; i += 1) {
+            let err: unknown;
+            try {
+              await store.clear("conv-intact");
+            } catch (e) {
+              err = e;
+            }
+            expect(err).toBeInstanceOf(UnverifiedConversationFolderError);
+            expect((err as UnverifiedConversationFolderError).folderPath).toBe(realIntactMoved);
+            expect(existsSync(join(intactMoved, CONVERSATION_LIBRARY_DIR, "Docs/Secret.txt"))).toBe(
+              true,
+            );
+          }
+          await expect(store.clear("conv-intact")).resolves.toBeUndefined();
+          expect(existsSync(join(intactMoved, CONVERSATION_LIBRARY_DIR))).toBe(false);
+          expect(existsSync(join(intactMoved, MANIFEST_FILE))).toBe(false);
+          expect(await readFile(join(intactMoved, "user-note.txt"), "utf8")).toBe(
+            "User sibling file\n",
           );
-          expect(existsSync(join(intactMoved, CONVERSATION_LIBRARY_DIR, "Docs/Secret.txt"))).toBe(
-            true,
+          expect(lstatSync(join(root, "conv-intact")).isSymbolicLink()).toBe(true);
+          expect((await readStateMap(stateFile))["conv-intact"]).toBeUndefined();
+        } else {
+          for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS + 1; i += 1) {
+            let err: unknown;
+            try {
+              await store.clear("conv-intact");
+            } catch (e) {
+              err = e;
+            }
+            expect(err).toBeInstanceOf(UnverifiedConversationFolderError);
+            expect((err as UnverifiedConversationFolderError).folderPath).toBe(realIntactMoved);
+          }
+          expect(
+            await readFile(join(intactMoved, CONVERSATION_LIBRARY_DIR, "Docs/Secret.txt"), "utf8"),
+          ).toBe("Secret copy\n");
+          expect(existsSync(join(intactMoved, MANIFEST_FILE))).toBe(true);
+          expect(await readFile(join(intactMoved, "user-note.txt"), "utf8")).toBe(
+            "User sibling file\n",
           );
+          expect(lstatSync(join(root, "conv-intact")).isSymbolicLink()).toBe(true);
+          expect((await readStateMap(stateFile))["conv-intact"]).toBeDefined();
         }
-        await expect(store.clear("conv-intact")).resolves.toBeUndefined();
-        expect(existsSync(join(intactMoved, CONVERSATION_LIBRARY_DIR))).toBe(false);
-        expect(existsSync(join(intactMoved, MANIFEST_FILE))).toBe(false);
-        expect(await readFile(join(intactMoved, "user-note.txt"), "utf8")).toBe(
-          "User sibling file\n",
-        );
-        expect(lstatSync(join(root, "conv-intact")).isSymbolicLink()).toBe(true);
-        expect((await readStateMap(stateFile))["conv-intact"]).toBeUndefined();
 
-        // (b) Record missing (manifest removed): 3rd+ clear keeps record, keeps failing, leaves target untouched.
+        // (b) Record missing (manifest removed): 3rd+ clear keeps record, keeps failing with target
+        // folder path, and leaves target untouched.
         await store.sync(
           "conv-missing",
           [sampleItem("Docs/A.txt", "Copy A\n")],
@@ -287,11 +331,17 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         await rename(join(root, "conv-missing"), missingMoved);
         await rm(join(missingMoved, MANIFEST_FILE));
         await symlink(missingMoved, join(root, "conv-missing"));
+        const realMissingMoved = await realpath(missingMoved);
 
         for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS + 1; i += 1) {
-          await expect(store.clear("conv-missing")).rejects.toBeInstanceOf(
-            UnverifiedConversationFolderError,
-          );
+          let err: unknown;
+          try {
+            await store.clear("conv-missing");
+          } catch (e) {
+            err = e;
+          }
+          expect(err).toBeInstanceOf(UnverifiedConversationFolderError);
+          expect((err as UnverifiedConversationFolderError).folderPath).toBe(realMissingMoved);
         }
         expect(
           await readFile(join(missingMoved, CONVERSATION_LIBRARY_DIR, "Docs/A.txt"), "utf8"),
@@ -357,7 +407,7 @@ describe("PR #4440 review follow-ups (#4392)", () => {
       });
     }
 
-    it("link to another tracked conversation inside root never deletes that conversation's copy even when its manifest is intact", async () => {
+    it("link to another conversation inside root refuses removal via both isOwnedByAnotherKey (legacy manifest) and manifest.conversationKey (untracked copy) independently", async () => {
       const base = await makeTempDir("im-4440-link-other-conv-");
       const root = join(base, "conversations");
       const stateFile = join(base, "state.json");
@@ -368,6 +418,9 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         conversationsRoot: () => root,
         stateFile,
       });
+
+      // (a) Legacy manifest without conversationKey while conv-two is tracked in state.json:
+      // ONLY isOwnedByAnotherKey prevents conv-one's clear from removing conv-two's copy.
       await store.sync(
         "conv-one",
         [sampleItem("Docs/One.txt", "One\n")],
@@ -382,6 +435,13 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         undefined,
         1_000,
       );
+      const twoManifestPath = join(root, "conv-two", MANIFEST_FILE);
+      const twoManifest = JSON.parse(await readFile(twoManifestPath, "utf8")) as Record<
+        string,
+        unknown
+      >;
+      delete twoManifest.conversationKey;
+      await writeFile(twoManifestPath, JSON.stringify(twoManifest), "utf8");
       await rm(join(root, "conv-one"), { recursive: true, force: true });
       await symlink(join(root, "conv-two"), join(root, "conv-one"));
 
@@ -394,6 +454,48 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         await readFile(join(root, "conv-two", CONVERSATION_LIBRARY_DIR, "Docs/Two.txt"), "utf8"),
       ).toBe("Two\n");
       expect((await readStateMap(stateFile))["conv-one"]).toBeDefined();
+
+      // (b) Target folder is NOT in state.json or knownFolders, while its manifest carries
+      // conversationKey: "conv-other": ONLY manifest.conversationKey !== key prevents deletion.
+      await store.sync(
+        "conv-three",
+        [sampleItem("Docs/Three.txt", "Three\n")],
+        `${CONVERSATION_INDEX_HEADER}\n`,
+        undefined,
+        1_000,
+      );
+      await store.sync(
+        "conv-other",
+        [sampleItem("Docs/Other.txt", "Other\n")],
+        `${CONVERSATION_INDEX_HEADER}\n`,
+        undefined,
+        1_000,
+      );
+      const untrackedOther = join(root, "untracked-other");
+      await rename(join(root, "conv-other"), untrackedOther);
+      const rawState = JSON.parse(await readFile(stateFile, "utf8")) as {
+        version: 1;
+        conversations: Record<string, unknown>;
+      };
+      delete rawState.conversations["conv-other"];
+      await writeFile(stateFile, JSON.stringify(rawState), "utf8");
+      await rm(join(root, "conv-three"), { recursive: true, force: true });
+      await symlink(untrackedOther, join(root, "conv-three"));
+
+      const freshStore = createConversationFilesStore({
+        folderOf: (key) => join(root, key),
+        conversationsRoot: () => root,
+        stateFile,
+      });
+      for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS + 1; i += 1) {
+        await expect(freshStore.clear("conv-three")).rejects.toBeInstanceOf(
+          UnverifiedConversationFolderError,
+        );
+      }
+      expect(
+        await readFile(join(untrackedOther, CONVERSATION_LIBRARY_DIR, "Docs/Other.txt"), "utf8"),
+      ).toBe("Other\n");
+      expect((await readStateMap(stateFile))["conv-three"]).toBeDefined();
     });
 
     it("link to a file and dangling link: intact, missing, and tampered records all keep target and symlink untouched and keep tracked clears failing", async () => {
@@ -513,10 +615,15 @@ describe("PR #4440 review follow-ups (#4392)", () => {
       expect(stateAfter["conv-dangling-tampered"]).toBeDefined();
     });
 
-    it("link swapped in between check and remove (TOCTOU Window A & Window B): intact removes verified copy; missing/tampered/raced restores record and leaves targets untouched", async () => {
+    it("link swapped in between check and remove (TOCTOU Window A & Window B): inside-root intact removes verified copy; outside-root, missing/tampered, subfolder User file, and folder dev/ino swaps abort untouched", async () => {
       // Window A: swap root/conv to a symlink right when state.delete runs (between canSafelyClearDir and removeMirroredFolder).
-      for (const mode of ["intact", "missing", "tampered"] as const) {
-        const base = await makeTempDir(`im-4440-toctou-a-${mode}-`);
+      for (const scenario of [
+        { placement: "inside-root", mode: "intact" },
+        { placement: "inside-root", mode: "missing" },
+        { placement: "inside-root", mode: "tampered" },
+        { placement: "outside-root", mode: "intact" },
+      ] as const) {
+        const base = await makeTempDir(`im-4440-toctou-a-${scenario.placement}-${scenario.mode}-`);
         const root = join(base, "conversations");
         const outside = join(base, "outside");
         const stateFile = join(base, "state.json");
@@ -545,7 +652,10 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         }
         await writeFile(stateFile, JSON.stringify(st), "utf8");
 
-        const movedTarget = join(outside, "moved-race");
+        const movedTarget = join(
+          scenario.placement === "inside-root" ? root : outside,
+          "moved-race",
+        );
         const realState = createConversationFilesState(stateFile);
         const wrappedState: typeof realState = {
           ...realState,
@@ -553,9 +663,9 @@ describe("PR #4440 review follow-ups (#4392)", () => {
             await realState.delete(key);
             if (key === "conv-race" && !existsSync(movedTarget)) {
               await rename(join(root, "conv-race"), movedTarget);
-              if (mode === "missing") {
+              if (scenario.mode === "missing") {
                 await rm(join(movedTarget, MANIFEST_FILE));
-              } else if (mode === "tampered") {
+              } else if (scenario.mode === "tampered") {
                 await writeFile(
                   join(movedTarget, CONVERSATION_LIBRARY_DIR, "user-race.txt"),
                   "Keep user race file\n",
@@ -567,6 +677,7 @@ describe("PR #4440 review follow-ups (#4392)", () => {
           },
         };
 
+        let reportedPath: string | undefined;
         const outcome = await clearOneConversationFolder(
           {
             state: wrappedState,
@@ -576,19 +687,25 @@ describe("PR #4440 review follow-ups (#4392)", () => {
             currentRoot: async () => root,
           },
           "conv-race",
+          {
+            onSkippedFolder: (folderPath) => {
+              reportedPath = folderPath;
+            },
+          },
         );
 
-        if (mode === "intact") {
+        if (scenario.placement === "inside-root" && scenario.mode === "intact") {
           expect(outcome).toBe("removed");
           expect(existsSync(join(movedTarget, CONVERSATION_LIBRARY_DIR))).toBe(false);
           expect(existsSync(join(movedTarget, MANIFEST_FILE))).toBe(false);
           expect((await readStateMap(stateFile))["conv-race"]).toBeUndefined();
         } else {
           expect(outcome).toBe("skipped");
+          expect(reportedPath).toBe(await realpath(movedTarget));
           expect(
             await readFile(join(movedTarget, CONVERSATION_LIBRARY_DIR, "Docs/Race.txt"), "utf8"),
           ).toBe("Race copy\n");
-          if (mode === "tampered") {
+          if (scenario.mode === "tampered") {
             expect(
               await readFile(join(movedTarget, CONVERSATION_LIBRARY_DIR, "user-race.txt"), "utf8"),
             ).toBe("Keep user race file\n");
@@ -597,12 +714,17 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         }
       }
 
-      // Window B: mutation AFTER verifyManifestOwnsDirWithIds and BEFORE removeVerifiedSubfolder.
+      // Window B: mutation AFTER verifyManifestOwnsDirWithIds and BEFORE removeVerifiedSubfolder
+      // (including subfolder User file for rmdir vs rm -rf, and folder dev/ino swaps).
       for (const mutation of [
         "swap-target-link",
         "swap-file-link",
         "add-user-file",
+        "add-user-file-in-subdir",
         "swap-manifest-link",
+        "swap-folder-inode",
+        "mismatch-folder-dev",
+        "swap-folder-link",
       ] as const) {
         const base = await makeTempDir(`im-4440-toctou-b-${mutation}-`);
         const root = join(base, "conversations");
@@ -621,7 +743,7 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         const convDir = join(root, "conv-b");
         await seed.sync(
           "conv-b",
-          [sampleItem("Docs/Item.txt", "Item\n")],
+          [sampleItem("Docs/Sub/Item.txt", "Item\n")],
           `${CONVERSATION_INDEX_HEADER}\n`,
           undefined,
           1_000,
@@ -631,30 +753,78 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         expect(verified).not.toBeNull();
         if (!verified) continue;
 
+        let verifiedArg = verified;
+        let origDirForLink = convDir;
         if (mutation === "swap-target-link") {
           await rm(join(convDir, CONVERSATION_LIBRARY_DIR), { recursive: true, force: true });
           await symlink(victim, join(convDir, CONVERSATION_LIBRARY_DIR));
         } else if (mutation === "swap-file-link") {
-          await rm(join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Item.txt"));
-          await symlink(victimFile, join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Item.txt"));
+          await rm(join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Sub/Item.txt"));
+          await symlink(victimFile, join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Sub/Item.txt"));
         } else if (mutation === "add-user-file") {
           await writeFile(
             join(convDir, CONVERSATION_LIBRARY_DIR, "raced-user.txt"),
             "User arrived late\n",
             "utf8",
           );
+        } else if (mutation === "add-user-file-in-subdir") {
+          await writeFile(
+            join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Sub/raced-in-subdir.txt"),
+            "User arrived inside subdir\n",
+            "utf8",
+          );
         } else if (mutation === "swap-manifest-link") {
           await rm(join(convDir, MANIFEST_FILE));
           await symlink(victimFile, join(convDir, MANIFEST_FILE));
+        } else if (mutation === "swap-folder-inode") {
+          // Replace convDir with a brand-new real directory holding the exact same moved library/
+          // and manifest so targetDev/Ino, files, and manifestDev/Ino all match — only folderIno differs.
+          const origDir = join(root, "conv-b-orig");
+          await rename(convDir, origDir);
+          await mkdir(convDir);
+          await rename(
+            join(origDir, CONVERSATION_LIBRARY_DIR),
+            join(convDir, CONVERSATION_LIBRARY_DIR),
+          );
+          await rename(join(origDir, MANIFEST_FILE), join(convDir, MANIFEST_FILE));
+          expect(lstatSync(convDir, { bigint: true }).ino).not.toBe(verified.folderIno);
+          expect(lstatSync(join(convDir, CONVERSATION_LIBRARY_DIR), { bigint: true }).ino).toBe(
+            verified.targetIno,
+          );
+        } else if (mutation === "mismatch-folder-dev") {
+          verifiedArg = { ...verified, folderDev: verified.folderDev + 1n };
+        } else if (mutation === "swap-folder-link") {
+          origDirForLink = join(root, "conv-b-moved");
+          await rename(convDir, origDirForLink);
+          await symlink(origDirForLink, convDir);
         }
 
-        const result = await removeVerifiedSubfolder(convDir, verified);
+        const result = await removeVerifiedSubfolder(convDir, verifiedArg);
         expect(result).toBe("skipped");
         expect(await readFile(victimFile, "utf8")).toBe("Precious\n");
         if (mutation === "add-user-file") {
           expect(
             await readFile(join(convDir, CONVERSATION_LIBRARY_DIR, "raced-user.txt"), "utf8"),
           ).toBe("User arrived late\n");
+        } else if (mutation === "add-user-file-in-subdir") {
+          expect(
+            await readFile(
+              join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Sub/raced-in-subdir.txt"),
+              "utf8",
+            ),
+          ).toBe("User arrived inside subdir\n");
+        } else if (
+          mutation === "swap-folder-inode" ||
+          mutation === "mismatch-folder-dev" ||
+          mutation === "swap-folder-link"
+        ) {
+          expect(
+            await readFile(
+              join(origDirForLink, CONVERSATION_LIBRARY_DIR, "Docs/Sub/Item.txt"),
+              "utf8",
+            ),
+          ).toBe("Item\n");
+          expect(existsSync(join(origDirForLink, MANIFEST_FILE))).toBe(true);
         }
       }
     });
@@ -909,7 +1079,7 @@ describe("PR #4440 review follow-ups (#4392)", () => {
       }
     });
 
-    it("emits agents.filesClearLeftBehind once when INDEX.txt was touched and the clear is triggered by deleting a Note or disconnecting the agent", async () => {
+    it("emits agents.filesClearLeftBehind once with the target folder (not the link) in both EN and zh-CN when a link points outside root and clear is triggered by deleting a Note or disconnecting the agent", async () => {
       const base = await makeTempDir("im-4440-item2-delete-disconnect-");
       const convRoot = join(base, "conversations");
       const outside = join(base, "outside");
@@ -939,24 +1109,31 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         const convLinkPath = join(convRoot, convId);
         const movedTarget = join(outside, convId);
         await rename(convLinkPath, movedTarget);
-        await writeFile(
-          join(movedTarget, CONVERSATION_LIBRARY_DIR, CONVERSATION_INDEX_FILE),
-          "Touched by user\n",
-          "utf8",
-        );
         await symlink(movedTarget, convLinkPath);
+        const realMovedTarget = await realpath(movedTarget);
 
-        // Delete Note asks to clear -> succeeds without blocking, emits path once, records Activity with path.
+        // Delete Note asks to clear -> succeeds without blocking, emits the TARGET folder path once
+        // (not the link inside app data), leaves target untouched, and records Activity with target path.
         await env.core.deleteMind(mind.id);
-        expect(leftBehind).toEqual([convLinkPath]);
+        expect(leftBehind).toEqual([realMovedTarget]);
+        expect(leftBehind[0]).not.toBe(convLinkPath);
+        expect(existsSync(join(movedTarget, CONVERSATION_LIBRARY_DIR))).toBe(true);
         const activity = await env.core.listAgentActivity(env.pairing.id);
         const clearFails = activity.filter((a) => a.problem === "files-clear-failed");
         expect(clearFails).toHaveLength(1);
-        expect(clearFails[0]?.summary).toBe(convLinkPath);
+        expect(clearFails[0]?.summary).toBe(realMovedTarget);
+        if (clearFails[0]) {
+          const enText = activityWords(clearFails[0], (k, p) => translate("en", k, p));
+          const zhText = activityWords(clearFails[0], (k, p) => translate("zh-CN", k, p));
+          expect(enText).toContain(realMovedTarget);
+          expect(enText).not.toContain(convLinkPath);
+          expect(zhText).toContain(realMovedTarget);
+          expect(zhText).not.toContain(convLinkPath);
+        }
 
-        // Disconnecting the agent triggers another clear of the same unverified folder -> still emitted once total.
+        // Disconnecting the agent triggers another clear of the same folder -> still emitted once total.
         await env.core.disconnectAgent(env.pairing.id);
-        expect(leftBehind).toEqual([convLinkPath]);
+        expect(leftBehind).toEqual([realMovedTarget]);
       } finally {
         await env.core.close();
       }
