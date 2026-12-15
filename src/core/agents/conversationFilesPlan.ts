@@ -111,6 +111,7 @@ export function planConversationFiles(input: {
     input.documents.some((doc) => doc.folderId === null) ||
     input.notes.some((note) => note.folderId === null);
   const takenByDir = new Map<string, Set<string>>();
+  const nextSuffixByDir = new Map<string, Map<string, number>>();
   const takenIn = (dir: string) => {
     const key = foldFileKey(dir);
     let set = takenByDir.get(key);
@@ -119,6 +120,15 @@ export function planConversationFiles(input: {
       takenByDir.set(key, set);
     }
     return set;
+  };
+  const nextIn = (dir: string) => {
+    const key = foldFileKey(dir);
+    let map = nextSuffixByDir.get(key);
+    if (!map) {
+      map = new Map<string, number>();
+      nextSuffixByDir.set(key, map);
+    }
+    return map;
   };
   const { dirOf, labelOf, unfiledDir } = resolveFolderDirs(
     input.folders,
@@ -165,7 +175,7 @@ export function planConversationFiles(input: {
     const dir = dirOfFolder(doc.folderId);
     const maxFileChars = Math.max(12, maxRelPathChars - dir.length - 1);
     const baseName = sanitizeFileSegment(doc.name.replace(TXT_EXTENSION, ""), "document");
-    const fileName = claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars);
+    const fileName = claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars, nextIn(dir));
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
     const entry: Extract<ConversationFileEntry, { kind: "document" }> = {
@@ -196,7 +206,7 @@ export function planConversationFiles(input: {
     const maxFileChars = Math.max(12, maxRelPathChars - dir.length - 1);
     const title = note.title.trim() || "Untitled";
     const baseName = sanitizeFileSegment(title.replace(TXT_EXTENSION, ""), "note");
-    const fileName = claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars);
+    const fileName = claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars, nextIn(dir));
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
     const entry: Extract<ConversationFileEntry, { kind: "note" }> = {

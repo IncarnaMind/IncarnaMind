@@ -1185,9 +1185,9 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       }
     };
 
-    // 1. Failed delete stays pending -> retry actually writes the deletion to disk.
+    // 1. Failed delete retires in-memory ownership immediately while keeping the disk save retryable.
     await failNextSaveOnce(() => state.delete("c1"));
-    expect(await state.get("c1")).not.toBeNull();
+    expect(await state.get("c1")).toBeNull();
     expect(await readFile(stateFile, "utf8")).toContain("c1");
     await state.delete("c1");
     const afterDelete = JSON.parse(await readFile(stateFile, "utf8")) as {
@@ -1204,9 +1204,9 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
     };
     expect(Object.keys(afterSet.conversations)).toEqual(["c2"]);
 
-    // 3. Failed clear stays pending -> retry actually writes empty state to disk.
+    // 3. Failed clear retires in-memory ownership immediately while keeping the disk save retryable.
     await failNextSaveOnce(() => state.clear());
-    expect(await state.all()).toHaveLength(1);
+    expect(await state.all()).toHaveLength(0);
     await state.clear();
     const afterClear = JSON.parse(await readFile(stateFile, "utf8")) as {
       conversations: Record<string, unknown>;

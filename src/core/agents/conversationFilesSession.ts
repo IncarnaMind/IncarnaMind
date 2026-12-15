@@ -33,7 +33,12 @@ export function sentFilesHooks<E extends SentFilesEntry>(
         entry.scope,
         allow,
       );
-      if (!prepared || (allow && !allow())) return false;
+      if (allow && !allow()) return false;
+      if (!prepared) {
+        entry.filesDir = undefined;
+        entry.filesUnavailable = true;
+        return true;
+      }
       entry.filesDir = prepared.libraryDir;
       entry.filesUnavailable = false;
       return true;

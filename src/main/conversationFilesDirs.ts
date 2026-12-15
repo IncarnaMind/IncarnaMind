@@ -24,6 +24,7 @@ import {
 } from "./conversationFilesIo";
 import {
   type ManifestLookupResult,
+  type MirrorRemovalResult,
   removeManifestFile,
   removeMirroredFolder as removeMirroredFolderSafe,
   removeOwnedSubfolder,
@@ -37,6 +38,7 @@ import {
 } from "./conversationFilesState";
 
 export {
+  type MirrorRemovalResult,
   removeManifestFile,
   removeOwnedSubfolder,
   verifySafeConversationDir,
@@ -80,9 +82,10 @@ export function removeMirroredFolder(
     readonly root?: string | null;
     readonly expectedFolder?: string | null;
     readonly manifestOnly?: boolean;
+    readonly shouldAbort?: () => boolean;
     readonly log?: Logger;
   },
-): Promise<void> {
+): Promise<MirrorRemovalResult> {
   return removeMirroredFolderSafe(
     folder,
     recorded,
@@ -115,8 +118,13 @@ export async function clearRootConversations(
       const child = join(root, entry.name);
       if (attemptedFolders.has(child)) return;
       const found = persisted.find((each) => each.entry.folder === child);
-      await removeMirroredFolder(child, found?.entry, { root, log });
-      if (found) await deleteKey(found.key);
+      const outcome = await removeMirroredFolder(child, found?.entry, { root, log });
+      if (found) {
+        if (outcome === "skipped") {
+          throw new Error("Mirrored Library folder could not be verified or cleared.");
+        }
+        await deleteKey(found.key);
+      }
     },
   );
 }

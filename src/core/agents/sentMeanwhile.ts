@@ -90,8 +90,10 @@ export function createSentHanding<E extends SentRequest>(deps: {
       deps.onBeforeSendFailed?.(entry);
     }
     preparing.delete(entry);
-    if (ok) prepared.add(entry);
-    flush();
+    if (ok) {
+      prepared.add(entry);
+      flush();
+    }
   };
 
   const draw = async (entry: E, again: boolean) => {

@@ -24,6 +24,7 @@ export function claimUniqueName(
   base: string,
   suffix: string,
   maxChars = MAX_SEGMENT_CHARS,
+  nextSuffix?: Map<string, number>,
 ): string {
   const joinName = (stem: string, tail: string) => {
     const limitChars = Math.min(MAX_SEGMENT_CHARS, Math.max(tail.length + 1, maxChars));
@@ -38,14 +39,18 @@ export function claimUniqueName(
     return `${head}${tail}`;
   };
   let candidate = joinName(base, suffix);
-  if (!takenFolded.has(foldFileKey(candidate))) {
-    takenFolded.add(foldFileKey(candidate));
+  const baseKey = foldFileKey(candidate);
+  if (!takenFolded.has(baseKey)) {
+    takenFolded.add(baseKey);
     return candidate;
   }
-  for (let n = 2; ; n += 1) {
+  const counterKey = `${baseKey}\0${maxChars}`;
+  for (let n = nextSuffix?.get(counterKey) ?? 2; ; n += 1) {
     candidate = joinName(base, ` (${n})${suffix}`);
-    if (!takenFolded.has(foldFileKey(candidate))) {
-      takenFolded.add(foldFileKey(candidate));
+    const key = foldFileKey(candidate);
+    if (!takenFolded.has(key)) {
+      takenFolded.add(key);
+      nextSuffix?.set(counterKey, n + 1);
       return candidate;
     }
   }

@@ -132,6 +132,8 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
   let loaded: Map<string, RecordedConversationDir> | null = null;
   let loadedCorrupt = false;
   let loggedCorrupt = false;
+  let pendingSave = false;
+  const retiredKeys = new Set<string>();
   let queue: Promise<void> = Promise.resolve();
 
   const serialize = <T>(run: () => Promise<T>): Promise<T> => {
@@ -214,11 +216,13 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
       return serialize(async () => {
         const map = await load();
         const prev = map.get(key);
-        if (prev && sameRecord(prev, entry) && !loadedCorrupt) return;
+        if (prev && sameRecord(prev, entry) && !loadedCorrupt && !pendingSave) return;
         const next = new Map(map);
         next.set(key, entry);
         await save(next);
         loaded = next;
+        retiredKeys.delete(key);
+        pendingSave = false;
       });
     },
 
@@ -230,11 +234,12 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
         const map = await load();
         const prev = map.get(key);
         if (prev) {
-          if (prev.pendingClear === true && !loadedCorrupt) return;
+          if (prev.pendingClear === true && !loadedCorrupt && !pendingSave) return;
           const next = new Map(map);
           next.set(key, { ...prev, pendingClear: true });
           await save(next);
           loaded = next;
+          pendingSave = false;
           return;
         }
         if (fallback?.folder && fallback.libraryDir && isSafeSingleSegment(fallback.libraryDir)) {
@@ -249,28 +254,53 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
           });
           await save(next);
           loaded = next;
+          retiredKeys.delete(key);
+          pendingSave = false;
         }
+      });
+    },
+
+    hasPendingDelete(key: string): boolean {
+      return retiredKeys.has(key);
+    },
+
+    flushPending(): Promise<void> {
+      return serialize(async () => {
+        if (!pendingSave) return;
+        const map = await load();
+        await save(map);
+        pendingSave = false;
+        retiredKeys.clear();
       });
     },
 
     delete(key: string): Promise<void> {
       return serialize(async () => {
         const map = await load();
-        if (!map.has(key)) return;
-        const next = new Map(map);
-        next.delete(key);
-        await save(next);
-        loaded = next;
+        const had = map.delete(key);
+        if (had) {
+          retiredKeys.add(key);
+          pendingSave = true;
+        } else if (!retiredKeys.has(key) && !pendingSave) {
+          return;
+        }
+        await save(map);
+        pendingSave = false;
+        retiredKeys.clear();
       });
     },
 
     clear(): Promise<void> {
       return serialize(async () => {
         const map = await load();
-        if (map.size === 0 && !loadedCorrupt) return;
+        if (map.size === 0 && !loadedCorrupt && !pendingSave) return;
+        for (const key of map.keys()) retiredKeys.add(key);
         const next = new Map<string, RecordedConversationDir>();
-        await save(next);
         loaded = next;
+        pendingSave = true;
+        await save(next);
+        pendingSave = false;
+        retiredKeys.clear();
       });
     },
   };

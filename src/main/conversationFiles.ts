@@ -26,6 +26,7 @@ import {
 import {
   clearOneConversationFolder,
   evictConversationFiles,
+  evictOneConversationKey,
   prepareSyncLibraryDir,
 } from "./conversationFilesEvict";
 import {
@@ -239,7 +240,10 @@ export function createConversationFilesStore(
     clear(conversationKey: string) {
       bump(conversationKey);
       return enqueue(conversationKey, async () => {
-        await clearOneConversationFolder(clearDeps, conversationKey);
+        const outcome = await clearOneConversationFolder(clearDeps, conversationKey);
+        if (outcome === "skipped") {
+          throw new Error("Mirrored Library folder could not be verified or cleared.");
+        }
       });
     },
 
@@ -256,14 +260,15 @@ export function createConversationFilesStore(
       for (const key of keys) bump(key);
       const persistedByKey = new Map(persisted.map((each) => [each.key, each.entry]));
       const attemptedFolders = new Set<string>();
-      let skippedUnknown = false;
       const keyErrors = await runBatchedAll(keys, (key) =>
         enqueue(key, async () => {
-          const cleared = await clearOneConversationFolder(clearDeps, key, {
+          const outcome = await clearOneConversationFolder(clearDeps, key, {
             preloadedRecord: persistedByKey.get(key) ?? null,
             attemptedFolders,
           });
-          if (!cleared) skippedUnknown = true;
+          if (outcome === "skipped") {
+            throw new Error("Mirrored Library folder could not be verified or cleared.");
+          }
         }),
       );
       errors.push(...keyErrors);
@@ -278,7 +283,7 @@ export function createConversationFilesStore(
           )),
         );
       }
-      if (errors.length === 0 && !skippedUnknown) await state.clear();
+      if (errors.length === 0) await state.clear();
       if (errors.length === 1) throw errors[0];
       if (errors.length > 1) {
         throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
@@ -286,24 +291,14 @@ export function createConversationFilesStore(
     },
 
     evict(evictOptions: ConversationFilesEvictOptions): Promise<number> {
+      const evictDeps = { ...clearDeps, bump };
       return evictConversationFiles(
         {
           state,
           evictKey: (key, expectedLastUsedAt, isProtected) =>
-            enqueue(key, async () => {
-              if (isProtected()) return false;
-              const latest = await state.get(key);
-              if (!latest) return false;
-              if (
-                expectedLastUsedAt !== undefined &&
-                !latest.pendingClear &&
-                (latest.lastUsedAt ?? 0) > expectedLastUsedAt
-              ) {
-                return false;
-              }
-              bump(key);
-              return clearOneConversationFolder(clearDeps, key, { preloadedRecord: latest });
-            }),
+            enqueue(key, () =>
+              evictOneConversationKey(evictDeps, key, expectedLastUsedAt, isProtected),
+            ),
           log: options.log,
         },
         evictOptions,
