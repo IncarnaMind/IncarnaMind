@@ -6,7 +6,7 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
@@ -24,6 +24,7 @@ import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/do
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { setMindScope } from "../../src/shared/mindScope";
 import { resolveProposals } from "../../src/shared/proposals";
@@ -1249,12 +1250,14 @@ describe("conversationFiles end-to-end (#4392)", () => {
     // Item 7: revokeConsent with switch ON does not deadlock on a blocked folder lookup or in-flight sync.
     const folderGate = makeGate();
     const atFolder = makeGate();
+    let folderReturned = false;
     const blocked = await setupCoreWithFiles(
       async () => ({ kind: "finished", reply: "never runs" }),
       {
         folderOverride: (base) => async (key) => {
           atFolder.open();
           await folderGate.shut;
+          folderReturned = true;
           return base(key);
         },
       },
@@ -1268,10 +1271,8 @@ describe("conversationFiles end-to-end (#4392)", () => {
         words: "Blocked at folder lookup.",
       });
       await atFolder.shut;
-      const t0 = performance.now();
       await blocked.core.revokeConsent("hosted-agents", `agent:${blocked.pairing.id}`);
-      const revokeMs = performance.now() - t0;
-      expect(revokeMs).toBeLessThan(500);
+      expect(folderReturned).toBe(false);
       folderGate.open();
       const ended = await waitTurnEnded(blocked.core, start, blocked.events);
       expect(ended).toMatchObject({ state: "failed", problem: "taken-back" });
@@ -1284,6 +1285,7 @@ describe("conversationFiles end-to-end (#4392)", () => {
     // Item 7b: revokeConsent during an in-flight sync returns immediately and the aborted sync cleans up its files.
     const syncGate = makeGate();
     const atSync = makeGate();
+    let syncReturned = false;
     let inFlightFolder = "";
     const inFlight = await setupCoreWithFiles(
       async () => ({ kind: "finished", reply: "never runs" }),
@@ -1296,6 +1298,7 @@ describe("conversationFiles end-to-end (#4392)", () => {
             const run = base.sync(key, items, index, dir);
             atSync.open();
             await syncGate.shut;
+            syncReturned = true;
             return run;
           },
         }),
@@ -1312,9 +1315,8 @@ describe("conversationFiles end-to-end (#4392)", () => {
         words: "Sync in flight.",
       });
       await atSync.shut;
-      const t0 = performance.now();
       await inFlight.core.revokeConsent("hosted-agents", `agent:${inFlight.pairing.id}`);
-      expect(performance.now() - t0).toBeLessThan(500);
+      expect(syncReturned).toBe(false);
       syncGate.open();
       const ended = await waitTurnEnded(inFlight.core, start, inFlight.events);
       expect(ended).toMatchObject({ state: "failed", problem: "taken-back" });
@@ -1328,44 +1330,64 @@ describe("conversationFiles end-to-end (#4392)", () => {
     }
   });
 
-  it("prepares 2,000 Documents in core and completes later request preparation in under 1 s (Row 2)", async () => {
+  it("prepares 2,000 Documents in core and reuses unchanged mirrored files on later requests (Row 2)", async () => {
     let convFolder = "";
     let prepareStartMs = 0;
-    let firstPrepMs = 0;
-    let secondPrepMs = 0;
-    let firstTurnMs = 0;
-    let secondTurnMs = 0;
+    const prepMs: number[] = [];
+    const turnMs: number[] = [];
     let turnNum = 0;
+    let readsInTurn = 0;
 
     const { core, dataDir, events, pairing } = await setupCoreWithFiles(
       async (_agent, _request, folder) => {
-        const elapsed = performance.now() - prepareStartMs;
-        if (turnNum === 1) firstTurnMs = elapsed;
-        else secondTurnMs = elapsed;
+        turnMs[turnNum - 1] = performance.now() - prepareStartMs;
         convFolder = folder;
         return { kind: "finished", reply: "Ready." };
       },
       {
         onRunEntered: () => {
-          const elapsed = performance.now() - prepareStartMs;
-          if (turnNum === 1) firstPrepMs = elapsed;
-          else secondPrepMs = elapsed;
+          prepMs[turnNum - 1] = performance.now() - prepareStartMs;
         },
+        storeOverride: (base) => ({
+          ...base,
+          sync(key, items, renderIndex, dir, nowMs) {
+            readsInTurn = 0;
+            const counted = items.map((item) => ({
+              ...item,
+              readContent: () => {
+                readsInTurn += 1;
+                return item.readContent();
+              },
+            }));
+            return base.sync(key, counted, renderIndex, dir, nowMs);
+          },
+        }),
       },
     );
+
+    const snapshotDir = async (dir: string, names: readonly string[]) => {
+      const snap = new Map<string, string>();
+      for (const name of names) {
+        const st = await lstat(join(dir, name), { bigint: true });
+        snap.set(name, `${st.ino}:${st.mtimeNs}:${st.size}`);
+      }
+      return snap;
+    };
 
     try {
       const folder = await core.createLibraryGroup({ name: "Corpus", description: "" });
       const db = openDatabase(join(dataDir, DATABASE_FILE));
       const nowIso = new Date().toISOString();
+      let firstDocId = "";
       db.transaction(() => {
         for (let i = 1; i <= 2000; i += 1) {
           const docId = randomUUID();
+          if (i === 1) firstDocId = docId;
           const hash = `h${i}`;
           const name = `Doc-${String(i).padStart(4, "0")}`;
           db.run(
-            `INSERT INTO documents (id, name, path, kind, size, status, content_hash, created_at, updated_at)
-             VALUES (?, ?, ?, 'markdown', 64, 'ready', ?, ?, ?)`,
+            `INSERT INTO documents (id, name, path, kind, size, status, file_status, source_kind, content_hash, created_at, updated_at)
+             VALUES (?, ?, ?, 'markdown', 64, 'ready', 'unavailable', 'file', ?, ?, ?)`,
             [docId, name, `/virtual/${name}.md`, hash, nowIso, nowIso],
           );
           db.run(
@@ -1401,25 +1423,89 @@ describe("conversationFiles end-to-end (#4392)", () => {
       });
       const e1 = await waitTurnEnded(core, s1, events);
       expect(e1.state, `2k turn 1 problem: ${String(e1.problem)}`).toBe("landed");
+      expect(s1.kind).toBe("started");
+      if (s1.kind !== "started") throw new Error("Expected started turn 1");
+      const convId = s1.conversationId;
+      expect(readsInTurn).toBe(2000);
 
-      const indexText = await readFile(join(convFolder, CONVERSATION_INDEX_REL), "utf8");
+      const indexPath = join(convFolder, CONVERSATION_INDEX_REL);
+      const manifestPath = join(convFolder, MANIFEST_FILE);
+      const corpusDir = join(convFolder, CONVERSATION_LIBRARY_DIR, "Corpus");
+      const indexText = await readFile(indexPath, "utf8");
       expect(indexText).toContain("Documents (2000):");
-      const mirrored = await readdir(join(convFolder, CONVERSATION_LIBRARY_DIR, "Corpus"));
+      const mirrored = (await readdir(corpusDir)).sort();
       expect(mirrored).toHaveLength(2000);
 
+      const snapBeforeUnchanged = await snapshotDir(corpusDir, mirrored);
+      const indexStatBefore = await lstat(indexPath, { bigint: true });
+      const manifestStatBefore = await lstat(manifestPath, { bigint: true });
+
+      // Turn 2 (nothing changed): zero Document reads and zero files written.
       turnNum = 2;
       prepareStartMs = performance.now();
       const s2 = await core.askInNote({
         mindId: mind.id,
         pairingId: pairing.id,
-        words: "Second pass.",
+        conversationId: convId,
+        words: "Second pass unchanged.",
       });
-      await waitTurnEnded(core, s2, events);
+      const e2 = await waitTurnEnded(core, s2, events);
+      expect(e2.state, `2k turn 2 problem: ${String(e2.problem)}`).toBe("landed");
+      expect(readsInTurn).toBe(0);
+
+      const snapAfterUnchanged = await snapshotDir(corpusDir, mirrored);
+      const unchangedDiffs = mirrored.filter(
+        (name) => snapAfterUnchanged.get(name) !== snapBeforeUnchanged.get(name),
+      );
+      expect(unchangedDiffs).toEqual([]);
+      const indexStatAfterUnchanged = await lstat(indexPath, { bigint: true });
+      const manifestStatAfterUnchanged = await lstat(manifestPath, { bigint: true });
+      expect(`${indexStatAfterUnchanged.ino}:${indexStatAfterUnchanged.mtimeNs}`).toBe(
+        `${indexStatBefore.ino}:${indexStatBefore.mtimeNs}`,
+      );
+      expect(`${manifestStatAfterUnchanged.ino}:${manifestStatAfterUnchanged.mtimeNs}`).toBe(
+        `${manifestStatBefore.ino}:${manifestStatBefore.mtimeNs}`,
+      );
+
+      // Turn 3 (1 Document changed): exactly one Document read and one mirrored file rewritten.
+      const dbMut = openDatabase(join(dataDir, DATABASE_FILE));
+      const nextIso = new Date(Date.now() + 1000).toISOString();
+      dbMut.transaction(() => {
+        dbMut.run("UPDATE documents SET content_hash = ?, updated_at = ? WHERE id = ?", [
+          "h1-v2",
+          nextIso,
+          firstDocId,
+        ]);
+        dbMut.run("UPDATE document_pages SET content_hash = ?, text = ? WHERE document_id = ?", [
+          "h1-v2",
+          "Document 1 says metric is 1 (revised addendum).",
+          firstDocId,
+        ]);
+      });
+      dbMut.close();
+
+      turnNum = 3;
+      prepareStartMs = performance.now();
+      const s3 = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: convId,
+        words: "Third pass one changed.",
+      });
+      const e3 = await waitTurnEnded(core, s3, events);
+      expect(e3.state, `2k turn 3 problem: ${String(e3.problem)}`).toBe("landed");
+      expect(readsInTurn).toBe(1);
+
+      const snapAfterOneChanged = await snapshotDir(corpusDir, mirrored);
+      const oneChangedDiffs = mirrored.filter(
+        (name) => snapAfterOneChanged.get(name) !== snapBeforeUnchanged.get(name),
+      );
+      expect(oneChangedDiffs).toEqual(["Doc-0001.txt"]);
+      expect(await readFile(join(corpusDir, "Doc-0001.txt"), "utf8")).toContain("revised addendum");
 
       console.log(
-        `[bench:core-2000] firstPrepMs=${firstPrepMs.toFixed(1)} secondPrepMs=${secondPrepMs.toFixed(1)} firstTurnMs=${firstTurnMs.toFixed(1)} secondTurnMs=${secondTurnMs.toFixed(1)}`,
+        `[bench:core-2000] firstPrepMs=${(prepMs[0] ?? 0).toFixed(1)} unchangedPrepMs=${(prepMs[1] ?? 0).toFixed(1)} oneChangedPrepMs=${(prepMs[2] ?? 0).toFixed(1)} firstTurnMs=${(turnMs[0] ?? 0).toFixed(1)} unchangedTurnMs=${(turnMs[1] ?? 0).toFixed(1)} oneChangedTurnMs=${(turnMs[2] ?? 0).toFixed(1)}`,
       );
-      expect(secondPrepMs).toBeLessThan(1000);
     } finally {
       await core.close();
     }

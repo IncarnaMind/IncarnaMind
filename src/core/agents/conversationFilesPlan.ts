@@ -1,17 +1,20 @@
 import type { DocumentKind } from "../api";
 import {
-  CONVERSATION_INDEX_FILE,
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileLookup,
-  clipSafeSegment,
   conversationIndexRel,
+  DEFAULT_MAX_DIR_CHARS,
+  DEFAULT_MAX_REL_PATH_CHARS,
   foldFileKey,
   formatConversationIndex,
-  MAX_SEGMENT_CHARS,
-  MAX_SEGMENT_UTF8_BYTES,
   sanitizeFileSegment,
-  utf8BytesOf,
 } from "./conversationFilesFormat";
+import {
+  claimUniqueName,
+  type FolderDirMeta,
+  NAME_COLLATOR,
+  resolveFolderDirs,
+} from "./conversationFilesLayout";
 
 export {
   CONVERSATION_INDEX_FILE,
@@ -25,11 +28,7 @@ export {
 
 const TXT_EXTENSION = /\.txt$/i;
 
-export interface ConversationFileFolderMeta {
-  readonly id: string;
-  readonly name: string;
-  readonly parentId: string | null;
-}
+export type ConversationFileFolderMeta = FolderDirMeta;
 
 export interface ConversationFileDocMeta {
   readonly id: string;
@@ -90,70 +89,10 @@ export interface ConversationFilePlan {
   readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
 }
 
-function claimUniqueName(takenFolded: Set<string>, base: string, suffix: string): string {
-  const joinName = (stem: string, tail: string) => {
-    const maxStemChars = Math.max(8, MAX_SEGMENT_CHARS - tail.length);
-    const maxStemBytes = Math.max(16, MAX_SEGMENT_UTF8_BYTES - utf8BytesOf(tail));
-    const head = clipSafeSegment(stem, maxStemChars, maxStemBytes) || "unnamed";
-    return `${head}${tail}`;
-  };
-  let candidate = joinName(base, suffix);
-  if (!takenFolded.has(foldFileKey(candidate))) {
-    takenFolded.add(foldFileKey(candidate));
-    return candidate;
-  }
-  for (let n = 2; ; n += 1) {
-    candidate = joinName(base, ` (${n})${suffix}`);
-    if (!takenFolded.has(foldFileKey(candidate))) {
-      takenFolded.add(foldFileKey(candidate));
-      return candidate;
-    }
-  }
-}
-
-function resolveFolderDirs(
-  folders: readonly ConversationFileFolderMeta[],
-  needUnfiled: boolean,
-  takenIn: (dir: string) => Set<string>,
-): {
-  dirOf: ReadonlyMap<string, string>;
-  labelOf: ReadonlyMap<string, string>;
-  unfiledDir: string;
-} {
-  const byId = new Map(folders.map((each) => [each.id, each]));
-  const childrenOf = new Map<string | null, ConversationFileFolderMeta[]>();
-  for (const folder of folders) {
-    const parent = folder.parentId !== null && byId.has(folder.parentId) ? folder.parentId : null;
-    const list = childrenOf.get(parent) ?? [];
-    list.push(folder);
-    childrenOf.set(parent, list);
-  }
-  const dirOf = new Map<string, string>();
-  const labelOf = new Map<string, string>();
-  takenIn("").add(foldFileKey(CONVERSATION_INDEX_FILE));
-
-  const walk = (parentId: string | null, parentDir: string, parentLabel: string) => {
-    const kids = [...(childrenOf.get(parentId) ?? [])].sort(
-      (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
-    );
-    const taken = takenIn(parentDir);
-    for (const folder of kids) {
-      const segment = claimUniqueName(taken, sanitizeFileSegment(folder.name, "Folder"), "");
-      const rel = parentDir === "" ? segment : `${parentDir}/${segment}`;
-      const label = parentLabel === "" ? folder.name : `${parentLabel} / ${folder.name}`;
-      dirOf.set(folder.id, rel);
-      labelOf.set(folder.id, label);
-      walk(folder.id, rel, label);
-    }
-  };
-  walk(null, "", "");
-
-  const unfiledDir = needUnfiled ? claimUniqueName(takenIn(""), "Unfiled", "") : "Unfiled";
-  return { dirOf, labelOf, unfiledDir };
-}
-
 export function planConversationFiles(input: {
   readonly libraryDir?: string;
+  readonly maxRelPathChars?: number;
+  readonly maxDirChars?: number;
   readonly folders: readonly ConversationFileFolderMeta[];
   readonly documents: readonly ConversationFileDocMeta[];
   readonly unreadyDocuments: readonly ConversationFileUnreadyMeta[];
@@ -162,6 +101,11 @@ export function planConversationFiles(input: {
   readonly nothingShared: boolean;
 }): ConversationFilePlan {
   const libraryDir = input.libraryDir ?? CONVERSATION_LIBRARY_DIR;
+  const maxRelPathChars = Math.max(24, input.maxRelPathChars ?? DEFAULT_MAX_REL_PATH_CHARS);
+  const maxDirChars = Math.max(
+    12,
+    Math.min(input.maxDirChars ?? DEFAULT_MAX_DIR_CHARS, maxRelPathChars - 13),
+  );
   const indexRel = conversationIndexRel(libraryDir);
   const needUnfiled =
     input.documents.some((doc) => doc.folderId === null) ||
@@ -176,55 +120,69 @@ export function planConversationFiles(input: {
     }
     return set;
   };
-  const { dirOf, labelOf, unfiledDir } = resolveFolderDirs(input.folders, needUnfiled, takenIn);
+  const { dirOf, labelOf, unfiledDir } = resolveFolderDirs(
+    input.folders,
+    needUnfiled,
+    takenIn,
+    maxDirChars,
+  );
 
   const dirOfFolder = (folderId: string | null) =>
     folderId !== null ? (dirOf.get(folderId) ?? unfiledDir) : unfiledDir;
   const labelOfFolder = (folderId: string | null) =>
     folderId !== null ? (labelOf.get(folderId) ?? "Not in a Folder") : "Not in a Folder";
 
-  const sortedDocs = [...input.documents].sort(
-    (a, b) =>
-      labelOfFolder(a.folderId).localeCompare(labelOfFolder(b.folderId)) ||
-      a.name.localeCompare(b.name) ||
-      a.id.localeCompare(b.id),
-  );
-  const sortedNotes = [...input.notes].sort(
-    (a, b) =>
-      labelOfFolder(a.folderId).localeCompare(labelOfFolder(b.folderId)) ||
-      a.title.localeCompare(b.title) ||
-      a.id.localeCompare(b.id),
-  );
+  const sortedDocs = input.documents
+    .map((doc) => ({ doc, folderLabel: labelOfFolder(doc.folderId) }))
+    .sort(
+      (a, b) =>
+        NAME_COLLATOR.compare(a.folderLabel, b.folderLabel) ||
+        NAME_COLLATOR.compare(a.doc.name, b.doc.name) ||
+        NAME_COLLATOR.compare(a.doc.id, b.doc.id),
+    );
+  const sortedNotes = input.notes
+    .map((note) => ({ note, folderLabel: labelOfFolder(note.folderId) }))
+    .sort(
+      (a, b) =>
+        NAME_COLLATOR.compare(a.folderLabel, b.folderLabel) ||
+        NAME_COLLATOR.compare(a.note.title, b.note.title) ||
+        NAME_COLLATOR.compare(a.note.id, b.note.id),
+    );
 
   const entries: ConversationFileEntry[] = [];
+  const docEntries: Extract<ConversationFileEntry, { kind: "document" }>[] = [];
+  const noteEntries: Extract<ConversationFileEntry, { kind: "note" }>[] = [];
   const byPath = new Map<string, ConversationFileLookup>();
   const byPathLower = new Map<string, ConversationFileLookup>();
 
-  const register = (_relPath: string, fullRelPath: string, target: ConversationFileLookup) => {
+  const register = (fullRelPath: string, target: ConversationFileLookup) => {
     byPath.set(fullRelPath, target);
     byPathLower.set(foldFileKey(fullRelPath), target);
   };
-  register(CONVERSATION_INDEX_FILE, indexRel, { kind: "index", fullRelPath: indexRel });
+  register(indexRel, { kind: "index", fullRelPath: indexRel });
 
-  for (const doc of sortedDocs) {
+  for (const { doc, folderLabel } of sortedDocs) {
     const dir = dirOfFolder(doc.folderId);
+    const maxFileChars = Math.max(12, maxRelPathChars - dir.length - 1);
     const baseName = sanitizeFileSegment(doc.name.replace(TXT_EXTENSION, ""), "document");
-    const fileName = claimUniqueName(takenIn(dir), baseName, ".txt");
+    const fileName = claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars);
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
-    entries.push({
+    const entry: Extract<ConversationFileEntry, { kind: "document" }> = {
       kind: "document",
       documentId: doc.id,
       name: doc.name,
       documentKind: doc.kind,
-      folderLabel: labelOfFolder(doc.folderId),
+      folderLabel,
       contentHash: doc.contentHash,
       contentKey: doc.contentKey,
       size: doc.size,
       relPath,
       fullRelPath,
-    });
-    register(relPath, fullRelPath, {
+    };
+    entries.push(entry);
+    docEntries.push(entry);
+    register(fullRelPath, {
       kind: "document",
       documentId: doc.id,
       name: doc.name,
@@ -233,46 +191,43 @@ export function planConversationFiles(input: {
     });
   }
 
-  for (const note of sortedNotes) {
+  for (const { note, folderLabel } of sortedNotes) {
     const dir = dirOfFolder(note.folderId);
+    const maxFileChars = Math.max(12, maxRelPathChars - dir.length - 1);
     const title = note.title.trim() || "Untitled";
     const baseName = sanitizeFileSegment(title.replace(TXT_EXTENSION, ""), "note");
-    const fileName = claimUniqueName(takenIn(dir), baseName, ".txt");
+    const fileName = claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars);
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
-    entries.push({
+    const entry: Extract<ConversationFileEntry, { kind: "note" }> = {
       kind: "note",
       mindId: note.id,
       title,
-      folderLabel: labelOfFolder(note.folderId),
+      folderLabel,
       contentKey: note.contentKey,
       size: note.size,
       relPath,
       fullRelPath,
-    });
-    register(relPath, fullRelPath, { kind: "note", mindId: note.id, title, fullRelPath });
+    };
+    entries.push(entry);
+    noteEntries.push(entry);
+    register(fullRelPath, { kind: "note", mindId: note.id, title, fullRelPath });
   }
 
-  const docEntries = entries.filter(
-    (each): each is Extract<ConversationFileEntry, { kind: "document" }> =>
-      each.kind === "document",
-  );
-  const noteEntries = entries.filter(
-    (each): each is Extract<ConversationFileEntry, { kind: "note" }> => each.kind === "note",
-  );
-  const unready = [...input.unreadyDocuments]
-    .sort(
-      (a, b) =>
-        labelOfFolder(a.folderId).localeCompare(labelOfFolder(b.folderId)) ||
-        a.name.localeCompare(b.name) ||
-        a.id.localeCompare(b.id),
-    )
+  const unready = input.unreadyDocuments
     .map((doc) => ({
       name: doc.name,
       kind: doc.kind,
+      id: doc.id,
       folderLabel: labelOfFolder(doc.folderId),
       reason: doc.reason,
-    }));
+    }))
+    .sort(
+      (a, b) =>
+        NAME_COLLATOR.compare(a.folderLabel, b.folderLabel) ||
+        NAME_COLLATOR.compare(a.name, b.name) ||
+        NAME_COLLATOR.compare(a.id, b.id),
+    );
   const renderIndex = (sizes?: ReadonlyMap<string, number>): string =>
     formatConversationIndex({
       nothingShared: input.nothingShared,
@@ -286,5 +241,16 @@ export function planConversationFiles(input: {
       unready,
     });
 
-  return { libraryDir, entries, indexText: renderIndex(), renderIndex, byPath, byPathLower };
+  let cachedIndexText: string | undefined;
+  return {
+    libraryDir,
+    entries,
+    get indexText(): string {
+      cachedIndexText ??= renderIndex();
+      return cachedIndexText;
+    },
+    renderIndex,
+    byPath,
+    byPathLower,
+  };
 }

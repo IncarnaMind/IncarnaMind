@@ -1,0 +1,125 @@
+import type { Logger } from "../adapters";
+import type { SearchScope } from "../api";
+import type { ConversationFileLookup } from "./conversationFilesPlan";
+import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
+import {
+  type ConversationFilesTurnHooks,
+  conversationInstructions,
+} from "./conversationFilesReply";
+
+export interface SentFilesEntry {
+  mindId: string;
+  scope?: SearchScope;
+  filesDir?: string;
+  filesUnavailable?: boolean;
+}
+
+/** Builds `beforeSend`/`onBeforeSendFailed` hooks for `createSentHanding` when files mode is on. */
+export function sentFilesHooks<E extends SentFilesEntry>(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+  pairingId: string,
+  sameScope?: (mindId: string, scope: SearchScope | undefined) => boolean,
+): { beforeSend?: (entry: E) => Promise<boolean>; onBeforeSendFailed?: (entry: E) => void } {
+  if (!filesHooks) return {};
+  return {
+    beforeSend: async (entry) => {
+      const allow = sameScope ? () => sameScope(entry.mindId, entry.scope) : undefined;
+      if (allow && !allow()) return false;
+      const prepared = await filesHooks.prepare(
+        conversationId,
+        pairingId,
+        entry.mindId,
+        entry.scope,
+        allow,
+      );
+      if (!prepared || (allow && !allow())) return false;
+      entry.filesDir = prepared.libraryDir;
+      entry.filesUnavailable = false;
+      return true;
+    },
+    onBeforeSendFailed: (entry) => {
+      entry.filesDir = undefined;
+      entry.filesUnavailable = true;
+    },
+  };
+}
+
+/** Builds the `lookupFile` and `libraryDir` grant hooks for a conversation turn. */
+export function filesTurnHears(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+): {
+  lookupFile?: (rawPath: string) => ConversationFileLookup | null;
+  libraryDir?: () => string | null;
+} {
+  if (!filesHooks) return {};
+  return {
+    lookupFile: (rawPath) => filesHooks.lookup(conversationId, rawPath),
+    libraryDir: () => filesHooks.libraryDir(conversationId),
+  };
+}
+
+/** Prepares mirrored files before a turn, catching and logging failures so the turn degrades cleanly. */
+export async function prepareTurnFiles(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+  pairingId: string,
+  mindId: string,
+  scope: SearchScope | undefined,
+  log: Logger,
+): Promise<ConversationFilesPromptOptions> {
+  if (!filesHooks) return {};
+  try {
+    const prepared = await filesHooks.prepare(conversationId, pairingId, mindId, scope);
+    return { libraryDir: prepared?.libraryDir, filesUnavailable: false };
+  } catch (error) {
+    log.warn("agents.ownAiConversation.filesPrepareFailed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return { filesUnavailable: true };
+  }
+}
+
+export function sentFilesPromptOpts(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+  entry: SentFilesEntry,
+): ConversationFilesPromptOptions {
+  return {
+    libraryDir: entry.filesDir ?? filesHooks?.libraryDir(conversationId) ?? undefined,
+    filesUnavailable: entry.filesUnavailable,
+  };
+}
+
+/** Holds per-run mirrored-file options (`libraryDir`, `filesUnavailable`) and prepares before turns. */
+export function createTurnFilesSession(
+  ctx: {
+    conversationFiles?: ConversationFilesTurnHooks;
+    language?: () => string | null;
+    log: Logger;
+  },
+  conversationId: string,
+  pairingId: string,
+  initialMindId: string,
+  initialScope: SearchScope | undefined,
+) {
+  const filesHooks = ctx.conversationFiles;
+  let opts: ConversationFilesPromptOptions = {
+    libraryDir: filesHooks?.libraryDir(conversationId) ?? undefined,
+    filesUnavailable: false,
+  };
+  let activeScopeKey = filesHooks?.scopeKey(pairingId, initialMindId, initialScope) ?? null;
+  return {
+    instructions: () => conversationInstructions(ctx.language?.() ?? null, filesHooks, opts),
+    opts: () => opts,
+    sameScope: (entryMindId: string, entryScope: SearchScope | undefined): boolean =>
+      !filesHooks || activeScopeKey === filesHooks.scopeKey(pairingId, entryMindId, entryScope),
+    async prepare(mindId: string, scope: SearchScope | undefined, onUnavailable: () => void) {
+      if (!filesHooks) return;
+      activeScopeKey = filesHooks.scopeKey(pairingId, mindId, scope);
+      opts = await prepareTurnFiles(filesHooks, conversationId, pairingId, mindId, scope, ctx.log);
+      if (opts.filesUnavailable) onUnavailable();
+    },
+  };
+}

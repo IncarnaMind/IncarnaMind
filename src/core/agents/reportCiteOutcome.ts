@@ -11,7 +11,7 @@ import { cantCheckCitationNow, foundCitationNow } from "./citedPlaces";
 import type { PassageCiteResolve, PassagePlace } from "./passageCites";
 
 export type ReportCiteOutcome =
-  | { kind: "found"; citation: Citation }
+  | { kind: "found"; citation: Citation; citations?: readonly Citation[] }
   | { kind: "unsure-word"; citation: Citation; unsure: readonly string[] }
   | { kind: "no-text"; citation: Citation }
   | { kind: "document-removed" }

@@ -260,6 +260,7 @@ export async function pruneUnexpected(
   relPrefix: string,
   wantedFiles: ReadonlySet<string>,
   wantedDirs: ReadonlySet<string>,
+  maybeYield?: () => Promise<void>,
 ): Promise<boolean> {
   let changed = false;
   let entries: Dirent[];
@@ -269,7 +270,10 @@ export async function pruneUnexpected(
     if (errorCode(error) === "ENOENT") return false;
     throw error;
   }
-  for (const entry of entries) {
+  for (let i = 0; i < entries.length; i += 1) {
+    if (maybeYield && i > 0 && i % 64 === 0) await maybeYield();
+    const entry = entries[i];
+    if (!entry) continue;
     const rel = relPrefix === "" ? entry.name : `${relPrefix}/${entry.name}`;
     const full = join(dir, entry.name);
     if (entry.isSymbolicLink()) {
@@ -279,7 +283,7 @@ export async function pruneUnexpected(
       if (!wantedDirs.has(rel)) {
         await rm(full, { recursive: true, force: true });
         changed = true;
-      } else if (await pruneUnexpected(full, rel, wantedFiles, wantedDirs)) {
+      } else if (await pruneUnexpected(full, rel, wantedFiles, wantedDirs, maybeYield)) {
         changed = true;
       }
     } else if (!wantedFiles.has(rel)) {

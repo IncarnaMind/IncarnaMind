@@ -541,15 +541,18 @@ describe("conversationFiles part 2 (#4392)", () => {
         }
         expect(unknownToolFailed).toBe(true);
 
-        // Item 5 cross-Passage assertions: sentence 1 cites Page 1 (longer part), sentence 2 cites Page 2 (longer part).
+        // Item 5 & C1 cross-Passage assertions: every part of a cross-Passage quote is verified
+        // against its own Passage and kept in document order (Page 1, then Page 2).
         expect(crossReport).toMatchObject({ marked: 2, unconfirmed: [] });
         const marks = claimSpans(readMind(client), null);
         client.doc.destroy();
         expect(marks).toHaveLength(2);
         expect(marks[0]?.check?.state).toBe("supported");
         expect(marks[0]?.check?.evidence?.pageFrom).toBe(1);
+        expect(marks[0]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 2]);
         expect(marks[1]?.check?.state).toBe("supported");
-        expect(marks[1]?.check?.evidence?.pageFrom).toBe(2);
+        expect(marks[1]?.check?.evidence?.pageFrom).toBe(1);
+        expect(marks[1]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 2]);
 
         // Item 5 benchmark: 5,000-Passage Document — compare legacy per-Passage scan vs single-pass stored-text search on a missing quote.
         const bigDocId = randomUUID();

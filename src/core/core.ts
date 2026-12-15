@@ -3218,7 +3218,8 @@ export function createCore(adapters: CoreAdapters): Core {
    * Its Meeting goes with it, stopped first as Stop stops it, and its Transcript Document (#1253).
    */
   let clearMindFiles: ((mindId: string) => Promise<void>) | undefined;
-  const removeMind = (mindId: unknown, at: string = now()) => {
+  let clearMindsFiles: ((mindIds: readonly string[]) => Promise<void>) | undefined;
+  const removeMind = (mindId: unknown, at: string = now(), clearFiles = true) => {
     const recording = typeof mindId === "string" ? meetings.liveOf(mindId) : null;
     if (recording) stopMeeting(recording.id);
     const { deleted, meetingIds } = db.transaction(() => {
@@ -3235,7 +3236,7 @@ export function createCore(adapters: CoreAdapters): Core {
     content.removed(deleted.id, at);
     mindsChanged();
     layouts.closeDeleted();
-    return clearMindFiles?.(deleted.id);
+    return clearFiles ? clearMindFiles?.(deleted.id) : undefined;
   };
 
   /** Sends a conversation to Recently deleted; what an Answer being written has is kept, before it goes. */
@@ -7056,13 +7057,18 @@ export function createCore(adapters: CoreAdapters): Core {
       const liveDocuments = documentIds.filter((id) => liveDocument(id) !== undefined);
       if (liveDocuments.length > 0) documents.delete(liveDocuments, at);
       const liveMinds = new Set(minds.list().map((mind) => mind.id));
+      const noteMindIds: string[] = [];
       for (const mindId of mindIds) {
         if (fileCheckIdOf(mindId) !== null) fileChecks.discard(mindId);
-        else if (liveMinds.has(mindId)) removeMind(mindId, at);
+        else {
+          noteMindIds.push(mindId);
+          if (liveMinds.has(mindId)) removeMind(mindId, at, false);
+        }
       }
+      if (noteMindIds.length > 0) await clearMindsFiles?.(noteMindIds);
       const refs = [
         ...documentIds.map((id) => ({ kind: "document", id })),
-        ...mindIds.filter((id) => fileCheckIdOf(id) === null).map((id) => ({ kind: "mind", id })),
+        ...noteMindIds.map((id) => ({ kind: "mind", id })),
       ];
       if (refs.length > 0) recentlyDeleted.deletePermanently(refs);
       // A Word file's check Note keeps the package it was read from, as an imported Note does.
@@ -8353,6 +8359,7 @@ export function createCore(adapters: CoreAdapters): Core {
     folderDocuments: (pairingId, folderIds, mindId) =>
       agents.folderDocuments(pairingId, folderIds, mindId, { hosted: true }),
   });
+  const nowMs = () => (adapters.now?.() ?? new Date()).getTime();
   const conversationFiles = createCoreConversationFilesHooks({
     adapters,
     db,
@@ -8363,6 +8370,9 @@ export function createCore(adapters: CoreAdapters): Core {
     documents,
     minds,
     mindMarkdown: agentMarkdown,
+    nowMs,
+    activeConversationIds: () => ownAiConversations.activeConversationIds(),
+    lifetime: lifetime.signal,
   });
   const conversationFilesClear = createConversationFilesCleaner(
     adapters.conversationFilesStore,
@@ -8550,17 +8560,12 @@ export function createCore(adapters: CoreAdapters): Core {
     },
   });
   events.on("dataFlows.changed", () => {
-    const pairings = agents.settings().pairings;
-    for (const pairing of pairings) {
+    for (const pairing of agents.settings().pairings) {
       if (!consent.allows("hosted-agents", serviceOf(pairing))) {
         invalidateClientPreflight(pairing.client);
       }
     }
-    for (const pairingId of ownAiConversations.pairingsWithConversations()) {
-      const pairing = pairings.find((each) => each.id === pairingId);
-      if (pairing && consent.allows("hosted-agents", serviceOf(pairing))) continue;
-      void ownAiConversations.stopPairing(pairingId, { skipFilesClear: true });
-    }
+    convFilesLifecycle.onDataFlowsChanged();
     void agents.syncListening();
     events.emit("agents.changed", agents.settings());
   });
@@ -8570,8 +8575,18 @@ export function createCore(adapters: CoreAdapters): Core {
     agents,
     lifetime.signal,
     adapters.log,
+    {
+      store: adapters.conversationFilesStore,
+      nowMs,
+      onEvicted: (id) => conversationFiles?.forgetPlan(id),
+      isPairingConsented: (id) => {
+        const pairing = agents.settings().pairings.find((each) => each.id === id);
+        return Boolean(pairing && consent.allows("hosted-agents", serviceOf(pairing)));
+      },
+    },
   );
   clearMindFiles = convFilesLifecycle.clearMind;
+  clearMindsFiles = convFilesLifecycle.clearMinds;
   clearFilesOnLocalMode = convFilesLifecycle.onLocalMode;
   ownAiConversations
     .dropPurged()
@@ -9969,8 +9984,7 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       const dropped = transcriptionGateChanged();
       settingsChanged();
-      await dataFlowsChanged();
-      convFilesLifecycle.revokePairing(flowId, serviceId);
+      await convFilesLifecycle.withRevokePairing(flowId, serviceId, dataFlowsChanged);
       await dropped;
       return revokedAt;
     },
@@ -10151,14 +10165,18 @@ export function createCore(adapters: CoreAdapters): Core {
         byTime.set(at, [...(byTime.get(at) ?? []), item.id]);
       }
       for (const [at, ids] of byTime) removeDocuments(ids, at);
+      const deletedMindIds: string[] = [];
       for (const item of items) {
         const at = atOf(item);
-        if (item.kind === "mind") await removeMind(item.id, at);
-        else if (item.kind === "conversation") removeConversation(item.id, at);
+        if (item.kind === "mind") {
+          removeMind(item.id, at, false);
+          deletedMindIds.push(item.id);
+        } else if (item.kind === "conversation") removeConversation(item.id, at);
         else if (item.kind === "folder") removeFolder(item.id, at);
         else if (item.kind === "tag") removeTag(item.id, at);
         else if (item.kind === "canvas") removeCanvas(item.id, at);
       }
+      if (deletedMindIds.length > 0) await clearMindsFiles?.(deletedMindIds);
     },
     undoCommands: async (run) => commandSteps.undo(run),
     redoCommands: async (run) => commandSteps.redo(run),

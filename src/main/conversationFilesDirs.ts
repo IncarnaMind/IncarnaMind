@@ -1,6 +1,6 @@
 import type { Dirent } from "node:fs";
 import { chmod, lstat, mkdir, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Logger } from "../core/adapters";
 import type { ConversationFileSyncItem } from "../core/agents/conversationFilesAdapter";
 import {
@@ -9,16 +9,21 @@ import {
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../core/agents/conversationFilesFormat";
 import {
+  ensureOwnerDir,
   errorCode,
+  fileMatchesManifest,
   isSafeSingleSegment,
   MANIFEST_FILE,
   type ManifestData,
+  type ManifestEntry,
   parseManifest,
   readOwnerFileStatus,
   SYNC_CONCURRENCY,
   toSafeSegments,
+  writeOwnerFile,
 } from "./conversationFilesIo";
 import {
+  type ManifestLookupResult,
   removeManifestFile,
   removeMirroredFolder as removeMirroredFolderSafe,
   removeOwnedSubfolder,
@@ -37,6 +42,19 @@ export {
   verifySafeConversationDir,
   verifySyncConversationDir,
 };
+
+export const STAT_BATCH_SIZE = 32;
+export const WRITE_CONCURRENCY = 8;
+
+/** Yields to the event loop whenever the current synchronous slice exceeds `budgetMs` (#4392). */
+export function createSliceYielder(budgetMs = 8): () => Promise<void> {
+  let sliceStart = performance.now();
+  return async () => {
+    if (performance.now() - sliceStart < budgetMs) return;
+    await new Promise<void>((resolveImmediate) => setImmediate(resolveImmediate));
+    sliceStart = performance.now();
+  };
+}
 
 export type ManifestRead =
   | { readonly kind: "ok"; readonly manifest: ManifestData }
@@ -61,15 +79,17 @@ export function removeMirroredFolder(
   options?: {
     readonly root?: string | null;
     readonly expectedFolder?: string | null;
+    readonly manifestOnly?: boolean;
     readonly log?: Logger;
   },
 ): Promise<void> {
   return removeMirroredFolderSafe(
     folder,
     recorded,
-    async (dir) => {
-      const read = await readManifestStatus(dir, 0);
-      return read.kind === "ok" ? read.manifest.libraryDir : null;
+    async (dir): Promise<ManifestLookupResult> => {
+      const read = await readManifestStatus(dir, recorded?.fileCount ?? 0);
+      if (read.kind === "ok") return { kind: "ok", libraryDir: read.manifest.libraryDir };
+      return { kind: read.kind };
     },
     options,
   );
@@ -126,6 +146,81 @@ export async function runBatchedAll<T>(
     }
   }
   return errors;
+}
+
+/** Checks unchanged files and writes dirty ones in yielded slices so large syncs never block the event loop. */
+export async function syncFilesSliced(params: {
+  readonly preparedItems: ReadonlyArray<{
+    readonly item: ConversationFileSyncItem;
+    readonly normRel: string;
+    readonly absPath: string;
+  }>;
+  readonly prevFiles: Readonly<Record<string, ManifestEntry>> | undefined;
+  readonly ensured: Set<string>;
+  readonly isStale: () => boolean;
+  readonly maybeYield: () => Promise<void>;
+}): Promise<{ readonly nextFiles: Record<string, ManifestEntry>; readonly dirty: boolean }> {
+  const nextFiles: Record<string, ManifestEntry> = {};
+  const toWrite: Array<{
+    readonly item: ConversationFileSyncItem;
+    readonly normRel: string;
+    readonly absPath: string;
+  }> = [];
+
+  for (let i = 0; i < params.preparedItems.length; i += STAT_BATCH_SIZE) {
+    if (params.isStale()) return { nextFiles, dirty: false };
+    const batch = params.preparedItems.slice(i, i + STAT_BATCH_SIZE);
+    await Promise.all(
+      batch.map(async (entry) => {
+        if (params.isStale()) return;
+        const prevEntry = params.prevFiles?.[entry.normRel];
+        if (await fileMatchesManifest(entry.absPath, entry.item.contentKey, prevEntry)) {
+          if (prevEntry) nextFiles[entry.normRel] = prevEntry;
+        } else {
+          toWrite.push(entry);
+        }
+      }),
+    );
+    await params.maybeYield();
+  }
+
+  const dirty = toWrite.length > 0;
+  for (let i = 0; i < toWrite.length; i += WRITE_CONCURRENCY) {
+    if (params.isStale()) return { nextFiles, dirty };
+    const batch = toWrite.slice(i, i + WRITE_CONCURRENCY);
+    const prepared: Array<{
+      readonly normRel: string;
+      readonly absPath: string;
+      readonly contentKey: string;
+      readonly text: string;
+    }> = [];
+    for (const entry of batch) {
+      if (params.isStale()) return { nextFiles, dirty };
+      await params.maybeYield();
+      prepared.push({
+        normRel: entry.normRel,
+        absPath: entry.absPath,
+        contentKey: entry.item.contentKey,
+        text: entry.item.readContent(),
+      });
+    }
+    if (params.isStale()) return { nextFiles, dirty };
+    const settled = await Promise.allSettled(
+      prepared.map(async (entry) => {
+        if (params.isStale()) return;
+        await ensureOwnerDir(dirname(entry.absPath), params.ensured);
+        nextFiles[entry.normRel] = await writeOwnerFile(
+          entry.absPath,
+          entry.text,
+          entry.contentKey,
+        );
+      }),
+    );
+    const failed = settled.find((each) => each.status === "rejected");
+    if (failed) throw failed.reason;
+    await params.maybeYield();
+  }
+  return { nextFiles, dirty };
 }
 
 /** Chooses our mirrored subfolder name without touching any pre-existing unowned `library/` (#4392). */

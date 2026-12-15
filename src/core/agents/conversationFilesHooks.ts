@@ -1,9 +1,12 @@
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
-import type { Document, Mind, SearchScope } from "../api";
+import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
-import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
+import {
+  CONVERSATION_FILES_MAX_TOTAL_BYTES,
+  type ConversationFilesAdapter,
+} from "./conversationFilesAdapter";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
 import type {
   ConversationFilesCleaner,
@@ -14,14 +17,42 @@ import {
   createConversationFilesSync,
 } from "./conversationFilesSync";
 
+export const CLEAR_CONCURRENCY = 8;
+
+/** Runs `clearOne` with bounded concurrency, never stopping on failure and reporting every failed id. */
+export async function clearManyCollectingFailures(
+  conversationIds: readonly string[],
+  clearOne: (id: string) => Promise<void>,
+  concurrency = CLEAR_CONCURRENCY,
+): Promise<{ readonly failedIds: string[]; readonly errors: unknown[] }> {
+  const failedIds: string[] = [];
+  const errors: unknown[] = [];
+  if (conversationIds.length === 0) return { failedIds, errors };
+  let cursor = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), conversationIds.length);
+  const runWorker = async () => {
+    while (cursor < conversationIds.length) {
+      const id = conversationIds[cursor];
+      cursor += 1;
+      if (id === undefined) continue;
+      try {
+        await clearOne(id);
+      } catch (error) {
+        failedIds.push(id);
+        errors.push(error);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return { failedIds, errors };
+}
+
 export async function clearManySettled(
   conversationIds: readonly string[],
   clearOne: (id: string) => Promise<void>,
+  concurrency = CLEAR_CONCURRENCY,
 ): Promise<void> {
-  const settled = await Promise.allSettled(conversationIds.map(clearOne));
-  const errors = settled
-    .filter((each): each is PromiseRejectedResult => each.status === "rejected")
-    .map((each) => each.reason);
+  const { errors } = await clearManyCollectingFailures(conversationIds, clearOne, concurrency);
   if (errors.length === 1) throw errors[0];
   if (errors.length > 1) {
     throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
@@ -72,7 +103,14 @@ export function createCoreConversationFilesHooks(deps: {
   ): { documentIds: readonly string[]; explicit: boolean } | null;
   library: { folders(): readonly ConversationFileFolderMeta[] };
   documents: {
-    list(): readonly Document[];
+    rows(): readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly kind: DocumentKind;
+      readonly contentHash: string;
+      readonly status: DocumentStatus;
+      readonly fileStatus: DocumentFileStatus;
+    }[];
     readUnits(documentId: string): { units: readonly UnitText[] };
     passagesCovering(
       documentId: string,
@@ -82,7 +120,10 @@ export function createCoreConversationFilesHooks(deps: {
   };
   minds: { list(): readonly Mind[] };
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
-}): ConversationFilesTurnHooks | undefined {
+  nowMs?: () => number;
+  activeConversationIds?: () => ReadonlySet<string>;
+  lifetime?: AbortSignal;
+}): (ConversationFilesTurnHooks & { forgetPlan(conversationId: string): void }) | undefined {
   if (deps.adapters.conversationFiles !== true) return undefined;
   const hasScope = (s: SearchScope) =>
     s.folderIds.length > 0 || s.documentIds.length > 0 || s.tagIds.length > 0;
@@ -108,9 +149,20 @@ export function createCoreConversationFilesHooks(deps: {
     const folderId = deps.minds.list().find((m) => m.id === mindId)?.folderId ?? "";
     return `default:scoped:${folderId}`;
   };
-  const sync = deps.adapters.conversationFilesStore
+  const store = deps.adapters.conversationFilesStore;
+  const maxTotalBytes = store?.bounds?.maxTotalBytes ?? CONVERSATION_FILES_MAX_TOTAL_BYTES;
+  let sync: ReturnType<typeof createConversationFilesSync> | null = null;
+  const currentProtected = (justLaidOut?: string): Set<string> => {
+    const set = new Set<string>(deps.activeConversationIds?.() ?? []);
+    if (sync) {
+      for (const id of sync.inFlightIds()) set.add(id);
+    }
+    if (justLaidOut) set.add(justLaidOut);
+    return set;
+  };
+  sync = store
     ? createConversationFilesSync({
-        store: deps.adapters.conversationFilesStore,
+        store,
         reach: (pairingId, mindId, scope) => {
           const effective = deps.askScope(pairingId, mindId, scope);
           return deps.agents.conversationReach(
@@ -122,22 +174,70 @@ export function createCoreConversationFilesHooks(deps: {
         },
         folders: () => deps.library.folders(),
         folderByDocument,
-        documents: () => deps.documents.list(),
+        documents: () => {
+          const metaById = new Map(
+            deps.db
+              .all<{
+                id: string;
+                folder_id: string | null;
+                updated_at: string;
+                failure_reason: string | null;
+              }>(
+                "SELECT id, folder_id, updated_at, failure_reason FROM documents WHERE deleted_at IS NULL",
+              )
+              .map((row) => [row.id, row]),
+          );
+          return deps.documents.rows().map((row) => {
+            const meta = metaById.get(row.id);
+            return {
+              id: row.id,
+              name: row.name,
+              kind: row.kind,
+              folderId: meta?.folder_id ?? null,
+              contentHash: row.contentHash,
+              updatedAt: meta?.updated_at ?? "",
+              status: row.status,
+              fileStatus: row.fileStatus,
+              failureReason: meta?.failure_reason ?? null,
+            };
+          });
+        },
         minds: () => deps.minds.list(),
         readUnits: (documentId) => deps.documents.readUnits(documentId).units,
         readFallbackPassages: (documentId) =>
           deps.documents.passagesCovering(documentId, null, null),
         readNoteText: (mindId) =>
           deps.mindMarkdown(mindId, () => ({ source: "", unverified: false })),
+        nowMs: deps.nowMs,
+        afterLayout: async (conversationId) => {
+          if (!store.evict || deps.lifetime?.aborted) return;
+          try {
+            await store.evict({
+              nowMs: deps.nowMs?.() ?? Date.now(),
+              maxTotalBytes,
+              protectKeys: currentProtected(conversationId),
+              isProtected: (key) =>
+                key === conversationId ||
+                deps.activeConversationIds?.().has(key) === true ||
+                sync?.inFlightIds().has(key) === true,
+              onEvicted: (key) => sync?.forgetPlan(key),
+            });
+          } catch (error) {
+            deps.adapters.log?.warn("agents.conversationFiles.boundSweepFailed", {
+              error: error instanceof Error ? error.name : "unknown",
+            });
+          }
+        },
         log: deps.adapters.log,
       })
     : null;
   return {
-    prepare: async (conversationId, pairingId, mindId, scope) =>
-      sync ? sync.prepare(conversationId, pairingId, mindId, scope) : null,
+    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) =>
+      sync ? sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed) : null,
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,
+    forgetPlan: (conversationId) => sync?.forgetPlan(conversationId),
     scopeKey,
     clear: (conversationId) => (sync ? sync.clear(conversationId) : Promise.resolve()),
     clearMany: (conversationIds) => (sync ? sync.clearMany(conversationIds) : Promise.resolve()),
