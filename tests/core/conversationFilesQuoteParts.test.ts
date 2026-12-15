@@ -12,7 +12,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
@@ -24,6 +24,7 @@ import { resolveReportFileQuote } from "../../src/core/agents/reportFileQuote";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { agentsAdapter, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -179,6 +180,7 @@ function setPagesAndPassages(
   doc: { id: string; contentHash: string },
   pages: readonly string[],
   passageRanges: readonly [number, number][],
+  pageLabels?: readonly (Record<string, unknown> | null)[],
 ) {
   const db = openDatabase(join(dataDir, DATABASE_FILE));
   try {
@@ -186,10 +188,11 @@ function setPagesAndPassages(
     db.transaction(() => {
       db.run("DELETE FROM document_pages WHERE document_id = ?", [doc.id]);
       pages.forEach((text, idx) => {
+        const label = pageLabels?.[idx] ? JSON.stringify(pageLabels[idx]) : null;
         db.run(
           `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors, scale_marker, text, created_at, updated_at, version_at)
-           VALUES (?, ?, ?, ?, 'page', NULL, NULL, '', ?, ?, ?, ?)`,
-          [randomUUID(), doc.id, doc.contentHash, idx + 1, text, nowIso, nowIso, nowIso],
+           VALUES (?, ?, ?, ?, 'page', ?, NULL, '', ?, ?, ?, ?)`,
+          [randomUUID(), doc.id, doc.contentHash, idx + 1, label, text, nowIso, nowIso, nowIso],
         );
       });
       db.run("DELETE FROM passages WHERE document_id = ?", [doc.id]);
@@ -956,7 +959,7 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
     }
   });
 
-  it("drops path bindings on clear or idle eviction so old paths return not-found, and keeps file-quote schema identical to main", async () => {
+  it("starts fresh after clear or idle eviction (reused paths name today's Document; unused old paths return not-found), preserves unknown manifest fields on rewrite, and keeps file-quote schema identical to main", async () => {
     const convDir = await createTempDataFolder();
     const stateFile = join(await createTempDataFolder(), "state.json");
     const store = createConversationFilesStore({
@@ -968,7 +971,7 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       conversationsRoot: () => convDir,
       stateFile,
     });
-    const docs = [
+    let docs = [
       {
         id: "doc-a",
         name: "Report",
@@ -980,7 +983,23 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
         fileStatus: "available" as const,
         failureReason: null,
       },
+      {
+        id: "doc-legacy",
+        name: "Legacy",
+        kind: "pdf" as const,
+        folderId: "f1",
+        contentHash: "hash-legacy",
+        updatedAt: "2026-12-15T00:00:00.000Z",
+        status: "ready" as const,
+        fileStatus: "available" as const,
+        failureReason: null,
+      },
     ];
+    const textsByDoc = new Map<string, string>([
+      ["doc-a", "Revenue was 4200."],
+      ["doc-legacy", "Legacy figure was 99."],
+      ["doc-b", "Updated revenue was 5100."],
+    ]);
     const sync = createConversationFilesSync({
       store,
       reach: () => ({
@@ -992,8 +1011,14 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       folders: () => [{ id: "f1", name: "Finance", parentId: null }],
       documents: () => docs,
       minds: () => [],
-      readUnits: () => [
-        { page: 1, kind: "page", text: "Revenue was 4200.", label: null, anchors: null },
+      readUnits: (documentId) => [
+        {
+          page: 1,
+          kind: "page",
+          text: textsByDoc.get(documentId) ?? "",
+          label: null,
+          anchors: null,
+        },
       ],
       readNoteText: () => "",
     });
@@ -1007,35 +1032,138 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       contentHash: "hash-a",
     });
 
-    // Clearing the conversation (consent revoked / delete) removes bindings -> old path is not-found.
+    // Clearing the conversation removes its bindings; before a fresh layout, old paths return not-found.
     await sync.clear("conv-1");
     expect(
       sync.lookup("conv-1", "library/Finance/Report.txt", { includeHistorical: true }),
     ).toBeNull();
-    expect(
-      resolveReportFileQuote(
-        { file: "library/Finance/Report.txt", quote: "Revenue was 4200." },
-        {
-          lookupFile: (p) => sync.lookup("conv-1", p, { includeHistorical: true }),
-          liveById: new Map([["doc-a", { name: "Report.pdf", contentHash: "hash-a" }]]),
-          usableInScope: () => true,
-          notCited: () => false,
-          pageTexts: () => [],
-          passagesOf: () => [],
-          citeQuote: () => null,
-        },
-      ),
-    ).toEqual({ kind: "not-found" });
 
-    // Idle eviction (`forgetPlan`) also drops in-memory bindings.
+    // After clear, the next layout starts fresh: Report.txt is reused for today's doc-b while unused Legacy.txt stays not-found.
+    docs = [
+      {
+        id: "doc-b",
+        name: "Report",
+        kind: "pdf" as const,
+        folderId: "f1",
+        contentHash: "hash-b",
+        updatedAt: "2026-12-15T00:01:00.000Z",
+        status: "ready" as const,
+        fileStatus: "available" as const,
+        failureReason: null,
+      },
+    ];
+    await sync.prepare("conv-1", "p1", "m1");
+    const resolveFor = (conv: string, file: string, quote: string) =>
+      resolveReportFileQuote(
+        { file, quote },
+        {
+          lookupFile: (p) => sync.lookup(conv, p, { includeHistorical: true }),
+          liveById: new Map(
+            docs.map((d) => [d.id, { name: `${d.name}.pdf`, contentHash: d.contentHash }]),
+          ),
+          usableInScope: (id) => docs.some((d) => d.id === id),
+          notCited: () => false,
+          pageTexts: (id) => [
+            { page: 1, kind: "page", text: textsByDoc.get(id) ?? "", label: null, anchors: null },
+          ],
+          passagesOf: (id) => [
+            {
+              passageId: `p-${id}`,
+              text: textsByDoc.get(id) ?? "",
+              pageFrom: 1,
+              pageTo: 1,
+            },
+          ],
+          citeQuote: (passageId, q) => {
+            const id = passageId.slice(2);
+            const text = textsByDoc.get(id) ?? "";
+            if (!text.includes(q)) return null;
+            return {
+              documentId: id,
+              documentName: "Report.pdf",
+              contentHash: docs.find((d) => d.id === id)?.contentHash ?? "",
+              passageId,
+              quote: q,
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              check: "found",
+              checkReason: null,
+            };
+          },
+        },
+      );
+    // Reused path resolves to today's doc-b (found when text matches doc-b; refused for old doc-a text).
+    expect(resolveFor("conv-1", "library/Finance/Report.txt", "Updated revenue was 5100.")).toEqual(
+      {
+        kind: "found",
+        citation: expect.objectContaining({ documentId: "doc-b", check: "found" }),
+      },
+    );
+    expect(resolveFor("conv-1", "library/Finance/Report.txt", "Revenue was 4200.")).toEqual({
+      kind: "not-found",
+    });
+    // Old path not reused by the fresh layout returns not-found.
+    expect(resolveFor("conv-1", "library/Finance/Legacy.txt", "Legacy figure was 99.")).toEqual({
+      kind: "not-found",
+    });
+
+    // Idle eviction (`forgetPlan` + store eviction) also starts fresh on the next layout.
     await sync.prepare("conv-2", "p1", "m1");
-    expect(
-      sync.lookup("conv-2", "library/Finance/Report.txt", { includeHistorical: true }),
-    ).not.toBeNull();
     sync.forgetPlan("conv-2");
+    await store.clear("conv-2");
     expect(
       sync.lookup("conv-2", "library/Finance/Report.txt", { includeHistorical: true }),
     ).toBeNull();
+    await sync.prepare("conv-2", "p1", "m1");
+    expect(resolveFor("conv-2", "library/Finance/Report.txt", "Updated revenue was 5100.")).toEqual(
+      {
+        kind: "found",
+        citation: expect.objectContaining({ documentId: "doc-b", check: "found" }),
+      },
+    );
+    expect(resolveFor("conv-2", "library/Finance/Legacy.txt", "Legacy figure was 99.")).toEqual({
+      kind: "not-found",
+    });
+
+    // Manifest carrying both bindings and an unknown field (e.g. #4449's conversationKey) keeps the unknown field on rewrite.
+    const manifestPath = join(convDir, "conv-1", MANIFEST_FILE);
+    const existingManifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(existingManifest.bindings).toBeDefined();
+    await writeFile(
+      manifestPath,
+      JSON.stringify({ ...existingManifest, conversationKey: "conv-1", futureFlag: true }),
+      "utf8",
+    );
+    docs = [
+      ...docs,
+      {
+        id: "doc-c",
+        name: "Addendum",
+        kind: "pdf" as const,
+        folderId: "f1",
+        contentHash: "hash-c",
+        updatedAt: "2026-12-15T00:02:00.000Z",
+        status: "ready" as const,
+        fileStatus: "available" as const,
+        failureReason: null,
+      },
+    ];
+    textsByDoc.set("doc-c", "Addendum text.");
+    await sync.prepare("conv-1", "p1", "m1");
+    const rewrittenManifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(rewrittenManifest.conversationKey).toBe("conv-1");
+    expect(rewrittenManifest.futureFlag).toBe(true);
+    expect(rewrittenManifest.bindings).toMatchObject({
+      "Finance/Report.txt": { documentId: "doc-b", contentHash: "hash-b" },
+      "Finance/Addendum.txt": { documentId: "doc-c", contentHash: "hash-c" },
+    });
 
     // Tool schema file-quote entry keeps strictly { file, quote } with no extra fields.
     const valid = reportCheckInputSchemaWithFiles.safeParse({
@@ -1071,5 +1199,174 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
         ],
       }).data?.results[0]?.cites?.[0],
     ).toEqual({ file: "library/Finance/Report.txt", quote: "Revenue was 4200." });
+  });
+
+  it("refuses a multi-Passage quote whenever any single part fails confirmation (unsure word, unconfirmed part, or not-cited Passage)", async () => {
+    const p1 = "Delivery shall be completed no later than the end of";
+    const p2 = "March 2027.";
+
+    let reportRes: { marked: number; unconfirmed: number[] } | undefined;
+
+    const env = await setupEnv(async (agent, request, folder) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const indexText = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+      const rel =
+        [...indexText.matchAll(/^- (library\/[^\s|]+UnsureSecond[^\s|]*)/gm)][0]?.[1] ?? "";
+      expect(rel).not.toBe("");
+
+      const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      expect(batch.sentences).toHaveLength(1);
+      const [s1] = batch.sentences;
+      reportRes = structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: batch.task,
+            results: [
+              {
+                n: s1?.n,
+                verdict: "supported",
+                cites: [{ file: rel, quote: `${p1} ${p2}` }],
+              },
+            ],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Checked unsure part." };
+    });
+
+    try {
+      const folder = await env.core.createLibraryGroup({ name: "Scans", description: "" });
+      const src = await createSourceFolder();
+      const doc = await addDocToFolder(
+        env.core,
+        await writeSourceFile(
+          src,
+          "UnsureSecond.pdf",
+          buildPdf([{ lines: [p1] }, { lines: [p2] }]),
+        ),
+        folder.id,
+      );
+      // Page 1 confirms cleanly; Page 2 marks "March" as an OCR unsure word.
+      setPagesAndPassages(
+        env.dataDir,
+        doc,
+        [p1, p2],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+        [null, { scan: { unsure: [[0, 5]] } }],
+      );
+
+      const mind = await env.core.createMind({ title: "Unsure Part Guard", folderId: folder.id });
+      const client = await connectToMind(env.core, mind.id);
+      writeMind(client, [note("Delivery completes by the end of March 2027.")]);
+      await client.settled();
+
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing?.id ?? "",
+        words: "Check the scanned deadline.",
+      });
+      expect((await waitTurnEnded(env.core, start, env.events)).state).toBe("landed");
+
+      // Part 1 confirmed, Part 2 had an unsure word -> whole quote downgrades to not-checked, NEVER supported!
+      expect(reportRes?.unconfirmed).toEqual([]);
+      const marks = claimSpans(readMind(client), null);
+      client.doc.destroy();
+      expect(marks).toHaveLength(1);
+      expect(marks[0]?.check?.state).toBe("not-checked");
+    } finally {
+      await env.core.close();
+    }
+
+    // Direct confirmation cases pinning confirmAllParts: if part 1 confirms and part 2 refuses
+    // (unsure-word, null/not-found from citeQuote, or a notCited Passage), the whole quote refuses.
+    const baseDeps = {
+      lookupFile: () => ({
+        kind: "document" as const,
+        documentId: "doc-u",
+        name: "Unsure.pdf",
+        contentHash: "h1",
+        fullRelPath: "library/Scans/Unsure.txt",
+      }),
+      liveById: new Map([["doc-u", { name: "Unsure.pdf", contentHash: "h1" }]]),
+      usableInScope: () => true,
+      pageTexts: () => [
+        { page: 1, kind: "page" as const, text: p1, label: null, anchors: null },
+        { page: 2, kind: "page" as const, text: p2, label: null, anchors: null },
+      ],
+      passagesOf: () => [
+        { passageId: "pass-1", text: p1, pageFrom: 1, pageTo: 1 },
+        { passageId: "pass-2", text: p2, pageFrom: 2, pageTo: 2 },
+      ],
+    };
+    const foundPart1 = {
+      documentId: "doc-u",
+      documentName: "Unsure.pdf",
+      contentHash: "h1",
+      passageId: "pass-1",
+      quote: p1,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      check: "found" as const,
+      checkReason: null,
+    };
+
+    // Part 1 found, Part 2 unsure-word -> returns unsure-word (never found on Part 1 alone).
+    expect(
+      resolveReportFileQuote(
+        { file: "library/Scans/Unsure.txt", quote: `${p1} ${p2}` },
+        {
+          ...baseDeps,
+          notCited: () => false,
+          citeQuote: (passageId, quote) =>
+            passageId === "pass-1"
+              ? foundPart1
+              : {
+                  documentId: "doc-u",
+                  documentName: "Unsure.pdf",
+                  contentHash: "h1",
+                  passageId,
+                  quote,
+                  pageFrom: 2,
+                  pageTo: 2,
+                  location: null,
+                  check: "cant-check",
+                  checkReason: "unsure-word",
+                  unsure: ["March"],
+                },
+        },
+      ),
+    ).toMatchObject({ kind: "unsure-word", unsure: ["March"] });
+
+    // Part 1 found, Part 2 returns null (unconfirmed by its Passage) -> returns not-found (never found).
+    expect(
+      resolveReportFileQuote(
+        { file: "library/Scans/Unsure.txt", quote: `${p1} ${p2}` },
+        {
+          ...baseDeps,
+          notCited: () => false,
+          citeQuote: (passageId) => (passageId === "pass-1" ? foundPart1 : null),
+        },
+      ),
+    ).toEqual({ kind: "not-found" });
+
+    // Part 1 Passage cited, Part 2 Passage notCited -> returns not-found (never found on Part 1 alone).
+    expect(
+      resolveReportFileQuote(
+        { file: "library/Scans/Unsure.txt", quote: `${p1} ${p2}` },
+        {
+          ...baseDeps,
+          notCited: (passageId) => passageId === "pass-2",
+          citeQuote: (passageId) => (passageId === "pass-1" ? foundPart1 : null),
+        },
+      ),
+    ).toEqual({ kind: "not-found" });
   });
 });

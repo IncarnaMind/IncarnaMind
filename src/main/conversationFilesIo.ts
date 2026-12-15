@@ -40,7 +40,11 @@ export interface ManifestData {
   index?: ManifestEntry;
   files: Record<string, ManifestEntry>;
   bindings?: Record<string, ConversationFilePathBinding>;
+  /** Unknown top-level fields preserved across rewrites for forward compatibility (#4392, #4449). */
+  extra?: Record<string, unknown>;
 }
+
+const KNOWN_MANIFEST_KEYS = new Set(["version", "libraryDir", "index", "files", "bindings"]);
 
 export const isSafeSingleSegment = (value: string): boolean =>
   value !== "" &&
@@ -121,12 +125,25 @@ export function parseManifest(raw: string): ManifestData | null {
       }
       if (Object.keys(parsedBindings).length > 0) bindings = parsedBindings;
     }
+    const extra: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(obj)) {
+      if (
+        KNOWN_MANIFEST_KEYS.has(key) ||
+        key === "__proto__" ||
+        key === "constructor" ||
+        key === "prototype"
+      ) {
+        continue;
+      }
+      extra[key] = val;
+    }
     return {
       version: 1,
       libraryDir,
       ...(index && { index }),
       files,
       ...(bindings && { bindings }),
+      ...(Object.keys(extra).length > 0 && { extra }),
     };
   } catch {
     return null;

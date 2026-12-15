@@ -236,6 +236,7 @@ export function createConversationFilesStore(
         }
         if (dirty) {
           await writeManifest(folder, {
+            ...(prevManifest?.extra && { extra: prevManifest.extra }),
             version: 1,
             libraryDir,
             ...(nextIndex && { index: nextIndex }),

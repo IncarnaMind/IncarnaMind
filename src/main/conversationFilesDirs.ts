@@ -74,7 +74,8 @@ export async function readManifestStatus(folder: string, fileCount = 0): Promise
 }
 
 export async function writeManifest(folder: string, manifest: ManifestData): Promise<void> {
-  await writeOwnerFileAtomic(join(folder, MANIFEST_FILE), JSON.stringify(manifest));
+  const { extra, ...known } = manifest;
+  await writeOwnerFileAtomic(join(folder, MANIFEST_FILE), JSON.stringify({ ...extra, ...known }));
 }
 
 export function removeMirroredFolder(
