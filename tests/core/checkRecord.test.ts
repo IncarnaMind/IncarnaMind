@@ -2,8 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import type { JSONContent } from "@tiptap/core";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   AGENT_TOOLS,
@@ -8725,106 +8726,138 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect([...testedTools].sort()).toEqual(allRecordsTools);
   });
 
-  // protects=Item 3 (#4050): createWallGate skips scanning live Documents when hasWall is already known, keeping 1,500 Documents with an empty kept-inside Folder fast through the real SQLite lookup; fails_when=createWallGate calls keptInside on all 1,500 Documents or export slows down.
+  // protects=Item 3 (#4050): createWallGate skips scanning live Documents when hasWall is already known, keeping 1,500 Documents with an empty kept-inside Folder from running per-Document wall lookups through real SQLite; fails_when=createWallGate or saveCheckRecord calls keptInside on all 1,500 Documents.
   test("skips scanning 1,500 live Documents when hasWall is known, through real SQLite keptInside (#4050)", async () => {
     const { printer } = fakePrinter();
     const dataDir = await createTempDataFolder();
     const sources = await createTempDataFolder();
     const out = await createTempDataFolder();
-    const core = startCore(dataDir, { now: manualClock(NOW).now, printer });
-    const file = await writeSourceFile(sources, "Tides.txt", QUOTE);
-    const [tides] = await addAndProcess(core, [file]);
-    if (!tides) throw new Error("Expected tides");
-    const local = await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const localModel = { providerId: local.id, modelId: "local-model" };
-    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
-    await core.assignDocumentGroup(tides.id, openFolder.id);
-    // Empty kept-inside Folder: establishes a real wall while holding zero Documents.
-    await core.createLibraryGroup({
-      name: "Private Folder",
-      description: "",
-      keepInside: true,
+    const wallStatements = new WeakSet<StatementSync>();
+    const nativePrepare = DatabaseSync.prototype.prepare;
+    const prepareSpy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      const statement = nativePrepare.call(this, sql);
+      if (sql.includes("library_groups") || sql.includes("own_file_folder_id")) {
+        wallStatements.add(statement);
+      }
+      return statement;
     });
-    await core.setOutputLocation(out);
-
-    // Real SQLite path through core.saveCheckRecord (real workWall.keptInside + hasWallOutside).
-    const mind = await core.createMind({ title: "1500 docs empty wall", folderId: openFolder.id });
-    const client = await connectToMind(core, mind.id);
-    const paragraphs = Array.from({ length: 50 }, (_, i) => {
-      const sentence = `Harbour sentence ${i + 1} reports ${100 + i} sailings.`;
-      return paragraph(
-        randomUUID(),
-        text(sentence, {
-          type: "claimCheck",
-          attrs: checked(tides, sentence, "contradicted", localModel, {
-            scope: { folderId: openFolder.id, widened: false },
-            says: `Tides says ${200 + i} sailings.`,
-            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
-          }),
-        }),
-      );
-    });
-    writeMind(client, paragraphs);
-    await client.settled();
-
-    const timeSave = async () => {
-      const t0 = performance.now();
-      const saved = await core.saveCheckRecord(mind.id);
-      const ms = performance.now() - t0;
-      expect(saved.status).toBe("saved");
-      return ms;
-    };
-    // Warm up and measure baseline with 1 Document in the Library (best of three).
-    await timeSave();
-    const beforeMs = Math.min(await timeSave(), await timeSave(), await timeSave());
-
-    // Batch-insert 1,500 live Documents directly into real SQLite so documents.list() returns 1,501 live rows.
-    const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
-      db.transaction(() => {
-        for (let i = 0; i < 1500; i++) {
-          db.run(
-            `INSERT INTO documents (id, content_hash, name, kind, size, status, path,
-               linked_folder_id, folder_id, source_kind, relative_path, file_status, file_mtime_ms,
-               created_at, updated_at)
-             VALUES (?, ?, ?, 'markdown', 100, 'ready', ?, NULL, ?, 'data-folder', ?, 'available', 0, ?, ?)`,
-            [
-              `bulk-doc-${i}`,
-              `bulk-hash-${i}`,
-              `Bulk ${i}.md`,
-              `/bulk/${i}.md`,
-              openFolder.id,
-              `bulk/${i}.md`,
-              NOW,
-              NOW,
-            ],
-          );
-        }
+      const core = startCore(dataDir, { now: manualClock(NOW).now, printer });
+      const file = await writeSourceFile(sources, "Tides.txt", QUOTE);
+      const [tides] = await addAndProcess(core, [file]);
+      if (!tides) throw new Error("Expected tides");
+      const local = await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+      const localModel = { providerId: local.id, modelId: "local-model" };
+      const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+      await core.assignDocumentGroup(tides.id, openFolder.id);
+      // Empty kept-inside Folder: establishes a real wall while holding zero Documents.
+      await core.createLibraryGroup({
+        name: "Private Folder",
+        description: "",
+        keepInside: true,
       });
+      await core.setOutputLocation(out);
+
+      // Real SQLite path through core.saveCheckRecord (real workWall.keptInside + hasWallOutside).
+      const mind = await core.createMind({
+        title: "1500 docs empty wall",
+        folderId: openFolder.id,
+      });
+      const client = await connectToMind(core, mind.id);
+      const paragraphs = Array.from({ length: 50 }, (_, i) => {
+        const sentence = `Harbour sentence ${i + 1} reports ${100 + i} sailings.`;
+        return paragraph(
+          randomUUID(),
+          text(sentence, {
+            type: "claimCheck",
+            attrs: checked(tides, sentence, "contradicted", localModel, {
+              scope: { folderId: openFolder.id, widened: false },
+              says: `Tides says ${200 + i} sailings.`,
+              versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+            }),
+          }),
+        );
+      });
+      writeMind(client, paragraphs);
+      await client.settled();
+
+      const countWallReads = async () => {
+        const all = vi.spyOn(StatementSync.prototype, "all");
+        const get = vi.spyOn(StatementSync.prototype, "get");
+        try {
+          const saved = await core.saveCheckRecord(mind.id);
+          expect(saved.status).toBe("saved");
+          return (
+            all.mock.contexts.filter(
+              (stmt) => stmt instanceof StatementSync && wallStatements.has(stmt),
+            ).length +
+            get.mock.contexts.filter(
+              (stmt) => stmt instanceof StatementSync && wallStatements.has(stmt),
+            ).length
+          );
+        } finally {
+          all.mockRestore();
+          get.mockRestore();
+        }
+      };
+      // Warm up once so first-save own_files registration does not inflate the baseline read count.
+      expect((await core.saveCheckRecord(mind.id)).status).toBe("saved");
+      const wallReadsBefore = await countWallReads();
+      expect(wallReadsBefore).toBeGreaterThan(0);
+
+      // Batch-insert 1,500 live Documents directly into real SQLite so documents.list() returns 1,501 live rows.
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        db.transaction(() => {
+          for (let i = 0; i < 1500; i++) {
+            db.run(
+              `INSERT INTO documents (id, content_hash, name, kind, size, status, path,
+                 linked_folder_id, folder_id, source_kind, relative_path, file_status, file_mtime_ms,
+                 created_at, updated_at)
+               VALUES (?, ?, ?, 'markdown', 100, 'ready', ?, NULL, ?, 'data-folder', ?, 'available', 0, ?, ?)`,
+              [
+                `bulk-doc-${i}`,
+                `bulk-hash-${i}`,
+                `Bulk ${i}.md`,
+                `/bulk/${i}.md`,
+                openFolder.id,
+                `bulk/${i}.md`,
+                NOW,
+                NOW,
+              ],
+            );
+          }
+        });
+      } finally {
+        db.close();
+      }
+
+      const allDocs = await core.listDocuments();
+      expect(allDocs.length).toBeGreaterThanOrEqual(1501);
+
+      // Direct gate verification: with hasWall already settled, createWallGate makes ZERO keptInside calls.
+      let gateScanCalls = 0;
+      const gate = createWallGate({
+        documents: allDocs,
+        keptInside: () => {
+          gateScanCalls += 1;
+          return null;
+        },
+        hasWall: true,
+      });
+      expect(gate.hasWall).toBe(true);
+      expect(gateScanCalls).toBe(0);
+
+      // With 1,500 unrelated Documents added, saveCheckRecord runs the exact same wall queries
+      // (no per-Document keptInside scan through workWall/library_groups).
+      const wallReadsAfter = await countWallReads();
+      expect(wallReadsAfter).toBe(wallReadsBefore);
     } finally {
-      db.close();
+      prepareSpy.mockRestore();
     }
-
-    const allDocs = await core.listDocuments();
-    expect(allDocs.length).toBeGreaterThanOrEqual(1501);
-
-    // Direct gate verification: with hasWall already settled, createWallGate makes ZERO keptInside calls.
-    let gateScanCalls = 0;
-    const gate = createWallGate({
-      documents: allDocs,
-      keptInside: () => {
-        gateScanCalls += 1;
-        return null;
-      },
-      hasWall: true,
-    });
-    expect(gate.hasWall).toBe(true);
-    expect(gateScanCalls).toBe(0);
-
-    // With 1,500 unrelated Documents added, saveCheckRecord does not query keptInside per Document.
-    await timeSave();
-    const afterMs = Math.min(await timeSave(), await timeSave(), await timeSave());
-    expect(afterMs).toBeLessThan(beforeMs * 6);
   });
 
   // protects=Item 5 (#4050): every reason in NO_READING_REASONS carries no detail interpolation slot in en or zh-CN (other than {cap} on too-many), and evidence-unkept and library-unsettled stay visible under a wall; fails_when=a reason with a {detail} slot enters NO_READING_REASONS or evidence-unkept/library-unsettled is blanked under a wall.
