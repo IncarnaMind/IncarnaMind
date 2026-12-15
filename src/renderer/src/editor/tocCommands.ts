@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { TABLE_OF_CONTENTS_NODE } from "../../../core/api";
+import { focusNow } from "./footnoteSchema";
 import { insertBlock } from "./insertBlock";
 
 /**
@@ -14,7 +15,8 @@ export function insertTableOfContents(editor: Editor): void {
   if (pos === null) return;
   editor
     .chain()
-    .focus()
     .setTextSelection(TextSelection.near(editor.state.doc.resolve(pos + 1), 1).from)
+    .scrollIntoView()
     .run();
+  focusNow(editor);
 }
