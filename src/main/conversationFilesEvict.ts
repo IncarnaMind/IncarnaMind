@@ -9,7 +9,7 @@ import {
 } from "./conversationFilesDirs";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import { MAX_UNSAFE_RECORD_SKIPS, settleUnsafeRecordedSkip } from "./conversationFilesUnsafeSkip";
-import { markPendingClearIfStillPresent } from "./conversationFilesVerify";
+import { markPendingClearIfStillPresent, noticeFolderPath } from "./conversationFilesVerify";
 
 export { prepareSyncLibraryDir } from "./conversationFilesSyncDir";
 export { MAX_UNSAFE_RECORD_SKIPS };
@@ -70,7 +70,7 @@ export async function clearOneConversationFolder(
       deps.log?.warn("agents.conversationFiles.skipUnsafeFolder", {
         reason: "unknown-root-and-folder",
       });
-      options?.onSkippedFolder?.(recorded.folder);
+      options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
     }
     if (stateError !== null) throw stateError;
     return recorded || deps.knownKeys.has(key) ? "skipped" : "already-absent";
@@ -128,7 +128,7 @@ export async function clearOneConversationFolder(
       unsafeTarget: { readManifest: readManifestStatus },
     });
     if (settled === "skipped" && !options?.shouldAbort?.()) {
-      options?.onSkippedFolder?.(recorded.folder);
+      options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
     }
     return settled;
   }
@@ -181,7 +181,7 @@ export async function clearOneConversationFolder(
         unsafeTarget: { readManifest: readManifestStatus },
       });
       if (settled === "skipped" && !options?.shouldAbort?.()) {
-        options?.onSkippedFolder?.(recorded.folder);
+        options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
       }
       return settled;
     }

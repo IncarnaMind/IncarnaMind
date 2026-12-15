@@ -170,7 +170,12 @@ export async function removeManifestFile(folder: string): Promise<void> {
 }
 
 export type ManifestLookupResult =
-  | { readonly kind: "ok"; readonly libraryDir: string; readonly verifiedForUnrecorded?: boolean }
+  | {
+      readonly kind: "ok";
+      readonly libraryDir: string;
+      readonly verifiedForUnrecorded?: boolean;
+      readonly removeVerified?: () => Promise<MirrorRemovalResult>;
+    }
   | { readonly kind: "missing" | "invalid" | "error" };
 
 /**
@@ -259,13 +264,22 @@ export async function removeMirroredFolder(
   const visited = new Set<string>();
   let anyRemoved = false;
   let anySkipped = false;
+  let manifestRemovedByVerified = false;
   for (const name of [recordedOwned, manifestOwned]) {
     if (!name || visited.has(name)) continue;
     if (options?.shouldAbort?.()) return "skipped";
-    const outcome = await removeOwnedSubfolder(folder, name, checked.realFolder);
+    const verifiedRemove =
+      name !== recordedOwned && manifest.kind === "ok" ? manifest.removeVerified : undefined;
+    const outcome = verifiedRemove
+      ? await verifiedRemove()
+      : await removeOwnedSubfolder(folder, name, checked.realFolder);
     visited.add(name);
-    if (outcome === "removed") anyRemoved = true;
-    else if (outcome === "skipped") anySkipped = true;
+    if (outcome === "removed") {
+      anyRemoved = true;
+      if (verifiedRemove) manifestRemovedByVerified = true;
+    } else if (outcome === "skipped") {
+      anySkipped = true;
+    }
   }
   let sawUnverified = false;
   if (!options?.manifestOnly && options?.logAmbiguousOrphans !== false) {
@@ -287,9 +301,7 @@ export async function removeMirroredFolder(
       }
     }
   }
-  if (anyRemoved) {
-    await removeManifestFile(folder);
-  } else if (manifestOwned !== null && !anySkipped) {
+  if (!manifestRemovedByVerified && !anySkipped && (anyRemoved || manifestOwned !== null)) {
     await removeManifestFile(folder);
   }
   if (sawUnverified) {

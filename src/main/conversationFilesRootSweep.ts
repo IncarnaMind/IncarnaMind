@@ -10,6 +10,7 @@ import { canSafelyClearDir, removeMirroredFolder, runBatchedAll } from "./conver
 import { type ClearOneDeps, clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
+import { noticeFolderPath } from "./conversationFilesVerify";
 
 export interface RootSweepDeps {
   readonly state: ConversationFilesState;
@@ -185,7 +186,7 @@ async function clearRootConversations(
       const found = persisted.find((each) => each.entry.folder === child);
       if (found) {
         if (!(await canSafelyClearDir(child, root))) {
-          throw new UnverifiedConversationFolderError(child);
+          throw new UnverifiedConversationFolderError(await noticeFolderPath(child));
         }
         await deleteKey(found.key);
       }
@@ -197,7 +198,7 @@ async function clearRootConversations(
       });
       if (found && outcome === "skipped") {
         await restoreKey?.(found.key, found.entry).catch(() => undefined);
-        throw new UnverifiedConversationFolderError(child);
+        throw new UnverifiedConversationFolderError(await noticeFolderPath(child));
       }
     },
   );

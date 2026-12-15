@@ -1,7 +1,12 @@
 import { lstat, realpath } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 import type { Logger } from "../core/adapters";
-import { errorCode, isCandidateMirroredDir, type ManifestData } from "./conversationFilesIo";
+import {
+  errorCode,
+  isCandidateMirroredDir,
+  isStrictlyInside,
+  type ManifestData,
+} from "./conversationFilesIo";
 import type { MirrorRemovalResult, SafeDirCheck } from "./conversationFilesSafe";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import {
@@ -84,7 +89,7 @@ async function isOwnedByAnotherKey(
 async function resolveTargetForVerification(
   folder: string,
 ): Promise<
-  | { readonly kind: "dir"; readonly realTarget: string }
+  | { readonly kind: "dir"; readonly realTarget: string; readonly isSymlink: boolean }
   | { readonly kind: "absent" }
   | { readonly kind: "unverified" | "unreachable" }
 > {
@@ -112,17 +117,34 @@ async function resolveTargetForVerification(
     try {
       const targetInfo = await lstat(realTarget);
       if (targetInfo.isSymbolicLink() || !targetInfo.isDirectory()) return { kind: "unverified" };
-      return { kind: "dir", realTarget };
+      return { kind: "dir", realTarget, isSymlink: true };
     } catch {
       return { kind: "unreachable" };
     }
   }
   if (!info.isDirectory()) return { kind: "unverified" };
   try {
-    return { kind: "dir", realTarget: await realpath(folder) };
+    return { kind: "dir", realTarget: await realpath(folder), isSymlink: false };
   } catch {
     return { kind: "unreachable" };
   }
+}
+
+async function isAllowedVerifiedTarget(
+  recordedFolder: string,
+  realTarget: string,
+  root: string | null,
+  dirReason: "outside-root" | "not-directory",
+  isSymlink: boolean,
+): Promise<boolean> {
+  if (root) {
+    const realRoot = await realpath(root).catch(() => null);
+    if (realRoot && isStrictlyInside(realRoot, realTarget)) return true;
+  }
+  // Outside the current conversations root, only a real recorded old-root folder may be cleared
+  // (never a symbolic link whose target resolves outside the root).
+  if (dirReason !== "outside-root" || isSymlink) return false;
+  return !root || !isStrictlyInside(resolve(root), resolve(recordedFolder));
 }
 
 async function tryClearVerifiedUnsafeFolder(
@@ -136,6 +158,7 @@ async function tryClearVerifiedUnsafeFolder(
   params: {
     readonly key: string;
     readonly recorded: RecordedConversationDir;
+    readonly root: string | null;
     readonly dirReason: "outside-root" | "not-directory";
     readonly alreadyDeleted?: boolean;
     readonly shouldAbort?: () => boolean;
@@ -143,7 +166,9 @@ async function tryClearVerifiedUnsafeFolder(
     readonly unsafeTarget: UnsafeFolderVerifier;
   },
 ): Promise<MirrorRemovalResult> {
-  const { key, recorded, dirReason, unsafeTarget, shouldAbort } = params;
+  const { key, recorded, root, dirReason, unsafeTarget, shouldAbort } = params;
+  const keepVisible = (reason: "unverified" | "unreachable", restore = params.alreadyDeleted) =>
+    keepUnsafeFolderVisible(deps, key, recorded, dirReason, reason, restore);
   const resolved = await resolveTargetForVerification(recorded.folder);
   if (resolved.kind === "absent") {
     if (!params.alreadyDeleted) await deps.state.delete(key);
@@ -154,67 +179,27 @@ async function tryClearVerifiedUnsafeFolder(
     });
     return params.anyRemoved ? "removed" : "already-absent";
   }
-  if (resolved.kind !== "dir") {
-    return keepUnsafeFolderVisible(
-      deps,
-      key,
-      recorded,
-      dirReason,
-      resolved.kind,
-      params.alreadyDeleted,
-    );
-  }
-  const { realTarget } = resolved;
+  if (resolved.kind !== "dir") return keepVisible(resolved.kind);
+  const { realTarget, isSymlink } = resolved;
   if (
+    !(await isAllowedVerifiedTarget(recorded.folder, realTarget, root, dirReason, isSymlink)) ||
     !isCandidateMirroredDir(recorded.libraryDir) ||
     (await isOwnedByAnotherKey(deps, key, realTarget))
   ) {
-    return keepUnsafeFolderVisible(
-      deps,
-      key,
-      recorded,
-      dirReason,
-      "unverified",
-      params.alreadyDeleted,
-    );
+    return keepVisible("unverified");
   }
   const read = await unsafeTarget.readManifest(realTarget, recorded.fileCount);
-  if (read.kind === "error") {
-    return keepUnsafeFolderVisible(
-      deps,
-      key,
-      recorded,
-      dirReason,
-      "unreachable",
-      params.alreadyDeleted,
-    );
-  }
+  if (read.kind === "error") return keepVisible("unreachable");
   if (
     read.kind !== "ok" ||
     read.manifest.libraryDir !== recorded.libraryDir ||
     (read.manifest.conversationKey !== undefined && read.manifest.conversationKey !== key)
   ) {
-    return keepUnsafeFolderVisible(
-      deps,
-      key,
-      recorded,
-      dirReason,
-      "unverified",
-      params.alreadyDeleted,
-    );
+    return keepVisible("unverified");
   }
   const verify = unsafeTarget.verify ?? verifyManifestOwnsDirWithIds;
   const verified = await verify(realTarget, read.manifest);
-  if (!verified) {
-    return keepUnsafeFolderVisible(
-      deps,
-      key,
-      recorded,
-      dirReason,
-      "unverified",
-      params.alreadyDeleted,
-    );
-  }
+  if (!verified) return keepVisible("unverified");
   if (shouldAbort?.()) {
     if (params.alreadyDeleted) await deps.state.set(key, recorded);
     return "skipped";
@@ -223,9 +208,7 @@ async function tryClearVerifiedUnsafeFolder(
   if (!params.alreadyDeleted) await deps.state.delete(key);
   const removeVerified = unsafeTarget.removeVerified ?? removeVerifiedSubfolder;
   const outcome = await removeVerified(realTarget, verified);
-  if (outcome === "skipped") {
-    return keepUnsafeFolderVisible(deps, key, recorded, dirReason, "unverified", true);
-  }
+  if (outcome === "skipped") return keepVisible("unverified", true);
   deps.knownKeys.delete(key);
   deps.knownFolders.delete(key);
   deps.log?.warn("agents.conversationFiles.droppedUnsafeRecord", {
@@ -239,9 +222,9 @@ async function tryClearVerifiedUnsafeFolder(
 
 /**
  * Updates or drops an un-clearable tracked record after a safety skip (#4392): keeps it for up to
- * `MAX_UNSAFE_RECORD_SKIPS - 1` attempts so transient setups can recover. For a folder failing the
- * safety check (`outside-root` or `not-directory`), attempt `MAX_UNSAFE_RECORD_SKIPS` verifies and
- * removes the copy by manifest before dropping the record, or keeps the failure visible otherwise.
+ * `MAX_UNSAFE_RECORD_SKIPS - 1` attempts so transient setups can recover. For a folder inside the
+ * root or at a recorded old root, attempt `MAX_UNSAFE_RECORD_SKIPS` verifies and removes the copy
+ * by manifest before dropping the record; a link pointing outside the root is never removed from.
  */
 export async function settleUnsafeRecordedSkip(
   deps: {
@@ -276,6 +259,7 @@ export async function settleUnsafeRecordedSkip(
       return tryClearVerifiedUnsafeFolder(deps, {
         key,
         recorded,
+        root: params.root,
         dirReason: dirCheck.reason,
         alreadyDeleted: params.alreadyDeleted,
         shouldAbort: params.shouldAbort,
