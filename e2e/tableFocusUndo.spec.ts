@@ -24,8 +24,10 @@ const COPY = {
     insertTable: "Insert table",
     insertToc: "Insert table of contents",
     insertPageBreak: "Insert Page Break",
+    insertFootnote: "Insert Footnote",
     makeChart: "Chart from table",
     slashTable: "/table",
+    slashMath: "/math",
     grid4x2: "4 rows × 2 columns",
     latin: "Q",
     zh: "港",
@@ -36,8 +38,10 @@ const COPY = {
     insertTable: "插入表格",
     insertToc: "插入目录",
     insertPageBreak: "插入分页符",
+    insertFootnote: "插入脚注",
     makeChart: "用表格生成图表",
     slashTable: "/表格",
+    slashMath: "/公式块",
     grid4x2: "4 行 × 2 列",
     latin: "Q",
     zh: "港",
@@ -171,6 +175,146 @@ async function clickAndActBeforeRaf(
       }
     },
     { selector: triggerSelector, kind: action, text: char },
+  );
+}
+
+/**
+ * Closes a focused overlay inside one JS task, immediately types or composes one character, and
+ * verifies focus stays in the Note editor (never document.body) in the same task, after a
+ * microtask, and at +1 and +3 animation frames (#1741).
+ */
+async function closeOverlayAndCheckFrames(
+  window: Page,
+  options: {
+    triggerSelector: string;
+    triggerKind: "enter" | "click";
+    inputKind: "latin" | "compose";
+    text: string;
+    checkSelectorBeforeType?: string;
+  },
+) {
+  return window.evaluate(
+    async ({ triggerSelector, triggerKind, inputKind, text, checkSelectorBeforeType }) => {
+      const trigger = document.querySelector<HTMLElement>(triggerSelector);
+      if (!trigger) throw new Error(`Missing overlay trigger: ${triggerSelector}`);
+      const editor = document.querySelector<HTMLElement>('[data-testid="mind-editor"]');
+      if (!editor) throw new Error("Missing mind-editor");
+
+      let sawBodyFocus = false;
+      let sawNullFocusout = false;
+      const isInEditor = () =>
+        Boolean(document.activeElement?.closest?.('[data-testid="mind-editor"]'));
+      const checkActive = () => {
+        if (document.activeElement === document.body || document.activeElement === null) {
+          sawBodyFocus = true;
+        }
+      };
+      const onFocusOut = (event: FocusEvent) => {
+        if (event.relatedTarget === null) sawNullFocusout = true;
+      };
+      const onFocusIn = (event: FocusEvent) => {
+        if (event.target === document.body) sawBodyFocus = true;
+      };
+      const nextFrame = () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+      document.addEventListener("focusout", onFocusOut, true);
+      document.addEventListener("focusin", onFocusIn, true);
+
+      try {
+        // Scheduled before closing so it observes frame +1 ahead of any deferred rAF focus.
+        let inEditorAtFrame1Entry = false;
+        const frame1Entry = new Promise<void>((resolve) => {
+          requestAnimationFrame(() => {
+            checkActive();
+            inEditorAtFrame1Entry = isInEditor();
+            resolve();
+          });
+        });
+
+        if (triggerKind === "enter") {
+          trigger.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Enter",
+              code: "Enter",
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        } else {
+          trigger.click();
+        }
+        // Scheduled after closing in the same task so it runs at the end of frame +1.
+        let inEditorFrame1 = false;
+        const frame1End = new Promise<void>((resolve) => {
+          requestAnimationFrame(() => {
+            checkActive();
+            inEditorFrame1 = isInEditor();
+            resolve();
+          });
+        });
+        checkActive();
+        const inEditorSameTask = isInEditor();
+        const matchedBeforeType = checkSelectorBeforeType
+          ? editor.querySelector(checkSelectorBeforeType) !== null
+          : true;
+
+        const target = (document.activeElement ?? document.body) as HTMLElement;
+        let compositionStartedInEditor = false;
+        const onCompStart = () => {
+          compositionStartedInEditor = true;
+        };
+        editor.addEventListener("compositionstart", onCompStart, { once: true });
+
+        if (inputKind === "latin") {
+          document.execCommand("insertText", false, text);
+        } else {
+          target.dispatchEvent(
+            new CompositionEvent("compositionstart", { bubbles: true, data: "" }),
+          );
+          target.dispatchEvent(
+            new CompositionEvent("compositionupdate", { bubbles: true, data: "gang" }),
+          );
+          document.execCommand("insertText", false, text);
+          target.dispatchEvent(
+            new CompositionEvent("compositionend", { bubbles: true, data: text }),
+          );
+        }
+        editor.removeEventListener("compositionstart", onCompStart);
+        checkActive();
+
+        await Promise.resolve();
+        checkActive();
+        const inEditorMicrotask = isInEditor();
+
+        await frame1Entry;
+        await frame1End;
+
+        // Frame +2 and frame +3 after closing.
+        await nextFrame();
+        checkActive();
+        await nextFrame();
+        checkActive();
+        const inEditorFrame3 = isInEditor();
+
+        return {
+          sawBodyFocus,
+          sawNullFocusout,
+          inEditorSameTask,
+          inEditorMicrotask,
+          inEditorAtFrame1Entry,
+          inEditorFrame1,
+          inEditorFrame3,
+          compositionStartedInEditor,
+          matchedBeforeType,
+          editorTextAfter: editor.textContent ?? "",
+        };
+      } finally {
+        document.removeEventListener("focusout", onFocusOut, true);
+        document.removeEventListener("focusin", onFocusIn, true);
+      }
+    },
+    options,
   );
 }
 
@@ -638,5 +782,232 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(chartUndo.countAfterUndo).toBe(0);
     await window.keyboard.press("ControlOrMeta+Shift+z");
     await expect(editor.getByTestId("chart")).toBeVisible();
+  });
+
+  test(`inserting a table of contents with the caret off screen scrolls it into view (${language})`, async () => {
+    test.setTimeout(90_000);
+    const copy = COPY[language];
+    const launched = await launchApp(dataDir);
+    app = launched.app;
+    const window = launched.window;
+    await dismissChatSetup(window);
+    await setLanguage(window, language);
+    await setWindowSize(launched.app, window, 1300, 820);
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor");
+    await pointAndClick(window, editor);
+    await afterEditorFocus(window);
+
+    // Build a tall Note so the bottom paragraph sits well below the initial viewport.
+    await window.evaluate(() => {
+      const editorEl = document.querySelector<HTMLElement>('[data-testid="mind-editor"]');
+      if (!editorEl) throw new Error("Missing mind-editor");
+      const lines = Array.from({ length: 45 }, (_, i) => `<p>Paragraph ${i + 1} filler text.</p>`);
+      const dt = new DataTransfer();
+      dt.setData("text/html", `<h1>Overview</h1>${lines.join("")}`);
+      dt.setData("text/plain", `Overview\n${lines.map((_, i) => `Paragraph ${i + 1}`).join("\n")}`);
+      editorEl.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+      );
+    });
+    const lastPara = editor.locator("p").last();
+    await expect(lastPara).toContainText("Paragraph 45");
+
+    // Place the caret at the bottom, then scroll the scroller back to the top so the caret is off screen.
+    await lastPara.scrollIntoViewIfNeeded();
+    await pointAndClick(window, lastPara);
+    await afterEditorFocus(window);
+    await window.keyboard.press("End");
+
+    const beforeInsert = await window.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-testid="mind-scroller"]');
+      const editorEl = document.querySelector<HTMLElement>('[data-testid="mind-editor"]');
+      const last = editorEl?.querySelectorAll("p");
+      const tail = last?.[last.length - 1];
+      if (!scroller || !tail) throw new Error("Missing scroller or tail paragraph");
+      scroller.scrollTop = 0;
+      const scrollerRect = scroller.getBoundingClientRect();
+      const tailRect = tail.getBoundingClientRect();
+      return {
+        scrollTop: scroller.scrollTop,
+        tailBelowViewport: tailRect.top > scrollerRect.bottom + 100,
+      };
+    });
+    expect(beforeInsert.scrollTop).toBe(0);
+    expect(beforeInsert.tailBelowViewport, "caret paragraph starts off screen").toBe(true);
+
+    await runCommand(window, "mind.tableOfContents", copy.insertToc);
+    await expect(editor.getByTestId("table-of-contents")).toHaveCount(1);
+
+    const afterInsert = await window.evaluate(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const scroller = document.querySelector<HTMLElement>('[data-testid="mind-scroller"]');
+      const toc = document.querySelector<HTMLElement>('[data-testid="table-of-contents"]');
+      if (!scroller || !toc) throw new Error("Missing scroller or table of contents");
+      const scrollerRect = scroller.getBoundingClientRect();
+      const tocRect = toc.getBoundingClientRect();
+      return {
+        scrollTop: scroller.scrollTop,
+        scrollerTop: Math.round(scrollerRect.top),
+        scrollerBottom: Math.round(scrollerRect.bottom),
+        tocTop: Math.round(tocRect.top),
+        tocBottom: Math.round(tocRect.bottom),
+        inViewport: tocRect.bottom > scrollerRect.top && tocRect.top < scrollerRect.bottom,
+        inEditor: Boolean(document.activeElement?.closest?.('[data-testid="mind-editor"]')),
+        onBody: document.activeElement === document.body,
+      };
+    });
+    expect(afterInsert.scrollTop, "Note scrolled toward the new contents").toBeGreaterThan(0);
+    expect(
+      afterInsert.inViewport,
+      `new table of contents is inside the viewport (${JSON.stringify(afterInsert)})`,
+    ).toBe(true);
+    expect(afterInsert.inEditor, "caret focus stays in the Note").toBe(true);
+    expect(afterInsert.onBody).toBe(false);
+
+    await window.keyboard.type(copy.latin);
+    await expect(editor).toContainText(copy.latin);
+  });
+
+  test(`closing overlays keeps focus in the Note through +1 and +3 frames (${language})`, async () => {
+    test.setTimeout(120_000);
+    const copy = COPY[language];
+    const launched = await launchApp(dataDir);
+    app = launched.app;
+    const window = launched.window;
+    await dismissChatSetup(window);
+    await setLanguage(window, language);
+    await setWindowSize(launched.app, window, 1300, 820);
+    const editor = window.getByTestId("mind-editor");
+
+    const assertOverlayFocus = (
+      label: string,
+      inputKind: "latin" | "compose",
+      expectedChar: string,
+      res: Awaited<ReturnType<typeof closeOverlayAndCheckFrames>>,
+    ) => {
+      expect(res.sawBodyFocus, `${label} (${inputKind}) dropped focus to document.body`).toBe(
+        false,
+      );
+      expect(res.sawNullFocusout, `${label} (${inputKind}) fired null focusout`).toBe(false);
+      expect(res.inEditorSameTask, `${label} (${inputKind}) focus same task`).toBe(true);
+      expect(res.inEditorMicrotask, `${label} (${inputKind}) focus after microtask`).toBe(true);
+      expect(res.inEditorAtFrame1Entry, `${label} (${inputKind}) focus at frame +1 entry`).toBe(
+        true,
+      );
+      expect(res.inEditorFrame1, `${label} (${inputKind}) focus at frame +1`).toBe(true);
+      expect(res.inEditorFrame3, `${label} (${inputKind}) focus at frame +3`).toBe(true);
+      expect(res.matchedBeforeType, `${label} (${inputKind}) applied before typing`).toBe(true);
+      if (inputKind === "compose") {
+        expect(res.compositionStartedInEditor, `${label} composition reached editor`).toBe(true);
+      }
+      expect(res.editorTextAfter, `${label} (${inputKind}) character landed in Note`).toContain(
+        expectedChar,
+      );
+    };
+
+    const inputs = [
+      { inputKind: "latin" as const, char: copy.latin },
+      { inputKind: "compose" as const, char: copy.zh },
+    ];
+
+    // 1. Math editor closing with Enter.
+    for (const { inputKind, char } of inputs) {
+      await newMind(window);
+      await pointAndClick(window, editor);
+      await afterEditorFocus(window);
+      await window.keyboard.type("Intro");
+      await window.keyboard.press("Enter");
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("After");
+      await window.keyboard.press("ArrowUp");
+      await window.keyboard.type(copy.slashMath);
+      await expect(window.getByTestId("slash-item-math")).toHaveAttribute("aria-selected", "true");
+      await window.keyboard.press("Enter");
+      const mathField = window.getByTestId("math-editor");
+      await expect(mathField).toBeFocused();
+      await mathField.fill("E = mc^2");
+      const res = await closeOverlayAndCheckFrames(window, {
+        triggerSelector: '[data-testid="math-editor"]',
+        triggerKind: "enter",
+        inputKind,
+        text: char,
+      });
+      await expect(mathField).toHaveCount(0);
+      assertOverlayFocus("math editor", inputKind, char, res);
+    }
+
+    // 2. Link applied with Enter.
+    for (const { inputKind, char } of inputs) {
+      await newMind(window);
+      await pointAndClick(window, editor);
+      await afterEditorFocus(window);
+      await window.keyboard.type("Read docs");
+      for (let i = 0; i < 4; i++) await window.keyboard.press("Shift+ArrowLeft");
+      await expect(window.getByTestId("format-link")).toBeVisible();
+      await window.keyboard.press("ControlOrMeta+k");
+      const linkField = window.getByTestId("link-field");
+      await expect(linkField).toBeFocused();
+      await linkField.fill("https://example.com");
+      const res = await closeOverlayAndCheckFrames(window, {
+        triggerSelector: '[data-testid="link-field"]',
+        triggerKind: "enter",
+        inputKind,
+        text: char,
+        checkSelectorBeforeType: 'a[href="https://example.com"]',
+      });
+      await expect(linkField).toHaveCount(0);
+      assertOverlayFocus("link field", inputKind, char, res);
+    }
+
+    // 3. Table size popover applied.
+    for (const { inputKind, char } of inputs) {
+      await newMind(window);
+      await pointAndClick(window, editor);
+      await afterEditorFocus(window);
+      await window.keyboard.type(copy.slashTable);
+      await expect(window.getByTestId("slash-item-table")).toHaveAttribute("aria-selected", "true");
+      await window.keyboard.press("Enter");
+      await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+      await pointAndClick(window, window.getByTestId("table-grid-cell-2-2"));
+      await expect(editor.locator("table")).toHaveCount(1);
+      await pointAndClick(window, window.getByTestId("table-menu"));
+      await expect(window.getByTestId("table.size")).toBeVisible();
+      await pointAndClick(window, window.getByTestId("table.size"));
+      const sizePopover = window.getByTestId("table-size-popover");
+      await expect(sizePopover).toBeVisible();
+      await expect(sizePopover.locator("#table-col-width")).toBeFocused();
+      const res = await closeOverlayAndCheckFrames(window, {
+        triggerSelector: '[data-testid="table-size-apply"]',
+        triggerKind: "click",
+        inputKind,
+        text: char,
+      });
+      await expect(sizePopover).toHaveCount(0);
+      assertOverlayFocus("table size popover", inputKind, char, res);
+    }
+
+    // 4. Footnote popover closing with Enter.
+    for (const { inputKind, char } of inputs) {
+      await newMind(window);
+      await pointAndClick(window, editor);
+      await afterEditorFocus(window);
+      await window.keyboard.type("Spring tides");
+      await runCommand(window, "footnote.insert", copy.insertFootnote);
+      const popover = window.getByTestId("footnote-popover");
+      await expect(popover).toBeVisible();
+      const footnoteField = popover.getByTestId("footnote-text");
+      await expect(footnoteField).toBeFocused();
+      await window.keyboard.type("Twice a month.");
+      const res = await closeOverlayAndCheckFrames(window, {
+        triggerSelector: '[data-testid="footnote-popover"] [data-testid="footnote-text"]',
+        triggerKind: "enter",
+        inputKind,
+        text: char,
+      });
+      await expect(popover).toHaveCount(0);
+      assertOverlayFocus("footnote popover", inputKind, char, res);
+    }
   });
 }

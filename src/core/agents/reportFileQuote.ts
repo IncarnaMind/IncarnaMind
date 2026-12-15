@@ -9,6 +9,7 @@ import {
   collectOverlaps,
   findQuoteOnce,
   loadDocumentText,
+  partitionCoveredPassages,
   type ReportFilePassage,
   type SegmentOverlap,
 } from "./reportFileQuoteMatch";
@@ -93,6 +94,42 @@ function tryCitePassages(
   return cantCheck;
 }
 
+/** Confirms EVERY part of a multi-Passage quote against its own Passage; never confirms a part as the whole (#4392). */
+function confirmAllParts(
+  parts: readonly { readonly passageId: string; readonly quote: string }[],
+  citeQuote: (passageId: string, quote: string) => Citation | null,
+): ReportCiteOutcome | null {
+  if (parts.length === 0) return null;
+  const confirmed: Citation[] = [];
+  let firstUnsure: Citation | null = null;
+  const allUnsure: string[] = [];
+  let firstNoText: Citation | null = null;
+  for (const part of parts) {
+    if (part.quote === "") return null;
+    const outcome = outcomeOfCitation(citeQuote(part.passageId, part.quote));
+    if (!outcome) return null;
+    if (outcome.kind === "found") {
+      confirmed.push(outcome.citation);
+    } else if (outcome.kind === "unsure-word") {
+      if (!firstUnsure) firstUnsure = outcome.citation;
+      allUnsure.push(...outcome.unsure);
+    } else if (outcome.kind === "no-text") {
+      if (!firstNoText) firstNoText = outcome.citation;
+    } else {
+      return null;
+    }
+  }
+  if (firstUnsure) {
+    return { kind: "unsure-word", citation: firstUnsure, unsure: [...new Set(allUnsure)] };
+  }
+  if (firstNoText) return { kind: "no-text", citation: firstNoText };
+  const first = confirmed[0];
+  if (!first) return null;
+  return confirmed.length === 1
+    ? { kind: "found", citation: first }
+    : { kind: "found", citation: first, citations: confirmed };
+}
+
 function resolveWithUnits(
   documentId: string,
   docText: CachedDocumentText,
@@ -106,6 +143,7 @@ function resolveWithUnits(
     page: unit.page,
   }));
   const covered = collectOverlaps(docText.joinedText, segments, ranges);
+  if (covered.length === 0) return { outcome: null, allNotCited: false };
   const pages = covered.map((each) => each.page).filter((p): p is number => p !== null);
   const firstPage = pages.length > 0 ? Math.min(...pages) : null;
   const lastPage = pages.length > 0 ? Math.max(...pages) : null;
@@ -141,26 +179,10 @@ function resolveWithUnits(
     if (found) return { outcome: found, allNotCited: false };
   }
 
-  // Citation points to one Passage and its Unit range; when a quote spans Passages across a Unit
-  // boundary (or exceeds a single Passage's Units), cite the Passage holding the longer part (#4392).
-  const partial = citable
-    .map((p) => {
-      const held = covered.filter(
-        (each) =>
-          each.page !== null &&
-          (p.pageFrom === null || each.page >= p.pageFrom) &&
-          (p.pageTo === null || each.page <= p.pageTo),
-      );
-      const chars = held.reduce((sum, each) => sum + each.chars, 0);
-      const partQuote = held
-        .flatMap((each) => each.parts)
-        .join(" ")
-        .trim();
-      return { passageId: p.passageId, chars, quote: partQuote };
-    })
-    .filter((each) => each.chars > 0 && each.quote !== "")
-    .sort((a, b) => b.chars - a.chars);
-  return { outcome: tryCitePassages(partial, deps.citeQuote), allNotCited: false };
+  // Quote crosses a Passage/Unit boundary: confirm every overlapped part against its own Passage (#4392).
+  const partitioned = partitionCoveredPassages(covered, citable, covering);
+  if (!partitioned.parts) return { outcome: null, allNotCited: partitioned.allNotCited };
+  return { outcome: confirmAllParts(partitioned.parts, deps.citeQuote), allNotCited: false };
 }
 
 function resolveUnitless(
@@ -180,10 +202,13 @@ function resolveUnitless(
   const matched = covered
     .map((each) => ({ each, passage: passages[each.index] }))
     .filter((item): item is { each: SegmentOverlap; passage: ReportFilePassage } => !!item.passage);
+  if (matched.length === 0) return { outcome: null, allNotCited: false };
   const citable = matched.filter(({ passage }) => !deps.notCited(passage.passageId));
-  if (citable.length === 0) return { outcome: null, allNotCited: matched.length > 0 };
-  if (citable.length === 1 && matched.length === 1) {
-    const only = citable[0];
+  if (citable.length < matched.length) {
+    return { outcome: null, allNotCited: true };
+  }
+  if (matched.length === 1) {
+    const only = matched[0];
     if (only) {
       return {
         outcome: tryCitePassages([{ passageId: only.passage.passageId, quote }], deps.citeQuote),
@@ -191,14 +216,11 @@ function resolveUnitless(
       };
     }
   }
-  const byLength = [...citable]
-    .sort((a, b) => b.each.chars - a.each.chars)
-    .map(({ passage, each }) => ({
-      passageId: passage.passageId,
-      quote: each.parts.join(" ").trim(),
-    }))
-    .filter((each) => each.quote !== "");
-  return { outcome: tryCitePassages(byLength, deps.citeQuote), allNotCited: false };
+  const parts = matched.map(({ passage, each }) => ({
+    passageId: passage.passageId,
+    quote: each.parts.join(" … ").trim(),
+  }));
+  return { outcome: confirmAllParts(parts, deps.citeQuote), allNotCited: false };
 }
 
 /**

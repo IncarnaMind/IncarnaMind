@@ -36,6 +36,7 @@ import type {
   WorkerResponse,
   WorkerResult,
 } from "./processing";
+import { takeNextJob } from "./queueOrder";
 import type { PictureProblem } from "./web/pictures";
 import startDocumentWorker from "./worker?nodeWorker";
 
@@ -101,8 +102,8 @@ export interface Processor {
   cancel(documentId: string): void;
   /**
    * Holds jobs back, while a Meeting is recorded (#135): those running finish, the rest
-   * wait, except a Transcript's, which is the recording itself and small (#136), and a web
-   * page's (#128).
+   * wait, except a Transcript's (#136, #3055; a live call's `priority` first, #462), and a
+   * web page's (#128).
    */
   hold(held: boolean): void;
   /** Stops the workers. Jobs not yet finished are dropped without a result. */
@@ -319,20 +320,7 @@ export function createProcessor(
     return handle;
   }
 
-  /**
-   * The queue's next job: a text job or a web page's first, which a check (#2216) or an Answer
-   * (#128) may be waiting for, then the first in line; while held, those or the first
-   * Transcript's only.
-   */
-  function take(): WorkerJob | undefined {
-    const index = queue.findIndex(
-      (job) =>
-        job.task === "text" ||
-        (job.task === "process" && (job.kind === "web" || (held && job.kind === "transcript"))),
-    );
-    if (index !== -1) return queue.splice(index, 1)[0];
-    return held ? undefined : queue.shift();
-  }
+  const take = (): WorkerJob | undefined => takeNextJob(queue, held);
 
   function start(queued: WorkerJob, lane: "queue" | "scan" | "table", headRead = false): void {
     const id = nextId++;

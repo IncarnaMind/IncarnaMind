@@ -1,6 +1,9 @@
 import type { Logger } from "../adapters";
 import type { Database } from "../storage";
+import { CLEAR_CONCURRENCY, clearManyCollectingFailures } from "./conversationFilesHooks";
 import type { ConversationFilesCleaner } from "./conversationFilesReply";
+
+export { createCoreConversationFilesLifecycle } from "./conversationFilesLifecycle";
 
 export function clearPairingConversationFiles(
   db: Database,
@@ -15,29 +18,57 @@ export function clearPairingConversationFiles(
   return files.clearMany(ids);
 }
 
+/** Removes mirrored files for live conversations tied to one or more Notes with bounded concurrency (#4392). */
+export async function clearMindsConversationFiles(
+  db: Database,
+  files: ConversationFilesCleaner | undefined,
+  mindIds: readonly string[],
+  aborted = false,
+): Promise<{ readonly failedPairings: string[]; readonly errors: unknown[] }> {
+  const uniqueMinds = [...new Set(mindIds)];
+  if (!files || aborted || uniqueMinds.length === 0) return { failedPairings: [], errors: [] };
+  const placeholders = uniqueMinds.map(() => "?").join(", ");
+  const rows = db.all<{ id: string; pairing_id: string }>(
+    `SELECT DISTINCT c.id, c.pairing_id FROM own_ai_conversations c
+     WHERE c.deleted_at IS NULL
+       AND (
+         c.mind_id IN (${placeholders})
+         OR EXISTS (
+           SELECT 1 FROM own_ai_conversation_notes n
+           WHERE n.conversation_id = c.id AND n.deleted_at IS NULL AND n.mind_id IN (${placeholders})
+         )
+       )`,
+    [...uniqueMinds, ...uniqueMinds],
+  );
+  if (rows.length === 0) return { failedPairings: [], errors: [] };
+  const pairingById = new Map(rows.map((row) => [row.id, row.pairing_id]));
+  const { failedIds, errors } = await clearManyCollectingFailures(
+    rows.map((row) => row.id),
+    (id) => files.clear(id),
+    CLEAR_CONCURRENCY,
+  );
+  const failedPairings = [
+    ...new Set(
+      failedIds
+        .map((id) => pairingById.get(id))
+        .filter((pairingId): pairingId is string => Boolean(pairingId)),
+    ),
+  ];
+  return { failedPairings, errors };
+}
+
 /** Removes mirrored files for every live conversation tied to a Note moved to Recently Deleted (#4392). */
-export function clearMindConversationFiles(
+export async function clearMindConversationFiles(
   db: Database,
   files: ConversationFilesCleaner | undefined,
   mindId: string,
   aborted = false,
 ): Promise<void> {
-  if (!files || aborted) return Promise.resolve();
-  const ids = db
-    .all<{ id: string }>(
-      `SELECT DISTINCT c.id FROM own_ai_conversations c
-       WHERE c.deleted_at IS NULL
-         AND (
-           c.mind_id = ?
-           OR EXISTS (
-             SELECT 1 FROM own_ai_conversation_notes n
-             WHERE n.conversation_id = c.id AND n.deleted_at IS NULL AND n.mind_id = ?
-           )
-         )`,
-      [mindId, mindId],
-    )
-    .map((row) => row.id);
-  return ids.length > 0 ? files.clearMany(ids) : Promise.resolve();
+  const { errors } = await clearMindsConversationFiles(db, files, [mindId], aborted);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
+  }
 }
 
 export async function clearPairingAfterStop(
@@ -63,10 +94,12 @@ export async function clearPairingFilesWithRetry(
   clear: () => Promise<void>,
   onFailed: () => void,
   log?: Logger,
+  onSucceeded?: () => void,
 ): Promise<void> {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
       await clear();
+      onSucceeded?.();
       return;
     } catch (error) {
       log?.warn("agents.conversationFiles.clearOnRevokeFailed", {
@@ -95,66 +128,6 @@ export function revokePairingConversationFiles(
   );
 }
 
-export function createCoreConversationFilesLifecycle(
-  enabled: boolean,
-  ownAiConversations: {
-    clearConversationFiles(): Promise<void>;
-    clearPairingConversationFiles(pairingId: string): Promise<void>;
-    clearMindConversationFiles(mindId: string): Promise<void>;
-    pairingsWithConversations(): string[];
-  },
-  agents: { recordFilesClearFailed(pairingId: string): void },
-  lifetime: AbortSignal,
-  log?: Logger,
-) {
-  let localClearPending = false;
-  return {
-    clearMind: enabled
-      ? (mindId: string): Promise<void> =>
-          ownAiConversations.clearMindConversationFiles(mindId).catch((error: unknown) =>
-            log?.warn("agents.conversationFiles.clearOnMindDeleteFailed", {
-              error: error instanceof Error ? error.name : "unknown",
-            }),
-          )
-      : undefined,
-    revokePairing(flowId: string, serviceId: string): void {
-      revokePairingConversationFiles(
-        enabled,
-        flowId,
-        serviceId,
-        ownAiConversations.clearPairingConversationFiles,
-        (id) => {
-          if (!lifetime.aborted) agents.recordFilesClearFailed(id);
-        },
-        log,
-      );
-    },
-    /** Clears mirrored files after cloud Answers stop; reports via Activity without rejecting (#4392). */
-    async onLocalMode(localOnly: boolean, toggled: boolean): Promise<void> {
-      if (!enabled) return;
-      if (!localOnly) {
-        localClearPending = false;
-        return;
-      }
-      if (!toggled && !localClearPending) return;
-      localClearPending = true;
-      try {
-        await ownAiConversations.clearConversationFiles();
-        localClearPending = false;
-      } catch (error) {
-        log?.warn("agents.conversationFiles.clearOnLocalModeFailed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
-        if (!lifetime.aborted) {
-          for (const pairingId of ownAiConversations.pairingsWithConversations()) {
-            agents.recordFilesClearFailed(pairingId);
-          }
-        }
-      }
-    },
-  };
-}
-
 export function conversationFilesCleanup(
   db: Database,
   options: {
@@ -176,26 +149,31 @@ export function conversationFilesCleanup(
       deletedIds: readonly string[],
       purgeOne: (id: string) => Promise<void>,
     ): Promise<void> {
-      let failed = false;
+      const pairingById = new Map<string, string>();
+      for (const id of deletedIds) {
+        const row = db.get<{ pairing_id: string }>(
+          "SELECT pairing_id FROM own_ai_conversations WHERE id = ?",
+          [id],
+        );
+        if (row?.pairing_id) pairingById.set(id, row.pairing_id);
+      }
+      let failedIds: string[] = [];
       if (files && !lifetime?.aborted && deletedIds.length > 0) {
-        try {
-          await files.clearMany(deletedIds);
-        } catch (error) {
-          failed = true;
+        const res = await clearManyCollectingFailures(deletedIds, (id) => files.clear(id));
+        failedIds = res.failedIds;
+        if (res.errors.length > 0) {
+          const first = res.errors[0];
           log?.warn("agents.conversationFiles.clearOnDeleteFailed", {
-            error: error instanceof Error ? error.name : "unknown",
+            error: first instanceof Error ? first.name : "unknown",
           });
         }
       }
       for (const id of deletedIds) await purgeOne(id);
-      if (failed && !lifetime?.aborted && onClearFailed) {
+      if (failedIds.length > 0 && !lifetime?.aborted && onClearFailed) {
         const pairings = new Set<string>();
-        for (const id of deletedIds) {
-          const row = db.get<{ pairing_id: string }>(
-            "SELECT pairing_id FROM own_ai_conversations WHERE id = ?",
-            [id],
-          );
-          if (row?.pairing_id) pairings.add(row.pairing_id);
+        for (const id of failedIds) {
+          const pairingId = pairingById.get(id);
+          if (pairingId) pairings.add(pairingId);
         }
         for (const pairingId of pairings) onClearFailed(pairingId);
       }
@@ -205,6 +183,23 @@ export function conversationFilesCleanup(
       clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted),
     clearMindConversationFiles: (mindId: string): Promise<void> =>
       clearMindConversationFiles(db, files, mindId, lifetime?.aborted),
+    async clearMindsConversationFiles(mindIds: readonly string[]): Promise<void> {
+      const { failedPairings, errors } = await clearMindsConversationFiles(
+        db,
+        files,
+        mindIds,
+        lifetime?.aborted,
+      );
+      if (errors.length > 0) {
+        const first = errors[0];
+        log?.warn("agents.conversationFiles.clearOnMindDeleteFailed", {
+          error: first instanceof Error ? first.name : "unknown",
+        });
+        if (!lifetime?.aborted && onClearFailed) {
+          for (const pairingId of failedPairings) onClearFailed(pairingId);
+        }
+      }
+    },
     clearAfterStop: (pairingId: string, skip?: boolean): Promise<void> =>
       clearPairingAfterStop(db, files, pairingId, lifetime?.aborted === true, log, skip),
   };

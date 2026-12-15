@@ -43,31 +43,56 @@ export function targetFolderForScope(
   return null;
 }
 
+export interface OpenNewNoteOptions {
+  /** Optional title for the new Note; when given, opens headed with that title. */
+  title?: string;
+  /** Explicit Folder to file the Note in (`null` for unfiled); omit to follow `scope`. */
+  folderId?: string | null;
+}
+
+let openingNoteForScope: Promise<string | null> | null = null;
+
 /**
- * Opens a new Note scoped to `scope`, filed in its Folder when `scope` names an organized Folder
- * (unfiled for an unbound Linked folder), with focus in its ask box.
+ * Opens a new Note scoped to `scope`, filed in `options.folderId` when given or its Folder when
+ * `scope` names an organized Folder (unfiled for Documents or an unbound Linked folder), with
+ * focus in its ask box. Guards against concurrent double presses so only one Note is made.
  */
-export async function openNewNoteForScope(scope: SearchScope): Promise<string | null> {
-  const store = useAppStore.getState();
-  const groups = store.library?.groups ?? [];
-  const singleFolder = oneFolderOf(scope);
-  const folderId =
-    singleFolder !== null && groups.some((each) => each.id === singleFolder) ? singleFolder : null;
-  try {
-    const mind = await core.createMind({
-      ...(folderId !== null && { folderId }),
-      ...(hasSearchScope(scope) && { scope }),
-    });
-    useAppStore.setState({ questionToStart: { mindId: mind.id, scope } });
-    if (!(await store.showNewMind(mind))) {
-      if (useAppStore.getState().questionToStart?.mindId === mind.id) store.questionStarted();
+export function openNewNoteForScope(
+  scope: SearchScope,
+  options?: OpenNewNoteOptions,
+): Promise<string | null> {
+  if (openingNoteForScope) return openingNoteForScope;
+  const run = (async (): Promise<string | null> => {
+    const store = useAppStore.getState();
+    const groups = store.library?.groups ?? [];
+    const singleFolder = oneFolderOf(scope);
+    const folderId =
+      options?.folderId !== undefined
+        ? options.folderId
+        : singleFolder !== null && groups.some((each) => each.id === singleFolder)
+          ? singleFolder
+          : null;
+    try {
+      const mind = await core.createMind({
+        ...(options?.title && { title: options.title, headed: true }),
+        ...(folderId !== null && { folderId }),
+        ...(hasSearchScope(scope) && { scope }),
+      });
+      useAppStore.setState({ questionToStart: { mindId: mind.id, scope } });
+      if (!(await store.showNewMind(mind))) {
+        if (useAppStore.getState().questionToStart?.mindId === mind.id) store.questionStarted();
+        return null;
+      }
+      return mind.id;
+    } catch (error) {
+      store.reportError(error);
       return null;
+    } finally {
+      openingNoteForScope = null;
     }
-    return mind.id;
-  } catch (error) {
-    store.reportError(error);
-    return null;
-  }
+  })();
+  openingNoteForScope = run;
+  return run;
 }
 
 function wallsInScope(

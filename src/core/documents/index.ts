@@ -166,6 +166,7 @@ import {
 } from "./search";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
+import { refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
@@ -1092,11 +1093,15 @@ export function createDocuments(options: DocumentsOptions) {
 
   const jobFor = (
     row: Pick<DocumentRow, "id" | "kind" | "path" | "content_hash" | "read_hidden_sheets">,
+    priority = false,
   ): ProcessingJob => ({
     task: "process",
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
+    ...((priority || (row.kind === "transcript" && options.readsTimedByWriter(row.path))) && {
+      priority: true as const,
+    }),
     ...(row.read_hidden_sheets === 1 && { readHiddenSheets: true as const }),
     scan:
       textRecognition && row.kind === "pdf"
@@ -1959,6 +1964,13 @@ export function createDocuments(options: DocumentsOptions) {
       heads.delete(job.documentId);
       const recorded = record(job, result);
       if (recorded === undefined) return; // deleted, or queued again, while processing
+      if (
+        result.outcome !== "stopped" &&
+        (result.outcome !== "ready" ||
+          queuedSnapshotHash.get(job.documentId) === result.contentHash)
+      ) {
+        queuedSnapshotHash.delete(job.documentId);
+      }
       const { status, replaced } = recorded;
       if (result.outcome === "ready" && !scanned) {
         reading.processed(job.documentId, job.kind, result.size, status === "ready");
@@ -2032,6 +2044,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
   });
 
+  /** Hash last queued by `refreshSnapshot` per Document, so a duplicate refresh doesn't restart it. */
+  const queuedSnapshotHash = new Map<string, string>();
   /** Documents whose metadata job didn't read their metadata this session (see `readNextMetadata`). */
   const metadataSkipped = new Set<string>();
   /** Whether a metadata job is queued or under way: there is at most one. */
@@ -2085,7 +2099,7 @@ export function createDocuments(options: DocumentsOptions) {
    * paused Linked folder's Documents wait, queued, until it is resumed. A
    * failure recorded with it is forgotten: the result decides again.
    */
-  function process(id: string): void {
+  function process(id: string, priority = false): void {
     const row = find(id);
     if (!row) return;
     processor.cancel(id);
@@ -2097,7 +2111,7 @@ export function createDocuments(options: DocumentsOptions) {
       );
       announce(id);
     }
-    if (!isPaused(id)) processor.enqueue(jobFor(row));
+    if (!isPaused(id)) processor.enqueue(jobFor(row, priority));
   }
 
   /**
@@ -2336,7 +2350,14 @@ export function createDocuments(options: DocumentsOptions) {
     localOnly: () => options.localOnly?.() ?? false,
     readsTimedByWriter: options.readsTimedByWriter,
     hooks: {
-      process,
+      process: (id, changed) => {
+        const row = changed ? find(id) : undefined;
+        const ownTranscript =
+          row?.kind === "transcript" &&
+          row.source_kind === "data-folder" &&
+          row.meeting_mind_id !== null;
+        process(id, ownTranscript);
+      },
       stillQueued: (id) => {
         if (find(id)?.status === "queued" && !processor.has(id)) process(id);
       },
@@ -3569,7 +3590,7 @@ export function createDocuments(options: DocumentsOptions) {
     ): Document {
       insertSnapshot(id, name, file, record, kind, null);
       announce(id);
-      process(id);
+      process(id, kind === "transcript");
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
       return toDocument(row);
@@ -3713,6 +3734,28 @@ export function createDocuments(options: DocumentsOptions) {
 
     /** As `check`, and resolves only once the file has been read: for a file just written. */
     checkNow: (path: string) => library.check([path], true),
+
+    /**
+     * Checks one known snapshot file directly, bypassing `library`'s pass lock (#462). Leaves the
+     * Document marked `queued` before returning when the file differs from its indexed version,
+     * and returns the superseded `contentHash` (or null when the file already matches it).
+     */
+    refreshSnapshot(id: string, path: string): Promise<string | null> {
+      return refreshDocumentSnapshot(
+        {
+          db,
+          now,
+          stat: options.linkedFolders.stat,
+          find,
+          hasJob: (documentId) => processor.has(documentId),
+          queuedHash: queuedSnapshotHash,
+          process,
+          announce,
+        },
+        id,
+        path,
+      );
+    },
 
     /** The live Linked folder a path is inside, and the live Document at it (see `library.placeOf`). */
     placeOf: (path: string) => library.placeOf(path),

@@ -360,8 +360,10 @@ import {
   type LiveTranscript,
   listenedTokens,
   newestWithin,
-  unconfirmedText,
+  readLiveTranscript,
+  scopedScreens,
   withBeforeQuestion,
+  withLiveTranscript,
   withTranscript,
 } from "./liveTranscript";
 import { markdownToBlocks } from "./markdown";
@@ -373,9 +375,7 @@ import {
   HELP_DOCUMENTS,
   helpOwnLines,
   LIVE_TEXT_BEHIND_NOTE,
-  languageSaid,
   meetingHelpInstructions,
-  newestSaid,
   withFound,
   withHelp,
 } from "./meetingHelp";
@@ -2982,6 +2982,7 @@ export function createAnswers(options: AnswersOptions) {
           textOrigin ??= "web-page";
         }
       }
+      let staleTranscriptId: string | null = null;
       if (input.listening) {
         activity = "listening";
         showPhase();
@@ -2992,16 +2993,18 @@ export function createAnswers(options: AnswersOptions) {
         }
         activity = "writing";
         if (finished) return;
-        const kept = newestWithin(heard?.passages ?? [], listenedTokens(prepared.window));
+        const live = readLiveTranscript(
+          heard,
+          listenedTokens(prepared.window),
+          help,
+          context.question,
+          session.show,
+        );
+        staleTranscriptId = live.staleDocumentId;
         // Known before they are shown, so this call's lines are marked as this call's (#3005).
-        for (const passage of kept) transcripts.add(passage.documentId);
+        for (const id of live.transcriptIds) transcripts.add(id);
         if (heard) {
-          const screens = (heard.screen?.readings ?? []).map((screen) => ({
-            ...screen,
-            library: screen.library.filter(
-              ({ documentId }) => documentIds === null || documentIds.includes(documentId),
-            ),
-          }));
+          const screens = scopedScreens(heard, documentIds);
           if (heard.screen && screens.length) {
             const ended = heard.screen.ended;
             const stop = () => finish({ status: "stopped" });
@@ -3015,27 +3018,20 @@ export function createAnswers(options: AnswersOptions) {
             contextReasons.push({ via: "read", source: "shared-screen" });
             textOrigin ??= "shared-screen";
           }
-          const unconfirmed = unconfirmedText(heard.unconfirmed);
           // The words still being transcribed are the others' speech as much as a confirmed line.
-          if (kept.length || unconfirmed) {
+          if (live.hasTranscript || live.unconfirmed) {
             contextReasons.push({ via: "read", source: "transcript" });
             textOrigin ??= "transcript";
           }
-          messages = withTranscript(
-            messages,
-            session.show(kept),
-            session.showScreens(screens),
-            unconfirmed,
-          );
+          messages = withLiveTranscript(messages, live, session.showScreens(screens));
         }
-        const hasEarlierTurns = messages.length > 1;
-        if (heard && hasEarlierTurns) {
+        if (heard && messages.length > 1) {
           messages = withLineBefore(messages, CALL_SCOPE_NOTE, context.question, context.question);
         }
         if (help && heard?.behind) {
           textBehind = true;
-          const text = options.liveTextBehind(kept.length > 0);
-          if (kept.length === 0) {
+          const text = options.liveTextBehind(live.hasTranscript);
+          if (!live.hasTranscript) {
             markdown = text;
             announce("answer.delta", { ...place, answerId, text });
             finish({ status: "done" });
@@ -3044,21 +3040,15 @@ export function createAnswers(options: AnswersOptions) {
           markdown = `${text}\n\n`;
           announce("answer.delta", { ...place, answerId, text: markdown });
         }
-        if (kept.length > 0) {
+        if (live.hasTranscript) {
           callDocuments?.push(...transcripts);
-          if (help) callLanguage = languageSaid(kept);
+          if (help) callLanguage = live.callLanguage;
         }
-        // A typed question is searched for itself, said yet or not; a button for the newest lines.
-        const ahead =
-          help === "question" ? context.question : kept.length > 0 ? newestSaid(kept) : null;
-        if (help && helpDocuments !== null && ahead !== null) {
-          const transcript = new Set(kept.map((passage) => passage.documentId));
+        if (help && helpDocuments !== null && live.ahead !== null) {
           try {
-            const found = await session.find(ahead, controller.signal, {
-              rerank: false,
-            });
+            const found = await session.find(live.ahead, controller.signal, { rerank: false });
             const fitting = foundWithin(
-              found.filter((passage) => !transcript.has(passage.documentId)),
+              found.filter((passage) => !live.transcriptIds.has(passage.documentId)),
               FOUND_TOKEN_LIMIT,
             );
             if (fitting.length > 0) {
@@ -3097,7 +3087,9 @@ export function createAnswers(options: AnswersOptions) {
           (heard === null || help !== undefined || asked.each || asked.main !== null) &&
           callDocuments === null &&
           options.documents.searchableCount(documentIds) <= SMALL_SCOPE_DOCUMENTS
-            ? options.documents.searchableBySize(documentIds)
+            ? options.documents
+                .searchableBySize(documentIds)
+                .filter((document) => document.id !== staleTranscriptId)
             : [];
         const given = givenUpFront(
           [original ? [original] : [], scope],

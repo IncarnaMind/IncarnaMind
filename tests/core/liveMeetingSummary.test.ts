@@ -2,17 +2,24 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, test, vi } from "vitest";
-import { DATABASE_FILE } from "../../src/core";
+import { DATABASE_FILE, type TextRecognizer } from "../../src/core";
 import type { CoreAdapters } from "../../src/core/adapters";
-import { type StatIdentity, statIdentity } from "../../src/core/documents/files";
+import { fileIdentity, type StatIdentity, statIdentity } from "../../src/core/documents/files";
 import { readVtt, writeVtt } from "../../src/core/documents/formats/vtt";
+import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { NotFoundError, TranslatableError } from "../../src/core/errors";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { openDatabase } from "../../src/core/storage";
 import { isSearchable } from "../../src/shared/documentStatus";
 import { agentsAdapter, captureLog } from "../helpers/agents";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { sha256, waitForDocuments, waitForProcessing } from "../helpers/documents";
+import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
+import {
+  createSourceFolder,
+  sha256,
+  waitForDocuments,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
 import { transcribingCore, transcriptRead, until } from "../helpers/transcription";
 
@@ -261,6 +268,130 @@ test("an item's original speech asked as its Note is deleted ends at once, with 
   } finally {
     files.read = null;
     release();
+    core.close();
+  }
+});
+
+// protects=deleting a Note right after refreshSnapshot has queued the saved Transcript's new version (while extraction waits) ends the source lookup at once with NotFoundError, and refreshSnapshot writes the same file identity columns as library.checkKnown (#462); fails_when=the lookup hangs or returns sources for a deleted Note, or file_device/file_number/file_created_ns stay stale
+test("an item's original speech ends with the Meeting gone when the Note is deleted right after refreshSnapshot queues the new version (#462)", async () => {
+  let enteredDecode!: () => void;
+  const decodeEntered = new Promise<void>((resolve) => {
+    enteredDecode = resolve;
+  });
+  let releaseDecode!: () => void;
+  const decodeHold = new Promise<void>((resolve) => {
+    releaseDecode = resolve;
+  });
+  const fake = createFakeTextRecognizer({
+    script: { pages: { "1": { lines: ["Slow picture"] } } },
+  });
+  const textRecognizer: TextRecognizer = {
+    load: (list) => fake.load(list),
+    read: (picture, page) => fake.read(picture, page),
+    readFile: (file, page) => fake.readFile(file, page),
+    close: () => fake.close(),
+  };
+  const run = vi.fn<NonNullable<CoreAdapters["summarizeWithMeetingAgent"]>>(async ({ prompt }) =>
+    prompt.includes(friday)
+      ? launchReply("Launch on Friday.", friday, 1)
+      : launchReply("Launch on Monday.", monday, null),
+  );
+  const { dir, core, meeting, push, summary } = await startLiveAgentMeeting(
+    run,
+    true,
+    [monday, friday],
+    "codex",
+    {
+      textRecognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
+      decodePicture: async () => {
+        enteredDecode();
+        await decodeHold;
+        return null;
+      },
+    },
+  );
+  try {
+    push(2500);
+    await vi.waitFor(async () => expect((await summary())?.text).toBe("Launch on Monday."));
+    const first = await until(core, meeting.id, (m) => m.lines >= 1 && m.documentId !== null);
+    const documentId = first.documentId as string;
+    await waitForProcessing(core, [documentId]);
+
+    push(2000);
+    await until(core, meeting.id, (m) => m.lines >= 2);
+
+    // Clear the stored file identity so we prove refreshSnapshot writes all three columns back.
+    const dbClear = openDatabase(join(dir, DATABASE_FILE));
+    try {
+      dbClear.run(
+        "UPDATE documents SET file_device = NULL, file_number = NULL, file_created_ns = NULL WHERE id = ?",
+        [documentId],
+      );
+    } finally {
+      dbClear.close();
+    }
+
+    // Block the worker queue with a HEIC picture so refreshSnapshot queues the saved file without finishing extraction.
+    await core.pauseMeeting(meeting.id);
+    const sources = await createSourceFolder();
+    const heic = new Uint8Array(16);
+    heic.set([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63], 0);
+    await core.addDocuments([await writeSourceFile(sources, "Blocker.heic", heic)]);
+    await decodeEntered;
+
+    await core.stopMeeting(meeting.id);
+    await vi.waitFor(async () =>
+      expect(await summary()).toMatchObject({ state: "ready", text: "Launch on Friday." }),
+    );
+    await vi.waitFor(async () => {
+      const doc = (await core.listDocuments()).find((each) => each.id === documentId);
+      expect(doc?.status).toBe("queued");
+    });
+
+    // refreshSnapshot wrote the same disk identity columns as library.ts checkKnown.
+    const db = openDatabase(join(dir, DATABASE_FILE));
+    try {
+      const row = db.get<{
+        path: string;
+        file_device: string | null;
+        file_number: string | null;
+        file_created_ns: string | null;
+      }>("SELECT path, file_device, file_number, file_created_ns FROM documents WHERE id = ?", [
+        documentId,
+      ]);
+      expect(row?.path).toBeTruthy();
+      const expectedId = fileIdentity(await statIdentity(row?.path ?? ""));
+      expect({
+        file_device: row?.file_device,
+        file_number: row?.file_number,
+        file_created_ns: row?.file_created_ns,
+      }).toEqual({
+        file_device: expectedId.device,
+        file_number: expectedId.number,
+        file_created_ns: expectedId.createdNs,
+      });
+    } finally {
+      db.close();
+    }
+
+    const saved = new Promise<void>((done) => {
+      files.read = (path) => {
+        if (path.endsWith(`${meeting.id}.vtt`)) done();
+      };
+    });
+    const asked = core.getMeetingSummaryItemSources(meeting.id, 1).then(
+      () => "found",
+      (error: unknown) => (error instanceof NotFoundError ? "gone" : error),
+    );
+    await saved;
+    await nextTurn();
+    const capped = new Promise<string>((done) => setTimeout(done, READING_WAIT_MS / 2, "capped"));
+    await core.deleteMind(meeting.mindId);
+    expect(await Promise.race([asked, capped])).toBe("gone");
+  } finally {
+    files.read = null;
+    releaseDecode();
     core.close();
   }
 });

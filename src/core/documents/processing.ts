@@ -300,6 +300,8 @@ export interface ProcessingJob {
   scan?: ScanJob | null;
   /** A workbook's hidden and very hidden sheets are read too, as the User asked (#740). */
   readHiddenSheets?: true;
+  /** Runs ahead of queued Documents and while the queue is held: a live call's Transcript (#462). */
+  priority?: true;
 }
 
 /** Reading a PDF's scanned pages from their pictures (#397). */

@@ -104,8 +104,8 @@ const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, f
   file_device, file_number, file_created_ns`;
 
 /** A file's identity on its disk (`FileIdentity`), set together with `identityValues`. */
-const IDENTITY_COLUMNS = "file_device = ?, file_number = ?, file_created_ns = ?";
-const identityValues = (identity: FileIdentity | null) =>
+export const IDENTITY_COLUMNS = "file_device = ?, file_number = ?, file_created_ns = ?";
+export const identityValues = (identity: FileIdentity | null) =>
   [identity?.device ?? null, identity?.number ?? null, identity?.createdNs ?? null] as const;
 
 /** Set where a Document's path comes to name a file that may be another, until it is seen. */
@@ -199,7 +199,7 @@ export function suggestLayout(relatives: Iterable<string>): LinkedFolderLayout {
 /** What the library needs from the rest of the Documents module. */
 export interface LibraryHooks {
   /** Processing is due (a new file, or a new version): queue it, unless its Linked folder is paused. */
-  process(documentId: string): void;
+  process(documentId: string, changed?: boolean): void;
   /**
    * A Document found queued, its file still the version it was: queue it if its job was dropped.
    * A job still queued, waiting its turn in the scan lane or under way keeps its place.
@@ -826,7 +826,7 @@ export function createLibrary(options: LibraryOptions) {
     }
     if (placeChanged) noteMoved(row, place, changes);
     // A new version is processed; its text replaces the old one's in search once indexed.
-    if (newVersion) hooks.process(row.id);
+    if (newVersion) hooks.process(row.id, true);
     else if (current.status === "queued") hooks.stillQueued(row.id);
     return true;
   }

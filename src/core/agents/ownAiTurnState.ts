@@ -46,6 +46,7 @@ export interface Taken extends NoteChangesState {
   made: { mindId: string; title: string }[];
   readOnly: boolean;
   keptYours: boolean;
+  newerVersion: boolean;
   /** A call of IncarnaMind's that wrote something finished: marks, a page, a file. */
   wrote: boolean;
   steps: NoteStep[];
@@ -117,6 +118,7 @@ export const taking = (
   made: [],
   readOnly: false,
   keptYours: false,
+  newerVersion: false,
   wrote: false,
   steps: [],
   found: new Set(),

@@ -154,20 +154,20 @@ export function rawReportStrings(given: unknown): string[] {
   );
 }
 
+const foundCitationsOf = (item: ReportCiteOutcome): readonly Citation[] =>
+  item.kind === "found" ? (item.citations ?? [item.citation]) : [];
+
 export function resolveReportResultCites(
   each: Record<string, unknown>,
   resolveCite: (given: ReportCiteInput) => ReportCiteOutcome,
 ): ResolvedReportCites {
   const otherwiseOutcomes = rawReportCites(each.otherwise).map(resolveCite);
   const namedOutcomes = rawReportCites(each.cites).map(resolveCite);
-  const otherwise = otherwiseOutcomes.flatMap((item) =>
-    item.kind === "found" ? [item.citation] : [],
+  const otherwise = otherwiseOutcomes.flatMap(foundCitationsOf);
+  const named = namedOutcomes.flatMap(foundCitationsOf);
+  const replaced = rawReportCites(each.replaced).flatMap((cite) =>
+    foundCitationsOf(resolveCite(cite)),
   );
-  const named = namedOutcomes.flatMap((item) => (item.kind === "found" ? [item.citation] : []));
-  const replaced = rawReportCites(each.replaced).flatMap((cite) => {
-    const item = resolveCite(cite);
-    return item.kind === "found" ? [item.citation] : [];
-  });
   const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
   const working = each.working;
   const workingOutcomes =
