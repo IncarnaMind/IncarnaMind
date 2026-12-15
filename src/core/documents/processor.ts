@@ -320,15 +320,15 @@ export function createProcessor(
   }
 
   /**
-   * The queue's next job: a text job or a web page's first, which a check (#2216) or an Answer
-   * (#128) may be waiting for, then the first in line; while held, those or the first
-   * Transcript's only.
+   * The queue's next job: a text job, a web page's or a Transcript's first, which a check
+   * (#2216), an Answer (#128) or live-call help (#462) may be waiting for, then the first in
+   * line; while held, only those.
    */
   function take(): WorkerJob | undefined {
     const index = queue.findIndex(
       (job) =>
         job.task === "text" ||
-        (job.task === "process" && (job.kind === "web" || (held && job.kind === "transcript"))),
+        (job.task === "process" && (job.kind === "web" || job.kind === "transcript")),
     );
     if (index !== -1) return queue.splice(index, 1)[0];
     return held ? undefined : queue.shift();
