@@ -496,8 +496,7 @@ describe("conversationFiles follow-ups (#4392)", () => {
       stateFile: stateFileC,
     });
     await expect(freshStoreC.clear("conv-moved")).rejects.toThrow();
-    // Verified current folder WAS removed, outside-root folder stayed untouched, and the stale
-    // outside-root record was dropped so later clears/sweeps do not fail forever (#4392).
+    // Verified current folder WAS removed, while outside-root folder and its record stayed.
     expect(existsSync(join(currentDir, CONVERSATION_LIBRARY_DIR))).toBe(false);
     expect(existsSync(join(currentDir, MANIFEST_FILE))).toBe(false);
     expect(await readFile(join(outsideC, CONVERSATION_LIBRARY_DIR, "old.txt"), "utf8")).toBe(
@@ -506,8 +505,7 @@ describe("conversationFiles follow-ups (#4392)", () => {
     const savedC = JSON.parse(await readFile(stateFileC, "utf8")) as {
       conversations: Record<string, { folder: string }>;
     };
-    expect(savedC.conversations["conv-moved"]).toBeUndefined();
-    await expect(freshStoreC.clear("conv-moved")).resolves.toBeUndefined();
+    expect(savedC.conversations["conv-moved"]?.folder).toBe(outsideC);
 
     // 4d: no-record conversation stays a no-op (even if its folder is absent or unsafe).
     await expect(freshStoreC.clear("never-tracked")).resolves.toBeUndefined();

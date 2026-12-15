@@ -452,7 +452,7 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     ).toBe("Version 3\n");
   });
 
-  test("box 5: permanently unsafe records stop failing forever (outside-root drops at once; symlink drops after MAX_UNSAFE_RECORD_SKIPS)", async () => {
+  test("box 5: permanently unsafe records stop failing forever after MAX_UNSAFE_RECORD_SKIPS (outside-root and symlink)", async () => {
     const base = await makeTempDir("im-4392-box5-");
     const oldRoot = join(base, "old-conversations");
     const newRoot = join(base, "new-conversations");
@@ -462,7 +462,8 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     await mkdir(newRoot, { recursive: true });
     await mkdir(outsideTarget, { recursive: true });
 
-    // (a) conversationsRoot moved while old folder still sits at oldRoot.
+    // (a) conversationsRoot moved while old folder still sits at oldRoot: drops after
+    // MAX_UNSAFE_RECORD_SKIPS consecutive failures so sweeps and clears stop failing forever.
     const oldStore = createConversationFilesStore({
       folderOf: (key) => join(oldRoot, key),
       conversationsRoot: () => oldRoot,
@@ -483,25 +484,27 @@ describe("conversationFiles eviction hardening (#4392)", () => {
       stateFile,
       log: movedLog.log,
     });
-    await newStore.evict?.({ nowMs: 100_000, idleMs: 1_000 });
+    for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS; i += 1) {
+      await newStore.evict?.({ nowMs: 100_000 + i * 1_000, idleMs: 1_000 });
+    }
     expect(
       await readFile(
         join(oldRoot, "conv-moved-root", CONVERSATION_LIBRARY_DIR, "Docs/OldRoot.txt"),
         "utf8",
       ),
     ).toBe("Old root file\n");
-    const afterFirstEvict = JSON.parse(await readFile(stateFile, "utf8")) as {
+    const afterMovedDrop = JSON.parse(await readFile(stateFile, "utf8")) as {
       conversations: Record<string, unknown>;
     };
-    expect(afterFirstEvict.conversations["conv-moved-root"]).toBeUndefined();
+    expect(afterMovedDrop.conversations["conv-moved-root"]).toBeUndefined();
 
-    const warnsAfterFirst = movedLog.warnings.length;
+    const warnsAfterMovedDrop = movedLog.warnings.length;
     await newStore.evict?.({ nowMs: 200_000, idleMs: 1_000 });
     await expect(newStore.clear("conv-moved-root")).resolves.toBeUndefined();
-    expect(movedLog.warnings.length).toBe(warnsAfterFirst);
+    expect(movedLog.warnings.length).toBe(warnsAfterMovedDrop);
 
     // (b) Folder left as a symbolic link: fails up to MAX_UNSAFE_RECORD_SKIPS - 1, drops on the
-    // MAX_UNSAFE_RECORD_SKIPS-th failure, then clears/sweeps cleanly without touching target.
+    // MAX_UNSAFE_RECORD_SKIPS-th failure, then sweeps with zero warnings and clears cleanly.
     await newStore.sync(
       "conv-symlink",
       [sampleItem("Docs/Link.txt", "Symlink content\n")],
@@ -531,8 +534,8 @@ describe("conversationFiles eviction hardening (#4392)", () => {
 
     const warnsAfterDrop = movedLog.warnings.length;
     await newStore.evict?.({ nowMs: 300_000, idleMs: 1_000 });
-    await expect(newStore.clear("conv-symlink")).resolves.toBeUndefined();
     expect(movedLog.warnings.length).toBe(warnsAfterDrop);
+    await expect(newStore.clear("conv-symlink")).resolves.toBeUndefined();
   });
 
   test("box 6: switch off does not log ambiguousOrphan for a conversation folder holding the User's own library/INDEX.txt and no manifest", async () => {

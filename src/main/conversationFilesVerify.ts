@@ -47,9 +47,9 @@ export async function canonicalFolderKey(folder: string): Promise<string> {
 }
 
 /**
- * Updates or drops an un-clearable tracked record after a safety skip (#4392): drops at once when
- * `recorded.folder` is outside the current `root`, and after `MAX_UNSAFE_RECORD_SKIPS` consecutive
- * failures for other unsafe states (such as a symbolic link left in place).
+ * Updates or drops an un-clearable tracked record after a safety skip (#4392): keeps it for up to
+ * `MAX_UNSAFE_RECORD_SKIPS - 1` attempts so transient setups can recover, then drops the dead
+ * record on the `MAX_UNSAFE_RECORD_SKIPS`-th failure so later clears and sweeps stop failing forever.
  */
 export async function settleUnsafeRecordedSkip(
   deps: {
@@ -69,14 +69,7 @@ export async function settleUnsafeRecordedSkip(
   },
 ): Promise<MirrorRemovalResult> {
   const { state, knownKeys, knownFolders, log } = deps;
-  const { key, recorded, root, dirCheck, anyRemoved } = params;
-  if (root && dirCheck && !dirCheck.ok && dirCheck.reason === "outside-root") {
-    if (!params.alreadyDeleted) await state.delete(key);
-    knownKeys.delete(key);
-    knownFolders.delete(key);
-    log?.warn("agents.conversationFiles.droppedUnsafeRecord", { reason: "outside-root" });
-    return "skipped";
-  }
+  const { key, recorded, dirCheck, anyRemoved } = params;
   const nextSkips = (recorded.unsafeSkipCount ?? 0) + 1;
   if (nextSkips >= MAX_UNSAFE_RECORD_SKIPS) {
     if (!params.alreadyDeleted) await state.delete(key);
