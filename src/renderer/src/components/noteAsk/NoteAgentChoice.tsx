@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
 import { useNoteAgents } from "../../askYourAi";
 import { useT } from "../../i18n";
 import { setSelectedPairingForMind } from "../../noteConversations";
@@ -18,6 +18,7 @@ export function NoteAgentChoice({ mindId, busy }: { mindId: string; busy: boolea
   const activePairing = useBackgroundAgent(mindId);
   const agents = useNoteAgents(mindId);
   const menu = usePopoverMenu({ align: "end", side: "above" });
+  const busyId = useId();
   useEffect(() => {
     if (busy && menu.open) menu.close();
   }, [busy, menu]);
@@ -36,22 +37,30 @@ export function NoteAgentChoice({ mindId, busy }: { mindId: string; busy: boolea
       </span>
     );
   }
+  const busyReason = t("noteAsk.agentBusy");
   return (
     <>
       <button
         {...menu.buttonProps}
+        popoverTarget={busy ? undefined : menu.buttonProps.popoverTarget}
         type="button"
         data-testid="note-ask-agent"
         data-agent-id={activePairing.id}
         aria-label={named}
-        title={busy ? t("noteAsk.agentBusy") : named}
-        disabled={busy}
+        aria-disabled={busy || undefined}
+        aria-describedby={busy ? busyId : undefined}
+        title={busy ? busyReason : named}
         onMouseDown={(event) => event.preventDefault()}
         className="note-ask-model note-ask-model--button note-ask-agent"
       >
         <span className="note-ask-model-name">{label}</span>
         <ChevronRightLineIcon className="flex-none rotate-90" aria-hidden="true" />
       </button>
+      {busy && (
+        <span id={busyId} className="sr-only">
+          {busyReason}
+        </span>
+      )}
       <div
         {...menu.menuProps}
         role="menu"

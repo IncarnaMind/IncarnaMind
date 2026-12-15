@@ -237,6 +237,12 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
       mode: "auto",
       chosen: true,
     });
+    // A blank conversation keeps the program's chosen model but runs the program's own mode.
+    expect(await third.core.noteModels(note.id, null, claudeId)).toMatchObject({
+      chosenModel: "haiku",
+      mode: "default",
+      chosen: false,
+    });
     expect(run.counts()).toEqual({ statusCalls: 0, installedCalls: 0, runCalls: 0 });
 
     await third.core.askInNote({
@@ -304,6 +310,8 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
     expect(await second.core.noteModels(note.id, convId, claudeId)).toMatchObject({
       chosenModel: "retired-model",
     });
+    const droppedEvents: Array<{ conversationId: string | null; mindId: string | null }> = [];
+    second.core.on("agents.noteModel", (e) => droppedEvents.push(e));
 
     await second.core.askInNote({
       mindId: note.id,
@@ -315,6 +323,7 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
     // Attempt 1 discovered the retired model is gone; attempt 2 ran the program's default.
     expect(run.runs.at(-1)?.model).toBeUndefined();
     expect(second.ended[0]?.state).toBe("landed");
+    expect(droppedEvents).toContainEqual({ conversationId: null, mindId: null });
     expect(await second.core.noteModels(note.id, convId, claudeId)).toMatchObject({
       models: CLAUDE_MODELS.filter((m) => m.value !== "retired-model"),
       chosenModel: null,
@@ -322,10 +331,26 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
     });
     second.core.close();
 
-    // Restart again: the retired choice stays dropped and the refreshed list/model persist.
+    // Restart again: even if the retired model reappears in the program's list, the dropped
+    // stored choice does NOT come back to life (verifies chosen_model was cleared in storage).
+    offerRetired = true;
+    run.resetCounts();
     const third = await env.open(run.adapter);
     expect(await third.core.noteModels(note.id, convId, claudeId)).toMatchObject({
       models: CLAUDE_MODELS.filter((m) => m.value !== "retired-model"),
+      chosenModel: null,
+      ran: "claude-sonnet-5-5",
+    });
+    await third.core.askInNote({
+      mindId: note.id,
+      conversationId: convId,
+      pairingId: claudeId,
+      words: "Run after model reappears",
+    });
+    await third.waitForTurns(1);
+    expect(run.runs[0]?.model).toBeUndefined();
+    expect(await third.core.noteModels(note.id, convId, claudeId)).toMatchObject({
+      models: CLAUDE_MODELS,
       chosenModel: null,
       ran: "claude-sonnet-5-5",
     });
@@ -469,7 +494,7 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
     await first.core.chooseNoteModel(note.id, convId, "haiku", claudeId);
     await first.core.chooseNoteMode(note.id, convId, "auto", claudeId);
     expect(modelEvents).toContainEqual({ conversationId: null, mindId: null });
-    expect(modeEvents).toContainEqual({ conversationId: null, mindId: "" });
+    expect(modeEvents).toEqual([{ conversationId: convId, mindId: note.id }]);
     first.core.close();
 
     failWithService = true;
@@ -488,5 +513,163 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
       chosenModel: "haiku",
       mode: "auto",
     });
+  });
+
+  // protects=a chosen permission mode belongs only to its own conversation and survives restart per conversation, while other conversations and blank Notes show and run the program's own mode (#4442); fails_when=On its own spreads to another conversation or blank Note, or restart loses either conversation's own choice
+  it("keeps chosen permission modes scoped to one conversation across Notes and restarts", async () => {
+    const env = await createEnv();
+    const run = makeRunner();
+    run.setOnRun(async (request) => {
+      if (request.listModels) request.progress?.({ kind: "models", models: CLAUDE_MODELS });
+      request.progress?.({ kind: "mode", mode: request.modes?.start ?? "acceptEdits" });
+      request.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
+      return { kind: "finished", reply: "OK." };
+    });
+
+    const first = await env.open(run.adapter);
+    const noteX = await first.core.createMind({ title: "Note X" });
+    const noteY = await first.core.createMind({ title: "Note Y" });
+    const noteZ = await first.core.createMind({ title: "Note Z" });
+    await first.core.setOwnAiProgram("claude-code", true);
+    const claudeId =
+      (await first.core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id ?? "";
+
+    const startA = await first.core.askInNote({
+      mindId: noteX.id,
+      pairingId: claudeId,
+      words: "Start A",
+    });
+    const convA = startA.kind === "started" ? startA.conversationId : "";
+    await first.waitForTurns(1);
+
+    const startB = await first.core.askInNote({
+      mindId: noteY.id,
+      conversationId: null,
+      pairingId: claudeId,
+      words: "Start B",
+    });
+    const convB = startB.kind === "started" ? startB.conversationId : "";
+    await first.waitForTurns(2);
+
+    // Choose "On its own" in conversation A of Note X.
+    await first.core.chooseNoteMode(noteX.id, convA, "auto", claudeId);
+    expect(await first.core.noteModels(noteX.id, convA, claudeId)).toMatchObject({
+      mode: "auto",
+      chosen: true,
+    });
+    // Conversation B of Note Y and blank Note Z still show and run the program's own mode.
+    expect(await first.core.noteModels(noteY.id, convB, claudeId)).toMatchObject({
+      mode: "acceptEdits",
+      chosen: false,
+    });
+    expect(await first.core.noteModels(noteZ.id, null, claudeId)).toMatchObject({
+      mode: "acceptEdits",
+      chosen: false,
+    });
+
+    run.resetCounts();
+    await first.core.askInNote({
+      mindId: noteY.id,
+      conversationId: convB,
+      pairingId: claudeId,
+      words: "Follow-up in B",
+    });
+    await first.waitForTurns(3);
+    expect(run.runs.at(-1)?.mode).toBeUndefined();
+
+    await first.core.askInNote({
+      mindId: noteZ.id,
+      conversationId: null,
+      pairingId: claudeId,
+      words: "Blank Note Z",
+    });
+    await first.waitForTurns(4);
+    expect(run.runs.at(-1)?.mode).toBeUndefined();
+
+    // Choose "Asks first" in B while A keeps "On its own", then restart: both keep their own.
+    await first.core.chooseNoteMode(noteY.id, convB, "default", claudeId);
+    first.core.close();
+
+    run.resetCounts();
+    const second = await env.open(run.adapter);
+    expect(await second.core.noteModels(noteX.id, convA, claudeId)).toMatchObject({
+      mode: "auto",
+      chosen: true,
+    });
+    expect(await second.core.noteModels(noteY.id, convB, claudeId)).toMatchObject({
+      mode: "default",
+      chosen: true,
+    });
+    expect(await second.core.noteModels(noteZ.id, null, claudeId)).toMatchObject({
+      mode: "acceptEdits",
+      chosen: false,
+    });
+
+    await second.core.askInNote({
+      mindId: noteX.id,
+      conversationId: convA,
+      pairingId: claudeId,
+      words: "After restart in A",
+    });
+    await second.waitForTurns(1);
+    expect(run.runs.at(-1)?.mode).toBe("auto");
+
+    await second.core.askInNote({
+      mindId: noteY.id,
+      conversationId: convB,
+      pairingId: claudeId,
+      words: "After restart in B",
+    });
+    await second.waitForTurns(2);
+    expect(run.runs.at(-1)?.mode).toBe("default");
+
+    await second.core.askInNote({
+      mindId: noteZ.id,
+      conversationId: null,
+      pairingId: claudeId,
+      words: "After restart blank",
+    });
+    await second.waitForTurns(3);
+    expect(run.runs.at(-1)?.mode).toBeUndefined();
+  });
+
+  // protects=a blank send naming a pairing that was disconnected or lost access to the Note refuses in plain words instead of silently running another program (#4442); fails_when=core falls back to another pairing or returns link silently
+  it("refuses in plain words when a blank send names a pairing that went missing or lost access", async () => {
+    const env = await createEnv();
+    const run = makeRunner();
+    run.setOnRun(async () => ({ kind: "finished", reply: "Should not run." }));
+
+    const session = await env.open(run.adapter);
+    const otherFolder = await session.core.createLibraryGroup({ name: "Other", description: "" });
+    const note = await session.core.createMind({ title: "Stale pairing note" });
+    await session.core.setOwnAiProgram("claude-code", true);
+    await session.core.setOwnAiProgram("codex", true);
+    const pairings = (await session.core.getAgents()).pairings;
+    const claudeId = pairings.find((p) => p.client === "claude-code")?.id ?? "";
+    const codexId = pairings.find((p) => p.client === "codex")?.id ?? "";
+
+    // Disconnect Claude Code: a send naming Claude Code refuses plainly and does not run Codex.
+    await session.core.disconnectAgent(claudeId);
+    await expect(
+      session.core.askInNote({
+        mindId: note.id,
+        pairingId: claudeId,
+        conversationId: null,
+        words: "Ask disconnected Claude",
+      }),
+    ).rejects.toMatchObject({ wording: { key: "error.agent.notConnected" } });
+    expect(run.runs).toHaveLength(0);
+
+    // Restrict Codex to another folder: a send naming Codex refuses plainly.
+    await session.core.updateAgent(codexId, { folderIds: [otherFolder.id] });
+    await expect(
+      session.core.askInNote({
+        mindId: note.id,
+        pairingId: codexId,
+        conversationId: null,
+        words: "Ask restricted Codex",
+      }),
+    ).rejects.toMatchObject({ wording: { key: "error.agent.cantAsk" } });
+    expect(run.runs).toHaveLength(0);
   });
 });

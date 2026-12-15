@@ -3726,12 +3726,13 @@
     text-overflow: ellipsis;
   }
   .note-ask-model--button {
-    &:hover:not(:disabled),
+    &:hover:not(:disabled, [aria-disabled="true"]),
     &[aria-expanded="true"] {
       background: var(--color-hover);
       color: var(--color-ink);
     }
-    &:disabled {
+    &:disabled,
+    &[aria-disabled="true"] {
       color: var(--color-ink-placeholder);
       cursor: default;
     }

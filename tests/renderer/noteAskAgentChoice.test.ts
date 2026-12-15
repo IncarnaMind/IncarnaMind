@@ -317,7 +317,17 @@ async function createEnv() {
       });
     }
 
-    return { core, run, turns, waitForTurns, Harness, preloadAgentsToAsk, openMenu, useAppStore };
+    return {
+      core,
+      run,
+      turns,
+      waitForTurns,
+      Harness,
+      preloadAgentsToAsk,
+      askInNote,
+      openMenu,
+      useAppStore,
+    };
   };
 
   return { run, startHost };
@@ -548,17 +558,27 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
     const busyModel = container.querySelector(
       '[data-testid="note-ask-model"]',
     ) as HTMLButtonElement;
-    expect(busyAgent.disabled).toBe(true);
+    expect(busyAgent.disabled).toBe(false);
+    expect(busyAgent.getAttribute("aria-disabled")).toBe("true");
+    expect(busyAgent.getAttribute("popovertarget")).toBeNull();
     expect(busyAgent.getAttribute("title")).toBe("The AI can be changed once this request ends");
+    const enDescId = busyAgent.getAttribute("aria-describedby") ?? "";
+    expect(enDescId).not.toBe("");
+    expect(document.getElementById(enDescId)?.textContent).toBe(
+      "The AI can be changed once this request ends",
+    );
     expect(busyModel.disabled).toBe(true);
 
-    // Simplified Chinese busy title and menu label.
+    // Simplified Chinese busy title, accessible description, and menu label.
     const zhSettings = { ...(await host.core.getSettings()), language: "zh-CN" as const };
     await act(async () => {
       host.useAppStore.setState({ settings: zhSettings });
     });
     await flush();
     expect(busyAgent.getAttribute("title")).toBe("这次请求结束后可以换 AI");
+    const zhDescId = busyAgent.getAttribute("aria-describedby") ?? "";
+    expect(zhDescId).not.toBe("");
+    expect(document.getElementById(zhDescId)?.textContent).toBe("这次请求结束后可以换 AI");
     expect(
       container.querySelector('[data-testid="note-ask-agents"]')?.getAttribute("aria-label"),
     ).toBe("这篇笔记的对话所用的 AI");
@@ -582,6 +602,8 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
       '[data-testid="note-ask-model"]',
     ) as HTMLButtonElement;
     expect(note2Agent.disabled).toBe(false);
+    expect(note2Agent.getAttribute("aria-disabled")).toBeNull();
+    expect(note2Agent.getAttribute("aria-describedby")).toBeNull();
     expect(note2Model.disabled).toBe(true);
 
     // Removing the chosen program (Codex) while selected on note1 falls back to plain text Claude Code.
@@ -601,5 +623,41 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
     expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).toBe(
       "Sonnet 5.5",
     );
+  });
+
+  // protects=a blank send passes the pairing shown in the box; if that program went missing since the list was read, the core refuses in plain words, the other program does not run, and the box's list refreshes (#4442); fails_when=the other program silently answers or the stale name stays in the box
+  it("passes the shown pairing on a blank send, refuses plainly when it went missing, and refreshes the list", async () => {
+    const env = await createEnv();
+    const host = await env.startHost();
+    const note = await host.core.createMind({ title: "Blank send note" });
+    await host.core.setOwnAiProgram("claude-code", true);
+    await host.core.setOwnAiProgram("codex", true);
+    await host.preloadAgentsToAsk(note.id);
+    if (!container) throw new Error("Missing test container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(host.Harness, { mindId: note.id, noteTitle: "Blank send note" }));
+    });
+    await flush();
+
+    const shownBtn = container.querySelector('[data-testid="note-ask-agent"]') as HTMLButtonElement;
+    const shownId = shownBtn.getAttribute("data-agent-id") ?? "";
+    const shownName = shownBtn.textContent ?? "";
+    expect(shownId).not.toBe("");
+
+    // Disconnect the shown program without refreshing the renderer's cached list first.
+    await host.core.disconnectAgent(shownId);
+
+    await expect(
+      host.askInNote(note.id, { words: "Hello", quote: "", caret: "", selection: null }),
+    ).rejects.toMatchObject({ wording: { key: "error.agent.notConnected" } });
+    expect(host.run.runs).toHaveLength(0);
+
+    // The failed send triggered a refresh: only the other connected program now shows as plain text.
+    await flush();
+    expect(container.querySelector('[data-testid="note-ask-agent"]')).toBeNull();
+    const remaining = container.querySelector('[data-testid="note-ask-agent-only"]');
+    expect(remaining).not.toBeNull();
+    expect(remaining?.textContent).not.toBe(shownName);
   });
 });

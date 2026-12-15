@@ -49,7 +49,6 @@ import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
   deleteNoteConversation,
-  explicitPairingForMind,
   moveConversation,
   noteConversationTitle,
   openColumnAt,
@@ -945,7 +944,7 @@ export async function askInNote(
       mindId,
       words: asked.words,
       clientId,
-      ...(explicitPairingForMind(mindId, agent?.id, opts.pairingId) !== undefined && { pairingId }),
+      ...(pairingId !== undefined && { pairingId }),
       ...(purpose !== undefined && { purpose }),
       ...(targetConversationId !== undefined && { conversationId: targetConversationId }),
       ...(opts.intoRunning === true && { intoRunning: true }),
@@ -959,6 +958,7 @@ export async function askInNote(
     });
   } catch (error) {
     unsent();
+    if (pairingId !== undefined) void preloadAgentsToAsk(mindId);
     throw error;
   } finally {
     if (startingBlank) startingBlankByPairing.delete(pairingId);

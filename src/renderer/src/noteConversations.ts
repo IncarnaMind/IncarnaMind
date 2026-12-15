@@ -180,17 +180,6 @@ export function setSelectedPairingForMind(mindId: string, pairingId: string): vo
   );
 }
 
-/** Explicit pairing id to pass to `core.askInNote`: caller override, or a live per-Note selection. */
-export function explicitPairingForMind(
-  mindId: string,
-  activePairingId: string | undefined,
-  override?: string,
-): string | undefined {
-  if (override !== undefined) return override;
-  const chosen = useNoteColumns.getState().selectedPairingByMind[mindId];
-  return chosen && chosen === activePairingId ? chosen : undefined;
-}
-
 /** Starts a fresh empty conversation for `pairingId`; the earlier one stays in History (#3731). */
 export function startNewConversation(pairingId: string): void {
   selectConversation(pairingId, null);

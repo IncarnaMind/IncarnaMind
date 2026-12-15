@@ -1,7 +1,7 @@
 /**
- * Persisted model list, chosen/last-ran model, and permission mode per connected AI pairing
- * (#4442): lets the Note's box show the program's model and mode before the first request after a
- * restart without starting any program, and keeps choices across restarts.
+ * Persisted model list, chosen/last-ran model, and program-reported own mode per connected AI
+ * pairing (#4442): lets the Note's box show them before the first request after a restart without
+ * starting any program. A User's chosen permission mode lives per conversation, not here.
  */
 import type { OwnAiModel } from "../adapters";
 import { isRecord } from "../errors";
@@ -15,7 +15,6 @@ export interface SavedPairingModels {
   chosenModel: string | null;
   ranModel: string | null;
   ownMode: string | null;
-  chosenMode: string | null;
 }
 
 interface PairingModelsRow {
@@ -24,7 +23,6 @@ interface PairingModelsRow {
   chosen_model: string | null;
   ran_model: string | null;
   own_mode: string | null;
-  chosen_mode: string | null;
 }
 
 function parseModels(raw: string): OwnAiModel[] {
@@ -76,7 +74,7 @@ export function listPairingIds(db: Database): string[] {
 
 export function read(db: Database, pairingId: string): SavedPairingModels | null {
   const row = db.get<PairingModelsRow>(
-    `SELECT id, models, chosen_model, ran_model, own_mode, chosen_mode
+    `SELECT id, models, chosen_model, ran_model, own_mode
      FROM own_ai_pairing_models
      WHERE pairing_id = ? AND deleted_at IS NULL`,
     [pairingId],
@@ -87,13 +85,12 @@ export function read(db: Database, pairingId: string): SavedPairingModels | null
     chosenModel: row.chosen_model,
     ranModel: row.ran_model,
     ownMode: row.own_mode,
-    chosenMode: row.chosen_mode,
   };
 }
 
 function readRow(db: Database, pairingId: string): PairingModelsRow | undefined {
   return db.get<PairingModelsRow>(
-    `SELECT id, models, chosen_model, ran_model, own_mode, chosen_mode
+    `SELECT id, models, chosen_model, ran_model, own_mode
      FROM own_ai_pairing_models
      WHERE pairing_id = ? AND deleted_at IS NULL`,
     [pairingId],
@@ -110,7 +107,6 @@ function upsert(
     chosen_model: string | null;
     ran_model: string | null;
     own_mode: string | null;
-    chosen_mode: string | null;
   }>,
 ): void {
   const existing = readRow(db, pairingId);
@@ -120,28 +116,26 @@ function upsert(
       patch.chosen_model !== undefined ? patch.chosen_model : existing.chosen_model;
     const ranModel = patch.ran_model !== undefined ? patch.ran_model : existing.ran_model;
     const ownMode = patch.own_mode !== undefined ? patch.own_mode : existing.own_mode;
-    const chosenMode = patch.chosen_mode !== undefined ? patch.chosen_mode : existing.chosen_mode;
     if (
       models === existing.models &&
       chosenModel === existing.chosen_model &&
       ranModel === existing.ran_model &&
-      ownMode === existing.own_mode &&
-      chosenMode === existing.chosen_mode
+      ownMode === existing.own_mode
     ) {
       return;
     }
     db.run(
       `UPDATE own_ai_pairing_models
-       SET models = ?, chosen_model = ?, ran_model = ?, own_mode = ?, chosen_mode = ?, updated_at = ?
+       SET models = ?, chosen_model = ?, ran_model = ?, own_mode = ?, updated_at = ?
        WHERE id = ?`,
-      [models, chosenModel, ranModel, ownMode, chosenMode, at, existing.id],
+      [models, chosenModel, ranModel, ownMode, at, existing.id],
     );
     return;
   }
   db.run(
     `INSERT INTO own_ai_pairing_models
-       (id, pairing_id, models, chosen_model, ran_model, own_mode, chosen_mode, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, pairing_id, models, chosen_model, ran_model, own_mode, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       newId(),
       pairingId,
@@ -149,7 +143,6 @@ function upsert(
       patch.chosen_model ?? null,
       patch.ran_model ?? null,
       patch.own_mode ?? null,
-      patch.chosen_mode ?? null,
       at,
       at,
     ],
@@ -210,16 +203,6 @@ export function saveOwnMode(
   upsert(db, newId, at, pairingId, { own_mode: mode });
 }
 
-export function saveChosenMode(
-  db: Database,
-  newId: () => string,
-  at: string,
-  pairingId: string,
-  mode: string | null,
-): void {
-  upsert(db, newId, at, pairingId, { chosen_mode: mode });
-}
-
 /** Clears saved models and last-ran model (and chosen model unless `keepChosen`) for pairings whose binary was replaced. */
 export function clearModels(
   db: Database,
@@ -250,7 +233,7 @@ export function clearModels(
 export function clearPairingState(db: Database, at: string, pairingId: string): void {
   db.run(
     `UPDATE own_ai_pairing_models
-     SET models = '[]', chosen_model = NULL, ran_model = NULL, own_mode = NULL, chosen_mode = NULL, updated_at = ?
+     SET models = '[]', chosen_model = NULL, ran_model = NULL, own_mode = NULL, updated_at = ?
      WHERE pairing_id = ? AND deleted_at IS NULL`,
     [at, pairingId],
   );

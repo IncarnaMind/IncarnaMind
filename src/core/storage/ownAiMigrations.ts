@@ -4,9 +4,9 @@ export const ownAiMigrations: readonly Migration[] = [
   {
     version: 192,
     description:
-      "Persist each connected AI program's last model list, model choice, and mode (#4442)",
+      "Persist each connected AI program's last model list, model choice, own mode, and per-conversation chosen mode (#4442)",
     sql: `
-      -- Last model list, model and permission mode observed or chosen per connected AI pairing
+      -- Last model list, chosen/last-ran model, and own mode observed per connected AI pairing
       -- (#4442), so the Note's box shows them before the first request after a restart without
       -- starting any program. Sync-ready: UUID id, ISO 8601 UTC timestamps, soft delete, no FK.
       CREATE TABLE own_ai_pairing_models (
@@ -16,7 +16,6 @@ export const ownAiMigrations: readonly Migration[] = [
         chosen_model TEXT,
         ran_model TEXT,
         own_mode TEXT,
-        chosen_mode TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted_at TEXT
@@ -24,6 +23,9 @@ export const ownAiMigrations: readonly Migration[] = [
       CREATE UNIQUE INDEX own_ai_pairing_models_by_pairing
         ON own_ai_pairing_models (pairing_id)
         WHERE deleted_at IS NULL;
+      -- Permission mode explicitly chosen for a single conversation (#4442): never shared with
+      -- other conversations of the same AI program.
+      ALTER TABLE own_ai_conversations ADD COLUMN chosen_mode TEXT;
     `,
   },
 ];
