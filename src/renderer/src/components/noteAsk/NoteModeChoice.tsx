@@ -94,6 +94,18 @@ export function NoteModeChoice({
       });
       return;
     }
+    setSeen((prev) =>
+      prev.pairingId === activePairingId
+        ? prev
+        : {
+            pairingId: activePairingId,
+            client: null,
+            mode: null,
+            chosen: false,
+            refused: null,
+            offeredModes: NOTE_MODES,
+          },
+    );
     let current = true;
     core
       .noteModels(mindId, conversationId, activePairingId)

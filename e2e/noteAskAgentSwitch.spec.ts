@@ -199,7 +199,7 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await captureState(app, window, "02-one-program-restarted");
 
     // Connect a second program (Codex) for the same folder: AI name becomes a switcher button.
-    // Newly connected, Codex comes first and has never run: shows its name alone, no model/mode.
+    // Claude Code stays selected (it ran earlier), now as a switcher button with Codex in the menu.
     await window.evaluate(async (fid) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.connectAgent({
@@ -209,8 +209,18 @@ test("the Note's box names the AI, switches between two connected programs, and 
         propose: true,
       });
     }, folderId);
-    await expect(box.getByTestId("note-ask-agent")).toHaveText("Codex", { timeout: 10_000 });
+    await expect(box.getByTestId("note-ask-agent")).toHaveText("Claude Code", { timeout: 10_000 });
     await expect(box.getByTestId("note-ask-agent-only")).toHaveCount(0);
+    await expect(box.getByTestId("note-ask-model")).toHaveText("Haiku 5.5");
+    await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("On its own");
+    await expectInputRows(box);
+
+    // Switch to Codex via the shared popover menu: Codex has never run so it shows its name alone.
+    await pointAndClick(window, box.getByTestId("note-ask-agent"));
+    const agentsMenu = window.getByTestId("note-ask-agents");
+    await expect(agentsMenu).toBeVisible();
+    await pointAndClick(window, agentsMenu.getByRole("menuitemradio", { name: "Codex" }));
+    await expect(box.getByTestId("note-ask-agent")).toHaveText("Codex");
     await expect(box.getByTestId("note-ask-model")).toHaveCount(0);
     await expect(box.getByTestId("note-ask-model-only")).toHaveCount(0);
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveCount(0);
@@ -228,7 +238,6 @@ test("the Note's box names the AI, switches between two connected programs, and 
 
     // Switch back to Claude Code via the shared popover menu: Claude Code's model and mode come back.
     await pointAndClick(window, box.getByTestId("note-ask-agent"));
-    const agentsMenu = window.getByTestId("note-ask-agents");
     await expect(agentsMenu).toBeVisible();
     await pointAndClick(window, agentsMenu.getByRole("menuitemradio", { name: "Claude Code" }));
     await expect(box.getByTestId("note-ask-agent")).toHaveText("Claude Code");

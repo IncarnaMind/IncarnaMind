@@ -233,6 +233,7 @@ export function createNoteControls(deps: NoteControlsDeps) {
       }
       notePairingModels.saveChosenModel(deps.db, deps.newId, deps.now(), pairing.id, cleaned);
       deps.modeled?.(conversationId, mindId);
+      deps.modeled?.(null, null);
     },
 
     async chooseMode(
@@ -253,6 +254,7 @@ export function createNoteControls(deps: NoteControlsDeps) {
         else deps.pendingModes.set(pairing.id, mode);
         notePairingModels.saveChosenMode(deps.db, deps.newId, deps.now(), pairing.id, mode);
         deps.moded(null, mindId);
+        deps.moded(null, "");
         return;
       }
       const conversation = deps.conversationById(conversationId);
@@ -275,6 +277,7 @@ export function createNoteControls(deps: NoteControlsDeps) {
         mode,
       );
       deps.moded(conversation.id, mindId);
+      deps.moded(null, "");
       const told =
         mode ?? deps.ownModes.get(conversation.id) ?? deps.lastOwnMode.get(conversation.pairing_id);
       const hear = deps.modeHears.get(conversation.id);

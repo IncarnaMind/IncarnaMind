@@ -28,10 +28,11 @@ export function NoteModelChoice({
   const t = useT();
   const activePairingId = useBackgroundAgent(mindId)?.id ?? null;
   const [resolved, setResolved] = useState<{
+    pairingId: string | null;
     models: readonly NoteModel[];
     chosenModel: string | null;
     ran: string | null;
-  }>({ models: [], chosenModel: null, ran: null });
+  }>({ pairingId: null, models: [], chosenModel: null, ran: null });
   const [reads, setReads] = useState(0);
   const menu = usePopoverMenu({ align: "end", side: "above" });
   // A run hears the list before it names its model, so each run that names one, and each that
@@ -58,15 +59,25 @@ export function NoteModelChoice({
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each run names its model, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
     if (activePairingId === null) {
-      setResolved({ models: [], chosenModel: null, ran: null });
+      setResolved({ pairingId: null, models: [], chosenModel: null, ran: null });
       return;
     }
+    setResolved((prev) =>
+      prev.pairingId === activePairingId
+        ? prev
+        : { pairingId: activePairingId, models: [], chosenModel: null, ran: null },
+    );
     let current = true;
     core
       .noteModels(mindId, conversationId, activePairingId)
       .then(({ models: listed, chosenModel, ran: last }) => {
         if (!current) return;
-        setResolved({ models: listed, chosenModel: chosenModel ?? null, ran: last });
+        setResolved({
+          pairingId: activePairingId,
+          models: listed,
+          chosenModel: chosenModel ?? null,
+          ran: last,
+        });
       }, useAppStore.getState().reportError);
     return () => {
       current = false;

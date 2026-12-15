@@ -3710,6 +3710,9 @@
     white-space: nowrap;
     color: var(--color-ink-meta);
   }
+  .note-ask-agent {
+    max-width: 14em;
+  }
   .note-ask-agent--plain {
     min-width: 0;
     padding: 0 4px;

@@ -3939,6 +3939,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           if (turn.model !== undefined && !offeredValues.has(turn.model)) {
             staleModelDetected = true;
             staleModelController?.abort();
+          } else {
+            modelWasUnverified = false;
           }
         }
         return;
@@ -5231,14 +5233,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           !signal.aborted &&
           !lost &&
           (current?.written ?? "") === "" &&
-          (end.reason === "other" || end.reason === "service" || end.reason === "unreadable")
+          (!current || changedNothing(current)) &&
+          end.reason === "other"
         ) {
           modelWasUnverified = false;
+          const prevModel = turn.model;
           turn.model = undefined;
-          chosenModels.delete(conversation.id);
-          notePairingModels.saveChosenModel(db, options.newId, options.now(), pairing.id, null);
-          options.modeled?.(conversation.id, mindId);
           end = await runOnce(willResume, sessionId);
+          if (end.kind === "finished") {
+            chosenModels.delete(conversation.id);
+            notePairingModels.saveChosenModel(db, options.newId, options.now(), pairing.id, null);
+            options.modeled?.(conversation.id, mindId);
+            options.modeled?.(null, null);
+          } else if (prevModel !== undefined && !modelsChecked.has(client)) {
+            turn.model = prevModel;
+          }
         }
         if (end.kind === "finished" && !signal.aborted) begun();
         if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {

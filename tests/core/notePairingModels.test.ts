@@ -429,4 +429,64 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
       ran: "claude-sonnet-5-5",
     });
   });
+
+  // protects=a transient service failure after restart does not drop the saved model choice or retry without it, and choosing a model or mode broadcasts a pairing-wide refresh event (#4442); fails_when=a service failure clears the saved choice or another open conversation misses the refresh
+  it("keeps the saved model on a transient service failure and broadcasts model/mode changes pairing-wide", async () => {
+    const env = await createEnv();
+    let failWithService = false;
+    const run = makeRunner();
+    run.setOnRun(async (request) => {
+      if (failWithService) {
+        return { kind: "failed", reason: "service" };
+      }
+      if (request.listModels) request.progress?.({ kind: "models", models: CLAUDE_MODELS });
+      request.progress?.({ kind: "mode", mode: request.modes?.start ?? "default" });
+      request.progress?.({
+        kind: "model",
+        model: request.model === "haiku" ? "claude-haiku-5-5" : "claude-sonnet-5-5",
+      });
+      return { kind: "finished", reply: "OK." };
+    });
+
+    const first = await env.open(run.adapter);
+    const note = await first.core.createMind({ title: "Service failure note" });
+    await first.core.setOwnAiProgram("claude-code", true);
+    const claudeId =
+      (await first.core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id ?? "";
+
+    const start1 = await first.core.askInNote({
+      mindId: note.id,
+      pairingId: claudeId,
+      words: "First",
+    });
+    const convId = start1.kind === "started" ? start1.conversationId : "";
+    await first.waitForTurns(1);
+
+    const modelEvents: Array<{ conversationId: string | null; mindId: string | null }> = [];
+    const modeEvents: Array<{ conversationId: string | null; mindId: string }> = [];
+    first.core.on("agents.noteModel", (e) => modelEvents.push(e));
+    first.core.on("agents.noteMode", (e) => modeEvents.push(e));
+    await first.core.chooseNoteModel(note.id, convId, "haiku", claudeId);
+    await first.core.chooseNoteMode(note.id, convId, "auto", claudeId);
+    expect(modelEvents).toContainEqual({ conversationId: null, mindId: null });
+    expect(modeEvents).toContainEqual({ conversationId: null, mindId: "" });
+    first.core.close();
+
+    failWithService = true;
+    run.resetCounts();
+    const second = await env.open(run.adapter);
+    await second.core.askInNote({
+      mindId: note.id,
+      conversationId: convId,
+      pairingId: claudeId,
+      words: "Offline request",
+    });
+    await second.waitForTurns(1);
+    expect(run.runs).toHaveLength(1);
+    expect(run.runs[0]?.model).toBe("haiku");
+    expect(await second.core.noteModels(note.id, convId, claudeId)).toMatchObject({
+      chosenModel: "haiku",
+      mode: "auto",
+    });
+  });
 });

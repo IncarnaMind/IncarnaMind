@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useNoteAgents } from "../../askYourAi";
 import { useT } from "../../i18n";
 import { setSelectedPairingForMind } from "../../noteConversations";
@@ -17,6 +18,9 @@ export function NoteAgentChoice({ mindId, busy }: { mindId: string; busy: boolea
   const activePairing = useBackgroundAgent(mindId);
   const agents = useNoteAgents(mindId);
   const menu = usePopoverMenu({ align: "end", side: "above" });
+  useEffect(() => {
+    if (busy && menu.open) menu.close();
+  }, [busy, menu]);
   if (!activePairing) return null;
   const label = pairingRunnerName(activePairing);
   const named = t("noteAsk.agentNamed", { agent: label });
@@ -68,7 +72,9 @@ export function NoteAgentChoice({ mindId, busy }: { mindId: string; busy: boolea
                 data-testid="note-ask-agent-option"
                 data-pairing-id={each.id}
                 data-client={each.client ?? undefined}
+                disabled={busy}
                 onClick={() => {
+                  if (busy) return;
                   menu.close();
                   setSelectedPairingForMind(mindId, each.id);
                 }}

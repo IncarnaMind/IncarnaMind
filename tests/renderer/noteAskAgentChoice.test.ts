@@ -45,6 +45,20 @@ const CODEX_MODELS: OwnAiModel[] = [
   },
 ];
 
+function restoreGlobals() {
+  for (const [key, value] of Object.entries(savedGlobals)) {
+    if (value === undefined) delete (globalThis as Record<string, unknown>)[key];
+    else {
+      Object.defineProperty(globalThis, key, {
+        configurable: true,
+        writable: true,
+        value,
+      });
+    }
+  }
+  savedGlobals = {};
+}
+
 function installDom(core: ReturnType<typeof startCore>) {
   const document = new DOMParser().parseFromString(
     "<html><head></head><body></body></html>",
@@ -119,7 +133,7 @@ function installDom(core: ReturnType<typeof startCore>) {
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
-  savedGlobals = {};
+  restoreGlobals();
   for (const [key, value] of Object.entries(nextGlobals)) {
     savedGlobals[key] = (globalThis as Record<string, unknown>)[key];
     Object.defineProperty(globalThis, key, {
@@ -318,17 +332,7 @@ afterEach(async () => {
   }
   container?.remove();
   container = null;
-  for (const [key, value] of Object.entries(savedGlobals)) {
-    if (value === undefined) delete (globalThis as Record<string, unknown>)[key];
-    else {
-      Object.defineProperty(globalThis, key, {
-        configurable: true,
-        writable: true,
-        value,
-      });
-    }
-  }
-  savedGlobals = {};
+  restoreGlobals();
   for (const core of cores.splice(0)) core.close();
   for (const dir of dirs.splice(0)) {
     await rm(dir, { recursive: true, force: true });
