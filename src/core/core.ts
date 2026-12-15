@@ -3542,7 +3542,7 @@ export function createCore(adapters: CoreAdapters): Core {
               b.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null,
           );
       const wallWriting =
-        hasFigures && mind.title === "" && mind.autoTitle !== ""
+        mind.title === "" && mind.autoTitle !== ""
           ? wallFigureWritingFor(mind.id, known?.documents)
           : null;
       const resolvedTitle =

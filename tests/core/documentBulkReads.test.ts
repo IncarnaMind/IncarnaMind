@@ -59,11 +59,12 @@ function insertBulkDocuments(
   count: number,
   folderId: string | null,
   status: "ready" | "queued" = "ready",
+  startIndex = 0,
 ): void {
   const db = openDatabase(join(dataDir, DATABASE_FILE));
   try {
     db.transaction(() => {
-      for (let i = 0; i < count; i++) {
+      for (let i = startIndex; i < startIndex + count; i++) {
         db.run(
           `INSERT INTO documents (id, content_hash, name, kind, size, status, path,
              linked_folder_id, folder_id, source_kind, relative_path, file_status, file_mtime_ms,
@@ -247,12 +248,23 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
         expect(each).toEqual(await core.setNotCited(each.id, each.notCited));
       }
 
-      // Counted statements: listDocuments runs the same SQL count at 56 Documents as at 6.
-      const small = await countStatements(() => core.listDocuments());
-      insertBulkDocuments(dataDir, 50, null);
-      const large = await countStatements(() => core.listDocuments());
-      expect(large.result.length).toBe(56);
-      expect(large.statements).toBe(small.statements);
+      // Counted statements: listDocuments runs the same SQL count at 6, 56, 501, and 2,000 Documents
+      // (both below and above the 500-Document switch to whole-table side-table scans).
+      const at6 = await countStatements(() => core.listDocuments());
+      insertBulkDocuments(dataDir, 50, null, "ready", 0);
+      const at56 = await countStatements(() => core.listDocuments());
+      expect(at56.result.length).toBe(56);
+      expect(at56.statements).toBe(at6.statements);
+
+      insertBulkDocuments(dataDir, 445, null, "ready", 50);
+      const at501 = await countStatements(() => core.listDocuments());
+      expect(at501.result.length).toBe(501);
+      expect(at501.statements).toBe(at6.statements);
+
+      insertBulkDocuments(dataDir, 1_499, null, "ready", 495);
+      const at2000 = await countStatements(() => core.listDocuments());
+      expect(at2000.result.length).toBe(2_000);
+      expect(at2000.statements).toBe(at6.statements);
     } finally {
       core.close();
     }

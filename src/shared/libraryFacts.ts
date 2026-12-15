@@ -58,6 +58,33 @@ class LazyLibraryVersions extends Map<string, string> {
     if (key === LIBRARY_FACTS) this.ensure();
     return super.has(key);
   }
+  override get size(): number {
+    this.ensure();
+    return super.size;
+  }
+  override [Symbol.iterator](): MapIterator<[string, string]> {
+    this.ensure();
+    return super[Symbol.iterator]();
+  }
+  override entries(): MapIterator<[string, string]> {
+    this.ensure();
+    return super.entries();
+  }
+  override keys(): MapIterator<string> {
+    this.ensure();
+    return super.keys();
+  }
+  override values(): MapIterator<string> {
+    this.ensure();
+    return super.values();
+  }
+  override forEach(
+    callbackfn: (value: string, key: string, map: Map<string, string>) => void,
+    thisArg?: unknown,
+  ): void {
+    this.ensure();
+    super.forEach(callbackfn, thisArg);
+  }
 }
 
 /** Live Document versions with the Library lists' version beside them, for any reader of checks (#2525). */

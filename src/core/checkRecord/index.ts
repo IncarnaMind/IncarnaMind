@@ -134,10 +134,11 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       ? (documentId: string) => deps.keptInside?.(mind.id, documentId) ?? null
       : null;
     const hasWall = deps.hasWall ? deps.hasWall(mind.id) : undefined;
-    const documents =
+    const refs =
       reach === null && hasWall !== undefined && deps.documentsFor
-        ? deps.documentsFor(deps.read(mind.id, collectDocumentRefs))
-        : deps.documents();
+        ? deps.read(mind.id, collectDocumentRefs)
+        : null;
+    const documents = refs && deps.documentsFor ? deps.documentsFor(refs) : deps.documents();
     const gate = createWallGate({
       documents,
       reach,
@@ -247,7 +248,12 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
     }
 
     const figures = deps
-      .figures(mind.id, { documents, libraryVersion: resolvedLibraryVersion })
+      .figures(
+        mind.id,
+        reach === null
+          ? { documents, libraryVersion: deps.libraryVersion ? resolveLibraryVersion : null }
+          : undefined,
+      )
       .map((row) => gateFigureScheduleRow(row, gate, reach, t));
 
     return {
