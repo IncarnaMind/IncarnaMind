@@ -38,3 +38,15 @@ export function failureProblemText(
     lowest: ask.versions?.lowest ?? "",
   });
 }
+
+/** The one-line text shown on the request pill once a request has landed (#4392). */
+export function landedLineWords(
+  t: Translate,
+  ask: Pick<NoteAsk, "endedAtAsk" | "problem" | "agent" | "newest" | "reply">,
+  kept: string | null,
+  firstWords: (text: string) => string,
+): string {
+  if (ask.endedAtAsk) return t("ownAsk.endedAtAsk", { agent: ask.agent });
+  if (ask.problem === "writing-in-reply") return t("noteAsk.problem.writing-in-reply");
+  return kept ?? firstWords(ask.newest ?? ask.reply);
+}

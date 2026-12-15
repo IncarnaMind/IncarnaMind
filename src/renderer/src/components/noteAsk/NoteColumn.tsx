@@ -888,7 +888,8 @@ function Turn({
       {state === "landed" &&
         (problem === "background-stopped" ||
           problem === "stalled" ||
-          problem === "files-unavailable") && (
+          problem === "files-unavailable" ||
+          problem === "writing-in-reply") && (
           <p data-testid={`note-column-${problem}`} className="note-column-notice">
             {t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" })}
           </p>

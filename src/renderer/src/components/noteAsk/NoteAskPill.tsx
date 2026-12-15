@@ -34,7 +34,7 @@ import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { setLineAside } from "./lineBackOnRedo";
 import { ReadLabel } from "./NoteReadLabel";
-import { failureProblemText } from "./noteAskProblemText";
+import { failureProblemText, landedLineWords } from "./noteAskProblemText";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { unaskingModeOf } from "./ownAskModes";
 import { doingOf } from "./ownAskWords";
@@ -264,9 +264,7 @@ export function NoteAskPill({
     );
   }
   // Its last words say what it would do, which it didn't: the line says that.
-  const words = ask.endedAtAsk
-    ? t("ownAsk.endedAtAsk", { agent: ask.agent })
-    : (keptLine(t, ask.problem, ask.agent) ?? firstWordsOf(ask.newest ?? ask.reply));
+  const words = landedLineWords(t, ask, keptLine(t, ask.problem, ask.agent), firstWordsOf);
   const unreadNoteWrite =
     hasUnreadDocuments(ask.reading) &&
     ask.reading &&
@@ -318,7 +316,8 @@ export const keptLine = (
   problem === null ||
   problem === "background-stopped" ||
   problem === "stalled" ||
-  problem === "files-unavailable"
+  problem === "files-unavailable" ||
+  problem === "writing-in-reply"
     ? null
     : t("noteAsk.kept", { why: t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" }) });
 
@@ -335,9 +334,7 @@ export function OtherNoteActivityLine({
   const minds = useAppStore((state) => state.minds);
   const ask = askFromUnseenTurn(notice);
   const noteTitle = liveMindTitle(minds, notice.mindId, notice.mindTitle, t);
-  const words = ask.endedAtAsk
-    ? t("ownAsk.endedAtAsk", { agent: ask.agent })
-    : (keptLine(t, ask.problem, ask.agent) ?? firstWordsOf(ask.newest ?? ask.reply));
+  const words = landedLineWords(t, ask, keptLine(t, ask.problem, ask.agent), firstWordsOf);
   const openTarget = () => openOtherNoteNotice(notice);
   return (
     <div data-testid="note-ask-other-note" data-state={ask.state} className="note-ask-other-note">

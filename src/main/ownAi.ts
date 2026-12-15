@@ -141,6 +141,7 @@ import {
 } from "./qwenAcp";
 import { claudeStrayCalls, StrayRunError } from "./sealedRunCalls";
 import { quotingNow, StreamedWriteParser, writingNow } from "./streamedInput";
+import { createStreamedPart } from "./streamedPartText";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, toolOutput, withShortenedToolPaths } from "./toolOutput";
 import { createWarmClaudePool } from "./warmClaudeSession";
@@ -796,6 +797,7 @@ export function createOwnAi({
         own: asking,
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
+        ...(request.conversationFiles && { filesMode: true }),
         ...(request.progress && { progress: request.progress }),
         ...(request.onPartDelivery && { onPartDelivery: request.onPartDelivery }),
         ...(request.onDeliverySettled && { onDeliverySettled: request.onDeliverySettled }),
@@ -1963,7 +1965,7 @@ export function createOwnAi({
       let failure: OwnAiFailure | null = null;
       let limitInfo: OwnAiLimit | undefined;
       let begun = false;
-      let written = "";
+      const written = createStreamedPart(request.conversationFiles);
       const failedEnd = (reason: OwnAiFailure, extra?: unknown): OwnAiEnd => {
         const limit =
           reason === "plan-limit"
@@ -2153,7 +2155,7 @@ export function createOwnAi({
           });
           progress?.({ kind: "tool", name, ...(id !== "" && { id }) });
         } else if (event.type === "content_block_start" && block.type === "text") {
-          written = "";
+          written.reset();
         } else if (event.type === "content_block_stop") {
           const call = writing.get(index);
           if (call?.parser) flushDraft(call);
@@ -2227,10 +2229,8 @@ export function createOwnAi({
               : { kind: "quoting", passageId: told },
           );
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
-          if (progress) {
-            written = `${written}${delta.text}`;
-            if (written.trim() !== "") progress({ kind: "said", text: written });
-          }
+          const step = progress ? written.append(delta.text) : null;
+          if (step) progress?.(step);
         }
       };
       try {
@@ -2293,7 +2293,7 @@ export function createOwnAi({
                 if (shouldRecheckOwnAiPreflight(end)) invalidateClient("claude-code");
                 failure = null;
                 limitInfo = undefined;
-                written = "";
+                written.reset();
                 ourTools.clear();
                 progress?.({ kind: "answered", end });
               },
@@ -2470,7 +2470,7 @@ export function createOwnAi({
               failure === "plan-limit"
                 ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]))
                 : undefined;
-            written = "";
+            written.reset();
             const content = object(message.message).content;
             for (const part of Array.isArray(content) ? content.map(object) : []) {
               if (

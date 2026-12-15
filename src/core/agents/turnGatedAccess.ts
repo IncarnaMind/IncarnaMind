@@ -36,6 +36,10 @@ export const createTurnGatedAccess = (
       if (prop === "libraryDir") return getActive()?.libraryDir ?? options?.libraryDir;
       if (prop === "withheldToolRefusal")
         return getActive()?.withheldToolRefusal ?? options?.withheldToolRefusal;
+      if (prop === "beforeMcpToolCall")
+        return options?.conversationFiles
+          ? () => getActive()?.beforeMcpToolCall?.() ?? Promise.resolve()
+          : getActive()?.beforeMcpToolCall;
       if (prop === "requestTrace") return () => getActive()?.requestTrace?.();
       if (prop === "then" || typeof prop === "symbol") return undefined;
       const key = prop as keyof AgentAccess;
@@ -64,6 +68,7 @@ export const createHostedStandingRefusalAccess = (
       if (prop === "conversationFiles") return base.conversationFiles;
       if (prop === "libraryDir") return base.libraryDir;
       if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
+      if (prop === "beforeMcpToolCall") return base.beforeMcpToolCall;
       if (prop === "requestTrace") return undefined;
       if (prop === "then" || typeof prop === "symbol") return undefined;
       return () => {
@@ -116,6 +121,7 @@ export const createRecheckingHostedStandingAccess = (
       if (prop === "conversationFiles") return base.conversationFiles;
       if (prop === "libraryDir") return base.libraryDir;
       if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
+      if (prop === "beforeMcpToolCall") return base.beforeMcpToolCall;
       if (prop === "requestTrace")
         return () => (settled === "outside" ? base.requestTrace?.() : undefined);
       if (prop === "then" || typeof prop === "symbol") return undefined;
