@@ -7,6 +7,7 @@ export interface GroupedDocumentRead {
   readonly documentIds?: readonly string[];
   readonly summary: string;
   readonly readBatch?: NoteReadBatch;
+  readonly durationMs?: number;
 }
 
 export type GroupedStepRow =
@@ -86,6 +87,7 @@ function addUniqueRead(
     documentIds?: readonly string[];
     summary: string;
     readBatch?: NoteReadBatch;
+    durationMs?: number;
   },
   fallbackIndex: number,
 ): void {
@@ -98,6 +100,7 @@ function addUniqueRead(
       ...(step.documentIds !== undefined && { documentIds: [...new Set(step.documentIds)] }),
       summary: step.summary,
       ...(step.readBatch && { readBatch: step.readBatch }),
+      ...(step.durationMs !== undefined && { durationMs: step.durationMs }),
     });
     return;
   }
@@ -109,11 +112,16 @@ function addUniqueRead(
     : [...idsOfStep(current)];
   const readBatch = mergeReadBatch(current.readBatch, step.readBatch, mergedIds);
   const summary = current.summary === "" && step.summary !== "" ? step.summary : current.summary;
+  const durationMs =
+    current.durationMs !== undefined || step.durationMs !== undefined
+      ? (current.durationMs ?? 0) + (step.durationMs ?? 0)
+      : undefined;
   target[existing] = {
     ...current,
     ...(hasAnyIds && { documentIds: mergedIds }),
     summary,
     ...(readBatch && { readBatch }),
+    ...(durationMs !== undefined && { durationMs }),
   };
 }
 

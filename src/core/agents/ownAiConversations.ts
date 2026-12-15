@@ -129,7 +129,7 @@ import {
   type OwnAiLiveMeeting,
   withMeetingTemplate,
 } from "./noteRequestPrompt";
-import { createNoteRunSteps } from "./noteRunSteps";
+import { activeCallDoing, analysisPhaseHandler, createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
@@ -2803,19 +2803,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       options.requestTraces,
       options.traceAllPrograms,
     );
-    const trace =
-      store &&
-      createRequestTraceChannel(
-        {
-          log: options.log,
-          store,
-          conversationId: conversation.id,
-          program: client,
-          mode: chosenModes.get(conversation.id) ?? ownModes.get(conversation.id) ?? "default",
-        },
-        first.turnId,
-        stop.signal,
-      );
+    const trace = createRequestTraceChannel(
+      {
+        log: options.log,
+        ...(store && { store }),
+        conversationId: conversation.id,
+        program: client,
+        mode: chosenModes.get(conversation.id) ?? ownModes.get(conversation.id) ?? "default",
+      },
+      first.turnId,
+      stop.signal,
+    );
     const ended = converse({ ...first, stop, live, checkAtSend, trace }).catch((error: unknown) => {
       trace?.close("failed", traceError(error));
       // Whatever went wrong, the request doesn't stay working: the User can send it again, and
@@ -3979,6 +3977,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           delete taken.going;
           if (entry.of === now && !keepsDoing(now)) now.doing = remainingDoing(now);
         } else if (step.state === "done" || step.state === "failed") {
+          runSteps.endTiming(taken);
           delete taken.going;
           if (
             step.state === "failed" &&
@@ -4135,19 +4134,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const remainingDoing = (of: Taken): NoteDoing | null => {
       const runningCall = of.activeCalls.at(-1);
       if (runningCall) {
+        const count =
+          runningCall.tool === "read_passages"
+            ? readDocCount(of)
+            : (of.named.get(runningCall.tool)?.size ?? 0);
         return (
-          (CHECKING_TOOLS.has(runningCall.tool) ? checkingDoing(of) : null) ?? {
-            kind: "call",
-            tool: runningCall.tool,
-            summary: runningCall.summary,
-            count:
-              runningCall.tool === "read_passages"
-                ? readDocCount(of)
-                : (of.named.get(runningCall.tool)?.size ?? 0),
-            ...(runningCall.documentIds &&
-              runningCall.documentIds.length > 0 && { documentIds: runningCall.documentIds }),
-            ...(runningCall.readBatch && { readBatch: runningCall.readBatch }),
-          }
+          (CHECKING_TOOLS.has(runningCall.tool) ? checkingDoing(of) : null) ??
+          activeCallDoing(runningCall, count)
         );
       }
       let otherGoing = false;
@@ -4176,6 +4169,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const known = id === null ? undefined : ownSteps.get(id);
       if (known) return known;
       const step: Extract<NoteStep, { kind: "own" }> = { kind: "own", action, going: true };
+      runSteps.beginTiming(step);
       const entry = { step, of };
       if (id !== null) ownSteps.set(id, entry);
       of.steps.push(step);
@@ -4260,6 +4254,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             if (recorded === "deny") {
               delete step.going;
               if (current === of && !keepsDoing(of)) of.doing = remainingDoing(of);
+            } else {
+              runSteps.beginTiming(step, true);
             }
             settle(id, recorded);
             heard();
@@ -4659,6 +4655,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           tool: call.tool,
           summary: call.summary,
           documentId: read,
+          ...(typeof call.durationMs === "number" && { durationMs: call.durationMs }),
           ...(part !== undefined && { part }),
           ...(part !== undefined && call.readCursor?.next && { next: call.readCursor.next }),
         };
@@ -4683,6 +4680,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           tool: call.tool,
           summary: call.summary,
           done: call.outcome === "done",
+          ...(typeof call.durationMs === "number" && { durationMs: call.durationMs }),
           ...(call.writeProblem && { writeProblem: call.writeProblem }),
           ...(call.tool === "read_passages" &&
             call.outcome === "done" && { documentIds: uniqueIds }),
@@ -4803,6 +4801,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           meetingWrite: (info) =>
             noteAskPurpose.recordMeetingWrite(db, options.onMeetingNotesTurnEnd, turn, of, info),
           coverageStatus: () => coverageStatusOf(of),
+          analysisPhase: analysisPhaseHandler(tool, active, started, () => {
+            if (!signal.aborted && !over && current === of && !keepsDoing(of)) {
+              of.doing = remainingDoing(of);
+              tellWorking(0);
+            }
+          }),
           called: (call) => heardCall(of, call, started),
           ended: () => {
             if (!signal.aborted) delete started.going;

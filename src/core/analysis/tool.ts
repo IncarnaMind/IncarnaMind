@@ -87,6 +87,8 @@ export interface AnalysisToolOptions {
   wholeFile?(source: CitationSource, signal?: AbortSignal): Promise<WholeTableRead>;
   /** What parts of `documentId` weren't read when indexed, if known (#3962). */
   unreadParts?(documentId: string): { parts: UnreadParts | null; unknown: boolean } | null;
+  /** Called as the runtime moves between starting Python and executing code (#4213). */
+  onPhase?(phase: "starting" | "running"): void;
 }
 
 const LIBRARY_INPUT = ` An input can also be one of the lists IncarnaMind keeps of the User's Library, as this check may see it, which no Passage states: {"name": "files", "library": "documents"} (one row for each Document: name, kind, folder, folder_path, tags; kind is one of ${Object.keys(DOCUMENT_KINDS).join(", ")}, and tags are joined with ", "), {"name": "folders", "library": "folders"} (one row for each Folder: name, inside, path, documents) or {"name": "notes", "library": "notes"} (one row for each other note: name, folder, folder_path). folder is the Folder's own name, and a path is its place from the top, as "Clients / Acme / Contracts", which tells two Folders of one name apart. The code reads each by the name you gave it, as inputs["files"], a DataFrame with those columns. Their rows stay on the User's computer and are never shown to you: count or look up in the code what you need and give each number with result(name, value), its name a plain text written in the code. Only those numbers come back from such a run: nothing the code prints, no table, no label worked out from the rows, and of an error only its line.`;
@@ -671,6 +673,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         options.runtime,
         { language: "python", code, inputs: ok.map((read) => read.job) },
         signal,
+        options.onPhase,
       );
       const output = run.result.end.kind === "unavailable" ? noAnalysisOutput() : run.result.output;
       const usable = run.result.end.kind === "done";
@@ -704,45 +707,34 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         ok.flatMap((read) => (read.library ? [read.library] : [])),
       );
       if (options.readCode) {
-        const codeReads: AnalysisCodeRead[] = [];
-        for (const read of ok) {
-          if (read.record?.kind !== "range") continue;
-          const { documentId, contentHash } = read.record.citation;
-          if (!read.workbook) {
-            codeReads.push({
-              documentId,
-              contentHash,
-              sheet: null,
-              requiredSheets: null,
-              wholeSheet: false,
-            });
-            continue;
-          }
-          const sheetKey = read.workbook.sheetRead ?? "";
-          const requiredSheets =
-            read.workbook.sheets.length > 0
-              ? read.workbook.sheets.filter((each) => !each.empty).map((each) => each.name)
-              : [""];
-          const sheetRowsCut =
-            read.record.cut ||
-            (read.workbook.unread?.rowsCut.some((each) => each.sheet === sheetKey) ?? false);
-          const hasUnreadSheets = (read.workbook.unread?.sheetsNotRead.length ?? 0) > 0;
-          const wholeSheet =
-            usable &&
-            !read.workbook.ranged &&
-            !sheetRowsCut &&
-            !read.workbook.unknown &&
-            !hasUnreadSheets &&
-            requiredSheets.length > 0;
-          codeReads.push({
-            documentId,
-            contentHash,
-            sheet: sheetKey,
-            requiredSheets,
-            wholeSheet,
-          });
-        }
-        options.readCode(analysis, codeReads);
+        options.readCode(
+          analysis,
+          ok.flatMap((read): AnalysisCodeRead[] => {
+            if (read.record?.kind !== "range") return [];
+            const { documentId, contentHash } = read.record.citation;
+            if (!read.workbook) {
+              return [
+                { documentId, contentHash, sheet: null, requiredSheets: null, wholeSheet: false },
+              ];
+            }
+            const sheetKey = read.workbook.sheetRead ?? "";
+            const requiredSheets =
+              read.workbook.sheets.length > 0
+                ? read.workbook.sheets.filter((each) => !each.empty).map((each) => each.name)
+                : [""];
+            const sheetRowsCut =
+              read.record.cut ||
+              (read.workbook.unread?.rowsCut.some((each) => each.sheet === sheetKey) ?? false);
+            const wholeSheet =
+              usable &&
+              !read.workbook.ranged &&
+              !sheetRowsCut &&
+              !read.workbook.unknown &&
+              (read.workbook.unread?.sheetsNotRead.length ?? 0) === 0 &&
+              requiredSheets.length > 0;
+            return [{ documentId, contentHash, sheet: sheetKey, requiredSheets, wholeSheet }];
+          }),
+        );
       }
       options.ran(toolCallId, analysis);
       const lists = ok.flatMap(({ library, job }) =>

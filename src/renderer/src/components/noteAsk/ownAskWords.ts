@@ -127,6 +127,8 @@ export function doingOf(
   }
   if (doing.kind === "landed") return landedDoingWords(t, doing.what);
   if (doing.kind === "said") return t("noteAsk.doing.reply");
+  if (doing.tool === "run_analysis" && doing.startingPython)
+    return t("noteAsk.doing.startingPython");
   const key = AGENT_DOING[doing.tool];
   const started = AGENT_STARTED[doing.tool];
   if (doing.tool === "read_passages") {

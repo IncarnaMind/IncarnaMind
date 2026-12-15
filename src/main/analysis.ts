@@ -9,8 +9,6 @@
  * closes when idle. A job that runs past its time, is stopped or runs out of
  * memory, or a page that goes, ends the window, and another starts.
  */
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import {
@@ -33,11 +31,8 @@ import {
   type AnalysisEnd,
   type AnalysisJob,
   type AnalysisResult,
-  type AnalysisVersions,
   endedBefore,
   noAnalysisOutput,
-  readAnalysisEnd,
-  readAnalysisOutput,
 } from "../shared/analysis";
 import {
   ANALYSIS_CHANNELS,
@@ -51,6 +46,14 @@ import {
 } from "../shared/analysisWindow";
 import helper from "../shared/incarnamind.py?raw";
 import { devServerUrl, pageFile, sandboxOff } from "./analysisPaths";
+import {
+  ANALYSIS_START_LIMIT_MS,
+  type AnalysisWaitOutcome,
+  analysisVersionsIn,
+  createAnalysisStartCooldown,
+  endForWaitOutcome,
+  parseAnalysisWorkerResult,
+} from "./analysisStart";
 
 /** Registered with the app's other privileged schemes, before it is ready (index.ts). */
 export const ANALYSIS_SCHEME_PRIVILEGES: CustomScheme = {
@@ -81,11 +84,7 @@ const TYPES: Readonly<Record<string, string>> = {
   ".otf": "font/otf",
 };
 
-/**
- * Starting Pyodide with numpy and pandas took 3–6 s on the spike's runners, and a job's other
- * packages up to 8 s more on a fast Mac (ADR-0025); a slow computer gets far longer.
- */
-const START_LIMIT_MS = 120_000;
+const START_LIMIT_MS = ANALYSIS_START_LIMIT_MS;
 /** The window and its spare interpreter wait this long for the next job before they close, freeing their memory. */
 const IDLE_MS = 5 * 60_000;
 /** Past this, a job is ended as out of memory, well before WebAssembly's 4 GB would let Python run out. */
@@ -100,35 +99,6 @@ export interface ElectronAnalysisOptions {
   rendererUrl: string | undefined;
   /** Where Pyodide's files and the packages are: `resources/python`, as `npm run build` fills it. */
   folder: string;
-}
-
-function versionsIn(folder: string, log: Logger): AnalysisVersions | null {
-  try {
-    const read: unknown = JSON.parse(readFileSync(join(folder, "packages.json"), "utf8"));
-    if (!isRecord(read) || typeof read.pyodide !== "string" || typeof read.python !== "string") {
-      throw new Error("packages.json doesn't say which Pyodide and Python it holds.");
-    }
-    const packages: Record<string, string> = {};
-    for (const each of Array.isArray(read.packages) ? read.packages : []) {
-      if (isRecord(each) && typeof each.name === "string" && typeof each.version === "string") {
-        packages[each.name] = each.version;
-      }
-    }
-    return {
-      language: "python",
-      languageVersion: read.python,
-      runtime: `Pyodide ${read.pyodide}`,
-      packages,
-      helper: createHash("sha256").update(helper).digest("hex"),
-      app: app.getVersion(),
-    };
-  } catch (error) {
-    log.warn("analysis.noFiles", {
-      folder,
-      message: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  }
 }
 
 const respond = (body: ConstructorParameters<typeof Response>[0], type: string, status = 200) =>
@@ -188,6 +158,7 @@ interface Sandbox {
   window: BaseWindow;
   contents: WebContents;
   ready: Promise<AnalysisReady>;
+  readyDone: boolean;
   replies: Map<number, (reply: AnalysisReply) => void>;
   /** The job waiting for its interpreter to take it. */
   starts: Map<number, () => void>;
@@ -196,39 +167,9 @@ interface Sandbox {
   end(reason: string): void;
 }
 
-type Outcome =
-  | { kind: "reply"; reply: AnalysisReply }
-  | { kind: "timed-out" }
-  | { kind: "stopped" }
-  | { kind: "memory" }
-  | { kind: "no-start" }
-  | { kind: "gone"; reason: string };
-
-function resultOf(text: string, ms: number): AnalysisResult {
-  let read: unknown = null;
-  try {
-    read = JSON.parse(text);
-  } catch {
-    read = null;
-  }
-  const end = isRecord(read) ? readAnalysisEnd(read.end) : null;
-  if (!end || !isRecord(read)) {
-    return {
-      end: {
-        kind: "error",
-        message: "The analysis gave back something that isn't a result.",
-        line: null,
-      },
-      output: noAnalysisOutput(),
-      ms,
-    };
-  }
-  return { end, output: readAnalysisOutput(read.output), ms };
-}
-
 export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions): AnalysisRuntime {
   const { log } = options;
-  const versions = versionsIn(options.folder, log);
+  const versions = analysisVersionsIn(options.folder, helper, app.getVersion(), log);
   const unavailable = (): Extract<AnalysisEnd, { kind: "unavailable" }> | undefined => {
     if (!versions) {
       return {
@@ -249,6 +190,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
   };
   let analysisSession: Session | null = null;
   let current: Sandbox | null = null;
+  const cooldown = createAnalysisStartCooldown();
   let idle: ReturnType<typeof setTimeout> | undefined;
   let queue: Promise<unknown> = Promise.resolve();
   let nextId = 0;
@@ -318,51 +260,11 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
     contents.on("render-process-gone", (_event, details) => markGone(details.reason));
 
     const started = performance.now();
-    const ready = new Promise<AnalysisReady>((resolve) => {
-      const timer = setTimeout(
-        () => resolve({ ok: false, message: "Python didn't start in time." }),
-        START_LIMIT_MS,
-      );
-      const onReady = (event: IpcMainEvent, state: unknown) => {
-        if (event.sender !== contents) return;
-        clearTimeout(timer);
-        ipcMain.off(ANALYSIS_CHANNELS.ready, onReady);
-        resolve(
-          isRecord(state) && state.ok === true
-            ? { ok: true }
-            : {
-                ok: false,
-                message: isRecord(state) ? String(state.message) : "Python couldn't start.",
-              },
-        );
-      };
-      ipcMain.on(ANALYSIS_CHANNELS.ready, onReady);
-      void gone.then((reason) => {
-        clearTimeout(timer);
-        ipcMain.off(ANALYSIS_CHANNELS.ready, onReady);
-        resolve({ ok: false, message: `The analysis window went (${reason}).` });
-      });
-      contents.once("did-fail-load", (_event, code, description) => {
-        resolve({ ok: false, message: `The analysis page didn't load (${code}): ${description}` });
-      });
-    }).then((state) => {
-      if (state.ok) log.info("analysis.started", { ms: Math.round(performance.now() - started) });
-      else log.error("analysis.startFailed", { message: state.message });
-      return state;
-    });
-    // A new window starts with nothing an earlier one left.
-    void clearStorage()
-      .then(() => contents.loadURL(`${ANALYSIS_ORIGIN}/analysis.html`))
-      .catch((error: unknown) => {
-        log.error("analysis.pageFailed", {
-          message: error instanceof Error ? error.message : String(error),
-        });
-      });
-
-    return {
+    const sandbox: Sandbox = {
       window,
       contents,
-      ready,
+      ready: Promise.resolve({ ok: false, message: "" }),
+      readyDone: false,
       replies: new Map(),
       starts: new Map(),
       gone,
@@ -372,6 +274,50 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
         if (!window.isDestroyed()) window.destroy();
       },
     };
+    let failLoad: (message: string) => void = () => {};
+    sandbox.ready = new Promise<AnalysisReady>((resolve) => {
+      const finish = (state: AnalysisReady) => {
+        clearTimeout(timer);
+        ipcMain.off(ANALYSIS_CHANNELS.ready, onReady);
+        resolve(state);
+      };
+      failLoad = (message) => finish({ ok: false, message });
+      const timer = setTimeout(() => failLoad("Python didn't start in time."), START_LIMIT_MS);
+      const onReady = (event: IpcMainEvent, state: unknown) => {
+        if (event.sender !== contents) return;
+        finish(
+          isRecord(state) && state.ok === true
+            ? { ok: true }
+            : {
+                ok: false,
+                message: isRecord(state) ? String(state.message) : "Python couldn't start.",
+              },
+        );
+      };
+      ipcMain.on(ANALYSIS_CHANNELS.ready, onReady);
+      void gone.then((reason) => failLoad(`The analysis window went (${reason}).`));
+      contents.once("did-fail-load", (_event, code, description) =>
+        failLoad(`The analysis page didn't load (${code}): ${description}`),
+      );
+    }).then((state) => {
+      if (state.ok) {
+        sandbox.readyDone = true;
+        log.info("analysis.started", { ms: Math.round(performance.now() - started) });
+      } else {
+        log.error("analysis.startFailed", { message: state.message });
+      }
+      return state;
+    });
+    // A new window starts with nothing an earlier one left.
+    void clearStorage()
+      .then(() => contents.loadURL(`${ANALYSIS_ORIGIN}/analysis.html`))
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        log.error("analysis.pageFailed", { message });
+        failLoad(message);
+      });
+
+    return sandbox;
   };
 
   /** Ends the window, and starts another at once when `again`, so the next job finds it warm. */
@@ -397,11 +343,13 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
     request: AnalysisRequest,
     limitMs: number,
     signal: AbortSignal,
-  ): Promise<{ outcome: Outcome; ms: number }> =>
+    onPhase?: (phase: "starting" | "running") => void,
+  ): Promise<{ outcome: AnalysisWaitOutcome; ms: number }> =>
     new Promise((resolve) => {
       let started: number | null = null;
-      const done = (outcome: Outcome) => {
+      const done = (outcome: AnalysisWaitOutcome) => {
         clearTimeout(timer);
+        clearTimeout(slowStart);
         clearInterval(memory);
         signal.removeEventListener("abort", stop);
         sandbox.replies.delete(request.id);
@@ -409,13 +357,16 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
         resolve({ outcome, ms: started === null ? 0 : Math.round(performance.now() - started) });
       };
       const stop = () => done({ kind: "stopped" });
+      const slowStart = setTimeout(() => onPhase?.("starting"), 400);
       let timer = setTimeout(() => done({ kind: "no-start" }), START_LIMIT_MS);
       sandbox.starts.set(request.id, () => {
         // Once only, whatever the page sends after.
         sandbox.starts.delete(request.id);
         started = performance.now();
+        clearTimeout(slowStart);
         clearTimeout(timer);
         timer = setTimeout(() => done({ kind: "timed-out" }), limitMs);
+        onPhase?.("running");
       });
       const memory = setInterval(() => {
         if ((memoryOf(sandbox.contents) ?? 0) > MEMORY_LIMIT_KB) done({ kind: "memory" });
@@ -426,40 +377,58 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       sandbox.contents.send(ANALYSIS_CHANNELS.run, request);
     });
 
-  const runOne = async (job: AnalysisJob, signal: AbortSignal): Promise<AnalysisResult> => {
+  const runOne = async (
+    job: AnalysisJob,
+    signal: AbortSignal,
+    onPhase?: (phase: "starting" | "running") => void,
+  ): Promise<AnalysisResult> => {
     const problem = unavailable();
     if (problem) return endedBefore(problem);
     if (signal.aborted) return endedBefore({ kind: "stopped" });
+    const cooling = cooldown.active();
+    if (cooling) {
+      log.warn("analysis.startSkipped", { retryInMs: cooling.retryInMs });
+      return endedBefore({ kind: "unavailable", reason: "start", detail: cooling.message });
+    }
     clearTimeout(idle);
+    const cold = current === null || !current.readyDone;
     current ??= open();
     const sandbox = current;
-    const ready = await Promise.race([
-      sandbox.ready,
-      new Promise<null>((resolve) => {
-        if (signal.aborted) resolve(null);
-        signal.addEventListener("abort", () => resolve(null), { once: true });
-      }),
-    ]);
+    if (cold) onPhase?.("starting");
+    const ready = await new Promise<AnalysisReady | null>((resolve) => {
+      const onAbort = () => resolve(null);
+      if (signal.aborted) {
+        resolve(null);
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+      void sandbox.ready.then((state) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(state);
+      });
+    });
     if (ready === null) {
       closeWhenIdle();
       return endedBefore({ kind: "stopped" });
     }
     if (!ready.ok) {
+      cooldown.recordFailure(ready.message);
       if (current === sandbox) endWindow(false);
       return endedBefore({ kind: "unavailable", reason: "start", detail: ready.message });
     }
+    cooldown.clear();
 
     const limitMs = job.timeLimitMs ?? ANALYSIS_TIME_LIMIT_MS;
     const request: AnalysisRequest = {
       id: ++nextId,
       job: JSON.stringify({ code: job.code, inputs: job.inputs, limits: ANALYSIS_LIMITS }),
     };
-    const { outcome, ms } = await wait(sandbox, request, limitMs, signal);
+    const { outcome, ms } = await wait(sandbox, request, limitMs, signal, onPhase);
     let result: AnalysisResult;
     let again = false;
     if (outcome.kind === "reply") {
       if ("result" in outcome.reply) {
-        result = resultOf(outcome.reply.result, ms);
+        result = parseAnalysisWorkerResult(outcome.reply.result, ms);
         again =
           result.end.kind === "out-of-memory" ||
           (memoryOf(sandbox.contents) ?? 0) > RESTART_ABOVE_KB;
@@ -469,24 +438,17 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
         again = true;
       }
     } else {
-      const ends: Record<Exclude<Outcome["kind"], "reply">, AnalysisEnd> = {
-        "timed-out": { kind: "timed-out", limitMs },
-        stopped: { kind: "stopped" },
-        memory: { kind: "out-of-memory" },
-        "no-start": { kind: "crashed" },
-        gone:
-          outcome.kind === "gone" && outcome.reason === "oom"
-            ? { kind: "out-of-memory" }
-            : outcome.kind === "gone" && outcome.reason === "closed"
-              ? { kind: "stopped" }
-              : { kind: "crashed" },
-      };
-      result = { ...endedBefore(ends[outcome.kind]), ms };
-      if (outcome.kind === "no-start") log.error("analysis.noStart", { limitMs: START_LIMIT_MS });
+      result = { ...endedBefore(endForWaitOutcome(outcome, limitMs)), ms };
+      if (outcome.kind === "no-start") {
+        cooldown.recordFailure("Python didn't start in time.");
+        log.error("analysis.noStart", { limitMs: START_LIMIT_MS });
+      }
       if (outcome.kind === "gone" && outcome.reason !== "closed") {
         log.error("analysis.windowGone", { reason: outcome.reason });
       }
-      again = outcome.kind !== "gone" || outcome.reason !== "closed";
+      again =
+        outcome.kind !== "no-start" && (outcome.kind !== "gone" || outcome.reason !== "closed");
+      if (outcome.kind === "no-start" && current === sandbox) endWindow(false);
     }
     log.info("analysis.ran", { ms, end: result.end.kind });
     if (again && current === sandbox) endWindow(true);
@@ -502,8 +464,8 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
     get unavailable() {
       return unavailable();
     },
-    run(job, signal) {
-      const result = queue.then(() => runOne(job, signal));
+    run(job, signal, onPhase) {
+      const result = queue.then(() => runOne(job, signal, onPhase));
       queue = result.catch(() => undefined);
       return result.catch((error: unknown) =>
         endedBefore({
@@ -515,6 +477,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
     },
     close() {
       clearTimeout(idle);
+      cooldown.clear();
       endWindow(false);
     },
   };

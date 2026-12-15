@@ -43,6 +43,9 @@ const ACTION_SIZE_KINDS = new Set<string>([
 const HANDED_KINDS = new Set<string>(["docx", "pptx", "xlsx", "pdf", "csv", "md", "txt"]);
 const HANDED_STATUSES = new Set<string>(["checked", "running", "not-checked"]);
 
+const parseDurationMs = (raw: unknown): number | undefined =>
+  typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : undefined;
+
 function parseReadBatch(raw: unknown): NoteReadBatch | undefined {
   if (!isRecord(raw) || !Array.isArray(raw.names) || typeof raw.total !== "number") {
     return undefined;
@@ -113,9 +116,11 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       continue;
     }
     if (step.kind === "libraryIndex") {
+      const durationMs = parseDurationMs(step.durationMs);
       out.push({
         kind: "libraryIndex",
         ...(typeof step.done === "boolean" && { done: step.done }),
+        ...(durationMs !== undefined && { durationMs }),
         ...(step.stopped && { stopped: true as const }),
       });
       continue;
@@ -123,6 +128,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
     if (step.kind === "own") {
       const size = parseActionSize(step.action.size);
       const by = step.by !== undefined && OWN_ANSWERED.has(step.by) ? step.by : undefined;
+      const durationMs = parseDurationMs(step.durationMs);
       out.push({
         kind: "own",
         action: {
@@ -132,12 +138,14 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
         },
         ...(by !== undefined && { by }),
         ...(step.failed === true && { failed: true as const }),
+        ...(durationMs !== undefined && { durationMs }),
         ...(step.stopped && { stopped: true as const }),
       });
       continue;
     }
     const readBatch = parseReadBatch(step.readBatch);
     const handed = parseHandedFile(step.handed);
+    const durationMs = parseDurationMs(step.durationMs);
     const documentIds = step.documentIds?.filter((id) => typeof id === "string");
     out.push({
       kind: "call",
@@ -150,6 +158,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       ...(typeof step.mindId === "string" && { mindId: step.mindId }),
       ...(typeof step.waiting === "number" && { waiting: step.waiting }),
       ...(typeof step.done === "boolean" && { done: step.done }),
+      ...(durationMs !== undefined && { durationMs }),
       ...(step.writeProblem && { writeProblem: step.writeProblem }),
       ...(handed && { handed }),
       ...(step.stopped && { stopped: true as const }),
@@ -168,9 +177,11 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
     for (const each of parsed) {
       if (!isRecord(each) || typeof each.kind !== "string") continue;
       if (each.kind === "libraryIndex") {
+        const durationMs = parseDurationMs(each.durationMs);
         out.push({
           kind: "libraryIndex",
           ...(typeof each.done === "boolean" && { done: each.done }),
+          ...(durationMs !== undefined && { durationMs }),
           ...(each.stopped === true && { stopped: true as const }),
         });
       } else if (
@@ -185,6 +196,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           typeof each.by === "string" && OWN_ANSWERED.has(each.by)
             ? (each.by as NoteAnswered)
             : undefined;
+        const durationMs = parseDurationMs(each.durationMs);
         out.push({
           kind: "own",
           action: {
@@ -194,6 +206,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           },
           ...(by !== undefined && { by }),
           ...(each.failed === true && { failed: true as const }),
+          ...(durationMs !== undefined && { durationMs }),
           ...(each.stopped === true && { stopped: true as const }),
         });
       } else if (
@@ -204,6 +217,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
       ) {
         const readBatch = parseReadBatch(each.readBatch);
         const handed = parseHandedFile(each.handed);
+        const durationMs = parseDurationMs(each.durationMs);
         const writeProblem = NOTE_WRITE_PROBLEMS.find((problem) => problem === each.writeProblem);
         const documentIds = Array.isArray(each.documentIds)
           ? each.documentIds.filter((id): id is string => typeof id === "string")
@@ -219,6 +233,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           ...(typeof each.mindId === "string" && { mindId: each.mindId }),
           ...(typeof each.waiting === "number" && { waiting: each.waiting }),
           ...(typeof each.done === "boolean" && { done: each.done }),
+          ...(durationMs !== undefined && { durationMs }),
           ...(writeProblem && { writeProblem }),
           ...(handed && { handed }),
           ...(each.stopped === true && { stopped: true as const }),

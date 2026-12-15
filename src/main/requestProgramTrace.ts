@@ -160,17 +160,20 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
       text(update.title) ||
       text(update.kind) ||
       "tool";
+    const callId = text(update.toolCallId);
     const isOurServer =
       name.startsWith("incarnamind_") ||
       name.startsWith("mcp__incarnamind__") ||
+      name.startsWith("mcp__incarnamind_note__") ||
       name.startsWith("mcp_incarnamind_note_") ||
       name.startsWith("Run mcp_incarnamind_note_") ||
-      text(gooseMeta.extensionName) === "incarnamind_note";
+      text(meta.mcpServer) === "incarnamind_note" ||
+      text(gooseMeta.extensionName) === "incarnamind_note" ||
+      callId.startsWith("mcp__incarnamind_note__");
     if (isOurServer) {
       trace.firstTool();
       return;
     }
-    const callId = text(update.toolCallId);
     if (!callId) return;
     const id = `${session}:${callId}`;
     step(trace, id, name, update.rawInput);
@@ -210,7 +213,7 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
       channel.current()?.record("program.output", line);
     },
     stderr(child: ChildProcess) {
-      if (child.stderr) {
+      if (channel.recording !== false && child.stderr) {
         return recordStderr(child.stderr, (line) =>
           channel.current()?.record("program.stderr", line),
         );

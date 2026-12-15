@@ -12,7 +12,7 @@ import type {
 export type NoteStep =
   | { kind: "said"; text: string }
   /** Read the conversation's mirrored Library index file (`INDEX.txt`), shown with its own plain line (#4392). */
-  | { kind: "libraryIndex"; going?: true; stopped?: true; done?: boolean }
+  | { kind: "libraryIndex"; going?: true; stopped?: true; done?: boolean; durationMs?: number }
   | {
       kind: "reasoning";
       id: string;
@@ -33,6 +33,7 @@ export type NoteStep =
       stopped?: true;
       failed?: true;
       output?: string;
+      durationMs?: number;
     }
   | {
       kind: "call";
@@ -61,6 +62,9 @@ export type NoteStep =
       blockIds?: string[];
       /** False when the call was refused or failed. */
       done?: boolean;
+      durationMs?: number;
+      /** Live-only: Python is starting before `run_analysis` executes (#4213). */
+      startingPython?: true;
       writeProblem?: NoteWriteProblem;
       /** The file it saved in the Output location, which the User can open or show (#3751). */
       file?: AgentSavedFile;

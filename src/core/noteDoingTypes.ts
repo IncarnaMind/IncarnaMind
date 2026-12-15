@@ -13,6 +13,7 @@ export type NoteDoing =
       count: number;
       documentIds?: readonly string[];
       readBatch?: NoteReadBatch;
+      startingPython?: true;
     }
   /** A step with a tool of its own (#3653). */
   | { kind: "own"; action: NoteAction }
