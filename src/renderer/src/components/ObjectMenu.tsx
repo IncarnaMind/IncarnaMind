@@ -306,7 +306,8 @@ export function ObjectMenu({
   const run = (item: MenuItem) => {
     if (item.enabled !== true) return;
     if (note) focusNow(note);
-    menu.close();
+    fold.close({ instant: true });
+    menu.close({ instant: true });
     commands.run(item.command.id, ctx).catch(useAppStore.getState().reportError);
   };
 
