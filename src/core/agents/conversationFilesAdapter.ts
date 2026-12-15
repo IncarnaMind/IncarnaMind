@@ -59,5 +59,6 @@ export interface ConversationFilesAdapter {
   ): Promise<{ readonly libraryDir: string } | undefined>;
   clear(conversationKey: string): Promise<void>;
   clearAll(): Promise<void>;
+  markPendingClear?(conversationKey: string): Promise<void>;
   evict?(options: ConversationFilesEvictOptions): Promise<number>;
 }
