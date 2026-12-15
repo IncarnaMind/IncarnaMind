@@ -194,21 +194,41 @@ describe("outside agents", () => {
     });
   });
 
-  // protects=a draft of any length is checked at once, never holding up the app; fails_when=a long run of full stops or spaces with no Citation after it takes seconds to read
+  // protects=a draft of any length is checked linearly, never holding up the app; fails_when=a long run of full stops or spaces with no Citation after it backtracks quadratically
   it("check a draft as long as they may send at once, however its full stops and spaces run", async () => {
     const { launch } = await pairedToCoast();
     const agent = await connectLegacyAgent(launch);
-    for (const text of [
-      `Spring tides come at new and full moon${"!".repeat(99_000)}`,
-      `Spring tides come at new and full moon${" ".repeat(99_000)}and neap tides between.`,
-    ]) {
+    const runBatch = async (texts: readonly string[]) => {
       const started = performance.now();
-      const checked = structured<{ uncited: string[] }>(
-        await agent.callTool({ name: "check_citations", arguments: { text } }),
-      );
-      // Far above the few milliseconds it takes, and far below the seconds a pattern that
-      // backtracks took on such a run, so a slow machine doesn't fail it.
-      expect(performance.now() - started).toBeLessThan(3_000);
+      let last: { uncited: string[] } = { uncited: [] };
+      for (const text of texts) {
+        last = structured<{ uncited: string[] }>(
+          await agent.callTool({ name: "check_citations", arguments: { text } }),
+        );
+      }
+      return { ms: performance.now() - started, last };
+    };
+    const cases = [
+      (n: number) => `Spring tides come at new and full moon${"!".repeat(n)}`,
+      (n: number) =>
+        `Spring tides come at new and full moon${" ".repeat(n)}and neap tides between.`,
+    ];
+    for (const make of cases) {
+      const quarter = make(24_000);
+      const whole = make(96_000);
+      // Warm up, then compare four 24k drafts against one 96k draft (same total chars), best of three.
+      await runBatch([quarter]);
+      const shortSamples: number[] = [];
+      const longSamples: number[] = [];
+      let checked: { uncited: string[] } = { uncited: [] };
+      for (let i = 0; i < 3; i += 1) {
+        shortSamples.push((await runBatch([quarter, quarter, quarter, quarter])).ms);
+        const longRun = await runBatch([whole]);
+        longSamples.push(longRun.ms);
+        checked = longRun.last;
+      }
+      // Linearly, one 96k call does the same work as four 24k calls; quadratic backtracking scales 4×+.
+      expect(Math.min(...longSamples)).toBeLessThan(Math.min(...shortSamples) * 2.5);
       expect(checked.uncited[0]).toMatch(/^Spring tides come at new and full moon/);
     }
   });

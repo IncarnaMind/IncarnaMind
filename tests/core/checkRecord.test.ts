@@ -6800,7 +6800,6 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     await client.settled();
 
     let keptInsideCalls = 0;
-    const t0 = performance.now();
     const record = readRecord({
       fragment: client.blocks,
       language: "en",
@@ -6818,12 +6817,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       },
       hasWall: true,
     });
-    const elapsedMs = performance.now() - t0;
 
     expect(record.sentences).toHaveLength(300);
-    // At most one keptInside call per unique Document id touched (never 300 * 120 = 36,000).
-    expect(keptInsideCalls).toBeLessThanOrEqual(docs.length);
-    expect(elapsedMs).toBeLessThan(2000);
+    // At most one keptInside call per unique Document id touched (never 300 * 120 = 36,000, nor scanning all 1,000 docs).
+    expect(keptInsideCalls).toBeLessThanOrEqual(readIds.length + 1);
     // Because none of the 120 read ids is walledId, every sentence's reason stays visible.
     expect(record.sentences[0]?.says).toBe("Document says 200 sailings.");
     void core;
@@ -8750,6 +8747,37 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     });
     await core.setOutputLocation(out);
 
+    // Real SQLite path through core.saveCheckRecord (real workWall.keptInside + hasWallOutside).
+    const mind = await core.createMind({ title: "1500 docs empty wall", folderId: openFolder.id });
+    const client = await connectToMind(core, mind.id);
+    const paragraphs = Array.from({ length: 50 }, (_, i) => {
+      const sentence = `Harbour sentence ${i + 1} reports ${100 + i} sailings.`;
+      return paragraph(
+        randomUUID(),
+        text(sentence, {
+          type: "claimCheck",
+          attrs: checked(tides, sentence, "contradicted", localModel, {
+            scope: { folderId: openFolder.id, widened: false },
+            says: `Tides says ${200 + i} sailings.`,
+            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+          }),
+        }),
+      );
+    });
+    writeMind(client, paragraphs);
+    await client.settled();
+
+    const timeSave = async () => {
+      const t0 = performance.now();
+      const saved = await core.saveCheckRecord(mind.id);
+      const ms = performance.now() - t0;
+      expect(saved.status).toBe("saved");
+      return ms;
+    };
+    // Warm up and measure baseline with 1 Document in the Library (best of three).
+    await timeSave();
+    const beforeMs = Math.min(await timeSave(), await timeSave(), await timeSave());
+
     // Batch-insert 1,500 live Documents directly into real SQLite so documents.list() returns 1,501 live rows.
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
@@ -8793,31 +8821,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(gate.hasWall).toBe(true);
     expect(gateScanCalls).toBe(0);
 
-    // Real SQLite path through core.saveCheckRecord (real workWall.keptInside + hasWallOutside).
-    const mind = await core.createMind({ title: "1500 docs empty wall", folderId: openFolder.id });
-    const client = await connectToMind(core, mind.id);
-    const paragraphs = Array.from({ length: 50 }, (_, i) => {
-      const sentence = `Harbour sentence ${i + 1} reports ${100 + i} sailings.`;
-      return paragraph(
-        randomUUID(),
-        text(sentence, {
-          type: "claimCheck",
-          attrs: checked(tides, sentence, "contradicted", localModel, {
-            scope: { folderId: openFolder.id, widened: false },
-            says: `Tides says ${200 + i} sailings.`,
-            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
-          }),
-        }),
-      );
-    });
-    writeMind(client, paragraphs);
-    await client.settled();
-
-    const t0 = performance.now();
-    const saved = await core.saveCheckRecord(mind.id);
-    const elapsedMs = performance.now() - t0;
-    expect(saved.status).toBe("saved");
-    expect(elapsedMs).toBeLessThan(2000);
+    // With 1,500 unrelated Documents added, saveCheckRecord does not query keptInside per Document.
+    await timeSave();
+    const afterMs = Math.min(await timeSave(), await timeSave(), await timeSave());
+    expect(afterMs).toBeLessThan(beforeMs * 6);
   });
 
   // protects=Item 5 (#4050): every reason in NO_READING_REASONS carries no detail interpolation slot in en or zh-CN (other than {cap} on too-many), and evidence-unkept and library-unsettled stay visible under a wall; fails_when=a reason with a {detail} slot enters NO_READING_REASONS or evidence-unkept/library-unsettled is blanked under a wall.
