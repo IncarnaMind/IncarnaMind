@@ -2314,6 +2314,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       releaseCheckKeys();
       if (pairingId !== undefined && !askable.some((each) => each.id === pairingId)) {
         const connected = options.askable(null).some((each) => each.id === pairingId);
+        const named = db.get<{ name: string; client: string | null }>(
+          "SELECT name, client FROM agent_pairings WHERE id = ?",
+          [pairingId],
+        );
+        const rawName = named?.name.trim() ?? "";
+        const agent =
+          rawName === ""
+            ? null
+            : named?.client === "codex" &&
+                /^(?:ChatGPT(?:\s+\d+)?|ChatGPT app and Codex|ChatGPT 应用和 Codex)$/u.test(rawName)
+              ? "Codex"
+              : rawName;
+        if (agent !== null) {
+          throw new NotFoundError({
+            key: connected ? "error.agent.cantAskNamed" : "error.agent.notConnectedNamed",
+            values: { agent },
+          });
+        }
         throw new NotFoundError({
           key: connected ? "error.agent.cantAsk" : "error.agent.notConnected",
         });

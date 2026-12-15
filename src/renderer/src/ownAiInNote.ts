@@ -46,6 +46,7 @@ import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
 import {
+  clearStalePairingRefusals,
   connectNoteAskState,
   consumeNoteHistoryRequest,
   deleteNoteConversation,
@@ -53,6 +54,8 @@ import {
   noteConversationTitle,
   openColumnAt,
   openNoteHistory,
+  preferredAgentFor,
+  refreshAfterMissingPairing,
   refreshNoteConversations,
   renameNoteConversation,
   seedConversationFor,
@@ -444,33 +447,25 @@ export function useBackgroundAgent(mindId: string): AgentPairing | null {
   const hidden = useHiddenForOwnAi();
   const agents = useNoteAgents(mindId);
   const preferredId = useNoteColumns((state) => state.selectedPairingByMind[mindId] ?? "");
-  if (!hidden) return null;
-  if (preferredId) {
-    const preferred = agents.find((each) => each.id === preferredId);
-    if (preferred) return preferred;
-  }
-  return agents[0] ?? null;
+  return hidden ? preferredAgentFor(agents, preferredId) : null;
 }
 
-export function backgroundAgentNow(mindId: string): AgentPairing | null {
-  if (!hiddenForOwnAiNow()) return null;
-  const agents = noteAgentsNow(mindId);
-  const preferredId = useNoteColumns.getState().selectedPairingByMind[mindId] ?? "";
-  return (
-    (preferredId ? agents.find((each) => each.id === preferredId) : undefined) ?? agents[0] ?? null
-  );
-}
+export const backgroundAgentNow = (mindId: string): AgentPairing | null =>
+  hiddenForOwnAiNow()
+    ? preferredAgentFor(
+        noteAgentsNow(mindId),
+        useNoteColumns.getState().selectedPairingByMind[mindId] ?? "",
+      )
+    : null;
 
 /** The name of the agent the Note's input runs on, or "" when none can run here. */
-export function useNoteAgentName(mindId: string): string {
+export const useNoteAgentName = (mindId: string): string => {
   const agent = useBackgroundAgent(mindId);
   return agent ? nameIn(agent) : "";
-}
+};
 
 /** Whether the Note shows its input: only the User's own AI asks, and one of its agents can run so. */
-export function useNoteAskShown(mindId: string): boolean {
-  return useBackgroundAgent(mindId) !== null;
-}
+export const useNoteAskShown = (mindId: string): boolean => useBackgroundAgent(mindId) !== null;
 
 export const noteAskShownNow = (mindId: string): boolean => backgroundAgentNow(mindId) !== null;
 
@@ -974,6 +969,7 @@ export async function askInNote(
     return start.kind;
   }
   if (start.kind === "sent") {
+    clearStalePairingRefusals();
     if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
     if (useNoteColumns.getState().activeByPairing[start.pairing.id] !== start.conversationId) {
       selectConversation(start.pairing.id, start.conversationId);
@@ -1036,14 +1032,19 @@ export async function askInNote(
       putPending(pendingKey, null);
   } else putPending(pendingKey, base);
   if (start.kind === "problem") {
-    if (conversationId !== null) {
-      selectConversation(start.pairing.id, conversationId);
-    }
+    if (conversationId !== null) selectConversation(start.pairing.id, conversationId);
+    if (start.problem === "missing")
+      refreshAfterMissingPairing(
+        () => preloadAgentsToAsk(mindId),
+        () => backgroundAgentNow(mindId)?.id === start.pairing.id,
+        nameIn(start.pairing),
+      );
     const hasQueuedOrTyped =
       start.hadQueued === true ||
       (useNoteColumns.getState().draftByMind[mindId] ?? "").trim() !== "";
     return hasQueuedOrTyped ? "kept-unsent" : "problem";
   }
+  clearStalePairingRefusals();
   clearRestoredDraft(mindId);
   if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
   if (sending) {

@@ -648,7 +648,7 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
     const claudeId = pairings.find((p) => p.client === "claude-code")?.id ?? "";
     const codexId = pairings.find((p) => p.client === "codex")?.id ?? "";
 
-    // Disconnect Claude Code: a send naming Claude Code refuses plainly and does not run Codex.
+    // Disconnect Claude Code: a send naming Claude Code refuses with its name and does not run Codex.
     await session.core.disconnectAgent(claudeId);
     await expect(
       session.core.askInNote({
@@ -657,10 +657,12 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
         conversationId: null,
         words: "Ask disconnected Claude",
       }),
-    ).rejects.toMatchObject({ wording: { key: "error.agent.notConnected" } });
+    ).rejects.toMatchObject({
+      wording: { key: "error.agent.notConnectedNamed", values: { agent: "Claude Code" } },
+    });
     expect(run.runs).toHaveLength(0);
 
-    // Restrict Codex to another folder: a send naming Codex refuses plainly.
+    // Restrict Codex to another folder: a send naming Codex refuses with its short name.
     await session.core.updateAgent(codexId, { folderIds: [otherFolder.id] });
     await expect(
       session.core.askInNote({
@@ -669,7 +671,20 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
         conversationId: null,
         words: "Ask restricted Codex",
       }),
-    ).rejects.toMatchObject({ wording: { key: "error.agent.cantAsk" } });
+    ).rejects.toMatchObject({
+      wording: { key: "error.agent.cantAskNamed", values: { agent: "Codex" } },
+    });
+    expect(run.runs).toHaveLength(0);
+
+    // An unknown pairing id with no stored name falls back to the generic wording.
+    await expect(
+      session.core.askInNote({
+        mindId: note.id,
+        pairingId: "non-existent-pairing",
+        conversationId: null,
+        words: "Ask unknown pairing",
+      }),
+    ).rejects.toMatchObject({ wording: { key: "error.agent.notConnected" } });
     expect(run.runs).toHaveLength(0);
   });
 });

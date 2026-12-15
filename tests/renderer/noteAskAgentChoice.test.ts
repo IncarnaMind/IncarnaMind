@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiClient, OwnAiModel, OwnAiRunner } from "../../src/core/adapters";
 import type { NoteTurnEvent } from "../../src/core/api";
+import { errorForWindow } from "../../src/shared/errorWording";
 import { agentsAdapter, buildAgentShim } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 
@@ -648,9 +649,25 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
     // Disconnect the shown program without refreshing the renderer's cached list first.
     await host.core.disconnectAgent(shownId);
 
-    await expect(
-      host.askInNote(note.id, { words: "Hello", quote: "", caret: "", selection: null }),
-    ).rejects.toMatchObject({ wording: { key: "error.agent.notConnected" } });
+    const { translate } = await import("../../src/shared/i18n");
+    const { useNotices } = await import("../../src/renderer/src/notices");
+    let caught: unknown = null;
+    try {
+      await host.askInNote(note.id, { words: "Hello", quote: "", caret: "", selection: null });
+    } catch (error) {
+      caught = error;
+      host.useAppStore.getState().reportError(errorForWindow(error));
+    }
+    expect(caught).toMatchObject({
+      wording: { key: "error.agent.notConnectedNamed", values: { agent: shownName } },
+    });
+    expect(translate("en", "error.agent.notConnectedNamed", { agent: shownName })).toBe(
+      `${shownName} isn’t connected.`,
+    );
+    expect(translate("zh-CN", "error.agent.notConnectedNamed", { agent: shownName })).toBe(
+      `${shownName} 尚未连接。`,
+    );
+    expect(useNotices.getState().errors).toHaveLength(1);
     expect(host.run.runs).toHaveLength(0);
 
     // The failed send triggered a refresh: only the other connected program now shows as plain text.
@@ -659,5 +676,11 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
     const remaining = container.querySelector('[data-testid="note-ask-agent-only"]');
     expect(remaining).not.toBeNull();
     expect(remaining?.textContent).not.toBe(shownName);
+
+    // Sending again runs the remaining program and clears the stale refusal notice.
+    await host.askInNote(note.id, { words: "Hello again", quote: "", caret: "", selection: null });
+    await host.waitForTurns(1);
+    expect(host.run.runs).toHaveLength(1);
+    expect(useNotices.getState().errors).toHaveLength(0);
   });
 });
