@@ -11316,6 +11316,17 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       return ownAiConversations.latestFor(mindId, pairingId);
     },
+    noteActiveConversations: async () => ownAiConversations.activeByPairing(),
+    selectNoteConversation: async (pairingId, conversationId) => {
+      if (
+        typeof pairingId !== "string" ||
+        pairingId === "" ||
+        (conversationId !== null && typeof conversationId !== "string")
+      ) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      ownAiConversations.selectActive(pairingId, conversationId);
+    },
     renameNoteConversation: async (conversationId, title) => {
       if (typeof conversationId !== "string" || typeof title !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
