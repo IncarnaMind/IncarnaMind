@@ -63,6 +63,7 @@ import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
 import { cliSearchFolders } from "./cliPresence";
+import { createHostConversationFilesAdapters } from "./conversationFiles";
 import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";
@@ -93,7 +94,7 @@ import { createFileKeychain, SECRETS_FILE, type SecretCipher } from "./secretsFi
 import { createUtilityProcessSeparator } from "./speakerSeparator";
 import { createSystemCalendar } from "./systemCalendar";
 import {
-  hasTestOwnAiCommand,
+  createTestOwnAiRunner,
   readTestOwnAiCommands,
   wrapTestMeetingSummaryAgent,
 } from "./testOwnAiEnv";
@@ -1158,6 +1159,24 @@ export async function createElectronAdapters(
       platform: process.platform,
       home: app.getPath("home"),
     });
+  const ownAi =
+    import.meta.env.MODE !== "test"
+      ? createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders })
+      : createTestOwnAiRunner(
+          ownAiPlaces,
+          testOwnAiCommands,
+          cliFolders,
+          testOwnAiInstalledMs,
+          testOwnAiStallMs,
+          testOwnAiRunMs,
+        );
+  const conversationFilesAdapters = createHostConversationFilesAdapters(ownAi, () => {
+    try {
+      return ownAiPlaces().conversations;
+    } catch {
+      return null;
+    }
+  });
   return {
     requestTraces: createRequestTraceStore(dataDir, log),
     ...(connectorDirectory !== undefined && { connectorDirectory }),
@@ -1294,9 +1313,10 @@ export async function createElectronAdapters(
       import.meta.env.MODE === "test"
         ? wrapTestMeetingSummaryAgent(summarizeWithMeetingAgent, testOwnAiCommands)
         : summarizeWithMeetingAgent,
+    ...(ownAi && { ownAi }),
+    ...conversationFilesAdapters,
     ...(import.meta.env.MODE !== "test"
       ? {
-          ownAi: createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders }),
           claudeCodeInstaller: createClaudeCodeInstaller({
             home: homeFolder(),
             environment: () => loginShellProcesses.environment(),
@@ -1307,34 +1327,6 @@ export async function createElectronAdapters(
           }),
         }
       : {
-          ...((hasTestOwnAiCommand(testOwnAiCommands) || testOwnAiInstalledMs > 0) && {
-            ownAi: (() => {
-              const runner = createOwnAiWhenPlaced(ownAiPlaces, {
-                command: testOwnAiCommands.command ?? null,
-                codexCommand: testOwnAiCommands.codexCommand ?? null,
-                opencodeCommand: testOwnAiCommands.opencodeCommand ?? null,
-                qwenCommand: testOwnAiCommands.qwenCommand ?? null,
-                kimiCommand: testOwnAiCommands.kimiCommand ?? null,
-                antigravityCommand: testOwnAiCommands.antigravityCommand ?? null,
-                geminiCommand: testOwnAiCommands.geminiCommand ?? null,
-                gooseCommand: testOwnAiCommands.gooseCommand ?? null,
-                extraSearchFolders: cliFolders,
-                ...(testOwnAiStallMs > 0 && {
-                  stallMs: testOwnAiStallMs,
-                  codexStallMs: testOwnAiStallMs,
-                }),
-                ...(testOwnAiRunMs > 0 && { runMs: testOwnAiRunMs }),
-              });
-              if (testOwnAiInstalledMs <= 0) return runner;
-              return {
-                ...runner,
-                async installed(client) {
-                  await new Promise((resolve) => setTimeout(resolve, testOwnAiInstalledMs));
-                  return runner.installed(client);
-                },
-              };
-            })(),
-          }),
           claudeCodeInstaller: testClaudeCodeInstaller(
             process.env.INCARNAMIND_TEST_CLAUDE_INSTALLER,
             homeFolder(),

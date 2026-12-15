@@ -101,6 +101,7 @@ import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
+import { createCoreConversationFilesHooks } from "./agents/conversationFilesSync";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
@@ -1840,7 +1841,7 @@ export function createCore(adapters: CoreAdapters): Core {
   // carries on from where the app quit, if it reranks them.
   if (documents.searchableCount() > 0) rerank.prepare();
   /** Set once outside agents exist: Local mode pauses them. */
-  let agentsLocalModeChanged = () => {};
+  let agentsLocalModeChanged = (): Promise<void> => Promise.resolve();
   let agentsModelChanged = (_ready: boolean) => {};
   /**
    * Where meeting audio may go changed: a live cloud stream whose gate closed stops now (#141).
@@ -1873,7 +1874,7 @@ export function createCore(adapters: CoreAdapters): Core {
       privacyChanged();
       // Documents waiting to be allowed on a cloud service aren't, in Local mode (#2308).
       events.emit("library.changed", null);
-      agentsLocalModeChanged();
+      await agentsLocalModeChanged();
       connectorsLocalModeChanged();
       calendarsLocalModeChanged();
       claudeCodeInstallLocalModeChanged();
@@ -7538,6 +7539,7 @@ export function createCore(adapters: CoreAdapters): Core {
     launcher: adapters.agents?.launcher ?? { command: process.execPath, args: [] },
     isHostedDescendant: adapters.agents?.isHostedDescendant,
     version: adapters.agents?.version ?? "0.0.0",
+    ...(adapters.conversationFiles && { conversationFiles: true }),
     access: {
       sorting: createAgentSorting(
         db,
@@ -7771,10 +7773,13 @@ export function createCore(adapters: CoreAdapters): Core {
     onFixAskLanded: recordFixAskLanded,
     reportError: (error) => console.error(error),
   });
-  agentsLocalModeChanged = () => {
+  agentsLocalModeChanged = async () => {
     agents.localModeChanged();
     if (embedding.localOnly()) {
       void ownAiConversations.closeWarm().catch((error: unknown) => console.error(error));
+      await ownAiConversations
+        .clearConversationFiles()
+        .catch((error: unknown) => console.error(error));
     }
   };
   agentsModelChanged = (ready) => agents.modelChanged(ready);
@@ -8332,8 +8337,28 @@ export function createCore(adapters: CoreAdapters): Core {
       );
     });
   };
+  const conversationFiles = createCoreConversationFilesHooks({
+    enabled: adapters.conversationFiles === true,
+    db,
+    store: adapters.conversationFilesStore,
+    reach: (pairingId, mindId, scope) =>
+      agents.conversationReach(
+        pairingId,
+        mindId,
+        scope ?? content.readSettings(mindId, mindScopeIn),
+        scope && hasSearchScope(scope) ? (resolveScope(scope, mindId) ?? []) : null,
+      ),
+    folders: () => library.folders(),
+    documents: () => documents.list(),
+    minds: () => minds.list(),
+    readUnits: (documentId) => documents.readUnits(documentId).units,
+    readFallbackPassages: (documentId) => documents.passagesCovering(documentId, null, null),
+    mindMarkdown: agentMarkdown,
+    recordFileRead: agents.recordFileRead,
+  });
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
+    ...(conversationFiles && { conversationFiles }),
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     ...(adapters.traceAllOwnAiPrograms && { traceAllPrograms: true }),
     db,
@@ -9965,6 +9990,11 @@ export function createCore(adapters: CoreAdapters): Core {
       const dropped = transcriptionGateChanged();
       settingsChanged();
       await dataFlowsChanged();
+      if (flowId === "hosted-agents" && serviceId.startsWith("agent:")) {
+        void ownAiConversations
+          .clearPairingConversationFiles(serviceId.slice("agent:".length))
+          .catch((error: unknown) => console.error(error));
+      }
       await dropped;
       return revokedAt;
     },

@@ -45,7 +45,11 @@ import {
   MAX_DRAFT_CHARS,
 } from "./access";
 import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
-import { reportCheckInputSchema } from "./reportCheckInputs";
+import {
+  CONVERSATION_FILES_SERVER_INSTRUCTIONS,
+  FILES_MODE_TOOL_TEXT,
+} from "./conversationFilesPrompt";
+import { reportCheckInputSchema, reportCheckInputSchemaWithFiles } from "./reportCheckInputs";
 import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
@@ -351,21 +355,62 @@ export function createAgentServer(
 ): AgentServer {
   const allowed = access.allowedTools ? new Set(access.allowedTools) : null;
   const wholeNoteCheck = allowed?.has("check_this_note") === true;
+  const filesMode = access.conversationFiles === true;
+  const activeNotRead = filesMode
+    ? z.string().optional().describe(FILES_MODE_TOOL_TEXT.notRead)
+    : notRead;
+  const activeGivenPassages = filesMode ? FILES_MODE_TOOL_TEXT.givenPassages : GIVEN_PASSAGES;
+  const activeCheckSentence = filesMode
+    ? checkSentence.extend({
+        cited: z.array(z.string()).optional().describe(FILES_MODE_TOOL_TEXT.checkSentenceCited),
+      })
+    : checkSentence;
+  const serverInstructions = filesMode
+    ? CONVERSATION_FILES_SERVER_INSTRUCTIONS
+    : wholeNoteCheck
+      ? SERVER_INSTRUCTIONS.replace(
+          HANDOFF_INSTRUCTIONS,
+          "The first line gives the Note's mindId. For a check of the whole current Note, call `check_this_note` first.",
+        ).replace(
+          CHECK_INSTRUCTIONS,
+          `For other checks, or if \`check_this_note\` is unavailable, use these rules. ${CHECK_INSTRUCTIONS}`,
+        )
+      : SERVER_INSTRUCTIONS;
+  const withheldToolRefusal =
+    filesMode && typeof access.withheldToolRefusal === "function"
+      ? access.withheldToolRefusal
+      : undefined;
+  // Defer `setToolRequestHandlers()` to the first `registerTool` when tools are withheld so we
+  // can wrap `tools/call` and return one plain refusal line pointing to `library/`.
   const server = new McpServer(
     { name: SERVER_NAME, title: "IncarnaMind", version },
     {
-      capabilities: { tools: {} },
-      instructions: wholeNoteCheck
-        ? SERVER_INSTRUCTIONS.replace(
-            HANDOFF_INSTRUCTIONS,
-            "The first line gives the Note's mindId. For a check of the whole current Note, call `check_this_note` first.",
-          ).replace(
-            CHECK_INSTRUCTIONS,
-            `For other checks, or if \`check_this_note\` is unavailable, use these rules. ${CHECK_INSTRUCTIONS}`,
-          )
-        : SERVER_INSTRUCTIONS,
+      ...(!withheldToolRefusal && { capabilities: { tools: {} } }),
+      instructions: serverInstructions,
     },
   );
+  const origSetRequestHandler = withheldToolRefusal ? server.server.setRequestHandler : null;
+  if (withheldToolRefusal && origSetRequestHandler) {
+    server.server.setRequestHandler = ((...args: unknown[]) => {
+      if (args[0] === "tools/call" && typeof args[1] === "function") {
+        const inner = args[1] as (
+          request: { params: { name: string } },
+          ctx: unknown,
+        ) => Promise<CallToolResult>;
+        return Reflect.apply(origSetRequestHandler, server.server, [
+          "tools/call",
+          (request: { params: { name: string } }, ctx: unknown) => {
+            const message = withheldToolRefusal(request.params.name);
+            if (typeof message === "string") {
+              return refused(new AgentRefusedError("off", message));
+            }
+            return inner(request, ctx);
+          },
+        ]);
+      }
+      return Reflect.apply(origSetRequestHandler, server.server, args);
+    }) as typeof server.server.setRequestHandler;
+  }
   const registerTool = <
     OutputArgs extends StandardSchemaWithJSON,
     InputArgs extends StandardSchemaWithJSON,
@@ -638,10 +683,18 @@ export function createAgentServer(
     "show_citation",
     {
       title: "Show in IncarnaMind",
-      description:
-        "Open a [:…] or [cite:…] at its quote, or a Note, file or Canvas by its id, in IncarnaMind when the User asks to see or open it.",
+      description: filesMode
+        ? FILES_MODE_TOOL_TEXT.showCitation
+        : "Open a [:…] or [cite:…] at its quote, or a Note, file or Canvas by its id, in IncarnaMind when the User asks to see or open it.",
       inputSchema: z.object({
-        cite: z.string().optional().describe("A [:…] or [cite:…] IncarnaMind gave."),
+        cite: z
+          .string()
+          .optional()
+          .describe(
+            filesMode
+              ? FILES_MODE_TOOL_TEXT.showCitationCite
+              : "A [:…] or [cite:…] IncarnaMind gave.",
+          ),
         note: z.string().optional(),
         file: z.string().optional(),
         canvas: z.string().optional(),
@@ -673,7 +726,7 @@ export function createAgentServer(
             version: z.string(),
             folderId: z.string().nullable(),
             text: z.string(),
-            notRead,
+            notRead: activeNotRead,
           }),
         ),
         total: z.number(),
@@ -776,8 +829,9 @@ export function createAgentServer(
     "read_mind",
     {
       title: "Read a Note",
-      description:
-        "Read a Note as Markdown (Citations carry [cite:…] inline; pictures omit data). With `named`, each paragraph follows its name (¶0 title, ¶1, ¶2…; tables named before rows, cells named), keeping [cite:…]/[kept:n]/[note:n]/[figure:n …], plus `version` for propose_changes. `(…)` = status; ✓ yours; ✗ removed (editable); leading `(` is `\\(`. Pass `from`/`to` (¶ names) or `nextFrom` with `named`, else `offset`.",
+      description: filesMode
+        ? FILES_MODE_TOOL_TEXT.readMind
+        : "Read a Note as Markdown (Citations carry [cite:…] inline; pictures omit data). With `named`, each paragraph follows its name (¶0 title, ¶1, ¶2…; tables named before rows, cells named), keeping [cite:…]/[kept:n]/[note:n]/[figure:n …], plus `version` for propose_changes. `(…)` = status; ✓ yours; ✗ removed (editable); leading `(` is `\\(`. Pass `from`/`to` (¶ names) or `nextFrom` with `named`, else `offset`.",
       inputSchema: z.strictObject({
         mindId: z.string(),
         offset: z.number().optional(),
@@ -828,7 +882,9 @@ export function createAgentServer(
     "propose_changes",
     {
       title: "Change a Note",
-      description: `Change Note with version from read_mind (named) or last propose_changes (omit version for a first ¶0+ write into an empty Note). ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. When adding facts from Documents, cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. For plain rewrites of existing Note text, keep its existing Citations without searching Documents. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
+      description: filesMode
+        ? FILES_MODE_TOOL_TEXT.proposeChanges(MAX_CHANGE_CHARS.toLocaleString("en"))
+        : `Change Note with version from read_mind (named) or last propose_changes (omit version for a first ¶0+ write into an empty Note). ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. When adding facts from Documents, cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. For plain rewrites of existing Note text, keep its existing Citations without searching Documents. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
       inputSchema: z.object({
         mindId: z.string(),
         version: z
@@ -904,14 +960,20 @@ export function createAgentServer(
     "create_mind",
     {
       title: "Write a new Note",
-      description: `Write a new Note (report, meeting summary, draft), marked yours; use for a new Note or outside a Note's conversation with no Note named, not chat only. Up to ${MAX_DRAFT_CHARS.toLocaleString("en")} chars (append more with propose_changes). Cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown: headings; compared figures in a table (labels col 1, figure + \`[:…]\` per cell); for change over periods or against a limit, add a \`\`\`chart block right under it, {"kind": "bar", "title": "…"} (or "line"), "leaveOut": ["Total"] to skip rows. Keep short answers short. Picture: ![alt](full path or data: URL) on its own line. Tabs only if asked: \`\`\`tab block of title. Returns unconfirmed Citations and uncited sentences (read_mind reads it). Refused unless write allowed.`,
+      description: filesMode
+        ? FILES_MODE_TOOL_TEXT.createMind(MAX_DRAFT_CHARS.toLocaleString("en"))
+        : `Write a new Note (report, meeting summary, draft), marked yours; use for a new Note or outside a Note's conversation with no Note named, not chat only. Up to ${MAX_DRAFT_CHARS.toLocaleString("en")} chars (append more with propose_changes). Cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown: headings; compared figures in a table (labels col 1, figure + \`[:…]\` per cell); for change over periods or against a limit, add a \`\`\`chart block right under it, {"kind": "bar", "title": "…"} (or "line"), "leaveOut": ["Total"] to skip rows. Keep short answers short. Picture: ![alt](full path or data: URL) on its own line. Tabs only if asked: \`\`\`tab block of title. Returns unconfirmed Citations and uncited sentences (read_mind reads it). Refused unless write allowed.`,
       inputSchema: z.object({
         title: z.string().describe("The Note's name."),
         markdown: z.string().describe("Its text."),
         folderId: z
           .string()
           .optional()
-          .describe("An id from list_minds; may be left out when only one is shared."),
+          .describe(
+            filesMode
+              ? FILES_MODE_TOOL_TEXT.createMindFolder
+              : "An id from list_minds; may be left out when only one is shared.",
+          ),
       }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -939,8 +1001,9 @@ export function createAgentServer(
     "check_mind",
     {
       title: "IncarnaMind's own check of a Note you wrote",
-      description:
-        "IncarnaMind's own check of a Note you wrote, on an in-app AI model (only when the User asks for it). Marks every claim and counts each sentence once: needLook (needs a look), notChecked, canBeCited (add its cite), supported, ownViews. Name each count. When running, call again.",
+      description: filesMode
+        ? FILES_MODE_TOOL_TEXT.checkMind
+        : "IncarnaMind's own check of a Note you wrote, on an in-app AI model (only when the User asks for it). Marks every claim and counts each sentence once: needLook (needs a look), notChecked, canBeCited (add its cite), supported, ownViews. Name each count. When running, call again.",
       inputSchema: z.object({ mindId: z.string() }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -992,8 +1055,9 @@ export function createAgentServer(
     "check_mind_yourself",
     {
       title: "Check a Note with your own model",
-      description:
-        "Check a Note list_minds marks yours, the Note this conversation is in, or one the User asked you to check, when they ask if it's right or ask for a check, or when writing it says to: returns its sentences with no result yet and how to judge them. Hand your results to report_check.",
+      description: filesMode
+        ? FILES_MODE_TOOL_TEXT.checkMindYourself
+        : "Check a Note list_minds marks yours, the Note this conversation is in, or one the User asked you to check, when they ask if it's right or ask for a check, or when writing it says to: returns its sentences with no result yet and how to judge them. Hand your results to report_check.",
       inputSchema: z.object({
         mindId: z.string(),
         again: z
@@ -1019,9 +1083,9 @@ export function createAgentServer(
           .array(checkFrame)
           .optional()
           .describe("Shared Note framing entries referenced by sentences[].frame."),
-        sentences: z.array(checkSentence),
+        sentences: z.array(activeCheckSentence),
         references: referenceBlocks,
-        passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
+        passages: z.array(checkPassage).optional().describe(activeGivenPassages),
         left: z.number().optional().describe(LEFT_TO_GIVE),
         sheets: z
           .array(z.string())
@@ -1035,7 +1099,7 @@ export function createAgentServer(
           .min(0)
           .optional()
           .describe("Pass as sheetsFrom to read remaining sheet parts."),
-        notRead,
+        notRead: activeNotRead,
         checked: checkedNote.optional().describe("With no sentence left, the Note's results."),
         more: z.string().optional(),
       }),
@@ -1050,7 +1114,7 @@ export function createAgentServer(
       title: "Hand back your check of a Note",
       description:
         "Hand back results for check_mind_yourself's sentences. IncarnaMind confirms each Citation or run and marks the Note; supported or contradicted with neither, or library unsettled, is marked Not checked. For sentences needing a look, the User sees quotes that say otherwise and any change you give.",
-      inputSchema: reportCheckInputSchema,
+      inputSchema: filesMode ? reportCheckInputSchemaWithFiles : reportCheckInputSchema,
       outputSchema: z.object({
         mindId: z.string(),
         title: z.string(),
@@ -1076,11 +1140,11 @@ export function createAgentServer(
           .optional()
           .describe("Shared Note framing entries referenced by sentences[].frame."),
         sentences: z
-          .array(checkSentence)
+          .array(activeCheckSentence)
           .optional()
           .describe("The note's next sentences to judge."),
         references: referenceBlocks,
-        passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
+        passages: z.array(checkPassage).optional().describe(activeGivenPassages),
         left: z.number().optional().describe(LEFT_TO_GIVE),
         how: z.string().optional(),
         sheets: z
@@ -1095,7 +1159,7 @@ export function createAgentServer(
           .min(0)
           .optional()
           .describe("Pass as sheetsFrom to read remaining sheet parts."),
-        notRead,
+        notRead: activeNotRead,
         more: z.string().optional(),
         counts: checkCounts
           .optional()
@@ -1398,6 +1462,9 @@ export function createAgentServer(
       else each.disable();
     }
   };
+  if (origSetRequestHandler) {
+    server.server.setRequestHandler = origSetRequestHandler;
+  }
   modelChanged(modelReady);
 
   return { server, modelChanged };

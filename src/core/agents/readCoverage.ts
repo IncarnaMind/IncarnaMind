@@ -190,6 +190,16 @@ const STATE_ORDER: Record<NoteReadDocument["state"], number> = {
   earlier: 4,
 };
 
+/**
+ * Note-conversation programs with recorded file-read event frames in the repo (`tests/main/`),
+ * whose events reliably name opened mirrored files (#4392). All other clients report `"unknown"`.
+ */
+export const FILE_READ_EVENT_CLIENTS: ReadonlySet<string> = new Set([
+  "claude-code",
+  "opencode",
+  "qwen-code",
+]);
+
 export interface FinalizeReadingInput {
   /** Live Document ids of the app-known asked-about set (explicit selection or Note's Folder), or null when none. */
   appScope: readonly string[] | null;
@@ -203,6 +213,10 @@ export interface FinalizeReadingInput {
   earlier?: EarlierReadingState;
   /** True when the turn wrote or is writing a Note, so a known bounded scope reports even if no Document Tool ran. */
   wroteNote?: boolean;
+  /** True when program events could not reliably name opened mirrored files (#4392). */
+  readingUnknown?: boolean;
+  /** True when an opaque file/shell activity ran during this turn (#4392). */
+  opaqueActivity?: boolean;
 }
 
 const EMPTY_EARLIER: EarlierReadingState = {
@@ -522,6 +536,32 @@ export function createRunReadTracker() {
       return { reading: build(kind, liveSet, unreadableList), readVersions };
     };
 
+    const hasScopeDocs =
+      candidateApp?.some((id) => readable.has(id) || unreadable.has(id)) === true;
+    if (
+      input.readingUnknown &&
+      (touchedDocs ||
+        input.opaqueActivity ||
+        input.wroteNote ||
+        (input.explicitAppScope && hasScopeDocs))
+    ) {
+      return {
+        reading: {
+          kind: "unknown",
+          total: null,
+          read: 0,
+          readThisTurn: 0,
+          readEarlier: 0,
+          partial: 0,
+          searched: 0,
+          untouched: 0,
+          searchedSet: false,
+          documents: [],
+        },
+        readVersions: [],
+      };
+    }
+
     if (!touchedDocs) {
       if (input.explicitAppScope && candidateApp !== null) {
         const bounded = resolveBounded("scope", candidateApp);
@@ -575,7 +615,7 @@ export function createRunReadTracker() {
 
 export type RunReadTracker = ReturnType<typeof createRunReadTracker>;
 
-const READING_KINDS = new Set<string>(["scope", "declared", "open"]);
+const READING_KINDS = new Set<string>(["scope", "declared", "open", "unknown"]);
 const READ_STATES = new Set<string>(["read", "earlier", "partial", "searched", "untouched"]);
 const UNREADABLE_REASONS = new Set<string>(["processing", "failed", "no-text"]);
 function parseReadDocumentList(raw: unknown): NoteReadDocument[] {

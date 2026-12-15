@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveShape } from "../shapeRegistry";
 
@@ -36,6 +36,37 @@ export const shape: LiveShape = {
     matchNote: (promptText) => SUMMARY_RE.test(promptText),
     async handleNote({ session, mindId, zh, emitReply, helpers }) {
       if (!session.mcp) return;
+      const indexPath = join(session.cwd, "library", "INDEX.txt");
+      if (existsSync(indexPath)) {
+        const indexText = readFileSync(indexPath, "utf8");
+        for (const match of indexText.matchAll(/^- (library\/[^\s|]+)/gm)) {
+          const rel = match[1];
+          if (rel && existsSync(join(session.cwd, rel))) {
+            readFileSync(join(session.cwd, rel), "utf8");
+          }
+        }
+        const markdown = zh
+          ? [
+              "1. Northwind 物流 2026 年第三季度营收为 4820 万美元，同比增长 11.5%。",
+              "2. 2026 年第三季度营业利润率达到 18.4%，高于 2025 年第三季度的 16.0%。",
+              "3. Northwind 在西雅图、鹿特丹和新加坡运营 3 个区域中心，总员工人数为 1,420 人，鹿特丹屋顶光伏改造使用电量下降 22%。",
+            ].join("\n\n")
+          : [
+              "1. Northwind Logistics reported Q3 2026 revenue of $48.2 million, up 11.5% year over year.",
+              "2. Operating margin in Q3 2026 reached 18.4%, compared with 16.0% in Q3 2025.",
+              "3. Northwind operates 3 regional hubs in Seattle, Rotterdam, and Singapore with 1,420 total staff, and Rotterdam's solar roof upgrade cut electricity use by 22%.",
+            ].join("\n\n");
+        await session.mcp.callTool("propose_changes", {
+          mindId,
+          changes: [{ paragraph: "¶0+", text: markdown }],
+        });
+        emitReply(
+          zh
+            ? "我已将包含三项要点的 Northwind 摘要写入这篇笔记。"
+            : "I wrote the three-point Northwind summary directly into this Note.",
+        );
+        return;
+      }
       const found = await session.mcp.callTool("search", {
         query: zh
           ? "Northwind 营收 营业利润率 员工 鹿特丹"

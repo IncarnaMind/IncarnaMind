@@ -218,6 +218,7 @@ import {
   recordReplyCitations,
   unverifiedReplyCitation,
 } from "./citedPlaces";
+import { withheldConversationToolLine } from "./conversationFilesPrompt";
 import {
   createDeckEditTools,
   type ProposeDeckChangesInput,
@@ -369,7 +370,11 @@ import {
   text,
   whole,
 } from "./refusals";
-import { resolveReportResultCites } from "./reportCheckInputs";
+import {
+  parseWorkedCiteInput,
+  type ReportCiteInput,
+  resolveReportResultCites,
+} from "./reportCheckInputs";
 import {
   classifyReportEvidence,
   outcomeFromKeptToken,
@@ -377,6 +382,7 @@ import {
   placeOfResolve,
   type ReportCiteOutcome,
 } from "./reportCiteOutcome";
+import { parseReportFileQuote, resolveReportFileQuote } from "./reportFileQuote";
 import type {
   AgentRequests,
   KeptRequest,
@@ -1103,7 +1109,7 @@ export interface AgentReportInput {
   results: {
     n: number;
     verdict: string;
-    cites?: string[];
+    cites?: ReportCiteInput[];
     /** The id of a run IncarnaMind made for this agent in this check (#3363). */
     run?: string;
     /**
@@ -1111,13 +1117,14 @@ export interface AgentReportInput {
      * quote, the expression over their names and the figure it gives.
      */
     working?: {
-      inputs: { name: string; value: number; cite: string }[];
+      inputs: { name: string; value: number; cite: ReportCiteInput }[];
       expression: string;
       figure: string;
     };
     explanation?: string;
     /** Of `cites`, each one whose quote says otherwise than the sentence (#3715). */
-    otherwise?: string[];
+    otherwise?: ReportCiteInput[];
+    replaced?: ReportCiteInput[];
     /** The change that makes the sentence state what its quotes say (#3715). */
     change?: ClaimChange;
   }[];
@@ -1345,6 +1352,10 @@ export interface AgentAccess extends AgentPreloadAccess {
   readonly partBound?: ResultBound;
   /** Tools advertised on `tools/list` for this connection when narrower than all Tools (#4043). */
   readonly allowedTools?: readonly AgentToolName[];
+  /** True when a Note conversation receives Documents as files in `library/` (#4392). */
+  readonly conversationFiles?: boolean;
+  /** Returns a one-line refusal pointing to `library/` if `name` is a withheld reading Tool (#4392). */
+  readonly withheldToolRefusal?: (name: string) => string | null;
   /**
    * The Folder a Note is in as the request from its conversation names it, with the parts its
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
@@ -3574,6 +3585,7 @@ export function createAgentAccess(
     sessionReadsKnown = false;
     if (grant?.kind === "conversation") grant.markReadsUnknown?.();
   };
+  const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
   const rulesTracker = createCheckRulesTracker({
     bound,
     fits: resultFits,
@@ -3581,6 +3593,7 @@ export function createAgentAccess(
     joinLeft,
     t,
     newTask: () => deps.newId(),
+    ...(conversationFiles && { conversationFiles: true }),
   });
   const howFor = rulesTracker.howFor;
   const preloads = createAccessPreloadStates<JudgingRules, WindowedPassage>({
@@ -9780,6 +9793,9 @@ export function createAgentAccess(
     placeToWriteIn,
     waitMs: deps.checkWaitMs ?? CHECK_WAIT_MS,
     within: grant?.kind === "conversation" ? (grant.front.folder ?? "") : null,
+    ...(conversationFiles && {
+      libraryDir: () => grant.libraryDir?.() ?? null,
+    }),
     onHandedFile: (kind) =>
       deps.onHandedFile?.(
         kind,
@@ -10665,6 +10681,11 @@ export function createAgentAccess(
       return currentPartBound();
     },
     ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
+    ...(conversationFiles && {
+      conversationFiles: true,
+      withheldToolRefusal: (name: string) =>
+        withheldConversationToolLine(name, grant.libraryDir?.() ?? undefined),
+    }),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
@@ -13024,7 +13045,9 @@ export function createAgentAccess(
           if (citation.passageId === "" || documentId !== citation.documentId)
             return { source, unverified: false };
           return {
-            agentCite: citeTag(mint(pairing, citation).token),
+            ...(!conversationFiles && {
+              agentCite: citeTag(mint(pairing, citation).token),
+            }),
             source,
             unverified: false,
           };
@@ -14832,7 +14855,27 @@ export function createAgentAccess(
           const worked = new Set<string>();
           const workings: { n: number; problem: string }[] = [];
           const resolvedCites = new Map<string, ReportCiteOutcome>();
-          const resolveReportCite = (given: string): ReportCiteOutcome => {
+          const resolveReportCite = (given: ReportCiteInput): ReportCiteOutcome => {
+            const fileQuote =
+              grant?.kind === "conversation" && grant.lookupFile
+                ? parseReportFileQuote(given, conversationFiles)
+                : null;
+            if (fileQuote && grant?.kind === "conversation" && grant.lookupFile) {
+              const key = `file\u0000${fileQuote.file}\u0000${fileQuote.quote}`;
+              const cached = resolvedCites.get(key);
+              if (cached) return cached;
+              const outcome = resolveReportFileQuote(fileQuote, {
+                lookupFile: grant.lookupFile,
+                liveById,
+                usableInScope: (id) => usable(inScope, id),
+                notCited: deps.notCited,
+                passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
+                citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
+              });
+              resolvedCites.set(key, outcome);
+              return outcome;
+            }
+            if (typeof given !== "string") return { kind: "not-found" };
             const trimmed = given.trim();
             const sentence = parseSentenceHandle(trimmed);
             if (sentence) {
@@ -14860,8 +14903,8 @@ export function createAgentAccess(
             resolvedCites.set(token, outcome);
             return outcome;
           };
-          const citationOfToken = (given: string): Citation | null => {
-            const outcome = resolveReportCite(given);
+          const citationOfToken = (given: unknown): Citation | null => {
+            const outcome = resolveReportCite(parseWorkedCiteInput(given));
             return outcome.kind === "found" ? outcome.citation : null;
           };
           const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)

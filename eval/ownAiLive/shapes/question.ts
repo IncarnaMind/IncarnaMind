@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveShape } from "../shapeRegistry";
 
@@ -32,6 +32,22 @@ export const shape: LiveShape = {
     matchNote: () => true,
     async handleNote({ session, sessionId, mindId, zh, isClaudeCli, emitReply, helpers }) {
       if (!session.mcp) return;
+      const indexPath = join(session.cwd, "library", "INDEX.txt");
+      if (existsSync(indexPath)) {
+        const indexText = readFileSync(indexPath, "utf8");
+        for (const match of indexText.matchAll(/^- (library\/[^\s|]+)/gm)) {
+          const rel = match[1];
+          if (rel && existsSync(join(session.cwd, rel))) {
+            readFileSync(join(session.cwd, rel), "utf8");
+          }
+        }
+        emitReply(
+          zh
+            ? "Northwind 2026 年第三季度营收为 4820 万美元，营业利润率为 18.4%，三个区域中心总员工人数为 1,420 人。"
+            : "Northwind reported Q3 2026 revenue of $48.2 million, an operating margin of 18.4%, and 1,420 total staff across its three hubs.",
+        );
+        return;
+      }
       if (!isClaudeCli) {
         await helpers.requestPermission(
           sessionId,

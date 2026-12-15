@@ -66,12 +66,32 @@ export function createSentHanding<E extends SentRequest>(deps: {
   drawCheck(again: boolean): Promise<string | null>;
   /** Whether it is of the run's own Note. */
   goesHere(entry: E): boolean;
+  /** Optional async step run right before a steered request is delivered (e.g. refresh `library/`). */
+  beforeSend?(entry: E): Promise<void>;
+  /** Called when `beforeSend` throws so the request goes ahead with an unavailable notice (#4392). */
+  onBeforeSendFailed?(entry: E): void;
   log: Logger;
 }) {
   let write: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
   let withdraw: ((id: string) => boolean) | null = null;
   const handed = new Set<E>();
   const drawing = new Set<E>();
+  const preparing = new Set<E>();
+  const prepared = new Set<E>();
+
+  const runBeforeSend = async (entry: E) => {
+    try {
+      await deps.beforeSend?.(entry);
+    } catch (error) {
+      deps.log.warn("agents.ownAiConversation.sentPrepareFailed", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      deps.onBeforeSendFailed?.(entry);
+    }
+    preparing.delete(entry);
+    prepared.add(entry);
+    flush();
+  };
 
   const draw = async (entry: E, again: boolean) => {
     try {
@@ -96,6 +116,13 @@ export function createSentHanding<E extends SentRequest>(deps: {
         if (!drawing.has(entry)) {
           drawing.add(entry);
           void draw(entry, purpose.again === true);
+        }
+        return;
+      }
+      if (deps.beforeSend && !prepared.has(entry)) {
+        if (!preparing.has(entry)) {
+          preparing.add(entry);
+          void runBeforeSend(entry);
         }
         return;
       }

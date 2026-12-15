@@ -108,6 +108,7 @@ export const messages = {
   "noteColumn.reading.some": "完整阅读 {read}/{total} 个文档",
   "noteColumn.reading.unreadableOnly.one": "1 个文档无法读取",
   "noteColumn.reading.unreadableOnly.other": "{count} 个文档无法读取",
+  "noteColumn.reading.unknown": "无法确定读取了哪些文档",
   "noteColumn.reading.untouched": "{count} 个未读",
   "noteColumn.reading.viaCode": "通过分析",
   "noteColumn.readingDocs": "正在读 {count} 个文档",

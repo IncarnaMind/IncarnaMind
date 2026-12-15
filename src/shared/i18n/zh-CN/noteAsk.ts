@@ -171,6 +171,8 @@ export const messages = {
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",
   "noteAsk.problem.compaction": "{agent} 压缩这篇笔记的对话十分钟仍未完成，已停止。",
   "noteAsk.problem.failed": "{agent} 未完成就停止了。",
+  "noteAsk.problem.files-unavailable":
+    "IncarnaMind 无法将你的文档放入这个对话的文件夹，{agent} 在没有这些文档的情况下作答。",
   "noteAsk.problem.folder": "IncarnaMind 无法为这个对话创建文件夹，没有发送任何内容。",
   "noteAsk.problem.isolation": "{agent} 带有你所在组织设置的钩子或插件，无法在这里运行。",
   "noteAsk.problem.kept-yours":

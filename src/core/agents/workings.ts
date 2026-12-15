@@ -471,7 +471,7 @@ function workedRun(
  */
 export function workedFrom(
   given: unknown,
-  citationOf: (cite: string) => Citation | null,
+  citationOf: (cite: unknown) => Citation | null,
   withVerdict: readonly Citation[] = [],
 ): { ok: true; worked: Worked } | { ok: false; problem: string } {
   const working = fields(given);
@@ -493,7 +493,7 @@ export function workedFrom(
         : words(input.value)
           ? Number(input.value)
           : NaN;
-    const citation = citationOf(words(input.cite));
+    const citation = citationOf(typeof input.cite === "string" ? words(input.cite) : input.cite);
     if (!Number.isFinite(value)) {
       problems.push(`${name}: give its value as a plain number`);
       return [];

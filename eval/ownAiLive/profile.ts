@@ -88,6 +88,7 @@ interface ProfileArgs {
   workbookCells?: (100 | 500)[];
   firstDraws?: number[];
   firstDrawFirstSessionOnly?: boolean;
+  conversationFiles?: boolean;
   workbookCols?: number;
   docCounts?: number[];
   questions?: number;
@@ -272,6 +273,8 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
       out.firstDraws = parsed;
     } else if (arg === "--first-draw-first-session-only") {
       out.firstDrawFirstSessionOnly = true;
+    } else if (arg === "--conversation-files") {
+      out.conversationFiles = true;
     } else if (arg === "--cols") {
       const n = Number(next().trim());
       if (!Number.isInteger(n) || n < 1) {
@@ -1446,6 +1449,7 @@ async function main() {
         `  --shapes <list>     Comma-separated shapes: ${allShapeNames} (default: ${defaultShapeNames})`,
         "  --first-draw <list> Comma-separated first-draw sentence cap(s) for check-one / check-large (e.g. 3,2,1)",
         "  --first-draw-first-session-only  Limit the small first draw to the first arriving session only (default: off)",
+        "  --conversation-files  Mirror reachable Documents and other Notes into library/ instead of reading Tools",
         "  --docs <n[,n...]>   Document counts for scalable Library shapes (e.g. 200 or 2000,10000)",
         "  --questions <n>     Questions per direction for multi-question shapes (e.g. 5 or 10)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
@@ -1626,6 +1630,7 @@ async function main() {
           hostOpts.sourceOnlyReason ?? "This shape requires source mode (omit --app).",
         );
       }
+      const useConversationFiles = hostOpts.conversationFiles ?? args.conversationFiles;
       if (args.appPath && !hostOpts.sourceOnly) {
         return openAppHost({
           appPath: args.appPath,
@@ -1634,6 +1639,7 @@ async function main() {
           appHome: hostOpts.appHome,
           tapBinDir,
           tapCommand: tapShim,
+          ...(useConversationFiles ? { conversationFiles: true } : {}),
         });
       }
       return openSourceHost({
@@ -1652,6 +1658,7 @@ async function main() {
         ...(hostOpts.checkFirstDrawFirstSessionOnly !== undefined
           ? { checkFirstDrawFirstSessionOnly: hostOpts.checkFirstDrawFirstSessionOnly }
           : {}),
+        ...(useConversationFiles ? { conversationFiles: true } : {}),
         ...(hostOpts.scanScript ? { scanScript: hostOpts.scanScript } : {}),
       });
     };
@@ -1675,6 +1682,7 @@ async function main() {
         ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
         ...(args.firstDraws ? { firstDraws: args.firstDraws } : {}),
         ...(args.firstDrawFirstSessionOnly ? { firstDrawFirstSessionOnly: true } : {}),
+        ...(args.conversationFiles ? { conversationFiles: true } : {}),
         ...(args.workbookCols !== undefined ? { workbookCols: args.workbookCols } : {}),
         timeoutMs,
         startedAt,

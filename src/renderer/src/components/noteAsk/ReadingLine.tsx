@@ -12,6 +12,7 @@ import { ChevronRightLineIcon } from "../icons";
 type Translate = ReturnType<typeof useT>;
 
 function readingSummary(reading: NoteTurnReading, t: Translate): string {
+  if (reading.kind === "unknown") return t("noteColumn.reading.unknown");
   const details: string[] = [];
   if (reading.partial > 0)
     details.push(t("noteColumn.reading.partial", { count: reading.partial }));
@@ -147,6 +148,7 @@ export function ReadingLine({ reading }: { reading: NoteTurnReading | null | und
   const incomplete =
     hasUnreadDocuments(reading) ||
     (reading.kind !== "open" &&
+      reading.kind !== "unknown" &&
       (reading.total ?? 0) === 0 &&
       (reading.unreadable?.length ?? 0) > 0);
   const groups = readingGroups(reading, t);

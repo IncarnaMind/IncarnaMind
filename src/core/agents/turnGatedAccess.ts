@@ -13,6 +13,10 @@ export const createTurnGatedAccess = (
   resultBound: AgentAccess["resultBound"],
   partBound: AgentAccess["partBound"],
   allowedTools: readonly AgentToolName[] = CONVERSATION_TOOLS,
+  options?: {
+    readonly conversationFiles?: boolean;
+    readonly withheldToolRefusal?: (name: string) => string | null;
+  },
 ): AgentAccess => {
   const requireActive = (): AgentAccess => {
     const active = getActive();
@@ -26,6 +30,10 @@ export const createTurnGatedAccess = (
       if (prop === "resultBound") return getActive()?.resultBound ?? resultBound;
       if (prop === "partBound") return getActive()?.partBound ?? partBound;
       if (prop === "allowedTools") return getActive()?.allowedTools ?? allowedTools;
+      if (prop === "conversationFiles")
+        return getActive()?.conversationFiles ?? options?.conversationFiles;
+      if (prop === "withheldToolRefusal")
+        return getActive()?.withheldToolRefusal ?? options?.withheldToolRefusal;
       if (prop === "requestTrace") return () => getActive()?.requestTrace?.();
       if (prop === "then" || typeof prop === "symbol") return undefined;
       const key = prop as keyof AgentAccess;
@@ -51,6 +59,8 @@ export const createHostedStandingRefusalAccess = (
       if (prop === "resultBound") return base.resultBound;
       if (prop === "partBound") return base.partBound;
       if (prop === "allowedTools") return base.allowedTools;
+      if (prop === "conversationFiles") return base.conversationFiles;
+      if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
       if (prop === "requestTrace") return undefined;
       if (prop === "then" || typeof prop === "symbol") return undefined;
       return () => {
@@ -100,6 +110,8 @@ export const createRecheckingHostedStandingAccess = (
       if (prop === "resultBound") return base.resultBound;
       if (prop === "partBound") return base.partBound;
       if (prop === "allowedTools") return base.allowedTools;
+      if (prop === "conversationFiles") return base.conversationFiles;
+      if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
       if (prop === "requestTrace")
         return () => (settled === "outside" ? base.requestTrace?.() : undefined);
       if (prop === "then" || typeof prop === "symbol") return undefined;

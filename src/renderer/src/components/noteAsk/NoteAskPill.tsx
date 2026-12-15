@@ -315,7 +315,10 @@ export const keptLine = (
   problem: NoteTurnProblem | null,
   agent: string,
 ): string | null =>
-  problem === null || problem === "background-stopped" || problem === "stalled"
+  problem === null ||
+  problem === "background-stopped" ||
+  problem === "stalled" ||
+  problem === "files-unavailable"
     ? null
     : t("noteAsk.kept", { why: t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" }) });
 
