@@ -1455,7 +1455,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const insertTurn = (
     id: string,
     conversationId: string,
-    pairingId: string,
     mindId: string,
     mindTitle: string,
     request: string,
@@ -1472,7 +1471,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         [id, conversationId, mindId, mindTitle, request, selection, purposeJson, outcome, at, at],
       );
       touchNote(conversationId, mindId, mindTitle, at);
-      activeNoteConversation.set(db, options.newId, at, pairingId, conversationId);
     });
 
   /** Whether the conversation had a request before this one: its agent then holds it to resume. */
@@ -2003,7 +2001,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       insertTurn(
         turnId,
         conversationId,
-        pairing.id,
         heldMindId,
         noteTitle,
         turnRequest,
@@ -2154,7 +2151,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       insertTurn(
         turnId,
         conversation.id,
-        targetPairing.id,
         mindId,
         noteTitle,
         request,
@@ -2328,7 +2324,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     insertTurn(
       turnId,
       conversation.id,
-      pairing.id,
       mindId,
       noteTitle,
       turnRequest,
