@@ -29,6 +29,8 @@ export interface ConversationFilesEvictOptions {
   readonly isProtected?: (conversationKey: string) => boolean;
   /** Called after a conversation's mirrored files are cleanly removed so core can drop cached plans. */
   readonly onEvicted?: (conversationKey: string) => void;
+  /** When false (switch off), do not log ambiguous unverified folders on sweep (#4392). */
+  readonly logAmbiguousOrphans?: boolean;
 }
 
 /** Default retention bounds for mirrored per-conversation Library files (#4392). */

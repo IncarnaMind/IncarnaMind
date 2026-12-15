@@ -11,7 +11,7 @@ import type { RecordedConversationDir } from "./conversationFilesState";
 
 const FALLBACK_DIR_PATTERN = new RegExp(`^${CONVERSATION_LIBRARY_FALLBACK_DIR}-\\d+$`);
 
-const isCandidateMirroredDir = (name: string): boolean =>
+export const isCandidateMirroredDir = (name: string): boolean =>
   name === CONVERSATION_LIBRARY_DIR ||
   name === CONVERSATION_LIBRARY_FALLBACK_DIR ||
   FALLBACK_DIR_PATTERN.test(name);
@@ -154,10 +154,11 @@ export async function removeOwnedSubfolder(
     if (code === "ENOENT" || code === "ENOTDIR") return "already-absent";
     throw error;
   }
-  if (info.isSymbolicLink() || !info.isDirectory()) {
+  if (info.isSymbolicLink()) {
     await unlink(target);
     return "removed";
   }
+  if (!info.isDirectory()) return "skipped";
   const realTarget = await realpath(target);
   if (!isStrictlyInside(realFolder, realTarget)) return "skipped";
   await rm(target, { recursive: true, force: true });
@@ -183,7 +184,7 @@ export async function removeManifestFile(folder: string): Promise<void> {
 }
 
 export type ManifestLookupResult =
-  | { readonly kind: "ok"; readonly libraryDir: string }
+  | { readonly kind: "ok"; readonly libraryDir: string; readonly verifiedForUnrecorded?: boolean }
   | { readonly kind: "missing" | "invalid" | "error" };
 
 /**
@@ -201,6 +202,7 @@ export async function removeMirroredFolder(
     readonly manifestOnly?: boolean;
     readonly shouldAbort?: () => boolean;
     readonly loggedUnverifiedFolders?: Set<string>;
+    readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
   },
 ): Promise<MirrorRemovalResult> {
@@ -233,7 +235,11 @@ export async function removeMirroredFolder(
       ? recorded.libraryDir
       : null;
   const manifest = await readManifest(folder);
-  const manifestOwned = manifest.kind === "ok" ? manifest.libraryDir : null;
+  const manifestOwned =
+    manifest.kind === "ok" &&
+    (recordedOwned === manifest.libraryDir || manifest.verifiedForUnrecorded === true)
+      ? manifest.libraryDir
+      : null;
   if (options?.shouldAbort?.()) return "skipped";
   const visited = new Set<string>();
   let anyRemoved = false;
@@ -247,7 +253,7 @@ export async function removeMirroredFolder(
     else if (outcome === "skipped") anySkipped = true;
   }
   let sawUnverified = false;
-  if (!options?.manifestOnly) {
+  if (!options?.manifestOnly && options?.logAmbiguousOrphans !== false) {
     const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;

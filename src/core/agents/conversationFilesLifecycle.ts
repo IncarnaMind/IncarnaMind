@@ -81,6 +81,7 @@ export function createCoreConversationFilesLifecycle(
             protectKeys,
             isProtected: (key) => ownAiConversations.activeConversationIds().has(key),
             onEvicted,
+            logAmbiguousOrphans: enabled,
           });
           await retryPendingRevokes();
         } catch (error) {
