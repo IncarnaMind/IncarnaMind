@@ -11,6 +11,7 @@ export interface CoreConversationFilesSweepOptions {
   readonly nowMs?: () => number;
   readonly onEvicted?: (conversationId: string) => void;
   readonly isPairingConsented?: (pairingId: string) => boolean;
+  readonly clearOnDataFlows?: boolean;
 }
 
 /**
@@ -39,6 +40,7 @@ export function createCoreConversationFilesLifecycle(
   const revoking = new Set<string>();
   const pendingRevokeClear = new Set<string>();
   const store = sweepOptions?.store;
+  const clearOnDataFlows = sweepOptions?.clearOnDataFlows ?? enabled;
 
   const retryPendingRevokes = async (): Promise<void> => {
     if (!enabled || pendingRevokeClear.size === 0 || lifetime.aborted) return;
@@ -123,7 +125,7 @@ export function createCoreConversationFilesLifecycle(
           continue;
         }
         void ownAiConversations.stopPairing(pairingId, {
-          skipFilesClear: revoking.has(pairingId),
+          skipFilesClear: !clearOnDataFlows || revoking.has(pairingId),
         });
       }
     },
@@ -194,6 +196,7 @@ export function wireCoreConversationFilesLifecycle<
   TService,
 >(deps: {
   readonly enabled: boolean;
+  readonly clearOnDataFlows?: boolean;
   readonly ownAiConversations: Parameters<typeof createCoreConversationFilesLifecycle>[1];
   readonly agents: {
     recordFilesClearFailed(pairingId: string): void;
@@ -217,6 +220,7 @@ export function wireCoreConversationFilesLifecycle<
       store: deps.store,
       nowMs: deps.nowMs,
       onEvicted: deps.forgetPlan,
+      clearOnDataFlows: deps.clearOnDataFlows,
       isPairingConsented: (id) => {
         const pairing = deps.agents.settings().pairings.find((each) => each.id === id);
         return Boolean(pairing && deps.consent.allows("hosted-agents", deps.serviceOf(pairing)));
