@@ -2037,8 +2037,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
   resultBound?(pairingId: string): ResultBound;
   /**
-   * The most UTF-8 bytes a Transcript put into a Write notes request takes (#4341); undefined: it
-   * goes when `resultBound` holds it whole.
+   * Exclusive UTF-8 byte limit that a Transcript put into a Write notes request stays strictly
+   * under (#4341); undefined: it goes when `resultBound` holds it whole.
    */
   transcriptPreloadBytes?(pairingId: string): number | undefined;
   /**
