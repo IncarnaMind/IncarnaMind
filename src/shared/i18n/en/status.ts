@@ -15,8 +15,8 @@ export const messages = {
   "status.planLimit.unnamed.until": "Your plan’s limit is reached until {time}",
   "status.planLimit.until": "Your {plan} plan’s limit is reached until {time}",
 
-  "status.processing.one": "Processing 1 Document…",
-  "status.processing.other": "Processing {count} Documents…",
+  "status.processing.one": "Reading 1 Document…",
+  "status.processing.other": "Reading {count} Documents…",
   "status.rateLimited": "Rate limit reached · resumes at {time}",
   "status.readingPaused": "Reading paused while recording",
   "status.readingPaused.full": "Paused while recording: Documents are read after the meeting.",

@@ -3615,7 +3615,7 @@
   .note-ask-scope-chip {
     flex: 0 1 auto;
     min-width: 0;
-    max-width: min(180px, 50%);
+    max-width: min(180px, 100%);
     gap: 5px;
     color: var(--color-ink);
     &[data-walled] {
@@ -3743,7 +3743,6 @@
     border-radius: 14px;
     background: var(--color-ink);
     color: var(--color-on-primary);
-    transition: background-color 80ms ease-out;
     &::after {
       content: "";
       position: absolute;
@@ -3757,8 +3756,8 @@
       transform: scale(0.98);
     }
     &:disabled {
-      background: var(--color-frame);
-      color: var(--color-ink-placeholder);
+      background: var(--color-chip);
+      color: var(--color-ink-meta);
       cursor: default;
     }
   }
