@@ -1216,7 +1216,7 @@ function MindEditorView({
         icon: <ExplainIcon />,
         available,
         // Answered in the assistant, with the selection as a chip: the Note is left as it is (#2348).
-        run: (current) => void explainSelection(current, mindId, doc),
+        run: (current) => void explainSelection(current, mindId),
       },
       {
         id: "check-anyway",

@@ -201,7 +201,7 @@ export function Workbench({
         <UndoPill />
         {panelAllowed && pill && <AskPill />}
       </div>
-      {!panelAllowed || quiet || dock === "float" ? null : folded ? (
+      {quiet || dock === "float" ? null : folded ? (
         <div aria-hidden="true" className="workbench-gap" />
       ) : (
         <ResizeRod

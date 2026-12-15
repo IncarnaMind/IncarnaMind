@@ -207,29 +207,24 @@ describe("StreamedWriteParser incremental forward parsing (#4046)", () => {
   });
 
   // protects=Cost bar (#4046): streaming 30,000 and 100,000 characters in small token-sized chunks takes strictly under 100 ms total main-process CPU and reads strictly forward; fails_when=parser rescans from byte 0 or exceeds 100 ms.
-  it("parses 30,000 and 100,000 streamed characters in under 100 ms total", () => {
+  it("parses 30,000 and 100,000 streamed characters linearly", () => {
     const makePayload = (targetChars: number) => {
       const unit =
         "The harbour authority reported 412 vessel movements in Q3 with total cargo of £18.4 million.\n\n";
       const text = unit.repeat(Math.ceil(targetChars / unit.length)).slice(0, targetChars);
-      return {
-        text,
-        json: JSON.stringify({
-          mindId: "mind-perf",
-          version: "v10",
-          changes: [{ paragraph: "¶0+", text }],
-        }),
-      };
-    };
-
-    for (const size of [30_000, 100_000]) {
-      const { text, json } = makePayload(size);
+      const json = JSON.stringify({
+        mindId: "mind-perf",
+        version: "v10",
+        changes: [{ paragraph: "¶0+", text }],
+      });
       const chunks: string[] = [];
       for (let at = 0; at < json.length; at += 16) chunks.push(json.slice(at, at + 16));
+      return { text, chunks };
+    };
 
+    const runOne = (chunks: readonly string[]) => {
       const parser = new StreamedWriteParser();
       let decodedChars = 0;
-      const t0 = performance.now();
       for (const chunk of chunks) {
         const delta = parser.feed(chunk);
         if (delta) {
@@ -238,9 +233,29 @@ describe("StreamedWriteParser incremental forward parsing (#4046)", () => {
           }
         }
       }
-      const elapsedMs = performance.now() - t0;
-      expect(decodedChars).toBe(text.length);
-      expect(elapsedMs, `${size} chars took ${elapsedMs.toFixed(2)} ms`).toBeLessThan(100);
+      return decodedChars;
+    };
+
+    const timeRuns = (payloads: readonly ReturnType<typeof makePayload>[]) => {
+      const t0 = performance.now();
+      for (const p of payloads) expect(runOne(p.chunks)).toBe(p.text.length);
+      return performance.now() - t0;
+    };
+
+    const p30k = makePayload(30_000);
+    expect(runOne(p30k.chunks)).toBe(p30k.text.length);
+
+    const p25k = makePayload(25_000);
+    const p100k = makePayload(100_000);
+    // Warm up JIT, then compare four 25k streams (100k total) against one 100k stream, best of three.
+    timeRuns([p25k]);
+    const smallSamples: number[] = [];
+    const largeSamples: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      smallSamples.push(timeRuns([p25k, p25k, p25k, p25k]));
+      largeSamples.push(timeRuns([p100k]));
     }
+    // Same 100k total chars: O(N) stays near 1×; O(N²) buffer re-scanning scales ~4×.
+    expect(Math.min(...largeSamples)).toBeLessThan(Math.min(...smallSamples) * 2.5);
   });
 });

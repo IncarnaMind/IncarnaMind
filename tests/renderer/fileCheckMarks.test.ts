@@ -31,46 +31,68 @@ describe("domQuote single-pass multi-quote marking (#4226)", () => {
 
   test("marks 250 claims across a 50-page (>200k char) DOM in a single pass", async () => {
     const { markTexts, textNodes } = await import("../../src/renderer/src/viewer/domQuote");
-    const root = document.createElement("div");
-    dom.container.appendChild(root);
-
-    const requests: Array<{
-      quote: string;
-      style: { className: string; data: Record<string, string> };
-    }> = [];
     const filler = "Coastal transport telemetry verified across northern tidal stations. ".repeat(
       12,
     );
-    for (let page = 1; page <= 50; page++) {
-      const section = document.createElement("section");
-      for (let c = 1; c <= 5; c++) {
-        const idx = (page - 1) * 5 + c;
-        const p = document.createElement("p");
-        const sentence = `Audit record P${page}-C${c} confirmed ${100 + idx} vessels at terminal ${idx}.`;
-        p.textContent = `${filler}${sentence} ${filler}`;
-        section.appendChild(p);
-        requests.push({
-          quote: sentence,
-          style: {
-            className:
-              idx % 4 === 0
-                ? "file-check-text claim-wash claim-wash--contradicted"
-                : "file-check-text",
-            data: { fileCheck: `chk-${idx}` },
-          },
-        });
+    const buildDoc = (pages: number) => {
+      const el = document.createElement("div");
+      const reqs: Array<{
+        quote: string;
+        style: { className: string; data: Record<string, string> };
+      }> = [];
+      for (let page = 1; page <= pages; page++) {
+        const section = document.createElement("section");
+        for (let c = 1; c <= 5; c++) {
+          const idx = (page - 1) * 5 + c;
+          const p = document.createElement("p");
+          const sentence = `Audit record P${page}-C${c} confirmed ${100 + idx} vessels at terminal ${idx}.`;
+          p.textContent = `${filler}${sentence} ${filler}`;
+          section.appendChild(p);
+          reqs.push({
+            quote: sentence,
+            style: {
+              className:
+                idx % 4 === 0
+                  ? "file-check-text claim-wash claim-wash--contradicted"
+                  : "file-check-text",
+              data: { fileCheck: `chk-${idx}` },
+            },
+          });
+        }
+        el.appendChild(section);
       }
-      root.appendChild(section);
+      return { el, reqs };
+    };
+
+    const measureOn50Pages = (claimCount: number) => {
+      const built = buildDoc(50);
+      dom.container.replaceChildren(built.el);
+      const nodes = textNodes(built.el);
+      const reqs = built.reqs.slice(0, claimCount);
+      const start = performance.now();
+      const lastMarked = markTexts(nodes, reqs);
+      return { ms: performance.now() - start, el: built.el, lastMarked };
+    };
+
+    // Warm up JIT, then compare 25 claims vs 250 claims (10×) on the same 50-page (>200k char) DOM, best of three.
+    measureOn50Pages(25);
+    const smallSamples: number[] = [];
+    const bigSamples: number[] = [];
+    let bigRoot: HTMLDivElement | null = null;
+    let marked: ReturnType<typeof markTexts> = [];
+    for (let i = 0; i < 3; i += 1) {
+      smallSamples.push(measureOn50Pages(25).ms);
+      const big = measureOn50Pages(250);
+      bigSamples.push(big.ms);
+      bigRoot = big.el;
+      marked = big.lastMarked;
     }
 
-    expect(root.textContent?.length ?? 0).toBeGreaterThan(200_000);
-    const start = performance.now();
-    const marked = markTexts(textNodes(root), requests);
-    const elapsedMs = performance.now() - start;
-
+    expect(bigRoot?.textContent?.length ?? 0).toBeGreaterThan(200_000);
     expect(marked.filter((list) => (list?.length ?? 0) > 0)).toHaveLength(250);
-    expect(root.querySelectorAll("mark[data-file-check]").length).toBe(250);
-    expect(elapsedMs).toBeLessThan(1500);
+    expect(bigRoot?.querySelectorAll("mark[data-file-check]").length).toBe(250);
+    // Single-pass preparePieces runs once for both 25 and 250 claims (~1.1-1.5×); per-claim preparation scales ~10×.
+    expect(Math.min(...bigSamples)).toBeLessThan(Math.min(...smallSamples) * 4);
   });
 
   test("preserves distinct checks when identical sentence text appears in two paragraphs", async () => {

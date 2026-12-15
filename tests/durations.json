@@ -1099,7 +1099,6 @@
   "tests/renderer/errorDetails.test.ts": 0.1,
   "tests/renderer/errors.test.ts": 0,
   "tests/renderer/estimateSource.test.ts": 0.1,
-  "tests/renderer/explainQueue.test.ts": 0,
   "tests/renderer/exportChecks.test.ts": 0,
   "tests/renderer/fieldMode.test.ts": 0,
   "tests/renderer/figureActions.test.ts": 1.8,

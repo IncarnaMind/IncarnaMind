@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TypingTextarea } from "../components/TypingTextarea";
 import { useT } from "../i18n";
+import { focusNow } from "./footnoteSchema";
 import { MATH_TYPES } from "./noteSchema";
 import { Popover } from "./Popover";
 
@@ -169,23 +170,21 @@ export function MathEditor({
 
   const finish = (value: string, refocus: boolean) => {
     const node = mathAt(editor.state.doc, position.pos);
+    if (refocus) focusNow(editor);
     close.current();
     if (!node) return;
     const at = position.pos;
-    const chain = refocus ? editor.chain().focus() : editor.chain();
     if (!value.trim()) {
-      if (node.type.name === "blockMath") chain.deleteBlock(at).run();
-      else chain.deleteInlineMath({ pos: at }).run();
+      if (node.type.name === "blockMath") editor.commands.deleteBlock(at);
+      else editor.commands.deleteInlineMath({ pos: at });
       return;
     }
     if (value !== node.attrs.latex) write(value);
     if (refocus) {
-      chain
-        .command(({ tr }) => {
-          tr.setSelection(Selection.near(tr.doc.resolve(at + node.nodeSize)));
-          return true;
-        })
-        .run();
+      editor.commands.command(({ tr }) => {
+        tr.setSelection(Selection.near(tr.doc.resolve(at + node.nodeSize)));
+        return true;
+      });
     }
   };
 
