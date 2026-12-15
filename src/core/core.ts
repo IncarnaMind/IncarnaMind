@@ -703,6 +703,8 @@ export interface Core extends CoreApi, CoreEventSource {
   dropLayout(windowId: string): void;
   /** The computer woke: a Meeting the sleep stopped records again, the sleep marked as a gap. */
   systemAwake(): void;
+  /** Re-checks watched Linked folders and single-file folders for any missed OS watch events (#4407). */
+  checkWatchedFolders(): void;
   /**
    * One of the host's windows makes this call. The host says so before every call it serves,
    * naming the window by a key of its own: that is how the core learns which window holds what.
@@ -11455,7 +11457,9 @@ export function createCore(adapters: CoreAdapters): Core {
       meetings.awake();
       calendars.awake();
       meetingOffers.refresh();
+      documents.linkedFolders.checkWatchedFolders();
     },
+    checkWatchedFolders: () => documents.linkedFolders.checkWatchedFolders(),
     windowCalled: (window, method, input) => windows.called(window, method, input),
     windowGone: (window) => windows.gone(window),
     windowReloaded: (window) => windows.reloaded(window),
