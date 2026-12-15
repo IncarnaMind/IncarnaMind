@@ -144,7 +144,6 @@ import { dispatchNarrowOwnAiCheck } from "./answers/checks/checkAnywayPolicy";
 import { createCheckItems } from "./answers/checks/checkItems";
 import { chosenScopeAccess } from "./answers/checks/chosenScopeReach";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
-import { figuresInMind } from "./answers/checks/figureOccurrences";
 import {
   checkedVersionOf,
   createFileChecks,
@@ -154,6 +153,7 @@ import {
 import { createFileCheckTargets, exportCheckCommentsOf } from "./answers/checks/fileCheckTargets";
 import { createFileShapes } from "./answers/checks/fileShapes";
 import { outsideCheckAccess } from "./answers/checks/outsideCheckAccess";
+import { createFigureScheduleReader } from "./answers/checks/readFigureSchedule";
 import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
 import { checkedSentences, keepsAView } from "./answers/checks/sentences";
@@ -192,7 +192,6 @@ import {
   type AgentClientId,
   type AgentOpened,
   type AgentPairing,
-  ANALYSIS_TABLE_ATTRIBUTE,
   type AnnotationColour,
   type AnswerPlace,
   BLOCK_ID_ATTRIBUTE,
@@ -374,7 +373,6 @@ import { createExportLedger, ownFileOf } from "./exports/ledger";
 import { isPictureFile, renderMarkdown } from "./exports/markdown";
 import { setTextOnlyDocuments, textOnlyDocuments } from "./exports/sharedPictures";
 import { writeXlsx } from "./exports/xlsx";
-import { figureSchedule } from "./figureSchedule";
 import { createFileLock } from "./fileLock";
 import { freeFileName, safeFileName, writeNewFile } from "./fileNames";
 import { createFirstRun } from "./firstRun";
@@ -3490,91 +3488,20 @@ export function createCore(adapters: CoreAdapters): Core {
       documents.pageTexts(documentId, contentHash, from, to),
   };
 
-  const wallFigureWritingFor = (
-    mindId: string,
-    knownDocs?: readonly { id: string; contentHash: string }[],
-  ) => {
-    if (!hasWallOutside(mindId)) return null;
-    const { language } = settings.get();
-    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
-      translate(language, key, params);
-    return {
-      gate: createWallGate({
-        documents: knownDocs ?? documents.names(),
-        keptInside: (documentId) =>
-          mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
-        hasWall: true,
-      }),
-      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-      partsSeparator: t("export.parts.separator"),
-    };
-  };
-  const gatedAutoTitle = (mind: Mind): string => {
-    if (mind.title !== "" || mind.autoTitle === "") return mind.autoTitle;
-    const wallWriting = wallFigureWritingFor(mind.id);
-    if (!wallWriting) return mind.autoTitle;
-    return content.peek(mind.id, (fragment) =>
-      firstLineOf(fragment, {
-        figureText: (element) => gatedFigureText(element, wallWriting),
-      }),
-    );
-  };
-
-  function readFigureSchedule(
-    mindId: string,
-    known?: {
-      documents: readonly { id: string; contentHash: string }[];
-      libraryVersion: string | (() => string | null | undefined) | null;
-    },
-  ) {
-    const mind = minds.get(mindId);
-    const scope = content.readSettings(mind.id, mindScopeIn);
-    const language = settings.get().language;
-    return content.read(mind.id, (blocks) => {
-      const hasFigures =
-        figuresInMind(blocks).length > 0 ||
-        blocks
-          .toArray()
-          .some(
-            (b) =>
-              b instanceof Y.XmlElement &&
-              b.nodeName === "table" &&
-              b.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null,
-          );
-      const wallWriting =
-        mind.title === "" && mind.autoTitle !== ""
-          ? wallFigureWritingFor(mind.id, known?.documents)
-          : null;
-      const resolvedTitle =
-        wallWriting && mind.title === ""
-          ? mind.autoTitle !== ""
-            ? firstLineOf(blocks, {
-                figureText: (element) => gatedFigureText(element, wallWriting),
-              })
-            : ""
-          : mindName(mind);
-      const versions = !hasFigures
-        ? new Map<string, string>()
-        : known
-          ? versionsWithLibrary(known.documents, known.libraryVersion)
-          : versionsFor(mind.id);
-      return figureSchedule({
-        mindId: mind.id,
-        name: resolvedTitle || translate(language, "mind.untitled"),
-        title: resolvedTitle,
-        basis: fingerprintOfBlocks(blocks),
-        blocks,
-        versions,
-        folderId: mind.folderId,
-        scope,
-        personId: settings.get().user.personId,
-        language,
-        keptInside: (documentId) =>
-          mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? documentId),
-        documents: scheduleDocuments,
-      });
-    });
-  }
+  const { gatedAutoTitle, readFigureSchedule } = createFigureScheduleReader({
+    hasWallOutside,
+    mayRecheckIn,
+    walledFolderName,
+    documentNames: () => documents.names(),
+    getMind: (id) => minds.get(id),
+    readMindScope: (id) => content.readSettings(id, mindScopeIn),
+    language: () => settings.get().language,
+    personId: () => settings.get().user.personId,
+    peekBlocks: (id, fn) => content.peek(id, fn),
+    readBlocks: (id, fn) => content.read(id, fn),
+    versionsFor,
+    scheduleDocuments,
+  });
 
   /**
    * The Library's lists as an outside agent may count them (#3363): its Documents, its Folders and

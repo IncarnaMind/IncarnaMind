@@ -68,7 +68,6 @@ import type {
   KeptCitationText,
   OwnFile,
   PassageSearchResult,
-  ProviderErrorKind,
   ScannedQuote,
   ScannedQuoteInput,
   ScannedText,
@@ -84,17 +83,16 @@ import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { Folders } from "../folders";
 import { ORGANIZE_PASSAGES, ROUTING_PAGES } from "../library/excerpt";
 import { referenceOf, writeFileReference } from "../referenceRecords/store";
-import { foundSourceOf } from "../sources/store";
 import type { Database, SqlValue } from "../storage";
-import { tagsOfDocument } from "../tags";
 import { arrivalPlace, markArrived } from "../tags/held";
 import type { StoredTaggingState } from "../tags/tagger";
 import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
 import { checkKeywordSearch } from "./checkSearch";
 import { isPlaceholderDate } from "./creationDate";
+import { createDocumentMapper } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
-import { fileCreatedAt, parseFileProperties, storedFileProperties } from "./fileProperties";
+import { storedFileProperties } from "./fileProperties";
 import {
   DOCUMENT_EXTENSIONS,
   fileIdentity,
@@ -169,12 +167,7 @@ import {
 } from "./search";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
-import {
-  type CheckRecordDocument,
-  type DocumentSideTables,
-  listCheckRecordDocuments,
-  loadDocumentSides,
-} from "./sideTables";
+import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
@@ -184,7 +177,7 @@ import { createVectorIndex } from "./vectors";
 import type { WatchFolder } from "./watcher";
 import type { SnapshotFile } from "./web";
 import { pictureProblem } from "./web/pictures";
-import { currentLookHash, lookName, showsPicture, webPageInfo } from "./web/store";
+import { currentLookHash, lookName, showsPicture } from "./web/store";
 
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 200;
@@ -797,127 +790,20 @@ export function createDocuments(options: DocumentsOptions) {
     return row.status as DocumentStatus;
   };
 
-  /** The Mind a file was last imported as, still there (#720). */
-  const importedMindOf = (documentId: string): string | null =>
-    db.get<{ mind_id: string }>(
-      `SELECT p.mind_id FROM word_packages p JOIN minds m ON m.id = p.mind_id
-       WHERE p.document_id = ? AND p.deleted_at IS NULL AND m.deleted_at IS NULL
-       ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1`,
-      [documentId],
-    )?.mind_id ?? null;
-
-  const handedByOf = (documentId: string): string | null =>
-    db.get<{ agent: string }>(
-      `SELECT agent FROM agent_files WHERE document_id = ? AND deleted_at IS NULL
-       ORDER BY created_at, rowid LIMIT 1`,
-      [documentId],
-    )?.agent ?? null;
-
-  // A damaged `unread_parts` is said once for each Document: a list reads every Document again
-  // and again, and the log would fill with the same line.
-  const loggedUnreadParts = new Set<string>();
-  const loggedSpeakers = new Set<string>();
-  const toDocument = (row: DocumentRow, sides?: DocumentSideTables): Document => {
-    const unreadParts = parseUnreadParts(row.unread_parts);
-    const unreadPartsUnknown = row.unread_parts !== null && unreadParts === null;
-    if (unreadPartsUnknown && !loggedUnreadParts.has(row.id)) {
-      loggedUnreadParts.add(row.id);
-      log.warn("documents.unreadPartsUnreadable", { documentId: row.id });
-    }
-    const speakers =
-      row.speakers === null ? { speakers: null, dropped: 0 } : readStoredSpeakers(row.speakers);
-    if (speakers.dropped > 0 && !loggedSpeakers.has(row.id)) {
-      loggedSpeakers.add(row.id);
-      log.warn("documents.speakersUnreadable", { documentId: row.id, dropped: speakers.dropped });
-    }
-    const tagging = taggingOf(row.status, row.tagging_status, headOf(row) !== null);
-    const status = statusOf(row);
-    const failed = status === "failed";
-    return {
-      id: row.id,
-      name: row.name,
-      kind: row.kind as DocumentKind,
-      contentHash: row.content_hash,
-      path: row.path,
-      fileStatus: row.file_status as DocumentFileStatus,
-      keptByApp: row.source_kind === "data-folder",
-      linkedFolderId: row.linked_folder_id,
-      size: row.size,
-      pageCount: row.page_count,
-      status,
-      progress: status === "embedding" ? progressOf(row) : null,
-      scan:
-        status === "extracting" || status === "queued" ? (scanProgress.get(row.id) ?? null) : null,
-      failure: failed
-        ? {
-            ...failureOfStored(row.failure_reason),
-            message: row.failure_message ?? "",
-            ...(row.failure_reason === "pages-unread"
-              ? { pages: unreadPages(row) }
-              : row.failure_reason === "forms-unread"
-                ? (() => {
-                    const pages = unreadPages(row);
-                    return pages.length > 0 ? { pages } : {};
-                  })()
-                : {}),
-          }
-        : null,
-      unreadParts,
-      unreadPartsUnknown,
-      readHiddenSheets: row.read_hidden_sheets === 1,
-      folderId: row.folder_id,
-      tags: sides ? (sides.tags.get(row.id) ?? []) : tagsOfDocument(db, row.id),
-      tagging,
-      // Why it failed, or why it waits when that is worth saying (a plan's or a rate limit).
-      taggingError:
-        tagging === "failed" || (tagging === "waiting-for-provider" && row.tagging_error_kind)
-          ? {
-              kind: (row.tagging_error_kind ?? "unknown") as ProviderErrorKind,
-              message: row.tagging_error_message ?? "",
-              ...(row.tagging_error_resets_at !== null && {
-                resetsAt: row.tagging_error_resets_at,
-              }),
-            }
-          : null,
-      creationDate:
-        row.creation_date && !isPlaceholderDate(row.creation_date) ? row.creation_date : null,
-      modifiedAt: row.file_mtime_ms === null ? null : new Date(row.file_mtime_ms).toISOString(),
-      fileCreatedAt: fileCreatedAt(row.file_created_ns),
-      properties: parseFileProperties(row.file_properties),
-      title: row.title,
-      web:
-        row.kind === "web"
-          ? sides
-            ? (sides.webPages.get(row.id) ?? null)
-            : webPageInfo(db, row.id)
-          : null,
-      reference: sides ? (sides.references.get(row.id) ?? null) : referenceOf(db, row.id),
-      ownFile: ownFileOf(row),
-      convertedFrom: row.converted_from,
-      yourNote:
-        row.your_note_mind_id === null
-          ? null
-          : { mindId: row.your_note_mind_id, snapshotAt: row.your_note_at ?? row.created_at },
-      meetingMindId: row.meeting_mind_id,
-      speakers: speakers.speakers,
-      notCited: row.not_cited === 1,
-      found: sides ? (sides.foundSources.get(row.id) ?? null) : foundSourceOf(db, row.id),
-      importedAs: sides ? (sides.importedMinds.get(row.id) ?? null) : importedMindOf(row.id),
-      handedBy: sides ? (sides.handedBy.get(row.id) ?? null) : handedByOf(row.id),
-      citedBy: row.cited_by,
-      textEncoding: row.text_encoding,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
-  };
-
-  const toDocuments = (rows: readonly DocumentRow[], allLive = false): Document[] => {
-    if (rows.length === 0) return [];
-    const [only] = rows;
-    if (rows.length === 1 && only) return [toDocument(only)];
-    const sides = loadDocumentSides(db, rows, allLive);
-    return rows.map((row) => toDocument(row, sides));
-  };
+  const { toDocument, toDocuments } = createDocumentMapper<DocumentRow>({
+    db,
+    log,
+    parseUnreadParts,
+    readStoredSpeakers,
+    taggingOf,
+    hasHead: (row) => headOf(row) !== null,
+    statusOf,
+    progressOf,
+    scanProgressOf: (documentId) => scanProgress.get(documentId) ?? null,
+    failureOfStored,
+    unreadPages,
+    ownFileOf,
+  });
 
   const find = (id: string) =>
     db.get<DocumentRow>(`SELECT ${COLUMNS} FROM documents WHERE id = ? AND deleted_at IS NULL`, [
