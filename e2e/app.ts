@@ -3789,8 +3789,10 @@ export async function focusEditor(window: Page, editor: Locator): Promise<void> 
 
 /**
  * Finds a point to click that clears a prior selection and closes any floating selection menu
- * without landing on the menu itself, an undo pill, or another control (#1741). Prefers the
- * point just beside `start`, then clear points inside the same editable surface or container.
+ * without landing on the menu itself, an undo pill, or another control (#1741). Every returned
+ * point is at least 12 px from the drag's press point `(start.x + 1, start.y)` because the editor
+ * counts presses within 10 px and half a second as one multi-click (in a table cell, a triple
+ * click turns the retry into a cell selection instead of a text drag).
  */
 async function slideSelectDismissPoint(
   line: Locator,
@@ -3798,7 +3800,7 @@ async function slideSelectDismissPoint(
 ): Promise<{ x: number; y: number } | null> {
   return line.evaluate((element, origin) => {
     const blocked =
-      '[data-testid="selection-menu"], .selection-menu-frame, [data-testid="viewer-selection-menu"], [data-testid="undo-pill"], button, a, input, textarea, [role^="menuitem"]';
+      '[data-testid="selection-menu"], .selection-menu-frame, [data-testid="viewer-selection-menu"], [data-testid="undo-pill"], button, a, input, textarea, [role^="menuitem"], [data-comment-id], [data-footnote-id], [data-citation-id]';
     const editor = element.closest('[contenteditable="true"]');
     const container =
       element.closest(
@@ -3813,7 +3815,9 @@ async function slideSelectDismissPoint(
     ]
       .map((node) => node.getBoundingClientRect())
       .find((rect) => rect.width > 0 && rect.height > 0);
-    const candidates: { x: number; y: number }[] = [{ x: origin.x - 6, y: origin.y }];
+    const pressX = origin.x + 1;
+    const pressY = origin.y;
+    const candidates: { x: number; y: number }[] = [{ x: origin.x - 12, y: origin.y }];
     if (menu) {
       candidates.push(
         { x: menu.right + 8, y: origin.y },
@@ -3826,6 +3830,7 @@ async function slideSelectDismissPoint(
     candidates.push({ x: cRect.left + 8, y: clampedY }, { x: cRect.right - 8, y: clampedY });
 
     const clearIn = (point: { x: number; y: number }, within: Element) => {
+      if (Math.hypot(point.x - pressX, point.y - pressY) < 12) return false;
       if (
         point.x < cRect.left + 2 ||
         point.x > cRect.right - 2 ||
@@ -3857,15 +3862,21 @@ export async function slideSelect(
   to?: { line: Locator; words: string },
 ): Promise<void> {
   // On a busy machine a drag can stop a letter short or auto-scroll into another paragraph; a
-  // retry clears the selection at a point outside any floating menu so the menu closes without
-  // taking a click meant for text or sending a key into an active edit (#1741).
+  // retry clears the selection at a point outside any floating menu and at least 12 px from the
+  // drag's press point (the editor counts presses within 10 px and 500 ms as one multi-click),
+  // or waits past the multi-click window instead of clicking nearer (#1741).
   let tries = 0;
   await expect(async () => {
+    let dismiss: { x: number; y: number } | null = null;
     if (tries++ > 0) {
       const prior = await wordsBox(line, words);
-      const dismiss = await slideSelectDismissPoint(line, prior.start);
-      if (dismiss) await window.mouse.click(dismiss.x, dismiss.y);
-      else await window.evaluate(() => getSelection()?.removeAllRanges());
+      dismiss = await slideSelectDismissPoint(line, prior.start);
+      if (dismiss) {
+        await window.mouse.click(dismiss.x, dismiss.y);
+      } else {
+        await window.evaluate(() => getSelection()?.removeAllRanges());
+        await window.waitForTimeout(600);
+      }
       await window.evaluate(
         () =>
           new Promise<void>((resolve) =>
@@ -3875,6 +3886,9 @@ export async function slideSelect(
     }
     const box = await wordsBox(line, words);
     const start = box.start;
+    if (dismiss && Math.hypot(dismiss.x - (start.x + 1), dismiss.y - start.y) < 12) {
+      await window.waitForTimeout(600);
+    }
     const end = to ? (await wordsBox(to.line, to.words)).end : box.end;
     await window.mouse.move(start.x - 6, start.y, { steps: 4 });
     await window.mouse.move(start.x + 1, start.y, { steps: 2 });
