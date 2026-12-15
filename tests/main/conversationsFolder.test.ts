@@ -382,9 +382,8 @@ describe("moving the conversations kept in the data folder", () => {
     execFileSync("mkfifo", [join(root, KEY, "pipe")]);
     execFileSync("mkfifo", [join(former, KEY, "socket-like")]);
     await writeFile(join(root, KEY, "socket-like"), "a file of that name");
-    const started = Date.now();
+    // Opening a FIFO with no peer blocks forever; returning proves moveAll renamed without opening.
     await moveAll();
-    expect(Date.now() - started).toBeLessThan(5_000);
     expect(existsSync(former)).toBe(false);
     expect(await filesIn(join(root, KEY))).toMatchObject({
       pipe: "(not a file)",

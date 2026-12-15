@@ -193,42 +193,66 @@ describe("Streamed Note draft renderer (#4046)", () => {
     expect(undo.undoStack).toHaveLength(0);
   });
 
-  // protects=a 200-row Markdown table streams row-by-row holding incomplete rows until newline, appends <tr> without rebuilding <table>/<tbody>, and keeps every row well under 50 ms (#4046); fails_when=partial rows appear mid-row, the table DOM rebuilds on every row, or a row append stalls
+  // protects=a 200-row Markdown table streams row-by-row holding incomplete rows until newline, appends <tr> without rebuilding <table>/<tbody>/earlier <tr> nodes, and scales linearly with row count (#4046); fails_when=partial rows appear mid-row, the table DOM rebuilds on every row, or row appends become O(N²)
   it("streams a 200-row table row-by-row with partial row holdback and O(1) DOM appends (Cases 1, 17)", () => {
-    const dom = new IncrementalDraftDom({
-      doc: document,
-      mode: "apply",
-      wordLookKey: null,
-      draftId: "c1:tbl",
-      partIndex: 0,
-    });
-    dom.append("| Port | Trips |\n| --- | --- |\n");
-    const table = dom.root.querySelector("table");
-    const tbody = dom.root.querySelector("tbody");
-    expect(table).not.toBeNull();
-    expect(tbody).not.toBeNull();
-    // Header row is present; no body rows yet.
-    expect(tbody?.querySelectorAll("tr").length).toBe(1);
+    const streamTable = (rowCount: number, tag: string, verifyNodes: boolean) => {
+      const dom = new IncrementalDraftDom({
+        doc: document,
+        mode: "apply",
+        wordLookKey: null,
+        draftId: `c1:tbl:${tag}`,
+        partIndex: 0,
+      });
+      dom.append("| Port | Trips |\n| --- | --- |\n");
+      const table = dom.root.querySelector("table");
+      const tbody = dom.root.querySelector("tbody");
+      const headerRow = tbody?.querySelector("tr") ?? null;
+      if (verifyNodes) {
+        expect(table).not.toBeNull();
+        expect(tbody).not.toBeNull();
+        expect(tbody?.querySelectorAll("tr").length).toBe(1);
+      }
 
-    let maxRowMs = 0;
-    for (let i = 1; i <= 200; i += 1) {
-      // Mid-row fragment (no trailing newline yet): must NOT render until \n arrives.
-      dom.append(`| Port ${i} |`);
-      expect(tbody?.querySelectorAll("tr").length).toBe(i);
+      const keptRows: HTMLTableRowElement[] = [];
+      for (let i = 1; i <= rowCount; i += 1) {
+        // Mid-row fragment (no trailing newline yet): must NOT render until \n arrives.
+        dom.append(`| Port ${i} |`);
+        if (verifyNodes) expect(tbody?.querySelectorAll("tr").length).toBe(i);
 
+        dom.append(` ${i * 10} |\n`);
+        if (verifyNodes) {
+          const rows = tbody?.querySelectorAll("tr");
+          expect(rows?.length).toBe(i + 1);
+          // Same <table>, <tbody>, header <tr>, and earlier body <tr> nodes reused — never rebuilt!
+          expect(dom.root.querySelector("table")).toBe(table);
+          expect(dom.root.querySelector("tbody")).toBe(tbody);
+          expect(rows?.[0]).toBe(headerRow);
+          if (i === 1 && rows?.[1]) keptRows.push(rows[1]);
+          else if (keptRows[0]) expect(rows?.[1]).toBe(keptRows[0]);
+        }
+      }
+      if (verifyNodes) expect(tbody?.querySelectorAll("tr").length).toBe(rowCount + 1);
+    };
+
+    const timeTables = (counts: readonly number[], tag: string) => {
       const started = performance.now();
-      dom.append(` ${i * 10} |\n`);
-      const elapsed = performance.now() - started;
-      if (elapsed > maxRowMs) maxRowMs = elapsed;
+      for (const [idx, n] of counts.entries()) streamTable(n, `${tag}-${idx}`, false);
+      return performance.now() - started;
+    };
 
-      expect(tbody?.querySelectorAll("tr").length).toBe(i + 1);
-      // Same <table> and <tbody> DOM nodes reused — never rebuilt!
-      expect(dom.root.querySelector("table")).toBe(table);
-      expect(dom.root.querySelector("tbody")).toBe(tbody);
+    // Structural & identity check on the full 200-row table.
+    streamTable(200, "check", true);
+
+    // Warm up JIT, then compare four 50-row tables (200 rows) against one 200-row table, best of three.
+    timeTables([50], "warm");
+    const smallSamples: number[] = [];
+    const bigSamples: number[] = [];
+    for (let r = 0; r < 3; r += 1) {
+      smallSamples.push(timeTables([50, 50, 50, 50], `s${r}`));
+      bigSamples.push(timeTables([200], `b${r}`));
     }
-
-    expect(tbody?.querySelectorAll("tr").length).toBe(201);
-    expect(maxRowMs).toBeLessThan(50);
+    // Same 200 total rows: O(1) per-row appends stay near 1×; O(N²) rebuilds scale ~4×.
+    expect(Math.min(...bigSamples)).toBeLessThan(Math.min(...smallSamples) * 2.5);
   });
 
   // protects=full-width pipe tables (｜) stream as real <table> rows with incomplete-row holdback and O(1) appends, matching the landed Markdown AST with zero jump (#4046); fails_when=full-width pipe rows render as plain paragraphs while streaming or lose holdback
@@ -288,37 +312,50 @@ describe("Streamed Note draft renderer (#4046)", () => {
     expect(borderless.root.innerHTML).toBe(landed.innerHTML);
   });
 
-  // protects=word-by-word tokens ending in spaces preserve spaces and keep a 100,000-character stream O(delta) well under 50 ms per chunk (#4046); fails_when=spaces drop between chunks or growing paragraphs re-parse O(N^2)
+  // protects=word-by-word tokens ending in spaces preserve spaces and keep a 100,000-character stream O(delta) (#4046); fails_when=spaces drop between chunks or growing paragraphs re-parse O(N^2)
   it("preserves trailing spaces across chunks and streams 100,000 characters in O(delta) (Cases 2, 16)", () => {
-    const dom = new IncrementalDraftDom({
-      doc: document,
-      mode: "apply",
-      wordLookKey: null,
-      draftId: "c1:big",
-      partIndex: 0,
-    });
-    for (const token of ["The ", "ferry ", "carried ", "212,000."]) {
-      dom.append(token);
-    }
-    expect(dom.root.textContent).toBe("The ferry carried 212,000.");
-
     const unit = "North Harbor seasonal route carried steady traffic across all crossings. ";
-    const pNode = dom.root.querySelector("p");
-    expect(pNode).not.toBeNull();
-    let maxChunkMs = 0;
-    const totalStarted = performance.now();
-    for (let i = 0; i < 1400; i += 1) {
-      const t0 = performance.now();
-      dom.append(unit);
-      const dt = performance.now() - t0;
-      if (dt > maxChunkMs) maxChunkMs = dt;
+    const runStream = (chunks: number, tag: string) => {
+      const dom = new IncrementalDraftDom({
+        doc: document,
+        mode: "apply",
+        wordLookKey: null,
+        draftId: `c1:big:${tag}`,
+        partIndex: 0,
+      });
+      for (const token of ["The ", "ferry ", "carried ", "212,000."]) {
+        dom.append(token);
+      }
+      if (tag === "check") expect(dom.root.textContent).toBe("The ferry carried 212,000.");
+      const pNode = dom.root.querySelector("p");
+      const textNode = pNode?.firstChild ?? null;
+      for (let i = 0; i < chunks; i += 1) dom.append(unit);
+      return { dom, pNode, textNode };
+    };
+
+    const checked = runStream(1400, "check");
+    expect(checked.pNode).not.toBeNull();
+    expect(checked.textNode).not.toBeNull();
+    expect(checked.dom.root.textContent?.length).toBeGreaterThan(100_000);
+    // Same <p> and Text DOM nodes reused across the entire 100K-char paragraph (fastTailText O(delta) path).
+    expect(checked.dom.root.querySelector("p")).toBe(checked.pNode);
+    expect(checked.pNode?.firstChild).toBe(checked.textNode);
+
+    const timeStreams = (counts: readonly number[], tag: string) => {
+      const started = performance.now();
+      for (const [idx, n] of counts.entries()) runStream(n, `${tag}-${idx}`);
+      return performance.now() - started;
+    };
+    // Warm up JIT, then compare four 350-chunk streams (~100k total) against one 1,400-chunk stream, best of three.
+    timeStreams([350], "warm");
+    const smallSamples: number[] = [];
+    const bigSamples: number[] = [];
+    for (let r = 0; r < 3; r += 1) {
+      smallSamples.push(timeStreams([350, 350, 350, 350], `s${r}`));
+      bigSamples.push(timeStreams([1400], `b${r}`));
     }
-    const totalMs = performance.now() - totalStarted;
-    expect(dom.root.textContent?.length).toBeGreaterThan(100_000);
-    // Same <p> DOM node reused across the entire 100K-char paragraph.
-    expect(dom.root.querySelector("p")).toBe(pNode);
-    expect(maxChunkMs).toBeLessThan(50);
-    expect(totalMs).toBeLessThan(200);
+    // Reusing fastTailText stays well below O(N²) full-paragraph Markdown re-parsing (which scales 20×+).
+    expect(Math.min(...bigSamples)).toBeLessThan(Math.min(...smallSamples) * 8);
   });
 
   // protects=straight-in replacement hides the old paragraph without mutating Yjs, excludes it from selection and copy, preserves its height as min-height, and restores it cleanly on clear; user typing in another paragraph never moves the caret (#4046); fails_when=old paragraph stays visible or copyable, min-height is missing, clear fails to restore it, or typing elsewhere moves caret

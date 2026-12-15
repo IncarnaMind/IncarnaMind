@@ -9,6 +9,7 @@ import {
   PROPOSAL_INSERT_MARK,
 } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
+import { focusNow } from "./footnoteSchema";
 
 /** What the selection menu's "Text ›" turns the selected Blocks into. */
 export interface TurnInto {
@@ -103,11 +104,13 @@ function turnIntoTable(editor: Editor): boolean {
       ),
     ),
   );
-  return editor.commands.command(({ tr }) => {
+  const done = editor.commands.command(({ tr }) => {
     tr.replaceWith(from, to, table.create(null, rows));
     tr.setSelection(TextSelection.near(tr.doc.resolve(from + 1)));
     return true;
   });
+  if (done) focusNow(editor);
+  return done;
 }
 
 const TEXT: TurnInto = {
@@ -206,8 +209,9 @@ export function asOwnUndoStep<T>(editor: Editor, run: () => T): T {
  * the address typed; an empty address takes the link off. One Undo step.
  */
 export function applyLink(editor: Editor, typed: string): void {
+  focusNow(editor);
   asOwnUndoStep(editor, () => {
-    const chain = editor.chain().focus();
+    const chain = editor.chain();
     if (typed.trim() === "") return chain.extendMarkRange("link").unsetLink().run();
     // Editing a link changes all of it, not just the part selected.
     if (editor.isActive("link")) chain.extendMarkRange("link");

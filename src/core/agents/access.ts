@@ -3642,6 +3642,13 @@ export function createAgentAccess(
       grant.beforeToolCall
     ) {
       await grant.beforeToolCall();
+      const writingFailure = grant.takeReplyWritingFailure?.() ?? null;
+      if (writingFailure !== null) {
+        throw new AgentRefusedError(
+          "failed",
+          t("agents.propose.previousWritingNotPlaced", { reason: writingFailure }),
+        );
+      }
     }
     const started = deps.clock();
     // A conversation's run hears the rest of a call it started through what it gave as it started.
@@ -3847,6 +3854,18 @@ export function createAgentAccess(
       if (error instanceof StoppedCall) throw error;
       const failedName = failureSummary?.() ?? "";
       const summaryField = failedName ? { summary: clip(failedName, SUMMARY_CHARS) } : {};
+      if (conversationFiles && error instanceof MindReadOnlyError) {
+        const refused = new AgentRefusedError(
+          "failed",
+          error.wording ? t(error.wording.key, error.wording.values) : error.message,
+        );
+        record("failed", {
+          problem: "failed",
+          ...(tool === "propose_changes" && { writeProblem: "failed" }),
+          ...summaryField,
+        });
+        throw refused;
+      }
       if (error instanceof AgentRefusedError) {
         if (error.disclosedDocumentIds && error.disclosedDocumentIds.length > 0) {
           recordToolDisclosure(

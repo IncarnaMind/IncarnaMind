@@ -3580,7 +3580,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     // Requests whose AI took a later one while a call of theirs still ran, and their ends.
     const closingLater = new Set<Taken>();
-    const pendingTakeEnds = new Set<Promise<void>>();
+    const pendingTurnEnds = new Set<Promise<void>>();
     const closeLater = (of: Taken) => {
       const end = of.closing;
       of.closing = null;
@@ -3618,13 +3618,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         };
         if (finishingBefore) {
           const done = finishingBefore.finally(() => {
-            pendingTakeEnds.delete(done);
+            pendingTurnEnds.delete(done);
             if (before.calls > 0) {
               before.closing = end;
               closingLater.add(before);
             } else end();
           });
-          pendingTakeEnds.add(done);
+          pendingTurnEnds.add(done);
         } else if (before.calls > 0) {
           before.closing = end;
           closingLater.add(before);
@@ -3767,6 +3767,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       resolveTarget: (targetMindId, version) =>
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
       isStopped: () => signal.aborted || over || lost !== null,
+      hasLanded: landedIn,
       keepsDoing,
       hasActiveOwn,
       tellWorking,
@@ -3843,9 +3844,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           };
           if (replyWriting.hasActiveOrPending(closing)) {
             current = null;
-            void replyWriting
+            const done = replyWriting
               .finishOnTurnEnd(closing, answered, signal.aborted || Boolean(lost))
-              .then(finish);
+              .finally(() => {
+                pendingTurnEnds.delete(done);
+                finish();
+              });
+            pendingTurnEnds.add(done);
           } else {
             finish();
           }
@@ -4732,7 +4737,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ...(trace && { requestTrace: trace.current }),
       checkRunPrefix,
       calling: (tool, starting) => {
-        const taken = current;
+        const taken =
+          (tool === "propose_changes" ? replyWriting.activeLandingTurn() : null) ?? current;
         const of = taken ?? latest;
         const startCheck = options.checkThisNote;
         const active: ActiveCall = {
@@ -5142,10 +5148,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (current && end) {
           await replyWriting.finishOnTurnEnd(current, end, signal.aborted || Boolean(lost));
         }
-        await replyWriting.waitAllPending();
-        if (pendingTakeEnds.size > 0) await Promise.all(pendingTakeEnds);
       }
     } finally {
+      if (!signal.aborted && !lost) {
+        try {
+          while (replyWriting.hasAnyPending() || pendingTurnEnds.size > 0) {
+            await replyWriting.waitAllPending();
+            if (pendingTurnEnds.size > 0) await Promise.all([...pendingTurnEnds]);
+          }
+        } catch (error) {
+          options.log.warn("agents.ownAiConversation.replyDrainFailed", {
+            conversationId: conversation.id,
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
+      }
       if (!signal.aborted && !lost && current && current.lastToldReply === "") {
         try {
           if (previewOf(current).reply.trim() !== "") flushWorking();

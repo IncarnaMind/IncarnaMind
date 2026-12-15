@@ -32,6 +32,7 @@ import {
 import { iconButtonClass } from "../components/ui";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { focusNow } from "./footnoteSchema";
 import { type Align, formatState, setAlign } from "./formatCommands";
 import { ResizeGuideOverlay } from "./TableResizeGuide";
 import { runTableAction, TABLE_ACTIONS, type TableSpot, wholeLines } from "./tableCommands";
@@ -380,21 +381,30 @@ export function TableHandles({
           t("editor.format.bold"),
           state.bold,
           BoldIcon,
-          () => editor.chain().focus().toggleBold().run(),
+          () => {
+            editor.commands.toggleBold();
+            focusNow(editor);
+          },
           keysHere("CmdOrCtrl+B"),
         )}
         {markButton(
           t("editor.format.italic"),
           state.italic,
           ItalicIcon,
-          () => editor.chain().focus().toggleItalic().run(),
+          () => {
+            editor.commands.toggleItalic();
+            focusNow(editor);
+          },
           keysHere("CmdOrCtrl+I"),
         )}
         {markButton(
           t("editor.format.code"),
           state.code,
           CodeIcon,
-          () => editor.chain().focus().toggleCode().run(),
+          () => {
+            editor.commands.toggleCode();
+            focusNow(editor);
+          },
           keysHere("CmdOrCtrl+E"),
         )}
         <button
@@ -402,7 +412,10 @@ export function TableHandles({
           aria-label={t(ALIGNS[align].label)}
           title={t(ALIGNS[align].label)}
           className={`${iconButtonClass} table-bar-button`}
-          onClick={() => setAlign(editor, align)}
+          onClick={() => {
+            setAlign(editor, align);
+            focusNow(editor);
+          }}
         >
           <AlignGlyph />
         </button>

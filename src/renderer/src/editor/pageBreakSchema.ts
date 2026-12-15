@@ -2,6 +2,7 @@ import { type Editor, mergeAttributes, Node, type NodeViewRenderer } from "@tipt
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type EditorState, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { FOOTNOTE_NODE, PAGE_BREAK_NODE, QUESTION_BLOCK } from "../../../core/api";
+import { focusNow } from "./footnoteSchema";
 import { asOwnUndoStep } from "./selectionCommands";
 
 /** ⌘↵ (Ctrl+Enter), as in Word: the note binds it itself (`PageBreak`). */
@@ -48,7 +49,7 @@ export function insertPageBreak(editor: Editor): boolean {
   const paragraph = editor.schema.nodes.paragraph;
   if (at === null || !type || !paragraph) return false;
   const { $from } = editor.state.selection;
-  return asOwnUndoStep(editor, () =>
+  const done = asOwnUndoStep(editor, () =>
     editor.commands.command(({ tr }) => {
       if ($from.parentOffset === 0) {
         const line = paragraph.create(null, type.create());
@@ -63,6 +64,8 @@ export function insertPageBreak(editor: Editor): boolean {
       return true;
     }),
   );
+  if (done) focusNow(editor);
+  return done;
 }
 
 /** The top-level paragraph a selected page break is all of, which deleting it deletes too. */

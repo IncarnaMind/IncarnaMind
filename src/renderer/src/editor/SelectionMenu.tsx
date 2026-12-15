@@ -28,7 +28,7 @@ import { isComposing } from "./composing";
 import { EditField, EditWorking } from "./EditField";
 import { selectionForEdit } from "./editSelection";
 import { CustomSpacing, FormatMenu } from "./FormatMenu";
-import { footnotePlace, insertFootnote } from "./footnoteSchema";
+import { focusNow, footnotePlace, insertFootnote } from "./footnoteSchema";
 import { FORMAT_OPEN, setLineSpacing } from "./formatCommands";
 import { caretAnchor, LinkField } from "./LinkField";
 import { VisibleTextSelection } from "./myNotes";
@@ -519,8 +519,8 @@ export function SelectionMenu({
   const keepSelection = (event: { preventDefault(): void }) => event.preventDefault();
 
   const closeFormat = () => {
+    focusNow(editor);
     setFormatting(null);
-    editor.commands.focus();
   };
 
   const leaveField = (event: FocusEvent<HTMLElement>) => {
@@ -547,12 +547,12 @@ export function SelectionMenu({
       anchor={linking.anchor}
       current={editor.getAttributes("link").href as string | undefined}
       onApply={(typed) => {
-        setLinking(null);
         applyLink(editor, typed);
+        setLinking(null);
       }}
       onClose={() => {
+        focusNow(editor);
         setLinking(null);
-        editor.commands.focus();
       }}
     />
   );
