@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { chmod, lstat, mkdir, open, rm, unlink } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
@@ -35,7 +36,10 @@ export interface ManifestEntry {
   mtimeNs: string;
   ctimeNs: string;
   ino: string;
+  sha256?: string;
 }
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 export interface ManifestData {
   version: 1;
@@ -86,12 +90,14 @@ function parseEntry(raw: unknown): ManifestEntry | null {
   ) {
     return null;
   }
+  const sha256 = typeof r.sha256 === "string" && SHA256_HEX.test(r.sha256) ? r.sha256 : undefined;
   return {
     contentKey: r.contentKey,
     size: r.size,
     mtimeNs: r.mtimeNs,
     ctimeNs: r.ctimeNs,
     ino: r.ino,
+    ...(sha256 && { sha256 }),
   };
 }
 
@@ -260,6 +266,7 @@ export async function writeOwnerFile(
       mtimeNs: stat.mtimeNs.toString(),
       ctimeNs: stat.ctimeNs.toString(),
       ino: stat.ino.toString(),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
     };
   } finally {
     await handle.close();

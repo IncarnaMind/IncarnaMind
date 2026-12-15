@@ -1,19 +1,13 @@
-import { type Dirent, constants as fsConstants } from "node:fs";
-import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_INDEX_HEADER,
 } from "../core/agents/conversationFilesFormat";
-import {
-  errorCode,
-  fileMatchesManifest,
-  isCandidateMirroredDir,
-  isStrictlyInside,
-  type ManifestData,
-  toSafeSegments,
-} from "./conversationFilesIo";
+import { errorCode, isStrictlyInside, type ManifestData } from "./conversationFilesIo";
 import type { ConversationFilesState } from "./conversationFilesState";
+import { verifyManifestOwnsDirWithIds } from "./conversationFilesVerifiedRemove";
 
 /** Creates a FIFO async queue keyed by string id or canonical folder path (#4392). */
 export function createKeyedQueue() {
@@ -65,80 +59,15 @@ export async function markPendingClearIfStillPresent(
  * Verifies that an unrecorded in-folder manifest genuinely owns the mirrored subfolder before
  * removing it without an app-data record (#4392): requires a candidate mirrored directory name,
  * a real non-symlink directory strictly inside `folder`, a matching `INDEX.txt` entry, and that
- * every file and subdirectory inside matches what the manifest lists.
+ * every file and subdirectory inside matches what the manifest lists (by stat identity or SHA-256).
  */
 export async function verifyManifestOwnsDir(
   folder: string,
   manifest: ManifestData,
 ): Promise<boolean> {
-  if (!isCandidateMirroredDir(manifest.libraryDir)) return false;
-  if (!manifest.index) return false;
-  const target = join(folder, manifest.libraryDir);
-  let targetInfo: Awaited<ReturnType<typeof lstat>>;
-  try {
-    targetInfo = await lstat(target);
-  } catch {
-    return false;
-  }
-  if (targetInfo.isSymbolicLink() || !targetInfo.isDirectory()) return false;
-  let realFolder: string;
-  let realTarget: string;
-  try {
-    realFolder = await realpath(folder);
-    realTarget = await realpath(target);
-  } catch {
-    return false;
-  }
-  if (!isStrictlyInside(realFolder, realTarget)) return false;
-
-  const indexPath = join(target, CONVERSATION_INDEX_FILE);
-  if (!(await fileMatchesManifest(indexPath, manifest.index.contentKey, manifest.index))) {
-    return false;
-  }
-
-  const allowedDirs = new Set<string>();
-  const normalizedFiles = new Map<string, (typeof manifest.files)[string]>();
-  for (const [relPath, entry] of Object.entries(manifest.files)) {
-    let segments: string[];
-    try {
-      segments = toSafeSegments(relPath);
-    } catch {
-      return false;
-    }
-    const norm = segments.join("/");
-    normalizedFiles.set(norm, entry);
-    for (let i = 1; i < segments.length; i += 1) {
-      allowedDirs.add(segments.slice(0, i).join("/"));
-    }
-  }
-
-  const walk = async (absDir: string, relPrefix: string): Promise<boolean> => {
-    let entries: Dirent[];
-    try {
-      entries = await readdir(absDir, { withFileTypes: true });
-    } catch (error: unknown) {
-      return errorCode(error) === "ENOENT";
-    }
-    for (const entry of entries) {
-      const name = String(entry.name);
-      const rel = relPrefix === "" ? name : `${relPrefix}/${name}`;
-      const abs = join(absDir, name);
-      if (entry.isSymbolicLink()) return false;
-      if (entry.isDirectory()) {
-        if (!allowedDirs.has(rel)) return false;
-        if (!(await walk(abs, rel))) return false;
-        continue;
-      }
-      if (!entry.isFile()) return false;
-      if (rel === CONVERSATION_INDEX_FILE) continue;
-      const expected = normalizedFiles.get(rel);
-      if (!expected) return false;
-      if (!(await fileMatchesManifest(abs, expected.contentKey, expected))) return false;
-    }
-    return true;
-  };
-
-  return walk(target, "");
+  return (
+    (await verifyManifestOwnsDirWithIds(folder, manifest, { requireManifestFile: false })) !== null
+  );
 }
 
 const INDEX_HEADER_BYTES = Buffer.from(CONVERSATION_INDEX_HEADER, "utf8");
