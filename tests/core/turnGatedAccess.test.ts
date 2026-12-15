@@ -232,4 +232,61 @@ describe("turnGatedAccess proxy property forwarding", () => {
       await recheckClient.close();
     }
   });
+
+  // protects=start_writing is never offered on standing connections, guarded standing proxies, or switch-off turn-gated proxies, and is offered only when conversationFiles is true and allowedTools includes it (#4392); fails_when=a proxy exposes start_writing outside conversation-files mode
+  it("never lists start_writing on standing or switch-off proxies and lists it only in conversation-files mode", async () => {
+    const standingBase = stubAccess({
+      allowedTools: undefined,
+      conversationFiles: undefined,
+      startWriting: async () => ({ message: "ok" }),
+    });
+    const standingClients = [
+      await connectClient(standingBase),
+      await connectClient(createHostedStandingRefusalAccess(standingBase, () => "hosted refusal")),
+      await connectClient(
+        createRecheckingHostedStandingAccess(
+          standingBase,
+          async () => "indeterminate",
+          () => "indeterminate refusal",
+        ),
+      ),
+      await connectClient(
+        createTurnGatedAccess(
+          () => null,
+          standingBase.resultBound,
+          standingBase.partBound,
+          undefined,
+          undefined,
+        ),
+      ),
+    ];
+    try {
+      for (const client of standingClients) {
+        const names = (await client.listTools()).tools.map((tool) => tool.name);
+        expect(names).not.toContain("start_writing");
+      }
+    } finally {
+      await Promise.all(standingClients.map((client) => client.close()));
+    }
+
+    const filesBase = stubAccess({
+      allowedTools: ["read_mind", "propose_changes", "start_writing"],
+      conversationFiles: true,
+      startWriting: async () => ({ message: "ready" }),
+    });
+    const gatedOn = createTurnGatedAccess(
+      () => filesBase,
+      filesBase.resultBound,
+      filesBase.partBound,
+      filesBase.allowedTools,
+      { conversationFiles: true },
+    );
+    const onClient = await connectClient(gatedOn);
+    try {
+      const names = (await onClient.listTools()).tools.map((tool) => tool.name);
+      expect(names).toContain("start_writing");
+    } finally {
+      await onClient.close();
+    }
+  });
 });
