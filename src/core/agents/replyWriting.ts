@@ -3,6 +3,12 @@ import type { OwnAiEnd } from "../adapters";
 import type { NoteTurnEvent } from "../api";
 import type { OwnAiProgress } from "./ownAiProgress";
 import {
+  nextWritingDelta,
+  recordLandedVersion,
+  resolveEffectiveEnd,
+  resolveTurnReplyAfterWriting,
+} from "./replyWritingReply";
+import {
   type ActiveReplyWriting,
   emptyReplyWritingState,
   type ReplySegment,
@@ -10,7 +16,7 @@ import {
   type ReplyWritingStart,
   type ReplyWritingTurn,
   replyFallbackNotice,
-  resolveTurnReplyAfterWriting,
+  replyLandingFailureReason,
   type TurnReplyWritingState,
 } from "./replyWritingTypes";
 import type { DraftTargetResolver, StreamedDrafts } from "./streamedDrafts";
@@ -33,6 +39,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
   drafts: StreamedDrafts;
   resolveTarget(mindId: string, version?: string): DraftTargetResolver | null;
   isStopped(): boolean;
+  hasLanded(of: TTurn): boolean;
   keepsDoing(of: TTurn): boolean;
   hasActiveOwn(of: TTurn): boolean;
   tellWorking(waitMs?: number): void;
@@ -42,6 +49,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
   const byTurn = new WeakMap<TTurn, TurnReplyWritingState>();
   const allInFlight = new Set<Promise<void>>();
   let active: ActiveReplyWriting<TTurn> | null = null;
+  let landingFor: TTurn | null = null;
 
   const stateOf = (of: TTurn): TurnReplyWritingState => {
     let state = byTurn.get(of);
@@ -92,23 +100,21 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
       return Promise.resolve();
     }
-    const landing = entry
-      .land(fullText)
+    const prevLandingFor = landingFor;
+    landingFor = entry.of;
+    let landingPromise: ReturnType<ReplyWritingStart["land"]>;
+    try {
+      landingPromise = entry.land(fullText);
+    } finally {
+      landingFor = prevLandingFor;
+    }
+    const landing = landingPromise
       .then((landed) => {
-        if (!landed) return;
-        const prev = state.landedByMind.get(entry.mindId);
-        const accepted = new Set(prev?.acceptedFromVersions ?? []);
-        accepted.add(entry.inputVersion);
-        accepted.add(entry.version);
-        accepted.add(landed.version);
-        state.landedByMind.set(entry.mindId, {
-          acceptedFromVersions: accepted,
-          landedVersion: landed.version,
-          landedSettled: landed.settled,
-        });
+        if (landed) recordLandedVersion(state, entry, landed);
       })
       .catch((error: unknown) => {
         deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
+        if (!deps.isStopped()) state.pendingAiFailure = replyLandingFailureReason(error, deps.t);
         const notice = !deps.isStopped() ? replyFallbackNotice(error, deps.t) : null;
         if (notice !== null) {
           state.fallbackReplies.push(`${notice}\n\n${trimmed}`);
@@ -126,8 +132,9 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     return landing;
   };
 
-  const waitAllPending = (): Promise<void> =>
-    allInFlight.size === 0 ? Promise.resolve() : Promise.all(allInFlight).then(() => undefined);
+  const waitAllPending = async (): Promise<void> => {
+    while (allInFlight.size > 0) await Promise.all([...allInFlight]);
+  };
 
   const finishActiveFor = (of: TTurn): Promise<void> => {
     const tasks: Promise<void>[] = [];
@@ -182,6 +189,12 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
         beforeToolCall: () => finishActiveFor(getTurn()),
         beginReplyWriting: (start) => begin(getTurn(), start),
         replyWritingLanded: (mindId) => byTurn.get(getTurn())?.landedByMind.get(mindId),
+        takeReplyWritingFailure: () => {
+          const state = byTurn.get(getTurn());
+          const msg = state?.pendingAiFailure ?? null;
+          if (state) state.pendingAiFailure = null;
+          return msg;
+        },
       };
     },
 
@@ -197,24 +210,8 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
         return false;
       }
       entry.receivedSaid = true;
-      const prev = entry.segmentText;
-      if (prev === "") {
-        entry.segmentText = text;
-        applyDelta(entry, text);
-        return true;
-      }
-      if (text === prev) return true;
-      if (text.length > prev.length && text.startsWith(prev)) {
-        const delta = text.slice(prev.length);
-        entry.segmentText = text;
-        applyDelta(entry, delta);
-        return true;
-      }
-      const joined = entry.chunks.at(-1) ?? "";
-      const sep =
-        joined === "" ? "" : joined.endsWith("\n\n") ? "" : joined.endsWith("\n") ? "\n" : "\n\n";
-      entry.segmentText = text;
-      applyDelta(entry, `${sep}${text}`);
+      const delta = nextWritingDelta(entry, text);
+      if (delta !== null) applyDelta(entry, delta);
       return true;
     },
 
@@ -288,6 +285,8 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     },
 
     waitAllPending,
+    hasAnyPending: (): boolean => allInFlight.size > 0,
+    activeLandingTurn: (): TTurn | null => landingFor,
 
     discardAll(): void {
       if (!active) return;
@@ -296,29 +295,12 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
     },
 
-    usedBy(of: TTurn): boolean {
-      return deps.enabled && byTurn.get(of)?.used === true;
-    },
-
-    isActive(of: TTurn): boolean {
-      return active !== null && active.of === of;
-    },
-
-    hasActiveOrPending(of: TTurn): boolean {
-      return (active !== null && active.of === of) || (byTurn.get(of)?.inFlight.size ?? 0) > 0;
-    },
-
-    effectiveEnd(of: TTurn, end: OwnAiEnd): OwnAiEnd {
-      if (!deps.enabled) return end;
-      const state = byTurn.get(of);
-      if (!state?.used || end.kind !== "finished") return end;
-      const reply = resolveReply(of, end, "landed");
-      if (state.landingFailed && reply === "" && !of.readOnly && !of.keptYours) {
-        return { kind: "failed", reason: "other" };
-      }
-      return reply === end.reply ? end : { ...end, reply };
-    },
-
+    usedBy: (of: TTurn): boolean => deps.enabled && byTurn.get(of)?.used === true,
+    isActive: (of: TTurn): boolean => active !== null && active.of === of,
+    hasActiveOrPending: (of: TTurn): boolean =>
+      (active !== null && active.of === of) || (byTurn.get(of)?.inFlight.size ?? 0) > 0,
+    effectiveEnd: (of: TTurn, end: OwnAiEnd): OwnAiEnd =>
+      resolveEffectiveEnd(deps.enabled, byTurn.get(of), of, end, deps.hasLanded(of)),
     resolveReply,
   };
 }

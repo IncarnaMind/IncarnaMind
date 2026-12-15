@@ -2879,21 +2879,32 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   // protects=live read_passages(documentIds) progress with 1,000 ids in a 1,002-Document Library computes scope once and batches the first two names instead of looping per id (#3977); fails_when=1,000 ids rebuild scope 1,000 times and stall the main process
   it("resolves 1,000 documentIds in a 1,002-Document Library in one pass without leaking unshared names", async () => {
     const holds = holdCalls();
-    const bulkHeld = holds.holdNext("read_passages");
     const thousandIds: string[] = [];
     const unsharedIds: string[] = [];
-    let progressMs = -1;
+    const smallSamples: number[] = [];
+    const largeSamples: number[] = [];
     const run = runner(async (agent) => {
-      const started = performance.now();
-      const reading = agent.callTool({
-        name: "read_passages",
-        arguments: { documentIds: [...thousandIds, ...unsharedIds], part: 1 },
-      });
-      await bulkHeld.at;
-      progressMs = performance.now() - started;
-      await pause(20);
-      bulkHeld.open();
-      await reading;
+      const measureProgress = async (ids: readonly string[]) => {
+        const held = holds.holdNext("read_passages");
+        const started = performance.now();
+        const reading = agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: [...ids, ...unsharedIds], part: 1 },
+        });
+        await held.at;
+        const ms = performance.now() - started;
+        await pause(20);
+        held.open();
+        await reading;
+        return ms;
+      };
+      const twentyIds = thousandIds.slice(0, 20);
+      // Warm up, then compare 20 ids against 1,000 ids (50×) in alternating pairs, best of three.
+      await measureProgress(twentyIds);
+      for (let i = 0; i < 3; i += 1) {
+        smallSamples.push(await measureProgress(twentyIds));
+        largeSamples.push(await measureProgress(thousandIds));
+      }
       return { kind: "finished", reply: "Done." };
     });
     const { core, dataDir, mindId, harbourId, turns, ended } = await written(run.adapter, {
@@ -2942,8 +2953,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await core.askInNote({ mindId, words: "read all 1000 bulk Documents" });
     await ended();
 
-    expect(progressMs).toBeGreaterThanOrEqual(0);
-    expect(progressMs).toBeLessThan(250);
+    // Scope computed once per call: 50× more documentIds stays well below 8×; per-id scope scans scale ~50×.
+    expect(Math.min(...largeSamples)).toBeLessThan(Math.min(...smallSamples) * 8);
     const doings = turns
       .filter((turn) => turn.state === "working")
       .map((turn) => turn.doing)

@@ -1,0 +1,213 @@
+import type { OwnAiEnd } from "../adapters";
+import type { NoteTurnEvent } from "../api";
+import type {
+  ActiveReplyWriting,
+  ReplySegment,
+  ReplyWritingLandResult,
+  ReplyWritingTurn,
+  TurnReplyWritingState,
+} from "./replyWritingTypes";
+
+const GLUE_PUNCT = /[\s：:，,。！？；—\-(（[]/;
+
+function spliceRemovedRanges(
+  text: string,
+  removals: readonly { start: number; end: number }[],
+): string {
+  let out = text;
+  for (let i = removals.length - 1; i >= 0; i -= 1) {
+    const range = removals[i];
+    if (!range) continue;
+    const before = out.slice(0, range.start);
+    const after = out.slice(range.end);
+    if (before.trim() === "") {
+      out = after.replace(/^\s+/, "");
+    } else if (after.trim() === "") {
+      out = before.replace(/\s+$/, "");
+    } else if (before.endsWith("\n") || after.startsWith("\n")) {
+      const sep =
+        before.endsWith("\n\n") ||
+        after.startsWith("\n\n") ||
+        (before.endsWith("\n") && after.startsWith("\n"))
+          ? "\n\n"
+          : "\n";
+      out = `${before.replace(/\n+$/, "")}${sep}${after.replace(/^\n+/, "")}`;
+    } else {
+      out = `${before}${after}`;
+    }
+  }
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * Removes each written segment at its recorded position in the reply stream (at most once per
+ * writing), leaving earlier and later prose — including closing sentences that repeat words from
+ * the writing — untouched (#4392).
+ */
+export function stripWrittenSegments(reply: string, segments: readonly ReplySegment[]): string {
+  const raw = reply.trim();
+  if (raw === "") return "";
+  const nonEmpty = segments
+    .map((seg) => ({ kind: seg.kind, text: seg.text.trim() }))
+    .filter((seg) => seg.text !== "");
+  const lastWriteIdx = nonEmpty.findLastIndex((seg) => seg.kind === "writing");
+  if (lastWriteIdx === -1) return raw;
+
+  const allProse = nonEmpty.filter((seg) => seg.kind === "prose").map((seg) => seg.text);
+  const postProse = nonEmpty
+    .slice(lastWriteIdx + 1)
+    .filter((seg) => seg.kind === "prose")
+    .map((seg) => seg.text);
+  const matchesJoined = (parts: readonly string[]) =>
+    parts.length > 0 &&
+    (raw === parts.join("\n\n") ||
+      raw === parts.join("\n") ||
+      raw === parts.join(" ") ||
+      raw === parts.join(""));
+  if (
+    matchesJoined(allProse) ||
+    (postProse.length > 0 && (raw === postProse.at(-1) || matchesJoined(postProse)))
+  ) {
+    return raw;
+  }
+
+  let pos = 0;
+  const removals: { start: number; end: number }[] = [];
+  for (let i = 0; i < nonEmpty.length; i += 1) {
+    const seg = nonEmpty[i];
+    if (!seg) continue;
+    if (seg.kind === "prose") {
+      const idx = raw.indexOf(seg.text, pos);
+      if (idx !== -1) pos = idx + seg.text.length;
+      continue;
+    }
+    const nextProse = nonEmpty.slice(i + 1).find((each) => each.kind === "prose")?.text ?? null;
+    let searchFrom = pos;
+    while (searchFrom <= raw.length) {
+      const idx = raw.indexOf(seg.text, searchFrom);
+      if (idx === -1) break;
+      const endIdx = idx + seg.text.length;
+      const immediatelyAfterAnchor = raw.slice(pos, idx).trim() === "";
+      const lineOrEndBefore = idx === 0 || raw[idx - 1] === "\n";
+      const lineOrEndAfter = endIdx === raw.length || raw[endIdx] === "\n";
+      const followedByNextProse =
+        nextProse !== null && raw.slice(endIdx).trimStart().startsWith(nextProse);
+      const beforeOk =
+        lineOrEndBefore ||
+        immediatelyAfterAnchor ||
+        (followedByNextProse && (pos > 0 || GLUE_PUNCT.test(raw[idx - 1] ?? "")));
+      const afterOk =
+        lineOrEndAfter ||
+        (followedByNextProse && !(nextProse !== null && raw.slice(idx).startsWith(nextProse)));
+      if (beforeOk && afterOk) {
+        removals.push({ start: idx, end: endIdx });
+        pos = endIdx;
+        break;
+      }
+      searchFrom = idx + 1;
+    }
+  }
+  return removals.length === 0 ? raw : spliceRemovedRanges(raw, removals);
+}
+
+const NO_REPLY_PROBLEMS: ReadonlySet<string> = new Set(["read-only", "access", "local-mode"]);
+
+export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
+  enabled: boolean,
+  state: TurnReplyWritingState | undefined,
+  of: TTurn,
+  end: OwnAiEnd,
+  outcomeState: NoteTurnEvent["state"],
+  problem?: string | null,
+): string {
+  const appendFallbacks = (base: string): string => {
+    const fallbacks = state?.fallbackReplies ?? [];
+    if (fallbacks.length === 0) return base;
+    const joined = fallbacks.join("\n\n");
+    return base === "" ? joined : `${base}\n\n${joined}`;
+  };
+  const fallback =
+    end.kind === "finished"
+      ? end.reply.trim() || (outcomeState !== "landed" ? of.written.trim() : "")
+      : problem === "read-only"
+        ? ""
+        : of.written.trim();
+  if (!enabled || !state?.used) return fallback;
+  if (
+    state.abortedInWriting ||
+    state.landingFailed ||
+    outcomeState === "stopped" ||
+    (problem != null && NO_REPLY_PROBLEMS.has(problem))
+  ) {
+    const base =
+      problem === "read-only"
+        ? end.kind === "finished" && !state.abortedInWriting
+          ? stripWrittenSegments(end.reply, state.segments) || of.written.trim()
+          : ""
+        : of.written.trim();
+    return appendFallbacks(base);
+  }
+  if (end.kind !== "finished") {
+    return appendFallbacks(of.written.trim());
+  }
+  const stripped = stripWrittenSegments(end.reply, state.segments);
+  if (state.endedInWriting || state.suppressEndReply) {
+    const base = stripped !== "" ? stripped : of.written.trim();
+    return appendFallbacks(base);
+  }
+  return appendFallbacks(stripped || (outcomeState !== "landed" ? of.written.trim() : ""));
+}
+
+export function resolveEffectiveEnd<TTurn extends ReplyWritingTurn>(
+  enabled: boolean,
+  state: TurnReplyWritingState | undefined,
+  of: TTurn,
+  end: OwnAiEnd,
+  hasLanded: boolean,
+): OwnAiEnd {
+  if (!enabled || !state?.used || end.kind !== "finished") return end;
+  if (state.landingFailed && !((of.readOnly || of.keptYours) && !hasLanded)) {
+    return { kind: "failed", reason: "other" };
+  }
+  const reply = resolveTurnReplyAfterWriting(enabled, state, of, end, "landed");
+  return reply === end.reply ? end : { ...end, reply };
+}
+
+export function recordLandedVersion<TTurn extends ReplyWritingTurn>(
+  state: TurnReplyWritingState,
+  entry: ActiveReplyWriting<TTurn>,
+  landed: ReplyWritingLandResult,
+): void {
+  const prev = state.landedByMind.get(entry.mindId);
+  const accepted = new Set(prev?.acceptedFromVersions ?? []);
+  accepted.add(entry.inputVersion);
+  accepted.add(entry.version);
+  accepted.add(landed.version);
+  state.landedByMind.set(entry.mindId, {
+    acceptedFromVersions: accepted,
+    landedVersion: landed.version,
+    landedSettled: landed.settled,
+  });
+}
+
+export function nextWritingDelta<TTurn extends ReplyWritingTurn>(
+  entry: ActiveReplyWriting<TTurn>,
+  text: string,
+): string | null {
+  const prev = entry.segmentText;
+  if (prev === "") {
+    entry.segmentText = text;
+    return text;
+  }
+  if (text === prev) return null;
+  if (text.length > prev.length && text.startsWith(prev)) {
+    const delta = text.slice(prev.length);
+    entry.segmentText = text;
+    return delta;
+  }
+  const joined = entry.chunks.at(-1) ?? "";
+  const sep =
+    joined === "" ? "" : joined.endsWith("\n\n") ? "" : joined.endsWith("\n") ? "\n" : "\n\n";
+  entry.segmentText = text;
+  return `${sep}${text}`;
+}

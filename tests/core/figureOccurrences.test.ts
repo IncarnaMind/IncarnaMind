@@ -585,39 +585,61 @@ test("checkText reads every cell of a 200-row table in bounded time (#3825)", ()
     type: header ? "tableHeader" : "tableCell",
     content: [paragraph(id, text(value))],
   });
-  const rows: NodeJSON[] = [
-    {
-      type: "tableRow",
-      content: [
-        cell("h0", "Item", true),
-        cell("h1", "2024", true),
-        cell("h2", "2025", true),
-        cell("h3", "Unit", true),
-      ],
-    },
-    ...Array.from({ length: 200 }, (_, index) => ({
-      type: "tableRow",
-      content: [
-        cell(`r${index}c0`, `Line ${index + 1}`),
-        cell(`r${index}c1`, `${100 + index}`),
-        cell(`r${index}c2`, `${200 + index}`),
-        cell(`r${index}c3`, "USD million"),
-      ],
-    })),
-  ];
-  const blocks = stored(paragraph("cap", text("Annual summary")), {
-    type: "table",
-    attrs: { id: "big" },
-    content: rows,
-  });
-  const sentences = everySentence(blocks).filter((sentence) => sentence.blockId !== "cap");
-  expect(sentences).toHaveLength(800);
+  const buildTableSentences = (rowCount: number, tag: string) => {
+    const rows: NodeJSON[] = [
+      {
+        type: "tableRow",
+        content: [
+          cell(`${tag}h0`, "Item", true),
+          cell(`${tag}h1`, "2024", true),
+          cell(`${tag}h2`, "2025", true),
+          cell(`${tag}h3`, "Unit", true),
+        ],
+      },
+      ...Array.from({ length: rowCount }, (_, index) => ({
+        type: "tableRow",
+        content: [
+          cell(`${tag}r${index}c0`, `Line ${index + 1}`),
+          cell(`${tag}r${index}c1`, `${100 + index}`),
+          cell(`${tag}r${index}c2`, `${200 + index}`),
+          cell(`${tag}r${index}c3`, "USD million"),
+        ],
+      })),
+    ];
+    const blocks = stored(paragraph(`${tag}cap`, text("Annual summary")), {
+      type: "table",
+      attrs: { id: `${tag}tbl` },
+      content: rows,
+    });
+    return everySentence(blocks).filter((sentence) => sentence.blockId !== `${tag}cap`);
+  };
 
-  const started = performance.now();
-  const contexts = sentences.map((sentence) => checkText(sentence).context);
-  const elapsedMs = performance.now() - started;
+  const timeBatches = (batches: readonly ReturnType<typeof buildTableSentences>[]) => {
+    const started = performance.now();
+    let last: string[] = [];
+    for (const batch of batches) {
+      last = batch.map((sentence) => checkText(sentence).context);
+    }
+    return { ms: performance.now() - started, last };
+  };
+
+  // Warm up JIT, then compare four 50-row tables (800 cells) against one 200-row table (800 cells), best of three.
+  timeBatches([buildTableSentences(50, "w")]);
+  const smallSamples: number[] = [];
+  const bigSamples: number[] = [];
+  let contexts: string[] = [];
+  for (let run = 0; run < 3; run += 1) {
+    const fourSmall = [0, 1, 2, 3].map((k) => buildTableSentences(50, `s${run}_${k}_`));
+    smallSamples.push(timeBatches(fourSmall).ms);
+    const oneBig = buildTableSentences(200, `b${run}_`);
+    expect(oneBig).toHaveLength(800);
+    const measured = timeBatches([oneBig]);
+    bigSamples.push(measured.ms);
+    contexts = measured.last;
+  }
 
   expect(contexts[1]).toContain("Cell (Line 1, 2024): 100");
   expect(contexts.at(-2)).toContain("Cell (Line 200, 2025): 399");
-  expect(elapsedMs).toBeLessThan(250);
+  // Same 800 total cells: O(N) cached takes ~1×; O(N²) uncached rescan takes ~4×.
+  expect(Math.min(...bigSamples)).toBeLessThan(Math.min(...smallSamples) * 2.5);
 });

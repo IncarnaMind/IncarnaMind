@@ -613,8 +613,8 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
   test("Explain", async () => {
     user("own AI");
     await shown();
-    const { editor, doc } = selectedNote();
-    expect(await explainSelection(editor, MIND, doc)).toBe(true);
+    const { editor } = selectedNote();
+    expect(await explainSelection(editor, MIND)).toBe(true);
     expect(bridge.asked).toEqual([
       {
         pairingId: CLAUDE.id,
@@ -628,7 +628,7 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
     user("neither");
     await shown();
     const asked = selectedNote();
-    await explainSelection(asked.editor, MIND, asked.doc);
+    await explainSelection(asked.editor, MIND);
     expect(bridge.asked).toHaveLength(1);
     expect(useEdits.getState().problems[MIND]).toMatchObject({ kind: "not-ready" });
   });
@@ -644,7 +644,7 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
       await shown();
       bridge.readers.set(`${MIND}/`, []);
       const { editor, doc } = selectedNote();
-      if (action === "explain") await explainSelection(editor, MIND, doc);
+      if (action === "explain") await explainSelection(editor, MIND);
       else await requestEdit(editor, MIND, doc, action, instruction, undefined, "menu");
       expect(bridge.asked).toEqual([]);
       expect(useEdits.getState().problems[MIND]).toMatchObject({
@@ -709,6 +709,23 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
       { pairingId: CLAUDE.id, mindId: MIND, ask: { kind: "selection", text: SELECTED, ...asked } },
     ]);
     expect(useComposer.getState().focusWanted).toBe(false);
+  });
+
+  // protects=#4257: a profile with a model and no AI of its own is not offered dead selection AI commands in ⌘K; fails_when=the palette lists Improve, Shorten, Translate, Explain or Edit with AI… only to show the connect notice
+  test("a profile with a model and no AI of its own hides selection AI commands in ⌘K", async () => {
+    user("model");
+    bridge.readers = new Map();
+    await shown();
+    selectedNote();
+    for (const id of [
+      "edit.withAi",
+      "edit.improve",
+      "edit.shorten",
+      "edit.translate",
+      "edit.explain",
+    ] as const) {
+      expect(offered(id), id).toBe(false);
+    }
   });
 });
 
@@ -1006,9 +1023,9 @@ describe("the line about words handed over (#3612)", () => {
 
   // protects=Explain lands nothing in the Note: its line goes at that connection's first call about the Note, which has the words, since the answer comes in its own app; fails_when=it waits for a change that never comes
   test("Explain: gone at the first call about the Note", async () => {
-    const { editor, doc } = await withLine();
+    const { editor } = await withLine();
     await act(async () => {
-      await explainSelection(editor, MIND, doc);
+      await explainSelection(editor, MIND);
     });
     expect(lineNow(editor)?.text).toBe(
       "Copied for Claude Code: paste the request there and send it.",

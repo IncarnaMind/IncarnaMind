@@ -49,8 +49,28 @@ const mindOf = (id: string): Mind => ({
   folderId: null,
 });
 
+let askedWith: unknown;
+
 beforeAll(async () => {
-  const bridge = new Proxy({}, { get: () => () => () => undefined });
+  const pairing = {
+    id: "agent-1",
+    name: "Claude",
+    client: "claude-desktop",
+    folderIds: [],
+    propose: true,
+  };
+  const handlers: Record<string, (...args: unknown[]) => unknown> = {
+    listNoteAgents: async () => [],
+    listAgentsToAsk: async () => [pairing],
+    askAgent: async (request: unknown) => {
+      askedWith = request;
+      return { line: "Asked Claude", opened: true };
+    },
+  };
+  const bridge = new Proxy(handlers, {
+    get: (target, prop) =>
+      typeof prop === "string" && prop in target ? target[prop] : () => () => undefined,
+  });
   (globalThis as unknown as { window: unknown }).window = {
     incarnamind: bridge,
     incarnamindFiles: bridge,
@@ -143,19 +163,11 @@ describe("a selection of Documents", () => {
   });
 
   test("asks about all of them, not the first", async () => {
-    const { useAppStore } = await import("../../src/renderer/src/store");
-    let asked: unknown;
-    useAppStore.setState({
-      askAbout: ((bridge: unknown) => {
-        asked = bridge;
-        return undefined;
-      }) as never,
-    });
+    askedWith = undefined;
     await commands.run("document.ask", ctx);
-    expect(asked).toMatchObject({
-      kind: "documents",
-      count: 3,
-      scope: { documentIds: ["a", "b", "c"] },
+    expect(askedWith).toMatchObject({
+      pairingId: "agent-1",
+      scope: { folderIds: [], tagIds: [], documentIds: ["a", "b", "c"] },
     });
   });
 });

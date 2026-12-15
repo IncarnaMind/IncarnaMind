@@ -1,6 +1,5 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
-import type { OwnAiEnd } from "../adapters";
-import type { AgentProblem, AgentToolName, NoteDoing, NoteTurnEvent } from "../api";
+import type { AgentProblem, AgentToolName, NoteDoing } from "../api";
 import { MindReadOnlyError } from "../errors";
 import type { ReplyWritingLandedVersion } from "./noteWritePlace";
 import { InvalidNoteWrite } from "./noteWriteRefusal";
@@ -29,6 +28,8 @@ export interface ReplyWritingHears {
   beginReplyWriting?(start: ReplyWritingStart): void;
   /** Latest version landed by an earlier `start_writing` on `mindId` in this turn (#4392). */
   replyWritingLanded?(mindId: string): ReplyWritingLandedVersion | undefined;
+  /** Latest unplaced-writing reason for this turn, consumed once by the next Tool result (#4392). */
+  takeReplyWritingFailure?(): string | null;
 }
 
 export interface ReplyWritingTurn {
@@ -69,6 +70,7 @@ export interface TurnReplyWritingState {
   abortedInWriting: boolean;
   suppressEndReply: boolean;
   landingFailed: boolean;
+  pendingAiFailure: string | null;
   readonly segments: ReplySegment[];
   readonly fallbackReplies: string[];
   readonly landedByMind: Map<string, ReplyWritingLandedVersion>;
@@ -83,6 +85,7 @@ export const emptyReplyWritingState = (): TurnReplyWritingState => ({
   abortedInWriting: false,
   suppressEndReply: false,
   landingFailed: false,
+  pendingAiFailure: null,
   segments: [],
   fallbackReplies: [],
   landedByMind: new Map(),
@@ -127,140 +130,13 @@ export function replyFallbackNotice(
   return t("agents.propose.replyFallbackOther");
 }
 
-const GLUE_PUNCT = /[\s：:，,。！？；—\-(（[]/;
-
-function spliceRemovedRanges(
-  text: string,
-  removals: readonly { start: number; end: number }[],
+export function replyLandingFailureReason(
+  error: unknown,
+  t: (key: MessageKey, params?: MessageParams) => string,
 ): string {
-  let out = text;
-  for (let i = removals.length - 1; i >= 0; i -= 1) {
-    const range = removals[i];
-    if (!range) continue;
-    const before = out.slice(0, range.start);
-    const after = out.slice(range.end);
-    if (before.trim() === "") {
-      out = after.replace(/^\s+/, "");
-    } else if (after.trim() === "") {
-      out = before.replace(/\s+$/, "");
-    } else if (before.endsWith("\n") || after.startsWith("\n")) {
-      const sep =
-        before.endsWith("\n\n") ||
-        after.startsWith("\n\n") ||
-        (before.endsWith("\n") && after.startsWith("\n"))
-          ? "\n\n"
-          : "\n";
-      out = `${before.replace(/\n+$/, "")}${sep}${after.replace(/^\n+/, "")}`;
-    } else {
-      out = `${before}${after}`;
-    }
+  if (error instanceof MindReadOnlyError) {
+    return error.wording ? t(error.wording.key, error.wording.values) : error.message;
   }
-  return out.replace(/\n{3,}/g, "\n\n").trim();
-}
-
-/**
- * Removes each written segment at its recorded position in the reply stream (at most once per
- * writing), leaving earlier and later prose — including closing sentences that repeat words from
- * the writing — untouched (#4392).
- */
-export function stripWrittenSegments(reply: string, segments: readonly ReplySegment[]): string {
-  const raw = reply.trim();
-  if (raw === "") return "";
-  const nonEmpty = segments
-    .map((seg) => ({ kind: seg.kind, text: seg.text.trim() }))
-    .filter((seg) => seg.text !== "");
-  const lastWriteIdx = nonEmpty.findLastIndex((seg) => seg.kind === "writing");
-  if (lastWriteIdx === -1) return raw;
-
-  const postProse = nonEmpty
-    .slice(lastWriteIdx + 1)
-    .filter((seg) => seg.kind === "prose")
-    .map((seg) => seg.text);
-  if (
-    postProse.length > 0 &&
-    (raw === postProse.at(-1) ||
-      raw === postProse.join("\n\n") ||
-      raw === postProse.join("\n") ||
-      raw === postProse.join(""))
-  ) {
-    return raw;
-  }
-
-  let pos = 0;
-  const removals: { start: number; end: number }[] = [];
-  for (let i = 0; i < nonEmpty.length; i += 1) {
-    const seg = nonEmpty[i];
-    if (!seg) continue;
-    if (seg.kind === "prose") {
-      const idx = raw.indexOf(seg.text, pos);
-      if (idx !== -1) pos = idx + seg.text.length;
-      continue;
-    }
-    const nextProse = nonEmpty.slice(i + 1).find((each) => each.kind === "prose")?.text ?? null;
-    let searchFrom = pos;
-    while (searchFrom <= raw.length) {
-      const idx = raw.indexOf(seg.text, searchFrom);
-      if (idx === -1) break;
-      const endIdx = idx + seg.text.length;
-      const immediatelyAfterAnchor = raw.slice(pos, idx).trim() === "";
-      const lineOrEndBefore = idx === 0 || raw[idx - 1] === "\n";
-      const lineOrEndAfter = endIdx === raw.length || raw[endIdx] === "\n";
-      const followedByNextProse =
-        nextProse !== null && raw.slice(endIdx).trimStart().startsWith(nextProse);
-      const valid =
-        (lineOrEndBefore && lineOrEndAfter) ||
-        (immediatelyAfterAnchor && (pos > 0 || followedByNextProse || lineOrEndAfter)) ||
-        (followedByNextProse &&
-          (lineOrEndBefore || pos > 0 || GLUE_PUNCT.test(raw[idx - 1] ?? "")));
-      if (valid) {
-        removals.push({ start: idx, end: endIdx });
-        pos = endIdx;
-        break;
-      }
-      searchFrom = idx + 1;
-    }
-  }
-  return removals.length === 0 ? raw : spliceRemovedRanges(raw, removals);
-}
-
-const NO_REPLY_PROBLEMS: ReadonlySet<string> = new Set(["read-only", "access", "local-mode"]);
-
-export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
-  enabled: boolean,
-  state: TurnReplyWritingState | undefined,
-  of: TTurn,
-  end: OwnAiEnd,
-  outcomeState: NoteTurnEvent["state"],
-  problem?: string | null,
-): string {
-  const appendFallbacks = (base: string): string => {
-    const fallbacks = state?.fallbackReplies ?? [];
-    if (fallbacks.length === 0) return base;
-    const joined = fallbacks.join("\n\n");
-    return base === "" ? joined : `${base}\n\n${joined}`;
-  };
-  const fallback =
-    end.kind === "finished"
-      ? end.reply.trim() || (outcomeState !== "landed" ? of.written.trim() : "")
-      : problem === "read-only"
-        ? ""
-        : of.written.trim();
-  if (!enabled || !state?.used) return fallback;
-  if (
-    state.abortedInWriting ||
-    state.landingFailed ||
-    outcomeState === "stopped" ||
-    (problem != null && NO_REPLY_PROBLEMS.has(problem))
-  ) {
-    return outcomeState === "stopped" || problem === "read-only" ? "" : of.written.trim();
-  }
-  if (end.kind !== "finished") {
-    return appendFallbacks(of.written.trim());
-  }
-  const stripped = stripWrittenSegments(end.reply, state.segments);
-  if (state.endedInWriting || state.suppressEndReply) {
-    const base = stripped !== "" ? stripped : of.written.trim();
-    return appendFallbacks(base);
-  }
-  return appendFallbacks(stripped || (outcomeState !== "landed" ? of.written.trim() : ""));
+  if (error instanceof AgentRefusedError) return error.message;
+  return t("agents.problem.failed");
 }
