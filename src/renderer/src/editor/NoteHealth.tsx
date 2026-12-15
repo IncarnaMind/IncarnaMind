@@ -123,31 +123,31 @@ export function useHealth(
   }, [drawn]);
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let lastCheckable = 0;
     const count = () => {
       timer = undefined;
       if (editor.isDestroyed) return;
       const goneCitations = goneCitationPositions(editor.view);
-      const health = noteHealth(editor.state.doc, {
-        claims: shownClaims(editor.state),
-        citationCheck: (attributes: CitationAttributes, pos?: number) =>
-          pos !== undefined && goneCitations.has(pos)
-            ? "not-found"
-            : citationState(attributes, documents, kept).check,
-        skipped,
-        unexamined,
-        unchecked,
-        uncheckedBlocks,
-        omitted: opinionSentenceRanges(editor.state.doc, doc),
-        kept: keptSpans(editor.state),
-        tableShown: (table) =>
-          tableShownIn(doc, table.toJSON(), "en", liveVersions(documents), keptInside),
-        tableKept: (table) => keptBinding(doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-        verification: verificationOf(doc),
-        headings: verificationOf(doc) !== null,
+      setDrawn({
+        through: seen.current,
+        health: noteHealth(editor.state.doc, {
+          claims: shownClaims(editor.state),
+          citationCheck: (attributes: CitationAttributes, pos?: number) =>
+            pos !== undefined && goneCitations.has(pos)
+              ? "not-found"
+              : citationState(attributes, documents, kept).check,
+          skipped,
+          unexamined,
+          unchecked,
+          uncheckedBlocks,
+          omitted: opinionSentenceRanges(editor.state.doc, doc),
+          kept: keptSpans(editor.state),
+          tableShown: (table) =>
+            tableShownIn(doc, table.toJSON(), "en", liveVersions(documents), keptInside),
+          tableKept: (table) => keptBinding(doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
+          verification: verificationOf(doc),
+          headings: verificationOf(doc) !== null,
+        }),
       });
-      lastCheckable = health.checkable;
-      setDrawn({ through: seen.current, health });
     };
     const countNow = () => {
       seen.current += 1;
@@ -167,7 +167,7 @@ export function useHealth(
       const changed = transaction.docChanged || nextClaims !== lastClaims || nextKept !== lastKept;
       lastClaims = nextClaims;
       lastKept = nextKept;
-      if (shouldCountHealthNow(transaction, { running, changed, lastCheckable })) countNow();
+      if (shouldCountHealthNow(transaction, { running, changed })) countNow();
       else if (changed) later();
     };
     const onAfterTransaction = (tr: Y.Transaction) => {

@@ -1,6 +1,7 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { everySentence } from "../../src/core/answers/checks/sentences";
@@ -15,6 +16,7 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
+import { appliedLineKey } from "../../src/renderer/src/editor/appliedEditLine";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import {
   type CheckRow,
@@ -26,6 +28,7 @@ import {
   noteHealth,
   sentencesToCheck,
 } from "../../src/renderer/src/editor/healthCounts";
+import { shouldCountHealthNow } from "../../src/renderer/src/editor/noteHealthTiming";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { KeptMark } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
@@ -1294,5 +1297,31 @@ describe("The check card's rows (#2831)", () => {
     const mixedHealth = healthOf(mixed);
     expect(mixedHealth.toCheck).toHaveLength(1);
     expect(mixedHealth.checkable).toBe(1);
+  });
+
+  test("shouldCountHealthNow debounces local typing with uncheckable text and counts immediately only for first text, applied edits, and Yjs sync", () => {
+    const nonEmptyUncheckable = EditorState.create({
+      schema,
+      doc: docOf(paragraph(text("North dock"))),
+    });
+    expect(healthOf(nonEmptyUncheckable.doc).checkable).toBe(0);
+    const localTypingTr = nonEmptyUncheckable.tr.insertText("s");
+    expect(shouldCountHealthNow(localTypingTr, { running: false, changed: true })).toBe(false);
+
+    const emptyNote = EditorState.create({ schema, doc: docOf(paragraph()) });
+    const whitespaceOnlyTr = emptyNote.tr.insertText("   ");
+    expect(shouldCountHealthNow(whitespaceOnlyTr, { running: false, changed: true })).toBe(false);
+    const firstTextTr = emptyNote.tr.insertText("Harbour report");
+    expect(shouldCountHealthNow(firstTextTr, { running: false, changed: true })).toBe(true);
+
+    const appliedTr = nonEmptyUncheckable.tr
+      .insertText(" updated")
+      .setMeta(appliedLineKey, { turn: 1 });
+    expect(shouldCountHealthNow(appliedTr, { running: false, changed: true })).toBe(true);
+
+    const yjsTr = nonEmptyUncheckable.tr.insertText(" synced").setMeta(ySyncPluginKey, {});
+    expect(shouldCountHealthNow(yjsTr, { running: false, changed: true })).toBe(true);
+
+    expect(shouldCountHealthNow(appliedTr, { running: true, changed: true })).toBe(false);
   });
 });

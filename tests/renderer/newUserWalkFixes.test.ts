@@ -1,4 +1,5 @@
-import type { Transaction } from "@tiptap/pm/state";
+import { Schema } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, test } from "vitest";
 import type { LinkedFolder } from "../../src/core/api";
@@ -17,19 +18,21 @@ const folder = (
   ...over,
 });
 
-const fakeTr = ({
-  docChanged = false,
-  meta = new Map<unknown, unknown>(),
-}: {
-  docChanged?: boolean;
-  meta?: ReadonlyMap<unknown, unknown>;
-} = {}): Transaction =>
-  ({
-    docChanged,
-    getMeta(key: unknown) {
-      return meta.get(key);
-    },
-  }) as unknown as Transaction;
+const noteSchema = new Schema({
+  nodes: {
+    doc: { content: "paragraph+" },
+    paragraph: { content: "text*" },
+    text: {},
+  },
+});
+
+const stateWith = (line?: string): EditorState =>
+  EditorState.create({
+    schema: noteSchema,
+    doc: noteSchema.node("doc", null, [
+      noteSchema.node("paragraph", null, line ? [noteSchema.text(line)] : []),
+    ]),
+  });
 
 describe("linkedFolderEmptyState (#822 item 1)", () => {
   test("explains reading, checking, downloading, paused, and empty instead of falling to no-matches", () => {
@@ -85,52 +88,41 @@ describe("reading status English wording (#822 item 2b)", () => {
 
 describe("shouldCountHealthNow (#822 item 3)", () => {
   test("recounts immediately on applied AI edits, remote Yjs syncs, and the first text in an empty Note", () => {
+    const withText = stateWith("North dock");
+    const empty = stateWith();
     expect(
-      shouldCountHealthNow(
-        fakeTr({ meta: new Map<unknown, unknown>([[appliedLineKey, { kind: "applied" }]]) }),
-        {
-          running: false,
-          changed: false,
-          lastCheckable: 2,
-        },
-      ),
+      shouldCountHealthNow(withText.tr.setMeta(appliedLineKey, { kind: "applied" }), {
+        running: false,
+        changed: false,
+      }),
     ).toBe(true);
     expect(
-      shouldCountHealthNow(
-        fakeTr({ docChanged: true, meta: new Map<unknown, unknown>([[ySyncPluginKey, true]]) }),
-        {
-          running: false,
-          changed: true,
-          lastCheckable: 2,
-        },
-      ),
-    ).toBe(true);
-    expect(
-      shouldCountHealthNow(fakeTr({ docChanged: true }), {
+      shouldCountHealthNow(withText.tr.insertText(" synced").setMeta(ySyncPluginKey, true), {
         running: false,
         changed: true,
-        lastCheckable: 0,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCountHealthNow(empty.tr.insertText("First sentence."), {
+        running: false,
+        changed: true,
       }),
     ).toBe(true);
   });
 
-  test("keeps debouncing normal local typing once checkable sentences exist, and during a Check run", () => {
+  test("keeps debouncing normal local typing in a Note that already has text, and during a Check run", () => {
+    const withText = stateWith("North dock");
     expect(
-      shouldCountHealthNow(fakeTr({ docChanged: true }), {
+      shouldCountHealthNow(withText.tr.insertText("s"), {
         running: false,
         changed: true,
-        lastCheckable: 2,
       }),
     ).toBe(false);
     expect(
-      shouldCountHealthNow(
-        fakeTr({ docChanged: true, meta: new Map<unknown, unknown>([[appliedLineKey, {}]]) }),
-        {
-          running: true,
-          changed: true,
-          lastCheckable: 0,
-        },
-      ),
+      shouldCountHealthNow(withText.tr.insertText("s").setMeta(appliedLineKey, {}), {
+        running: true,
+        changed: true,
+      }),
     ).toBe(false);
   });
 });

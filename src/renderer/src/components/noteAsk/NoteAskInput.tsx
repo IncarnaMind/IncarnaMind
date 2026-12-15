@@ -228,7 +228,6 @@ export function NoteAskInput({
         />
         {canStop && trimmedLength === 0 ? (
           <button
-            key="stop"
             type="button"
             data-testid="note-ask-stop"
             aria-label={t("noteAsk.stop")}
@@ -241,7 +240,6 @@ export function NoteAskInput({
           </button>
         ) : (
           <button
-            key="send"
             type="button"
             data-testid="note-ask-send"
             aria-label={t("noteAsk.send")}

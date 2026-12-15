@@ -17,16 +17,15 @@ import { useAppStore } from "./store";
 type GroupRow = Pick<LibraryGroup, "id" | "name" | "parentId" | "keepInside">;
 
 export function targetFolderForScope(
-  agent: AgentPairing | null,
+  agent: AgentPairing,
   scope: SearchScope | null,
   groups: readonly GroupRow[],
   folderByDoc: ReadonlyMap<string, string | null>,
 ): string | null {
   if (!scope || !hasSearchScope(scope)) return null;
   const singleFolder = oneFolderOf(scope);
-  if (singleFolder !== null) {
-    return groups.some((each) => each.id === singleFolder) ? singleFolder : null;
-  }
+  if (singleFolder !== null) return singleFolder;
+  const sharesAll = agent.folderIds.includes(ALL_SHARED_ID);
   for (const id of scope.folderIds) {
     if (folderWallOf(groups, id) !== null) return id;
   }
@@ -34,8 +33,6 @@ export function targetFolderForScope(
     const folderId = folderByDoc.get(id);
     if (folderId && folderWallOf(groups, folderId) !== null) return folderId;
   }
-  if (!agent) return null;
-  const sharesAll = agent.folderIds.includes(ALL_SHARED_ID);
   if (sharesAll) return null;
   const firstFolder = scope.folderIds.find((id) => folderReachable(groups, agent.folderIds, id));
   if (firstFolder) return firstFolder;
@@ -47,14 +44,15 @@ export function targetFolderForScope(
 }
 
 /**
- * Opens a new Note scoped to `scope`, filed where `targetFolderForScope` says (its Folder for an
- * organized Folder, unfiled for an unbound Linked folder), with focus in its ask box.
+ * Opens a new Note scoped to `scope`, filed in its Folder when `scope` names an organized Folder
+ * (unfiled for an unbound Linked folder), with focus in its ask box.
  */
 export async function openNewNoteForScope(scope: SearchScope): Promise<string | null> {
   const store = useAppStore.getState();
   const groups = store.library?.groups ?? [];
-  const folderByDoc = folderByDocumentMap(store.library?.assignments);
-  const folderId = targetFolderForScope(null, scope, groups, folderByDoc);
+  const singleFolder = oneFolderOf(scope);
+  const folderId =
+    singleFolder !== null && groups.some((each) => each.id === singleFolder) ? singleFolder : null;
   try {
     const mind = await core.createMind({
       ...(folderId !== null && { folderId }),

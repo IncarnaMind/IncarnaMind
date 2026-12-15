@@ -367,7 +367,6 @@ export function DeckAskBox({
           )}
           {isBusy ? (
             <button
-              key="stop"
               type="button"
               data-testid="viewer-deck-ask-stop-round"
               aria-label={t("viewer.deck.ask.stopWaiting")}
@@ -380,7 +379,6 @@ export function DeckAskBox({
             </button>
           ) : (
             <button
-              key="send"
               type="button"
               data-testid="viewer-deck-ask-send"
               aria-label={t("viewer.deck.ask.sendLabel")}

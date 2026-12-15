@@ -2334,29 +2334,26 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
     expect(translate("zh-CN", "noteAsk.paused.unreachable")).toBe("暂时无法连接你的 AI");
   });
 
-  test("targetFolderForScope files organized Folders in that Folder and unbound Linked folders as unfiled (#822 item 6)", () => {
+  test("targetFolderForScope keeps main's result for a single unbound Linked folder so HomeAsk lets a folder-scoped AI read it", () => {
     const groups = [{ id: "group-research", name: "Research", parentId: null, keepInside: false }];
     const emptyDocs = new Map<string, string | null>();
     const organizedScope = { folderIds: ["group-research"], tagIds: [], documentIds: [] };
     const unboundLinkedScope = { folderIds: ["disk-folder-1"], tagIds: [], documentIds: [] };
+    const allAgent: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const linkedAgent: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: ["disk-folder-1"],
+    };
 
-    expect(targetFolderForScope(null, organizedScope, groups, emptyDocs)).toBe("group-research");
-    expect(targetFolderForScope(null, unboundLinkedScope, groups, emptyDocs)).toBeNull();
-    expect(
-      targetFolderForScope(
-        pairing("Claude Code", "claude-code"),
-        organizedScope,
-        groups,
-        emptyDocs,
-      ),
-    ).toBe("group-research");
-    expect(
-      targetFolderForScope(
-        pairing("Claude Code", "claude-code"),
-        unboundLinkedScope,
-        groups,
-        emptyDocs,
-      ),
-    ).toBeNull();
+    expect(targetFolderForScope(allAgent, organizedScope, groups, emptyDocs)).toBe(
+      "group-research",
+    );
+    expect(targetFolderForScope(allAgent, unboundLinkedScope, groups, emptyDocs)).toBe(
+      "disk-folder-1",
+    );
+    expect(agentReachesScopeForNote(linkedAgent, unboundLinkedScope, groups, emptyDocs)).toBe(true);
   });
 });
