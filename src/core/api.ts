@@ -17742,6 +17742,12 @@ export interface CoreEvents {
   "claudeCodeInstall.changed": ClaudeCodeInstallState;
   /** An outside agent made a call (see `listAgentActivity`). */
   "agents.activity": AgentActivity;
+  /**
+   * A User-requested clear couldn't verify an old mirrored copy folder (e.g. a file was added or
+   * its index changed): emitted once per folder per run so the window can show one plain line
+   * where the clear was asked for (#4392).
+   */
+  "agents.filesClearLeftBehind": { path: string };
   /** A request to the User's own AI was made or read (see `listAgentRequests`). */
   "agents.request": AgentRequest;
   /** A built-in Check on a Note started or finished (#3937). */

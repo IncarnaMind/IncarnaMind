@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger, OwnAiRunner } from "../core/adapters";
-import type {
-  ConversationFileSyncItem,
-  ConversationFilesAdapter,
-  ConversationFilesBounds,
-  ConversationFilesEvictOptions,
-  ConversationFilesTarget,
+import {
+  type ConversationFileSyncItem,
+  type ConversationFilesAdapter,
+  type ConversationFilesBounds,
+  type ConversationFilesEvictOptions,
+  type ConversationFilesTarget,
+  UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import {
@@ -235,6 +236,7 @@ export function createConversationFilesStore(
             await writeManifest(folder, {
               version: 1,
               libraryDir,
+              conversationKey,
               ...(nextIndex && { index: nextIndex }),
               files: nextFiles,
             });
@@ -264,9 +266,16 @@ export function createConversationFilesStore(
     clear(conversationKey: string) {
       bump(conversationKey);
       return enqueue(conversationKey, async () => {
-        const outcome = await clearOneConversationFolder(clearDeps, conversationKey);
+        let skippedFolder: string | undefined;
+        const outcome = await clearOneConversationFolder(clearDeps, conversationKey, {
+          onSkippedFolder: (folderPath) => {
+            skippedFolder = folderPath;
+          },
+        });
         if (outcome === "skipped") {
-          throw new Error("Mirrored Library folder could not be verified or cleared.");
+          throw skippedFolder
+            ? new UnverifiedConversationFolderError(skippedFolder)
+            : new Error("Mirrored Library folder could not be verified or cleared.");
         }
       });
     },
@@ -292,6 +301,7 @@ export function createConversationFilesStore(
             ),
           sweepUnrecordedRoot: (opts, protectedNow) =>
             evictUnrecordedRootFolders(clearDeps, opts, protectedNow, enqueue, enqueueFolder),
+          loggedUnverifiedFolders,
           log: options.log,
         },
         evictOptions,

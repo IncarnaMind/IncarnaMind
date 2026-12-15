@@ -8327,19 +8327,21 @@ export function createCore(adapters: CoreAdapters): Core {
     folderDocuments: (pairingId, folderIds, mindId) =>
       agents.folderDocuments(pairingId, folderIds, mindId, { hosted: true }),
   });
-  const { conversationFiles, conversationFilesClear, nowMs } = createCoreConversationFiles({
-    adapters,
-    db,
-    agents,
-    mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
-    askScope: resolveAskScope,
-    library,
-    documents,
-    minds,
-    mindMarkdown: agentMarkdown,
-    activeConversationIds: () => ownAiConversations.activeConversationIds(),
-    lifetime: lifetime.signal,
-  });
+  const { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs } =
+    createCoreConversationFiles({
+      adapters,
+      db,
+      agents,
+      mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+      askScope: resolveAskScope,
+      library,
+      documents,
+      minds,
+      mindMarkdown: agentMarkdown,
+      activeConversationIds: () => ownAiConversations.activeConversationIds(),
+      onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
+      lifetime: lifetime.signal,
+    });
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     ...(conversationFiles && { conversationFiles }),
@@ -8537,6 +8539,7 @@ export function createCore(adapters: CoreAdapters): Core {
     store: adapters.conversationFilesStore,
     nowMs,
     conversationFiles,
+    onClearLeftBehind: reportClearLeftBehind,
     lifetime: lifetime.signal,
     log: adapters.log,
   });

@@ -506,8 +506,9 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     await expect(newStore.clear("conv-moved-root")).resolves.toBeUndefined();
     expect(movedLog.warnings.length).toBe(warnsAfterMovedDrop);
 
-    // (b) Folder left as a symbolic link: fails up to MAX_UNSAFE_RECORD_SKIPS - 1, drops on the
-    // MAX_UNSAFE_RECORD_SKIPS-th failure, then sweeps with zero warnings and clears cleanly.
+    // (b) Folder moved away and replaced by a symbolic link: fails up to MAX_UNSAFE_RECORD_SKIPS - 1,
+    // and on the MAX_UNSAFE_RECORD_SKIPS-th attempt verifies the moved copy by manifest, removes ONLY
+    // our verified copy and manifest, keeps sibling User files untouched, and drops the record.
     await newStore.sync(
       "conv-symlink",
       [sampleItem("Docs/Link.txt", "Symlink content\n")],
@@ -516,24 +517,28 @@ describe("conversationFiles eviction hardening (#4392)", () => {
       1_000,
     );
     const linkDir = join(newRoot, "conv-symlink");
-    await rename(linkDir, join(outsideTarget, "conv-symlink"));
-    await symlink(join(outsideTarget, "conv-symlink"), linkDir);
+    const movedSymlinkTarget = join(outsideTarget, "conv-symlink");
+    await rename(linkDir, movedSymlinkTarget);
+    await writeFile(join(movedSymlinkTarget, "user-sibling.txt"), "Keep user file\n", "utf8");
+    await symlink(movedSymlinkTarget, linkDir);
 
     for (let i = 1; i < MAX_UNSAFE_RECORD_SKIPS; i += 1) {
       await expect(newStore.clear("conv-symlink")).rejects.toThrow();
+      expect(existsSync(join(movedSymlinkTarget, CONVERSATION_LIBRARY_DIR, "Docs/Link.txt"))).toBe(
+        true,
+      );
     }
-    // On the MAX_UNSAFE_RECORD_SKIPS-th attempt, the permanently unsafe record is dropped.
+    // On the MAX_UNSAFE_RECORD_SKIPS-th attempt, our verified copy and manifest are removed before dropping the record.
     await expect(newStore.clear("conv-symlink")).resolves.toBeUndefined();
     const afterDrop = JSON.parse(await readFile(stateFile, "utf8")) as {
       conversations: Record<string, unknown>;
     };
     expect(afterDrop.conversations["conv-symlink"]).toBeUndefined();
-    expect(
-      await readFile(
-        join(outsideTarget, "conv-symlink", CONVERSATION_LIBRARY_DIR, "Docs/Link.txt"),
-        "utf8",
-      ),
-    ).toBe("Symlink content\n");
+    expect(existsSync(join(movedSymlinkTarget, CONVERSATION_LIBRARY_DIR))).toBe(false);
+    expect(existsSync(join(movedSymlinkTarget, MANIFEST_FILE))).toBe(false);
+    expect(await readFile(join(movedSymlinkTarget, "user-sibling.txt"), "utf8")).toBe(
+      "Keep user file\n",
+    );
 
     const warnsAfterDrop = movedLog.warnings.length;
     await newStore.evict?.({ nowMs: 300_000, idleMs: 1_000 });
