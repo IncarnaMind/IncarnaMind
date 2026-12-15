@@ -97,6 +97,7 @@ import { createEmbeddingQueue } from "./embedding";
 import { fileCreatedAt, parseFileProperties, storedFileProperties } from "./fileProperties";
 import {
   DOCUMENT_EXTENSIONS,
+  fileIdentity,
   hashBytes,
   hashFile,
   isInside,
@@ -107,12 +108,13 @@ import {
   pathIn,
   relativePath,
   type StatIdentity,
+  statFile,
 } from "./files";
 import { isHeifPicture } from "./formats/images";
 import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
-import { createLibrary, type LibraryHooks } from "./library";
+import { createLibrary, IDENTITY_COLUMNS, identityValues, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
 import { notReadLineOfPages, notReadLineOfParts, withNoText } from "./notRead";
 import { createPassageIndex } from "./passageIndex";
@@ -3731,25 +3733,41 @@ export function createDocuments(options: DocumentsOptions) {
     async refreshSnapshot(id: string, path: string): Promise<string | null> {
       const row = find(id);
       if (!row || row.path !== path) return null;
-      let info: Awaited<ReturnType<typeof stat>>;
+      const stats = await options.linkedFolders.stat(path).catch(() => null);
+      const mtimeMs =
+        stats &&
+        "mtimeMs" in stats &&
+        (typeof stats.mtimeMs === "bigint" || typeof stats.mtimeMs === "number")
+          ? Number(stats.mtimeMs)
+          : (await statFile(path).catch(() => undefined))?.mtimeMs;
+      if (mtimeMs === undefined) return null;
       let hashed: Awaited<ReturnType<typeof hashFile>>;
       try {
-        info = await stat(path);
         hashed = await hashFile(path);
       } catch {
         return null;
       }
+      const identity = stats ? fileIdentity(stats) : null;
       const current = find(id);
       if (!current || current.path !== path) return null;
+      const stored = db.get<{
+        file_device: string | null;
+        file_number: string | null;
+        file_created_ns: string | null;
+      }>("SELECT file_device, file_number, file_created_ns FROM documents WHERE id = ?", [id]);
       if (
         current.size !== hashed.size ||
-        current.file_mtime_ms !== info.mtimeMs ||
-        current.file_status !== "available"
+        current.file_mtime_ms !== mtimeMs ||
+        current.file_status !== "available" ||
+        stored?.file_device !== (identity?.device ?? null) ||
+        stored?.file_number !== (identity?.number ?? null) ||
+        stored?.file_created_ns !== (identity?.createdNs ?? null)
       ) {
         db.run(
-          `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available', updated_at = ?
+          `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
+             ${IDENTITY_COLUMNS}, updated_at = ?
            WHERE id = ?`,
-          [hashed.size, info.mtimeMs, now(), id],
+          [hashed.size, mtimeMs, ...identityValues(identity), now(), id],
         );
       }
       const sameVersion = hashed.contentHash === current.content_hash;
