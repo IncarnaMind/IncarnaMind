@@ -891,8 +891,8 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
         await expect(card.first()).toBeVisible({ timeout: 10_000 });
       };
 
-      const dismissCard = async () => {
-        const card = window.getByTestId("claim-card").filter({ visible: true });
+      const dismissCard = async (testId = "claim-card") => {
+        const card = window.getByTestId(testId).filter({ visible: true });
         if ((await card.count()) > 0) {
           await window.keyboard.press("Escape");
           await expect(card).toHaveCount(0, { timeout: 5_000 });
@@ -912,12 +912,13 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
           await takeKeyLatency(window, { keys: 1 });
           if (withCard) await ensureCardOpen();
           const before = await measures(window);
-          await window.keyboard.type("12345678901234567890", { delay: 40 });
+          // 24 keys guarantee three hits of any 1-in-8 stall, caught by the 90th percentile (#1741).
+          await window.keyboard.type("123456789012345678901234", { delay: 40 });
           await expect
             .poll(() =>
               window.evaluate(() => (window as unknown as { __keys: number[] }).__keys.length),
             )
-            .toBeGreaterThanOrEqual(20);
+            .toBeGreaterThanOrEqual(24);
           const measured = (await measures(window)) - before;
           const typed = await window.evaluate(() => {
             const w = window as unknown as { __keys: number[] };
@@ -926,11 +927,11 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
             return keys;
           });
           if (withCard) await dismissCard();
-          for (let n = 0; n < 20; n++) await window.keyboard.press("Backspace");
-          await takeKeyLatency(window, { keys: 20 });
+          for (let n = 0; n < 24; n++) await window.keyboard.press("Backspace");
+          await takeKeyLatency(window, { keys: 24 });
           runs.push({
             median: quantile(typed, 0.5),
-            slowest: quantile(typed, 0.95),
+            slowest: quantile(typed, 0.9),
             measures: Math.round((measured / typed.length) * 10) / 10,
           });
         }
@@ -1135,6 +1136,12 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
         await dismissCard();
       }
       const markCard = middleOf(markCards);
+      const checkCards: number[] = [];
+      for (let n = 0; n < 3; n++) {
+        checkCards.push(await timePress(window, noteCheck(window), '[data-testid="check-card"]'));
+        await dismissCard("check-card");
+      }
+      const checkCard = middleOf(checkCards);
       const checkedOpened = await reopen(markCount);
 
       const summary = {
@@ -1146,6 +1153,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
           paste: checkedPaste,
           scrolled: checkedScroll,
           markCard,
+          checkCard,
         },
       };
       console.log(`Realistic checked Note with tables (ms): ${JSON.stringify(summary)}`);
@@ -1159,10 +1167,11 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
       expect(
         checkedTable.median,
         "keydown to next frame in a checked table cell",
-      ).toBeLessThanOrEqual(unchecked.table.median * 3);
-      expect(checkedTable.slowest, "slowest key in a checked table cell").toBeLessThanOrEqual(
-        Math.max(unchecked.table.slowest, checkedTable.median) * 4,
-      );
+      ).toBeLessThanOrEqual(unchecked.table.median * 2.5);
+      expect(
+        checkedTable.slowest,
+        "90th-percentile key in a checked table cell",
+      ).toBeLessThanOrEqual(Math.max(unchecked.table.slowest, checkedTable.median) * 3);
 
       // Pasting a multi-sentence paragraph shifts marks below without re-measuring the Note (#3943).
       expect(
@@ -1170,12 +1179,12 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
         "places measured pasting into a checked paragraph",
       ).toBeLessThanOrEqual(unchecked.paste.measures + 11);
       expect(checkedPaste.median, "paste latency with a check card open").toBeLessThanOrEqual(
-        unchecked.paste.median * 4,
+        unchecked.paste.median * 3.5,
       );
       expect(
         checkedPaste.slowest,
-        "slowest paste latency with a check card open",
-      ).toBeLessThanOrEqual(Math.max(unchecked.paste.slowest, checkedPaste.median) * 4);
+        "second-slowest paste latency with a check card open",
+      ).toBeLessThanOrEqual(Math.max(unchecked.paste.slowest, checkedPaste.median) * 2.5);
 
       // Scrolling with an open check card must stay within a small multiple of unchecked scrolling (#3943).
       expect(
@@ -1188,18 +1197,22 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
       expect(
         checkedScroll.p95,
         "95th-percentile frame scrolling with a check card open",
-      ).toBeLessThanOrEqual(unchecked.scrolled.p95 * 4);
+      ).toBeLessThanOrEqual(unchecked.scrolled.p95 * 2);
+      expect(
+        checkedScroll.max,
+        "longest frame scrolling with a check card open",
+      ).toBeLessThanOrEqual(unchecked.scrolled.max * 6);
       expect(
         checkedScroll.taskPerFrame,
         "renderer task work per scroll frame with a check card open",
-      ).toBeLessThanOrEqual(unchecked.scrolled.taskPerFrame * 4);
-      expect(markCard, "opening a check card").toBeLessThanOrEqual(unchecked.opened.wall);
+      ).toBeLessThanOrEqual(unchecked.scrolled.taskPerFrame * 3.5);
+      expect(markCard, "opening a check card").toBeLessThanOrEqual(checkCard * 4);
       expect(
         checkedOpened.task,
         "renderer task work reopening the realistic checked Note",
-      ).toBeLessThanOrEqual(unchecked.opened.task * 3);
+      ).toBeLessThanOrEqual(unchecked.opened.task * 1.6);
       expect(checkedOpened.wall, "reopening the realistic checked Note").toBeLessThanOrEqual(
-        unchecked.opened.wall * 4,
+        unchecked.opened.wall * 1.75,
       );
     } finally {
       await agent.close();
