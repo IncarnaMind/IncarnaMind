@@ -1,4 +1,4 @@
-import { fixRequestWords } from "../../shared/fixRequest";
+import { clipText, fixRequestWords } from "../../shared/fixRequest";
 import { ASK_VERDICTS, type AskedSentence, MAX_ASKED_SENTENCES, type NoteFixRequest } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
 import type { Language } from "../language";
@@ -6,7 +6,6 @@ import type { Database } from "../storage";
 
 export function parseFixRequest(
   value: unknown,
-  trimWords: (value: unknown, limit: number) => string,
   maxWords: number,
   maxQuote: number,
 ): NoteFixRequest | null {
@@ -23,15 +22,16 @@ export function parseFixRequest(
   const sentences: AskedSentence[] = value.sentences.map((each) => {
     if (!isRecord(each)) throw new InvalidInputError({ key: "error.agent.askRequest" });
     const verdict = ASK_VERDICTS.find((candidate) => candidate === each.verdict);
-    const sentence = trimWords(each.sentence, maxWords);
-    if (!verdict || sentence === "") {
+    const rawSentence = typeof each.sentence === "string" ? each.sentence.trim() : "";
+    if (!verdict || rawSentence === "") {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
+    const sentence = clipText(rawSentence, maxWords);
     const checkId =
       typeof each.checkId === "string" && each.checkId !== "" ? each.checkId : undefined;
     const quote =
       typeof each.quote === "string" && each.quote.trim() !== ""
-        ? each.quote.trim().slice(0, maxQuote)
+        ? clipText(each.quote.trim(), maxQuote)
         : undefined;
     return {
       sentence,
@@ -54,7 +54,7 @@ export function formatFixRequest(
     const { quote: _, ...withoutQuote } = each;
     return withoutQuote;
   });
-  return trimWords(fixRequestWords(gated, fix.language), maxWords);
+  return trimWords(fixRequestWords(gated, fix.language, maxWords), maxWords);
 }
 
 export function syncFixRequestInDb(

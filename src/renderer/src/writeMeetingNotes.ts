@@ -1,5 +1,7 @@
 import type { Meeting, NoteRequestPurpose, Skill } from "../../core/api";
+import { clipText } from "../../shared/fixRequest";
 import { type MessageKey, translate } from "../../shared/i18n";
+import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { askAgent, askFirstAgent } from "./askYourAi";
 import { core } from "./core";
 import { letGoOfUndoneFill } from "./meetingFillSteps";
@@ -34,9 +36,17 @@ export function meetingWriteNotesRequest(
   const chosen = chosenId
     ? skills.find((skill) => skill.id === chosenId && skill.meetingTemplate && skill.enabled)
     : undefined;
-  return chosen
-    ? t("meetings.foot.writeNotesRequestWithTemplate", { template: skillTitle(chosen.name, t) })
-    : t("meetings.foot.writeNotesRequest");
+  if (!chosen) return t("meetings.foot.writeNotesRequest");
+  const title = skillTitle(chosen.name, t);
+  const full = t("meetings.foot.writeNotesRequestWithTemplate", { template: title });
+  if (full.length <= MAX_NOTE_ASK_CHARS) return full;
+  const overhead = t("meetings.foot.writeNotesRequestWithTemplate", { template: "x" }).length - 1;
+  return clipText(
+    t("meetings.foot.writeNotesRequestWithTemplate", {
+      template: clipText(title, Math.max(1, MAX_NOTE_ASK_CHARS - overhead)),
+    }),
+    MAX_NOTE_ASK_CHARS,
+  );
 }
 
 const landed = (conversationId: string, turnId: string): Promise<{ changed: number } | null> =>

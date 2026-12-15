@@ -1904,7 +1904,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   }
 
   const parseFixRequest = (value: unknown): NoteFixRequest | null =>
-    parseFixPayload(value, words, MAX_WORDS, MAX_QUOTE);
+    parseFixPayload(value, MAX_WORDS, MAX_QUOTE);
 
   const fixWordsFor = (pairingId: string, targetMindId: string, fix: NoteFixRequest): string =>
     formatFixRequest(
@@ -1940,7 +1940,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   ): Promise<NoteRequestStart> {
     if (options.lifetime.aborted) return { kind: "link" };
     const fixInput = parseFixRequest(input.fix);
-    const request = words(input.words, MAX_WORDS);
+    // App-composed fix payloads derive their text from `fix` (#822).
+    const request = fixInput !== null ? "" : words(input.words, MAX_WORDS);
     if (request === "" && fixInput === null) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
@@ -2163,7 +2164,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         targetPairing.id,
         mindId,
         noteTitle,
-        request,
+        requestFor(targetPairing, mindId),
         quote,
         purposeJson,
         "working",

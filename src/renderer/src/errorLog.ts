@@ -33,6 +33,12 @@ export const logCaught = (reason: unknown): void => report("error", reason);
 export const logPanelFailure = (panel: PanelName, reason: unknown, componentStack: string): void =>
   report("error", reason, { panel, componentStack });
 
+/** Expected User-input refusals: shown where they happened, never logged as uncaught window errors (#822). */
+const USER_REFUSAL_KEYS: ReadonlySet<string> = new Set([
+  "error.noteAsk.tooLong",
+  "error.agent.selectionTooLong",
+]);
+
 /**
  * Sends errors nothing in the window caught to the log in the data folder.
  * The main process scrubs them of the User's content before writing them.
@@ -43,7 +49,9 @@ export function installErrorLog(): void {
   // A notice's Details are plain words, so the technical text of what it says goes to the log.
   useNotices.subscribe((state, before) => {
     for (const notice of state.errors) {
-      if (!before.errors.includes(notice)) report("error", new Error(notice.log));
+      if (before.errors.includes(notice)) continue;
+      if (notice.wording && USER_REFUSAL_KEYS.has(notice.wording.key)) continue;
+      report("error", new Error(notice.log));
     }
   });
 }

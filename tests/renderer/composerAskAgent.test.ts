@@ -30,7 +30,10 @@ vi.mock("../../src/renderer/src/composer", () => ({
   useComposer: { getState: () => ({ draft: () => box.draft, update }) },
 }));
 vi.mock("../../src/renderer/src/components/AskAgentLine", () => ({ AskAgentLine: () => null }));
-vi.mock("../../src/renderer/src/i18n", () => ({ useT: () => (key: string) => key }));
+vi.mock("../../src/renderer/src/i18n", () => ({
+  useLanguage: () => "en",
+  useT: () => (key: string) => key,
+}));
 vi.mock("../../src/renderer/src/ownAiInNote", () => ({
   focusNoteAsk: focus,
   noteAskShownNow: () => box.input,

@@ -15,14 +15,14 @@ import {
 } from "../../core/api";
 import { canShowPassage, evaluateSentenceMarkWall } from "../../core/checkRecord/wallGate";
 import { readClaimCheck } from "../../shared/claimChecks";
-import { fixRequestWords } from "../../shared/fixRequest";
+import { fixRequestWords, webSearchRequestWords } from "../../shared/fixRequest";
 import { askAgent, askFirstAgent } from "./askYourAi";
 import { mindTextLanguageOf } from "./citationFormatting";
 import { core } from "./core";
 import { citationsOf } from "./editor/alreadyCited";
 import { shownClaims } from "./editor/claimChecks";
 import { checksHandedFile } from "./handedFiles";
-import { translateNow } from "./i18n";
+import { languageNow } from "./i18n";
 import {
   askInNote,
   backgroundAgentNow,
@@ -242,7 +242,7 @@ export function askToFix(
  * ticked/hosted AI can read this Note, otherwise through `askFirstAgent` (#3612, #4275).
  */
 export async function searchWebWithOwnAi(mindId: string, sentence: string): Promise<void> {
-  const text = translateNow("claim.webQuestion", { sentence });
+  const text = webSearchRequestWords(sentence, languageNow());
   const raw = typeof core.listNoteAgents === "function" ? await core.listNoteAgents(mindId) : [];
   const hosted = Array.isArray(raw) ? raw : [];
   if (hosted.length > 0) {

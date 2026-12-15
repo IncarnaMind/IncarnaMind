@@ -6,7 +6,6 @@
  * with the applied-edit line and its Undo, as the assistant's are (`applyTurn`). Active-
  * conversation, History and persistence state live in `./noteConversations`.
  */
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
 import type * as Y from "yjs";
 import { create } from "zustand";
@@ -31,7 +30,7 @@ import type {
   NoteTurnReading,
   NoteUnseenTurn,
 } from "../../core/api";
-import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
+import { proposalRequestOf } from "../../shared/proposals";
 import {
   askFirstAgent,
   noteAgentsNow,
@@ -45,6 +44,7 @@ import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk
 import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
+import { selectedForRequest } from "./noteAskSelection";
 import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
@@ -1483,19 +1483,24 @@ export async function askFromSelection(
   if (!selected) return "none";
   // The core sends no request about words selected into a run: a run another window began
   // meanwhile makes it "busy", never "sent".
-  const went = await askInNote(
-    mindId,
-    {
-      words,
-      quote: selected.quote,
-      selection: selected.selection,
-    },
-    {
-      ...(agent && cols.seeded[agent.id] && { conversationId: activeId }),
-      ...(agent && { pairingId: agent.id }),
-    },
-  );
-  return went === "sent" ? "busy" : went === "kept-unsent" ? "problem" : went;
+  try {
+    const went = await askInNote(
+      mindId,
+      {
+        words,
+        quote: selected.quote,
+        selection: selected.selection,
+      },
+      {
+        ...(agent && cols.seeded[agent.id] && { conversationId: activeId }),
+        ...(agent && { pairingId: agent.id }),
+      },
+    );
+    return went === "sent" ? "busy" : went === "kept-unsent" ? "problem" : went;
+  } catch (error) {
+    useAppStore.getState().reportError(error);
+    return "problem";
+  }
 }
 
 /**
@@ -1583,51 +1588,5 @@ export const clearNoteAsk = (
   }
 };
 
-/** The opening words of the paragraph the cursor is in, with nothing selected: where to write. */
-export function caretOf(state: EditorState): string {
-  const { empty, $from } = state.selection;
-  if (!empty || $from.depth === 0) return "";
-  return state.doc
-    .child($from.index(0))
-    .textBetween(0, state.doc.child($from.index(0)).content.size, " ", "")
-    .trim()
-    .slice(0, CARET_WORDS);
-}
-
-const CARET_WORDS = 80;
-
-/**
- * An inline node in the text around a selection, as the core reads it there
- * (src/core/agents/access.ts): a line break as a space, anything else (a Citation, a footnote) as
- * one mark, so a change that drops it is a change outside the selection.
- */
-const leafOf = (node: ProseMirrorNode) => (node.type.name === "hardBreak" ? " " : NODE_CHARACTER);
-
-/**
- * The words selected in the Note, as a request's context: their text, and for each top-level
- * Block they are in its plain text before and after them, which a change inside leaves alone.
- * Null when nothing is selected.
- */
-export function selectedForRequest(
-  state: EditorState,
-): { quote: string; selection: NoteSelectionBlock[] } | null {
-  const { from, to, empty } = state.selection;
-  if (empty) return null;
-  const selection: NoteSelectionBlock[] = [];
-  state.doc.forEach((node, offset) => {
-    const start = offset + 1;
-    const end = offset + node.nodeSize - 1;
-    if (end <= from || start >= to) return;
-    const blockId = node.attrs.id;
-    if (typeof blockId !== "string" || blockId === "") return;
-    selection.push({
-      blockId,
-      before: state.doc.textBetween(start, Math.max(start, from), " ", leafOf),
-      after: state.doc.textBetween(Math.min(end, to), end, " ", leafOf),
-    });
-  });
-  const quote = state.doc.textBetween(from, to, " ", "").trim();
-  return quote !== "" && selection.length > 0 ? { quote: quote.slice(0, 4000), selection } : null;
-}
-
+export { caretOf, selectedForRequest } from "./noteAskSelection";
 export { firstWordsOf, withoutCitations } from "./noteAskText";

@@ -1,9 +1,12 @@
 import type { Editor } from "@tiptap/core";
-import type { FocusEvent, KeyboardEvent, RefObject } from "react";
+import { type FocusEvent, type KeyboardEvent, type RefObject, useId } from "react";
+import { MAX_NOTE_ASK_CHARS } from "../../../shared/noteAsk";
 import { ChatLineIcon } from "../components/icons";
-import { ProblemLine } from "../components/ProblemLine";
+import { ProblemLine, ProblemMark } from "../components/ProblemLine";
 import { stopEdit, useEdits } from "../editWithAi";
-import { useT } from "../i18n";
+import { useLanguage, useT } from "../i18n";
+import { useNoteAskShown } from "../ownAiInNote";
+import { useOwnAiOnly } from "../ownAiPanel";
 import { isComposing } from "./composing";
 import { EditProblemLine } from "./EditStatus";
 import { holdSelection } from "./heldSelection";
@@ -29,7 +32,14 @@ export function EditField({
   onHandOff(): void;
 }) {
   const t = useT();
+  const language = useLanguage();
+  const limitId = useId();
   const problem = useEdits((state) => state.problems[edit.mindId]);
+  const ownAiOnly = useOwnAiOnly() === true;
+  const noteAskShown = useNoteAskShown(edit.mindId);
+  const inNoteAsk = ownAiOnly && noteAskShown;
+  const trimmedLength = field.text.trim().length;
+  const tooLong = inNoteAsk && trimmedLength > MAX_NOTE_ASK_CHARS;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (isComposing(event)) return;
@@ -54,6 +64,8 @@ export function EditField({
           data-menu-field=""
           data-testid="selection-edit-field"
           aria-label={t("editor.ai.edit")}
+          aria-invalid={tooLong || undefined}
+          aria-describedby={tooLong ? limitId : undefined}
           placeholder={t("editor.ai.edit")}
           value={field.text}
           spellCheck={false}
@@ -86,7 +98,21 @@ export function EditField({
           </button>
         )}
       </div>
-      {field.phase === "settled" && problem && (
+      {tooLong && (
+        <p
+          id={limitId}
+          role="alert"
+          data-testid="selection-edit-too-long"
+          className="note-ask-limit selection-problem"
+        >
+          <ProblemMark />
+          {t("noteAsk.tooLong", {
+            count: new Intl.NumberFormat(language).format(trimmedLength),
+            max: new Intl.NumberFormat(language).format(MAX_NOTE_ASK_CHARS),
+          })}
+        </p>
+      )}
+      {!tooLong && field.phase === "settled" && problem && (
         <EditProblemLine
           mindId={edit.mindId}
           problem={problem}

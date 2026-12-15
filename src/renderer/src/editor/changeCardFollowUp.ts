@@ -4,7 +4,10 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
+import { clipText } from "../../../shared/fixRequest";
+import { MAX_NOTE_ASK_CHARS } from "../../../shared/noteAsk";
 import { useNoteAgents } from "../askYourAi";
+import { describeError, errorMessage } from "../errors";
 import { askInNote, isGoing, useNoteAsks, useNoteColumns, useNoteTrails } from "../ownAiInNote";
 import { useAppStore } from "../store";
 import type { ChangeCardGroup, Translate } from "./changeCards";
@@ -169,6 +172,21 @@ export async function sendCardFollowUp(params: {
   const { mindId, card, summary, agent, pairingId, typed, tabId, t } = params;
   const trimmed = typed.trim();
   if (trimmed === "") return false;
+  if (trimmed.length > MAX_NOTE_ASK_CHARS) {
+    putEntry({
+      mindId,
+      cardId: card.id,
+      ids: [...card.ids],
+      request: card.request,
+      conversationId: null,
+      turnId: null,
+      agent,
+      words: trimmed,
+      phase: "failed",
+      problem: t("error.noteAsk.tooLong", { max: MAX_NOTE_ASK_CHARS }),
+    });
+    return false;
+  }
 
   const cols = useNoteColumns.getState();
   const asks = useNoteAsks.getState();
@@ -211,8 +229,23 @@ export async function sendCardFollowUp(params: {
   };
   putEntry(base);
 
-  const promptWords = t("proposal.followup.prompt", { change: summary, request: trimmed });
-  const cardQuote = summary.trim() || trimmed;
+  const fullPrompt = t("proposal.followup.prompt", { change: summary, request: trimmed });
+  let promptWords = fullPrompt;
+  if (fullPrompt.length > MAX_NOTE_ASK_CHARS) {
+    const overhead = t("proposal.followup.prompt", { change: "x", request: "x" }).length - 2;
+    const summaryBudget = MAX_NOTE_ASK_CHARS - overhead - trimmed.length;
+    promptWords =
+      summaryBudget >= 20
+        ? clipText(
+            t("proposal.followup.prompt", {
+              change: clipText(summary, summaryBudget),
+              request: trimmed,
+            }),
+            MAX_NOTE_ASK_CHARS,
+          )
+        : trimmed;
+  }
+  const cardQuote = clipText(summary.trim() || trimmed, MAX_NOTE_ASK_CHARS);
 
   try {
     const outcome = await askInNote(
@@ -249,11 +282,12 @@ export async function sendCardFollowUp(params: {
     });
     return false;
   } catch (error) {
-    useAppStore.getState().reportError(error);
+    const tooLong = describeError(error).wording?.key === "error.noteAsk.tooLong";
+    if (!tooLong) useAppStore.getState().reportError(error);
     putEntry({
       ...base,
       phase: "failed",
-      problem: t("proposal.followup.failed", { agent }),
+      problem: tooLong ? errorMessage(error, t) : t("proposal.followup.failed", { agent }),
     });
     return false;
   }
