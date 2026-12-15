@@ -1,7 +1,12 @@
 import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { mapWithConcurrency, repeatedNames, topmost } from "../../src/core/documents/batchFound";
+import {
+  FRESH_BATCH_SIZE,
+  mapWithConcurrency,
+  repeatedNames,
+  topmost,
+} from "../../src/core/documents/batchFound";
 import { fsWatchFolder, type WatchFolder } from "../../src/core/documents/watcher";
 import {
   diffTreeSnapshots,
@@ -375,4 +380,38 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
     await closingCore.close();
     await inFlight;
   }, 40_000);
+
+  // protects=batched initial read of a 60-file Linked folder (not divisible by FRESH_BATCH_SIZE) flushes its final progress event at 60 of 60 without double-counting or stopping one batch short; fails_when=the last linkedFolders.changed event stops short of the total or inflates the file count mid-batch
+  test("flushes final progress at 60 of 60 when batch size does not divide the file count", async () => {
+    const fileCount = 60;
+    expect(fileCount % FRESH_BATCH_SIZE).not.toBe(0);
+
+    const folder = await createSourceFolder();
+    await Promise.all(
+      Array.from({ length: fileCount }, (_, i) =>
+        writeFile(join(folder, `Batch-${String(i).padStart(3, "0")}.txt`), `Batch file ${i}.\n`),
+      ),
+    );
+
+    const core = startCore(await createTempDataFolder(), {
+      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+    });
+    const events: { status: string; files: number; indexed: number }[] = [];
+    core.on("linkedFolders.changed", (folders) => {
+      const match = folders.find((each) => each.path === folder);
+      if (match) events.push({ status: match.status, ...match.progress });
+    });
+
+    await linkAndProcess(core, folder);
+
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events) {
+      expect(event.files).toBeLessThanOrEqual(fileCount);
+    }
+    expect(events.at(-1)).toEqual({
+      status: "watching",
+      files: fileCount,
+      indexed: fileCount,
+    });
+  });
 });

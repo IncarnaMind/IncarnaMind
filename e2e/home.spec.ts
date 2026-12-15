@@ -182,7 +182,7 @@ for (const [language, width] of [
 
       const morning = new Date(2026, 9, 19, 9, 30);
       await window.clock.setFixedTime(morning);
-      await homeTab(window).getByTestId("tab-close").click();
+      await homeTab(window).locator("..").getByTestId("tab-close").click();
       await expect(window.getByTestId("home")).toHaveCount(0);
       await goHome(window);
       await expect(window.getByTestId("home-greeting")).toHaveText(t("home.greeting.morning"));

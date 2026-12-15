@@ -246,7 +246,7 @@ test("a step taken back before a switch is done again with ⇧⌘Z after it", as
 /** The menu of this tab, opened by a right-click on it, as a person opens it. */
 async function menuOf(window: Page, tab: Locator): Promise<Locator> {
   await pointAndClick(window, tab, { button: "right" });
-  const menu = tab.getByTestId("tab-actions");
+  const menu = tab.locator("..").getByTestId("tab-actions");
   await expect(menu).toBeVisible();
   return menu;
 }

@@ -264,4 +264,41 @@ describe("gathering the core's events", () => {
     time.advance(1000);
     expect(applied).toHaveLength(1);
   });
+
+  test("flushIfNoneMatching keeps batching while another Document is processing, then flushes immediately once all finish", () => {
+    const { time, applied, updates } = gather();
+    const withStatus = (id: string, status: Document["status"]) =>
+      ({ id, name: id, status }) as unknown as Document;
+    const isProcessing = (each: Document) =>
+      each.status === "queued" || each.status === "extracting";
+
+    const current = [withStatus("a", "queued"), withStatus("b", "extracting")];
+    // Establish an active 100 ms throttle window.
+    updates.upsert([withStatus("a", "extracting")]);
+    time.advance(0);
+    expect(applied).toHaveLength(1);
+
+    // First Document finishes while the second is still extracting: stays buffered.
+    updates.upsert([withStatus("a", "ready")]);
+    updates.flushIfNoneMatching(current, isProcessing);
+    expect(applied).toHaveLength(1);
+    expect(time.pending()).toBe(1);
+
+    // Second Document finishes too: no Document remains processing, so flush runs at once without waiting 100 ms.
+    updates.upsert([withStatus("b", "ready")]);
+    updates.flushIfNoneMatching(current, isProcessing);
+    expect(applied).toHaveLength(2);
+    expect(time.pending()).toBe(0);
+    expect(applied[1]?.upserted.get("a")?.status).toBe("ready");
+    expect(applied[1]?.upserted.get("b")?.status).toBe("ready");
+
+    // Non-processing updates when nothing was processing stay batched for the full interval.
+    const settled = [withStatus("a", "ready"), withStatus("b", "ready")];
+    updates.upsert([withStatus("a", "ready")]);
+    updates.flushIfNoneMatching(settled, isProcessing);
+    expect(applied).toHaveLength(2);
+    expect(time.pending()).toBe(1);
+    time.advance(100);
+    expect(applied).toHaveLength(3);
+  });
 });

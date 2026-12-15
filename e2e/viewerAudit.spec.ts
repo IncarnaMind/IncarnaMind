@@ -503,7 +503,11 @@ for (const lang of ["en", "zh-CN"] as const) {
       // Close the duplicate Right note tab in group 0 so group 0 holds only Left note and group 1 holds Right note.
       await pointAndClick(
         window,
-        groups.nth(0).getByRole("tab", { name: rightName, exact: true }).getByTestId("tab-close"),
+        groups
+          .nth(0)
+          .getByRole("tab", { name: rightName, exact: true })
+          .locator("..")
+          .getByTestId("tab-close"),
       );
       const leftEditor = groups.nth(0).getByTestId("mind-editor");
       const rightEditor = groups.nth(1).getByTestId("mind-editor");
@@ -561,7 +565,10 @@ for (const lang of ["en", "zh-CN"] as const) {
 
       // Close viewer via its tab close, then click past the chip at the paragraph's right edge,
       // step left onto the chip, and press Enter.
-      await pointAndClick(window, window.getByTestId("document-tab").getByTestId("tab-close"));
+      await pointAndClick(
+        window,
+        window.getByTestId("document-tab").locator("..").getByTestId("tab-close"),
+      );
       await expect(viewer).toHaveCount(0);
       const para = rightEditor.locator(":scope > p").first();
       const paraBox = await para.boundingBox();

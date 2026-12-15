@@ -108,7 +108,7 @@ async function openTabMenu(window: Page, tab: Locator): Promise<Locator> {
   const box = await boxOf(tab);
   await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 });
   await window.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
-  const menu = tab.getByTestId("tab-actions");
+  const menu = tab.locator("..").getByTestId("tab-actions");
   await expect(menu).toBeVisible();
   return menu;
 }
@@ -237,6 +237,7 @@ test("a Citation opens its Document as a preview in the group to the right, the 
   await viewerGroup
     .getByTestId("document-tab")
     .filter({ hasText: "Bowler 2010" })
+    .locator("..")
     .getByTestId("tab-close")
     .click();
   await window.keyboard.press("ControlOrMeta+2");
@@ -310,7 +311,7 @@ test("tabs split off and move by dragging with the mouse, by the tab's menu and 
   // With three groups, a group's edge moves rather than splits, and says so. Delta's strip rests
   // on the tab it shows, so Delta is shown from All first, then All is closed so group 3 keeps its one tab.
   await openFromAll(window, "Delta", false);
-  await window.getByTestId("library-tab").getByTestId("tab-close").click();
+  await window.getByTestId("library-tab").locator("..").getByTestId("tab-close").click();
   await expect(groupAt(window, 1).getByRole("tab", { selected: true })).toHaveText("Delta");
   const firstBody = await boxOf(first.locator("[data-group-body]"));
   await dragTabTo(
@@ -531,8 +532,8 @@ test("a pinned tab stays at the left of its group; ⌘W and a middle click leave
   await expect(titlesIn(group)).toHaveText(["Gamma", "Alpha", "Beta"]);
   const gamma = tabNamed(window, "Gamma");
   await expect(gamma).toHaveAttribute("data-pinned", "true");
-  await expect(gamma.getByTestId("tab-unpin")).toBeVisible();
-  await expect(gamma.getByTestId("tab-close")).toHaveCount(0);
+  await expect(gamma.locator("..").getByTestId("tab-unpin")).toBeVisible();
+  await expect(gamma.locator("..").getByTestId("tab-close")).toHaveCount(0);
 
   await gamma.click();
   await window.keyboard.press("ControlOrMeta+w");
@@ -541,7 +542,7 @@ test("a pinned tab stays at the left of its group; ⌘W and a middle click leave
   await expect(titlesIn(group)).toHaveText(["Gamma", "Alpha", "Beta"]);
 
   // Its pin unpins it; then ⌘W closes it.
-  await gamma.getByTestId("tab-unpin").click();
+  await gamma.locator("..").getByTestId("tab-unpin").click();
   await expect(gamma).not.toHaveAttribute("data-pinned");
   await gamma.click();
   await window.keyboard.press("ControlOrMeta+w");
@@ -636,7 +637,7 @@ test("the groups, their buttons and the tab's menu are in Chinese too", async ()
   const tab = groupAt(window, 1).getByRole("tab");
   const box = await boxOf(tab);
   await window.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
-  const menu = tab.getByTestId("tab-actions");
+  const menu = tab.locator("..").getByTestId("tab-actions");
   await expect(menu.getByRole("menuitem", { name: "移动到左侧一栏" })).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: "置顶" })).toBeVisible();
   await screenshot(window, "groups-zh");
@@ -763,7 +764,7 @@ test("Undo puts a moved tab back between the tabs it was between, though an earl
   const beta = await openTabMenu(window, tabNamed(window, "Beta"));
   await beta.getByTestId("tab.moveLater").click();
   await expect(titlesIn(first)).toHaveText(["Alpha", "Gamma", "Beta", "Delta"]);
-  await tabNamed(window, "Alpha").getByTestId("tab-close").click();
+  await tabNamed(window, "Alpha").locator("..").getByTestId("tab-close").click();
   await expect(titlesIn(first)).toHaveText(["Gamma", "Beta", "Delta"]);
   await window.keyboard.press("ControlOrMeta+z");
   await expect(titlesIn(first)).toHaveText(["Beta", "Gamma", "Delta"]);
@@ -778,7 +779,7 @@ test("Undo says why it can't put back a moved tab that has closed", async () => 
   const beta = await openTabMenu(window, tabNamed(window, "Beta"));
   await beta.getByTestId("tab.moveLater").click();
   await expect(titlesIn(first)).toHaveText(["Alpha", "Gamma", "Beta", "Delta"]);
-  await tabNamed(window, "Beta").getByTestId("tab-close").click();
+  await tabNamed(window, "Beta").locator("..").getByTestId("tab-close").click();
   await expect(titlesIn(first)).toHaveText(["Alpha", "Gamma", "Delta"]);
   await window.keyboard.press("ControlOrMeta+z");
   await expect(window.getByTestId("undo-problem")).toBeVisible();

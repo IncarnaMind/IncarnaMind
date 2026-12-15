@@ -51,6 +51,33 @@ export function linkedFolderRowState(
 }
 
 /**
+ * The state All explains in place of "No matching items" when a Linked folder in the filter shows
+ * no items yet (#822): empty (no supported files), still being read, or paused.
+ */
+export type LinkedFolderEmptyState = Extract<
+  LinkedFolderRowState,
+  { kind: "empty" | "indexing" | "checking" | "downloading" | "paused" }
+>;
+
+export function linkedFolderEmptyState(
+  linked: Pick<LinkedFolder, "status" | "progress" | "onlineOnly"> | undefined,
+  hasContents: boolean,
+): LinkedFolderEmptyState | null {
+  if (!linked) return null;
+  const state = linkedFolderRowState(linked, hasContents);
+  if (
+    state.kind === "empty" ||
+    state.kind === "indexing" ||
+    state.kind === "checking" ||
+    state.kind === "downloading" ||
+    state.kind === "paused"
+  ) {
+    return state;
+  }
+  return null;
+}
+
+/**
  * How far its indexing is, from 0 to 1, for the thin bar under its row: only
  * while some files are still to be indexed (or paused part way). Null otherwise.
  */

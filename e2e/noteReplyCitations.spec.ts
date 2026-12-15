@@ -236,7 +236,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     // Close the opened Document tab so the Note's tab group is focused again and the reply stays visible.
     await pointAndClick(
       window,
-      window.getByTestId("document-tab").locator('[data-testid="tab-close"]').first(),
+      window.getByTestId("document-tab").locator("..").locator('[data-testid="tab-close"]').first(),
     );
     await expect(window.locator('[data-testid="tab-group"]')).toHaveCount(1);
     if ((await panel.count()) === 0) {

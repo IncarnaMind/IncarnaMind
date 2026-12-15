@@ -171,7 +171,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
               title={t("noteAsk.send")}
               disabled={words.trim() === "" || sending}
               onClick={() => void send()}
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-on-primary disabled:bg-chip disabled:text-ink-meta"
+              className="note-ask-round mb-0 size-8"
             >
               <AskArrowIcon />
             </button>

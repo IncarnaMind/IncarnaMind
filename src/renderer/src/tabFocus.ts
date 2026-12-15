@@ -167,7 +167,9 @@ export function returnFocusAfterTabClose(
   returnTargets.delete(tabId);
   const group = groupOfTab(before, tabId)?.group;
   const origin = document.activeElement;
-  const onTab = origin?.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId === tabId;
+  const onTab =
+    origin?.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId === tabId ||
+    origin?.closest<HTMLElement>("[data-tab-slot]")?.dataset.tabSlot === tabId;
   const inPage =
     group?.activeTabId === tabId &&
     origin?.closest<HTMLElement>("[data-group-body]")?.dataset.groupBody === group.id;

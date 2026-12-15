@@ -43,6 +43,33 @@ export function targetFolderForScope(
   return null;
 }
 
+/**
+ * Opens a new Note scoped to `scope`, filed in its Folder when `scope` names an organized Folder
+ * (unfiled for an unbound Linked folder), with focus in its ask box.
+ */
+export async function openNewNoteForScope(scope: SearchScope): Promise<string | null> {
+  const store = useAppStore.getState();
+  const groups = store.library?.groups ?? [];
+  const singleFolder = oneFolderOf(scope);
+  const folderId =
+    singleFolder !== null && groups.some((each) => each.id === singleFolder) ? singleFolder : null;
+  try {
+    const mind = await core.createMind({
+      ...(folderId !== null && { folderId }),
+      ...(hasSearchScope(scope) && { scope }),
+    });
+    useAppStore.setState({ questionToStart: { mindId: mind.id, scope } });
+    if (!(await store.showNewMind(mind))) {
+      if (useAppStore.getState().questionToStart?.mindId === mind.id) store.questionStarted();
+      return null;
+    }
+    return mind.id;
+  } catch (error) {
+    store.reportError(error);
+    return null;
+  }
+}
+
 function wallsInScope(
   scope: SearchScope,
   groups: readonly GroupRow[],

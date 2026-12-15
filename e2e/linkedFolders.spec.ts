@@ -269,7 +269,7 @@ test("Add folder… shows what linking would take, then the folder's line in All
   // Indexing: its count on its line in All.
   const row = linkedFolderRow(window, "Library");
   await expectLinkedState(row, "indexing");
-  await expect(row.getByTestId("folder-status")).toContainText(/Indexing \d of 4/);
+  await expect(row.getByTestId("folder-status")).toContainText(/Reading \d of 4 files/);
   await screenshot(window, "row-indexing");
 
   // Done: the line says what it skipped.

@@ -15,14 +15,21 @@ import { useAppStore } from "./store";
 export async function showJustLinked(linkedId: string): Promise<void> {
   const isIt = (each: LinkedFolder) => each.id === linkedId;
   // Asked as the link lands, before the store has heard of it.
-  const linked =
-    useAppStore.getState().linkedFolders.find(isIt) ?? (await core.listLinkedFolders()).find(isIt);
+  let linked = useAppStore.getState().linkedFolders.find(isIt);
+  if (!linked) {
+    const linkedFolders = await core.listLinkedFolders();
+    linked = linkedFolders.find(isIt);
+    if (linked) useAppStore.setState({ linkedFolders });
+  }
   if (linked) {
     const isBound = (each: LibraryGroup) => each.boundFolderId === linked.folderId;
     // The core has its Folder before the store does.
-    const bound =
-      useAppStore.getState().library?.groups.find(isBound) ??
-      (await core.getLibrary()).groups.find(isBound);
+    let bound = useAppStore.getState().library?.groups.find(isBound);
+    if (!bound) {
+      const library = await core.getLibrary();
+      bound = library.groups.find(isBound);
+      if (bound) useAppStore.setState({ library });
+    }
     showAllOf(bound?.id ?? linked.id);
   }
   if (sidebarHandle.current) sidebarHandle.current.show();

@@ -357,7 +357,7 @@ for (const language of ["en", "zh-CN"] as const) {
         // 4. Closed Note: close tab -> sidebar notice with Open, reopening draws inline line + keyboard Cmd+Z Undo.
         const tab = window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`);
         await tab.hover();
-        await pointAndClick(window, tab.getByTestId("tab-close"));
+        await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
         await expect(tab).toHaveCount(0);
         const rClosed = structured<{ version: string }>(
           await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
@@ -528,7 +528,7 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         const tab = window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`);
         await tab.hover();
-        await pointAndClick(window, tab.getByTestId("tab-close"));
+        await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
         await expect(tab).toHaveCount(0);
 
         const r2 = structured<{ version: string }>(

@@ -408,7 +408,7 @@ async function openCitation(
 async function closeCitedTab(window: Page, kind: keyof typeof NAME): Promise<void> {
   const tab = window.getByTestId("document-tab").filter({ hasText: NAME[kind] }).first();
   await tab.hover();
-  await tab.getByTestId("tab-close").click();
+  await tab.locator("..").getByTestId("tab-close").click();
   await expect(window.getByTestId("document-tab").filter({ hasText: NAME[kind] })).toHaveCount(0);
 }
 

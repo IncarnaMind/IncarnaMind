@@ -8,6 +8,7 @@ import type {
   AgentPairing,
   AgentSetupResult,
 } from "../../../../core/api";
+import type { Language } from "../../../../core/language";
 
 /** The apps that lead the list when found, in this order; the rest follow in the list's own. */
 const FIRST: readonly AgentClientId[] = ["claude-code", "codex", "claude-desktop"];
@@ -116,6 +117,17 @@ export function hasOptionalWindowSetup(
     result.kind === "copy" &&
     stillNeedsUser(result, pairing, awaitingInstall)
   );
+}
+
+/** Connected AI program names shown beside the completed Your AI step in the step bar (#822). */
+export function connectedAiStepLabel(
+  pairings: readonly Pick<AgentPairing, "name">[] | null,
+  language: Language,
+): string | null {
+  if (!pairings || pairings.length === 0) return null;
+  const names = [...new Set(pairings.map((each) => each.name.trim()).filter(Boolean))];
+  if (names.length === 0) return null;
+  return names.join(language === "zh-CN" ? "、" : ", ");
 }
 
 /**

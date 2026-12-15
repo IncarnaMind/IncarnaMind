@@ -6,6 +6,7 @@ import { chosenScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../../../
 import { folderWallOf } from "../folders";
 import { useLanguage, useT } from "../i18n";
 import { useMindScope } from "../keptScope";
+import { folderName } from "../linkedFolders";
 import { useAppStore } from "../store";
 import { DocumentLineIcon, FolderLineIcon, RemoveIcon, TagLineIcon } from "./icons";
 
@@ -37,14 +38,19 @@ function useResolvedScopeItems(
 ): ScopeChipItem[] {
   const t = useT();
   const groups = useAppStore((state) => state.library?.groups);
+  const diskFolders = useAppStore((state) => state.folders);
+  const linkedFolders = useAppStore((state) => state.linkedFolders);
   const tags = useAppStore((state) => state.tags);
   const documents = useAppStore((state) => state.documents);
 
   const items: ScopeChipItem[] = [];
   for (const id of scope.folderIds) {
     const folder = groups?.find((each) => each.id === id);
-    const deleted = !folder;
-    const name = folder?.name ?? t("scope.chip.deleted.folder");
+    const disk = folder ? undefined : diskFolders.find((each) => each.id === id);
+    const linked = folder || disk ? undefined : linkedFolders.find((each) => each.folderId === id);
+    const resolvedName = folder?.name ?? disk?.name ?? (linked ? folderName(linked.path) : null);
+    const deleted = resolvedName === null;
+    const name = resolvedName ?? t("scope.chip.deleted.folder");
     const walled = walledFolderId !== null && id === walledFolderId;
     items.push({
       kind: "folder",

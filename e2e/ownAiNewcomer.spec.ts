@@ -287,7 +287,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(window.getByTestId("note-foot-ask").locator("[data-ask-pill]")).toBeVisible();
     await pointAndClick(
       window,
-      window.locator('[role="tab"][aria-selected="true"]').getByTestId("tab-close"),
+      window.locator('[role="tab"][aria-selected="true"]').locator("..").getByTestId("tab-close"),
     );
     await expect(window.getByTestId("example-line")).toHaveCount(0);
     await window.keyboard.press("ControlOrMeta+k");

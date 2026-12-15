@@ -193,7 +193,7 @@ export async function processFreshInBatches<F extends { path: string }>(
         }
       });
     }
-    for (const each of committed) ops.onCommitted(each);
     ops.onBatchDone(batch);
+    for (const each of committed) ops.onCommitted(each);
   }
 }

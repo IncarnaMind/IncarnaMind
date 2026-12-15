@@ -846,7 +846,10 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, and a warm start", 
           await click(window, window.getByTestId("sidebar-all"));
           actionsWhileIndexing.library?.push(await done());
           done = await armUntil(window, "selectorShown", '[data-testid="mind-editor"]');
-          await click(window, window.getByTestId("library-tab").getByTestId("tab-close"));
+          await click(
+            window,
+            window.getByTestId("library-tab").locator("..").getByTestId("tab-close"),
+          );
           actionsWhileIndexing.back?.push(await done());
         }
       },
