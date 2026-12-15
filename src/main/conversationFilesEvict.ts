@@ -18,13 +18,15 @@ export interface ClearOneDeps {
   readonly knownFolders: Map<string, string>;
   folderOf(key: string): Promise<string | null> | string | null;
   currentRoot(): Promise<string | null>;
+  readonly loggedUnverifiedFolders?: Set<string>;
   readonly log?: Logger;
 }
 
 /**
- * Safely clears one conversation's mirrored files: persists the record's removal first so a failed
- * state save deletes nothing and never resurrects a stale record after restart, then removes the
- * mirrored folder (re-marking `pendingClear` only if the folder itself still exists on disk) (#4392).
+ * Safely clears one conversation's mirrored files: verifies tracked folders before deleting the
+ * record, persists the record's removal before deleting the folder so a failed state save deletes
+ * nothing, restores the record if removal is skipped, and still cleans a verified current folder
+ * when an unrelated record points outside the allowed boundary (#4392).
  */
 export async function clearOneConversationFolder(
   deps: ClearOneDeps,
@@ -68,61 +70,94 @@ export async function clearOneConversationFolder(
     return recorded || deps.knownKeys.has(key) ? "skipped" : "already-absent";
   }
   const expectedFolder = !root ? ownFolder : null;
-  if (options?.keepRecordOnSkip) {
-    if (recorded && recorded.folder !== ownFolder) {
-      if (!(await canSafelyClearDir(recorded.folder, root, expectedFolder))) return "skipped";
-    }
-    if (ownFolder && !(await canSafelyClearDir(ownFolder, root, expectedFolder))) {
-      return "skipped";
-    }
-    if (options.shouldAbort?.()) return "skipped";
-  }
-  if (recorded && recorded.folder !== ownFolder) options?.attemptedFolders?.add(recorded.folder);
+  const sameFolder = recorded !== null && recorded.folder === ownFolder;
+  const removeOpts = {
+    root,
+    expectedFolder,
+    shouldAbort: options?.shouldAbort,
+    loggedUnverifiedFolders: deps.loggedUnverifiedFolders,
+    log: deps.log,
+  };
+  if (recorded && !sameFolder) options?.attemptedFolders?.add(recorded.folder);
   if (ownFolder) options?.attemptedFolders?.add(ownFolder);
 
-  // Persist record removal BEFORE deleting the folder so a failed state save deletes nothing (#4392).
-  if (stateError === null && recorded !== null) {
-    await deps.state.delete(key);
+  if (recorded === null) {
+    let outcome: MirrorRemovalResult = "already-absent";
+    if (ownFolder) {
+      outcome = await removeMirroredFolder(ownFolder, null, {
+        ...removeOpts,
+        manifestOnly: stateError !== null,
+      });
+    }
+    if (options?.shouldAbort?.()) return "skipped";
+    if (stateError !== null) throw stateError;
+    deps.knownKeys.delete(key);
+    deps.knownFolders.delete(key);
+    return outcome === "removed" ? "removed" : "already-absent";
   }
+
+  const canClearRecorded = await canSafelyClearDir(recorded.folder, root, expectedFolder);
+  if (!canClearRecorded) {
+    await removeMirroredFolder(recorded.folder, recorded, removeOpts);
+    if (
+      !sameFolder &&
+      ownFolder &&
+      !options?.keepRecordOnSkip &&
+      !options?.shouldAbort?.() &&
+      (await canSafelyClearDir(ownFolder, root, expectedFolder))
+    ) {
+      await removeMirroredFolder(ownFolder, null, removeOpts);
+    }
+    return "skipped";
+  }
+  if (
+    options?.keepRecordOnSkip &&
+    ownFolder &&
+    !sameFolder &&
+    !(await canSafelyClearDir(ownFolder, root, expectedFolder))
+  ) {
+    return "skipped";
+  }
+  if (options?.shouldAbort?.()) return "skipped";
+
+  // Persist record removal BEFORE deleting the folder so a failed state save deletes nothing (#4392).
+  await deps.state.delete(key);
 
   try {
     let anyRemoved = false;
-    let anySkipped = false;
-    if (recorded && recorded.folder !== ownFolder) {
-      const outcome = await removeMirroredFolder(recorded.folder, recorded, {
-        root,
-        expectedFolder,
-        shouldAbort: options?.shouldAbort,
-        log: deps.log,
-      });
-      if (outcome === "skipped") anySkipped = true;
+    let recordedSkipped = false;
+    let ownSkipped = false;
+    if (!sameFolder) {
+      const outcome = await removeMirroredFolder(recorded.folder, recorded, removeOpts);
+      if (outcome === "skipped") recordedSkipped = true;
       else if (outcome === "removed") anyRemoved = true;
     }
     if (ownFolder) {
       const outcome = await removeMirroredFolder(
         ownFolder,
-        recorded && recorded.folder === ownFolder ? recorded : null,
-        {
-          root,
-          expectedFolder,
-          manifestOnly: stateError !== null,
-          shouldAbort: options?.shouldAbort,
-          log: deps.log,
-        },
+        sameFolder ? recorded : null,
+        removeOpts,
       );
-      if (outcome === "skipped") anySkipped = true;
-      else if (outcome === "removed") anyRemoved = true;
+      if (outcome === "skipped") {
+        if (sameFolder) recordedSkipped = true;
+        else ownSkipped = true;
+      } else if (outcome === "removed") {
+        anyRemoved = true;
+      }
     }
-    if (options?.shouldAbort?.() || (anySkipped && options?.keepRecordOnSkip)) {
+    if (recordedSkipped) {
+      await deps.state.set(key, recorded);
       return "skipped";
     }
-    if (stateError !== null) throw stateError;
+    if (options?.shouldAbort?.() || (ownSkipped && options?.keepRecordOnSkip)) {
+      return "skipped";
+    }
     deps.knownKeys.delete(key);
     deps.knownFolders.delete(key);
     return anyRemoved ? "removed" : "already-absent";
   } catch (error) {
-    if (stateError === null && ownFolder) {
-      let libraryDir = recorded?.libraryDir;
+    if (ownFolder) {
+      let libraryDir = recorded.libraryDir;
       if (!libraryDir) {
         const read = await readManifestStatus(ownFolder, 0).catch(() => null);
         if (read?.kind === "ok") libraryDir = read.manifest.libraryDir;
@@ -143,8 +178,9 @@ export async function clearOneConversationFolder(
 }
 
 /**
- * Removes failed-delete leftovers (`pendingClear`), conversations idle past `idleMs`, and least
- * recently used conversations when total mirrored bytes exceed `maxTotalBytes` (#4392).
+ * Removes failed-delete leftovers (`pendingClear`), conversations idle past `idleMs`, least
+ * recently used conversations when total mirrored bytes exceed `maxTotalBytes`, and unrecorded
+ * valid-manifest leftovers under our own `conversationsRoot` (#4392).
  * Always spares protected keys and logs failures without throwing or adding Activity.
  */
 export async function evictConversationFiles(
@@ -155,12 +191,15 @@ export async function evictConversationFiles(
       expectedLastUsedAt: number | undefined,
       isProtected: () => boolean,
     ): Promise<boolean>;
+    sweepUnrecordedRoot?(
+      options: ConversationFilesEvictOptions,
+      protectedNow: (key: string) => boolean,
+    ): Promise<number>;
     readonly log?: Logger;
   },
   options: ConversationFilesEvictOptions,
 ): Promise<number> {
   const all = await deps.state.all();
-  if (all.length === 0) return 0;
 
   const protectedNow = (key: string): boolean =>
     options.protectKeys?.has(key) === true || options.isProtected?.(key) === true;
@@ -217,6 +256,13 @@ export async function evictConversationFiles(
         }
       }
     }
+  }
+
+  if (
+    deps.sweepUnrecordedRoot &&
+    (options.maxTotalBytes === undefined || options.idleMs !== undefined)
+  ) {
+    removed += await deps.sweepUnrecordedRoot(options, protectedNow);
   }
 
   return removed;
