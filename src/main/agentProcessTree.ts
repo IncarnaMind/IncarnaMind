@@ -1,8 +1,8 @@
 /**
  * Tracks and ends the whole process tree of an own-AI command run (#3653), including detached
  * descendants that lead their own process groups, and cleans up records left by a crash or forced
- * quit. Persistent warm sessions slow periodic `/bin/ps` polling to 30 s while idle between turns,
- * speeding back up to 2 s whenever a new or changed descendant appears until it settles.
+ * quit. Persistent warm sessions slow periodic `/bin/ps` polling to 30 s while idle within their
+ * open baseline, keeping 2 s polling for as long as any non-baseline descendant lives.
  */
 import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { rm } from "node:fs/promises";

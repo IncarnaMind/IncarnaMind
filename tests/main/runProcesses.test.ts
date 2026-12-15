@@ -349,9 +349,9 @@ describe("what a run left running when IncarnaMind crashed", () => {
     expect(events).toEqual(["pause", "resume", "pause", "end"]);
   });
 
-  // protects=an idle paused warm session with only fixed children runs one /bin/ps look per 30 s and no more, and reverts to 30 s after 5 stable 2 s looks when a change settles (#4184); fails_when=idle polling runs faster than 30 s or fails to detect a slow-look change
+  // protects=an idle paused warm session with only baseline children runs one /bin/ps look per 30 s and no more; a request-started child keeps 2 s looks for as long as it lives and falls back to 30 s at the first look after it is gone (#4184); fails_when=idle polling runs faster than 30 s, a live request-started child drops back to 30 s after equal looks, or polling fails to drop back to 30 s once the child exits
   it.skipIf(process.platform === "win32")(
-    "polls an idle paused session with fixed children once per 30 s, and returns to 2 s on changes until 5 stable looks",
+    "polls an idle paused session once per 30 s, keeps 2 s while a non-baseline child lives, and falls back to 30 s once it is gone",
     async () => {
       vi.useFakeTimers();
       const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
@@ -390,7 +390,7 @@ describe("what a run left running when IncarnaMind crashed", () => {
         await vi.advanceTimersByTimeAsync(90_000);
         expect(polls).toBe(afterQuietTurn + 3);
 
-        // Active turn leaves a new background process: 2 s looks until 5 identical looks in a row, then 30 s.
+        // Active turn leaves a request-started child: stays on 2 s looks past any number of equal looks.
         tree.resume();
         await Promise.resolve();
         currentRows = [
@@ -400,36 +400,41 @@ describe("what a run left running when IncarnaMind crashed", () => {
         tree.pause();
         await Promise.resolve();
         const afterBusyPause = polls;
-        // Look 1 was the pause look; looks 2..5 happen at 2, 4, 6, 8 s (4 more looks), then 30 s slow mode.
-        await vi.advanceTimersByTimeAsync(8_000);
-        expect(polls).toBe(afterBusyPause + 4);
-        // No 2 s looks fire after settling; next slow look arrives 30 s after the 5th look.
-        await vi.advanceTimersByTimeAsync(20_000);
-        expect(polls).toBe(afterBusyPause + 4);
-        await vi.advanceTimersByTimeAsync(10_000);
-        expect(polls).toBe(afterBusyPause + 4 + 1);
-        await vi.advanceTimersByTimeAsync(30_000);
-        expect(polls).toBe(afterBusyPause + 4 + 2);
+        await vi.advanceTimersByTimeAsync(24_000);
+        expect(polls).toBe(afterBusyPause + 12);
 
-        // A change discovered by a slow look brings 2 s looks back, and another change resets the 5-look count.
-        currentRows = [
-          ...currentRows,
-          row(pid + 3000, pid + 2000, pid + 3000, "Mon Dec 14 10:07:00 2026"),
-        ];
-        await vi.advanceTimersByTimeAsync(30_000);
-        const afterSlowChange = polls;
-        expect(afterSlowChange).toBe(afterBusyPause + 4 + 3);
-        await vi.advanceTimersByTimeAsync(4_000);
-        expect(polls).toBe(afterSlowChange + 2);
+        // Once the request-started child exits, the very first look falls back to 30 s.
         currentRows = currentRows.filter((each) => each.pid !== pid + 2000);
         await vi.advanceTimersByTimeAsync(2_000);
-        expect(polls).toBe(afterSlowChange + 3);
-        await vi.advanceTimersByTimeAsync(8_000);
-        expect(polls).toBe(afterSlowChange + 7);
-        await vi.advanceTimersByTimeAsync(20_000);
-        expect(polls).toBe(afterSlowChange + 7);
-        await vi.advanceTimersByTimeAsync(10_000);
-        expect(polls).toBe(afterSlowChange + 8);
+        const afterChildGone = polls;
+        expect(afterChildGone).toBe(afterBusyPause + 13);
+        await vi.advanceTimersByTimeAsync(28_000);
+        expect(polls).toBe(afterChildGone);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(polls).toBe(afterChildGone + 1);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(polls).toBe(afterChildGone + 3);
+
+        // A slow look finding a non-baseline process brings back 2 s looks until nothing outside baseline lives.
+        currentRows = [
+          ...currentRows,
+          row(pid + 3000, pid, pid + 3000, "Mon Dec 14 10:07:00 2026"),
+        ];
+        await vi.advanceTimersByTimeAsync(30_000);
+        const afterSlowDiscovery = polls;
+        expect(afterSlowDiscovery).toBe(afterChildGone + 4);
+        await vi.advanceTimersByTimeAsync(16_000);
+        expect(polls).toBe(afterSlowDiscovery + 8);
+
+        // Removing both the extra process and the baseline child leaves nothing under pid -> 30 s at once.
+        currentRows = [row(pid, process.pid, pid, "Mon Dec 14 10:00:00 2026")];
+        await vi.advanceTimersByTimeAsync(2_000);
+        const afterEmpty = polls;
+        expect(afterEmpty).toBe(afterSlowDiscovery + 9);
+        await vi.advanceTimersByTimeAsync(28_000);
+        expect(polls).toBe(afterEmpty);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(polls).toBe(afterEmpty + 1);
       } finally {
         vi.useRealTimers();
         if (alive(pid)) process.kill(pid, "SIGKILL");
@@ -749,4 +754,86 @@ setInterval(() => {}, 1000);
     },
     30_000,
   );
+
+  for (const ending of ["end", "crash"] as const) {
+    // protects=a request-started background process that waits 12 s after pause before spawning a setsid grandchild and exiting is still watched every 2 s so both end() and crash cleanup end G (#4184); fails_when=equal looks settle polling back to 30 s while B still lives and G escapes before the next slow look
+    it.skipIf(process.platform === "win32")(
+      `late detached child (12 s after pause, B exits at 15 s): ${ending}() ends G`,
+      async () => {
+        const work = await mkdtemp(join(tmpdir(), "own-ai-late-"));
+        const folder = join(work, "records");
+        const bPidFile = join(work, "b.pid");
+        const gPidFile = join(work, "g.pid");
+        const helperScript = `
+const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+process.stdin.setEncoding("utf8");
+process.stdin.once("data", () => {
+  const b = spawn(process.execPath, ["-e", \`
+    const { spawn } = require("node:child_process");
+    const { writeFileSync } = require("node:fs");
+    writeFileSync(\${JSON.stringify(process.argv[1])}, String(process.pid));
+    setTimeout(() => {
+      const g = spawn("sleep", ["1000"], { detached: true, stdio: "ignore" });
+      writeFileSync(\${JSON.stringify(process.argv[2])}, String(g.pid));
+      g.unref();
+      setTimeout(() => process.exit(0), 3500);
+    }, 12000);
+  \`], { stdio: "ignore" });
+  b.unref();
+});
+setInterval(() => {}, 1000);
+`;
+        const child = spawn(process.execPath, ["-e", helperScript, bPidFile, gPidFile], {
+          detached: true,
+          stdio: ["pipe", "ignore", "ignore"],
+        });
+        const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+        let bPid = 0;
+        let gPid = 0;
+        let crashFolder: string | null = null;
+        try {
+          const tree = wholeTree(child, closed, folder);
+          await vi.waitFor(() => {
+            expect(existsSync(join(folder, `${child.pid}.json`))).toBe(true);
+          });
+          tree.pause();
+          await new Promise((resolve) => setTimeout(resolve, 400));
+
+          tree.resume();
+          child.stdin?.write("go\n");
+          bPid = await readPidFile(bPidFile);
+          expect(alive(bPid)).toBe(true);
+          expect(existsSync(gPidFile)).toBe(false);
+          tree.pause();
+
+          // Wait for B to sleep 12 s, spawn setsid G, hold 3.5 s, and exit.
+          gPid = await readPidFile(gPidFile, 25_000);
+          expect(alive(gPid)).toBe(true);
+          expect(pgidOf(gPid)).toBe(gPid);
+
+          await waitUntilDead(bPid, 10_000);
+          expect(alive(bPid)).toBe(false);
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          expect(alive(gPid)).toBe(true);
+
+          if (ending === "end") {
+            tree.end();
+          } else {
+            crashFolder = await copyRecordFolder(folder);
+            await endLeftRuns(crashFolder);
+          }
+          await waitUntilDead(gPid, 8_000);
+          expect(alive(gPid)).toBe(false);
+        } finally {
+          killPidSafely(gPid);
+          killPidSafely(bPid);
+          killPidSafely(child.pid);
+          if (crashFolder) await rm(crashFolder, { recursive: true, force: true });
+          await rm(work, { recursive: true, force: true });
+        }
+      },
+      45_000,
+    );
+  }
 });
