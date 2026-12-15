@@ -162,6 +162,21 @@ export function createConversationFilesAgentHelpers<
       });
     },
 
+    recordFilesClearFailed(pairingId: string): void {
+      deps.record({
+        pairingId,
+        tool: null,
+        summary: "",
+        outcome: "failed",
+        problem: "files-clear-failed",
+        count: null,
+        documentIds: [],
+        effects: [],
+        request: null,
+        durationMs: 0,
+      });
+    },
+
     conversationGrant(
       pairingId: string,
       front: ConversationRun["front"],

@@ -1,10 +1,14 @@
 import { type Dirent, constants as fsConstants } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  CONVERSATION_LIBRARY_DIR,
-  CONVERSATION_LIBRARY_FALLBACK_DIR,
-} from "../core/agents/conversationFilesFormat";
+import { CONVERSATION_LIBRARY_DIR } from "../core/agents/conversationFilesFormat";
+
+export {
+  chooseLibraryDir,
+  claimNewLibraryDir,
+  runBatched,
+  runBatchedAll,
+} from "./conversationFilesDirs";
 
 export const MANIFEST_FILE = ".incarnamind-library-manifest.json";
 export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
@@ -36,7 +40,7 @@ export interface ManifestData {
   files: Record<string, ManifestEntry>;
 }
 
-const isSafeSingleSegment = (value: string): boolean =>
+export const isSafeSingleSegment = (value: string): boolean =>
   value !== "" &&
   value !== "." &&
   value !== ".." &&
@@ -44,7 +48,7 @@ const isSafeSingleSegment = (value: string): boolean =>
   !value.includes("\\") &&
   !value.includes("\0");
 
-const errorCode = (error: unknown): string =>
+export const errorCode = (error: unknown): string =>
   error instanceof Error && "code" in error ? String(error.code) : "";
 
 function parseEntry(raw: unknown): ManifestEntry | null {
@@ -112,20 +116,14 @@ export function toSafeSegments(relPath: string): string[] {
   return parts;
 }
 
-export async function runBatched<T>(
-  items: readonly T[],
-  run: (item: T) => Promise<void>,
-): Promise<void> {
-  for (let i = 0; i < items.length; i += SYNC_CONCURRENCY) {
-    await Promise.all(items.slice(i, i + SYNC_CONCURRENCY).map(run));
-  }
-}
-
 export async function ensureOwnerDir(dir: string, ensured: Set<string>): Promise<void> {
   if (ensured.has(dir)) return;
   try {
     const info = await lstat(dir);
-    if (info.isSymbolicLink() || !info.isDirectory()) {
+    if (info.isSymbolicLink()) {
+      await unlink(dir);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+    } else if (!info.isDirectory()) {
       await rm(dir, { recursive: true, force: true });
       await mkdir(dir, { recursive: true, mode: 0o700 });
     }
@@ -139,23 +137,45 @@ export async function ensureOwnerDir(dir: string, ensured: Set<string>): Promise
   ensured.add(dir);
 }
 
-/** Reads a regular non-symlink file safely up to `maxBytes` without blocking on FIFOs (#4392). */
-export async function readOwnerFile(absPath: string, maxBytes: number): Promise<string | null> {
+export type OwnerFileRead =
+  | { readonly kind: "ok"; readonly text: string }
+  | { readonly kind: "missing" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "error"; readonly error: Error };
+
+const toError = (value: unknown): Error =>
+  value instanceof Error ? value : new Error(String(value));
+
+/**
+ * Reads a regular non-symlink file safely up to `maxBytes` without blocking on FIFOs (#4392),
+ * distinguishing absent (`missing`), non-regular/oversized (`invalid`), and OS open/read errors.
+ */
+export async function readOwnerFileStatus(
+  absPath: string,
+  maxBytes: number,
+): Promise<OwnerFileRead> {
   try {
     const info = await lstat(absPath);
-    if (info.isSymbolicLink() || !info.isFile() || info.size > maxBytes) return null;
-  } catch {
-    return null;
+    if (info.isSymbolicLink() || !info.isFile() || info.size > maxBytes) {
+      return { kind: "invalid" };
+    }
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
+    return { kind: "error", error: toError(error) };
   }
   let handle: Awaited<ReturnType<typeof open>>;
   try {
     handle = await open(absPath, READ_FLAGS);
-  } catch {
-    return null;
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
+    if (code === "ELOOP") return { kind: "invalid" };
+    return { kind: "error", error: toError(error) };
   }
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > maxBytes) return null;
+    if (!stat.isFile() || stat.size > maxBytes) return { kind: "invalid" };
     const chunks: Buffer[] = [];
     let total = 0;
     const buf = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1));
@@ -163,40 +183,21 @@ export async function readOwnerFile(absPath: string, maxBytes: number): Promise<
       const { bytesRead } = await handle.read(buf, 0, buf.length, null);
       if (bytesRead === 0) break;
       total += bytesRead;
-      if (total > maxBytes) return null;
+      if (total > maxBytes) return { kind: "invalid" };
       chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
     }
-    return Buffer.concat(chunks, total).toString("utf8");
-  } catch {
-    return null;
+    return { kind: "ok", text: Buffer.concat(chunks, total).toString("utf8") };
+  } catch (error: unknown) {
+    return { kind: "error", error: toError(error) };
   } finally {
     await handle.close();
   }
 }
 
-/** Chooses our mirrored subfolder name without touching any pre-existing unowned `library/` (#4392). */
-export async function chooseLibraryDir(
-  folder: string,
-  prevManifest: ManifestData | null,
-): Promise<string> {
-  if (prevManifest) return prevManifest.libraryDir;
-  const existsAt = async (name: string): Promise<boolean> => {
-    try {
-      await lstat(join(folder, name));
-      return true;
-    } catch (error: unknown) {
-      if (errorCode(error) === "ENOENT") return false;
-      throw error;
-    }
-  };
-  if (!(await existsAt(CONVERSATION_LIBRARY_DIR))) return CONVERSATION_LIBRARY_DIR;
-  if (!(await existsAt(CONVERSATION_LIBRARY_FALLBACK_DIR))) {
-    return CONVERSATION_LIBRARY_FALLBACK_DIR;
-  }
-  for (let n = 2; ; n += 1) {
-    const candidate = `${CONVERSATION_LIBRARY_FALLBACK_DIR}-${n}`;
-    if (!(await existsAt(candidate))) return candidate;
-  }
+/** Reads a regular non-symlink file safely up to `maxBytes`, returning null if absent or unreadable. */
+export async function readOwnerFile(absPath: string, maxBytes: number): Promise<string | null> {
+  const res = await readOwnerFileStatus(absPath, maxBytes);
+  return res.kind === "ok" ? res.text : null;
 }
 
 export async function writeOwnerFile(

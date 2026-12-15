@@ -19,7 +19,7 @@ const NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
 
 /** Whether a step failed or a Document could not be read (#3940); user-denied or stopped own steps are not failures. */
 export const isFailedStep = (step: NoteStep): boolean =>
-  (step.kind === "call" && step.done === false) ||
+  ((step.kind === "call" || step.kind === "libraryIndex") && step.done === false) ||
   (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by)));
 
 export const showInStepList = (step: NoteStep): boolean =>

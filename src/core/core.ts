@@ -101,14 +101,18 @@ import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
-import { createCoreConversationFilesHooks } from "./agents/conversationFilesSync";
+import {
+  createConversationFilesCleaner,
+  createCoreConversationFilesHooks,
+  createCoreConversationFilesLifecycle,
+} from "./agents/conversationFilesSync";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
-import { noteDefaultSearchDocuments } from "./agents/noteScopeReach";
+import { createResolveAskScope, noteDefaultSearchDocuments } from "./agents/noteScopeReach";
 import { createNoteScopeCallbacks } from "./agents/noteSearchScope";
 import {
   addOwnAiReplyCitedUnits,
@@ -1853,6 +1857,7 @@ export function createCore(adapters: CoreAdapters): Core {
   /** Set once calendars exist: Local mode stops reading Google and Microsoft. */
   let calendarsLocalModeChanged = () => {};
   let claudeCodeInstallLocalModeChanged = () => {};
+  let clearFilesOnLocalMode = async (_localOnly: boolean, _toggled: boolean) => {};
   /**
    * Local mode on or off: embeddings may switch back to the built-in model,
    * rerank pauses, usage data stops, and outside agents pause.
@@ -1869,7 +1874,8 @@ export function createCore(adapters: CoreAdapters): Core {
       );
     }
     const dropped = transcriptionGateChanged();
-    if (wasLocal !== embedding.localOnly()) {
+    const toggled = wasLocal !== embedding.localOnly();
+    if (toggled) {
       usageData.localModeChanged();
       privacyChanged();
       // Documents waiting to be allowed on a cloud service aren't, in Local mode (#2308).
@@ -1885,6 +1891,7 @@ export function createCore(adapters: CoreAdapters): Core {
       if (embedding.localOnly()) await answers.stopCloud();
     }
     await dropped;
+    await clearFilesOnLocalMode(embedding.localOnly(), toggled);
     return embeddingSettings();
   };
 
@@ -3210,6 +3217,7 @@ export function createCore(adapters: CoreAdapters): Core {
    * Sends a Mind to Recently deleted; its tabs close. `at`: Undo of a Restore deleting it again.
    * Its Meeting goes with it, stopped first as Stop stops it, and its Transcript Document (#1253).
    */
+  let clearMindFiles: ((mindId: string) => Promise<void>) | undefined;
   const removeMind = (mindId: unknown, at: string = now()) => {
     const recording = typeof mindId === "string" ? meetings.liveOf(mindId) : null;
     if (recording) stopMeeting(recording.id);
@@ -3227,6 +3235,7 @@ export function createCore(adapters: CoreAdapters): Core {
     content.removed(deleted.id, at);
     mindsChanged();
     layouts.closeDeleted();
+    return clearMindFiles?.(deleted.id);
   };
 
   /** Sends a conversation to Recently deleted; what an Answer being written has is kept, before it goes. */
@@ -5762,6 +5771,7 @@ export function createCore(adapters: CoreAdapters): Core {
       content.removed(deleted.id, at);
       mindsChanged();
       layouts.closeDeleted();
+      void clearMindFiles?.(deleted.id);
     },
     restoreMind: (mindId) =>
       recentlyDeleted.restore([{ kind: "mind", id: mindId }], { reopen: true }),
@@ -7777,9 +7787,6 @@ export function createCore(adapters: CoreAdapters): Core {
     agents.localModeChanged();
     if (embedding.localOnly()) {
       void ownAiConversations.closeWarm().catch((error: unknown) => console.error(error));
-      await ownAiConversations
-        .clearConversationFiles()
-        .catch((error: unknown) => console.error(error));
     }
   };
   agentsModelChanged = (ready) => agents.modelChanged(ready);
@@ -8337,28 +8344,37 @@ export function createCore(adapters: CoreAdapters): Core {
       );
     });
   };
-  const conversationFiles = createCoreConversationFilesHooks({
-    enabled: adapters.conversationFiles === true,
+  const resolveAskScope = createResolveAskScope({
     db,
-    store: adapters.conversationFilesStore,
-    reach: (pairingId, mindId, scope) =>
-      agents.conversationReach(
-        pairingId,
-        mindId,
-        scope ?? content.readSettings(mindId, mindScopeIn),
-        scope && hasSearchScope(scope) ? (resolveScope(scope, mindId) ?? []) : null,
-      ),
-    folders: () => library.folders(),
-    documents: () => documents.list(),
-    minds: () => minds.list(),
-    readUnits: (documentId) => documents.readUnits(documentId).units,
-    readFallbackPassages: (documentId) => documents.passagesCovering(documentId, null, null),
-    mindMarkdown: agentMarkdown,
-    recordFileRead: agents.recordFileRead,
+    readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+    resolveScope,
+    exampleDocumentsOf: (mindId) => examples.documentsOf(mindId),
+    folderOfMind: (mindId) => minds.list().find((each) => each.id === mindId)?.folderId ?? null,
+    folderDocuments: (pairingId, folderIds, mindId) =>
+      agents.folderDocuments(pairingId, folderIds, mindId, { hosted: true }),
   });
+  const conversationFiles = createCoreConversationFilesHooks({
+    adapters,
+    db,
+    agents,
+    mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+    askScope: resolveAskScope,
+    library,
+    documents,
+    minds,
+    mindMarkdown: agentMarkdown,
+  });
+  const conversationFilesClear = createConversationFilesCleaner(
+    adapters.conversationFilesStore,
+    conversationFiles,
+    (id) => {
+      if (!lifetime.signal.aborted) agents.recordFilesClearFailed(id);
+    },
+  );
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     ...(conversationFiles && { conversationFiles }),
+    ...(conversationFilesClear && { conversationFilesClear }),
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     ...(adapters.traceAllOwnAiPrograms && { traceAllPrograms: true }),
     db,
@@ -8386,54 +8402,7 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
-    askScope: (pairingId, mindId, explicitScope) => {
-      const heldTranscripts = noteTranscripts(db);
-      const otherTranscriptIds = new Set(
-        heldTranscripts.filter((each) => each.mindId !== mindId).map((each) => each.documentId),
-      );
-      const excludeOtherTranscripts = (
-        ids: readonly string[],
-        explicitDocIds?: readonly string[],
-      ) => {
-        const explicitlyNamed = explicitDocIds ? new Set(explicitDocIds) : null;
-        return ids.filter((id) => !otherTranscriptIds.has(id) || explicitlyNamed?.has(id) === true);
-      };
-      if (explicitScope && hasSearchScope(explicitScope)) {
-        return {
-          documentIds: excludeOtherTranscripts(
-            resolveScope(explicitScope, mindId) ?? [],
-            explicitScope.documentIds,
-          ),
-          explicit: true,
-        };
-      }
-      const chosen = content.readSettings(mindId, mindScopeIn);
-      if (chosen !== null) {
-        return hasSearchScope(chosen)
-          ? {
-              documentIds: excludeOtherTranscripts(
-                resolveScope(chosen, mindId) ?? [],
-                chosen.documentIds,
-              ),
-              explicit: true,
-            }
-          : null;
-      }
-      const exampleDocs = examples.documentsOf(mindId);
-      if (exampleDocs && exampleDocs.length > 0) {
-        return { documentIds: exampleDocs, explicit: false };
-      }
-      const mind = minds.list().find((each) => each.id === mindId);
-      if (mind && mind.folderId !== null) {
-        const inFolder = excludeOtherTranscripts(
-          agents.folderDocuments(pairingId, [mind.folderId], mindId, { hosted: true }),
-        );
-        if (inFolder.length > 0) return { documentIds: inFolder, explicit: false };
-      }
-      const ownTranscript = heldTranscripts.find((each) => each.mindId === mindId)?.documentId;
-      if (ownTranscript) return { documentIds: [ownTranscript], explicit: false };
-      return null;
-    },
+    askScope: resolveAskScope,
     folderDocumentIds: (pairingId, mindId, folderIds) => {
       const transcriptIds = new Set(noteTranscripts(db).map((each) => each.documentId));
       return agents
@@ -8590,11 +8559,20 @@ export function createCore(adapters: CoreAdapters): Core {
     for (const pairingId of ownAiConversations.pairingsWithConversations()) {
       const pairing = pairings.find((each) => each.id === pairingId);
       if (pairing && consent.allows("hosted-agents", serviceOf(pairing))) continue;
-      void ownAiConversations.stopPairing(pairingId);
+      void ownAiConversations.stopPairing(pairingId, { skipFilesClear: true });
     }
     void agents.syncListening();
     events.emit("agents.changed", agents.settings());
   });
+  const convFilesLifecycle = createCoreConversationFilesLifecycle(
+    conversationFilesClear !== undefined,
+    ownAiConversations,
+    agents,
+    lifetime.signal,
+    adapters.log,
+  );
+  clearMindFiles = convFilesLifecycle.clearMind;
+  clearFilesOnLocalMode = convFilesLifecycle.onLocalMode;
   ownAiConversations
     .dropPurged()
     .catch((error: unknown) => console.error("A Note's conversation couldn't be deleted:", error));
@@ -8935,7 +8913,9 @@ export function createCore(adapters: CoreAdapters): Core {
       noteReadAgain?.(mind.id);
       return mind;
     },
-    deleteMind: async (mindId) => removeMind(mindId),
+    deleteMind: async (mindId) => {
+      await removeMind(mindId);
+    },
     openMind: async (mindId) => {
       const mind = minds.get(mindId);
       // A Mind this version may only read is shown from what is stored: nothing is
@@ -9990,11 +9970,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const dropped = transcriptionGateChanged();
       settingsChanged();
       await dataFlowsChanged();
-      if (flowId === "hosted-agents" && serviceId.startsWith("agent:")) {
-        void ownAiConversations
-          .clearPairingConversationFiles(serviceId.slice("agent:".length))
-          .catch((error: unknown) => console.error(error));
-      }
+      convFilesLifecycle.revokePairing(flowId, serviceId);
       await dropped;
       return revokedAt;
     },
@@ -10177,7 +10153,7 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const [at, ids] of byTime) removeDocuments(ids, at);
       for (const item of items) {
         const at = atOf(item);
-        if (item.kind === "mind") removeMind(item.id, at);
+        if (item.kind === "mind") await removeMind(item.id, at);
         else if (item.kind === "conversation") removeConversation(item.id, at);
         else if (item.kind === "folder") removeFolder(item.id, at);
         else if (item.kind === "tag") removeTag(item.id, at);

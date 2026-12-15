@@ -45,11 +45,16 @@ import {
   MAX_DRAFT_CHARS,
 } from "./access";
 import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
+import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import {
-  CONVERSATION_FILES_SERVER_INSTRUCTIONS,
+  installWithheldToolDispatch,
+  type RegisteredToolDispatchEntry,
+} from "./conversationFilesMcp";
+import {
+  conversationFilesServerInstructions,
   FILES_MODE_TOOL_TEXT,
 } from "./conversationFilesPrompt";
-import { reportCheckInputSchema, reportCheckInputSchemaWithFiles } from "./reportCheckInputs";
+import { reportCheckInputSchema, reportCheckInputSchemaForFiles } from "./reportCheckInputs";
 import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
@@ -356,6 +361,10 @@ export function createAgentServer(
   const allowed = access.allowedTools ? new Set(access.allowedTools) : null;
   const wholeNoteCheck = allowed?.has("check_this_note") === true;
   const filesMode = access.conversationFiles === true;
+  const filesDir =
+    filesMode && typeof access.libraryDir === "string" && access.libraryDir !== ""
+      ? access.libraryDir
+      : CONVERSATION_LIBRARY_DIR;
   const activeNotRead = filesMode
     ? z.string().optional().describe(FILES_MODE_TOOL_TEXT.notRead)
     : notRead;
@@ -366,7 +375,7 @@ export function createAgentServer(
       })
     : checkSentence;
   const serverInstructions = filesMode
-    ? CONVERSATION_FILES_SERVER_INSTRUCTIONS
+    ? conversationFilesServerInstructions(filesDir)
     : wholeNoteCheck
       ? SERVER_INSTRUCTIONS.replace(
           HANDOFF_INSTRUCTIONS,
@@ -380,37 +389,16 @@ export function createAgentServer(
     filesMode && typeof access.withheldToolRefusal === "function"
       ? access.withheldToolRefusal
       : undefined;
-  // Defer `setToolRequestHandlers()` to the first `registerTool` when tools are withheld so we
-  // can wrap `tools/call` and return one plain refusal line pointing to `library/`.
   const server = new McpServer(
     { name: SERVER_NAME, title: "IncarnaMind", version },
     {
-      ...(!withheldToolRefusal && { capabilities: { tools: {} } }),
+      capabilities: { tools: {} },
       instructions: serverInstructions,
     },
   );
-  const origSetRequestHandler = withheldToolRefusal ? server.server.setRequestHandler : null;
-  if (withheldToolRefusal && origSetRequestHandler) {
-    server.server.setRequestHandler = ((...args: unknown[]) => {
-      if (args[0] === "tools/call" && typeof args[1] === "function") {
-        const inner = args[1] as (
-          request: { params: { name: string } },
-          ctx: unknown,
-        ) => Promise<CallToolResult>;
-        return Reflect.apply(origSetRequestHandler, server.server, [
-          "tools/call",
-          (request: { params: { name: string } }, ctx: unknown) => {
-            const message = withheldToolRefusal(request.params.name);
-            if (typeof message === "string") {
-              return refused(new AgentRefusedError("off", message));
-            }
-            return inner(request, ctx);
-          },
-        ]);
-      }
-      return Reflect.apply(origSetRequestHandler, server.server, args);
-    }) as typeof server.server.setRequestHandler;
-  }
+  const registeredCalls = withheldToolRefusal
+    ? new Map<string, RegisteredToolDispatchEntry>()
+    : null;
   const registerTool = <
     OutputArgs extends StandardSchemaWithJSON,
     InputArgs extends StandardSchemaWithJSON,
@@ -428,11 +416,21 @@ export function createAgentServer(
   ) => {
     const declared = assertToolDeclared(name);
     if (allowed !== null && !allowed.has(declared)) return undefined;
-    return server.registerTool(
-      declared,
-      { ...config, inputSchema: withoutDollarSchema(config.inputSchema) },
-      cb,
-    );
+    const inputSchema = withoutDollarSchema(config.inputSchema);
+    const handle = server.registerTool(declared, { ...config, inputSchema }, cb);
+    if (registeredCalls) {
+      registeredCalls.set(declared, {
+        handle,
+        inputSchema,
+        outputSchema: config.outputSchema,
+        invoke: (args, ctx) =>
+          (cb as (input: unknown, context: unknown) => Promise<CallToolResult> | CallToolResult)(
+            args,
+            ctx,
+          ),
+      });
+    }
+    return handle;
   };
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
   const declaredPartBound = access.partBound ?? bound;
@@ -883,7 +881,7 @@ export function createAgentServer(
     {
       title: "Change a Note",
       description: filesMode
-        ? FILES_MODE_TOOL_TEXT.proposeChanges(MAX_CHANGE_CHARS.toLocaleString("en"))
+        ? FILES_MODE_TOOL_TEXT.proposeChanges(MAX_CHANGE_CHARS.toLocaleString("en"), filesDir)
         : `Change Note with version from read_mind (named) or last propose_changes (omit version for a first ¶0+ write into an empty Note). ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. When adding facts from Documents, cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. For plain rewrites of existing Note text, keep its existing Citations without searching Documents. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
       inputSchema: z.object({
         mindId: z.string(),
@@ -961,7 +959,7 @@ export function createAgentServer(
     {
       title: "Write a new Note",
       description: filesMode
-        ? FILES_MODE_TOOL_TEXT.createMind(MAX_DRAFT_CHARS.toLocaleString("en"))
+        ? FILES_MODE_TOOL_TEXT.createMind(MAX_DRAFT_CHARS.toLocaleString("en"), filesDir)
         : `Write a new Note (report, meeting summary, draft), marked yours; use for a new Note or outside a Note's conversation with no Note named, not chat only. Up to ${MAX_DRAFT_CHARS.toLocaleString("en")} chars (append more with propose_changes). Cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown: headings; compared figures in a table (labels col 1, figure + \`[:…]\` per cell); for change over periods or against a limit, add a \`\`\`chart block right under it, {"kind": "bar", "title": "…"} (or "line"), "leaveOut": ["Total"] to skip rows. Keep short answers short. Picture: ![alt](full path or data: URL) on its own line. Tabs only if asked: \`\`\`tab block of title. Returns unconfirmed Citations and uncited sentences (read_mind reads it). Refused unless write allowed.`,
       inputSchema: z.object({
         title: z.string().describe("The Note's name."),
@@ -1114,7 +1112,7 @@ export function createAgentServer(
       title: "Hand back your check of a Note",
       description:
         "Hand back results for check_mind_yourself's sentences. IncarnaMind confirms each Citation or run and marks the Note; supported or contradicted with neither, or library unsettled, is marked Not checked. For sentences needing a look, the User sees quotes that say otherwise and any change you give.",
-      inputSchema: filesMode ? reportCheckInputSchemaWithFiles : reportCheckInputSchema,
+      inputSchema: filesMode ? reportCheckInputSchemaForFiles(filesDir) : reportCheckInputSchema,
       outputSchema: z.object({
         mindId: z.string(),
         title: z.string(),
@@ -1462,8 +1460,8 @@ export function createAgentServer(
       else each.disable();
     }
   };
-  if (origSetRequestHandler) {
-    server.server.setRequestHandler = origSetRequestHandler;
+  if (withheldToolRefusal && registeredCalls) {
+    installWithheldToolDispatch(server, registeredCalls, withheldToolRefusal, refused);
   }
   modelChanged(modelReady);
 

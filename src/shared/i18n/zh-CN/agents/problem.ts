@@ -35,6 +35,7 @@ export const messages = {
     "这次对话已经包含用户的请求，这里不提供 read_request。",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
   "agents.problem.failed": "IncarnaMind 出了点问题。再试一次。",
+  "agents.problem.files-clear-failed": "IncarnaMind 未能清除对话中的文档副本。",
   "agents.problem.hostedIndeterminate":
     "IncarnaMind 无法判断这个请求来自哪里，因此未运行。请稍后再试。如果反复出现，请重启这个程序。",
   "agents.problem.hostedStanding":

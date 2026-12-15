@@ -200,11 +200,9 @@ export function planConversationFiles(input: {
   const byPath = new Map<string, ConversationFileLookup>();
   const byPathLower = new Map<string, ConversationFileLookup>();
 
-  const register = (relPath: string, fullRelPath: string, target: ConversationFileLookup) => {
+  const register = (_relPath: string, fullRelPath: string, target: ConversationFileLookup) => {
     byPath.set(fullRelPath, target);
-    byPath.set(relPath, target);
     byPathLower.set(foldFileKey(fullRelPath), target);
-    byPathLower.set(foldFileKey(relPath), target);
   };
   register(CONVERSATION_INDEX_FILE, indexRel, { kind: "index", fullRelPath: indexRel });
 
