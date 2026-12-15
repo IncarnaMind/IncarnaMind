@@ -106,8 +106,8 @@ test("Minds open as tabs; the sidebar shows an open one, opens another in a new 
   await expect(activeTab(window)).toContainText("Beta");
 
   // Down to one tab; a click on another Mind opens it in a new tab after it: the Mind in view stays.
-  await tabNamed(window, "Alpha").getByTestId("tab-close").click();
-  await tabNamed(window, "Gamma").getByTestId("tab-close").click();
+  await tabNamed(window, "Alpha").locator("..").getByTestId("tab-close").click();
+  await tabNamed(window, "Gamma").locator("..").getByTestId("tab-close").click();
   await expect(titlesOf(window)).toHaveText(["Beta"]);
   await (await inAll(window, "Gamma")).click();
   await expect(titlesOf(window)).toHaveText(["Beta", "Gamma"]);
@@ -129,7 +129,7 @@ test("Minds open as tabs; the sidebar shows an open one, opens another in a new 
   await expect(titlesOf(window)).toHaveText(["Beta", "Alpha", "Gamma"]);
   await expect(activeTab(window)).toContainText("Alpha");
   await expect(groups).toHaveCount(1);
-  await tabNamed(window, "Alpha").getByTestId("tab-close").click();
+  await tabNamed(window, "Alpha").locator("..").getByTestId("tab-close").click();
   await expect(titlesOf(window)).toHaveText(["Beta", "Gamma"]);
   await pointAndClick(window, await inAll(window, "Alpha"), { button: "middle" });
   await expect(titlesOf(window)).toHaveText(["Beta", "Alpha", "Gamma"]);
@@ -212,7 +212,7 @@ test("tabs close, reopen, move and switch by mouse and keyboard; a deleted Mind'
   await expect(activeTab(window)).toContainText("Alpha");
 
   // Closing the last tab shows the empty state.
-  await activeTab(window).getByTestId("tab-close").click();
+  await activeTab(window).locator("..").getByTestId("tab-close").click();
   await expect(tabsOf(window)).toHaveCount(0);
   await expect(window.getByTestId("mind-none-open")).toBeVisible();
   await expect(window.getByTestId("mind-pane")).toHaveCount(0);
@@ -238,7 +238,7 @@ test("a tap on the right end of a tab not shown shows it, where its ✕ isn't dr
   await expect(activeTab(window)).toContainText("Gamma");
   const pane = await boxOf(frontMind(window));
   await window.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
-  const close = tabNamed(window, "Alpha").getByTestId("tab-close");
+  const close = tabNamed(window, "Alpha").locator("..").getByTestId("tab-close");
   await expect(close).toHaveCSS("opacity", "0");
 
   const cdp = await window.context().newCDPSession(window);
@@ -260,7 +260,7 @@ test("a Mind's tab is renamed in place: a double-click or F2, Enter saves, Esc c
   await window.keyboard.type("Tide tables");
   const tab = tabsOf(window).first();
   await tab.getByTestId("tab-title").dblclick();
-  const field = tab.getByTestId("tab-rename");
+  const field = tab.locator("..").getByTestId("tab-rename");
   await expect(field).toBeFocused();
   await field.fill("Alpha, revised");
   await field.press("Enter");
@@ -290,7 +290,7 @@ test("F2 on a tab right after a rename ended keeps its field when the frame the 
   await newMind(window, "Alpha notes");
   const tab = tabsOf(window).first();
   await tab.getByTestId("tab-title").dblclick();
-  const field = tab.getByTestId("tab-rename");
+  const field = tab.locator("..").getByTestId("tab-rename");
   await expect(field).toBeFocused();
   // As on a busy runner, whatever the app asks of the next frame comes a moment after it.
   await window.evaluate(() => {
@@ -314,7 +314,7 @@ test("open tabs and their order come back after a restart, with the active Note 
   await dismissChatSetup(first.window);
   for (const title of ["Alpha", "Beta", "Gamma", "Delta"]) await newMind(first.window, title);
   // Delta is closed; Beta moves first and is shown.
-  await tabNamed(first.window, "Delta").getByTestId("tab-close").click();
+  await tabNamed(first.window, "Delta").locator("..").getByTestId("tab-close").click();
   const alpha = await boxOf(tabNamed(first.window, "Alpha"));
   await dragTabTo(first.window, tabNamed(first.window, "Beta"), {
     x: alpha.x + 12,

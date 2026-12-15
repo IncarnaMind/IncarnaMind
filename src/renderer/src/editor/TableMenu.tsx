@@ -6,6 +6,7 @@ import { TABLE_MENU } from "../commands/tables";
 import { ObjectMenu } from "../components/ObjectMenu";
 import { openMenuFromRightClick } from "../components/usePopoverMenu";
 import { useT } from "../i18n";
+import { focusNow } from "./footnoteSchema";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { TableHandles } from "./TableHandles";
 import { TableSizePopover } from "./TableSizePopover";
@@ -134,8 +135,8 @@ export function TableMenu({ editor }: { editor: Editor }) {
         <TableSizePopover
           editor={editor}
           onClose={(refocus) => {
+            if (refocus) focusNow(editor);
             setSizing(false);
-            if (refocus && !editor.isDestroyed) editor.commands.focus();
           }}
         />
       )}

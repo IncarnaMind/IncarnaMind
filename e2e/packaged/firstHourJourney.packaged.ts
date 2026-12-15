@@ -520,7 +520,7 @@ async function runFullJourney(
       // Also verify a multi-page Citation range (pages 146-148, quote on 148) lands on 148
       // rather than stalling on 146 with no highlight drawn.
       const pdfTab = window.getByTestId("document-tab").first();
-      await pointAndClick(window, pdfTab.getByTestId("tab-close"));
+      await pointAndClick(window, pdfTab.locator("..").getByTestId("tab-close"));
       await expect(window.getByTestId("viewer")).toHaveCount(0);
       const pdfDocumentId = await window.evaluate(async (name) => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;

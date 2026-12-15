@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import { wordFile, paragraph as wordParagraph } from "../tests/helpers/word";
-import { documentInAll, expectDocumentStatus, expectNoDocument, openAll } from "./all";
+import { expectDocumentStatus, expectNoDocument } from "./all";
 import {
   addDocuments,
   checkCard,
@@ -17,7 +17,6 @@ import {
   motionSettled,
   newMind,
   openCardMenu,
-  openDocumentMenu,
   pointAndClick,
   removeDataFolder,
   runCommand,
@@ -162,7 +161,7 @@ test("a check looks in the Mind's chosen scope, its card says where, and a chang
   await app.close();
 });
 
-test("“Ask about this Document” sets the Mind's scope, and one click goes back to the scope it narrowed, the Mind's Folder or All Documents, by mouse or keyboard, in English and Chinese", async () => {
+test("narrowing a Mind's scope to a Document, and one click goes back to the scope it narrowed, the Mind's Folder or All Documents, by mouse or keyboard, in English and Chinese", async () => {
   test.setTimeout(120_000);
   const { app, window } = await launched();
   await useLocalChatModel(window);
@@ -173,10 +172,21 @@ test("“Ask about this Document” sets the Mind's scope, and one click goes ba
   const input = composer.getByTestId("composer-input");
   const all = composer.getByTestId("composer-scope-all");
   const askAbout = async () => {
-    await openAll(window);
-    const row = documentInAll(window, "Harbour times");
-    await openDocumentMenu(row);
-    await pointAndClick(window, row.getByTestId("document.ask"));
+    const hadFolder = (await chip.filter({ hasText: "Harbours" }).count()) > 0;
+    await window.keyboard.press("ControlOrMeta+j");
+    await window.keyboard.type("@Harbour");
+    const picker = window.getByTestId("scope-picker");
+    await expect(picker).toBeVisible();
+    await pointAndClick(
+      window,
+      picker.getByTestId("scope-choice").filter({ hasText: "Harbour times" }),
+    );
+    if (hadFolder) {
+      await pointAndClick(
+        window,
+        chip.filter({ hasText: "Harbours" }).getByTestId("scope-chip-remove"),
+      );
+    }
     await expect(chip).toHaveText("Harbour times");
   };
   const mindId = (await window.getByTestId("mind-pane").first().getAttribute("data-mind-id")) ?? "";

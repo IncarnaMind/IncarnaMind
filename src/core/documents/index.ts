@@ -97,7 +97,9 @@ import { createEmbeddingQueue } from "./embedding";
 import { fileCreatedAt, parseFileProperties, storedFileProperties } from "./fileProperties";
 import {
   DOCUMENT_EXTENSIONS,
+  fileIdentity,
   hashBytes,
+  hashFile,
   isInside,
   isLegacyCopy,
   nameFromPath,
@@ -106,12 +108,13 @@ import {
   pathIn,
   relativePath,
   type StatIdentity,
+  statFile,
 } from "./files";
 import { isHeifPicture } from "./formats/images";
 import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
-import { createLibrary, type LibraryHooks } from "./library";
+import { createLibrary, IDENTITY_COLUMNS, identityValues, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
 import { notReadLineOfPages, notReadLineOfParts, withNoText } from "./notRead";
 import { createPassageIndex } from "./passageIndex";
@@ -1097,6 +1100,8 @@ export function createDocuments(options: DocumentsOptions) {
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
+    ...(row.kind === "transcript" &&
+      options.readsTimedByWriter(row.path) && { priority: true as const }),
     ...(row.read_hidden_sheets === 1 && { readHiddenSheets: true as const }),
     scan:
       textRecognition && row.kind === "pdf"
@@ -1959,6 +1964,13 @@ export function createDocuments(options: DocumentsOptions) {
       heads.delete(job.documentId);
       const recorded = record(job, result);
       if (recorded === undefined) return; // deleted, or queued again, while processing
+      if (
+        result.outcome !== "stopped" &&
+        (result.outcome !== "ready" ||
+          queuedSnapshotHash.get(job.documentId) === result.contentHash)
+      ) {
+        queuedSnapshotHash.delete(job.documentId);
+      }
       const { status, replaced } = recorded;
       if (result.outcome === "ready" && !scanned) {
         reading.processed(job.documentId, job.kind, result.size, status === "ready");
@@ -2032,6 +2044,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
   });
 
+  /** Hash last queued by `refreshSnapshot` per Document, so a duplicate refresh doesn't restart it. */
+  const queuedSnapshotHash = new Map<string, string>();
   /** Documents whose metadata job didn't read their metadata this session (see `readNextMetadata`). */
   const metadataSkipped = new Set<string>();
   /** Whether a metadata job is queued or under way: there is at most one. */
@@ -3713,6 +3727,68 @@ export function createDocuments(options: DocumentsOptions) {
 
     /** As `check`, and resolves only once the file has been read: for a file just written. */
     checkNow: (path: string) => library.check([path], true),
+
+    /**
+     * Checks one known snapshot file directly, bypassing `library`'s pass lock (#462). Leaves the
+     * Document marked `queued` before returning when the file differs from its indexed version,
+     * and returns the superseded `contentHash` (or null when the file already matches it).
+     */
+    async refreshSnapshot(id: string, path: string): Promise<string | null> {
+      const row = find(id);
+      if (!row || row.path !== path) return null;
+      const stats = await options.linkedFolders.stat(path).catch(() => null);
+      const mtimeMs =
+        stats &&
+        "mtimeMs" in stats &&
+        (typeof stats.mtimeMs === "bigint" || typeof stats.mtimeMs === "number")
+          ? Number(stats.mtimeMs)
+          : (await statFile(path).catch(() => undefined))?.mtimeMs;
+      if (mtimeMs === undefined) return null;
+      let hashed: Awaited<ReturnType<typeof hashFile>>;
+      try {
+        hashed = await hashFile(path);
+      } catch {
+        return null;
+      }
+      const identity = stats ? fileIdentity(stats) : null;
+      const current = find(id);
+      if (!current || current.path !== path) return null;
+      const stored = db.get<{
+        file_device: string | null;
+        file_number: string | null;
+        file_created_ns: string | null;
+      }>("SELECT file_device, file_number, file_created_ns FROM documents WHERE id = ?", [id]);
+      if (
+        current.size !== hashed.size ||
+        current.file_mtime_ms !== mtimeMs ||
+        current.file_status !== "available" ||
+        stored?.file_device !== (identity?.device ?? null) ||
+        stored?.file_number !== (identity?.number ?? null) ||
+        stored?.file_created_ns !== (identity?.createdNs ?? null)
+      ) {
+        db.run(
+          `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
+             ${IDENTITY_COLUMNS}, updated_at = ?
+           WHERE id = ?`,
+          [hashed.size, mtimeMs, ...identityValues(identity), now(), id],
+        );
+      }
+      const sameVersion = hashed.contentHash === current.content_hash;
+      const inFlight =
+        (current.status === "queued" || current.status === "extracting") && processor.has(id);
+      if (!sameVersion) {
+        if (!inFlight || queuedSnapshotHash.get(id) !== hashed.contentHash) {
+          queuedSnapshotHash.set(id, hashed.contentHash);
+          process(id);
+        }
+        return current.content_hash;
+      }
+      if (current.status === "queued" && !processor.has(id)) {
+        queuedSnapshotHash.set(id, hashed.contentHash);
+        process(id);
+      }
+      return null;
+    },
 
     /** The live Linked folder a path is inside, and the live Document at it (see `library.placeOf`). */
     placeOf: (path: string) => library.placeOf(path),

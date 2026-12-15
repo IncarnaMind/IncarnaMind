@@ -275,6 +275,8 @@ export interface TranscriptDocuments {
   check(path: string): Promise<void>;
   /** Reads the file again, and resolves once the Document's text is this file's. */
   checkNow(documentId: string | null, path: string): Promise<void>;
+  /** Marks a live Transcript Document queued if its file changed, returning the superseded hash (#462). */
+  refresh(documentId: string, path: string, waitForPassages?: boolean): Promise<string | null>;
   /** The live Document, or null once deleted. */
   find(id: string): Document | null;
   /**
@@ -531,12 +533,13 @@ export function createTranscripts(options: TranscriptsOptions) {
     persist(state);
     if (!state.documentId) {
       const id = randomUUID();
+      state.documentId = id;
       try {
         documents.add(state.meetingId, id, file);
-        state.documentId = id;
         state.lastIndexed = timers.now();
         persist(state);
       } catch (error) {
+        state.documentId = null;
         log.error("transcript.documentFailed", {
           meetingId: state.meetingId,
           message: messageOf(error),
@@ -1871,16 +1874,15 @@ export function createTranscripts(options: TranscriptsOptions) {
 
     /**
      * Indexes a recording Meeting's Transcript again now, for a Question asked during the call
-     * (#144): what was said up to now can be found and cited. Resolves once its file is checked
-     * (a changed one is then processed). Nothing for a Meeting with no lines or one saved.
+     * (#144, #462): leaves the Document marked waiting before returning and returns the superseded
+     * hash (or null when unchanged, empty, or saved).
      */
-    async refresh(meetingId: string, { waitForPassages = false } = {}): Promise<void> {
+    async refresh(meetingId: string, { waitForPassages = false } = {}): Promise<string | null> {
       const state = states.get(meetingId);
-      if (closed || !state?.documentId || state.savedPath || state.cues.length === 0) return;
+      if (closed || !state?.documentId || state.savedPath || state.cues.length === 0) return null;
       stopWaiting(state);
       state.lastIndexed = timers.now();
-      if (waitForPassages) await documents.checkNow(state.documentId, vttPath(meetingId));
-      else await documents.check(vttPath(meetingId));
+      return await documents.refresh(state.documentId, vttPath(meetingId), waitForPassages);
     },
 
     /**

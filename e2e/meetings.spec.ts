@@ -173,7 +173,7 @@ test("a meeting records from the + menu, after one sheet the first time, turning
     "background-color",
     "rgb(180, 35, 24)",
   );
-  await expect(tab.getByTestId("mind-tab-time")).toHaveText(/^0:\d\d$/);
+  await expect(tab.locator("..").getByTestId("mind-tab-time")).toHaveText(/^0:\d\d$/);
   await shot(window, "meeting-foot-en");
 
   // Notes written above scroll over the control, which stays in view at the foot; the last line
@@ -516,7 +516,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
 
   // Hidden, it is still a Document: searchable and citable.
   await transcriptTab.hover();
-  await transcriptTab.getByTestId("tab-close").click();
+  await transcriptTab.locator("..").getByTestId("tab-close").click();
   await expect(transcript).toBeHidden();
   const [meeting] = await bridge(window);
   const documentId = meeting?.transcript?.documentId ?? "";

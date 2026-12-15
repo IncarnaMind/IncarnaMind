@@ -138,6 +138,27 @@ export function createDocumentUpdates(
       for (const each of changed) assignments.set(each.documentId, each);
       if (changed.length > 0) schedule();
     },
+    /**
+     * Flushes at once when `documents` had at least one Document satisfying `check` and none remain
+     * after pending changes (e.g. the last processing Document finished).
+     */
+    flushIfNoneMatching(
+      documents: readonly Document[],
+      check: (document: Document) => boolean,
+    ): void {
+      if (!documents.some(check)) return;
+      const seen = new Set<string>();
+      for (const each of documents) {
+        if (removed.has(each.id)) continue;
+        const latest = upserted.get(each.id) ?? each;
+        seen.add(each.id);
+        if (check(latest)) return;
+      }
+      for (const each of upserted.values()) {
+        if (!seen.has(each.id) && check(each)) return;
+      }
+      flush();
+    },
     flush,
   };
 }

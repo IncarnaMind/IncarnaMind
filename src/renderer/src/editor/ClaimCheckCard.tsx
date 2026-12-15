@@ -98,7 +98,6 @@ import {
 import { MetaLine } from "../components/MetaLine";
 import { useObjectMenu } from "../components/ObjectMenu";
 import { LineAction } from "../components/ProblemLine";
-import { askInAssistant } from "../conversations";
 import { applyCorrection, correctionsFor, type PartCorrection } from "../correctionFixes";
 import { reasonText, sentenceReasonText } from "../cost";
 import { useEdits } from "../editWithAi";
@@ -798,14 +797,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             }}
             onSearchWeb={() => {
               const sentence = sentenceOf(editor, currentClaim());
-              if (ownAiOnlyNow()) {
-                void searchWebWithOwnAi(mindId, sentence).catch(useAppStore.getState().reportError);
-              } else {
-                void askInAssistant({
-                  text: translateNow("claim.webQuestion", { sentence }),
-                  mindId,
-                });
-              }
+              void searchWebWithOwnAi(mindId, sentence).catch(useAppStore.getState().reportError);
               done();
             }}
             onTurnOnWebSearch={() => {

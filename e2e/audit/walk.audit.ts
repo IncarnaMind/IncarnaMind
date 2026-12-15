@@ -576,7 +576,7 @@ test("A3 a working session: a Linked folder, own-AI replies with Citations, the 
       // Close any leftover viewer tabs so the Document opens in a wide pane with its Tags button visible.
       const openDocs = window.getByTestId("document-tab");
       while (await openDocs.count()) {
-        await click(window, openDocs.first().getByTestId("tab-close"));
+        await click(window, openDocs.first().locator("..").getByTestId("tab-close"));
       }
       const mdRow = await allItemNamed(window, fixtures.names.md);
       await click(window, mdRow.getByTestId("all-open"));
@@ -603,7 +603,7 @@ test("A3 a working session: a Linked folder, own-AI replies with Citations, the 
       await shot(window, "A36-library");
       await scan(window, "A36-library");
       record("walk.overflow.library", await overflowProbe(window));
-      await click(window, window.getByTestId("library-tab").getByTestId("tab-close"));
+      await click(window, window.getByTestId("library-tab").locator("..").getByTestId("tab-close"));
       await expect(window.getByTestId("all-page")).toBeHidden();
     });
 
@@ -741,7 +741,7 @@ test("A3 a working session: a Linked folder, own-AI replies with Citations, the 
         await bridge.updateSettings({ user: { language: "en" } } as never);
       });
       await window.waitForTimeout(600);
-      await click(window, window.getByTestId("library-tab").getByTestId("tab-close"));
+      await click(window, window.getByTestId("library-tab").locator("..").getByTestId("tab-close"));
     });
 
     await step(
@@ -920,7 +920,7 @@ test("A6 window sizes, the three steps, the / menu, hover states", async () => {
       // Earlier steps can leave more than one Document open: close them all.
       const documentTabs = window.getByTestId("document-tab");
       while (await documentTabs.count()) {
-        await click(window, documentTabs.first().getByTestId("tab-close"));
+        await click(window, documentTabs.first().locator("..").getByTestId("tab-close"));
       }
       await expect(window.getByTestId("viewer")).toBeHidden();
       for (const [w, h] of sizes) {

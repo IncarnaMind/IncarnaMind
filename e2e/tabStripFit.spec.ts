@@ -505,7 +505,10 @@ for (const language of LANGUAGES) {
         ).toBe(1);
         await pointAndClick(window, shownIn(mindsList(window)), { button: "right" });
         await expect(
-          shownIn(mindsList(window)).getByTestId("tab-actions").getByTestId("tab.split"),
+          shownIn(mindsList(window))
+            .locator("..")
+            .getByTestId("tab-actions")
+            .getByTestId("tab.split"),
         ).toBeEnabled();
         await window.keyboard.press("Escape");
       }
@@ -814,7 +817,7 @@ for (const language of LANGUAGES) {
     await expect
       .poll(() =>
         list.getByRole("tab").evaluateAll((tabs) => {
-          const strip = tabs[0]?.parentElement ?? null;
+          const strip = tabs[0]?.closest('[data-testid="tab-list"]') ?? null;
           if (strip === null) return false;
           const view = strip.getBoundingClientRect();
           return tabs.every((tab) => {
@@ -916,7 +919,7 @@ for (const language of LANGUAGES) {
       // Back to the Note alone, for the next width.
       const page = window.getByTestId("document-tab");
       await page.hover();
-      await page.getByTestId("tab-close").click();
+      await page.locator("..").getByTestId("tab-close").click();
       await expect(window.getByTestId("document-tab")).toHaveCount(0);
       await pointAndClick(window, window.getByRole("tab", { name: NOTE[language], exact: true }));
       await expect(shownTab(window)).toHaveAttribute("aria-label", NOTE[language]);
@@ -971,7 +974,7 @@ for (const language of LANGUAGES) {
 
         const page = window.getByTestId("document-tab");
         await page.hover();
-        await page.getByTestId("tab-close").click();
+        await page.locator("..").getByTestId("tab-close").click();
         await expect(window.getByTestId("document-tab")).toHaveCount(0);
       }
     }
@@ -1136,7 +1139,8 @@ for (const language of LANGUAGES) {
             .poll(
               () =>
                 tab.evaluate(async (element) => {
-                  const strip = element.parentElement as HTMLElement;
+                  const strip = element.closest<HTMLElement>('[data-testid="tab-list"]');
+                  if (!strip) return false;
                   let last = "";
                   for (let still = 0; still < 6; ) {
                     await new Promise((next) => requestAnimationFrame(next));
@@ -1150,9 +1154,8 @@ for (const language of LANGUAGES) {
                   // A tab wider than the strip can't be whole: it is shown from its start, and
                   // "Show all tabs" reaches everything. The first tab starts after the strip's own
                   // start padding, which is part of what it needs.
-                  const lead = element.previousElementSibling
-                    ? 0
-                    : Number.parseFloat(getComputedStyle(strip).paddingLeft);
+                  const isFirst = strip.querySelector("[data-tab-slot]") === element.parentElement;
+                  const lead = isFirst ? Number.parseFloat(getComputedStyle(strip).paddingLeft) : 0;
                   const tooWide = at.width + lead > view.width + 1;
                   const atStart = Math.abs(at.left - view.left - lead) <= 1;
                   return whole || (tooWide && atStart);
@@ -1162,7 +1165,7 @@ for (const language of LANGUAGES) {
             .toBe(true);
         } catch (error) {
           const seen = await tab.evaluate((element) => {
-            const strip = element.parentElement as HTMLElement;
+            const strip = element.closest<HTMLElement>('[data-testid="tab-list"]') ?? element;
             const view = strip.getBoundingClientRect();
             const at = element.getBoundingClientRect();
             const all = Array.from(strip.querySelectorAll<HTMLElement>('[role="tab"]')).map(
@@ -1258,7 +1261,7 @@ for (const language of LANGUAGES) {
     await expectResting(window, "the second tab");
     const placed = await scrollOf(list);
     const visible = await list.getByRole("tab").evaluateAll((tabs) => {
-      const view = tabs[0]?.parentElement?.getBoundingClientRect();
+      const view = tabs[0]?.closest('[data-testid="tab-list"]')?.getBoundingClientRect();
       return tabs.findIndex((tab) => {
         const box = tab.getBoundingClientRect();
         return view !== undefined && box.left >= view.left && box.right <= view.right;
@@ -1271,7 +1274,7 @@ for (const language of LANGUAGES) {
 
     // A Mind opened from the sidebar, its tab hidden, comes into view.
     const hidden = await list.getByRole("tab").evaluateAll((tabs) => {
-      const view = tabs[0]?.parentElement?.getBoundingClientRect();
+      const view = tabs[0]?.closest('[data-testid="tab-list"]')?.getBoundingClientRect();
       return tabs.findIndex((tab) => {
         const box = tab.getBoundingClientRect();
         return view !== undefined && (box.right <= view.left + 1 || box.left >= view.right - 1);
@@ -1387,7 +1390,7 @@ for (const language of LANGUAGES) {
 
     // The end of the tab before the run shows its ✕ under the pointer, and the ✕ takes the click.
     const before = await atEdge("left");
-    const close = await before.tab.getByTestId("tab-close").boundingBox();
+    const close = await before.tab.locator("..").getByTestId("tab-close").boundingBox();
     if (!close) throw new Error("The tab's ✕ isn't visible.");
     const closeAt = { x: close.x + close.width / 2, y: close.y + close.height / 2 };
     expect(closeAt.x).toBeGreaterThan(before.left);
@@ -1431,7 +1434,7 @@ for (const language of LANGUAGES) {
     // Its menu's Close does too.
     const third = await atEdge("right");
     await window.mouse.click(third.centre.x, third.centre.y, { button: "right" });
-    const menu = third.tab.getByTestId("tab-actions");
+    const menu = third.tab.locator("..").getByTestId("tab-actions");
     await expect(menu).toBeVisible();
     await menu.getByTestId("tab.close").click();
     await tabsLeft(4);

@@ -45,14 +45,21 @@ test("a part carrying a prompt tag is data, not markup", async () => {
 });
 
 test("a judgement that stalls fails open within its time limit", async () => {
+  let abortReason: unknown;
   const model = new MockLanguageModelV4({
     doGenerate: async ({ abortSignal }) =>
       new Promise((_resolve, reject) => {
-        abortSignal?.addEventListener("abort", () => reject(abortSignal.reason), { once: true });
+        abortSignal?.addEventListener(
+          "abort",
+          () => {
+            abortReason = abortSignal.reason;
+            reject(abortSignal.reason);
+          },
+          { once: true },
+        );
       }),
   });
 
-  const started = Date.now();
   const verdicts = await judgeWorkingText(
     model,
     undefined,
@@ -64,7 +71,7 @@ test("a judgement that stalls fails open within its time limit", async () => {
   );
 
   expect(verdicts).toBeNull();
-  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(abortReason).toMatchObject({ name: "TimeoutError" });
   expect(WORKING_TEXT_TIME_LIMIT_MS).toBeGreaterThan(1_000);
 });
 

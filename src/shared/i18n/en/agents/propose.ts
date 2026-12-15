@@ -110,6 +110,8 @@ export const messages = {
     "Could not place this in the note. You can copy it in from here:",
   "agents.propose.replyFallbackTooLong":
     "Could not place this in the note because it is too long. You can copy it in from here:",
+  "agents.propose.previousWritingNotPlaced":
+    "Your previous writing was not placed in the note: {reason}",
   "agents.propose.namesFromTo": "{from} to {to}",
   "agents.propose.namesJoin": ", ",
   "agents.propose.namesMore": "{count} more",

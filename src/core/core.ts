@@ -183,7 +183,7 @@ import { readMind } from "./answers/context";
 import { saidBetween } from "./answers/cueMarks";
 import { withoutOverlap } from "./answers/documentText";
 import type { AnswerSearchOptions } from "./answers/engine";
-import type { LiveTranscript } from "./answers/liveTranscript";
+import { assembleLiveTranscript, type LiveTranscript } from "./answers/liveTranscript";
 import {
   type AddDocumentsResult,
   type AddedToNote,
@@ -319,7 +319,7 @@ import { contentKindOf } from "./documents/formats/sniff";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
 import { createOwnFiles } from "./documents/ownFiles";
-import { approximateTokens, livePassageText } from "./documents/passages";
+import { approximateTokens } from "./documents/passages";
 import { createPdfPasswords } from "./documents/pdfPasswords";
 import { READING_SPEED } from "./documents/readingSpeed";
 import {
@@ -5959,8 +5959,17 @@ export function createCore(adapters: CoreAdapters): Core {
         },
         check: (path) => documents.check(path),
         checkNow: async (documentId, path) => {
+          if (documentId) {
+            const staleHash = await documents.refreshSnapshot(documentId, path);
+            await processed(documentId, staleHash ?? undefined);
+            return;
+          }
           await documents.checkNow(path);
-          if (documentId) await processed(documentId);
+        },
+        refresh: async (documentId, path, waitForPassages) => {
+          const staleHash = await documents.refreshSnapshot(documentId, path);
+          if (waitForPassages) await processed(documentId, staleHash ?? undefined);
+          return staleHash;
         },
         find: (id) => {
           try {
@@ -6435,9 +6444,9 @@ export function createCore(adapters: CoreAdapters): Core {
         insufficient: translate(settings.get().language, "meetings.help.agent.insufficient"),
         async cite(sources) {
           if (!documentId) return [];
-          await transcripts?.refresh(meeting.id);
+          const version = await transcripts?.refresh(meeting.id);
           signal.throwIfAborted();
-          const indexed = await transcriptCues(documentId);
+          const indexed = await transcriptCues(documentId, version ?? undefined);
           return sources.map((source) => {
             const matches = indexed.filter(
               (cue) =>
@@ -6557,12 +6566,15 @@ export function createCore(adapters: CoreAdapters): Core {
    * Resolves once a Document is no longer queued or being read, at `version` when given, or is
    * removed; `ms` null waits as long as it takes.
    */
-  const settled = (documentId: string, ms: number | null, version?: string) =>
+  const settled = (documentId: string, ms: number | null, version?: string, staleHash?: string) =>
     new Promise<void>((resolve) => {
-      const waiting = (document: Pick<Document, "status" | "contentHash">) =>
-        document.status === "queued" ||
-        document.status === "extracting" ||
-        (version !== undefined && document.contentHash !== version);
+      const waiting = (document: Pick<Document, "status" | "contentHash" | "fileStatus">) =>
+        document.fileStatus === "available" &&
+        (document.status === "queued" ||
+          document.status === "extracting" ||
+          (document.status !== "failed" &&
+            ((version !== undefined && document.contentHash !== version) ||
+              (staleHash !== undefined && document.contentHash === staleHash))));
       let document: Document | null = null;
       try {
         document = documents.get(documentId);
@@ -6590,9 +6602,11 @@ export function createCore(adapters: CoreAdapters): Core {
       ];
     });
   /** Resolves once a Document's newest version has its Passages, or after `ms` with the last version's. */
-  const extracted = (documentId: string, ms: number) => settled(documentId, ms);
+  const extracted = (documentId: string, ms: number, staleHash?: string) =>
+    settled(documentId, ms, undefined, staleHash);
   /** Resolves once a Document's newest version is read: its Passages are then the file's text. */
-  const processed = (documentId: string) => settled(documentId, null);
+  const processed = (documentId: string, staleHash?: string) =>
+    settled(documentId, null, undefined, staleHash);
   /**
    * Where a Meeting's claims are checked: the Search scope the User chose for its Note, else the
    * Note's Folder, never every Document by default. Null: a Note in no Folder, with none chosen,
@@ -6606,8 +6620,8 @@ export function createCore(adapters: CoreAdapters): Core {
     const wall = walledFolderId(folderId);
     return { scope: wall === null ? null : folderScope(wall) };
   };
-  async function transcriptCues(documentId: string) {
-    await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS);
+  async function transcriptCues(documentId: string, expected?: string) {
+    await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS, expected);
     const version = documents.currentVersion(documentId);
     if (!version) return [];
     const passages = await documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
@@ -6664,7 +6678,9 @@ export function createCore(adapters: CoreAdapters): Core {
     userName: () => settings.get().user.authorName,
     writeupTemplate: meetingWriteupTemplate,
     transcript: async (documentId) => {
-      await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS);
+      const meeting = meetings.list().find((each) => each.transcript?.documentId === documentId);
+      const version = meeting ? await transcripts?.refresh(meeting.id) : null;
+      await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS, version ?? undefined);
       const passages = await documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
       // Passages overlap for search: sent whole, the model read two lines in five twice (#3151).
       return adapters.notesLinesRepeated?.() ? passages : withoutOverlap(passages);
@@ -6973,23 +6989,20 @@ export function createCore(adapters: CoreAdapters): Core {
         unconfirmed: meeting.transcript?.partials ?? [],
       };
     }
-    await transcripts.refresh(meeting.id);
-    await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS);
+    const staleHash = await transcripts.refresh(meeting.id);
+    await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS, staleHash ?? undefined);
     const now = meetings.list().find((each) => each.id === meeting.id) ?? meeting;
-    const passages = await documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
-    const first = passages[0];
-    return {
-      passages:
-        first && passages.length > 1
-          ? livePassageText(
-              passages,
-              documents.pageTexts(documentId, first.contentHash, null, null),
-            )
-          : passages,
+    return assembleLiveTranscript({
+      documentId,
+      staleHash,
+      document: liveDocument(documentId) ?? null,
+      passages: () => documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
+      pageTexts: (hash) => documents.pageTexts(documentId, hash, null, null),
+      confirmedCues: () => transcripts.confirmedCues(meeting.id),
       behind: isBehind(now),
       screen,
       unconfirmed: now.transcript?.partials ?? [],
-    };
+    });
   };
 
   // Outside agents (#351): the User's own agent, paired in Settings, reads its Folders over the

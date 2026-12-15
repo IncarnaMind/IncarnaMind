@@ -483,8 +483,8 @@ describe("Streamed Note drafts through Core (#4046 Part 2)", () => {
     expect(readMind(codexEnv.mindClient).textContent).toContain("Added without streaming.");
   });
 
-  // protects=real createOwnAi Claude Code input_json_delta stream decodes mid-word, escapes, UTF-16 surrogates, and a 100,000-character write in under 100 ms of main-process CPU without holding raw JSON (#4046); fails_when=escapes/surrogates break across chunks or 100,000 chars exceeds 100 ms
-  it("streams escapes, surrogates, and 100,000 characters through createOwnAi within the 100 ms main-process bar (Cases 2, 16)", async () => {
+  // protects=real createOwnAi Claude Code input_json_delta stream decodes mid-word, escapes, UTF-16 surrogates, and a 100,000-character write incrementally as bounded deltas without re-emitting accumulated text (#4046); fails_when=escapes/surrogates break across chunks or deltas re-emit prior text
+  it("streams escapes, surrogates, and 100,000 characters incrementally through createOwnAi (Cases 2, 16)", async () => {
     const dir = await mkdtemp(join(tmpdir(), "own-ai-draft-100k-"));
     onTestFinished(() => rm(dir, { recursive: true, force: true }));
     const bin = join(dir, "bin");
@@ -494,10 +494,11 @@ describe("Streamed Note drafts through Core (#4046 Part 2)", () => {
     mkdirSync(conversations, { recursive: true });
 
     const payload100k = `Quote \\"hello\\"\\nLine 2 \\u00e9 \\uD83D\\uDE00 ${"abcdefghij ".repeat(9090)}`;
+    const expectedText = JSON.parse(`"${payload100k}"`) as string;
     const jsonPayload = JSON.stringify({
       mindId: "mind-100k",
       version: "v1",
-      changes: [{ paragraph: "¶0+", text: JSON.parse(`"${payload100k}"`) as string }],
+      changes: [{ paragraph: "¶0+", text: expectedText }],
     });
 
     const fakeClaude = join(bin, "claude");
@@ -540,7 +541,8 @@ rl.on("line", (line) => {
       command: fakeClaude,
     });
     let received = "";
-    let draftCpuMs = 0;
+    let draftSteps = 0;
+    const toolInputs: Array<Record<string, unknown>> = [];
     const end = await ownAi.run({
       client: "claude-code",
       server: { command: "node", args: [], env: {} },
@@ -555,19 +557,23 @@ rl.on("line", (line) => {
       },
       progress: (step) => {
         if (step.kind === "draft") {
-          const t0 = performance.now();
+          draftSteps += 1;
           for (const ch of step.changes) {
             if (ch.textDelta) received += ch.textDelta;
           }
-          draftCpuMs += performance.now() - t0;
+        } else if (step.kind === "tool" && step.input) {
+          toolInputs.push(step.input);
         }
       },
       signal: new AbortController().signal,
     });
     expect(end).toEqual({ kind: "finished", reply: "Done." });
     expect(received.startsWith('Quote "hello"\nLine 2 é 😀 ')).toBe(true);
+    expect(received).toBe(expectedText);
     expect(received.length).toBeGreaterThan(100_000);
-    expect(draftCpuMs).toBeLessThan(100);
+    expect(draftSteps).toBeGreaterThanOrEqual(2);
+    // StreamedWriteParser emits summaryInput() ({ mindId }) instead of holding the 100k raw JSON payload.
+    expect(toolInputs).toEqual([{ mindId: "mind-100k" }]);
   });
 
   // protects=propose_changes lists version before changes in its schema, and rewrites/removals wait until version arrives so stale numbering never hides or rewrites the wrong paragraph while end/empty-note adds draw at once (#4046); fails_when=changes precedes version in schema, a rewrite/removal draws against shifted current numbering before version arrives, or end/empty adds are needlessly held

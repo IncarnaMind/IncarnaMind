@@ -47,6 +47,7 @@ import { type CheckRow, checkRows, type NoteHealth as Health, noteHealth } from 
 import { CheckedMore } from "./MindCheckLine";
 import { useRunModel } from "./ModelChip";
 import { NotYetCitedRow } from "./NotYetCitedRow";
+import { shouldCountHealthNow } from "./noteHealthTiming";
 import { OpinionsLine } from "./OpinionsLine";
 import { useOpinionChecks } from "./opinionChecks";
 import { opinionSentenceRanges } from "./opinionLocations";
@@ -120,7 +121,6 @@ export function useHealth(
   useLayoutEffect(() => {
     drawnThrough.current = drawn.through;
   }, [drawn]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `running` counts the health again before the paint when a check starts or ends, so the frame it ends in shows its end (#3487).
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const count = () => {
@@ -149,6 +149,11 @@ export function useHealth(
         }),
       });
     };
+    const countNow = () => {
+      seen.current += 1;
+      clearTimeout(timer);
+      count();
+    };
     let lastClaims = shownClaims(editor.state);
     let lastKept = keptSpans(editor.state);
     const later = () => {
@@ -162,7 +167,8 @@ export function useHealth(
       const changed = transaction.docChanged || nextClaims !== lastClaims || nextKept !== lastKept;
       lastClaims = nextClaims;
       lastKept = nextKept;
-      if (changed) later();
+      if (shouldCountHealthNow(transaction, { running, changed })) countNow();
+      else if (changed) later();
     };
     const onAfterTransaction = (tr: Y.Transaction) => {
       // Local editor edits already trigger `onTransaction` above.

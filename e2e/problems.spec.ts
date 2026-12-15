@@ -238,7 +238,7 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   const moved = join(sources, "Archive", "Amendment 2 (signed).md");
   await rename(original, moved);
   await expectDocumentFileStatus(window, "Amendment No. 2", "missing", { timeout: 15_000 });
-  await window.getByTestId("document-tab").getByTestId("tab-close").click();
+  await window.getByTestId("document-tab").locator("..").getByTestId("tab-close").click();
   await openDocumentFromAll(window, "Amendment No. 2");
   const gone = window.getByTestId("viewer-removed");
   await expect(gone).toHaveAttribute("data-reason", "missing");
@@ -291,7 +291,7 @@ test("a Document that is gone says so in the viewer and in Chinese; one that can
   await screenshot(window, "viewer-file-moved-zh");
 
   // Deleted from IncarnaMind: a line and the quote it kept, with no action to take.
-  await window.getByTestId("document-tab").getByTestId("tab-close").click();
+  await window.getByTestId("document-tab").locator("..").getByTestId("tab-close").click();
   await openDocumentAt(window, {
     documentId: `${documentId}-deleted`,
     pageFrom: 1,

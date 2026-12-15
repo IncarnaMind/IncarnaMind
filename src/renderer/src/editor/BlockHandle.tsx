@@ -14,6 +14,7 @@ import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { useT } from "../i18n";
 import { findBlock, questionWithAnswer } from "./blockCommands";
 import { ClipboardMenuItems } from "./clipboardItems";
+import { focusNow } from "./footnoteSchema";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 
 /** Centred on the point `handleAnchor` gives, to its left. */
@@ -346,7 +347,10 @@ export function BlockHandle({
               here={{
                 "block.delete": () => {
                   const found = findBlock(editor.state.doc, target);
-                  if (found) editor.chain().focus().deleteBlock(found.pos).run();
+                  if (found) {
+                    editor.commands.deleteBlock(found.pos);
+                    focusNow(editor);
+                  }
                 },
               }}
             />

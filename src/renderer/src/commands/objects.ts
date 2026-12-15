@@ -11,7 +11,6 @@ import { countNow, translateNow } from "../i18n";
 import { currentTabOf } from "../layoutSlice";
 import { bridgeFrom, type LibraryBridge } from "../libraryBridges";
 import { fileStatusLabel, folderName } from "../linkedFolders";
-import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { useRequests } from "../requests";
 import { hasRowsOfTheirOwn, useAppStore } from "../store";
 import { deleteTag } from "../tagChanges";
@@ -242,8 +241,7 @@ export const documentCommands: readonly Command[] = [
     run(ctx) {
       const bridge = bridgeOf(ctx);
       if (!bridge) return;
-      // With only their own AI, the line names what it is about and they ask there (#3612).
-      return hiddenForOwnAiNow() ? askOwnAiAbout(bridge.scope) : store().askAbout(bridge);
+      return askOwnAiAbout(bridge.scope);
     },
   },
   {
@@ -489,8 +487,7 @@ export const folderCommands: readonly Command[] = [
     run(ctx) {
       const bridge = folderBridge(ctx);
       if (!bridge) return;
-      // With only their own AI, the line names what it is about and they ask there (#3612).
-      return hiddenForOwnAiNow() ? askOwnAiAbout(bridge.scope) : store().askAbout(bridge);
+      return askOwnAiAbout(bridge.scope);
     },
   },
   {

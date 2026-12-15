@@ -7,7 +7,7 @@ import { ImageLineIcon, SkillIcon, TableLineIcon } from "../components/icons";
 import { matchName, queryWords } from "../matcher";
 import { showBibliography } from "./bibliographyCommands";
 import { openDocumentPicker } from "./documentPicker";
-import { insertFootnote } from "./footnoteSchema";
+import { focusNow, insertFootnote } from "./footnoteSchema";
 import { insertBlock } from "./insertBlock";
 import { insertEmptyTable } from "./tableCommands";
 
@@ -35,7 +35,8 @@ export interface SlashItem {
 const turnInto =
   (type: string, attrs?: Record<string, unknown>) =>
   (editor: Editor, range: Range): void => {
-    editor.chain().focus().deleteRange(range).setNode(type, attrs).run();
+    editor.chain().deleteRange(range).setNode(type, attrs).run();
+    focusNow(editor);
   };
 
 /** The slash menu's entries for writing Notes. */
@@ -73,28 +74,40 @@ export const noteSlashItems: readonly SlashItem[] = [
     label: "editor.slash.bulletList",
     keywords: ["bullet", "ul", "unordered", "list"],
     icon: "•",
-    run: (editor, range) => editor.chain().focus().deleteRange(range).toggleBulletList().run(),
+    run: (editor, range) => {
+      editor.chain().deleteRange(range).toggleBulletList().run();
+      focusNow(editor);
+    },
   },
   {
     id: "numbered-list",
     label: "editor.slash.numberedList",
     keywords: ["number", "ol", "ordered", "list"],
     icon: "1.",
-    run: (editor, range) => editor.chain().focus().deleteRange(range).toggleOrderedList().run(),
+    run: (editor, range) => {
+      editor.chain().deleteRange(range).toggleOrderedList().run();
+      focusNow(editor);
+    },
   },
   {
     id: "checklist",
     label: "editor.slash.checklist",
     keywords: ["todo", "task", "checkbox", "check"],
     icon: "☑",
-    run: (editor, range) => editor.chain().focus().deleteRange(range).toggleTaskList().run(),
+    run: (editor, range) => {
+      editor.chain().deleteRange(range).toggleTaskList().run();
+      focusNow(editor);
+    },
   },
   {
     id: "quote",
     label: "editor.slash.quote",
     keywords: ["blockquote", "citation"],
     icon: "❝",
-    run: (editor, range) => editor.chain().focus().deleteRange(range).toggleBlockquote().run(),
+    run: (editor, range) => {
+      editor.chain().deleteRange(range).toggleBlockquote().run();
+      focusNow(editor);
+    },
   },
   {
     id: "picture",
@@ -103,7 +116,7 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["image", "photo", "picture", "screenshot", "tupian"],
     icon: <ImageLineIcon />,
     run(editor, range) {
-      editor.chain().focus().deleteRange(range).run();
+      editor.commands.deleteRange(range);
       editor.commands.choosePicture();
     },
   },
@@ -118,9 +131,10 @@ export const noteSlashItems: readonly SlashItem[] = [
       if (pos !== null) {
         editor
           .chain()
-          .focus()
           .setTextSelection(TextSelection.near(editor.state.doc.resolve(pos + 1), 1).from)
+          .scrollIntoView()
           .run();
+        focusNow(editor);
       }
     },
   },
@@ -131,7 +145,7 @@ export const noteSlashItems: readonly SlashItem[] = [
     icon: <TableLineIcon />,
     run(editor, range) {
       if (editor.storage.tableKeys?.openGridPicker) {
-        editor.chain().focus().deleteRange(range).run();
+        editor.commands.deleteRange(range);
         editor.storage.tableKeys.openGridPicker();
         return;
       }
@@ -148,9 +162,10 @@ export const noteSlashItems: readonly SlashItem[] = [
       if (pos !== null) {
         editor
           .chain()
-          .focus()
           .setTextSelection(TextSelection.near(editor.state.doc.resolve(pos + 1), 1).from)
+          .scrollIntoView()
           .run();
+        focusNow(editor);
       }
     },
   },
@@ -203,7 +218,8 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["sources", "references", "citations", "cankao", "wenxian"],
     icon: "§",
     run(editor, range) {
-      editor.chain().focus().deleteRange(range).run();
+      editor.commands.deleteRange(range);
+      focusNow(editor);
       showBibliography(editor);
     },
   },
@@ -220,7 +236,7 @@ export function compareSlashItem(onCompare: (afterBlockId: string | null) => voi
     keywords: ["comparison", "table", "documents"],
     icon: <TableLineIcon />,
     run(editor, range) {
-      editor.chain().focus().deleteRange(range).run();
+      editor.commands.deleteRange(range);
       const { $from } = editor.state.selection;
       const block = $from.depth > 0 ? $from.node(1) : null;
       onCompare(typeof block?.attrs.id === "string" ? block.attrs.id : null);
@@ -256,7 +272,7 @@ export function citeWhileWritingItems(
       keywords: ["link", "file", "mention", "lianjie", "wendang", "文档"],
       icon: "@",
       run(editor, range) {
-        editor.chain().focus().deleteRange(range).run();
+        editor.commands.deleteRange(range);
         openDocumentPicker(editor, range.from);
       },
     },
@@ -285,16 +301,16 @@ export function skillSlashItems(
       run(editor, range) {
         const inQuestion = editor.state.selection.$from.parent.type.name === QUESTION_BLOCK;
         if (!inQuestion) {
-          editor.chain().focus().deleteRange(range).run();
+          editor.commands.deleteRange(range);
           onComposer(skill.name);
           return;
         }
         editor
           .chain()
-          .focus()
           .deleteRange(range)
           .updateAttributes(QUESTION_BLOCK, { forcedSkill: skill.name })
           .run();
+        focusNow(editor);
       },
     }));
 }

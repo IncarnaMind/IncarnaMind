@@ -312,7 +312,11 @@ test("N1 & N2: question with Citations + jump to PDF page 17, then 3-point summa
         await expect(window.getByTestId("pdf-page-count")).toContainText("24");
         await pointAndClick(
           window,
-          window.getByTestId("document-tab").locator('[data-testid="tab-close"]').first(),
+          window
+            .getByTestId("document-tab")
+            .locator("..")
+            .locator('[data-testid="tab-close"]')
+            .first(),
         );
         await expect(window.locator('[data-testid="tab-group"]')).toHaveCount(1);
         if ((await panel.count()) === 0) {

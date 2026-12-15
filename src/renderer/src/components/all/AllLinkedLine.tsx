@@ -3,7 +3,7 @@ import { useAllView } from "../../allView";
 import { useT } from "../../i18n";
 import { CloseLineIcon, LinkLineIcon } from "../icons";
 import { ObjectMenu, useObjectMenu } from "../ObjectMenu";
-import { LinkedFolderState } from "./LinkedFolderState";
+import { AllFolderNewNote, LinkedFolderState } from "./LinkedFolderState";
 
 /**
  * Shown while All is filtered to a Linked folder filed as no Folder (#3613): its name, its state
@@ -27,6 +27,7 @@ export function AllLinkedLine({ linked: { linked, name } }: { linked: UnboundLin
         {t("all.linked", { folder: name })}
       </span>
       <LinkedFolderState linked={linked} />
+      <AllFolderNewNote scopeFolderId={linked.folderId} />
       <ObjectMenu target={object} label={t("linkedFolders.more", { name })} />
       <button
         type="button"

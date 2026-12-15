@@ -247,7 +247,8 @@ test("a Task's row in the chip's popover stops it, by keyboard, and Show Tasks s
   await screenshot(window, "tasks-empty-en-1440");
   // With no chip in the band, Esc gives the focus back to where it was, not to a hidden anchor.
   await window.keyboard.press("Escape");
-  await expect(empty).toBeHidden();
+  // Wait for toggle(closed) to unmount the popover before Show Tasks runs again.
+  await expect(empty).toHaveCount(0);
   await expect(window.getByTestId("composer-input")).toBeFocused();
 
   // In Chinese: Show Tasks is 显示任务, found by pinyin, and says there is nothing in Chinese.
@@ -262,7 +263,7 @@ test("a Task's row in the chip's popover stops it, by keyboard, and Show Tasks s
     "还没有任务。开始研究或对比后，任务会显示在这里。",
   );
   await window.keyboard.press("Escape");
-  await expect(window.getByTestId("tasks-popover")).toBeHidden();
+  await expect(window.getByTestId("tasks-popover")).toHaveCount(0);
   await setLanguage(window, "en");
 
   await startSlowComparison(window, sources);

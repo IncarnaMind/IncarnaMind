@@ -140,11 +140,10 @@ describe("one copy of the app holds a data folder", () => {
     trying.close();
     expect(await waited).toMatchObject({ held: true, after: expect.any(Number) });
 
-    // A copy that holds the folder holds both files.
+    // A copy that holds the folder holds both files, so a second copy refuses at once (timedOut: false).
     const [lock, owner] = [hold("instance.lock"), hold("instance.owner")];
     const refused = await ask();
-    expect(refused.held).toBe(false);
-    expect(refused.after).toBeLessThan(5_000);
+    expect(refused).toMatchObject({ held: false, timedOut: false });
 
     expect(await ask("leaving")).toMatchObject({ held: false, timedOut: true });
     const waiting = ask("leaving", () => {
