@@ -3773,6 +3773,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       resolveTarget: (targetMindId, version) =>
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
       isStopped: () => signal.aborted || over || lost !== null,
+      unshared: () => lost === "access",
       signal,
       hasLanded: landedIn,
       keepsDoing,
