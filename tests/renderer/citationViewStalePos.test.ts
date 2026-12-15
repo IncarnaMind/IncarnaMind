@@ -67,24 +67,33 @@ class TestBoundary extends Component<
   }
 }
 
+interface BridgeAnswers {
+  listConversations: (...args: unknown[]) => Promise<unknown>;
+  listAgentRequests: (...args: unknown[]) => Promise<unknown>;
+  listRunningChecks: (...args: unknown[]) => Promise<unknown>;
+  recheckCitation: (...args: unknown[]) => Promise<unknown>;
+  checkSentences: (...args: unknown[]) => Promise<unknown>;
+}
+
+const DEFAULT_BRIDGE_ANSWERS: BridgeAnswers = {
+  listConversations: async () => [],
+  listAgentRequests: async () => [],
+  listRunningChecks: async () => [],
+  recheckCitation: async () => null,
+  checkSentences: async () => ({
+    kind: "checked",
+    sentences: 1,
+    checked: 1,
+    smallModel: false,
+  }),
+};
+
 let mounted: ReturnType<typeof mountViewerDom> | null = null;
 let liveEditor: Editor | null = null;
-let bridgeAnswers: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
+let bridgeAnswers: BridgeAnswers = { ...DEFAULT_BRIDGE_ANSWERS };
 
-function mountDom(answers: Record<string, (...args: unknown[]) => Promise<unknown>> = {}) {
-  bridgeAnswers = {
-    listConversations: async () => [],
-    listAgentRequests: async () => [],
-    listRunningChecks: async () => [],
-    recheckCitation: async () => null,
-    checkSentences: async () => ({
-      kind: "checked",
-      sentences: 1,
-      checked: 1,
-      smallModel: false,
-    }),
-    ...answers,
-  };
+function mountDom(answers: Partial<BridgeAnswers> = {}) {
+  bridgeAnswers = { ...DEFAULT_BRIDGE_ANSWERS, ...answers };
   const view = mountViewerDom(() => ({ status: 200, bytes: new Uint8Array() }), {
     listConversations: (...args: unknown[]) => bridgeAnswers.listConversations(...args),
     listAgentRequests: (...args: unknown[]) => bridgeAnswers.listAgentRequests(...args),
@@ -109,7 +118,7 @@ afterEach(async () => {
   liveEditor = null;
   await mounted?.unmount();
   mounted = null;
-  bridgeAnswers = {};
+  bridgeAnswers = { ...DEFAULT_BRIDGE_ANSWERS };
   vi.unstubAllGlobals();
 });
 
@@ -150,7 +159,7 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
 
   // protects=accepting a citation-update proposal while finishCitationUpdate re-renders the outgoing CitationView never throws RangeError from ProseMirror updateChildren flushSync and leaves the new Citation chip rendered (#1741); fails_when=the outgoing CitationView calls doc.resolve with a transient pos > doc.content.size and crashes the panel boundary
   test("real EditorContent + CitationView survives Update proposal accept during finishCitationUpdate without crashing", async () => {
-    mountDom({
+    const view = mountDom({
       recheckCitation: async () => ({
         check: "not-found",
         checkReason: "quote-not-on-pages",
@@ -266,7 +275,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
     startCitationUpdate(key);
 
     const caught: Error[] = [];
-    const view = mounted;
     await act(async () => {
       view.root.render(
         createElement(
