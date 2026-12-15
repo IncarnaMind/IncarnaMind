@@ -250,7 +250,7 @@ export const scopedScreens = (
 export function assembleLiveTranscript(input: {
   documentId: string;
   staleHash: string | null;
-  document: Pick<Document, "contentHash" | "status"> | null;
+  document: Pick<Document, "contentHash" | "status" | "fileStatus"> | null;
   passages(): WindowedPassage[];
   pageTexts(contentHash: string): PageText[];
   confirmedCues(): readonly Cue[];
@@ -258,11 +258,14 @@ export function assembleLiveTranscript(input: {
   screen: LiveTranscript["screen"];
   unconfirmed: readonly UnconfirmedSpeech[];
 }): LiveTranscript {
+  const doc = input.document;
   const indexBehind =
-    !input.document ||
-    input.document.status === "queued" ||
-    input.document.status === "extracting" ||
-    (input.staleHash !== null && input.document.contentHash === input.staleHash);
+    doc?.fileStatus !== "available" ||
+    doc.status === "queued" ||
+    doc.status === "extracting" ||
+    doc.status === "failed" ||
+    doc.status === "no-text" ||
+    (input.staleHash !== null && doc.contentHash === input.staleHash);
   if (indexBehind) {
     return {
       passages: [],

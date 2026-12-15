@@ -6567,12 +6567,13 @@ export function createCore(adapters: CoreAdapters): Core {
    */
   const settled = (documentId: string, ms: number | null, version?: string, staleHash?: string) =>
     new Promise<void>((resolve) => {
-      const waiting = (document: Pick<Document, "status" | "contentHash">) =>
-        document.status === "queued" ||
-        document.status === "extracting" ||
-        (document.status !== "failed" &&
-          ((version !== undefined && document.contentHash !== version) ||
-            (staleHash !== undefined && document.contentHash === staleHash)));
+      const waiting = (document: Pick<Document, "status" | "contentHash" | "fileStatus">) =>
+        document.fileStatus === "available" &&
+        (document.status === "queued" ||
+          document.status === "extracting" ||
+          (document.status !== "failed" &&
+            ((version !== undefined && document.contentHash !== version) ||
+              (staleHash !== undefined && document.contentHash === staleHash))));
       let document: Document | null = null;
       try {
         document = documents.get(documentId);

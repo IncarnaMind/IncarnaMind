@@ -484,4 +484,282 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
       releaseDecode();
     }
   });
+
+  test("Case 10: a Linked-folder Transcript and a saved Transcript stay in FIFO order while a live call Transcript jumps ahead", async () => {
+    const calls: ModelCall[] = [];
+    const models = scriptedModels(recordingModel(calls));
+    let enteredDecode = () => {};
+    let decodeHold = Promise.resolve();
+    let releaseDecode = () => {};
+    const armBlocker = () => {
+      const entered = new Promise<void>((resolve) => {
+        enteredDecode = resolve;
+      });
+      decodeHold = new Promise<void>((resolve) => {
+        releaseDecode = resolve;
+      });
+      return entered;
+    };
+
+    const { core, record } = await transcribingCore(await createTempDataFolder(), {
+      createChatModel: models.createChatModel,
+      engine: { lines: [TURN_0, TURN_2], theirLines: [TURN_1, TURN_3] },
+      adapters: {
+        textRecognizer: pictureRecognizer(["Blocker picture"]),
+        textRecognitionModelSource: NO_MODEL_FILES,
+        decodePicture: async () => {
+          enteredDecode();
+          await decodeHold;
+          return null;
+        },
+      },
+    });
+    const extractingOrder: string[] = [];
+    const stopOrder = core.on("document.status", (doc) => {
+      if (doc.status === "extracting") extractingOrder.push(doc.id);
+    });
+    try {
+      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+      const sources = await createSourceFolder();
+
+      // (a) A .vtt Transcript file in a Linked folder stays in normal FIFO order.
+      const blocker1Entered = armBlocker();
+      const [blocker1] = (
+        await core.addDocuments([await writeSourceFile(sources, "Blocker1.heic", heifBytes())])
+      ).documents;
+      if (!blocker1) throw new Error("No blocker1");
+      await blocker1Entered;
+
+      const [firstTxt] = (
+        await core.addDocuments([await writeSourceFile(sources, "First.txt", "First note.\n")])
+      ).documents;
+      const linkedDir = await createSourceFolder();
+      await writeSourceFile(
+        linkedDir,
+        "Imported.vtt",
+        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Alice>Imported transcript line.\n",
+      );
+      await core.addLinkedFolder(linkedDir);
+      let linkedVttId: string | null = null;
+      await expect
+        .poll(async () => {
+          const found = (await core.listDocuments()).find((d) => d.path.endsWith("Imported.vtt"));
+          linkedVttId = found?.id ?? null;
+          return linkedVttId;
+        })
+        .not.toBeNull();
+      const [secondTxt] = (
+        await core.addDocuments([await writeSourceFile(sources, "Second.txt", "Second note.\n")])
+      ).documents;
+      if (!firstTxt || !linkedVttId || !secondTxt) throw new Error("Missing queued docs");
+
+      extractingOrder.length = 0;
+      releaseDecode();
+      await waitForProcessing(core, [blocker1.id, firstTxt.id, linkedVttId, secondTxt.id]);
+      expect(
+        extractingOrder.filter((id) => [firstTxt.id, linkedVttId, secondTxt.id].includes(id)),
+      ).toEqual([firstTxt.id, linkedVttId, secondTxt.id]);
+
+      // (b) A live paused call's Transcript jumps ahead of queued Documents.
+      const meeting = await core.createMeeting();
+      await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+      record(3 * SECOND, ["microphone"]);
+      const first = await until(core, meeting.id, (t) => t.lines >= 1 && t.documentId !== null);
+      const liveDocId = first.documentId as string;
+      await waitForProcessing(core, [liveDocId]);
+
+      await core.pauseMeeting(meeting.id);
+      const blocker2Entered = armBlocker();
+      const [blocker2] = (
+        await core.addDocuments([await writeSourceFile(sources, "Blocker2.heic", heifBytes())])
+      ).documents;
+      if (!blocker2) throw new Error("No blocker2");
+      await blocker2Entered;
+      await core.resumeMeeting(meeting.id);
+      record(3 * SECOND, ["system"]);
+      await until(core, meeting.id, (t) => t.lines >= 2);
+      await core.pauseMeeting(meeting.id);
+
+      const [beforeLive] = (
+        await core.addDocuments([
+          await writeSourceFile(sources, "BeforeLive.txt", "Queued before live refresh.\n"),
+        ])
+      ).documents;
+      if (!beforeLive) throw new Error("No beforeLive");
+
+      extractingOrder.length = 0;
+      const livePress = press(core, meeting, "answer");
+      await expect
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === liveDocId)?.status)
+        .toBe("queued");
+      releaseDecode();
+      await livePress;
+      await waitForProcessing(core, [blocker2.id, beforeLive.id, liveDocId]);
+      expect(extractingOrder.filter((id) => [liveDocId, beforeLive.id].includes(id))).toEqual([
+        liveDocId,
+        beforeLive.id,
+      ]);
+
+      // (c) Once Stop saves the Transcript, it waits in normal FIFO order behind earlier Documents.
+      const blocker3Entered = armBlocker();
+      const [blocker3] = (
+        await core.addDocuments([await writeSourceFile(sources, "Blocker3.heic", heifBytes())])
+      ).documents;
+      if (!blocker3) throw new Error("No blocker3");
+      await blocker3Entered;
+
+      const [beforeSaved] = (
+        await core.addDocuments([
+          await writeSourceFile(sources, "BeforeSaved.txt", "Queued before saved transcript.\n"),
+        ])
+      ).documents;
+      if (!beforeSaved) throw new Error("No beforeSaved");
+
+      await core.resumeMeeting(meeting.id);
+      record(3 * SECOND, ["microphone"]);
+      await until(core, meeting.id, (t) => t.lines >= 3);
+      const stopping = core.stopMeeting(meeting.id);
+      await until(core, meeting.id, (t) => t.state === "saved");
+      await expect
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === liveDocId)?.status)
+        .toBe("queued");
+
+      extractingOrder.length = 0;
+      releaseDecode();
+      await stopping;
+      await waitForProcessing(core, [blocker3.id, beforeSaved.id, liveDocId]);
+      expect(extractingOrder.filter((id) => [beforeSaved.id, liveDocId].includes(id))).toEqual([
+        beforeSaved.id,
+        liveDocId,
+      ]);
+    } finally {
+      stopOrder();
+      releaseDecode();
+    }
+  });
+
+  test("Case 11: extraction failing on the new Transcript version falls back to written turns with behind and recovers on a later valid write", async () => {
+    const calls: ModelCall[] = [];
+    const models = scriptedModels(recordingModel(calls, true));
+    const { core, record } = await transcribingCore(await createTempDataFolder(), {
+      createChatModel: models.createChatModel,
+      engine: {
+        lines: [TURN_0, TURN_2, "We will send the signed addendum tomorrow."],
+        theirLines: [TURN_1, TURN_3],
+      },
+    });
+    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const folder = await core.createLibraryGroup({ name: "Renewal", description: "" });
+    const sources = await createSourceFolder();
+    const added = await core.addDocuments([
+      await writeSourceFile(sources, "European plan.txt", `${PRICE_LINE}\n`),
+    ]);
+    const policyDoc = added.documents[0];
+    if (!policyDoc) throw new Error("No policy doc");
+    await waitForProcessing(core, [policyDoc.id]);
+    await core.moveToFolder({ documentIds: [policyDoc.id], folderId: folder.id });
+
+    const meeting = await core.createMeeting({ folderId: folder.id });
+    await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+    record(3 * SECOND, ["microphone"]);
+    const first = await until(core, meeting.id, (t) => t.lines >= 1 && t.documentId !== null);
+    const transcriptId = first.documentId as string;
+    await waitForProcessing(core, [transcriptId]);
+
+    record(5 * SECOND, ["system", "microphone"]);
+    await until(core, meeting.id, (t) => t.lines >= 4);
+
+    // Corrupt the live Transcript file on disk so extraction of the new version fails with "binary".
+    const transcriptDoc = (await core.listDocuments()).find((d) => d.id === transcriptId);
+    if (!transcriptDoc) throw new Error("No transcript doc");
+    await writeFile(transcriptDoc.path, Uint8Array.from([0x00, 0x01, 0x02, 0x03, 0x00, 0xff]));
+
+    const { answer } = await press(core, meeting, "answer");
+    const failedDoc = (await core.listDocuments()).find((d) => d.id === transcriptId);
+    expect(failedDoc?.failure?.reason).toBe("binary");
+
+    const prompt = calls[0]?.prompt ?? "";
+    const transcript = expectFourNamedTurns(prompt);
+    expect(shownPassages(transcript)).toEqual([]);
+    const docText = block(prompt, "document-text") ?? "";
+    expect(docText).toContain(PRICE_LINE);
+    expect(docText).not.toContain("Speaker ?");
+    expect(docText).not.toContain(TURN_0);
+    expect(answer.steps?.textBehind).toBe(true);
+    expect(answer.text).toMatch(
+      /^The live text is behind, so this rests on the lines so far\.\n\n/,
+    );
+    expect(answer.citations).toHaveLength(1);
+    expect(answer.citations[0]?.documentId).toBe(policyDoc.id);
+
+    // A later turn rewrites a valid WebVTT file; the next press recovers citable Passages cleanly.
+    record(3 * SECOND, ["microphone"]);
+    await until(core, meeting.id, (t) => t.lines >= 5);
+    const recovered = await press(core, meeting, "answer");
+    const recoveredDoc = (await core.listDocuments()).find((d) => d.id === transcriptId);
+    expect(recoveredDoc?.failure).toBeNull();
+    const recoveredTranscript = expectFourNamedTurns(calls.at(-1)?.prompt ?? "");
+    expect(recoveredTranscript).toContain("We will send the signed addendum tomorrow.");
+    expect(shownPassages(recoveredTranscript).length).toBeGreaterThan(0);
+    expect(recovered.answer.steps?.textBehind).toBeUndefined();
+  });
+
+  test("Case 12: extraction failing on the very first Transcript version still hands over written turns with behind", async () => {
+    const calls: ModelCall[] = [];
+    const models = scriptedModels(recordingModel(calls));
+    let enteredDecode!: () => void;
+    const decodeEntered = new Promise<void>((resolve) => {
+      enteredDecode = resolve;
+    });
+    let releaseDecode!: () => void;
+    const decodeHold = new Promise<void>((resolve) => {
+      releaseDecode = resolve;
+    });
+
+    const { core, record } = await transcribingCore(await createTempDataFolder(), {
+      createChatModel: models.createChatModel,
+      engine: { lines: [TURN_0], theirLines: [TURN_1] },
+      adapters: {
+        textRecognizer: pictureRecognizer(["Blocker picture"]),
+        textRecognitionModelSource: NO_MODEL_FILES,
+        decodePicture: async () => {
+          enteredDecode();
+          await decodeHold;
+          return null;
+        },
+      },
+    });
+    try {
+      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+      const sources = await createSourceFolder();
+      await core.addDocuments([await writeSourceFile(sources, "BlockerFirst.heic", heifBytes())]);
+      await decodeEntered;
+
+      const meeting = await core.createMeeting();
+      await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+      record(3 * SECOND, ["microphone"]);
+      const first = await until(core, meeting.id, (t) => t.lines >= 1 && t.documentId !== null);
+      const transcriptId = first.documentId as string;
+      const transcriptDoc = (await core.listDocuments()).find((d) => d.id === transcriptId);
+      if (!transcriptDoc) throw new Error("No transcript doc");
+
+      // Corrupt the file before its first extraction runs so the Document ends status "failed".
+      await writeFile(transcriptDoc.path, Uint8Array.from([0x00, 0x01, 0x02, 0x03, 0x00, 0xff]));
+      releaseDecode();
+      await expect
+        .poll(async () => (await core.listDocuments()).find((d) => d.id === transcriptId)?.status)
+        .toBe("failed");
+
+      const { answer } = await press(core, meeting, "answer");
+      const transcript = block(calls[0]?.prompt ?? "", "live-transcript") ?? "";
+      expect(transcript).toContain(TURN_0);
+      expect(shownPassages(transcript)).toEqual([]);
+      expect(answer.steps?.textBehind).toBe(true);
+      expect(answer.text).toMatch(
+        /^The live text is behind, so this rests on the lines so far\.\n\n/,
+      );
+    } finally {
+      releaseDecode();
+    }
+  });
 });

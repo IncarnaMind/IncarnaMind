@@ -533,12 +533,13 @@ export function createTranscripts(options: TranscriptsOptions) {
     persist(state);
     if (!state.documentId) {
       const id = randomUUID();
+      state.documentId = id;
       try {
         documents.add(state.meetingId, id, file);
-        state.documentId = id;
         state.lastIndexed = timers.now();
         persist(state);
       } catch (error) {
+        state.documentId = null;
         log.error("transcript.documentFailed", {
           meetingId: state.meetingId,
           message: messageOf(error),

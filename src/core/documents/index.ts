@@ -1100,6 +1100,8 @@ export function createDocuments(options: DocumentsOptions) {
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
+    ...(row.kind === "transcript" &&
+      options.readsTimedByWriter(row.path) && { priority: true as const }),
     ...(row.read_hidden_sheets === 1 && { readHiddenSheets: true as const }),
     scan:
       textRecognition && row.kind === "pdf"
@@ -1963,8 +1965,9 @@ export function createDocuments(options: DocumentsOptions) {
       const recorded = record(job, result);
       if (recorded === undefined) return; // deleted, or queued again, while processing
       if (
-        result.outcome === "ready" &&
-        queuedSnapshotHash.get(job.documentId) === result.contentHash
+        result.outcome !== "stopped" &&
+        (result.outcome !== "ready" ||
+          queuedSnapshotHash.get(job.documentId) === result.contentHash)
       ) {
         queuedSnapshotHash.delete(job.documentId);
       }
