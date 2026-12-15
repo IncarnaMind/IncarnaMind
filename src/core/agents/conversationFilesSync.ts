@@ -4,7 +4,6 @@ import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
 import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
 import type {
-  ConversationFilePathBinding,
   ConversationFileSyncItem,
   ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
@@ -14,7 +13,6 @@ import { collectSyncDocuments, createCoreSliceYielder } from "./conversationFile
 import {
   bindingsToRecord,
   type ConversationBindingsMap,
-  findBoundDocument,
   lookupHistoricalBinding,
   mergeConversationBindings,
   updateDocumentBindings,
@@ -104,6 +102,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const clearAfterFailure = async (conversationId: string): Promise<void> => {
     bump(conversationId);
     plans.delete(conversationId);
+    bindingsByConv.delete(conversationId);
     try {
       await deps.store.clear(conversationId);
     } catch (error) {
@@ -282,13 +281,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       });
     },
 
-    lookupDocument(conversationId: string, documentId: string): ConversationFilePathBinding | null {
-      const saved = plans.get(conversationId);
-      return saved ? findBoundDocument(saved.plan.entries, saved.bindings, documentId) : null;
-    },
-
     forgetPlan(conversationId: string): void {
       plans.delete(conversationId);
+      bindingsByConv.delete(conversationId);
     },
 
     inFlightIds(): ReadonlySet<string> {

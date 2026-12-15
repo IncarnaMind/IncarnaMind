@@ -24,7 +24,6 @@ import {
 import type { CheckReportUsage } from "../ownAiUsage";
 import { isSealedCheckClient } from "./clients";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "./conversationFilesPrompt";
-import type { ConversationFilesGrantHooks } from "./conversationFilesSession";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
 
@@ -234,7 +233,11 @@ export type ConversationHears = import("./replyWritingTypes").ReplyWritingHears 
   >;
   /** Narrows check_mind_yourself, preloadCheckTask, and report_check to specific sentence(s) (#4265). */
   narrow?: SingleSentenceCheckScope;
-} & ConversationFilesGrantHooks;
+  /** Looks up a mirrored file path in `library/` for `report_check` file quotes (#4392). */
+  lookupFile?(rawPath: string): import("./conversationFilesPlan").ConversationFileLookup | null;
+  /** Mirrored Library subfolder name for this conversation when files mode is on (#4392). */
+  libraryDir?(): string | null;
+};
 
 /** What a conversation's run hears of one call it started. */
 export interface CallHears {

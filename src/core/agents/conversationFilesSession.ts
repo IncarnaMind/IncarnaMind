@@ -1,6 +1,5 @@
 import type { Logger } from "../adapters";
 import type { SearchScope } from "../api";
-import type { ConversationFilePathBinding } from "./conversationFilesAdapter";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
 import {
@@ -51,26 +50,18 @@ export function sentFilesHooks<E extends SentFilesEntry>(
   };
 }
 
-/** Grant hooks for conversation-files lookup and subfolder name (#4392). */
-export interface ConversationFilesGrantHooks {
-  /** Looks up a mirrored file path in `library/` for `report_check` file quotes (#4392). */
-  lookupFile?(rawPath: string): ConversationFileLookup | null;
-  /** Looks up a Document's laid-out identity/version in this conversation (#4392). */
-  lookupDocument?(documentId: string): ConversationFilePathBinding | null;
-  /** Mirrored Library subfolder name for this conversation when files mode is on (#4392). */
-  libraryDir?(): string | null;
-}
-
 /** Builds the `lookupFile` and `libraryDir` grant hooks for a conversation turn. */
 export function filesTurnHears(
   filesHooks: ConversationFilesTurnHooks | undefined,
   conversationId: string,
-): ConversationFilesGrantHooks {
+): {
+  lookupFile?: (rawPath: string) => ConversationFileLookup | null;
+  libraryDir?: () => string | null;
+} {
   if (!filesHooks) return {};
   return {
     lookupFile: (rawPath) =>
       filesHooks.lookup(conversationId, rawPath, { includeHistorical: true }),
-    lookupDocument: (documentId) => filesHooks.lookupDocument?.(conversationId, documentId) ?? null,
     libraryDir: () => filesHooks.libraryDir(conversationId),
   };
 }

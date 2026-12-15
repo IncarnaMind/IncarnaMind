@@ -14746,7 +14746,6 @@ export function createAgentAccess(
             grant?.kind === "conversation" && grant.lookupFile
               ? createReportFileQuoteResolver({
                   lookupFile: grant.lookupFile,
-                  ...(grant.lookupDocument && { lookupDocument: grant.lookupDocument }),
                   liveById,
                   usableInScope: (id) => usable(inScope, id),
                   notCited: deps.notCited,

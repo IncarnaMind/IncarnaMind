@@ -18,6 +18,8 @@ import { describe, expect, it } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
+import { createConversationFilesSync } from "../../src/core/agents/conversationFilesSync";
+import { reportCheckInputSchemaWithFiles } from "../../src/core/agents/reportCheckInputs";
 import { resolveReportFileQuote } from "../../src/core/agents/reportFileQuote";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
@@ -34,6 +36,7 @@ import { buildPdf } from "../helpers/pdf";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
+  listTools(): Promise<{ tools: { name: string; description?: string; inputSchema?: unknown }[] }>;
   close?(): Promise<void>;
 }
 
@@ -650,31 +653,32 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
     }
   });
 
-  it("keeps paths bound to their Document across turns and restarts, exposes documentId/version in INDEX.txt, and refuses stale paths instead of resolving to a same-name Document", async () => {
+  it("keeps paths bound to their Document across turns and restarts, keeps INDEX.txt and tool schema unchanged, and refuses deleted, changed, or unknown paths", async () => {
     const sharedSentence = "Quarterly port throughput reached 4200 containers.";
     const onlyInNew = "New replacement report clause unique to document B.";
 
     let turn = 0;
     let firstPath = "";
-    let firstDocId = "";
-    let firstVersion = "";
+    let turn1Index = "";
     let turn2Index = "";
     let turn2Report: { marked: number; unconfirmed: number[]; changedCites?: number[] } | undefined;
     let turn3Index = "";
+    let turn3Path = "";
     let turn3Report: { marked: number; unconfirmed: number[] } | undefined;
+    let turn4Report: { marked: number; unconfirmed: number[]; next?: string } | undefined;
+    let reportToolSchema: unknown;
+    let onBeforeTurn4Report: (() => Promise<void>) | undefined;
 
     const act = async (agent: Agent, request: RunRequest, folder: string): Promise<RunEnd> => {
       turn += 1;
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       const indexText = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
       if (turn === 1) {
-        const match =
-          /^- (library\/[^\s|]+Report\.txt) \| [^|]+ \| [^|]+ \| Folder: [^|]+ \| [^|]+ \| documentId: ([^\s|]+) \| version: ([^\s|]+)/m.exec(
-            indexText,
-          );
+        turn1Index = indexText;
+        const { tools } = await agent.listTools();
+        reportToolSchema = tools.find((tool) => tool.name === "report_check")?.inputSchema;
+        const match = /^- (library\/[^\s|]+Report\.txt) \|/m.exec(indexText);
         firstPath = match?.[1] ?? "";
-        firstDocId = match?.[2] ?? "";
-        firstVersion = match?.[3] ?? "";
         return { kind: "finished", reply: "Turn 1 read." };
       }
       if (turn === 2) {
@@ -682,9 +686,11 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
         const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
-        const [s1, s2] = batch.sentences;
-        // s1 quotes ONLY-IN-NEW text via the OLD path (must NOT silently resolve to the new Document!)
-        // s2 quotes docA's real text via docA's old path + documentId + version (must confirm docA!)
+        const [s1, s2, s3] = batch.sentences;
+        // Driven by path alone:
+        // s1 quotes ONLY-IN-NEW text via the OLD path (must NOT silently resolve to docB).
+        // s2 quotes docA's text via docA's path (must confirm docA).
+        // s3 quotes via a path that was never in this conversation (must refuse as not-found).
         turn2Report = structured(
           await agent.callTool({
             name: "report_check",
@@ -696,14 +702,12 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
                 {
                   n: s2?.n,
                   verdict: "supported",
-                  cites: [
-                    {
-                      file: firstPath,
-                      documentId: firstDocId,
-                      version: firstVersion,
-                      quote: sharedSentence,
-                    },
-                  ],
+                  cites: [{ file: firstPath, quote: sharedSentence }],
+                },
+                {
+                  n: s3?.n,
+                  verdict: "supported",
+                  cites: [{ file: "library/Finance/NeverExisted.txt", quote: sharedSentence }],
                 },
               ],
             },
@@ -711,14 +715,40 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
         );
         return { kind: "finished", reply: "Turn 2 done." };
       }
-      turn3Index = indexText;
+      if (turn === 3) {
+        turn3Index = indexText;
+        turn3Path = /^- (library\/[^\s|]+Report \(\d+\)\.txt) \|/m.exec(indexText)?.[1] ?? "";
+        const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        const [s1] = batch.sentences;
+        // After docA is deleted and replaced by a same-name docC with the SAME sharedSentence,
+        // quoting the old path must refuse as document-removed (never confirm against docC!).
+        turn3Report = structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: batch.task,
+              results: [
+                {
+                  n: s1?.n,
+                  verdict: "supported",
+                  cites: [{ file: firstPath, quote: sharedSentence }],
+                },
+              ],
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Turn 3 done." };
+      }
+      // Turn 4: docC changes AFTER its mirrored file was written and BEFORE report_check runs.
       const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
+      await onBeforeTurn4Report?.();
       const [s1] = batch.sentences;
-      // After docA is deleted and replaced by a same-name docC with the SAME sharedSentence,
-      // quoting the old path must refuse as document-removed (never confirm against docC!).
-      turn3Report = structured(
+      turn4Report = structured(
         await agent.callTool({
           name: "report_check",
           arguments: {
@@ -728,13 +758,13 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
               {
                 n: s1?.n,
                 verdict: "supported",
-                cites: [{ file: firstPath, quote: sharedSentence }],
+                cites: [{ file: turn3Path, quote: sharedSentence }],
               },
             ],
           },
         }),
       );
-      return { kind: "finished", reply: "Turn 3 done." };
+      return { kind: "finished", reply: "Turn 4 done." };
     };
 
     const dataDir = await createTempDataFolder();
@@ -751,17 +781,13 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       const folder = await env1.core.createLibraryGroup({ name: "Finance", description: "" });
       folderId = folder.id;
       const src1 = await createSourceFolder();
-      // Add candidate docs until we have one with a lexicographically larger id for Turn 1
-      // and a same-name doc with a smaller id to add before Turn 2 (no raw SQL id edits).
       const firstAdded = await addDocToFolder(
         env1.core,
         await writeSourceFile(src1, "Report.md", `${sharedSentence}\nOriginal document A body.`),
         folder.id,
       );
       docAId = firstAdded.id;
-      const docAPrefix = firstAdded.id.slice(0, 1);
-      if (docAPrefix < "4") {
-        // Re-add once or twice until docA has an id that a newly added doc can sort before.
+      if (firstAdded.id.slice(0, 1) < "4") {
         await env1.core.deleteDocument(docAId);
         for (let attempt = 0; attempt < 20; attempt += 1) {
           const altSrc = await createSourceFolder();
@@ -788,6 +814,7 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       writeMind(client, [
         note("Replacement clause unique to document B."),
         note("Quarterly port throughput reached 4200 containers."),
+        note("Claim backed by a path never present in this conversation."),
       ]);
       await client.settled();
 
@@ -801,8 +828,14 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       expect((await waitTurnEnded(env1.core, s1, env1.events)).state).toBe("landed");
       convId = s1.kind === "started" ? s1.conversationId : "";
       expect(firstPath).toBe("library/Finance/Report.txt");
-      expect(firstDocId).toBe(docAId);
-      expect(firstVersion).not.toBe("");
+      // INDEX.txt and report_check's input schema carry no documentId/version additions.
+      expect(turn1Index).toMatch(
+        /^- library\/Finance\/Report\.txt \| Report \| markdown \| Folder: Finance \| \d+(?:\.\d+)? (?:B|KB|MB)$/m,
+      );
+      expect(turn1Index).not.toContain("documentId:");
+      expect(turn1Index).not.toContain("version:");
+      expect(JSON.stringify(reportToolSchema)).not.toContain('"documentId"');
+      expect(JSON.stringify(reportToolSchema)).not.toContain('"version"');
 
       // Add same-name docB with a lexicographically smaller id than docA.
       for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -825,33 +858,32 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
         mindId: mind.id,
         pairingId,
         conversationId: convId,
-        words: "Check the two sentences.",
+        words: "Check the three sentences.",
       });
       expect((await waitTurnEnded(env1.core, s2, env1.events)).state).toBe("landed");
       expect(turn2Index).toContain(
-        `- library/Finance/Report.txt | Report | markdown | Folder: Finance |`,
+        "- library/Finance/Report.txt | Report | markdown | Folder: Finance |",
       );
-      expect(turn2Index).toContain(`documentId: ${docAId}`);
       expect(turn2Index).toContain(
-        `- library/Finance/Report (2).txt | Report | markdown | Folder: Finance |`,
+        "- library/Finance/Report (2).txt | Report | markdown | Folder: Finance |",
       );
-      expect(turn2Index).toContain(`documentId: ${docBId}`);
-      expect(turn2Report?.unconfirmed).toEqual([1]);
+      expect(turn2Report?.unconfirmed).toEqual([1, 3]);
 
       const marks2 = claimSpans(readMind(client), null);
       expect(marks2[0]?.check?.state).toBe("not-checked");
       expect(marks2[1]?.check?.state).toBe("supported");
       expect(marks2[1]?.check?.parts?.[0]?.evidence[0]?.documentId).toBe(docAId);
+      expect(marks2[2]?.check?.state).toBe("not-checked");
       client.doc.destroy();
 
-      // Now delete BOTH docA and docB, then add a brand-new same-name docC holding sharedSentence.
+      // Now delete BOTH docA and docB before restarting Core.
       await env1.core.deleteDocument(docAId);
       await env1.core.deleteDocument(docBId);
     } finally {
       await env1.core.close();
     }
 
-    // Restart Core (fresh in-memory plans) so persisted manifest bindings are also proven!
+    // Restart Core (fresh in-memory plans) so persisted manifest bindings are proven across restarts.
     const env2 = await setupEnv(act, {
       dataDir,
       conversationsDir,
@@ -860,13 +892,13 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
     });
     try {
       const src3 = await createSourceFolder();
-      const docC = await addDocToFolder(
-        env2.core,
-        await writeSourceFile(src3, "Report.md", `${sharedSentence}\nBrand new document C.`),
-        folderId,
+      const docCPath = await writeSourceFile(
+        src3,
+        "Report.md",
+        `${sharedSentence}\nBrand new document C.`,
       );
+      const docC = await addDocToFolder(env2.core, docCPath, folderId);
 
-      // Write a fresh Note in the same conversation? Check a new sentence in the same Note.
       const client2 = await connectToMind(env2.core, mindId);
       writeMind(client2, [
         note("Quarterly port throughput reached 4200 containers after replacement."),
@@ -881,66 +913,163 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       });
       expect((await waitTurnEnded(env2.core, s3, env2.events)).state).toBe("landed");
 
-      // docC must NOT steal library/Finance/Report.txt (already bound to deleted docA).
-      expect(turn3Index).not.toContain(`- library/Finance/Report.txt |`);
-      expect(turn3Index).toContain(`documentId: ${docC.id}`);
+      // docC must NOT steal library/Finance/Report.txt or Report (2).txt (bound to deleted docA/docB).
+      expect(turn3Index).not.toContain("- library/Finance/Report.txt |");
+      expect(turn3Index).not.toContain("- library/Finance/Report (2).txt |");
+      expect(turn3Path).toBe("library/Finance/Report (3).txt");
       expect(turn3Report).toBeDefined();
 
       const marks3 = claimSpans(readMind(client2), null);
-      client2.doc.destroy();
       expect(marks3).toHaveLength(1);
-      // Old path bound to deleted docA -> cant-check (document-removed), NEVER supported against docC!
+      // Old path bound to deleted docA -> refused as document-removed, NEVER supported against docC!
       expect(marks3[0]?.check?.state).not.toBe("supported");
+
+      // Turn 4: edit docC after its mirrored file is laid out and before report_check runs -> changed!
+      writeMind(client2, [note("Quarterly port throughput reached 4200 containers before edit.")]);
+      await client2.settled();
+      onBeforeTurn4Report = async () => {
+        const db = openDatabase(join(dataDir, DATABASE_FILE));
+        try {
+          db.run("UPDATE documents SET content_hash = ? WHERE id = ?", [
+            "changed-hash-v2",
+            docC.id,
+          ]);
+        } finally {
+          db.close();
+        }
+      };
+      const s4 = await env2.core.askInNote({
+        mindId,
+        pairingId: env1.pairing?.id ?? "",
+        conversationId: convId,
+        words: "Check after mid-turn Document change.",
+      });
+      expect((await waitTurnEnded(env2.core, s4, env2.events)).state).toBe("landed");
+      expect(turn4Report?.marked).toBe(0);
+      expect(turn4Report?.next ?? "").toMatch(/changed/i);
+
+      const marks4 = claimSpans(readMind(client2), null);
+      client2.doc.destroy();
+      expect(marks4[0]?.check?.state).not.toBe("supported");
     } finally {
       await env2.core.close();
     }
   });
 
-  it("resolves explicit documentId + version directly and refuses plainly when gone, changed, or path points to another Document", () => {
-    const quote = "Quarterly port throughput reached 4200 containers.";
-    const lookupPointsAtDocB = () => ({
-      kind: "document" as const,
-      documentId: "doc-b",
-      name: "Report.pdf",
-      contentHash: "hash-b",
-      fullRelPath: "library/Finance/Report.txt",
+  it("drops path bindings on clear or idle eviction so old paths return not-found, and keeps file-quote schema identical to main", async () => {
+    const convDir = await createTempDataFolder();
+    const stateFile = join(await createTempDataFolder(), "state.json");
+    const store = createConversationFilesStore({
+      folderOf: async (key) => {
+        const dir = join(convDir, key);
+        await mkdir(dir, { recursive: true });
+        return dir;
+      },
+      conversationsRoot: () => convDir,
+      stateFile,
+    });
+    const docs = [
+      {
+        id: "doc-a",
+        name: "Report",
+        kind: "pdf" as const,
+        folderId: "f1",
+        contentHash: "hash-a",
+        updatedAt: "2026-12-15T00:00:00.000Z",
+        status: "ready" as const,
+        fileStatus: "available" as const,
+        failureReason: null,
+      },
+    ];
+    const sync = createConversationFilesSync({
+      store,
+      reach: () => ({
+        nothingShared: false,
+        documentIds: new Set(docs.map((d) => d.id)),
+        mindIds: new Set<string>(),
+        notSharedCount: 0,
+      }),
+      folders: () => [{ id: "f1", name: "Finance", parentId: null }],
+      documents: () => docs,
+      minds: () => [],
+      readUnits: () => [
+        { page: 1, kind: "page", text: "Revenue was 4200.", label: null, anchors: null },
+      ],
+      readNoteText: () => "",
     });
 
-    // Path now points at doc-b, but quote names doc-a which is gone -> document-removed (never resolves to doc-b!).
-    const gone = resolveReportFileQuote(
-      { file: "library/Finance/Report.txt", documentId: "doc-a", version: "hash-a", quote },
-      {
-        lookupFile: lookupPointsAtDocB,
-        liveById: new Map([["doc-b", { name: "Report.pdf", contentHash: "hash-b" }]]),
-        usableInScope: () => true,
-        notCited: () => false,
-        pageTexts: () => [{ page: 1, kind: "page", text: quote, label: null, anchors: null }],
-        passagesOf: () => [{ passageId: "p-b", pageFrom: 1, pageTo: 1, text: quote }],
-        citeQuote: () => {
-          throw new Error("must not cite doc-b for a doc-a quote");
-        },
-      },
-    );
-    expect(gone).toEqual({ kind: "document-removed" });
+    await sync.prepare("conv-1", "p1", "m1");
+    expect(
+      sync.lookup("conv-1", "library/Finance/Report.txt", { includeHistorical: true }),
+    ).toMatchObject({
+      kind: "document",
+      documentId: "doc-a",
+      contentHash: "hash-a",
+    });
 
-    // Path points at doc-b, quote names doc-a whose content changed from hash-a to hash-a2 -> changed!
-    const changed = resolveReportFileQuote(
-      { file: "library/Finance/Report.txt", documentId: "doc-a", version: "hash-a", quote },
-      {
-        lookupFile: lookupPointsAtDocB,
-        liveById: new Map([
-          ["doc-a", { name: "Report.pdf", contentHash: "hash-a2" }],
-          ["doc-b", { name: "Report.pdf", contentHash: "hash-b" }],
-        ]),
-        usableInScope: () => true,
-        notCited: () => false,
-        pageTexts: () => [{ page: 1, kind: "page", text: quote, label: null, anchors: null }],
-        passagesOf: () => [{ passageId: "p-a", pageFrom: 1, pageTo: 1, text: quote }],
-        citeQuote: () => {
-          throw new Error("must not cite changed doc-a");
+    // Clearing the conversation (consent revoked / delete) removes bindings -> old path is not-found.
+    await sync.clear("conv-1");
+    expect(
+      sync.lookup("conv-1", "library/Finance/Report.txt", { includeHistorical: true }),
+    ).toBeNull();
+    expect(
+      resolveReportFileQuote(
+        { file: "library/Finance/Report.txt", quote: "Revenue was 4200." },
+        {
+          lookupFile: (p) => sync.lookup("conv-1", p, { includeHistorical: true }),
+          liveById: new Map([["doc-a", { name: "Report.pdf", contentHash: "hash-a" }]]),
+          usableInScope: () => true,
+          notCited: () => false,
+          pageTexts: () => [],
+          passagesOf: () => [],
+          citeQuote: () => null,
         },
-      },
-    );
-    expect(changed).toEqual({ kind: "changed", document: "Report.pdf", documentId: "doc-a" });
+      ),
+    ).toEqual({ kind: "not-found" });
+
+    // Idle eviction (`forgetPlan`) also drops in-memory bindings.
+    await sync.prepare("conv-2", "p1", "m1");
+    expect(
+      sync.lookup("conv-2", "library/Finance/Report.txt", { includeHistorical: true }),
+    ).not.toBeNull();
+    sync.forgetPlan("conv-2");
+    expect(
+      sync.lookup("conv-2", "library/Finance/Report.txt", { includeHistorical: true }),
+    ).toBeNull();
+
+    // Tool schema file-quote entry keeps strictly { file, quote } with no extra fields.
+    const valid = reportCheckInputSchemaWithFiles.safeParse({
+      mindId: "m1",
+      task: "t1",
+      results: [
+        {
+          n: 1,
+          verdict: "supported",
+          cites: [{ file: "library/Finance/Report.txt", quote: "Revenue was 4200." }],
+        },
+      ],
+    });
+    expect(valid.success).toBe(true);
+    const parsedCite = valid.success ? valid.data.results[0]?.cites?.[0] : undefined;
+    expect(parsedCite).toEqual({ file: "library/Finance/Report.txt", quote: "Revenue was 4200." });
+    expect(
+      reportCheckInputSchemaWithFiles.safeParse({
+        mindId: "m1",
+        task: "t1",
+        results: [
+          {
+            n: 1,
+            verdict: "supported",
+            cites: [
+              {
+                file: "library/Finance/Report.txt",
+                quote: "Revenue was 4200.",
+                documentId: "doc-a",
+              },
+            ],
+          },
+        ],
+      }).data?.results[0]?.cites?.[0],
+    ).toEqual({ file: "library/Finance/Report.txt", quote: "Revenue was 4200." });
   });
 });

@@ -186,34 +186,6 @@ export function updateDocumentBindings(
   return next;
 }
 
-export function findBoundDocument(
-  entries: readonly (
-    | {
-        readonly kind: "document";
-        readonly documentId: string;
-        readonly name: string;
-        readonly contentHash: string;
-      }
-    | { readonly kind: "note" }
-  )[],
-  bindings: ReadonlyMap<
-    string,
-    { readonly relPath: string; readonly binding: ConversationFilePathBinding }
-  >,
-  documentId: string,
-): ConversationFilePathBinding | null {
-  for (const entry of entries) {
-    if (entry.kind === "document" && entry.documentId === documentId) {
-      return { documentId: entry.documentId, name: entry.name, contentHash: entry.contentHash };
-    }
-  }
-  let historical: ConversationFilePathBinding | null = null;
-  for (const { binding } of bindings.values()) {
-    if (binding.documentId === documentId) historical = binding;
-  }
-  return historical;
-}
-
 /**
  * Resolves a previously bound mirrored path (now absent from the live plan because its Document was
  * deleted, moved, renamed, or unshared) back to its original Document identity & version (#4392).

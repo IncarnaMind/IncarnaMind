@@ -23,10 +23,6 @@ const MAX_NOT_CITED_RETRIES = 4;
 
 export interface ResolveReportFileQuoteDeps {
   lookupFile(rawPath: string): ConversationFileLookup | null;
-  /** Optional lookup of a Document's laid-out identity/version in this conversation (#4392). */
-  lookupDocument?(
-    documentId: string,
-  ): { readonly documentId: string; readonly name: string; readonly contentHash: string } | null;
   liveById: ReadonlyMap<string, { readonly name?: string; readonly contentHash: string }>;
   usableInScope(documentId: string): boolean;
   notCited(passageId: string): boolean;
@@ -188,74 +184,31 @@ function resolveUnitless(
   return { outcome: confirmAllParts(partitioned.parts, deps), allNotCited: false };
 }
 
-type TargetResolution =
-  | { readonly ok: true; readonly documentId: string; readonly contentHash: string }
-  | { readonly ok: false; readonly outcome: ReportCiteOutcome };
-
-/** Resolves a file quote's target Document and content version, refusing gone/changed/mismatched Documents (#4392). */
-function resolveQuoteTarget(
-  ref: ReportFileQuoteRef,
-  deps: ResolveReportFileQuoteDeps,
-): TargetResolution {
-  const entry = deps.lookupFile(ref.file);
-  if (ref.documentId) {
-    const live = deps.liveById.get(ref.documentId);
-    if (!live) return { ok: false, outcome: { kind: "document-removed" } };
-    if (!deps.usableInScope(ref.documentId)) return { ok: false, outcome: { kind: "not-found" } };
-    const matchedEntry =
-      entry?.kind === "document" && entry.documentId === ref.documentId ? entry : null;
-    const bound = matchedEntry ?? deps.lookupDocument?.(ref.documentId) ?? null;
-    const expectedHash = ref.version ?? bound?.contentHash ?? null;
-    if (expectedHash === null) return { ok: false, outcome: { kind: "not-found" } };
-    if (live.contentHash !== expectedHash) {
-      return {
-        ok: false,
-        outcome: {
-          kind: "changed",
-          document: live.name ?? bound?.name ?? null,
-          documentId: ref.documentId,
-        },
-      };
-    }
-    return { ok: true, documentId: ref.documentId, contentHash: expectedHash };
-  }
-
-  if (entry?.kind !== "document") return { ok: false, outcome: { kind: "not-found" } };
-  const live = deps.liveById.get(entry.documentId);
-  if (!live) return { ok: false, outcome: { kind: "document-removed" } };
-  if (!deps.usableInScope(entry.documentId)) return { ok: false, outcome: { kind: "not-found" } };
-  const expectedHash = ref.version ?? entry.contentHash;
-  if (live.contentHash !== expectedHash || live.contentHash !== entry.contentHash) {
-    return {
-      ok: false,
-      outcome: {
-        kind: "changed",
-        document: live.name ?? entry.name,
-        documentId: entry.documentId,
-      },
-    };
-  }
-  return { ok: true, documentId: entry.documentId, contentHash: entry.contentHash };
-}
-
 /**
- * Confirms a quote found in a conversation's mirrored Library file by resolving the quoted
- * Document's identity and content version, searching its stored text once, and confirming EVERY
- * overlapped part against its own Passage (refusing whenever any part cannot be confirmed) (#4392).
+ * Confirms a quote found in a conversation's mirrored Library file by resolving the path through
+ * the conversation's binding to its Document identity and content version, searching its stored
+ * text once, and confirming EVERY overlapped part against its own Passage (refusing whenever any
+ * part cannot be confirmed) (#4392).
  */
 export function resolveReportFileQuote(
   ref: ReportFileQuoteRef,
   deps: ResolveReportFileQuoteDeps,
 ): ReportCiteOutcome {
-  const target = resolveQuoteTarget(ref, deps);
-  if (!target.ok) return target.outcome;
+  const entry = deps.lookupFile(ref.file);
+  if (entry?.kind !== "document") return { kind: "not-found" };
+  const live = deps.liveById.get(entry.documentId);
+  if (!live) return { kind: "document-removed" };
+  if (!deps.usableInScope(entry.documentId)) return { kind: "not-found" };
+  if (live.contentHash !== entry.contentHash) {
+    return { kind: "changed", document: live.name ?? entry.name, documentId: entry.documentId };
+  }
 
-  const docText = loadDocumentText(target.documentId, target.contentHash, deps);
+  const docText = loadDocumentText(entry.documentId, entry.contentHash, deps);
   if (docText.joinedText.trim() === "") {
     const first = (
       deps.passagesCovering
-        ? deps.passagesCovering(target.documentId, null, null)
-        : deps.passagesOf(target.documentId)
+        ? deps.passagesCovering(entry.documentId, null, null)
+        : deps.passagesOf(entry.documentId)
     ).find((p) => !deps.notCited(p.passageId));
     return (
       (first && outcomeOfCitation(deps.citeQuote(first.passageId, ref.quote))) || {
@@ -275,7 +228,7 @@ export function resolveReportFileQuote(
     if (!matched) return { kind: "not-found" };
     const resolved =
       docText.units.length > 0
-        ? resolveWithUnits(target.documentId, docText, matched.quote, matched.ranges, deps)
+        ? resolveWithUnits(entry.documentId, docText, matched.quote, matched.ranges, deps)
         : resolveUnitless(docText, matched.quote, matched.ranges, deps);
     if (resolved.outcome) return resolved.outcome;
     if (!resolved.allNotCited) return { kind: "not-found" };
@@ -296,7 +249,7 @@ export function createReportFileQuoteResolver(
   const outcomes = deps.outcomes ?? new Map<string, ReportCiteOutcome>();
   const fullDeps: ResolveReportFileQuoteDeps = { ...deps, docCache };
   return (ref: ReportFileQuoteRef): ReportCiteOutcome => {
-    const key = `file\u0000${ref.file}\u0000${ref.documentId ?? ""}\u0000${ref.version ?? ""}\u0000${ref.quote}`;
+    const key = `file\u0000${ref.file}\u0000${ref.quote}`;
     const cached = outcomes.get(key);
     if (cached) return cached;
     const outcome = resolveReportFileQuote(ref, fullDeps);

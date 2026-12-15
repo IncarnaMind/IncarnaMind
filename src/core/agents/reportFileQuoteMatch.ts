@@ -15,13 +15,11 @@ import type { ReportCiteInput } from "./reportCheckInputs";
 export interface ReportFileQuoteRef {
   readonly file: string;
   readonly quote: string;
-  readonly documentId?: string;
-  readonly version?: string;
 }
 
 const INLINE_FILE_QUOTE = /^\[cite:([^\]\r\n]+?)\s*[:：|｜]\s*([\s\S]+)\]$/;
 
-/** Parses `{ file, quote, documentId?, version? }` or `[cite:<relPath>: <quote>]` when `conversationFiles` is on. */
+/** Parses either `{ file, quote }` or `[cite:<relPath>: <quote>]` when `conversationFiles` is on. */
 export function parseReportFileQuote(
   given: ReportCiteInput,
   allowInlineString: boolean,
@@ -29,15 +27,7 @@ export function parseReportFileQuote(
   if (typeof given !== "string") {
     const file = given.file.trim();
     const quote = given.quote.trim();
-    const documentId = given.documentId?.trim();
-    const version = given.version?.trim();
-    if (file === "" || quote === "") return null;
-    return {
-      file,
-      quote,
-      ...(documentId && { documentId }),
-      ...(version && { version }),
-    };
+    return file !== "" && quote !== "" ? { file, quote } : null;
   }
   if (!allowInlineString) return null;
   const match = INLINE_FILE_QUOTE.exec(given.trim());
