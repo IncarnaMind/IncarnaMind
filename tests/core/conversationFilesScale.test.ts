@@ -5,7 +5,7 @@
  */
 
 import { mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
@@ -14,6 +14,7 @@ import {
   type ConversationFilesAdapter,
 } from "../../src/core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
+import { CONVERSATION_INDEX_SPLIT_BYTES } from "../../src/core/agents/conversationFilesIndex";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
@@ -26,11 +27,12 @@ import {
   freeBytes,
   snapshotFiles,
 } from "../helpers/conversationFilesScale";
-import { createSourceFolder } from "../helpers/documents";
+import { createTempDataFolder } from "../helpers/core";
 
 async function setup() {
   await buildAgentShim();
-  const conversationsDir = await createSourceFolder();
+  // Not resolved: on Windows runners tmpdir() is the short 8.3 path the home guard allows.
+  const conversationsDir = await createTempDataFolder();
   const folderOf = async (key: string) => {
     const dir = join(conversationsDir, key);
     await mkdir(dir, { recursive: true });
@@ -113,7 +115,12 @@ describe.each([20, 200, 2000])("conversation files for %i Documents (#4392)", (c
     const { core, dataDir, conversationsDir, events, pairing, probe, timing, counts, store } =
       await setup();
     try {
-      const library = await buildSyntheticLibrary(core, dataDir, count);
+      const library = await buildSyntheticLibrary(
+        core,
+        dataDir,
+        await createTempDataFolder(),
+        count,
+      );
       const mind = await core.createMind({ title: "Scale Note" });
 
       const ask = async (conversationId: string | null, words: string) => {
@@ -216,13 +223,24 @@ describe.each([20, 200, 2000])("conversation files for %i Documents (#4392)", (c
 
       const firstName = (folder: string) =>
         [...firstSnap.files.keys()].map((path) => join(folder, path));
+      const listings = [...firstSnap.files.keys()].filter(
+        (path) => basename(path) === "INDEX.txt" && path !== join("library", "INDEX.txt"),
+      );
+      expect(Buffer.byteLength(index, "utf8")).toBeLessThanOrEqual(CONVERSATION_INDEX_SPLIT_BYTES);
+      expect(listings).toHaveLength(count >= 200 ? 40 : 0);
       expect(first.reads).toBe(count);
-      expect(filesWritten(empty, afterFirst)).toHaveLength(count + 2);
+      expect(filesWritten(empty, afterFirst)).toHaveLength(count + 2 + listings.length);
       expect(unchanged.reads).toBe(0);
       expect(filesWritten(afterFirst, afterUnchanged)).toEqual([]);
       expect(second.reads).toBe(count);
       expect(later.reads).toBe(1);
-      expect(filesWritten(afterSecond, afterLater)).toHaveLength(3);
+      const laterWritten = filesWritten(afterSecond, afterLater).map((path) => basename(path));
+      expect(laterWritten).toContain("Report-0.txt");
+      expect(laterWritten.filter((name) => name !== "INDEX.txt").sort()).toEqual([
+        ".incarnamind-library-manifest.json",
+        "Report-0.txt",
+      ]);
+      expect(laterWritten.length).toBeLessThanOrEqual(count >= 200 ? 4 : 3);
       expect(evicted).toBe(2);
       expect(afterEvict.files.size).toBe(0);
       expect(again.reads).toBe(count);

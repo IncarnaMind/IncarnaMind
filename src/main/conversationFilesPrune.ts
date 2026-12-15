@@ -64,8 +64,11 @@ export async function pruneUnexpected(
     if (maybeYield && i > 0 && i % 64 === 0) await maybeYield();
     const entry = entries[i];
     if (!entry) continue;
-    if (!(await sameParentDir(dir, realDir))) return changed;
     const rel = relPrefix === "" ? entry.name : `${relPrefix}/${entry.name}`;
+    // A file we laid out needs nothing here: fileMatchesManifest lstats it right after, and three
+    // syscalls in turn for each of 2,000 files made an unchanged request slow (#4392).
+    if (entry.isFile() && wantedFiles.has(rel)) continue;
+    if (!(await sameParentDir(dir, realDir))) return changed;
     const full = join(dir, entry.name);
     let info: Awaited<ReturnType<typeof lstat>>;
     try {

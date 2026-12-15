@@ -7608,7 +7608,11 @@ export function createCore(adapters: CoreAdapters): Core {
       libraryVersion: userLibraryVersion,
       citing,
       citeFile: (path, quote, agent, reaches) => fileCiting.cite(path, quote, agent, reaches),
-      citedOutside: (documentId) => (documents.getMany([documentId])[0]?.citedBy ?? null) !== null,
+      citedOutside: (documentId) =>
+        db.get(
+          "SELECT 1 FROM documents WHERE id = ? AND deleted_at IS NULL AND cited_by IS NOT NULL",
+          [documentId],
+        ) !== undefined,
       citedFiles: () => documents.citedFiles(),
       notCited: (passageId) => documents.citationSource(passageId)?.notCited ?? false,
       recheck: (input) => recheckCitation(documents, input),

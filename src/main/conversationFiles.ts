@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger, OwnAiRunner } from "../core/adapters";
@@ -33,6 +32,7 @@ import {
   pruneUnexpected,
   writeOwnerFile,
 } from "./conversationFilesIo";
+import { sha256, syncListings } from "./conversationFilesListings";
 import {
   clearAllConversationFolders,
   evictOneConversationKey,
@@ -43,8 +43,6 @@ import { createConversationFilesState } from "./conversationFilesState";
 import { canonicalFolderKey, createKeyedQueue } from "./conversationFilesVerify";
 
 export { isConversationFilesEnabled };
-
-const sha256 = (value: string): string => createHash("sha256").update(value, "utf8").digest("hex");
 
 export interface ConversationFilesStoreOptions {
   /** Resolves the conversation's working folder path on disk, or null if unavailable. */
@@ -200,7 +198,7 @@ export function createConversationFilesStore(
           }
 
           const syncedFiles = await syncFilesSliced({
-            preparedItems,
+            preparedItems: preparedItems.filter((each) => !each.item.listing),
             prevFiles: prevManifest?.files,
             ensured,
             isStale,
@@ -208,6 +206,17 @@ export function createConversationFilesStore(
           });
           if (syncedFiles.dirty) dirty = true;
           const nextFiles = syncedFiles.nextFiles;
+          if (
+            await syncListings({
+              listings: preparedItems.filter((each) => each.item.listing),
+              prevFiles: prevManifest?.files,
+              nextFiles,
+              ensured,
+              isStale,
+            })
+          ) {
+            dirty = true;
+          }
 
           if (await abortIfStale()) return;
           await maybeYield();

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, readdir, statfs } from "node:fs/promises";
+import { lstat, readdir, stat, statfs, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { type Core, DATABASE_FILE } from "../../src/core";
@@ -48,11 +48,14 @@ export interface SyntheticLibrary {
  * Builds a Library of `count` ready Documents, half English and half Chinese, in `folderCount`
  * Folders made through the core. The Documents' rows go straight into the database, as the
  * 2,000-Document case in conversationFiles.test.ts does, so that building 160 MB of text takes
- * seconds rather than a full extraction run.
+ * seconds rather than a full extraction run. Each has a small file in `sourceDir` whose size and
+ * modified time match its row: a row whose file is missing sends the Library's retry pass over
+ * it every few hundred milliseconds in tests, which is not what a User's Library does.
  */
 export async function buildSyntheticLibrary(
   core: Core,
   dataDir: string,
+  sourceDir: string,
   count: number,
   folderCount = 40,
 ): Promise<SyntheticLibrary> {
@@ -69,6 +72,13 @@ export async function buildSyntheticLibrary(
   let textBytes = 0;
   const db = openDatabase(join(dataDir, DATABASE_FILE));
   const nowIso = new Date().toISOString();
+  const files: { path: string; size: number; mtimeMs: number }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const path = join(sourceDir, `source-${i}.md`);
+    await writeFile(path, `# Source ${i}\n`);
+    const info = await stat(path);
+    files.push({ path, size: info.size, mtimeMs: info.mtimeMs });
+  }
   try {
     for (let start = 0; start < count; start += 100) {
       db.transaction(() => {
@@ -78,15 +88,18 @@ export async function buildSyntheticLibrary(
           documentIds.push(docId);
           const hash = `scale-${i}-v1`;
           const name = zh ? `报告-${i}` : `Report-${i}`;
+          const file = files[i];
+          const folderId = folderIds[i % folderCount];
+          if (!file || !folderId) throw new Error(`No source file or Folder for Document ${i}`);
           db.run(
-            `INSERT INTO documents (id, name, path, kind, size, status, file_status, source_kind, content_hash, created_at, updated_at)
-             VALUES (?, ?, ?, 'markdown', ?, 'ready', 'unavailable', 'file', ?, ?, ?)`,
-            [docId, name, `/virtual/${name}.md`, sizes[i] ?? 0, hash, nowIso, nowIso],
+            `INSERT INTO documents (id, name, path, kind, size, file_mtime_ms, status, file_status, source_kind, content_hash, created_at, updated_at)
+             VALUES (?, ?, ?, 'markdown', ?, ?, 'ready', 'available', 'file', ?, ?, ?)`,
+            [docId, name, file.path, file.size, file.mtimeMs, hash, nowIso, nowIso],
           );
           db.run(
             `INSERT INTO document_groups (id, document_id, group_id, source, status, content_hash, request_id, created_at, updated_at)
              VALUES (?, ?, ?, 'user', 'confirmed', ?, 'req-scale', ?, ?)`,
-            [randomUUID(), docId, folderIds[i % folderCount], hash, nowIso, nowIso],
+            [randomUUID(), docId, folderId, hash, nowIso, nowIso],
           );
           const pages = pagesOf(i, zh, sizes[i] ?? 0);
           pages.forEach((text, p) => {
