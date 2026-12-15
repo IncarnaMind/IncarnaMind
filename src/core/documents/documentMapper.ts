@@ -76,10 +76,6 @@ export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   ownFileOf(row: TRow): Document["ownFile"];
 }
 
-/**
- * Pure move of `importedMindOf`, `handedByOf`, `toDocument`, and `toDocuments` out of
- * `src/core/documents/index.ts` (#4411, AGENTS.md rule 4).
- */
 export function createDocumentMapper<TRow extends DocumentMapperRow>(
   deps: DocumentMapperDeps<TRow>,
 ) {

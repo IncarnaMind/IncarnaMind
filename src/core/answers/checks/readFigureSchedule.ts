@@ -30,10 +30,6 @@ export interface KnownFigureScheduleVersions {
   libraryVersion: string | (() => string | null | undefined) | null;
 }
 
-/**
- * Pure move of `wallFigureWritingFor`, `gatedAutoTitle`, and `readFigureSchedule` out of
- * `src/core/core.ts` (#4411, AGENTS.md rule 4).
- */
 export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
   const wallFigureWritingFor = (
     mindId: string,
