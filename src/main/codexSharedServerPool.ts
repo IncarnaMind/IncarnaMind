@@ -128,7 +128,7 @@ export function createCodexSharedServerPool(
       let rpcRef: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
       const proc = openPersistentJsonProcess(child, {
         agent: "Codex",
-        end: tree.end,
+        tree,
         onIdleMessage(msg) {
           if (typeof msg.method === "string" && msg.method !== "" && "id" in msg) {
             rpcRef?.unsupported(msg.id, msg.method);

@@ -102,9 +102,11 @@ export interface RequestProfile {
   startedAtMs: number;
   finishedAtMs: number;
   totalMs: number;
-  /** Time until the requested result is visible on screen (write/check landed, or first words). */
+  /** Time until the requested result is visible on screen (first drawn words, write/check landed, or first words). */
   resultOnScreenMs: number | null;
   firstWordsMs: number | null;
+  /** Time until the first live-drawn Note draft delta arrived (null when the write was not streamed). */
+  firstDraftMs: number | null;
   stretches: StretchRow[];
   sumMs: number;
   accountedPct: number;
@@ -245,6 +247,7 @@ export function buildRequestProfile(input: {
   startedAtMs: number;
   finishedAtMs: number;
   firstWordsMs: number | null;
+  firstDraftMs?: number | null;
   landedResultMs?: number | null;
   wireEvents: readonly WireEvent[];
   traceEvents: readonly TraceEvent[];
@@ -497,7 +500,17 @@ export function buildRequestProfile(input: {
   }
 
   // 2c. Text streaming bursts: group contiguous agent_message_chunk events that are not interrupted by asks/tools.
+  // A burst immediately after an accepted `start_writing` call is a live Note write, not a chat reply (#4392).
   const nonTextSpans = [...rawSpans].sort((a, b) => a.startMs - b.startMs);
+  const toolAndWriteSpans = nonTextSpans.filter((sp) => sp.kind === "tool" || sp.kind === "write");
+  const isReplyWriteBurst = (atMs: number): boolean => {
+    let lastTool: RawSpan | undefined;
+    for (const sp of toolAndWriteSpans) {
+      if (sp.startMs <= atMs) lastTool = sp;
+      else break;
+    }
+    return lastTool?.meta?.toolName === "start_writing" && lastTool.meta?.ok !== false;
+  };
   const textChunks = turnWire.filter(
     (ev) => ev.kind === "agent_message_chunk" && (ev.chars ?? 0) > 0,
   );
@@ -508,27 +521,51 @@ export function buildRequestProfile(input: {
     let burstCount = 0;
     let burstChars = 0;
     let burstIdx = 0;
+    let writeBurstIdx = 0;
 
     const flushBurst = () => {
       if (burstCount === 0) return;
-      burstIdx += 1;
       const sMs = clamp(burstStart, promptSentMs, promptDoneMs);
       const eMs = clamp(burstEnd, sMs, promptDoneMs);
       const spanMs = eMs - sMs;
       const style: "streamed" | "single-burst" =
         burstCount > 1 && spanMs >= 50 ? "streamed" : "single-burst";
-      rawSpans.push({
-        kind: "text",
-        startMs: sMs,
-        endMs: eMs,
-        label: burstIdx === 1 ? "text streaming" : `text streaming #${burstIdx}`,
-        detail: `chunks=${burstCount}, chars=${burstChars}, span=${spanMs}ms (${style})`,
-        meta: {
-          textChunks: burstCount,
-          textChars: burstChars,
-          streamingStyle: style,
-        },
-      });
+      if (isReplyWriteBurst(burstStart)) {
+        writeBurstIdx += 1;
+        const firstDrawnOffsetMs =
+          writeBurstIdx === 1 ? (input.firstDraftMs ?? sMs - startedAtMs) : sMs - startedAtMs;
+        rawSpans.push({
+          kind: "write",
+          startMs: sMs,
+          endMs: eMs,
+          label:
+            writeBurstIdx === 1
+              ? "write into Note (start_writing)"
+              : `write into Note (start_writing #${writeBurstIdx})`,
+          detail: `first-drawn=+${(firstDrawnOffsetMs / 1000).toFixed(2)}s, chunks=${burstCount}, chars=${burstChars}, span=${spanMs}ms (${style})`,
+          meta: {
+            toolName: "start_writing",
+            ok: true,
+            textChunks: burstCount,
+            textChars: burstChars,
+            streamingStyle: style,
+          },
+        });
+      } else {
+        burstIdx += 1;
+        rawSpans.push({
+          kind: "text",
+          startMs: sMs,
+          endMs: eMs,
+          label: burstIdx === 1 ? "text streaming" : `text streaming #${burstIdx}`,
+          detail: `chunks=${burstCount}, chars=${burstChars}, span=${spanMs}ms (${style})`,
+          meta: {
+            textChunks: burstCount,
+            textChars: burstChars,
+            streamingStyle: style,
+          },
+        });
+      }
       burstCount = 0;
       burstChars = 0;
     };
@@ -553,6 +590,7 @@ export function buildRequestProfile(input: {
   let cursor = promptSentMs;
   let modelTurn = 0;
   let lastActionKind: StretchKind = "startup";
+  let lastWasStreamedWrite = false;
   let lastAskApproved = false;
   let lastAskToolCallId: string | undefined;
 
@@ -611,6 +649,7 @@ export function buildRequestProfile(input: {
         });
         cursor = clampedEnd;
         lastActionKind = span.kind;
+        lastWasStreamedWrite = span.kind === "write" && span.meta?.textChunks !== undefined;
         lastAskApproved = false;
         lastAskToolCallId = undefined;
         continue;
@@ -628,6 +667,7 @@ export function buildRequestProfile(input: {
     });
     cursor = clampedEnd;
     lastActionKind = span.kind;
+    lastWasStreamedWrite = span.kind === "write" && span.meta?.textChunks !== undefined;
     if (span.kind === "ask") {
       lastAskApproved = span.askApproved === true;
       lastAskToolCallId = span.toolCallId;
@@ -638,7 +678,7 @@ export function buildRequestProfile(input: {
   }
 
   // Remaining time before response:session/prompt (if the model ended without emitting text/tools, or thought after last tool).
-  if (promptDoneMs > cursor && lastActionKind !== "text") {
+  if (promptDoneMs > cursor && lastActionKind !== "text" && !lastWasStreamedWrite) {
     emitModelTurn(cursor, promptDoneMs, `end_turn (${promptResp?.stopReason ?? "done"})`);
     cursor = promptDoneMs;
   }
@@ -651,7 +691,7 @@ export function buildRequestProfile(input: {
     const postWireMs = Math.max(0, finishedAtMs - promptDoneMs);
     endParts.push(`post-wire=${postWireMs}ms`);
   }
-  if (typeof input.noteAcceptMs === "number" && input.noteAcceptMs > 0) {
+  if (typeof input.noteAcceptMs === "number" && input.noteAcceptMs >= 0) {
     endParts.push(`accept-proposal=+${input.noteAcceptMs}ms (post-turn)`);
   }
   stretches.push({
@@ -717,8 +757,20 @@ export function buildRequestProfile(input: {
     }
   }
 
-  const isWriteResultShape = input.shape === "summary" || input.shape === "meeting-templates";
   const isCheckResultShape = input.shape === "check" || input.shape === "check-one";
+  const hasSuccessfulWrite = stretches.some((s) => s.kind === "write" && s.meta?.ok === true);
+  const isWriteResultShape =
+    input.shape === "summary" ||
+    input.shape === "meeting-templates" ||
+    input.shape === "long-meeting-notes" ||
+    (input.mode === "note" && !isCheckResultShape && hasSuccessfulWrite);
+  const firstStreamedWrite = stretches.find(
+    (s) => s.kind === "write" && s.meta?.toolName === "start_writing" && s.meta?.ok === true,
+  );
+  const derivedFirstDraftMs: number | null =
+    input.firstDraftMs ??
+    (input.mode === "note" ? (firstStreamedWrite?.startOffsetMs ?? null) : null);
+
   let fallbackLandedMs: number | null = null;
   if (input.mode === "note" && input.landedResultMs == null) {
     if (isWriteResultShape) {
@@ -736,9 +788,11 @@ export function buildRequestProfile(input: {
     }
   }
   const resultOnScreenMs: number | null =
-    input.mode === "note" && (isWriteResultShape || isCheckResultShape)
-      ? (input.landedResultMs ?? fallbackLandedMs)
-      : input.firstWordsMs;
+    input.mode === "note" && isWriteResultShape
+      ? (derivedFirstDraftMs ?? input.landedResultMs ?? fallbackLandedMs)
+      : input.mode === "note" && isCheckResultShape
+        ? (input.landedResultMs ?? fallbackLandedMs)
+        : input.firstWordsMs;
 
   return {
     repeat: input.repeat,
@@ -752,6 +806,7 @@ export function buildRequestProfile(input: {
     totalMs,
     resultOnScreenMs,
     firstWordsMs: input.firstWordsMs,
+    firstDraftMs: derivedFirstDraftMs,
     stretches,
     sumMs,
     accountedPct,
@@ -804,13 +859,13 @@ export function renderPerStretchSummaryMarkdown(
     "",
     heading,
     "",
-    "| Run | On screen (s) | Total (s) | 1st words (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Accounted |",
-    "| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: |",
+    "| Run | On screen (s) | Total (s) | 1st words (s) | 1st drawn (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Accounted |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: |",
   ];
   for (const p of profiles) {
     const t = p.totals;
     lines.push(
-      `| ${esc(p.label)} | ${fmtSec(p.resultOnScreenMs)} | ${fmtSec(p.totalMs)} | ${fmtSec(p.firstWordsMs)} | ${fmtSec(t.startupMs)} | ${t.modelTurns}t / ${fmtSec(t.modelMs)} | ${t.tools} (${fmtSec(t.toolMs)}s, ${t.ourHandlingMs}ms) | ${t.asks} (${fmtSec(t.askMs)}) | ${t.writes} (${fmtSec(t.writeMs)}) | ${t.textChunks}ch / ${fmtSec(t.textMs)}s (${t.textStyle}) | ${fmtSec(t.endMs)} | ${p.accountedPct.toFixed(1)}% |`,
+      `| ${esc(p.label)} | ${fmtSec(p.resultOnScreenMs)} | ${fmtSec(p.totalMs)} | ${fmtSec(p.firstWordsMs)} | ${fmtSec(p.firstDraftMs)} | ${fmtSec(t.startupMs)} | ${t.modelTurns}t / ${fmtSec(t.modelMs)} | ${t.tools} (${fmtSec(t.toolMs)}s, ${t.ourHandlingMs}ms) | ${t.asks} (${fmtSec(t.askMs)}) | ${t.writes} (${fmtSec(t.writeMs)}) | ${t.textChunks}ch / ${fmtSec(t.textMs)}s (${t.textStyle}) | ${fmtSec(t.endMs)} | ${p.accountedPct.toFixed(1)}% |`,
     );
   }
   return lines;
@@ -828,8 +883,10 @@ export function renderPerRequestStretchTablesMarkdown(
     const titlePrefix = showModePrefix
       ? `[R${p.repeat}] ${p.mode === "note" ? "Note" : "Alone"} — ${p.lang.toUpperCase()} ${p.label}`
       : p.label;
+    const firstDrawnPart =
+      p.firstDraftMs !== null ? `, first drawn ${fmtSec(p.firstDraftMs)}s` : "";
     lines.push(
-      `### ${titlePrefix} (on screen ${fmtSec(p.resultOnScreenMs)}s, total ${fmtSec(p.totalMs)}s, first words ${fmtSec(p.firstWordsMs)}s, accounted ${p.accountedPct}%)`,
+      `### ${titlePrefix} (on screen ${fmtSec(p.resultOnScreenMs)}s, total ${fmtSec(p.totalMs)}s, first words ${fmtSec(p.firstWordsMs)}s${firstDrawnPart}, accounted ${p.accountedPct}%)`,
       "",
       "| # | Stretch | Start (s) | End (s) | Duration (s) | % | Detail |",
       "|---:|---|---:|---:|---:|---:|---|",
@@ -891,8 +948,8 @@ export function renderProfileMarkdown(meta: {
     "",
     "## Summary (medians across executed repeats)",
     "",
-    "| Mode | Lang | Shape | On screen (s) | Total (s) | 1st words (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Note / Check | Errors |",
-    "|---|---|---|---:|---:|---:|---:|---|---:|---:|---:|---|---:|---|---|",
+    "| Mode | Lang | Shape | On screen (s) | Total (s) | 1st words (s) | 1st drawn (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Note / Check | Errors |",
+    "|---|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---|---:|---|---|",
   ];
 
   const seenShapes: string[] = [];
@@ -922,6 +979,9 @@ export function renderProfileMarkdown(meta: {
         const fwMed = median(
           executed.map((p) => p.firstWordsMs).filter((v): v is number => v !== null),
         );
+        const fdMed = median(
+          executed.map((p) => p.firstDraftMs).filter((v): v is number => v !== null),
+        );
         const startMed = median(executed.map((p) => p.totals.startupMs));
         const modelMed = median(executed.map((p) => p.totals.modelMs));
         const turnsMed = median(executed.map((p) => p.totals.modelTurns));
@@ -936,7 +996,10 @@ export function renderProfileMarkdown(meta: {
         const style = executed[0]?.totals.textStyle ?? "none";
         const endMed = median(executed.map((p) => p.totals.endMs));
         const outcomeCol =
-          (shape === "summary" || shape === "scoped-docs") && mode === "note"
+          (shape === "summary" ||
+            shape === "scoped-docs" ||
+            group.some((p) => p.noteSummary !== "—")) &&
+          mode === "note"
             ? group.map((p) => (p.skipped ? "skip" : p.noteSummary)).join("/")
             : (shape === "check" || shape === "scoped-check") && mode === "note"
               ? group
@@ -958,7 +1021,7 @@ export function renderProfileMarkdown(meta: {
               : "none"
             : `${errCount} err${sampleNote}`;
         lines.push(
-          `| ${mode === "note" ? "Note" : "Alone"} | ${lang.toUpperCase()} | ${first.label} | ${fmtSec(screenMed)} | ${fmtSec(totMed)} | ${fmtSec(fwMed)} | ${fmtSec(startMed)} | ${turnsMed ?? 0}t / ${fmtSec(modelMed)} | ${toolCountMed ?? 0} (${fmtSec(toolMed)}s, ${oursMed ?? 0}ms) | ${askCountMed ?? 0} (${fmtSec(askMed)}) | ${fmtSec(writeMed)} | ${chunksMed ?? 0}ch / ${fmtSec(textMed)}s (${style}) | ${fmtSec(endMed)} | ${outcomeCol} | ${errText} |`,
+          `| ${mode === "note" ? "Note" : "Alone"} | ${lang.toUpperCase()} | ${first.label} | ${fmtSec(screenMed)} | ${fmtSec(totMed)} | ${fmtSec(fwMed)} | ${fmtSec(fdMed)} | ${fmtSec(startMed)} | ${turnsMed ?? 0}t / ${fmtSec(modelMed)} | ${toolCountMed ?? 0} (${fmtSec(toolMed)}s, ${oursMed ?? 0}ms) | ${askCountMed ?? 0} (${fmtSec(askMed)}) | ${fmtSec(writeMed)} | ${chunksMed ?? 0}ch / ${fmtSec(textMed)}s (${style}) | ${fmtSec(endMed)} | ${outcomeCol} | ${errText} |`,
         );
       }
     }

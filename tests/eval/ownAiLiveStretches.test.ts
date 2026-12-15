@@ -597,4 +597,187 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     });
     expect(unfinishedProfile.resultOnScreenMs).toBeNull();
   });
+
+  // protects=eval profiler classifies reply-stream text after an accepted start_writing as a Note write stretch, reports first drawn words (firstDraftMs) and post-turn accept-proposal, and leaves refused start_writing replies as plain text (#4392); fails_when=start_writing writes report 0 writes, omit first drawn words, or misclassify refused calls
+  it("reports start_writing reply streaming as a Note write with first drawn words and post-turn accept", () => {
+    const t0 = 1_700_000_000_000;
+    const wire: WireEvent[] = [
+      { tsMs: t0 + 100, direction: "client->agent", kind: "request:session/prompt", id: 1 },
+      { tsMs: t0 + 1200, direction: "agent->client", kind: "agent_message_chunk", chars: 28 },
+      {
+        tsMs: t0 + 2000,
+        direction: "agent->client",
+        kind: "tool_call",
+        toolCallId: "tc-read",
+        name: "mcp_incarnamind_note_read_mind",
+        status: "in_progress",
+      },
+      {
+        tsMs: t0 + 2060,
+        direction: "agent->client",
+        kind: "tool_call_update",
+        toolCallId: "tc-read",
+        status: "completed",
+      },
+      {
+        tsMs: t0 + 3000,
+        direction: "agent->client",
+        kind: "tool_call",
+        toolCallId: "tc-start",
+        name: "mcp_incarnamind_note_start_writing",
+        status: "in_progress",
+      },
+      {
+        tsMs: t0 + 3050,
+        direction: "agent->client",
+        kind: "tool_call_update",
+        toolCallId: "tc-start",
+        status: "completed",
+      },
+      { tsMs: t0 + 5000, direction: "agent->client", kind: "agent_message_chunk", chars: 1200 },
+      { tsMs: t0 + 15000, direction: "agent->client", kind: "agent_message_chunk", chars: 2400 },
+      { tsMs: t0 + 25000, direction: "agent->client", kind: "agent_message_chunk", chars: 1800 },
+      {
+        tsMs: t0 + 25040,
+        direction: "agent->client",
+        kind: "response:session/prompt",
+        id: 1,
+        stopReason: "end_turn",
+      },
+    ];
+    const trace: TraceEvent[] = [
+      {
+        at: new Date(t0 + 2010).toISOString(),
+        elapsedMs: 2010,
+        event: "tool.start",
+        data: { id: 1, name: "read_mind" },
+      },
+      {
+        at: new Date(t0 + 2040).toISOString(),
+        elapsedMs: 2040,
+        event: "tool.end",
+        data: { id: 1, name: "read_mind", ok: true, durationMs: 30, resultBytes: 420 },
+      },
+      {
+        at: new Date(t0 + 3010).toISOString(),
+        elapsedMs: 3010,
+        event: "tool.start",
+        data: { id: 2, name: "start_writing" },
+      },
+      {
+        at: new Date(t0 + 3035).toISOString(),
+        elapsedMs: 3035,
+        event: "tool.end",
+        data: { id: 2, name: "start_writing", ok: true, durationMs: 25, resultBytes: 140 },
+      },
+    ];
+
+    const profile = buildRequestProfile({
+      repeat: 1,
+      mode: "note",
+      lang: "en",
+      shape: "req-1",
+      label: "req-1: summarise the interviews",
+      startedAtMs: t0,
+      finishedAtMs: t0 + 25100,
+      firstWordsMs: 1210,
+      firstDraftMs: 5020,
+      landedResultMs: 25090,
+      wireEvents: wire,
+      traceEvents: trace,
+      noteAcceptMs: 0,
+      noteSummary: "yes",
+      checkCounts: null,
+      errors: [],
+    });
+
+    expect(profile.sumMs).toBe(profile.totalMs);
+    expect(profile.accountedPct).toBe(100);
+    expect(profile.firstDraftMs).toBe(5020);
+    expect(profile.resultOnScreenMs).toBe(5020);
+    expect(profile.totals.writes).toBe(1);
+    expect(profile.totals.writeMs).toBe(20_000);
+    expect(profile.totals.textChunks).toBe(1);
+    expect(profile.totals.textChars).toBe(28);
+    const writeStretch = profile.stretches.find((s) => s.kind === "write");
+    expect(writeStretch?.label).toBe("write into Note (start_writing)");
+    expect(writeStretch?.detail).toContain("first-drawn=+5.02s");
+    expect(writeStretch?.detail).toContain("chunks=3, chars=5400");
+    const endStretch = profile.stretches.find((s) => s.kind === "end");
+    expect(endStretch?.detail).toContain("accept-proposal=+0ms (post-turn)");
+
+    const md = renderProfileMarkdown({
+      program: "antigravity",
+      title: "Antigravity CLI",
+      repeats: 1,
+      host: "source",
+      dryRun: false,
+      startedAt: new Date(t0).toISOString(),
+      finishedAt: new Date(t0 + 25100).toISOString(),
+      profiles: [profile],
+    });
+    expect(md).toContain("1st drawn (s)");
+    expect(md).toContain("first drawn 5.02s");
+    expect(md).toContain("| 5.02 | 25.10 | 1.21 | 5.02 |");
+    expect(md).toContain("| 20.00 |");
+    expect(md).toContain("| yes | none |");
+
+    // A refused start_writing call must not classify the subsequent apology text as a Note write.
+    const refusedProfile = buildRequestProfile({
+      repeat: 1,
+      mode: "note",
+      lang: "en",
+      shape: "req-1",
+      label: "refused start_writing",
+      startedAtMs: t0,
+      finishedAtMs: t0 + 6000,
+      firstWordsMs: 5000,
+      wireEvents: [
+        { tsMs: t0 + 100, direction: "client->agent", kind: "request:session/prompt", id: 1 },
+        {
+          tsMs: t0 + 2000,
+          direction: "agent->client",
+          kind: "tool_call",
+          toolCallId: "tc-start-bad",
+          name: "mcp_incarnamind_note_start_writing",
+          status: "in_progress",
+        },
+        {
+          tsMs: t0 + 2050,
+          direction: "agent->client",
+          kind: "tool_call_update",
+          toolCallId: "tc-start-bad",
+          status: "completed",
+        },
+        { tsMs: t0 + 5000, direction: "agent->client", kind: "agent_message_chunk", chars: 60 },
+        {
+          tsMs: t0 + 5100,
+          direction: "agent->client",
+          kind: "response:session/prompt",
+          id: 1,
+          stopReason: "end_turn",
+        },
+      ],
+      traceEvents: [
+        {
+          at: new Date(t0 + 2010).toISOString(),
+          elapsedMs: 2010,
+          event: "tool.start",
+          data: { id: 1, name: "start_writing" },
+        },
+        {
+          at: new Date(t0 + 2040).toISOString(),
+          elapsedMs: 2040,
+          event: "tool.end",
+          data: { id: 1, name: "start_writing", ok: false, durationMs: 30, resultBytes: 120 },
+        },
+      ],
+      noteSummary: "—",
+      checkCounts: null,
+      errors: [],
+    });
+    expect(refusedProfile.totals.writes).toBe(0);
+    expect(refusedProfile.firstDraftMs).toBeNull();
+    expect(refusedProfile.totals.textChunks).toBe(1);
+  });
 });

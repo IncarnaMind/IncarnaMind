@@ -204,7 +204,7 @@ export function createWarmClaudePool(
       let entryRef: WarmClaudeEntry | null = null;
       const proc = openPersistentJsonProcess(child, {
         agent: "Claude Code",
-        end: tree.end,
+        tree,
         onIdleMessage(msg, stdin) {
           if (msg.type === "control_request" && typeof msg.request_id === "string") {
             writeLine(stdin, {

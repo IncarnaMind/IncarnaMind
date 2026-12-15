@@ -12,7 +12,13 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
-import type { AgentClientId, NoteAnswer, NoteQuestion, NoteTurnEvent } from "../../src/core/api";
+import type {
+  AgentClientId,
+  NoteAnswer,
+  NoteDraftEvent,
+  NoteQuestion,
+  NoteTurnEvent,
+} from "../../src/core/api";
 import { openAppHost } from "./appHost";
 import {
   type LiveProgramId,
@@ -723,6 +729,7 @@ async function runNoteRepeat(options: {
       const wireStartIdx = (await readJsonl<WireEvent>(wireOut)).length;
       const startedAtMs = Date.now();
       let firstWordsMs: number | null = null;
+      let firstDraftMs: number | null = null;
       let landedResultMs: number | null = null;
       const answeredIds = new Set<string>();
       const errors: string[] = [];
@@ -735,6 +742,7 @@ async function runNoteRepeat(options: {
         resolveDone = r;
       });
       const bufferedEvents: { ev: NoteTurnEvent; atMs: number }[] = [];
+      const bufferedDrafts: { ev: NoteDraftEvent; atMs: number }[] = [];
 
       const answerQuestions = (ev: NoteTurnEvent) => {
         for (const q of ev.questions) {
@@ -746,17 +754,31 @@ async function runNoteRepeat(options: {
         }
       };
 
+      const processDraftEvent = (ev: NoteDraftEvent, atMs: number) => {
+        if (firstDraftMs !== null || ev.kind !== "delta" || ev.mindId !== mindId) return;
+        if (activeConversationId && !ev.draftId.startsWith(`${activeConversationId}:`)) return;
+        firstDraftMs = Math.max(0, atMs - startedAtMs);
+      };
+
       const processTurnEvent = (ev: NoteTurnEvent, atMs: number) => {
         if (ev.turnId !== activeTurnId) return;
         if (firstWordsMs === null && ev.reply.trim().length > 0) {
           firstWordsMs = Math.max(0, atMs - startedAtMs);
         }
         if (landedResultMs === null && ev.doing?.kind === "landed") {
-          if (isWriter && ev.doing.what === "written") {
+          if (isChecker && ev.doing.what === "checked") {
             landedResultMs = Math.max(0, atMs - startedAtMs);
-          } else if (isChecker && ev.doing.what === "checked") {
+          } else if (!isChecker && ev.doing.what === "written") {
             landedResultMs = Math.max(0, atMs - startedAtMs);
           }
+        }
+        if (
+          landedResultMs === null &&
+          !isChecker &&
+          ev.state === "landed" &&
+          ev.applied.some((c) => c.mindId === mindId)
+        ) {
+          landedResultMs = Math.max(0, atMs - startedAtMs);
         }
         answerQuestions(ev);
         if (ev.state !== "working") resolveDone(ev);
@@ -774,7 +796,17 @@ async function runNoteRepeat(options: {
         processTurnEvent(ev, now);
       };
 
+      const handleDraftEvent = (ev: NoteDraftEvent) => {
+        const now = Date.now();
+        if (!activeConversationId) {
+          bufferedDrafts.push({ ev, atMs: now });
+          return;
+        }
+        processDraftEvent(ev, now);
+      };
+
       const unsub = await host.onNoteTurn(handleEvent);
+      const unsubDraft = host.onNoteDraft ? await host.onNoteDraft(handleDraftEvent) : null;
       try {
         const start = await host.askInNote({
           mindId,
@@ -789,6 +821,8 @@ async function runNoteRepeat(options: {
         } else {
           activeConversationId = start.conversationId;
           activeTurnId = start.turnId;
+          for (const item of bufferedDrafts) processDraftEvent(item.ev, item.atMs);
+          bufferedDrafts.length = 0;
           for (const item of bufferedEvents) processTurnEvent(item.ev, item.atMs);
           bufferedEvents.length = 0;
           const nowEv = await host.noteTurnNow(start.conversationId);
@@ -821,6 +855,7 @@ async function runNoteRepeat(options: {
         errors.push(err instanceof Error ? err.message : String(err));
       } finally {
         unsub();
+        unsubDraft?.();
       }
 
       const finishedAtMs = Date.now();
@@ -830,18 +865,21 @@ async function runNoteRepeat(options: {
       let noteSummary: "yes" | "no" | "—" = "—";
       let checkCounts: CheckCounts | null = null;
       let inspected: InspectedNote | null = null;
+      const wroteNoteApplied = (settledEvent?.applied ?? []).some((c) => c.mindId === mindId);
       const allDocuments =
-        isWriter || isChecker || customRequests || testCase.scopeTarget
+        isWriter || isChecker || customRequests || wroteNoteApplied || testCase.scopeTarget
           ? await host.listDocuments()
           : [];
-      if (isWriter || isChecker || customRequests) {
+      if (isWriter || isChecker || customRequests || wroteNoteApplied) {
         let snapshot = await host.readMindSnapshot(mindId);
-        if (isWriter && snapshot) {
+        let acceptedProposals = false;
+        if ((isWriter || wroteNoteApplied) && snapshot) {
           const acceptUpdate = buildAcceptProposalsUpdate(snapshot);
           if (acceptUpdate) {
             const a0 = Date.now();
             await host.applyMindUpdate(mindId, acceptUpdate);
             noteAcceptMs = Date.now() - a0;
+            acceptedProposals = true;
             snapshot = await host.readMindSnapshot(mindId);
           }
         }
@@ -851,6 +889,8 @@ async function runNoteRepeat(options: {
           if (isWriter) {
             noteSummary = inspected.hasSummary ? "yes" : "no";
             summarySucceeded = noteSummary === "yes";
+          } else if (wroteNoteApplied || acceptedProposals) {
+            noteSummary = inspected.text.trim().length > 0 ? "yes" : "no";
           } else if (isChecker || customRequests) {
             checkCounts = inspected.checkCounts as CheckCounts;
           }
@@ -994,6 +1034,7 @@ async function runNoteRepeat(options: {
           startedAtMs,
           finishedAtMs,
           firstWordsMs,
+          firstDraftMs,
           landedResultMs,
           wireEvents: turnWire,
           traceEvents,
