@@ -5,6 +5,7 @@
  */
 import { type FSWatcher, watch } from "node:fs";
 import type { Worker } from "node:worker_threads";
+import { closeWorkerThread } from "../workerClose";
 import type { WatchWorkerMessage, WatchWorkerRequest } from "./watchWorker";
 import startWatchWorker from "./watchWorker?nodeWorker";
 
@@ -30,10 +31,16 @@ export function formatWatchWorkerExit(error: unknown, watchedCount: number): str
   return `Folder-watch worker exited (${tag}) with ${watchedCount} watched folder(s); recreating on next watch.`;
 }
 
+function retireIdleWatchWorker(): void {
+  if (workerSubs.size > 0 || !sharedWorker) return;
+  const worker = sharedWorker;
+  sharedWorker = null;
+  closeWorkerThread(worker);
+}
+
 function ensureWatchWorker(): Worker {
   if (sharedWorker) return sharedWorker;
-  const worker = startWatchWorker({});
-  worker.unref();
+  const worker = startWatchWorker({ name: "incarnamind-watch" });
   worker.on("message", (message: WatchWorkerMessage) => {
     const sub = workerSubs.get(message.id);
     if (!sub) return;
@@ -41,6 +48,7 @@ function ensureWatchWorker(): Worker {
       sub.onEvent(message.filename);
     } else {
       workerSubs.delete(message.id);
+      retireIdleWatchWorker();
       sub.onError(new Error(message.message));
     }
   });
@@ -56,9 +64,12 @@ function ensureWatchWorker(): Worker {
   };
   worker.on("error", handleWorkerEnd);
   worker.on("exit", (code) => {
+    if (sharedWorker !== worker) return;
     if (workerSubs.size > 0) handleWorkerEnd(new Error(`exit:${code}`));
-    else if (sharedWorker === worker) sharedWorker = null;
+    else sharedWorker = null;
   });
+  // Unref only after every listener is registered: adding a "message" listener re-refs the port.
+  worker.unref();
   sharedWorker = worker;
   return worker;
 }
@@ -78,10 +89,15 @@ export function openOsWatch(
       worker.postMessage(message);
     } catch (error) {
       workerSubs.delete(id);
+      retireIdleWatchWorker();
       queueMicrotask(() => onError(error));
     }
     return () => {
       if (!workerSubs.delete(id)) return;
+      if (workerSubs.size === 0) {
+        retireIdleWatchWorker();
+        return;
+      }
       const remove: WatchWorkerRequest = { kind: "remove", id };
       try {
         sharedWorker?.postMessage(remove);

@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import { chmod, mkdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, test, vi } from "vitest";
 import {
   FRESH_BATCH_SIZE,
@@ -628,4 +630,134 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
     },
     20_000,
   );
+
+  // protects=closing a core that linked a folder with the default watcher does not leave a referenced worker or timer keeping the host Node process alive; fails_when=worker.unref() before listener registration or a parked worker hangs process exit after core.close()
+  test("child Node process exits on its own after linking with the default watcher and closing core", async () => {
+    const root = await createSourceFolder();
+    await writeSourceFile(root, "One.txt", "Watched file.\n");
+    const dataDir = await createTempDataFolder();
+    const homeDir = join(dataDir, "home");
+    const tempDir = join(dataDir, "temp");
+    await mkdir(homeDir, { recursive: true });
+    await mkdir(tempDir, { recursive: true });
+
+    const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+    const loaderPath = join(repoRoot, "eval/ownAiLive/tsLoader.mjs");
+    const importUrl = (rel: string) => JSON.stringify(pathToFileURL(join(repoRoot, rel)).href);
+    const scriptPath = join(dataDir, "exit-check.mjs");
+    const script = `
+import { join } from "node:path";
+import { createCore } from ${importUrl("src/core/index.ts")};
+import { createFakeEmbedder } from ${importUrl("src/core/embedding/fake.ts")};
+import { createFakeCrossEncoder } from ${importUrl("src/core/reranking/fake.ts")};
+import { scriptedLocalServers } from ${importUrl("src/core/providers/localServers.ts")};
+
+const dataDir = process.env.INCARNAMIND_EXIT_DATA;
+const folder = process.env.INCARNAMIND_EXIT_FOLDER;
+const core = createCore({
+  build: "tests",
+  systemLanguages: () => ["en-US"],
+  systemUserName: () => "Host",
+  keychain: {
+    protection: () => "os",
+    allowPlainText: () => {},
+    get: async () => null,
+    set: async () => {},
+    delete: async () => {},
+  },
+  browser: { open: async () => {} },
+  processes: { spawn: async () => { throw new Error("unused"); } },
+  createChatModel: () => { throw new Error("unused"); },
+  localServers: scriptedLocalServers(),
+  ollamaModels: { describe: async () => null, loaded: async () => null, running: async () => false },
+  localModels: async () => [],
+  embedder: createFakeEmbedder(),
+  embeddingModelSource: { baseUrl: "http://127.0.0.1/", files: [] },
+  crossEncoder: createFakeCrossEncoder(),
+  rerankingModelSource: { baseUrl: "http://127.0.0.1/", files: [] },
+  modelDownloads: { fetch: async () => { throw new Error("no network"); }, copies: {} },
+  paths: {
+    dataDir,
+    home: join(dataDir, "home"),
+    documents: join(dataDir, "Documents"),
+    tempDir: join(dataDir, "temp"),
+  },
+});
+await core.addLinkedFolder(folder);
+await new Promise((resolve) => setTimeout(resolve, 350));
+process.on("beforeExit", () => console.log("BEFORE_EXIT"));
+core.close();
+console.log("CORE_CLOSED");
+`;
+    await writeFile(scriptPath, script, "utf8");
+
+    const child = spawn(
+      process.execPath,
+      ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--import", loaderPath, scriptPath],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          HOME: homeDir,
+          INCARNAMIND_EXIT_DATA: dataDir,
+          INCARNAMIND_EXIT_FOLDER: root,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    let stdout = "";
+    let stderr = "";
+    let closedAt = 0;
+    const exited = await new Promise<{
+      timedOut: boolean;
+      code: number | null;
+      signal: string | null;
+      afterCloseMs: number | null;
+    }>((resolve) => {
+      let exitTimer: ReturnType<typeof setTimeout> | undefined;
+      const startupTimer = setTimeout(() => {
+        child.kill("SIGKILL");
+        resolve({ timedOut: true, code: null, signal: "SIGKILL", afterCloseMs: null });
+      }, 25_000);
+      child.stdout?.on("data", (chunk) => {
+        stdout += String(chunk);
+        if (closedAt === 0 && stdout.includes("CORE_CLOSED")) {
+          closedAt = Date.now();
+          clearTimeout(startupTimer);
+          exitTimer = setTimeout(() => {
+            child.kill("SIGKILL");
+            resolve({
+              timedOut: true,
+              code: null,
+              signal: "SIGKILL",
+              afterCloseMs: Date.now() - closedAt,
+            });
+          }, 15_000);
+        }
+      });
+      child.stderr?.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.once("exit", (code, signal) => {
+        clearTimeout(startupTimer);
+        if (exitTimer) clearTimeout(exitTimer);
+        resolve({
+          timedOut: false,
+          code,
+          signal,
+          afterCloseMs: closedAt ? Date.now() - closedAt : null,
+        });
+      });
+    });
+
+    expect(stdout, `stderr:\n${stderr}`).toContain("CORE_CLOSED");
+    expect(stdout, `event loop never drained; stderr:\n${stderr}`).toContain("BEFORE_EXIT");
+    expect(stderr).not.toContain("Folder-watch worker exited");
+    expect(exited.timedOut, `child stayed alive after core.close(); stderr:\n${stderr}`).toBe(
+      false,
+    );
+    expect(exited.code, `stderr:\n${stderr}`).toBe(0);
+    expect(exited.signal).toBeNull();
+  }, 45_000);
 });
