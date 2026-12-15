@@ -7523,7 +7523,7 @@ export function createCore(adapters: CoreAdapters): Core {
     launcher: adapters.agents?.launcher ?? { command: process.execPath, args: [] },
     isHostedDescendant: adapters.agents?.isHostedDescendant,
     version: adapters.agents?.version ?? "0.0.0",
-    ...(adapters.conversationFiles && { conversationFiles: true }),
+    ...(adapters.conversationFiles !== false && { conversationFiles: true }),
     access: {
       sorting: createAgentSorting(
         db,
