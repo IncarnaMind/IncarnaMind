@@ -122,11 +122,13 @@ export async function drainPendingLandings(
   return settled;
 }
 
+export type ClearLandingsMode = "timeout" | "stopped" | "discard";
+
 export function keepTimedOutLandings<TTurn extends ReplyWritingTurn>(
   allInFlight: Set<InFlightLanding<TTurn>>,
   stateOf: (of: TTurn) => TurnReplyWritingState,
   clearDraft: (mindId: string, callId: string) => void,
-  stopped: boolean,
+  mode: ClearLandingsMode,
   fallbackNotice: string,
 ): void {
   for (const record of [...allInFlight]) {
@@ -135,11 +137,13 @@ export function keepTimedOutLandings<TTurn extends ReplyWritingTurn>(
     const state = stateOf(record.of);
     state.inFlight.delete(record.promise);
     clearDraft(record.mindId, record.callId);
-    if (!stopped) {
+    if (mode === "timeout") {
       const fallback = `${fallbackNotice}\n\n${record.trimmed}`;
       record.segment.fallback = fallback;
       state.fallbackReplies.push(fallback);
       if (record.endedTurn) state.endedInUnplacedWriting = true;
+    } else if (mode === "stopped" && record.trimmed !== "") {
+      record.segment.stoppedText = record.trimmed;
     }
     record.wakeWaiters();
   }
@@ -147,23 +151,25 @@ export function keepTimedOutLandings<TTurn extends ReplyWritingTurn>(
 
 /**
  * Bounds a pre-Tool-call wait on pending reply landings to `limitMs` while honouring Stop (#4392).
- * On timeout or Stop, clears the held landings (keeping copy text unless stopped) and throws a
- * plain refusal so the incoming Tool call does not execute.
+ * On timeout or Stop, clears the held landings (keeping copy text on timeout, already-said text
+ * without a notice on Stop) and throws a plain refusal so the incoming Tool call does not execute.
  */
 export async function awaitLandingsBeforeToolCall<TTurn extends ReplyWritingTurn>(opts: {
   allInFlight: Set<InFlightLanding<TTurn>>;
   isStopped(): boolean;
+  isLost?(): boolean;
   signal?: AbortSignal;
   startActive(): void;
   discardAll(): void;
-  clearAs(stopped: boolean): void;
+  clearAs(mode: ClearLandingsMode): void;
   t(key: MessageKey, params?: MessageParams): string;
   tool?: string;
   limitMs?: number;
 }): Promise<void> {
+  const stopMode = (): ClearLandingsMode => (opts.isLost?.() ? "discard" : "stopped");
   if (opts.isStopped() || opts.signal?.aborted) {
     opts.discardAll();
-    opts.clearAs(true);
+    opts.clearAs(stopMode());
     throw new StoppedCall(opts.t("agents.problem.stopped"));
   }
   opts.startActive();
@@ -175,17 +181,16 @@ export async function awaitLandingsBeforeToolCall<TTurn extends ReplyWritingTurn
   });
   await raceWithDeadline(allDone, opts.signal, opts.limitMs ?? LANDING_DRAIN_MS);
   if (opts.isStopped() || opts.signal?.aborted) {
-    opts.clearAs(true);
+    opts.clearAs(stopMode());
     throw new StoppedCall(opts.t("agents.problem.stopped"));
   }
   if (!done || records.some((each) => each.timedOut)) {
-    opts.clearAs(opts.isStopped());
-    const reason = opts.t("agents.problem.failed");
+    opts.clearAs(opts.isStopped() ? stopMode() : "timeout");
     throw new AgentRefusedError(
       "failed",
       opts.tool
-        ? opts.t("agents.propose.previousWritingNotPlaced", { reason, tool: opts.tool })
-        : reason,
+        ? opts.t("agents.propose.previousWritingTimedOut", { tool: opts.tool })
+        : opts.t("agents.propose.previousWritingTimedOutNoTool"),
     );
   }
 }

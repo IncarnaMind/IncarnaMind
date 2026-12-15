@@ -42,13 +42,21 @@ export interface ReplyWritingTurn {
   newerVersion: boolean;
 }
 
+export interface ReplyWritingPart {
+  text: string;
+  /** Earlier lengths recorded as this part grew across streamed `said` items (#4392). */
+  prefixLengths?: number[];
+}
+
 export interface ReplySegment {
   readonly kind: "prose" | "writing";
   text: string;
   /** Distinct streamed said parts accumulated into this writing, in order (#4392). */
-  parts?: string[];
+  parts?: ReplyWritingPart[];
   /** Notice and copy text kept in the reply when this writing could not be placed in the Note (#4392). */
   fallback?: string;
+  /** Already-said text kept without a notice when Stop cancels a held landing (#4392). */
+  stoppedText?: string;
 }
 
 export interface InFlightLanding<TTurn extends ReplyWritingTurn = ReplyWritingTurn> {
@@ -199,12 +207,17 @@ export function recordLandingFailure(opts: {
   trimmed: string;
   endedTurn: boolean;
   stopped: boolean;
+  keepStoppedText?: boolean;
   error: unknown;
   t(key: MessageKey, params?: MessageParams): string;
   onLandError(error: unknown): void;
 }): void {
-  if (!opts.stopped) opts.state.pendingAiFailure = replyLandingFailureReason(opts.error, opts.t);
-  const notice = !opts.stopped ? replyFallbackNotice(opts.error, opts.t) : null;
+  if (opts.stopped) {
+    if (opts.keepStoppedText && opts.trimmed !== "") opts.segment.stoppedText = opts.trimmed;
+    return;
+  }
+  opts.state.pendingAiFailure = replyLandingFailureReason(opts.error, opts.t);
+  const notice = replyFallbackNotice(opts.error, opts.t);
   if (notice !== null) {
     const fallback = `${notice}\n\n${opts.trimmed}`;
     opts.segment.fallback = fallback;

@@ -4,6 +4,7 @@ import type { NoteTurnEvent } from "../api";
 import type { OwnAiProgress } from "./ownAiProgress";
 import {
   awaitLandingsBeforeToolCall,
+  type ClearLandingsMode,
   createInFlightLanding,
   drainPendingLandings,
   keepTimedOutLandings,
@@ -13,6 +14,7 @@ import {
 import { finalizeWritingTurn, recordLandedVersion } from "./replyWritingReply";
 import {
   appendProseSegment,
+  applyReplyWritingDelta,
   createActiveReplyWriting,
   finalWritingTail,
   nextWritingDelta,
@@ -52,6 +54,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
   drafts: StreamedDrafts;
   resolveTarget(mindId: string, version?: string): DraftTargetResolver | null;
   isStopped(): boolean;
+  isLost?(): boolean;
   signal?: AbortSignal;
   hasLanded(of: TTurn): boolean;
   keepsDoing(of: TTurn): boolean;
@@ -76,33 +79,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
   };
 
   const applyDelta = (entry: ActiveReplyWriting<TTurn>, delta: string): void => {
-    if (delta === "") return;
-    entry.chunks.push(delta);
-    if (deps.isStopped()) return;
-    const first = !entry.started;
-    entry.started = true;
-    const shown = deps.drafts.applyDelta({
-      conversationId: deps.conversationId,
-      callId: entry.callId,
-      mindId: entry.mindId,
-      ...(entry.version !== "" ? { version: entry.version } : {}),
-      changes: first
-        ? [{ index: 0, paragraph: entry.paragraph, textDelta: delta }]
-        : [{ index: 0, textDelta: delta }],
-      resolveTarget: (targetMindId, version) => deps.resolveTarget(targetMindId, version),
-    });
-    const of = entry.of;
-    if (
-      shown &&
-      !deps.keepsDoing(of) &&
-      of.activeCalls.length === 0 &&
-      !deps.hasActiveOwn(of) &&
-      (!entry.toldWriting || of.doing?.kind !== "writing" || of.doing.tool !== "propose_changes")
-    ) {
-      entry.toldWriting = true;
-      of.doing = { kind: "writing", tool: "propose_changes", text: "" };
-      deps.tellWorking(0);
-    }
+    applyReplyWritingDelta(entry, delta, deps);
   };
 
   const finishEntry = (entry: ActiveReplyWriting<TTurn>, endedTurn = false): Promise<void> => {
@@ -137,6 +114,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
           trimmed,
           endedTurn,
           stopped: deps.isStopped(),
+          keepStoppedText: !deps.isLost?.(),
           error,
           t: deps.t,
           onLandError: deps.onLandError,
@@ -160,19 +138,27 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
   };
 
-  const clearLandingsAs = (stopped: boolean): void => {
+  const clearMode = (): ClearLandingsMode =>
+    deps.isLost?.() ? "discard" : deps.isStopped() ? "stopped" : "timeout";
+
+  const clearLandingsAs = (mode: ClearLandingsMode): void => {
     keepTimedOutLandings(
       allInFlight,
       stateOf,
       (mindId, callId) => deps.drafts.clearForCall(deps.conversationId, mindId, callId),
-      stopped,
+      mode,
       deps.t("agents.propose.replyFallbackOther"),
     );
   };
 
   const handleDrainTimeout = (): void => {
     deps.onDrainTimeout?.();
-    clearLandingsAs(deps.isStopped());
+    clearLandingsAs(clearMode());
+    discardAll();
+  };
+
+  const cancelInFlight = (): void => {
+    clearLandingsAs(clearMode());
     discardAll();
   };
 
@@ -194,6 +180,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     awaitLandingsBeforeToolCall({
       allInFlight,
       isStopped: deps.isStopped,
+      ...(deps.isLost && { isLost: deps.isLost }),
       signal: deps.signal,
       startActive: () => startActiveFor(of),
       discardAll,
@@ -292,6 +279,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     },
 
     drainPending,
+    cancelInFlight,
     activeLandingTurn: (): TTurn | null => landingFor,
     discardAll,
     isActive: (of: TTurn): boolean => active !== null && active.of === of,

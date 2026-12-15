@@ -3776,6 +3776,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       resolveTarget: (targetMindId, version) =>
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
       isStopped: () => signal.aborted || over || lost !== null,
+      isLost: () => lost !== null,
       signal,
       hasLanded: landedIn,
       keepsDoing,
@@ -5175,6 +5176,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             error: error instanceof Error ? error.name : "unknown",
           });
         }
+      } else {
+        replyWriting.cancelInFlight();
       }
       if (!signal.aborted && !lost && current && current.lastToldReply === "") {
         try {

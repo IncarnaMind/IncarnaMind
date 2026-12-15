@@ -361,7 +361,7 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
       );
       expect(end.state).toBe("landed");
       expect(end.problem).toBeNull();
-      expect(end.reply).toBe("Done.");
+      expect(end.reply).toBe(`${pre}\n\nDone.`);
       expect(await readNoteTextblocks(env.core, mind.id)).toEqual(["Opening line.", writing]);
     }
   });
@@ -526,6 +526,9 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
           const msg = refusal(toolResult);
           expect(msg, sc.name).toContain(sc.tool);
           expect(msg, sc.name).toContain("did not run");
+          expect(msg, sc.name).toContain("kept in the reply");
+          expect(msg, sc.name).toContain("do not write it again");
+          expect(msg, sc.name).not.toContain("Try again.");
           expect(msg, sc.name).not.toContain("library/");
           expect(msg, sc.name).not.toContain("not found");
 
@@ -562,8 +565,10 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
           const end = await env.waitEnd(start);
 
           expect(end.state, sc.name).toBe("stopped");
+          expect(end.problem, sc.name).toBeNull();
           expect(end.applied, sc.name).toEqual([]);
-          expect(end.reply, sc.name).toBe("");
+          expect(end.reply, sc.name).toBe("Held paragraph.");
+          expect(end.reply, sc.name).not.toContain(notice);
           expect(await readNoteTextblocks(env.core, mind.id), sc.name).toEqual([]);
         }
       } finally {
