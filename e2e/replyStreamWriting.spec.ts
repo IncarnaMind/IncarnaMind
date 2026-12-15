@@ -66,7 +66,7 @@ async function closeActiveTab(window: Page): Promise<void> {
   const activeTab = window.locator(
     '[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]',
   );
-  await pointAndClick(window, activeTab.getByTestId("tab-close"));
+  await pointAndClick(window, activeTab.locator("..").getByTestId("tab-close"));
 }
 
 test("streams reply writing into the Note, persists across reopen, undoes in one step, and clears cleanly on Stop (#4392)", async () => {
