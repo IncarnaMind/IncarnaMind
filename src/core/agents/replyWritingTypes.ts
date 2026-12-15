@@ -38,11 +38,14 @@ export interface ReplyWritingTurn {
   activeCalls: readonly { tool: AgentToolName }[];
   readOnly: boolean;
   keptYours: boolean;
+  newerVersion: boolean;
 }
 
 export interface ReplySegment {
   readonly kind: "prose" | "writing";
   text: string;
+  /** Prose spoken after an unplaced writing whose failure was never delivered to the AI (#4392). */
+  afterUninformedFailure?: boolean;
 }
 
 export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
@@ -58,6 +61,9 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   readonly seenOwnIdsAtStart: ReadonlySet<string>;
   readonly segment: ReplySegment;
   segmentText: string;
+  segmentLength: number;
+  segmentPrefix: string;
+  segmentSuffix: string;
   chunks: string[];
   receivedSaid: boolean;
   started: boolean;
@@ -70,6 +76,7 @@ export interface TurnReplyWritingState {
   abortedInWriting: boolean;
   suppressEndReply: boolean;
   landingFailed: boolean;
+  uninformedFailure: boolean;
   pendingAiFailure: string | null;
   readonly segments: ReplySegment[];
   readonly fallbackReplies: string[];
@@ -85,6 +92,7 @@ export const emptyReplyWritingState = (): TurnReplyWritingState => ({
   abortedInWriting: false,
   suppressEndReply: false,
   landingFailed: false,
+  uninformedFailure: false,
   pendingAiFailure: null,
   segments: [],
   fallbackReplies: [],
@@ -93,6 +101,105 @@ export const emptyReplyWritingState = (): TurnReplyWritingState => ({
   seenOwnIds: new Set(),
   inFlight: new Set(),
 });
+
+/** Upper bound on draining pending reply-stream landings when a run ends or throws (#4392). */
+export const LANDING_DRAIN_MS = 8_000;
+
+/** Whether a failed call means the Note being edited was written by a newer IncarnaMind (#4392). */
+export function isNewerVersionWriteCall(
+  call: {
+    tool: AgentToolName;
+    writeProblem?: string | undefined;
+    effects: readonly { scope: { kind: string; mindId?: string } }[];
+  },
+  mindId: string,
+): boolean {
+  return (
+    call.writeProblem === "newer-version" &&
+    (call.tool === "propose_changes" ||
+      call.effects.some((each) => each.scope.kind === "mind" && each.scope.mindId === mindId))
+  );
+}
+
+/** Pending queued-turn completion registered while its reply writing finishes landing (#4392). */
+export interface PendingTurnEnd {
+  readonly done: Promise<void>;
+  forceFinish(): void;
+}
+
+/** Tracks an async queued-turn landing so it settles cleanly once or closes on drain timeout (#4392). */
+export function trackPendingTurnEnd(
+  pending: Set<PendingTurnEnd>,
+  work: Promise<void>,
+  onSettled: () => void,
+  onTimeout: () => void,
+): void {
+  let settled = false;
+  const entry: PendingTurnEnd = {
+    done: work.finally(() => {
+      pending.delete(entry);
+      if (settled) return;
+      settled = true;
+      onSettled();
+    }),
+    forceFinish: () => {
+      pending.delete(entry);
+      if (settled) return;
+      settled = true;
+      onTimeout();
+    },
+  };
+  pending.add(entry);
+}
+
+/**
+ * Waits for in-flight reply landings and pending queued-turn endings up to `limitMs` (or until
+ * `signal` aborts). On timeout/abort, runs `onTimeout` and closes any stuck pending turns (#4392).
+ */
+export async function drainPendingLandings(
+  allInFlight: ReadonlySet<Promise<void>>,
+  pendingEnds: ReadonlySet<PendingTurnEnd>,
+  onTimeout: () => void,
+  signal?: AbortSignal,
+  limitMs = LANDING_DRAIN_MS,
+): Promise<boolean> {
+  if (allInFlight.size === 0 && pendingEnds.size === 0) return true;
+  let settled = false;
+  const drain = (async () => {
+    while (allInFlight.size > 0 || pendingEnds.size > 0) {
+      if (allInFlight.size > 0) await Promise.all([...allInFlight]);
+      if (pendingEnds.size > 0) await Promise.all([...pendingEnds].map((each) => each.done));
+    }
+    settled = true;
+  })();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    await Promise.race([
+      drain,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, limitMs);
+        timer.unref?.();
+        if (signal) {
+          if (signal.aborted) {
+            resolve();
+            return;
+          }
+          onAbort = () => resolve();
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  }
+  if (!settled) {
+    onTimeout();
+    for (const each of [...pendingEnds]) each.forceFinish();
+  }
+  return settled;
+}
 
 const NO_FALLBACK_PROBLEMS: ReadonlySet<AgentProblem> = new Set([
   "not-found",

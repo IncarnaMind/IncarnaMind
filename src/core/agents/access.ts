@@ -1380,6 +1380,8 @@ export interface AgentAccess extends AgentPreloadAccess {
   readonly libraryDir?: string;
   /** Returns a one-line refusal pointing to the mirrored folder if `name` is withheld (#4392). */
   readonly withheldToolRefusal?: (name: string) => string | null;
+  /** Flushes any active reply-stream writing before MCP tool dispatch, even for unoffered tools (#4392). */
+  readonly beforeMcpToolCall?: () => Promise<void>;
   /**
    * The Folder a Note is in as the request from its conversation names it, with the parts its
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
@@ -3646,7 +3648,7 @@ export function createAgentAccess(
       if (writingFailure !== null) {
         throw new AgentRefusedError(
           "failed",
-          t("agents.propose.previousWritingNotPlaced", { reason: writingFailure }),
+          t("agents.propose.previousWritingNotPlaced", { reason: writingFailure, tool }),
         );
       }
     }
@@ -3861,7 +3863,9 @@ export function createAgentAccess(
         );
         record("failed", {
           problem: "failed",
-          ...(tool === "propose_changes" && { writeProblem: "failed" }),
+          ...((tool === "propose_changes" || tool === "start_writing") && {
+            writeProblem: "newer-version",
+          }),
           ...summaryField,
         });
         throw refused;
@@ -10681,6 +10685,7 @@ export function createAgentAccess(
     },
     ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
     ...(conversationFiles && conversationFilesAccessFields(grant)),
+    ...(conversationFiles && grant?.beforeToolCall && { beforeMcpToolCall: grant.beforeToolCall }),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;

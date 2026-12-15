@@ -66,6 +66,7 @@ import {
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
 import { acpStrayCall, bareNames, StrayRunError, shown } from "./sealedRunCalls";
+import { createStreamedPart } from "./streamedPartText";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
@@ -167,6 +168,7 @@ export interface AcpConversationRun {
   model?: string;
   modes?: { start?: string; hear(listener: (mode: string, restore?: boolean) => void): () => void };
   listModels?: boolean;
+  filesMode?: boolean;
   progress?(step: OwnAiProgress): void;
   started?(): void;
   signal: AbortSignal;
@@ -531,7 +533,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let denied = false;
     let replies: string[] = [];
     let reply = "";
-    let partText = "";
+    const part = createStreamedPart(run.filesMode);
     let resetPart = false;
     const queued: { id: string; prompt: OwnAiPrompt }[] = [];
     // Each call of the request as its updates merge it, until it ends: counted as it is kept (#3955),
@@ -633,7 +635,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       denied = false;
       replies = [];
       reply = "";
-      partText = "";
+      part.reset();
       kept.hold("reply", 0);
       kept.hold("partText", 0);
       kept.hold("replies", 0);
@@ -726,7 +728,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             holdReplies();
           }
           reply = "";
-          partText = "";
+          part.reset();
           kept.hold("reply", 0);
           kept.hold("partText", 0);
           resetPart = false;
@@ -1237,7 +1239,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const handleToolUpdate = (update: Record<string, unknown>, isChild: boolean) => {
-      if (!isChild && partText !== "") resetPart = true;
+      if (!isChild && part.text() !== "") resetPart = true;
       const callId = text(update.toolCallId);
       if (callId === "" || finished.has(callId)) return;
       const merged = asks.mergeToolCall(toolCalls.get(callId), update);
@@ -1384,7 +1386,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           replies.push(reply.trim());
           holdReplies();
           reply = "";
-          partText = "";
+          part.reset();
           kept.hold("reply", 0);
           kept.hold("partText", 0);
           resetPart = false;
@@ -1401,19 +1403,19 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           noteParentWake();
         }
         if (resetPart) {
-          partText = "";
+          part.reset();
           kept.hold("partText", 0);
           resetPart = false;
         }
-        partText = `${partText}${content.text}`;
-        if (partText.trim() !== "") {
-          reply = partText;
+        const step = part.append(content.text, substantive);
+        if (step) {
+          reply = step.text;
           kept.hold("reply", Buffer.byteLength(reply));
           kept.hold("partText", 0);
           if (substantive) helpers.onParentReply();
-          progress?.({ kind: "said", text: partText });
+          progress?.(step);
         } else {
-          kept.hold("partText", Buffer.byteLength(partText));
+          kept.hold("partText", Buffer.byteLength(part.text()));
         }
         return;
       }
