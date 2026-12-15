@@ -194,6 +194,8 @@ export const messages = {
     "{agent} tried to remove your additions, so they were kept and the notes weren’t rewritten.",
   "noteAsk.problem.local-mode": "{agent} stopped: “Keep everything on this computer” is on.",
   "noteAsk.problem.missing": "{agent} isn’t installed on this computer.",
+  "noteAsk.problem.newer-version":
+    "A newer IncarnaMind wrote this note. Update IncarnaMind to edit it.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
@@ -237,6 +239,8 @@ export const messages = {
     "{agent} can’t run here: a path on this computer has characters it can’t use.",
   "noteAsk.problem.update":
     "This version of {agent} can’t work in a note. Update it, then send it again.",
+  "noteAsk.problem.writing-in-reply":
+    "Couldn’t place the text in this note. Kept in the reply instead.",
   "noteAsk.queuedStub": "{count} queued",
   "noteAsk.readOnly": "{agent} may only read. Let it propose changes?",
   "noteAsk.renewed": "Started a new conversation: {agent} starts fresh after an update.",

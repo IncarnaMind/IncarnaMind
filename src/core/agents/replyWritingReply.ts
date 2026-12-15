@@ -110,7 +110,51 @@ export function stripWrittenSegments(reply: string, segments: readonly ReplySegm
   return removals.length === 0 ? raw : spliceRemovedRanges(raw, removals);
 }
 
-const NO_REPLY_PROBLEMS: ReadonlySet<string> = new Set(["read-only", "access", "local-mode"]);
+const NO_REPLY_PROBLEMS: ReadonlySet<string> = new Set(["access", "local-mode"]);
+
+function segmentReplyParts(segments: readonly ReplySegment[]): string[] {
+  const parts: string[] = [];
+  for (const seg of segments) {
+    if (seg.kind === "prose") {
+      const text = seg.text.trim();
+      if (text !== "") parts.push(text);
+    } else if (seg.fallback !== undefined && seg.fallback !== "") {
+      parts.push(seg.fallback);
+    }
+  }
+  return parts;
+}
+
+function mergeSegmentsWithStripped(segments: readonly ReplySegment[], stripped: string): string {
+  const parts = segmentReplyParts(segments);
+  if (stripped === "") return parts.join("\n\n");
+  if (parts.length === 0) return stripped;
+
+  const lastSeg = segments.at(-1);
+  if (lastSeg?.kind === "prose") {
+    const lastText = lastSeg.text.trim();
+    if (lastText !== "" && stripped.startsWith(lastText)) {
+      return [...parts.slice(0, -1), stripped].join("\n\n");
+    }
+  }
+
+  const proseParts = segments
+    .filter((seg) => seg.kind === "prose")
+    .map((seg) => seg.text.trim())
+    .filter((text) => text !== "");
+  let remainder = stripped;
+  for (const prose of proseParts) {
+    if (remainder === prose) {
+      remainder = "";
+      break;
+    }
+    if (remainder.startsWith(prose)) {
+      remainder = remainder.slice(prose.length).trimStart();
+    }
+  }
+  if (remainder === "") return parts.join("\n\n");
+  return `${parts.join("\n\n")}\n\n${remainder}`;
+}
 
 export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
   enabled: boolean,
@@ -120,12 +164,6 @@ export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
   outcomeState: NoteTurnEvent["state"],
   problem?: string | null,
 ): string {
-  const appendFallbacks = (base: string): string => {
-    const fallbacks = state?.fallbackReplies ?? [];
-    if (fallbacks.length === 0) return base;
-    const joined = fallbacks.join("\n\n");
-    return base === "" ? joined : `${base}\n\n${joined}`;
-  };
   const fallback =
     end.kind === "finished"
       ? end.reply.trim() || (outcomeState !== "landed" ? of.written.trim() : "")
@@ -133,29 +171,24 @@ export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
         ? ""
         : of.written.trim();
   if (!enabled || !state?.used) return fallback;
+  const joined = segmentReplyParts(state.segments).join("\n\n");
   if (
     state.abortedInWriting ||
-    state.landingFailed ||
+    state.endedInUnplacedWriting ||
     outcomeState === "stopped" ||
+    end.kind !== "finished" ||
     (problem != null && NO_REPLY_PROBLEMS.has(problem))
   ) {
-    const base =
-      problem === "read-only"
-        ? end.kind === "finished" && !state.abortedInWriting
-          ? stripWrittenSegments(end.reply, state.segments) || of.written.trim()
-          : ""
-        : of.written.trim();
-    return appendFallbacks(base);
-  }
-  if (end.kind !== "finished") {
-    return appendFallbacks(of.written.trim());
+    return joined;
   }
   const stripped = stripWrittenSegments(end.reply, state.segments);
-  if (state.endedInWriting || state.suppressEndReply) {
-    const base = stripped !== "" ? stripped : of.written.trim();
-    return appendFallbacks(base);
+  if (state.landingFailed || state.fallbackReplies.length > 0) {
+    return mergeSegmentsWithStripped(state.segments, stripped);
   }
-  return appendFallbacks(stripped || (outcomeState !== "landed" ? of.written.trim() : ""));
+  if (state.endedInWriting || state.suppressEndReply) {
+    return stripped !== "" ? stripped : joined;
+  }
+  return stripped || (outcomeState !== "landed" ? joined : "");
 }
 
 export function resolveEffectiveEnd<TTurn extends ReplyWritingTurn>(
@@ -166,11 +199,50 @@ export function resolveEffectiveEnd<TTurn extends ReplyWritingTurn>(
   hasLanded: boolean,
 ): OwnAiEnd {
   if (!enabled || !state?.used || end.kind !== "finished") return end;
-  if (state.landingFailed && !((of.readOnly || of.keptYours) && !hasLanded)) {
+  if (state.landingFailed && !((of.readOnly || of.keptYours || of.newerVersion) && !hasLanded)) {
     return { kind: "failed", reason: "other" };
   }
   const reply = resolveTurnReplyAfterWriting(enabled, state, of, end, "landed");
   return reply === end.reply ? end : { ...end, reply };
+}
+
+export function resolveTurnOutcome(
+  enabled: boolean,
+  state: TurnReplyWritingState | undefined,
+  outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">,
+): Pick<NoteTurnEvent, "state" | "problem" | "limit"> {
+  if (!enabled || !state?.used) return outcome;
+  if (outcome.state === "landed" && outcome.problem === null && state.fallbackReplies.length > 0) {
+    return { ...outcome, problem: "writing-in-reply" };
+  }
+  return outcome;
+}
+
+export function finalizeWritingTurn<TTurn extends ReplyWritingTurn>(
+  enabled: boolean,
+  state: TurnReplyWritingState | undefined,
+  of: TTurn,
+  end: OwnAiEnd,
+  hasLanded: boolean,
+  computeOutcome: (
+    effective: OwnAiEnd,
+    used: boolean,
+  ) => Pick<NoteTurnEvent, "state" | "problem" | "limit">,
+  defaultReply?: (outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">) => string,
+): { outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">; reply: string } {
+  const used = enabled && state?.used === true;
+  const effective = used ? resolveEffectiveEnd(enabled, state, of, end, hasLanded) : end;
+  const outcome = resolveTurnOutcome(enabled, state, computeOutcome(effective, used));
+  const reply = used
+    ? resolveTurnReplyAfterWriting(enabled, state, of, end, outcome.state, outcome.problem)
+    : defaultReply
+      ? defaultReply(outcome)
+      : end.kind === "finished"
+        ? end.reply.trim() || (outcome.state !== "landed" ? of.written.trim() : "")
+        : outcome.problem === "read-only"
+          ? ""
+          : of.written.trim();
+  return { outcome, reply };
 }
 
 export function recordLandedVersion<TTurn extends ReplyWritingTurn>(
@@ -188,26 +260,4 @@ export function recordLandedVersion<TTurn extends ReplyWritingTurn>(
     landedVersion: landed.version,
     landedSettled: landed.settled,
   });
-}
-
-export function nextWritingDelta<TTurn extends ReplyWritingTurn>(
-  entry: ActiveReplyWriting<TTurn>,
-  text: string,
-): string | null {
-  const prev = entry.segmentText;
-  if (prev === "") {
-    entry.segmentText = text;
-    return text;
-  }
-  if (text === prev) return null;
-  if (text.length > prev.length && text.startsWith(prev)) {
-    const delta = text.slice(prev.length);
-    entry.segmentText = text;
-    return delta;
-  }
-  const joined = entry.chunks.at(-1) ?? "";
-  const sep =
-    joined === "" ? "" : joined.endsWith("\n\n") ? "" : joined.endsWith("\n") ? "\n" : "\n\n";
-  entry.segmentText = text;
-  return `${sep}${text}`;
 }

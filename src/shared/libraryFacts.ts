@@ -36,15 +36,70 @@ export const isLibraryDocumentId = (documentId: string): boolean =>
   documentId === GRANT_LIBRARY_FACTS ||
   documentId.startsWith(`${LIBRARY_FACTS}:`);
 
+class LazyLibraryVersions extends Map<string, string> {
+  private resolved = false;
+  constructor(
+    entries: Iterable<readonly [string, string]>,
+    private readonly resolve: () => string | null | undefined,
+  ) {
+    super(entries);
+  }
+  private ensure(): void {
+    if (this.resolved) return;
+    this.resolved = true;
+    const version = this.resolve();
+    if (version != null) super.set(LIBRARY_FACTS, version);
+  }
+  override get(key: string): string | undefined {
+    if (key === LIBRARY_FACTS) this.ensure();
+    return super.get(key);
+  }
+  override has(key: string): boolean {
+    if (key === LIBRARY_FACTS) this.ensure();
+    return super.has(key);
+  }
+  override get size(): number {
+    this.ensure();
+    return super.size;
+  }
+  override [Symbol.iterator](): MapIterator<[string, string]> {
+    this.ensure();
+    return super[Symbol.iterator]();
+  }
+  override entries(): MapIterator<[string, string]> {
+    this.ensure();
+    return super.entries();
+  }
+  override keys(): MapIterator<string> {
+    this.ensure();
+    return super.keys();
+  }
+  override values(): MapIterator<string> {
+    this.ensure();
+    return super.values();
+  }
+  override forEach(
+    callbackfn: (value: string, key: string, map: Map<string, string>) => void,
+    thisArg?: unknown,
+  ): void {
+    this.ensure();
+    super.forEach(callbackfn, thisArg);
+  }
+}
+
 /** Live Document versions with the Library lists' version beside them, for any reader of checks (#2525). */
 export function versionsWithLibrary(
   documents: readonly { id: string; contentHash: string }[] | ReadonlyMap<string, string>,
-  libraryVersion: string | null | undefined,
+  libraryVersion: string | (() => string | null | undefined) | null | undefined,
 ): Map<string, string> {
-  const versions =
+  const entries: Iterable<readonly [string, string]> =
     "get" in documents
-      ? new Map(documents)
-      : new Map(documents.map((document) => [document.id, document.contentHash] as const));
+      ? documents
+      : documents.map((document) => [document.id, document.contentHash] as const);
+  if (typeof libraryVersion === "function") {
+    return new LazyLibraryVersions(entries, libraryVersion);
+  }
+  const versions = new Map(entries);
   if (libraryVersion != null) versions.set(LIBRARY_FACTS, libraryVersion);
   return versions;
 }

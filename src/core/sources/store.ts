@@ -23,15 +23,8 @@ interface FoundRow {
 
 const VERSIONS: readonly SourceVersion[] = ["published", "accepted", "submitted"];
 
-/** Where a live Document Find sources added came from; null for any other. */
-export function foundSourceOf(db: Database, documentId: string): DocumentFoundSource | null {
-  const row = db.get<FoundRow>(
-    `SELECT provider, provider_name, address, licence, version, version_date, fetched_at
-     FROM found_sources
-     WHERE document_id = ? AND deleted_at IS NULL`,
-    [documentId],
-  );
-  if (!row || row.fetched_at === null) return null;
+function toFoundSource(row: FoundRow): DocumentFoundSource | null {
+  if (row.fetched_at === null) return null;
   return {
     provider: { id: row.provider, name: row.provider_name },
     address: row.address ?? "",
@@ -40,6 +33,44 @@ export function foundSourceOf(db: Database, documentId: string): DocumentFoundSo
     versionDate: row.version_date,
     fetchedAt: row.fetched_at,
   };
+}
+
+/** Where a live Document Find sources added came from; null for any other. */
+export function foundSourceOf(db: Database, documentId: string): DocumentFoundSource | null {
+  const row = db.get<FoundRow>(
+    `SELECT provider, provider_name, address, licence, version, version_date, fetched_at
+     FROM found_sources
+     WHERE document_id = ? AND deleted_at IS NULL`,
+    [documentId],
+  );
+  return row ? toFoundSource(row) : null;
+}
+
+/** Live found-source rows keyed by Document id, in one query (`documentIds` null loads all). */
+export function foundSourcesOfDocuments(
+  db: Database,
+  documentIds: readonly string[] | null,
+): Map<string, DocumentFoundSource | null> {
+  if (documentIds !== null && documentIds.length === 0) return new Map();
+  const rows =
+    documentIds === null
+      ? db.all<FoundRow & { document_id: string }>(
+          `SELECT document_id, provider, provider_name, address, licence, version, version_date, fetched_at
+           FROM found_sources
+           WHERE document_id IS NOT NULL AND deleted_at IS NULL ORDER BY rowid`,
+        )
+      : db.all<FoundRow & { document_id: string }>(
+          `SELECT document_id, provider, provider_name, address, licence, version, version_date, fetched_at
+           FROM found_sources
+           WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
+           ORDER BY rowid`,
+          [JSON.stringify(documentIds)],
+        );
+  const byDocument = new Map<string, DocumentFoundSource | null>();
+  for (const row of rows) {
+    if (!byDocument.has(row.document_id)) byDocument.set(row.document_id, toFoundSource(row));
+  }
+  return byDocument;
 }
 
 export interface FoundSourceRow {
