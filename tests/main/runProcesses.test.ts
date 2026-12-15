@@ -3,9 +3,9 @@
  * still running as it was seen is ever signalled, and what a crash left running ends at the next
  * start.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -348,4 +348,405 @@ describe("what a run left running when IncarnaMind crashed", () => {
     }
     expect(events).toEqual(["pause", "resume", "pause", "end"]);
   });
+
+  // protects=an idle paused warm session with only fixed children runs one /bin/ps look per 30 s and no more, and reverts to 30 s after 5 stable 2 s looks when a change settles (#4184); fails_when=idle polling runs faster than 30 s or fails to detect a slow-look change
+  it.skipIf(process.platform === "win32")(
+    "polls an idle paused session with fixed children once per 30 s, and returns to 2 s on changes until 5 stable looks",
+    async () => {
+      vi.useFakeTimers();
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        detached: true,
+        stdio: "ignore",
+      });
+      const pid = child.pid ?? 0;
+      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+      let currentRows: ProcessRow[] = [
+        row(pid, process.pid, pid, "Mon Dec 14 10:00:00 2026"),
+        row(pid + 1000, pid, pid, "Mon Dec 14 10:00:00 2026"),
+      ];
+      let polls = 0;
+      const list = async (): Promise<ProcessRow[]> => {
+        polls += 1;
+        return currentRows;
+      };
+      try {
+        const tree = wholeTree(child, closed, undefined, list);
+        await Promise.resolve();
+        expect(polls).toBe(1);
+
+        // First pause at open records fixed children as baseline: slow 30 s look only.
+        tree.pause();
+        await Promise.resolve();
+        const afterOpenPause = polls;
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(polls).toBe(afterOpenPause + 4);
+
+        // Active turn leaves only the same fixed child: back to 30 s slow look immediately.
+        tree.resume();
+        await Promise.resolve();
+        tree.pause();
+        await Promise.resolve();
+        const afterQuietTurn = polls;
+        await vi.advanceTimersByTimeAsync(90_000);
+        expect(polls).toBe(afterQuietTurn + 3);
+
+        // Active turn leaves a new background process: 2 s looks until 5 identical looks in a row, then 30 s.
+        tree.resume();
+        await Promise.resolve();
+        currentRows = [
+          ...currentRows,
+          row(pid + 2000, pid, pid + 2000, "Mon Dec 14 10:05:00 2026"),
+        ];
+        tree.pause();
+        await Promise.resolve();
+        const afterBusyPause = polls;
+        // Look 1 was the pause look; looks 2..5 happen at 2, 4, 6, 8 s (4 more looks), then 30 s slow mode.
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect(polls).toBe(afterBusyPause + 4);
+        // No 2 s looks fire after settling; next slow look arrives 30 s after the 5th look.
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(polls).toBe(afterBusyPause + 4);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(polls).toBe(afterBusyPause + 4 + 1);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(polls).toBe(afterBusyPause + 4 + 2);
+
+        // A change discovered by a slow look brings 2 s looks back, and another change resets the 5-look count.
+        currentRows = [
+          ...currentRows,
+          row(pid + 3000, pid + 2000, pid + 3000, "Mon Dec 14 10:07:00 2026"),
+        ];
+        await vi.advanceTimersByTimeAsync(30_000);
+        const afterSlowChange = polls;
+        expect(afterSlowChange).toBe(afterBusyPause + 4 + 3);
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(polls).toBe(afterSlowChange + 2);
+        currentRows = currentRows.filter((each) => each.pid !== pid + 2000);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(polls).toBe(afterSlowChange + 3);
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect(polls).toBe(afterSlowChange + 7);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(polls).toBe(afterSlowChange + 7);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(polls).toBe(afterSlowChange + 8);
+      } finally {
+        vi.useRealTimers();
+        if (alive(pid)) process.kill(pid, "SIGKILL");
+      }
+    },
+  );
+});
+
+const readPidFile = async (path: string, timeoutMs = 15_000): Promise<number> => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (existsSync(path)) {
+      const raw = readFileSync(path, "utf8").trim();
+      const parsed = Number(raw);
+      if (Number.isInteger(parsed) && parsed > 1) return parsed;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Timed out waiting for pid file ${path}`);
+};
+
+const waitUntilDead = async (pid: number, timeoutMs = 10_000): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline && alive(pid)) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+};
+
+const pgidOf = (pid: number): number =>
+  Number(
+    execFileSync("/bin/ps", ["-o", "pgid=", "-p", String(pid)], {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+    }).trim(),
+  );
+
+const copyRecordFolder = async (from: string): Promise<string> => {
+  const copy = await mkdtemp(join(tmpdir(), "own-ai-crash-copy-"));
+  for (const name of await readdir(from)) {
+    if (name.endsWith(".json")) await copyFile(join(from, name), join(copy, name));
+  }
+  return copy;
+};
+
+const realPsList = (): Promise<ProcessRow[] | null> =>
+  new Promise((resolve) => {
+    execFile(
+      "/bin/ps",
+      ["-axo", "pid=,ppid=,pgid=,lstart="],
+      { maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } },
+      (error, out) => {
+        if (error) {
+          resolve(null);
+          return;
+        }
+        resolve(
+          out.split("\n").flatMap((line) => {
+            const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*\S)\s*$/.exec(line);
+            if (!match) return [];
+            const [, pid, ppid, pgid, started = ""] = match;
+            return [{ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), started }];
+          }),
+        );
+      },
+    );
+  });
+
+const killPidSafely = (pid: number | undefined): void => {
+  if (!pid || pid <= 1) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // Already exited.
+  }
+};
+
+describe("paused warm session tracks delayed and detached descendants (#4184)", () => {
+  const shapeOneCases = [
+    { bState: "alive", ending: "end" },
+    { bState: "gone", ending: "end" },
+    { bState: "alive", ending: "crash" },
+    { bState: "gone", ending: "crash" },
+  ] as const;
+
+  for (const { bState, ending } of shapeOneCases) {
+    // protects=a background command started during a turn that spawns a setsid grandchild after pause is still ended on end() and after a crash whether its parent exited or stayed alive (#4184); fails_when=pausing stops watching the new background process and misses the detached grandchild
+    it.skipIf(process.platform === "win32")(
+      `shape 1 (setsid grandchild after pause): B ${bState}, ${ending}() ends G`,
+      async () => {
+        const work = await mkdtemp(join(tmpdir(), "own-ai-shape1-"));
+        const folder = join(work, "records");
+        const bPidFile = join(work, "b.pid");
+        const gPidFile = join(work, "g.pid");
+        const bHoldMs = bState === "alive" ? 25_000 : 3_500;
+        const helperScript = `
+const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+process.stdin.setEncoding("utf8");
+process.stdin.once("data", () => {
+  const b = spawn(process.execPath, ["-e", \`
+    const { spawn } = require("node:child_process");
+    const { writeFileSync } = require("node:fs");
+    writeFileSync(\${JSON.stringify(process.argv[1])}, String(process.pid));
+    setTimeout(() => {
+      const g = spawn("sleep", ["1000"], { detached: true, stdio: "ignore" });
+      writeFileSync(\${JSON.stringify(process.argv[2])}, String(g.pid));
+      g.unref();
+      setTimeout(() => process.exit(0), \${Number(process.argv[3])});
+    }, 2200);
+  \`], { stdio: "ignore" });
+  b.unref();
+});
+setInterval(() => {}, 1000);
+`;
+        const child = spawn(
+          process.execPath,
+          ["-e", helperScript, bPidFile, gPidFile, String(bHoldMs)],
+          { detached: true, stdio: ["pipe", "ignore", "ignore"] },
+        );
+        const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+        let bPid = 0;
+        let gPid = 0;
+        let crashFolder: string | null = null;
+        try {
+          const tree = wholeTree(child, closed, folder);
+          // Wait for initial look at open, then perform the open-time baseline pause.
+          await vi.waitFor(() => {
+            expect(existsSync(join(folder, `${child.pid}.json`))).toBe(true);
+          });
+          tree.pause();
+          await new Promise((resolve) => setTimeout(resolve, 400));
+
+          // Turn starts: spawn B (which will start detached G 2.2 s later), then pause at ~0.4 s.
+          tree.resume();
+          child.stdin?.write("go\n");
+          bPid = await readPidFile(bPidFile);
+          expect(alive(bPid)).toBe(true);
+          expect(existsSync(gPidFile)).toBe(false);
+          tree.pause();
+
+          // Wait for G to appear after pause, and confirm G leads its own session/group.
+          gPid = await readPidFile(gPidFile);
+          expect(alive(gPid)).toBe(true);
+          expect(pgidOf(gPid)).toBe(gPid);
+
+          if (bState === "gone") {
+            await waitUntilDead(bPid, 10_000);
+            expect(alive(bPid)).toBe(false);
+            await new Promise((resolve) => setTimeout(resolve, 400));
+          } else {
+            // Give the 2 s fast look time to capture G while B is still alive.
+            await new Promise((resolve) => setTimeout(resolve, 3_000));
+            expect(alive(bPid)).toBe(true);
+          }
+          expect(alive(gPid)).toBe(true);
+
+          if (ending === "end") {
+            tree.end();
+          } else {
+            crashFolder = await copyRecordFolder(folder);
+            await endLeftRuns(crashFolder);
+          }
+          await waitUntilDead(gPid, 8_000);
+          expect(alive(gPid)).toBe(false);
+        } finally {
+          killPidSafely(gPid);
+          killPidSafely(bPid);
+          killPidSafely(child.pid);
+          if (crashFolder) await rm(crashFolder, { recursive: true, force: true });
+          await rm(work, { recursive: true, force: true });
+        }
+      },
+      30_000,
+    );
+  }
+
+  // protects=a background shell leading its own process group that starts a plain background child after pause and exits still has that child ended by end() (#4184); fails_when=pausing stops watching the new background shell and end() misses its reparented child
+  it.skipIf(process.platform === "win32")(
+    "shape 2 (group-leading background shell spawns plain sleep after pause and exits): end() ends G",
+    async () => {
+      const work = await mkdtemp(join(tmpdir(), "own-ai-shape2-"));
+      const folder = join(work, "records");
+      const bPidFile = join(work, "b.pid");
+      const gPidFile = join(work, "g.pid");
+      const shellCmd = `echo $$ > "${bPidFile}"; sleep 2.2; sleep 1000 </dev/null >/dev/null 2>&1 & echo $! > "${gPidFile}"; sleep 3.5`;
+      const helperScript = `
+const { spawn } = require("node:child_process");
+process.stdin.setEncoding("utf8");
+process.stdin.once("data", () => {
+  const b = spawn("/bin/sh", ["-c", process.argv[1]], { detached: true, stdio: "ignore" });
+  b.unref();
+});
+setInterval(() => {}, 1000);
+`;
+      const child = spawn(process.execPath, ["-e", helperScript, shellCmd], {
+        detached: true,
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+      let bPid = 0;
+      let gPid = 0;
+      try {
+        const tree = wholeTree(child, closed, folder);
+        await vi.waitFor(() => {
+          expect(existsSync(join(folder, `${child.pid}.json`))).toBe(true);
+        });
+        tree.pause();
+        await new Promise((resolve) => setTimeout(resolve, 400));
+
+        tree.resume();
+        child.stdin?.write("go\n");
+        bPid = await readPidFile(bPidFile);
+        expect(alive(bPid)).toBe(true);
+        expect(pgidOf(bPid)).toBe(bPid);
+        expect(existsSync(gPidFile)).toBe(false);
+        tree.pause();
+
+        gPid = await readPidFile(gPidFile);
+        expect(alive(gPid)).toBe(true);
+        expect(pgidOf(gPid)).toBe(bPid);
+
+        await waitUntilDead(bPid, 10_000);
+        expect(alive(bPid)).toBe(false);
+        expect(alive(gPid)).toBe(true);
+
+        tree.end();
+        await waitUntilDead(gPid, 8_000);
+        expect(alive(gPid)).toBe(false);
+      } finally {
+        killPidSafely(gPid);
+        killPidSafely(bPid);
+        killPidSafely(child.pid);
+        await rm(work, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+  // protects=a command started between an in-flight look's snapshot and pause() is still recorded by pause()'s own follow-up look so a crash ends it (#4184); fails_when=the in-flight guard drops pause()'s look
+  it.skipIf(process.platform === "win32")(
+    "records a command started between an in-flight look and pause() so a crash ends it",
+    async () => {
+      const work = await mkdtemp(join(tmpdir(), "own-ai-inflight-"));
+      const folder = join(work, "records");
+      const cPidFile = join(work, "c.pid");
+      const helperScript = `
+const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+process.stdin.setEncoding("utf8");
+process.stdin.once("data", () => {
+  const c = spawn("sleep", ["1000"], { detached: true, stdio: "ignore" });
+  writeFileSync(process.argv[1], String(c.pid));
+  c.unref();
+});
+setInterval(() => {}, 1000);
+`;
+      const child = spawn(process.execPath, ["-e", helperScript, cPidFile], {
+        detached: true,
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+      let cPid = 0;
+      let crashFolder: string | null = null;
+      let holdNext = false;
+      let markHeld = () => {};
+      let releaseHeld = () => {};
+      const held = new Promise<void>((resolve) => {
+        markHeld = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        releaseHeld = resolve;
+      });
+      const list = async (): Promise<ProcessRow[] | null> => {
+        const snapshot = await realPsList();
+        if (holdNext) {
+          holdNext = false;
+          markHeld();
+          await released;
+        }
+        return snapshot;
+      };
+      try {
+        const tree = wholeTree(child, closed, folder, list);
+        await vi.waitFor(() => {
+          expect(existsSync(join(folder, `${child.pid}.json`))).toBe(true);
+        });
+        tree.pause();
+        await new Promise((resolve) => setTimeout(resolve, 400));
+
+        // Hold resume()'s look in flight after its /bin/ps snapshot, spawn C, then call pause().
+        holdNext = true;
+        tree.resume();
+        await held;
+
+        child.stdin?.write("go\n");
+        cPid = await readPidFile(cPidFile);
+        expect(alive(cPid)).toBe(true);
+        expect(pgidOf(cPid)).toBe(cPid);
+
+        // pause() arrives while the earlier look is still in flight; its own look must run right after.
+        tree.pause();
+        releaseHeld();
+
+        // Allow pause()'s follow-up look and async record write to finish (well under the 2 s timer).
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        crashFolder = await copyRecordFolder(folder);
+        await endLeftRuns(crashFolder);
+        await waitUntilDead(cPid, 8_000);
+        expect(alive(cPid)).toBe(false);
+      } finally {
+        releaseHeld();
+        killPidSafely(cPid);
+        killPidSafely(child.pid);
+        if (crashFolder) await rm(crashFolder, { recursive: true, force: true });
+        await rm(work, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 });

@@ -1,7 +1,8 @@
 /**
  * Tracks and ends the whole process tree of an own-AI command run (#3653), including detached
  * descendants that lead their own process groups, and cleans up records left by a crash or forced
- * quit. Persistent warm sessions pause periodic `/bin/ps` polling while idle between turns.
+ * quit. Persistent warm sessions slow periodic `/bin/ps` polling to 30 s while idle between turns,
+ * speeding back up to 2 s whenever a new or changed descendant appears until it settles.
  */
 import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { rm } from "node:fs/promises";
@@ -12,12 +13,10 @@ import {
   listProcessRecordNames,
   readProcessRecord,
 } from "./agentProcessRecords";
+import { createPausedCadence, TREE_EVERY_MS } from "./processTreeCadence";
 
 /** How long a run asked to end may take to end what it started, before all of it is killed. */
 const END_GRACE_MS = 2_000;
-
-/** How often the processes a run with its own tools started are looked up while it runs. */
-const TREE_EVERY_MS = 2_000;
 
 /** A process as `ps` lists it: its id, parent and group, and when it started. */
 export type ProcessRow = { pid: number; ppid: number; pgid: number; started: string };
@@ -194,46 +193,94 @@ export function wholeTree(
     if (sync) records.noteSync([...seen.values()]);
     else if (seen.size !== before) records.note([...seen.values()]);
   };
+  const cadence = createPausedCadence();
   let inFlight = false;
   let ending = false;
-  const look = async () => {
-    if (!posix || inFlight || ending) return;
-    inFlight = true;
-    try {
-      const rows = await list();
-      if (!ending && rows !== null) seeIn(rows);
-    } finally {
-      inFlight = false;
-    }
-  };
+  let paused = false;
+  let pendingLook: "active" | "pause" | null = null;
   let watch: ReturnType<typeof setInterval> | null = null;
+  let watchEvery: number | null = null;
   const stopWatch = () => {
     if (watch === null) return;
     clearInterval(watch);
     watch = null;
+    watchEvery = null;
   };
-  const startWatch = () => {
-    if (ending || watch !== null || !posix || !running()) return;
-    watch = setInterval(() => void look(), TREE_EVERY_MS);
+  const scheduleWatch = (everyMs: number) => {
+    if (ending || !posix || !running()) return;
+    if (watch !== null && watchEvery === everyMs) return;
+    stopWatch();
+    watchEvery = everyMs;
+    watch = setInterval(() => void look("tick"), everyMs);
     watch.unref?.();
   };
-  void closed.then(stopWatch);
-  void look();
-  startWatch();
+  const liveOf = (rows: readonly ProcessRow[] | null): Set<string> | null =>
+    rows === null || pid === undefined
+      ? null
+      : new Set(treeIn(rows, pid).map((each) => `${each.pid}:${each.started}`));
+  const look = async (kind: "active" | "pause" | "tick") => {
+    if (!posix || pid === undefined || inFlight || ending) return;
+    inFlight = true;
+    try {
+      const rows = await list();
+      if (ending) return;
+      if (rows !== null) seeIn(rows);
+      const live = liveOf(rows);
+      if (paused) {
+        if (pendingLook === "pause") {
+          if (live !== null) cadence.recordOpenBaseline(live);
+        } else if (kind === "pause") {
+          scheduleWatch(cadence.onPauseLook(live));
+        } else {
+          const nextEvery = cadence.onPausedTick(live);
+          if (nextEvery !== null) scheduleWatch(nextEvery);
+        }
+      } else if (live !== null) {
+        cadence.recordOpenBaseline(live);
+      }
+    } finally {
+      inFlight = false;
+      if (!ending && pendingLook !== null && running()) {
+        const next = pendingLook;
+        pendingLook = null;
+        void look(next);
+      }
+    }
+  };
+  void closed.then(() => {
+    pendingLook = null;
+    stopWatch();
+  });
+  void look("active");
+  scheduleWatch(TREE_EVERY_MS);
   return {
     pause(): void {
-      if (watch === null) return;
+      if (paused) return;
+      paused = true;
+      cadence.onPause();
       stopWatch();
-      if (!ending && running()) void look();
+      if (ending || !posix || !running()) return;
+      if (inFlight) pendingLook = "pause";
+      else {
+        pendingLook = null;
+        void look("pause");
+      }
     },
     resume(): void {
       if (ending || !running()) return;
-      void look();
-      startWatch();
+      paused = false;
+      cadence.onResume();
+      scheduleWatch(TREE_EVERY_MS);
+      if (inFlight) pendingLook = "active";
+      else {
+        pendingLook = null;
+        void look("active");
+      }
     },
     end(): void {
       if (ending) return;
       ending = true;
+      pendingLook = null;
       stopWatch();
       if (!posix || pid === undefined) {
         stopProcessTree(child);
