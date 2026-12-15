@@ -362,4 +362,88 @@ describe("Same sentence said before start_writing and then written (#4392 box 6)
     expect(await readNoteTextblocks(env.core, hostMind.id)).toEqual(["Host opening."]);
     expect(await readNoteTextblocks(env.core, targetMind.id)).toEqual(["Other opening.", sentence]);
   });
+
+  // protects=a request whose last act is a writing with no closing words ends on the change card without any app-composed closing line: the kept reply (live and persisted) holds only words the AI itself said, nothing of ours and nothing of the written text (#4392 comment 7722210372); fails_when=the app composes a closing line, leaks written text into the reply, or omits the change card
+  it("ends on the change card with only the AI's own words when a request finishes in a writing", async () => {
+    const scenarios = [
+      {
+        name: "no words before or after writing",
+        preSaid: [] as string[],
+        written: "First summary paragraph.\n\nSecond summary paragraph.",
+        expectedReply: "",
+      },
+      {
+        name: "progress lines before writing, no words after",
+        preSaid: ["Reading the remaining interviews.", "Comparing the figures across them."],
+        written: "First summary paragraph.\n\nSecond summary paragraph.",
+        expectedReply: "Reading the remaining interviews.\n\nComparing the figures across them.",
+      },
+    ];
+
+    let active = scenarios[0];
+    const env = await setupEnv(async (agent, request) => {
+      const scenario = active;
+      if (!scenario) throw new Error("Missing scenario");
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      for (const line of scenario.preSaid) {
+        request.progress?.({ kind: "said", text: line });
+      }
+      structured(
+        await agent.callTool({
+          name: "start_writing",
+          arguments: { mindId, paragraph: "¶1+", version: read.version },
+        }),
+      );
+      request.progress?.({ kind: "said", text: scenario.written });
+      const finalReply = [...scenario.preSaid, scenario.written].join("\n\n");
+      return { kind: "finished", reply: finalReply };
+    });
+
+    for (const scenario of scenarios) {
+      active = scenario;
+      const mind = await env.core.createMind({ title: scenario.name, folderId: env.folder.id });
+      const client = await connectToMind(env.core, mind.id);
+      await writeMind(client, [note("Opening line.")]);
+      await client.settled();
+      client.doc.destroy();
+
+      const started = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Summarise the interviews.",
+      });
+      const end = await env.waitEnd(started);
+
+      expect(end.state, scenario.name).toBe("landed");
+      expect(end.problem, scenario.name).toBeNull();
+      expect(end.reply, scenario.name).toBe(scenario.expectedReply);
+      expect(end.noteChanges, scenario.name).toEqual([
+        expect.objectContaining({
+          mindId: mind.id,
+          added: 2,
+          waiting: 0,
+        }),
+      ]);
+      expect(await readNoteTextblocks(env.core, mind.id), scenario.name).toEqual([
+        "Opening line.",
+        "First summary paragraph.",
+        "Second summary paragraph.",
+      ]);
+
+      const conversationId = started.kind === "started" ? started.conversationId : "";
+      const storedTurns = await env.core.noteConversation(conversationId);
+      const storedTurn = storedTurns.find((each) => each.id === end.turnId);
+      expect(storedTurn?.reply, scenario.name).toBe(scenario.expectedReply);
+      expect(storedTurn?.noteChanges, scenario.name).toEqual([
+        expect.objectContaining({
+          mindId: mind.id,
+          added: 2,
+          waiting: 0,
+        }),
+      ]);
+    }
+  });
 });
