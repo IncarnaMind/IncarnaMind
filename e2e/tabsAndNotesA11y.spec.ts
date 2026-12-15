@@ -289,19 +289,22 @@ for (const language of ["en", "zh-CN"] as const) {
       await newMind(window);
       await nameMind(window, names.c);
 
-      await expect(window.getByRole("tablist", { name: names.group })).toBeVisible();
+      const groupStrip = window
+        .locator('[data-testid="tab-strip"]')
+        .filter({ has: window.getByRole("tablist", { name: names.group }) });
+      await expect(groupStrip).toBeVisible();
 
       // Pin tab A via right-click menu.
-      const tabA = window.getByRole("tab", { name: names.a, exact: true });
+      const tabA = groupStrip.getByRole("tab", { name: names.a, exact: true });
       await pointAndClick(window, tabA, { button: "right" });
       await pointAndClick(window, window.getByTestId("tab.pin"));
       await expect(tabA).toHaveAttribute("data-pinned", "true");
       await expect(tabA.locator("..").getByTestId("tab-unpin")).toBeVisible();
 
       // Keyboard walk on tabs: roving tabindex, ArrowLeft/ArrowRight/Home/End, Shift+F10 menu, F2 rename.
-      const activeTab = window.locator('[role="tab"][aria-selected="true"]');
+      const activeTab = groupStrip.locator('[role="tab"][aria-selected="true"]');
       await activeTab.focus();
-      await expect(window.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+      await expect(groupStrip.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
       await window.keyboard.press("End");
       await expect(activeTab).toHaveAccessibleName(names.c);
       await expect(activeTab).toBeFocused();
@@ -322,7 +325,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // F2 renames tab B in place: rename input sits outside role="tab" (no nested-interactive).
       await window.keyboard.press("F2");
-      const renameField = window.getByTestId("tab-rename");
+      const renameField = groupStrip.getByTestId("tab-rename");
       await expect(renameField).toBeFocused();
       await expectValidA11yTree(window, `${language}:tab-renaming`);
       await renameField.fill(names.bRenamed);
@@ -332,16 +335,15 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // Start live recording: timer sits outside role="tab", aria-live="off", discoverable via aria-describedby.
       await recordMeeting(window);
-      const timer = window.getByTestId("mind-tab-time");
+      const recSlot = groupStrip.locator('[data-tab-slot]:has([data-testid="mind-tab-recording"])');
+      const recTab = recSlot.locator('[data-testid="mind-tab"]');
+      const timer = recSlot.getByTestId("mind-tab-time");
       await expect(timer).toBeVisible({ timeout: 10_000 });
       await expect(timer).toHaveAttribute("role", "timer");
       await expect(timer).toHaveAttribute("aria-live", "off");
       await expect(timer).toHaveAttribute(
         "aria-label",
         new RegExp(`^${names.recordingWord} \\d+:\\d\\d$`),
-      );
-      const recTab = window.locator(
-        '[data-testid="mind-tab"]:has([data-testid="mind-tab-recording"])',
       );
       const recTabId = (await recTab.getAttribute("id")) ?? "";
       const timerId = (await timer.getAttribute("id")) ?? "";
@@ -352,7 +354,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await expectValidA11yTree(window, `${language}:tabs-active-recording`);
 
       // Switch to another tab so the recording tab is inactive while still ticking.
-      await pointAndClick(window, window.getByRole("tab", { name: names.bRenamed, exact: true }));
+      await pointAndClick(
+        window,
+        groupStrip.getByRole("tab", { name: names.bRenamed, exact: true }),
+      );
       await expect(recTab).toHaveAttribute("aria-selected", "false");
       const inactiveDesc = await axDescriptionOf(window, recTabId);
       expect(inactiveDesc).toMatch(new RegExp(`${names.recordingWord} \\d+:\\d\\d`));
@@ -403,7 +408,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await tabA.locator("..").getByTestId("tab-unpin").click();
       await expect(tabA).not.toHaveAttribute("data-pinned");
       await tabA.locator("..").getByTestId("tab-close").click();
-      await expect(window.getByRole("tab", { name: names.a, exact: true })).toHaveCount(0);
+      await expect(groupStrip.getByRole("tab", { name: names.a, exact: true })).toHaveCount(0);
     } finally {
       await app.close();
       await removeDataFolder(dataDir);
