@@ -10,9 +10,15 @@ import type { OwnAiProgress } from "./ownAiProgress";
 import { FILE_READ_EVENT_CLIENTS, type RunReadTracker } from "./readCoverage";
 
 export {
-  type ConversationFilesTurnHooks,
+  clearMindConversationFiles,
+  clearPairingAfterStop,
   clearPairingConversationFiles,
+  clearPairingFilesWithRetry,
   conversationFilesCleanup,
+} from "./conversationFilesCleanup";
+export {
+  type ConversationFilesCleaner,
+  type ConversationFilesTurnHooks,
   conversationInstructions,
   conversationPrompt,
   previewTurnReply,
@@ -54,7 +60,11 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
   const byTurn = new WeakMap<TTurn, TurnFileReadState>();
   const mirrored = new Map<
     string,
-    { step: Extract<NoteStep, { kind: "call" }>; of: TTurn; target: ConversationFileLookup }
+    {
+      step: Extract<NoteStep, { kind: "call" | "libraryIndex" }>;
+      of: TTurn;
+      target: ConversationFileLookup;
+    }
   >();
 
   const stateOf = (of: TTurn): TurnFileReadState => {
@@ -73,7 +83,9 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
     });
   };
 
-  const buildCallStep = (target: ConversationFileLookup): Extract<NoteStep, { kind: "call" }> => {
+  const buildMirroredStep = (
+    target: ConversationFileLookup,
+  ): Extract<NoteStep, { kind: "call" | "libraryIndex" }> => {
     if (target.kind === "document") {
       return {
         kind: "call",
@@ -93,7 +105,7 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
         going: true,
       };
     }
-    return { kind: "call", tool: "list_sorting", summary: "", going: true };
+    return { kind: "libraryIndex", going: true };
   };
 
   return {
@@ -127,17 +139,17 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
       }
       let entry = existing;
       if (!entry) {
-        const callStep = buildCallStep(target);
+        const mappedStep = buildMirroredStep(target);
         const priorOwn = deps.ownSteps.get(step.id);
         if (priorOwn) {
           const idx = priorOwn.of.steps.indexOf(priorOwn.step);
-          if (idx >= 0) priorOwn.of.steps[idx] = callStep;
-          else priorOwn.of.steps.push(callStep);
+          if (idx >= 0) priorOwn.of.steps[idx] = mappedStep;
+          else priorOwn.of.steps.push(mappedStep);
           deps.ownSteps.delete(step.id);
-          entry = { step: callStep, of: priorOwn.of, target };
+          entry = { step: mappedStep, of: priorOwn.of, target };
         } else {
-          now.steps.push(callStep);
-          entry = { step: callStep, of: now, target };
+          now.steps.push(mappedStep);
+          entry = { step: mappedStep, of: now, target };
         }
         mirrored.set(step.id, entry);
       }
@@ -148,7 +160,11 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
       if (step.state === "going") {
         entry.step.going = true;
         if (entry.of === now) {
-          deps.doingCall(now, entry.step.tool, entry.step.summary, entry.step.documentIds);
+          if (entry.step.kind === "call") {
+            deps.doingCall(now, entry.step.tool, entry.step.summary, entry.step.documentIds);
+          } else {
+            now.doing = { kind: "libraryIndex" };
+          }
         }
       } else if (step.state === "done" || step.state === "failed" || step.state === "refused") {
         delete entry.step.going;
@@ -221,6 +237,7 @@ export function sentFilesHooks<E extends SentFilesEntry>(
       entry.filesUnavailable = false;
     },
     onBeforeSendFailed: (entry) => {
+      entry.filesDir = undefined;
       entry.filesUnavailable = true;
     },
   };
@@ -275,22 +292,31 @@ export function sentFilesPromptOpts(
 
 /** Holds per-run mirrored-file options (`libraryDir`, `filesUnavailable`) and prepares before turns. */
 export function createTurnFilesSession(
-  filesHooks: ConversationFilesTurnHooks | undefined,
+  ctx: {
+    conversationFiles?: ConversationFilesTurnHooks;
+    language?: () => string | null;
+    log: Logger;
+  },
   conversationId: string,
   pairingId: string,
-  language: (() => string | null) | undefined,
-  log: Logger,
+  initialMindId: string,
+  initialScope: SearchScope | undefined,
 ) {
+  const filesHooks = ctx.conversationFiles;
   let opts: ConversationFilesPromptOptions = {
     libraryDir: filesHooks?.libraryDir(conversationId) ?? undefined,
     filesUnavailable: false,
   };
+  let activeScopeKey = filesHooks?.scopeKey(pairingId, initialMindId, initialScope) ?? null;
   return {
-    instructions: () => conversationInstructions(language?.() ?? null, filesHooks, opts),
+    instructions: () => conversationInstructions(ctx.language?.() ?? null, filesHooks, opts),
     opts: () => opts,
+    sameScope: (entryMindId: string, entryScope: SearchScope | undefined): boolean =>
+      !filesHooks || activeScopeKey === filesHooks.scopeKey(pairingId, entryMindId, entryScope),
     async prepare(mindId: string, scope: SearchScope | undefined, onUnavailable: () => void) {
       if (!filesHooks) return;
-      opts = await prepareTurnFiles(filesHooks, conversationId, pairingId, mindId, scope, log);
+      activeScopeKey = filesHooks.scopeKey(pairingId, mindId, scope);
+      opts = await prepareTurnFiles(filesHooks, conversationId, pairingId, mindId, scope, ctx.log);
       if (opts.filesUnavailable) onUnavailable();
     },
   };

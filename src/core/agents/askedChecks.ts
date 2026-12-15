@@ -26,7 +26,6 @@ import { isSealedCheckClient } from "./clients";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "./conversationFilesPrompt";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
-import type { ReplyWritingHears } from "./replyWritingTypes";
 
 export { ASKED_CHECK_MS };
 
@@ -200,7 +199,7 @@ export interface CallStarting {
 }
 
 /** What a conversation's run hears of its own calls, and only its own (#3627). */
-export interface ConversationHears extends ReplyWritingHears {
+export type ConversationHears = import("./replyWritingTypes").ReplyWritingHears & {
   requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   /**
    * Each call of the run as IncarnaMind starts it, once it is let in. What it returns hears the
@@ -238,7 +237,7 @@ export interface ConversationHears extends ReplyWritingHears {
   lookupFile?(rawPath: string): import("./conversationFilesPlan").ConversationFileLookup | null;
   /** Mirrored Library subfolder name for this conversation when files mode is on (#4392). */
   libraryDir?(): string | null;
-}
+};
 
 /** What a conversation's run hears of one call it started. */
 export interface CallHears {
@@ -301,8 +300,9 @@ export interface CallHears {
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */
 export type RunCall = Pick<
   AgentActivity,
-  "tool" | "summary" | "outcome" | "problem" | "writeProblem" | "count" | "effects" | "documentIds"
+  "summary" | "outcome" | "problem" | "writeProblem" | "count" | "effects" | "documentIds"
 > & {
+  tool: AgentToolName;
   saved?: AgentSavedFile;
   checkReport?: CheckReportUsage;
   handed?: AgentHandedFileInfo;

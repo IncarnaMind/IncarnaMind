@@ -1,5 +1,15 @@
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,7 +37,14 @@ import {
   createConversationFilesStore,
   isConversationFilesEnabled,
 } from "../../src/main/conversationFiles";
-import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
+import {
+  MANIFEST_FILE,
+  type ManifestData,
+  parseManifest,
+  readOwnerFile,
+  runBatched,
+} from "../../src/main/conversationFilesIo";
+import { manifestReadLimit, writeOwnerFileAtomic } from "../../src/main/conversationFilesState";
 import type { UnitText } from "../../src/shared/units";
 
 describe("conversationFilesPlan & store (#4392)", () => {
@@ -553,6 +570,390 @@ describe("conversationFilesPlan & store (#4392)", () => {
       expect(existsSync(join(convPre, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
       expect(await readFile(preExisting, "utf8")).toBe("USER_PREEXISTING_FILE");
       expect(await readFile(otherPre, "utf8")).toBe("OTHER_UNOWNED_FILE");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("remembers owned folder names in app data across restarts, writes manifests atomically, and wipes/rebuilds when the record is unreadable (Part 2 Item 1)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "im-conv-state-"));
+    const dataDir = join(root, "app-data");
+    const convsDir = join(root, "convs");
+    const stateFile = join(dataDir, "conversation-files-dirs.json");
+    try {
+      const store1 = createConversationFilesStore({
+        folderOf: (key) => join(convsDir, key),
+        conversationsRoot: () => convsDir,
+        stateFile,
+      });
+
+      // Normal conversation: write two files, verify atomic rename leaves no .tmp artifacts.
+      await store1.sync(
+        "conv-1",
+        [
+          { relPath: "Docs/Keep.txt", contentKey: "k1", readContent: () => "Keep" },
+          { relPath: "Docs/Removed.txt", contentKey: "r1", readContent: () => "Gone soon" },
+        ],
+        "Index 1\n",
+      );
+      const conv1Dir = join(convsDir, "conv-1");
+      expect((await readdir(conv1Dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+      expect((await readdir(dataDir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+
+      // Simulate restart + deleted, emptied, truncated, and symlinked manifest in turn.
+      const outside = join(root, "outside.txt");
+      await writeFile(outside, "UNCHANGED_OUTSIDE", "utf8");
+      const breakModes: ReadonlyArray<() => Promise<void>> = [
+        () => rm(join(conv1Dir, MANIFEST_FILE), { force: true }),
+        () => writeFile(join(conv1Dir, MANIFEST_FILE), "", "utf8"),
+        () => writeFile(join(conv1Dir, MANIFEST_FILE), '{"version":1,"files":', "utf8"),
+        async () => {
+          await rm(join(conv1Dir, MANIFEST_FILE), { force: true });
+          await symlink(outside, join(conv1Dir, MANIFEST_FILE));
+        },
+      ];
+      for (const breakManifest of breakModes) {
+        await store1.sync(
+          "conv-1",
+          [
+            { relPath: "Docs/Keep.txt", contentKey: "k1", readContent: () => "Keep" },
+            { relPath: "Docs/Stale.txt", contentKey: "s1", readContent: () => "Stale" },
+          ],
+          "Index stale\n",
+        );
+        await breakManifest();
+
+        const restarted = createConversationFilesStore({
+          folderOf: (key) => join(convsDir, key),
+          conversationsRoot: () => convsDir,
+          stateFile,
+        });
+        const target = await restarted.resolveTarget?.("conv-1");
+        expect(target?.libraryDir).toBe(CONVERSATION_LIBRARY_DIR);
+        await restarted.sync(
+          "conv-1",
+          [{ relPath: "Docs/Keep.txt", contentKey: "k1", readContent: () => "Keep" }],
+          "Index clean\n",
+          target?.libraryDir,
+        );
+        expect(existsSync(join(conv1Dir, CONVERSATION_LIBRARY_DIR, "Docs/Stale.txt"))).toBe(false);
+        expect(existsSync(join(conv1Dir, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
+        expect(
+          await readFile(join(conv1Dir, CONVERSATION_LIBRARY_DIR, "Docs/Keep.txt"), "utf8"),
+        ).toBe("Keep");
+        expect(await readFile(outside, "utf8")).toBe("UNCHANGED_OUTSIDE");
+      }
+
+      // Pre-existing unowned library/ + deleted manifest clears only our fallback folder.
+      const conv2Dir = join(convsDir, "conv-2");
+      await mkdir(join(conv2Dir, CONVERSATION_LIBRARY_DIR), { recursive: true });
+      await writeFile(join(conv2Dir, CONVERSATION_LIBRARY_DIR, "user.txt"), "USER_OWNED", "utf8");
+      await store1.sync(
+        "conv-2",
+        [{ relPath: "Docs/Old.txt", contentKey: "o1", readContent: () => "Old" }],
+        "Fallback\n",
+      );
+      await rm(join(conv2Dir, MANIFEST_FILE), { force: true });
+      const restarted2 = createConversationFilesStore({
+        folderOf: (key) => join(convsDir, key),
+        conversationsRoot: () => convsDir,
+        stateFile,
+      });
+      await restarted2.clear("conv-2");
+      expect(existsSync(join(conv2Dir, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
+      expect(await readFile(join(conv2Dir, CONVERSATION_LIBRARY_DIR, "user.txt"), "utf8")).toBe(
+        "USER_OWNED",
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("scales manifest read limit from file count and round-trips 60,000 entries generated in memory (Part 2 Item 7)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "im-conv-60k-"));
+    const dataDir = join(root, "app-data");
+    const convDir = join(root, "conv-60k");
+    const stateFile = join(dataDir, "conversation-files-dirs.json");
+    try {
+      await mkdir(join(convDir, CONVERSATION_LIBRARY_DIR), { recursive: true });
+      const entryCount = 60_000;
+      const files: ManifestData["files"] = {};
+      for (let i = 0; i < entryCount; i += 1) {
+        files[
+          `Quarterly Financial Reports 2026/Region-${i % 50}/Annual-Audit-Statement-${String(i).padStart(5, "0")}.txt`
+        ] = {
+          contentKey: `sha256-${String(i).padStart(58, "0")}:2026-01-01T00:00:00.000Z:ready`,
+          size: 4096 + i,
+          mtimeNs: "1735689600000000000",
+          ctimeNs: "1735689600000000000",
+          ino: String(100_000 + i),
+        };
+      }
+      const manifest: ManifestData = {
+        version: 1,
+        libraryDir: CONVERSATION_LIBRARY_DIR,
+        files,
+      };
+      const rawJson = JSON.stringify(manifest);
+      const byteLen = Buffer.byteLength(rawJson, "utf8");
+      expect(byteLen).toBeGreaterThan(16 * 1024 * 1024);
+
+      const manifestPath = join(convDir, MANIFEST_FILE);
+      await writeOwnerFileAtomic(manifestPath, rawJson);
+
+      // Fixed 16 MiB limit rejects it, while the file-count-scaled limit reads and parses all 60,000 entries.
+      expect(await readOwnerFile(manifestPath, manifestReadLimit(0))).toBeNull();
+      const limit60k = manifestReadLimit(entryCount);
+      expect(limit60k).toBeGreaterThan(byteLen);
+      const readBack = await readOwnerFile(manifestPath, limit60k);
+      expect(readBack).not.toBeNull();
+      const parsed = parseManifest(readBack ?? "");
+      expect(parsed?.libraryDir).toBe(CONVERSATION_LIBRARY_DIR);
+      expect(Object.keys(parsed?.files ?? {})).toHaveLength(entryCount);
+
+      // With app-data state recording 60,000 files, resolveTarget reuses library/ instead of starting a new folder.
+      await mkdir(dataDir, { recursive: true });
+      await writeOwnerFileAtomic(
+        stateFile,
+        JSON.stringify({
+          version: 1,
+          conversations: {
+            "conv-60k": {
+              folder: convDir,
+              libraryDir: CONVERSATION_LIBRARY_DIR,
+              fileCount: entryCount,
+            },
+          },
+        }),
+      );
+      const store = createConversationFilesStore({
+        folderOf: () => convDir,
+        stateFile,
+      });
+      const target = await store.resolveTarget?.("conv-60k");
+      expect(target?.libraryDir).toBe(CONVERSATION_LIBRARY_DIR);
+      if (process.platform !== "win32" && existsSync("/dev/zero")) {
+        expect(await readOwnerFile("/dev/zero", limit60k)).toBeNull();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps nested Folders named library distinct and rejects paths outside our mirrored folder (Review Boxes 7 & 8)", () => {
+    const plan = planConversationFiles({
+      folders: [
+        { id: "f-outer", name: "library", parentId: null },
+        { id: "f-inner", name: "library", parentId: "f-outer" },
+      ],
+      documents: [
+        {
+          id: "d-outer",
+          name: "Doc",
+          kind: "markdown",
+          folderId: "f-outer",
+          contentHash: "h1",
+          contentKey: "k1",
+          size: 10,
+        },
+        {
+          id: "d-inner",
+          name: "Doc",
+          kind: "markdown",
+          folderId: "f-inner",
+          contentHash: "h2",
+          contentKey: "k2",
+          size: 20,
+        },
+      ],
+      unreadyDocuments: [],
+      notes: [],
+      notSharedCount: 0,
+      nothingShared: false,
+    });
+    const convRoot = "/tmp/conv-nested";
+    // Box 8: nested Folders named `library` never overwrite each other in lookup maps.
+    expect(
+      lookupConversationFile(plan, "library/library/Doc.txt", { roots: [convRoot] }),
+    ).toMatchObject({
+      kind: "document",
+      documentId: "d-outer",
+      fullRelPath: "library/library/Doc.txt",
+    });
+    expect(
+      lookupConversationFile(plan, "library/library/library/Doc.txt", { roots: [convRoot] }),
+    ).toMatchObject({
+      kind: "document",
+      documentId: "d-inner",
+      fullRelPath: "library/library/library/Doc.txt",
+    });
+    // Box 7: bare relative paths outside `library/`, root INDEX.txt, parent escapes, and foreign roots never match.
+    expect(lookupConversationFile(plan, "library/Doc.txt", { roots: [convRoot] })).toBeNull();
+    expect(lookupConversationFile(plan, "INDEX.txt", { roots: [convRoot] })).toBeNull();
+    expect(
+      lookupConversationFile(plan, "/elsewhere/library/library/Doc.txt", { roots: [convRoot] }),
+    ).toBeNull();
+    expect(
+      lookupConversationFile(plan, `${convRoot}/../elsewhere/library/library/Doc.txt`, {
+        roots: [convRoot],
+      }),
+    ).toBeNull();
+    expect(
+      lookupConversationFile(plan, "../elsewhere/library/library/Doc.txt", { roots: [convRoot] }),
+    ).toBeNull();
+    // Valid normalized paths under our mirrored folder still match.
+    expect(
+      lookupConversationFile(plan, "./library/library/Doc.txt", { roots: [convRoot] }),
+    ).toMatchObject({ documentId: "d-outer" });
+    expect(
+      lookupConversationFile(plan, `${convRoot}/library/library/library/Doc.txt`, {
+        roots: [convRoot],
+      }),
+    ).toMatchObject({ documentId: "d-inner" });
+  });
+
+  it("claims new folders exclusively, waits for batch writers on error, continues clearAll after a failure, keeps records until removal succeeds, and reports unreadable records (Review Boxes 10, 13, 14, 15, 16)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "im-conv-boxes-"));
+    const dataDir = join(root, "app-data");
+    const convsDir = join(root, "convs");
+    const stateFile = join(dataDir, "conversation-files-dirs.json");
+    try {
+      // Box 16: runBatched waits for all concurrent writers in the batch to finish before rethrowing.
+      let slowFinished = false;
+      let releaseSlow = () => {};
+      const slowGate = new Promise<void>((resolve) => {
+        releaseSlow = resolve;
+      });
+      const batchPromise = runBatched([1, 2], async (item) => {
+        if (item === 1) throw new Error("writer-1-boom");
+        await slowGate;
+        slowFinished = true;
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(slowFinished).toBe(false);
+      releaseSlow();
+      await expect(batchPromise).rejects.toThrow("writer-1-boom");
+      expect(slowFinished).toBe(true);
+
+      // Box 10: User creates `library/` between resolveTarget and sync -> exclusive create moves to fallback, never touches User's folder.
+      const store = createConversationFilesStore({
+        folderOf: (key) => join(convsDir, key),
+        conversationsRoot: () => convsDir,
+        stateFile,
+      });
+      const convRace = join(convsDir, "conv-race");
+      await mkdir(convRace, { recursive: true });
+      const planned = await store.resolveTarget?.("conv-race");
+      expect(planned?.libraryDir).toBe(CONVERSATION_LIBRARY_DIR);
+      await mkdir(join(convRace, CONVERSATION_LIBRARY_DIR), { recursive: true });
+      const userFile = join(convRace, CONVERSATION_LIBRARY_DIR, "user-code.txt");
+      await writeFile(userFile, "USER_CONCURRENT_FILE", "utf8");
+
+      const firstSync = await store.sync(
+        "conv-race",
+        [{ relPath: "A.txt", contentKey: "k1", readContent: () => "alpha" }],
+        "Index\n",
+        planned?.libraryDir,
+      );
+      expect(firstSync?.libraryDir).toBe(CONVERSATION_LIBRARY_FALLBACK_DIR);
+      expect(await readFile(userFile, "utf8")).toBe("USER_CONCURRENT_FILE");
+      // Second sync with the claimed fallback dir populates it cleanly and leaves User's `library/` untouched even on clear.
+      const secondSync = await store.sync(
+        "conv-race",
+        [{ relPath: "A.txt", contentKey: "k1", readContent: () => "alpha" }],
+        "Index fallback\n",
+        CONVERSATION_LIBRARY_FALLBACK_DIR,
+      );
+      expect(secondSync?.libraryDir).toBe(CONVERSATION_LIBRARY_FALLBACK_DIR);
+      expect(
+        await readFile(join(convRace, CONVERSATION_LIBRARY_FALLBACK_DIR, "A.txt"), "utf8"),
+      ).toBe("alpha");
+      await store.clear("conv-race");
+      expect(existsSync(join(convRace, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
+      expect(await readFile(userFile, "utf8")).toBe("USER_CONCURRENT_FILE");
+
+      // Boxes 13, 14 & 15: POSIX permission checks (non-root only so root containers don't bypass chmod).
+      if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        const convFail = join(convsDir, "conv-fail");
+        const convOk = join(convsDir, "conv-ok");
+        await store.sync(
+          "conv-fail",
+          [{ relPath: "Locked.txt", contentKey: "l1", readContent: () => "locked" }],
+          "Index fail\n",
+        );
+        await store.sync(
+          "conv-ok",
+          [{ relPath: "Clean.txt", contentKey: "c1", readContent: () => "clean" }],
+          "Index ok\n",
+        );
+
+        // Lock conv-fail's owned subfolder parent permissions so rm(conv-fail/library) fails with EACCES.
+        await chmod(join(convFail, CONVERSATION_LIBRARY_DIR), 0o500);
+        await chmod(convFail, 0o500);
+        try {
+          await expect(store.clearAll()).rejects.toThrow();
+          // Box 13: conv-ok was STILL cleared even though conv-fail failed.
+          expect(existsSync(join(convOk, CONVERSATION_LIBRARY_DIR))).toBe(false);
+          // Box 14: conv-fail's manifest and app-data record stayed intact while its folder still existed.
+          expect(existsSync(join(convFail, CONVERSATION_LIBRARY_DIR))).toBe(true);
+          expect(existsSync(join(convFail, MANIFEST_FILE))).toBe(true);
+          const stateRaw = await readFile(stateFile, "utf8");
+          expect(stateRaw).toContain("conv-fail");
+          expect(stateRaw).not.toContain("conv-ok");
+        } finally {
+          await chmod(convFail, 0o700);
+          await chmod(join(convFail, CONVERSATION_LIBRARY_DIR), 0o700);
+        }
+        // Retry now succeeds and clears folder, manifest, and app-data record.
+        await store.clearAll();
+        expect(existsSync(join(convFail, CONVERSATION_LIBRARY_DIR))).toBe(false);
+        expect(existsSync(join(convFail, MANIFEST_FILE))).toBe(false);
+        expect(await readFile(stateFile, "utf8")).not.toContain("conv-fail");
+
+        // Box 15a: without an app-data record, sync/resolveTarget report an unreadable manifest, while clear leaves it alone without error;
+        // WITH an app-data record, the app-data record decides and clear still removes our owned folder.
+        const convUnreadable = join(convsDir, "conv-unreadable");
+        await store.sync(
+          "conv-unreadable",
+          [{ relPath: "Doc.txt", contentKey: "u1", readContent: () => "secret" }],
+          "Index\n",
+        );
+        const manifestPath = join(convUnreadable, MANIFEST_FILE);
+        await chmod(manifestPath, 0o000);
+        const freshNoState = createConversationFilesStore({
+          folderOf: (key) => join(convsDir, key),
+        });
+        try {
+          await expect(freshNoState.resolveTarget?.("conv-unreadable")).rejects.toThrow();
+          await expect(
+            freshNoState.sync(
+              "conv-unreadable",
+              [{ relPath: "Doc.txt", contentKey: "u2", readContent: () => "secret2" }],
+              "Index 2\n",
+            ),
+          ).rejects.toThrow();
+          await expect(freshNoState.clear("conv-unreadable")).resolves.toBeUndefined();
+          expect(existsSync(join(convUnreadable, CONVERSATION_LIBRARY_DIR))).toBe(true);
+          // With our app-data record, clear removes our owned folder even while manifest is unreadable.
+          await store.clear("conv-unreadable");
+          expect(existsSync(join(convUnreadable, CONVERSATION_LIBRARY_DIR))).toBe(false);
+        } finally {
+          await chmod(manifestPath, 0o600).catch(() => undefined);
+        }
+
+        // Box 15b: an existing app-data state file that cannot be opened is reported, not treated as absent.
+        await writeOwnerFileAtomic(stateFile, JSON.stringify({ version: 1, conversations: {} }));
+        await chmod(stateFile, 0o000);
+        const freshWithLockedState = createConversationFilesStore({
+          folderOf: (key) => join(convsDir, key),
+          stateFile,
+        });
+        try {
+          await expect(freshWithLockedState.resolveTarget?.("conv-any")).rejects.toThrow();
+        } finally {
+          await chmod(stateFile, 0o600);
+        }
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

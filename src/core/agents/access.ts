@@ -220,7 +220,7 @@ import {
   recordReplyCitations,
   unverifiedReplyCitation,
 } from "./citedPlaces";
-import { withheldConversationToolLine } from "./conversationFilesPrompt";
+import { conversationFilesAccessFields } from "./conversationFilesPrompt";
 import {
   createDeckEditTools,
   type ProposeDeckChangesInput,
@@ -392,7 +392,7 @@ import {
   placeOfResolve,
   type ReportCiteOutcome,
 } from "./reportCiteOutcome";
-import { parseReportFileQuote, resolveReportFileQuote } from "./reportFileQuote";
+import { createReportFileQuoteResolver, parseReportFileQuote } from "./reportFileQuote";
 import type {
   AgentRequests,
   KeptRequest,
@@ -1376,7 +1376,9 @@ export interface AgentAccess extends AgentPreloadAccess {
   readonly allowedTools?: readonly AgentToolName[];
   /** True when a Note conversation receives Documents as files in `library/` (#4392). */
   readonly conversationFiles?: boolean;
-  /** Returns a one-line refusal pointing to `library/` if `name` is a withheld reading Tool (#4392). */
+  /** Mirrored subfolder name active for this conversation when different from `library` (#4392). */
+  readonly libraryDir?: string;
+  /** Returns a one-line refusal pointing to the mirrored folder if `name` is withheld (#4392). */
   readonly withheldToolRefusal?: (name: string) => string | null;
   /**
    * The Folder a Note is in as the request from its conversation names it, with the parts its
@@ -3558,7 +3560,10 @@ export function createAgentAccess(
     joinLeft,
     t,
     newTask: () => deps.newId(),
-    ...(conversationFiles && { conversationFiles: true }),
+    ...(conversationFiles && {
+      conversationFiles: true,
+      libraryDir: () => grant.libraryDir?.() ?? null,
+    }),
   });
   const howFor = rulesTracker.howFor;
   const preloads = createAccessPreloadStates<JudgingRules, WindowedPassage>({
@@ -3643,7 +3648,7 @@ export function createAgentAccess(
     let hears: CallHears | null = null;
     const record = (
       outcome: AgentActivity["outcome"],
-      rest: Partial<AgentActivity>,
+      rest: Partial<Omit<AgentActivity, "tool">>,
       requestId?: string,
       saved?: AgentSavedFile,
       checkReport?: CheckReportUsage,
@@ -10656,11 +10661,7 @@ export function createAgentAccess(
       return currentPartBound();
     },
     ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
-    ...(conversationFiles && {
-      conversationFiles: true,
-      withheldToolRefusal: (name: string) =>
-        withheldConversationToolLine(name, grant.libraryDir?.() ?? undefined),
-    }),
+    ...(conversationFiles && conversationFilesAccessFields(grant)),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
@@ -14711,26 +14712,25 @@ export function createAgentAccess(
           const worked = new Set<string>();
           const workings: { n: number; problem: string }[] = [];
           const resolvedCites = new Map<string, ReportCiteOutcome>();
+          const resolveFileQuote =
+            grant?.kind === "conversation" && grant.lookupFile
+              ? createReportFileQuoteResolver({
+                  lookupFile: grant.lookupFile,
+                  liveById,
+                  usableInScope: (id) => usable(inScope, id),
+                  notCited: deps.notCited,
+                  pageTexts: deps.pageTexts,
+                  passagesCovering: deps.passagesCovering,
+                  passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
+                  citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
+                  outcomes: resolvedCites,
+                })
+              : null;
           const resolveReportCite = (given: ReportCiteInput): ReportCiteOutcome => {
-            const fileQuote =
-              grant?.kind === "conversation" && grant.lookupFile
-                ? parseReportFileQuote(given, conversationFiles)
-                : null;
-            if (fileQuote && grant?.kind === "conversation" && grant.lookupFile) {
-              const key = `file\u0000${fileQuote.file}\u0000${fileQuote.quote}`;
-              const cached = resolvedCites.get(key);
-              if (cached) return cached;
-              const outcome = resolveReportFileQuote(fileQuote, {
-                lookupFile: grant.lookupFile,
-                liveById,
-                usableInScope: (id) => usable(inScope, id),
-                notCited: deps.notCited,
-                passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
-                citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
-              });
-              resolvedCites.set(key, outcome);
-              return outcome;
-            }
+            const fileQuote = resolveFileQuote
+              ? parseReportFileQuote(given, conversationFiles)
+              : null;
+            if (fileQuote && resolveFileQuote) return resolveFileQuote(fileQuote);
             if (typeof given !== "string") return { kind: "not-found" };
             const trimmed = given.trim();
             const sentence = parseSentenceHandle(trimmed);

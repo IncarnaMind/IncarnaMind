@@ -1,20 +1,25 @@
 import { z } from "zod";
 import type { Citation } from "../api";
+import { CONVERSATION_LIBRARY_DIR, conversationIndexRel } from "./conversationFilesFormat";
 import { parseSentenceHandle } from "./inlineCitations";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
 
 export type ReportCiteInput = string | { readonly file: string; readonly quote: string };
 
-const fileQuoteCiteSchema = z.object({
-  file: z.string().describe("Relative path in library/ from library/INDEX.txt."),
-  quote: z.string().describe("Exact words copied from that file."),
-});
-
-const buildReportCheckInputSchema = (withFileQuotes: boolean) => {
+const buildReportCheckInputSchema = (
+  withFileQuotes: boolean,
+  libraryDir = CONVERSATION_LIBRARY_DIR,
+) => {
+  const fileQuoteCiteSchema = z.object({
+    file: z
+      .string()
+      .describe(`Relative path in ${libraryDir}/ from ${conversationIndexRel(libraryDir)}.`),
+    quote: z.string().describe("Exact words copied from that file."),
+  });
   const citeEntry = withFileQuotes ? z.union([z.string(), fileQuoteCiteSchema]) : z.string();
   const citeDesc = withFileQuotes
-    ? "The handle from passages, or { file, quote } from library/, it rests on."
+    ? `The handle from passages, or { file, quote } from ${libraryDir}/, it rests on.`
     : "The [:…] or [cite:…] it rests on.";
   const otherwiseDesc = withFileQuotes
     ? "Of its sources (passage handles or { file, quote }), each one whose quote says otherwise than the sentence, a contradicting one too."
@@ -99,6 +104,10 @@ const buildReportCheckInputSchema = (withFileQuotes: boolean) => {
 
 export const reportCheckInputSchema = buildReportCheckInputSchema(false);
 export const reportCheckInputSchemaWithFiles = buildReportCheckInputSchema(true);
+export const reportCheckInputSchemaForFiles = (libraryDir?: string) =>
+  !libraryDir || libraryDir === CONVERSATION_LIBRARY_DIR
+    ? reportCheckInputSchemaWithFiles
+    : buildReportCheckInputSchema(true, libraryDir);
 
 export interface ResolvedReportCites {
   otherwise: Citation[];

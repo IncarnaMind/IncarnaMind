@@ -200,6 +200,8 @@ export function createCheckRulesTracker(deps: {
   newTask: () => string;
   /** Conversation runs with Documents mirrored in `library/` (#4392). */
   conversationFiles?: boolean;
+  /** Resolves the mirrored subfolder name currently active for this conversation (#4392). */
+  libraryDir?: () => string | null;
 }): CheckRulesTracker {
   const rulesGiven = new Map<string, JudgingRules>();
   const rulesAlone = new Set<string>();
@@ -213,14 +215,16 @@ export function createCheckRulesTracker(deps: {
   };
   return {
     howFor(mindId, rawNeed, way) {
+      const activeDir = deps.conversationFiles ? (deps.libraryDir?.() ?? undefined) : undefined;
       const need: JudgingRules = deps.conversationFiles
-        ? { ...rawNeed, conversationFiles: true }
+        ? { ...rawNeed, conversationFiles: true, ...(activeDir && { libraryDir: activeDir }) }
         : rawNeed;
       const last = rulesGiven.get(mindId);
       const same =
         last !== undefined &&
         last.folderId === need.folderId &&
         Boolean(last.conversationFiles) === Boolean(need.conversationFiles) &&
+        last.libraryDir === need.libraryDir &&
         (last.given === need.given || (way === "handed" && !need.given && last.given));
       const covers =
         same &&

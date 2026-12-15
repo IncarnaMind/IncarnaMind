@@ -28,6 +28,8 @@ export type NoteDoing =
   /** The write or check result is already on the Note while the AI finishes its closing line (#4213). */
   | { kind: "landed"; what: "written" | "checked" }
   | { kind: "compacting" }
+  /** Reading the conversation's mirrored Library index file (#4392). */
+  | { kind: "libraryIndex" }
   /**
    * It answered with `reply`, and waits on work it put in the background (#3903): `command`, that
    * work is a command it started so.

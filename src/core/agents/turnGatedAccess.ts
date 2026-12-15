@@ -15,6 +15,7 @@ export const createTurnGatedAccess = (
   allowedTools: readonly AgentToolName[] = CONVERSATION_TOOLS,
   options?: {
     readonly conversationFiles?: boolean;
+    readonly libraryDir?: string;
     readonly withheldToolRefusal?: (name: string) => string | null;
   },
 ): AgentAccess => {
@@ -32,6 +33,7 @@ export const createTurnGatedAccess = (
       if (prop === "allowedTools") return getActive()?.allowedTools ?? allowedTools;
       if (prop === "conversationFiles")
         return getActive()?.conversationFiles ?? options?.conversationFiles;
+      if (prop === "libraryDir") return getActive()?.libraryDir ?? options?.libraryDir;
       if (prop === "withheldToolRefusal")
         return getActive()?.withheldToolRefusal ?? options?.withheldToolRefusal;
       if (prop === "requestTrace") return () => getActive()?.requestTrace?.();
@@ -60,6 +62,7 @@ export const createHostedStandingRefusalAccess = (
       if (prop === "partBound") return base.partBound;
       if (prop === "allowedTools") return base.allowedTools;
       if (prop === "conversationFiles") return base.conversationFiles;
+      if (prop === "libraryDir") return base.libraryDir;
       if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
       if (prop === "requestTrace") return undefined;
       if (prop === "then" || typeof prop === "symbol") return undefined;
@@ -111,6 +114,7 @@ export const createRecheckingHostedStandingAccess = (
       if (prop === "partBound") return base.partBound;
       if (prop === "allowedTools") return base.allowedTools;
       if (prop === "conversationFiles") return base.conversationFiles;
+      if (prop === "libraryDir") return base.libraryDir;
       if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
       if (prop === "requestTrace")
         return () => (settled === "outside" ? base.requestTrace?.() : undefined);

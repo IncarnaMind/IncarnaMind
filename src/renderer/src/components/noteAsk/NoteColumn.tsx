@@ -1079,7 +1079,7 @@ function LiveSteps({
   const seconds = secondsOf(trail);
   const timeText = seconds >= 3 ? t("noteAsk.seconds", { count: seconds }) : null;
   const liveRead = liveReadRun(
-    shown.filter((step) => step.kind !== "call" || !step.going),
+    shown.filter((step) => (step.kind !== "call" && step.kind !== "libraryIndex") || !step.going),
     trail.doing,
   );
   const { doing } = trail;

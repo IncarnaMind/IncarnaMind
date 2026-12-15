@@ -16,6 +16,7 @@ export const messages = {
   "agents.activity.create_mind": "新建了笔记“{text}”",
   "agents.activity.empty": "还没有调用记录",
   "agents.activity.failed": "未能完成：{reason}",
+  "agents.activity.filesClearFailed": "收回权限后，未能清除对话中的文档副本",
   "agents.activity.hand_over_file": "提交了文件“{text}”",
   "agents.activity.list_minds": "列出了你的笔记",
   "agents.activity.list_sorting": "读取了待整理的文档",

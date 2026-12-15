@@ -309,6 +309,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   everInstalled?: Set<OwnAiClient>;
   /** Per-conversation mirrored Library files hooks when `--conversation-files` is on (#4392). */
   conversationFiles?: convFiles.ConversationFilesTurnHooks;
+  /** Clearing-only hooks always wired so files from a prior switch-on launch are still removed (#4392). */
+  conversationFilesClear?: convFiles.ConversationFilesCleaner;
   /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
   citationsOf(
     pairingId: string,
@@ -1875,8 +1877,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         sessions.delete(id);
       }
       for (const id of deletedIds) await closeWarmLeases({ conversationId: id });
-      await options.conversationFiles?.clearMany(deletedIds);
-      for (const id of deletedIds) await purged(id);
+      await filesCleanup.clearAndPurge(deletedIds, purged);
       return deletedIds;
     } finally {
       const deletedSet = new Set(deletedIds);
@@ -3009,6 +3010,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
     };
     const filesHooks = options.conversationFiles;
+    const turnFiles = convFiles.createTurnFilesSession(
+      options,
+      conversation.id,
+      pairing.id,
+      mindId,
+      turn.scope,
+    );
     const handing = createSentHanding<(typeof sent)[number]>({
       sent,
       client,
@@ -3016,7 +3024,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       deliverCheck: () => grant.deliverPreloadedCheckTask,
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
-      goesHere: (entry) => entry.mindId === mindId,
+      goesHere: (entry) =>
+        entry.mindId === mindId && turnFiles.sameScope(entry.mindId, entry.scope),
       ...convFiles.sentFilesHooks(filesHooks, conversation.id, pairing.id),
       log: options.log,
     });
@@ -4131,6 +4140,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       let otherGoing = false;
       for (let index = of.steps.length - 1; index >= 0; index -= 1) {
         const step = of.steps[index];
+        if (step?.kind === "libraryIndex" && step.going) return { kind: "libraryIndex" };
         if (step?.kind === "own" && step.going) {
           if (step.action.kind !== "other") return { kind: "own", action: step.action };
           otherGoing = true;
@@ -4882,13 +4892,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let preloadedMeetingTranscript: string | undefined;
     let transcriptPreloadAttempted = false;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
-    const turnFiles = convFiles.createTurnFilesSession(
-      filesHooks,
-      conversation.id,
-      pairing.id,
-      options.language,
-      options.log,
-    );
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
       const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing.id, mindId);
@@ -4959,6 +4962,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
+      await turnFiles.prepare(mindId, turn.scope, () => {
+        latest.filesPrepareFailed = true;
+      });
+      if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       if (
         !checkPreloadAttempted &&
         !sealedCheck &&
@@ -4976,10 +4983,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
         if (prepared) preloadedCheckTask = prepared;
       }
-      await turnFiles.prepare(mindId, turn.scope, () => {
-        latest.filesPrepareFailed = true;
-      });
-      if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       const wantModels = !modelsChecked.has(client);
       const toolsFailedController = new AbortController();
       let toolsFailedMidRun = false;
@@ -5536,6 +5539,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     });
   };
 
+  const filesCleanup = convFiles.conversationFilesCleanup(db, options);
   return {
     ask,
     askNarrow: (input: NoteRequestInput, narrow: SingleSentenceCheckScope) =>
@@ -6352,7 +6356,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * Stops active and queued turns for a pairing whose Note switch was turned off or consent
      * revoked, keeping every saved conversation, reply, and Citation with zero purge calls.
      */
-    async stopPairing(pairingId: string): Promise<void> {
+    async stopPairing(pairingId: string, stopOpts?: { skipFilesClear?: boolean }): Promise<void> {
       for (const [conversationId, queued] of [...held.entries()]) {
         const removed = queued.filter((each) => each.pairing.id === pairingId);
         if (removed.length === 0) continue;
@@ -6393,12 +6397,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...pending.map((each) => each.ended),
       ]);
       await closeWarmLeases({ pairingId });
-      await convFiles.clearPairingConversationFiles(
-        db,
-        options.conversationFiles,
-        pairingId,
-        options.lifetime.aborted,
-      );
+      await filesCleanup.clearAfterStop(pairingId, stopOpts?.skipFilesClear);
     },
 
     /** Drops chosen, pending, and remembered mode picks for a pairing (e.g. custom program changed). */
@@ -6467,7 +6466,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const run of running.values()) run.live.clearUsage();
     },
 
-    ...convFiles.conversationFilesCleanup(db, options.conversationFiles, options.lifetime),
+    ...filesCleanup,
 
     invalidatePreflight,
   };

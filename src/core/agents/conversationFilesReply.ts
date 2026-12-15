@@ -1,6 +1,5 @@
 import type { Logger } from "../adapters";
 import type { Citation, NoteCitation, NoteTurnReading, SearchScope } from "../api";
-import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import {
@@ -23,8 +22,16 @@ import type {
   RunReadTracker,
 } from "./readCoverage";
 
+/** Clearing hooks always wired so files laid out under a switch-on launch are removed even when off (#4392). */
+export interface ConversationFilesCleaner {
+  clear(conversationId: string): Promise<void>;
+  clearMany(conversationIds: readonly string[]): Promise<void>;
+  clearAll(): Promise<void>;
+  onClearFailed?(pairingId: string): void;
+}
+
 /** Hooks wired from `core.ts` into `ownAiConversations.ts` when `--conversation-files` is on (#4392). */
-export interface ConversationFilesTurnHooks {
+export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   prepare(
     conversationId: string,
     pairingId: string,
@@ -37,9 +44,7 @@ export interface ConversationFilesTurnHooks {
     rawPath: string,
     options?: { readonly allowRelative?: boolean },
   ): ConversationFileLookup | null;
-  clear(conversationId: string): Promise<void>;
-  clearMany(conversationIds: readonly string[]): Promise<void>;
-  clearAll(): Promise<void>;
+  scopeKey(pairingId: string, mindId: string, scope?: SearchScope): string;
   recordFileRead(pairingId: string, documentId: string, name: string): void;
 }
 
@@ -239,29 +244,4 @@ export function safeFinalizeTurnReading(
     });
     return { reading: null, readVersions: [] };
   }
-}
-
-export function clearPairingConversationFiles(
-  db: Database,
-  files: ConversationFilesTurnHooks | undefined,
-  pairingId: string,
-  aborted = false,
-): Promise<void> {
-  if (!files || aborted) return Promise.resolve();
-  const ids = db
-    .all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId])
-    .map((row) => row.id);
-  return files.clearMany(ids);
-}
-
-export function conversationFilesCleanup(
-  db: Database,
-  files: ConversationFilesTurnHooks | undefined,
-  lifetime?: AbortSignal,
-) {
-  return {
-    clearConversationFiles: (): Promise<void> => files?.clearAll() ?? Promise.resolve(),
-    clearPairingConversationFiles: (pairingId: string): Promise<void> =>
-      clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted),
-  };
 }

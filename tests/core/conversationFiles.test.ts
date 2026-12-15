@@ -607,6 +607,11 @@ describe("conversationFiles end-to-end (#4392)", () => {
       expect(otherNote.id).toBeTruthy();
 
       const mind = await core.createMind({ title: "Main Note", folderId: sharedFolder.id });
+      const mindClient = await connectToMind(core, mind.id);
+      // Explicitly save "All Documents" scope so this test exercises both Shared and Extra folders.
+      setMindScope(mindClient.doc, { folderIds: [], documentIds: [], tagIds: [] });
+      await mindClient.settled();
+      mindClient.doc.destroy();
       const s1 = await core.askInNote({
         mindId: mind.id,
         pairingId: pairing.id,
@@ -645,9 +650,11 @@ describe("conversationFiles end-to-end (#4392)", () => {
       const noteTxtBytes = statSync(noteTxtPath).size;
       expect(noteTxtBytes).toBeGreaterThan(0);
       expect(index1).toContain(
-        `Shared/Prior Notes.txt | Prior Notes | note | Folder: Shared | ${formatByteSize(noteTxtBytes)}`,
+        `Shared/Prior Notes.txt | Prior Notes | note | mindId: ${otherNote.id} | Folder: Shared | ${formatByteSize(noteTxtBytes)}`,
       );
-      expect(index1).not.toContain("Prior Notes.txt | Prior Notes | note | Folder: Shared | 0 B");
+      expect(index1).not.toContain(
+        `Prior Notes.txt | Prior Notes | note | mindId: ${otherNote.id} | Folder: Shared | 0 B`,
+      );
       const xlsxText = await readFile(
         join(lastFolder, CONVERSATION_LIBRARY_DIR, "Shared", "Budget.txt"),
         "utf8",

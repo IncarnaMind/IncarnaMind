@@ -89,4 +89,54 @@ describe("ReadingLine unknown state (#4392)", () => {
       "无法将你的文档放入这个对话的文件夹",
     );
   });
+
+  it("renders dedicated Library index step/doing lines and consent-clear failure Activity line in English and Chinese (Part 2 Items 4 & 8)", async () => {
+    const { translate } = await import("../../src/shared/i18n");
+    const { stepText } = await import("../../src/renderer/src/components/noteAsk/StepRows");
+    const { doingOf } = await import("../../src/renderer/src/components/noteAsk/ownAskWords");
+    const { activityWords } = await import("../../src/renderer/src/components/agents/agentWords");
+    const tEn = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params);
+    const tZh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("zh-CN", key, params);
+
+    // Item 4: dedicated libraryIndex step & doing lines (not under a Tool's name).
+    const doingIndex = { kind: "libraryIndex" as const };
+    expect(
+      doingOf({ doing: doingIndex, quiet: false, agent: "Claude Code", documentsFound: 0 }, tEn),
+    ).toBe("Reading the Library index");
+    expect(
+      doingOf({ doing: doingIndex, quiet: false, agent: "Claude Code", documentsFound: 0 }, tZh),
+    ).toBe("正在查看资料库目录");
+    expect(stepText({ kind: "libraryIndex", going: true }, tEn, true)).toBe(
+      "Reading the Library index",
+    );
+    expect(stepText({ kind: "libraryIndex" }, tEn, false)).toBe("Read the Library index");
+    expect(stepText({ kind: "libraryIndex", done: false }, tEn, false)).toBe(
+      "Couldn’t read the Library index",
+    );
+    expect(stepText({ kind: "libraryIndex", going: true }, tZh, true)).toBe("正在查看资料库目录");
+    expect(stepText({ kind: "libraryIndex" }, tZh, false)).toBe("查看了资料库目录");
+    expect(stepText({ kind: "libraryIndex", done: false }, tZh, false)).toBe("无法查看资料库目录");
+
+    // Item 8: Activity line when clearing mirrored files on consent revoke fails after retry.
+    const failedClearActivity = {
+      id: "a1",
+      pairingId: "p1",
+      tool: "read_passages" as const,
+      summary: "",
+      outcome: "failed" as const,
+      problem: "files-clear-failed" as const,
+      count: null,
+      request: null,
+      documentIds: [],
+      effects: [],
+      durationMs: 0,
+      at: "2026-01-01T00:00:00.000Z",
+    };
+    expect(activityWords(failedClearActivity, tEn)).toBe(
+      "Couldn’t remove the conversation’s copies of your Documents after access was taken back",
+    );
+    expect(activityWords(failedClearActivity, tZh)).toBe("收回权限后，未能清除对话中的文档副本");
+  });
 });
