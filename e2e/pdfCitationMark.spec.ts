@@ -222,7 +222,7 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(await atWidth(app, window, edge.hidden - away)).toBe(false);
 
     // Also with the Document alone in one group across the default window sizes.
-    await window.getByTestId("mind-tab").getByTestId("tab-close").first().click();
+    await window.getByTestId("mind-tab").locator("..").getByTestId("tab-close").first().click();
     await expect(window.getByTestId("tab-group")).toHaveCount(1);
     for (const width of [1310, 1290, 1280, 1310]) await atWidth(app, window, width);
     await app.close();

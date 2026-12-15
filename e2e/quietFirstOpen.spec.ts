@@ -156,7 +156,11 @@ test("the tab strip stays when a second tab is closed again", async () => {
   await openExample(window);
   await newMind(window);
   await expect(window.getByTestId("mind-tab").getByTestId("tab-title")).toHaveCount(2);
-  await window.locator('[role="tab"][aria-selected="true"]').getByTestId("tab-close").click();
+  await window
+    .locator('[role="tab"][aria-selected="true"]')
+    .locator("..")
+    .getByTestId("tab-close")
+    .click();
   await expect(window.getByTestId("mind-tab").getByTestId("tab-title")).toHaveCount(1);
   await expect(window.getByTestId("tab-list")).toBeVisible();
   await app.close();

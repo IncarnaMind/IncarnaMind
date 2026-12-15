@@ -1187,7 +1187,7 @@ test("M10: close Note tab and reopen mid-recording without losing audio or Trans
     // Close the active Note tab mid-recording
     const tab = window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`);
     await tab.hover();
-    await pointAndClick(window, tab.getByTestId("tab-close"));
+    await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
     await expect(tab).toHaveCount(0);
 
     // Play speech while tab is closed — recording must keep going!

@@ -330,7 +330,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const figuresTab = window.getByRole("tab", { name: new RegExp(`^${t("figures.title")}`) });
       const tieOut = async (line: Locator) => {
         await pointAndClick(window, figuresTab);
-        await pointAndClick(window, figuresTab.getByTestId("tab-close"));
+        await pointAndClick(window, figuresTab.locator("..").getByTestId("tab-close"));
         await expect(schedule).toHaveCount(0);
         await runCommand(window, "mind.tieOut", t("figures.command"));
         await expect(line).toBeVisible({ timeout: 30_000 });

@@ -277,7 +277,7 @@ for (const language of LANGUAGES) {
     // Closed, the note's own title never renames its chat: History names it by its first Question.
     await pointAndClick(
       window,
-      window.getByRole("tab", { selected: true }).getByTestId("tab-close"),
+      window.getByRole("tab", { selected: true }).locator("..").getByTestId("tab-close"),
     );
     await expect(window.getByTestId("mind-tab")).toHaveCount(0);
     await pointAndClick(window, window.getByTestId("assistant-title"));
@@ -346,7 +346,7 @@ test("a note the assistant wrote leaves History naming the chat by its first Que
   await expect(made).toHaveCount(1, { timeout: 15_000 });
   await pointAndClick(window, made);
   await expect(made).toHaveAttribute("aria-selected", "true");
-  await pointAndClick(window, made.getByTestId("tab-close"));
+  await pointAndClick(window, made.locator("..").getByTestId("tab-close"));
   await pointAndClick(window, window.getByTestId("assistant-title"));
   const row = window
     .getByTestId("assistant-history-popover")
@@ -370,7 +370,7 @@ for (const language of LANGUAGES) {
       await expect(guide).toHaveCount(0);
 
       // A device where the example never showed keeps the guide; showing it takes the guide away.
-      await pointAndClick(window, example.tab.getByTestId("tab-close"));
+      await pointAndClick(window, example.tab.locator("..").getByTestId("tab-close"));
       await markSteps(window, { seen: false });
       await newMind(window);
       const emptyId = await frontMind(window).getAttribute("data-mind-id");

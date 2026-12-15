@@ -1082,12 +1082,16 @@ export function createOwnAi({
           reportedVersion: string,
           inspectSignal: AbortSignal,
         ) => {
+          const filesMode = request.conversationFiles === true;
+          const modeTag = filesMode ? "1" : "0";
           const prefix = await opencodePermissionPrefix(path, inheritedConfigContent);
           const target = activeAgent || "build";
-          const cacheKey = `${prefix}\u0000${target}`;
+          const cacheKey = `${prefix}\u0000${modeTag}\u0000${target}`;
           const cached = opencodeModeCache.get(cacheKey);
           if (cached !== undefined) return cached;
-          const pending = opencodePermissionsInFlight.get(`${path}\u0000${reportedVersion}`);
+          const pending = filesMode
+            ? undefined
+            : opencodePermissionsInFlight.get(`${path}\u0000${reportedVersion}`);
           if (pending) {
             await new Promise<void>((resolve) => {
               if (inspectSignal.aborted) {
@@ -1116,7 +1120,7 @@ export function createOwnAi({
           if (!all) return undefined;
           if (!inspectSignal.aborted) {
             for (const [agentId, state] of all) {
-              opencodeModeCache.set(`${prefix}\u0000${agentId}`, state);
+              opencodeModeCache.set(`${prefix}\u0000${modeTag}\u0000${agentId}`, state);
             }
           }
           return all.get(target);
@@ -1124,6 +1128,7 @@ export function createOwnAi({
         ...(request.model && { model: request.model }),
         ...(request.modes && { modes: request.modes }),
         ...(request.listModels && { listModels: true }),
+        ...(request.conversationFiles && { filesMode: true }),
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
         signal,
@@ -1440,7 +1445,7 @@ export function createOwnAi({
       "\u0000",
     );
     for (const [agentId, state] of all) {
-      opencodeModeCache.set(`${prefix}\u0000${agentId}`, state);
+      opencodeModeCache.set(`${prefix}\u00000\u0000${agentId}`, state);
     }
   };
   const startPrewarmOpenCodePermissions = (

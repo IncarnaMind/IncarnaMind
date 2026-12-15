@@ -31,6 +31,7 @@ export const messages = {
   "tabs.notice.pinned": "“{title}” is pinned: close it from its menu, or unpin it first.",
   "tabs.pinned": "{title} · Pinned to the left of this group",
   "tabs.preview": "{title} · Preview: the next one you open replaces it. Double-click to keep.",
+  "tabs.recordingTime": "{status} {time}",
   "tabs.resize": "Resize the groups: ← and → move it; double-click makes them equal",
   "tabs.split": "Split to the right ({shortcut})",
   "tabs.tabMenu": "More for {title}",

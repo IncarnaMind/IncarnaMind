@@ -99,9 +99,9 @@ describe("a Linked folder's row state", () => {
 describe("what a Linked folder's row says", () => {
   test("indexing counts with digit grouping, and has a shorter form for a narrow sidebar", () => {
     expect(rowStateLabel({ kind: "indexing", indexed: 120, files: 3214 }, en, "en")).toEqual({
-      short: "Indexing 120 of 3,214",
+      short: "Reading 120 of 3,214 files",
       compact: "120 of 3,214",
-      full: "Indexing 120 of 3,214 files, newest first",
+      full: "Reading 120 of 3,214 files, newest first",
     });
     expect(rowStateLabel({ kind: "indexing", indexed: 120, files: 3214 }, zh, "zh-CN")).toEqual({
       short: "正在读取 120/3,214 个文件",

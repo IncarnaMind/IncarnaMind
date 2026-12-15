@@ -129,7 +129,8 @@ async function ask(take: Take): Promise<void> {
   const { window, hand, film, script } = take;
   await hand.cut(async () => {
     const tabs = window.getByTestId("library-tab");
-    while ((await tabs.count()) > 0) await tabs.first().getByTestId("tab-close").click();
+    while ((await tabs.count()) > 0)
+      await tabs.first().locator("..").getByTestId("tab-close").click();
     await clearAside(window);
     await openMind(window, script.paper.title);
     await window.getByTestId("sidebar-toggle").first().click();

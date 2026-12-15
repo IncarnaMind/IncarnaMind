@@ -51,7 +51,7 @@ const setLanguage = (window: Page, language: "en" | "zh-CN") =>
 const lookOf = (tab: Locator) =>
   tab.evaluate((element) => {
     const title = element.querySelector('[data-testid="tab-title"]');
-    const close = element.querySelector('[data-testid="tab-close"]');
+    const close = element.parentElement?.querySelector('[data-testid="tab-close"]');
     const titleStyle = title ? getComputedStyle(title) : null;
     return {
       weight: titleStyle?.fontWeight ?? "",

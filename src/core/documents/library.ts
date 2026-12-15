@@ -74,6 +74,7 @@ import {
   unknownKindReason,
   walk,
 } from "./files";
+import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 import type { FolderWatcher, WatchFolder } from "./watcher";
 
 /** A Document as this module sees it. */
@@ -486,16 +487,8 @@ export function createLibrary(options: LibraryOptions) {
     if (!closed) hooks.linkedFoldersChanged(list());
   };
 
-  /** Progress reaches the UI at most every PROGRESS_INTERVAL_MS. */
-  let progressTimer: ReturnType<typeof setTimeout> | undefined;
-  const announceProgress = () => {
-    if (progressTimer || closed) return;
-    progressTimer = setTimeout(() => {
-      progressTimer = undefined;
-      announceFolders();
-    }, PROGRESS_INTERVAL_MS);
-    progressTimer.unref?.();
-  };
+  /** Progress reaches the UI at most every PROGRESS_INTERVAL_MS, flushing immediately on completion. */
+  const progress = createProgressThrottle(announceFolders, PROGRESS_INTERVAL_MS);
 
   const setStatus = (id: string, status: Exclude<LinkedFolderStatus, "paused">) => {
     if (statuses.get(id) === status) return;
@@ -1449,7 +1442,7 @@ export function createLibrary(options: LibraryOptions) {
         await addFound(file, removed, changes, false, twins, arrivalOf(file));
         if (file.owner) {
           pendingNew.set(file.owner.id, (pendingNew.get(file.owner.id) ?? 1) - 1);
-          announceProgress();
+          progress.schedule();
         }
       }
     } finally {
@@ -1925,7 +1918,14 @@ export function createLibrary(options: LibraryOptions) {
 
     /** A Document's status changed: its Linked folder's progress may have. */
     progressed(linkedFolderId: string | null): void {
-      if (linkedFolderId) announceProgress();
+      if (!linkedFolderId) return;
+      if (
+        hasPendingInLinkedFolder(db, linkedFolderId, pendingNew.get(linkedFolderId) ?? 0, PROCESSED)
+      ) {
+        progress.schedule();
+      } else {
+        progress.flush();
+      }
     },
 
     /** The User removed a Document from the index, or restored one: its Folder may hold nothing now, or something again. */
@@ -2069,7 +2069,7 @@ export function createLibrary(options: LibraryOptions) {
         pendingTimer = undefined;
         end();
       }
-      if (progressTimer) clearTimeout(progressTimer);
+      progress.cancel();
       for (const id of [...watchers.keys()]) stopWatcher(id);
       for (const watcher of singleWatchers.values()) watcher.close();
       singleWatchers.clear();

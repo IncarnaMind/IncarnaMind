@@ -31,7 +31,7 @@ describe("the sidebar's statuses speak plainly (#763, item 25)", () => {
 
   test("indexing counts the files it has read, so it fits the one status line", () => {
     expect(said.en("linkedFolders.state.indexing", { indexed: 3, files: 120 })).toBe(
-      "Indexing 3 of 120",
+      "Reading 3 of 120 files",
     );
     expect(said.zh("linkedFolders.state.indexing", { indexed: "3", files: "120" })).toBe(
       "正在读取 3/120 个文件",

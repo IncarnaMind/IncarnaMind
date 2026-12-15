@@ -301,7 +301,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const { notes, line } = await filledCall(window, language);
       const tab = window.getByTestId("mind-tab").first();
       await tab.hover();
-      await pointAndClick(window, tab.getByTestId("tab-close"));
+      await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
       await expect(notes).toHaveCount(0);
       await openAll(window);
       await pointAndClick(window, (await notesInAll(window)).first().getByTestId("all-open"));
@@ -446,7 +446,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const { notes } = await filledCall(window, language);
       const tab = window.getByTestId("mind-tab").first();
       await tab.hover();
-      await pointAndClick(window, tab.getByTestId("tab-close"));
+      await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
       await expect(notes).toHaveCount(0);
       await undoLeavesTheFill(app, window, language, "key");
     } finally {

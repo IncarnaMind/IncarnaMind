@@ -42,7 +42,7 @@ import { TranslatableError } from "../../core/errors";
 import { resolveLanguage } from "../../core/language";
 import { leadGroupOf } from "../../core/workKinds";
 import { displayName } from "../../shared/documentNames";
-import { isSearchable } from "../../shared/documentStatus";
+import { isProcessing, isSearchable } from "../../shared/documentStatus";
 import type { DocumentLocation } from "../../shared/documentViewer";
 import { errorForWindow } from "../../shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
@@ -2524,6 +2524,9 @@ followLayout(
 core.on("document.status", (changed) => {
   documentUpdates.upsert([changed]);
   const state = useAppStore.getState();
+  if (!isProcessing(changed.status) && addingBatches.size === 0) {
+    documentUpdates.flushIfNoneMatching(state.documents, (each) => isProcessing(each.status));
+  }
   if (readOwnDocument(changed, state)) state.updateGettingStarted({ indexed: true });
 });
 

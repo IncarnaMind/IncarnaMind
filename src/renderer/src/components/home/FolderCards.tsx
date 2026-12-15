@@ -55,15 +55,25 @@ export function FolderCards({ now }: { now: Date }) {
             now={now}
           />
         ))}
-        <button
-          type="button"
-          data-testid="home-new-folder"
-          onClick={() => void commands.run("folder.new").catch(useAppStore.getState().reportError)}
-          className="flex min-h-[132px] items-center justify-center gap-2 rounded-[10px] border border-dashed border-rule-strong text-ui text-ink-meta hover:bg-frame hover:text-ink"
-        >
-          <PlusLineIcon />
-          {t("menu.newFolder")}
-        </button>
+        {/* biome-ignore lint/a11y/useSemanticElements: a grid cell holding the new-folder action beside the Folder cards. */}
+        {/* biome-ignore lint/a11y/useFocusableInteractive: its button takes the focus. */}
+        <div role="row" className="flex">
+          {/* biome-ignore lint/a11y/useSemanticElements: a cell of the Folders grid, not a table cell. */}
+          {/* biome-ignore lint/a11y/useFocusableInteractive: its button takes the focus. */}
+          <div role="gridcell" className="flex flex-1">
+            <button
+              type="button"
+              data-testid="home-new-folder"
+              onClick={() =>
+                void commands.run("folder.new").catch(useAppStore.getState().reportError)
+              }
+              className="flex min-h-[132px] flex-1 items-center justify-center gap-2 rounded-[10px] border border-dashed border-rule-strong text-ui text-ink-meta hover:bg-frame hover:text-ink"
+            >
+              <PlusLineIcon />
+              {t("menu.newFolder")}
+            </button>
+          </div>
+        </div>
       </div>
     </section>
   );
@@ -136,72 +146,76 @@ function FolderCard({
       title={folder.description || undefined}
       className={`${cardClass(select.selected)} ${drop.over ? dropIntoClass : ""}`}
     >
-      <div className="flex min-w-0 items-center gap-2 text-ink">
-        <FolderLineIcon className="shrink-0 text-ink-meta" />
-        {rename.renaming ? (
-          <InlineName
-            value={folder.name}
-            label={t("folder.renameLabel", { name: folder.name })}
-            {...rename.field((name) => useAppStore.getState().renameFolder(folder.id, name))}
-          />
-        ) : (
-          <button
-            type="button"
-            ref={rename.nameProps.ref}
-            data-row-main
-            data-testid="home-folder-open"
-            onClick={homeClick(select, open)}
-            {...onMiddleClick(() => openLibrary(folder.id, { behind: true }))}
-            onKeyDown={rename.nameProps.onKeyDown}
-            // The whole card is what a click on it opens.
-            className="min-w-0 flex-1 truncate rounded-sm text-left after:absolute after:inset-0 after:rounded-[10px]"
-          >
-            {folder.name}
-          </button>
-        )}
-        {!rename.renaming && bound && <BoundMark path={bound.path} />}
-        {!rename.renaming && (
-          <div className="relative shrink-0 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
-            <ObjectMenu
-              target={object}
-              label={t("folder.more", { name: folder.name })}
-              tabIndex={-1}
-              here={{ "folder.rename": rename.start }}
+      {/* biome-ignore lint/a11y/useSemanticElements: a cell of the Folders grid, not a table cell. */}
+      {/* biome-ignore lint/a11y/useFocusableInteractive: its button takes the focus. */}
+      <div role="gridcell" className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 items-center gap-2 text-ink">
+          <FolderLineIcon className="shrink-0 text-ink-meta" />
+          {rename.renaming ? (
+            <InlineName
+              value={folder.name}
+              label={t("folder.renameLabel", { name: folder.name })}
+              {...rename.field((name) => useAppStore.getState().renameFolder(folder.id, name))}
             />
-          </div>
-        )}
-      </div>
-      <p data-testid="home-folder-counts" className="mb-1 text-small text-ink-meta">
-        {minds.length === 1 ? t("home.minds.one") : t("home.minds", { count: minds.length })}
-        {" · "}
-        {documents.length === 1
-          ? t("library.count.one")
-          : t("library.count", { count: documents.length })}
-      </p>
-      {items.slice(0, 2).map((item) => (
-        <p
-          key={item.id}
-          data-testid="home-folder-item"
-          className="flex min-w-0 items-center gap-1.5 text-ui text-ink-secondary"
-        >
-          {item.kind ? (
-            <DocumentLineIcon kind={item.kind} className="shrink-0 text-ink-meta" />
           ) : (
-            <MindLineIcon className="shrink-0 text-ink-meta" />
+            <button
+              type="button"
+              ref={rename.nameProps.ref}
+              data-row-main
+              data-testid="home-folder-open"
+              onClick={homeClick(select, open)}
+              {...onMiddleClick(() => openLibrary(folder.id, { behind: true }))}
+              onKeyDown={rename.nameProps.onKeyDown}
+              // The whole card is what a click on it opens.
+              className="min-w-0 flex-1 truncate rounded-sm text-left after:absolute after:inset-0 after:rounded-[10px]"
+            >
+              {folder.name}
+            </button>
           )}
-          <span className="truncate">{item.name}</span>
+          {!rename.renaming && bound && <BoundMark path={bound.path} />}
+          {!rename.renaming && (
+            <div className="relative shrink-0 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+              <ObjectMenu
+                target={object}
+                label={t("folder.more", { name: folder.name })}
+                tabIndex={-1}
+                here={{ "folder.rename": rename.start }}
+              />
+            </div>
+          )}
+        </div>
+        <p data-testid="home-folder-counts" className="mb-1 text-small text-ink-meta">
+          {minds.length === 1 ? t("home.minds.one") : t("home.minds", { count: minds.length })}
+          {" · "}
+          {documents.length === 1
+            ? t("library.count.one")
+            : t("library.count", { count: documents.length })}
         </p>
-      ))}
-      <p className="mt-auto flex items-center gap-1 pt-1.5 text-small text-ink-meta">
-        <span data-testid="home-folder-active" className="min-w-0 flex-1 truncate">
-          {latest ? t("home.active", { time: timeAgo(new Date(latest), now, language, t) }) : ""}
-        </span>
-        {kinds.map((kind) => (
-          <span key={kind} title={t(FORMAT_LABELS[kind])}>
-            <DocumentLineIcon kind={kind} />
-          </span>
+        {items.slice(0, 2).map((item) => (
+          <p
+            key={item.id}
+            data-testid="home-folder-item"
+            className="flex min-w-0 items-center gap-1.5 text-ui text-ink-secondary"
+          >
+            {item.kind ? (
+              <DocumentLineIcon kind={item.kind} className="shrink-0 text-ink-meta" />
+            ) : (
+              <MindLineIcon className="shrink-0 text-ink-meta" />
+            )}
+            <span className="truncate">{item.name}</span>
+          </p>
         ))}
-      </p>
+        <p className="mt-auto flex items-center gap-1 pt-1.5 text-small text-ink-meta">
+          <span data-testid="home-folder-active" className="min-w-0 flex-1 truncate">
+            {latest ? t("home.active", { time: timeAgo(new Date(latest), now, language, t) }) : ""}
+          </span>
+          {kinds.map((kind) => (
+            <span key={kind} title={t(FORMAT_LABELS[kind])}>
+              <DocumentLineIcon kind={kind} />
+            </span>
+          ))}
+        </p>
+      </div>
     </div>
   );
 }

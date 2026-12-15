@@ -57,8 +57,11 @@ function FolderPathCell({ joined, full }: { joined: string; full: string }) {
   const shown = fitPathSegments(segments, width, (text) => measureSmallText(text, font));
   return (
     /* Whole leading segments drop first; a single long segment cuts from its start (`dir="rtl"`) with `<bdi>` isolation (#1507, #4226). */
+    // biome-ignore lint/a11y/useSemanticElements: a cell of a grid row laid out with CSS grid, not a table cell.
+    // biome-ignore lint/a11y/useFocusableInteractive: the row's name button takes the focus.
     <span
       ref={ref}
+      role="gridcell"
       data-testid="all-folder"
       dir="rtl"
       title={full || undefined}
@@ -123,14 +126,20 @@ export const AllRow = memo(function AllRow({
       >
         <AllKindMark kind={item.kind} size="row" />
         {row.rename.renaming ? (
-          <InlineName
-            value={item.name}
-            label={renameLabel(item, name, t)}
-            testId="all-rename"
-            {...row.rename.field(row.commitName)}
-          />
+          // biome-ignore lint/a11y/useSemanticElements: a cell of a grid row laid out with CSS grid, not a table cell.
+          // biome-ignore lint/a11y/useFocusableInteractive: the rename field inside takes the focus.
+          <span role="gridcell" className="flex min-w-0 items-center">
+            <InlineName
+              value={item.name}
+              label={renameLabel(item, name, t)}
+              testId="all-rename"
+              {...row.rename.field(row.commitName)}
+            />
+          </span>
         ) : (
-          <span className="flex min-w-0 items-center gap-2">
+          // biome-ignore lint/a11y/useSemanticElements: a cell of a grid row laid out with CSS grid, not a table cell.
+          // biome-ignore lint/a11y/useFocusableInteractive: its name button takes the focus.
+          <span role="gridcell" className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               ref={row.rename.nameProps.ref}
@@ -149,18 +158,32 @@ export const AllRow = memo(function AllRow({
           </span>
         )}
         {showFolder && <FolderPathCell joined={folderJoined} full={folderFull} />}
-        <span data-testid="all-check-cell" className="flex min-w-0 items-center gap-1.5">
+        {/* biome-ignore lint/a11y/useSemanticElements: a cell of a grid row laid out with CSS grid, not a table cell. */}
+        {/* biome-ignore lint/a11y/useFocusableInteractive: the row's name button takes the focus. */}
+        <span
+          role="gridcell"
+          data-testid="all-check-cell"
+          className="flex min-w-0 items-center gap-1.5"
+        >
           <CheckChip check={check} />
           <DocumentState item={item} />
           <RecordingDot item={item} />
         </span>
+        {/* biome-ignore lint/a11y/useSemanticElements: a cell of a grid row laid out with CSS grid, not a table cell. */}
+        {/* biome-ignore lint/a11y/useFocusableInteractive: the row's name button takes the focus. */}
         <span
+          role="gridcell"
           data-testid="all-opened"
           className="text-right text-small whitespace-nowrap text-ink-meta"
         >
           {when}
         </span>
-        <span className="relative flex justify-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+        {/* biome-ignore lint/a11y/useSemanticElements: a cell of a grid row laid out with CSS grid, not a table cell. */}
+        {/* biome-ignore lint/a11y/useFocusableInteractive: its menu button takes the focus when opened. */}
+        <span
+          role="gridcell"
+          className="relative flex justify-center opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100"
+        >
           {!row.rename.renaming && (
             <ObjectMenu
               target={row.object}

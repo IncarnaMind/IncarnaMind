@@ -280,7 +280,7 @@ async function noteWithChangedSource(
   const allTab = window.getByTestId("library-tab");
   if ((await allTab.count()) > 0) {
     await allTab.hover();
-    await allTab.getByTestId("tab-close").click();
+    await allTab.locator("..").getByTestId("tab-close").click();
     await expect(allTab).toHaveCount(0);
   }
   await newMind(window);
@@ -659,7 +659,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const row = documentInAll(window, "Amendment");
       await openDocumentMenu(row);
       await pointAndClick(window, row.getByTestId("document.fetchAgain"));
-      await window.getByTestId("library-tab").getByTestId("tab-close").click();
+      await window.getByTestId("library-tab").locator("..").getByTestId("tab-close").click();
       await expect(chip).toHaveAttribute("data-recheck", "true");
 
       const card = await showCitationCard(window, chip);
@@ -1220,7 +1220,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const viewerTab = window.getByRole("tab").filter({ hasText: "Amendment" });
       if ((await viewerTab.count()) > 0) {
         await viewerTab.hover();
-        await viewerTab.getByTestId("tab-close").click();
+        await viewerTab.locator("..").getByTestId("tab-close").click();
       }
 
       const card = await showCitationCard(window, chip);
