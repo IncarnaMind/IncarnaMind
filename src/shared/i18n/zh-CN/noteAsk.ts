@@ -181,6 +181,8 @@ export const messages = {
     "{agent} 试图删掉你在笔记中添加的内容，你的内容已保留，笔记未重写。",
   "noteAsk.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "noteAsk.problem.missing": "{agent} 尚未安装在这台电脑上。",
+  "noteAsk.problem.newer-version":
+    "较新版本的 IncarnaMind 修改过这篇笔记。更新 IncarnaMind 后即可编辑。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
   "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
@@ -216,6 +218,7 @@ export const messages = {
   "noteAsk.problem.unusable-path":
     "{agent} 无法在这里运行：这台电脑上的某个路径含有它无法使用的字符。",
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
+  "noteAsk.problem.writing-in-reply": "未能将文字放入笔记，已保留在回复中。",
   "noteAsk.queuedStub": "{count} 条排队中",
   "noteAsk.readOnly": "{agent} 只能读取。允许它提出修改吗？",
   "noteAsk.renewed": "已开始新的对话：{agent} 在更新后重新开始。",

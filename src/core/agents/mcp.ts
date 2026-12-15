@@ -1467,7 +1467,7 @@ export function createAgentServer(
     }
   };
   if (withheldToolRefusal && registeredCalls) {
-    installWithheldToolDispatch(server, registeredCalls, withheldToolRefusal, refused);
+    installWithheldToolDispatch(server, registeredCalls, access, refused);
   }
   modelChanged(modelReady);
 

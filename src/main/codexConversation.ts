@@ -60,6 +60,7 @@ import {
   type Places,
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
+import { createStreamedPart } from "./streamedPartText";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
 /**
@@ -120,6 +121,7 @@ export interface CodexConversation {
   };
   model?: string;
   listModels?: boolean;
+  filesMode?: boolean;
   progress?(step: OwnAiProgress): void;
   /** Reports whether the active Codex call path is verified to carry a larger part whole (#3948). */
   onPartDelivery?(verified: boolean): void;
@@ -260,7 +262,7 @@ export async function runCodexConversation(
   let limitInfo: OwnAiLimit | undefined;
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
-  const written = new Map<string, string>();
+  const written = new Map<string, ReturnType<typeof createStreamedPart>>();
   const ourTools = new Map<string, string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
@@ -553,7 +555,7 @@ export async function runCodexConversation(
     }
     if (item.type === "agentMessage") {
       previews.finishThinking();
-      written.set(id, "");
+      written.set(id, createStreamedPart(run.filesMode));
       return;
     }
     if (item.type === "reasoning") {
@@ -919,10 +921,11 @@ export async function runCodexConversation(
       else if (method === "item/completed") itemCompleted(object(params.item));
       else if (method === "item/agentMessage/delta") {
         const id = text(params.itemId);
-        const said = `${written.get(id) ?? ""}${text(params.delta)}`;
-        written.set(id, said);
-        kept.hold(wordsOf(id), Buffer.byteLength(said));
-        if (said.trim() !== "") progress?.({ kind: "said", text: said });
+        const part = written.get(id) ?? createStreamedPart(run.filesMode);
+        if (!written.has(id)) written.set(id, part);
+        const step = part.append(text(params.delta));
+        kept.hold(wordsOf(id), Buffer.byteLength(part.text()));
+        if (step) progress?.(step);
       } else if (
         method === "item/reasoning/textDelta" ||
         method === "item/reasoning/summaryTextDelta"

@@ -224,7 +224,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     client.doc.destroy();
 
     expect(end.state).toBe("failed");
-    expect(end.problem).toBe("failed");
+    expect(end.problem).toBe("newer-version");
     expect(end.applied).toEqual([]);
     expect(secondToolRefusal).toMatch(/not placed/i);
     expect(secondToolRefusal).toMatch(/newer IncarnaMind/i);
@@ -440,7 +440,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     const endNewer = await envNewer.waitEnd(startNewer);
     clientNewer.doc.destroy();
     expect(endNewer.state).toBe("failed");
-    expect(endNewer.problem).toBe("failed");
+    expect(endNewer.problem).toBe("newer-version");
     expect(endNewer.reply).toBe("Checked the harbour notes first.");
     expect(endNewer.reply).not.toContain("Unplaced newer-schema writing.");
   });

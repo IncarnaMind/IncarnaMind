@@ -167,6 +167,8 @@ export const messages = {
     "The rewrite tried to remove your additions, so it was stopped to keep them.",
   "noteColumn.writeProblem.markup":
     "The AI included tool instructions in the draft. Ask it to send just the text for the note.",
+  "noteColumn.writeProblem.newer-version":
+    "A newer IncarnaMind wrote this note. Update IncarnaMind to edit it.",
   "noteColumn.writeProblem.paragraph":
     "The AI couldn’t find the paragraph. Select the text or say where to add the new text.",
   "noteColumn.writeProblem.preserve-text":

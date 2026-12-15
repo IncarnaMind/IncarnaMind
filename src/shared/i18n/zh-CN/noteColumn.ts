@@ -155,6 +155,8 @@ export const messages = {
     "AI 发来的修改无法写入笔记。可以告诉 AI 具体要改哪段文字、怎么改。",
   "noteColumn.writeProblem.keep-yours": "这次重写试图删掉你添加的内容，已拦截以保留你的内容。",
   "noteColumn.writeProblem.markup": "AI 把工具指令写进了草稿。可以让 AI 只发送要写进笔记的内容。",
+  "noteColumn.writeProblem.newer-version":
+    "较新版本的 IncarnaMind 修改过这篇笔记。更新 IncarnaMind 后即可编辑。",
   "noteColumn.writeProblem.paragraph":
     "AI 没能确定要修改的段落。选中文字，或告诉 AI 把新内容加在哪里。",
   "noteColumn.writeProblem.preserve-text":
