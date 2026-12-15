@@ -95,9 +95,7 @@ import { createEmbeddingQueue } from "./embedding";
 import { storedFileProperties } from "./fileProperties";
 import {
   DOCUMENT_EXTENSIONS,
-  fileIdentity,
   hashBytes,
-  hashFile,
   isInside,
   isLegacyCopy,
   nameFromPath,
@@ -106,13 +104,12 @@ import {
   pathIn,
   relativePath,
   type StatIdentity,
-  statFile,
 } from "./files";
 import { isHeifPicture } from "./formats/images";
 import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
-import { createLibrary, IDENTITY_COLUMNS, identityValues, type LibraryHooks } from "./library";
+import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
 import { notReadLineOfPages, notReadLineOfParts, withNoText } from "./notRead";
 import { createPassageIndex } from "./passageIndex";
@@ -168,6 +165,7 @@ import {
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
 import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables";
+import { refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
@@ -1001,13 +999,15 @@ export function createDocuments(options: DocumentsOptions) {
 
   const jobFor = (
     row: Pick<DocumentRow, "id" | "kind" | "path" | "content_hash" | "read_hidden_sheets">,
+    priority = false,
   ): ProcessingJob => ({
     task: "process",
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
-    ...(row.kind === "transcript" &&
-      options.readsTimedByWriter(row.path) && { priority: true as const }),
+    ...((priority || (row.kind === "transcript" && options.readsTimedByWriter(row.path))) && {
+      priority: true as const,
+    }),
     ...(row.read_hidden_sheets === 1 && { readHiddenSheets: true as const }),
     scan:
       textRecognition && row.kind === "pdf"
@@ -2005,7 +2005,7 @@ export function createDocuments(options: DocumentsOptions) {
    * paused Linked folder's Documents wait, queued, until it is resumed. A
    * failure recorded with it is forgotten: the result decides again.
    */
-  function process(id: string): void {
+  function process(id: string, priority = false): void {
     const row = find(id);
     if (!row) return;
     processor.cancel(id);
@@ -2017,7 +2017,7 @@ export function createDocuments(options: DocumentsOptions) {
       );
       announce(id);
     }
-    if (!isPaused(id)) processor.enqueue(jobFor(row));
+    if (!isPaused(id)) processor.enqueue(jobFor(row, priority));
   }
 
   /**
@@ -2256,7 +2256,14 @@ export function createDocuments(options: DocumentsOptions) {
     localOnly: () => options.localOnly?.() ?? false,
     readsTimedByWriter: options.readsTimedByWriter,
     hooks: {
-      process,
+      process: (id, changed) => {
+        const row = changed ? find(id) : undefined;
+        const ownTranscript =
+          row?.kind === "transcript" &&
+          row.source_kind === "data-folder" &&
+          row.meeting_mind_id !== null;
+        process(id, ownTranscript);
+      },
       stillQueued: (id) => {
         if (find(id)?.status === "queued" && !processor.has(id)) process(id);
       },
@@ -3491,7 +3498,7 @@ export function createDocuments(options: DocumentsOptions) {
     ): Document {
       insertSnapshot(id, name, file, record, kind, null);
       announce(id);
-      process(id);
+      process(id, kind === "transcript");
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
       return toDocument(row);
@@ -3641,61 +3648,21 @@ export function createDocuments(options: DocumentsOptions) {
      * Document marked `queued` before returning when the file differs from its indexed version,
      * and returns the superseded `contentHash` (or null when the file already matches it).
      */
-    async refreshSnapshot(id: string, path: string): Promise<string | null> {
-      const row = find(id);
-      if (!row || row.path !== path) return null;
-      const stats = await options.linkedFolders.stat(path).catch(() => null);
-      const mtimeMs =
-        stats &&
-        "mtimeMs" in stats &&
-        (typeof stats.mtimeMs === "bigint" || typeof stats.mtimeMs === "number")
-          ? Number(stats.mtimeMs)
-          : (await statFile(path).catch(() => undefined))?.mtimeMs;
-      if (mtimeMs === undefined) return null;
-      let hashed: Awaited<ReturnType<typeof hashFile>>;
-      try {
-        hashed = await hashFile(path);
-      } catch {
-        return null;
-      }
-      const identity = stats ? fileIdentity(stats) : null;
-      const current = find(id);
-      if (!current || current.path !== path) return null;
-      const stored = db.get<{
-        file_device: string | null;
-        file_number: string | null;
-        file_created_ns: string | null;
-      }>("SELECT file_device, file_number, file_created_ns FROM documents WHERE id = ?", [id]);
-      if (
-        current.size !== hashed.size ||
-        current.file_mtime_ms !== mtimeMs ||
-        current.file_status !== "available" ||
-        stored?.file_device !== (identity?.device ?? null) ||
-        stored?.file_number !== (identity?.number ?? null) ||
-        stored?.file_created_ns !== (identity?.createdNs ?? null)
-      ) {
-        db.run(
-          `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
-             ${IDENTITY_COLUMNS}, updated_at = ?
-           WHERE id = ?`,
-          [hashed.size, mtimeMs, ...identityValues(identity), now(), id],
-        );
-      }
-      const sameVersion = hashed.contentHash === current.content_hash;
-      const inFlight =
-        (current.status === "queued" || current.status === "extracting") && processor.has(id);
-      if (!sameVersion) {
-        if (!inFlight || queuedSnapshotHash.get(id) !== hashed.contentHash) {
-          queuedSnapshotHash.set(id, hashed.contentHash);
-          process(id);
-        }
-        return current.content_hash;
-      }
-      if (current.status === "queued" && !processor.has(id)) {
-        queuedSnapshotHash.set(id, hashed.contentHash);
-        process(id);
-      }
-      return null;
+    refreshSnapshot(id: string, path: string): Promise<string | null> {
+      return refreshDocumentSnapshot(
+        {
+          db,
+          now,
+          stat: options.linkedFolders.stat,
+          find,
+          hasJob: (documentId) => processor.has(documentId),
+          queuedHash: queuedSnapshotHash,
+          process,
+          announce,
+        },
+        id,
+        path,
+      );
     },
 
     /** The live Linked folder a path is inside, and the live Document at it (see `library.placeOf`). */
