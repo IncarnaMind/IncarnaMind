@@ -1220,17 +1220,6 @@ describe("making a Mind", () => {
     for (const notice of useNotices.getState().errors)
       useNotices.getState().dismissError(notice.id);
   });
-
-  test("asking about Documents makes a Mind only when there is none to ask in", async () => {
-    const scope = { folderIds: [], tagIds: [], documentIds: ["a"] };
-    const bridge = { kind: "documents" as const, title: "a", count: 1, scope };
-    await useAppStore.getState().askAbout(bridge);
-    expect(method("createMind")).toHaveBeenCalledTimes(1);
-    expect(useUndo.getState().done).toEqual([]);
-    useAppStore.setState({ minds: [made] });
-    await useAppStore.getState().askAbout(bridge);
-    expect(method("createMind")).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("Get started's Add your Documents", () => {

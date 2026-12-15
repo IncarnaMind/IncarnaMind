@@ -4,7 +4,6 @@ export const messages = {
   "editor.ai.checkAgainstDocuments.keywords": "check find support",
   "editor.ai.edit": "Edit with AI…",
   "editor.ai.explain": "Explain",
-  "editor.ai.explain.ask": "Explain “{quote}”",
   "editor.ai.improve": "Improve writing",
   "editor.ai.markAsMine": "Mark as mine",
   "editor.ai.shorten": "Shorten",
