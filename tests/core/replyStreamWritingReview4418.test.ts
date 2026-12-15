@@ -737,6 +737,53 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
     expect(small.calls).toBe(0);
     expect(large.calls).toBe(0);
 
+    // 3e. Whole message without delta (sent once): count exact prefix comparisons and compared
+    //     characters rather than a wall-clock ratio.
+    const measureWholeMessage = (length: number) => {
+      const unit = "Ferries carried 212,000 passengers across the harbour in May. ";
+      const text = `${unit.repeat(Math.ceil(length / unit.length)).slice(0, length - 1)}.`;
+      const entry = createActiveReplyWriting(
+        makeTurn(),
+        emptyReplyWritingState(),
+        {
+          callId: "c-whole",
+          mindId: "m1",
+          paragraph: "¶0+",
+          version: "",
+          inputVersion: "",
+          land: async () => null,
+        },
+        { kind: "writing", text: "" },
+      );
+      nextWritingDelta(entry, text);
+      const spy = vi.spyOn(String.prototype, "startsWith");
+      try {
+        // Exact repeat (e.g. final assistant / item.completed) exits on equality with 0 startsWith calls.
+        expect(nextWritingDelta(entry, text)).toBeNull();
+        const afterRepeat = spy.mock.calls.length;
+        // One whole message extending the text compares once against the `length`-char prefix.
+        const tail = " Final line.";
+        expect(nextWritingDelta(entry, `${text}${tail}`)).toBe(tail);
+        const comparedChars = spy.mock.calls.reduce(
+          (sum, [prefix]) => sum + String(prefix).length,
+          0,
+        );
+        return { afterRepeat, totalCalls: spy.mock.calls.length, comparedChars };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    expect(measureWholeMessage(7_500)).toEqual({
+      afterRepeat: 0,
+      totalCalls: 1,
+      comparedChars: 7_500,
+    });
+    expect(measureWholeMessage(30_000)).toEqual({
+      afterRepeat: 0,
+      totalCalls: 1,
+      comparedChars: 30_000,
+    });
+
     // Switch-off createStreamedPart(false) emits neither delta nor partId.
     const offPart = createStreamedPart(false);
     const off1 = offPart.append("First ");
