@@ -269,10 +269,10 @@ describe("Tasks from the keyboard", () => {
     useComposer.setState({ seat: null });
   });
 
-  test("Show Tasks is offered with no Task at all, so Recent is always in reach", () => {
+  test("Show Tasks is not offered while the old assistant is retired (#4257)", () => {
     const show = commands.get("tasks.show");
     expect(show).toBeDefined();
-    expect(show !== undefined && offered(show, NOWHERE)).toBe(true);
+    expect(show !== undefined && offered(show, NOWHERE)).toBe(false);
   });
 
   test("Stop Task is ⌘. on macOS and Ctrl+. elsewhere; Pause and Resume are in ⌘K", () => {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { startFakeRemote } from "../tests/helpers/remoteMcp";
 import {
   allItem,
   fromFolderMenu,
@@ -18,18 +19,25 @@ import {
   checkNote,
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
+  dismissChatSetup,
+  expectReadyDocuments,
   frontMind,
+  interceptOpenExternal,
   launchApp,
   newMind,
   openCardMenu,
   openProviderRow,
   openSettings,
+  pageMenuButton,
   paletteOffers,
   pointAndClick,
+  recordMeeting,
   removeDataFolder,
   saveProvider,
   setLanguage,
   setWindowSize,
+  stopMeeting,
+  urlsOpened,
   useCloudChatModel,
   writeNote,
 } from "./app";
@@ -706,5 +714,280 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
   } finally {
     await rm(sources, { recursive: true, force: true });
     await removeDataFolder(bin);
+  }
+});
+
+// protects=#4257: none of the old assistant doors ("Use these columns", "Make this a Skill", "Show Tasks", dead selection AI commands, or "Try it in the assistant") is offered on any of the four profiles, while saving a meeting template still opens its card; fails_when=any closed door appears on any profile or meeting.saveTemplate fails to open make-skill-editor.
+test("closed old-assistant doors stay absent across all four profiles while meeting templates still open (#4257)", async () => {
+  test.setTimeout(180_000);
+  const sources = await mkdtemp(join(tmpdir(), "incarnamind-doors-"));
+  const docPath = join(sources, "contract.txt");
+  await writeFile(docPath, "The notice period for termination is thirty days.\n");
+  const fake = await startFakeRemote();
+  const directory = join(sources, "directory.json");
+  await writeFile(
+    directory,
+    JSON.stringify([
+      {
+        id: "wiki",
+        name: "Wiki",
+        publisher: "Wiki Inc.",
+        group: "files",
+        summary: { en: "Search the team wiki", "zh-CN": "搜索团队维基" },
+        subscription: { product: "Wiki Pro" },
+        url: fake.url,
+        signIn: "browser",
+        tools: [
+          { title: { en: "Search the wiki", "zh-CN": "搜索维基" }, changes: false },
+          { title: { en: "Edit a wiki page", "zh-CN": "编辑维基页面" }, changes: true },
+        ],
+      },
+    ]),
+  );
+
+  try {
+    const launched = await launchApp(dataDir, {
+      fakeChat: true,
+      connectorDirectory: directory,
+    });
+    app = launched.app;
+    const window = launched.window;
+    await setWindowSize(launched.app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await interceptOpenExternal(launched.app);
+    await acceptPlainTextKeys(window);
+
+    // Seed a Note holding both a plain paragraph and a comparison table, inside its own Folder.
+    await connectLocalChatModel(window);
+    await addDocuments(window, [docPath]);
+    await expectReadyDocuments(window, 1);
+    const seeded = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const sealed = await bridge.createLibraryGroup({ name: "Sealed folder", description: "" });
+      const other = await bridge.createLibraryGroup({ name: "Other folder", description: "" });
+      const docs = await bridge.listDocuments();
+      const doc = docs.find((each) => each.name.includes("contract"));
+      if (!doc) throw new Error("Seeded document missing.");
+      const mind = await bridge.createMind({ title: "Door audit" });
+      await bridge.moveToFolder({ mindIds: [mind.id], folderId: sealed.id });
+      await bridge.changeLayout("main", { type: "open", item: { kind: "mind", mindId: mind.id } });
+      return { mindId: mind.id, docId: doc.id, sealedId: sealed.id, otherId: other.id };
+    });
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", seeded.mindId);
+    const editor = window.getByTestId("mind-editor");
+    await pointAndClick(window, editor);
+    await window.keyboard.type("Notice period draft sentence.");
+    await expect(editor).toContainText("Notice period draft sentence.");
+    await window.evaluate(
+      async ({ mindId, docId }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const result = await bridge.compareDocuments({
+          mindId,
+          documentIds: [docId],
+          questions: [{ text: "Notice period?" }],
+          afterBlockId: null,
+          instruction: "",
+        });
+        if (!result.started) throw new Error(`Comparison did not start: ${result.reason}`);
+      },
+      { mindId: seeded.mindId, docId: seeded.docId },
+    );
+    const table = window.getByTestId("comparison-table");
+    await expect(table).toBeVisible({ timeout: 20_000 });
+    await expect(table).not.toHaveAttribute("data-filling", "true", { timeout: 20_000 });
+    await pointAndClick(window, table.getByTestId("comparison-accept-all"));
+    await expect(table).not.toHaveAttribute("data-pending", "true", { timeout: 10_000 });
+
+    const clearChatProviders = async () => {
+      await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        for (const provider of await bridge.listChatProviders()) {
+          await bridge.deleteChatProvider(provider.id);
+        }
+      });
+    };
+
+    let connectedPairingId: string | null = null;
+    const clearAgents = async () => {
+      if (!connectedPairingId) return;
+      await window.evaluate(async (id) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.disconnectAgent(id);
+      }, connectedPairingId);
+      connectedPairingId = null;
+    };
+
+    const connectOutsideAi = async (folderId: string) => {
+      connectedPairingId = await window.evaluate(async (id) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.setAgentsEnabled(true);
+        const connected = await bridge.connectAgent({
+          name: "Claude",
+          folderIds: [id],
+          propose: true,
+        });
+        return connected.pairing.id;
+      }, folderId);
+    };
+
+    const clearConnectors = async () => {
+      await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        for (const connector of await bridge.listConnectors()) {
+          await bridge.deleteConnector(connector.id);
+        }
+      });
+    };
+
+    const selectDraftParagraph = async () => {
+      const para = editor.locator("p", { hasText: "Notice period draft sentence." }).first();
+      await para.click({ clickCount: 3 });
+      await expect
+        .poll(() => window.evaluate(() => globalThis.getSelection()?.toString() ?? ""))
+        .toContain("Notice period");
+    };
+
+    const paletteOffersFromSearch = async (id: string, words: string): Promise<number> => {
+      await pointAndClick(window, window.getByTestId("sidebar-search"));
+      await expect(window.getByTestId("palette-search")).toBeFocused();
+      await window.keyboard.type(`>${words}`);
+      const palette = window.getByTestId("palette");
+      await expect(
+        palette.locator('[data-testid="palette-item"], [data-testid="palette-empty"]').first(),
+      ).toBeVisible();
+      const count = await palette.locator(`[data-key="command:${id}"]`).count();
+      await window.keyboard.press("Escape");
+      await expect(palette).toBeHidden();
+      return count;
+    };
+
+    const SELECTION_COMMANDS = [
+      ["edit.withAi", "Edit with AI"],
+      ["edit.improve", "Improve"],
+      ["edit.shorten", "Shorten"],
+      ["edit.translate", "Translate"],
+      ["edit.explain", "Explain"],
+    ] as const;
+
+    const checkDoors = async (
+      profile: "new" | "ownAi" | "model" | "both",
+      expectConnectorsPage: boolean,
+    ) => {
+      await noOldAssistant(window);
+
+      // 1. "Use these columns" on the comparison table's menu.
+      await pointAndClick(window, table.getByTestId("comparison-table-menu"));
+      const tableMenu = window.getByTestId("comparison-table-actions");
+      await expect(tableMenu).toBeVisible();
+      await expect(tableMenu.getByTestId("comparison.table.useColumns")).toHaveCount(0);
+      await expect(tableMenu).not.toContainText("Use these columns");
+      await tableMenu.getByRole("menuitem").first().focus();
+      await window.keyboard.press("Escape");
+      await expect(tableMenu).toBeHidden();
+
+      // 2. "Make this a Skill" in the Note's More menu and in ⌘K.
+      await pointAndClick(window, pageMenuButton(window));
+      const pageMenu = window.getByTestId("page-actions");
+      await expect(pageMenu).toBeVisible();
+      await pageMenu.getByTestId("page-more").hover();
+      const moreMenu = window.getByTestId("page-more-menu");
+      await expect(moreMenu).toBeVisible();
+      await expect(moreMenu.getByTestId("skill.fromMind")).toHaveCount(0);
+      await expect(moreMenu).not.toContainText("Make this a Skill");
+      await pageMenu.getByRole("menuitem").first().focus();
+      await window.keyboard.press("Escape");
+      await expect(pageMenu).toBeHidden();
+      expect(await paletteOffers(window, "skill.fromMind", "Make this a Skill"), profile).toBe(0);
+
+      // 3. "Show Tasks" in ⌘K.
+      expect(await paletteOffers(window, "tasks.show", "Show Tasks"), profile).toBe(0);
+
+      // 4. Five selection AI commands in ⌘K (not offered when no AI can edit this Note).
+      for (const [id, words] of SELECTION_COMMANDS) {
+        await selectDraftParagraph();
+        expect(await paletteOffersFromSearch(id, words), `${profile}: ${id}`).toBe(0);
+      }
+      // Collapse the selection so SelectionMenu does not hold Escape on the next profile.
+      await pointAndClick(
+        window,
+        editor.locator("p", { hasText: "Notice period draft sentence." }).first(),
+      );
+
+      // 5. "Try it in the assistant" on a Connector's page.
+      await openSettings(window, "general");
+      const settings = window.getByTestId("settings");
+      if (!expectConnectorsPage) {
+        await expect(settings.getByTestId("settings-nav-connectors")).toHaveCount(0);
+      } else {
+        await settings.getByTestId("settings-nav-connectors").click();
+        const page = window.getByTestId("settings-page-connectors");
+        await expect(page).toBeVisible();
+        await page.getByTestId("connector-entry").first().click();
+        const urlsBefore = (await urlsOpened(launched.app)).length;
+        await page.getByTestId("connector-connect").click();
+        await expect.poll(async () => (await urlsOpened(launched.app)).length).toBe(urlsBefore + 1);
+        const authorizeUrl = (await urlsOpened(launched.app)).at(-1);
+        const approved = await fetch(fake.approve(authorizeUrl ?? ""), {
+          signal: AbortSignal.timeout(15_000),
+        });
+        expect(approved.status).toBe(200);
+        const done = page.getByTestId("connector-connected");
+        await expect(done).toContainText("Connected to Wiki.");
+        await expect(done.getByTestId("connector-try")).toHaveCount(0);
+        await expect(done.getByRole("button", { name: "Try it in the assistant" })).toHaveCount(0);
+        await clearConnectors();
+      }
+      await window.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+    };
+
+    // Profile 1: new (no model, no own AI).
+    await clearChatProviders();
+    await clearAgents();
+    await checkDoors("new", false);
+
+    // Profile 2: ownAi (own AI connected to Other folder, no model).
+    await connectOutsideAi(seeded.otherId);
+    await checkDoors("ownAi", false);
+
+    // Profile 3: model (in-app model set up, no own AI).
+    await clearAgents();
+    await connectLocalChatModel(window);
+    await checkDoors("model", true);
+
+    // Profile 4: both (in-app model + own AI connected to Other folder).
+    await connectOutsideAi(seeded.otherId);
+    await checkDoors("both", true);
+
+    // When the User's own AI CAN read this Note, selection AI commands are offered for it.
+    if (!connectedPairingId) throw new Error("Expected own AI pairing.");
+    await window.evaluate(
+      async ({ id, sealedId }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.updateAgent(id, { folderIds: [sealedId] });
+      },
+      { id: connectedPairingId, sealedId: seeded.sealedId },
+    );
+    await selectDraftParagraph();
+    expect(await paletteOffersFromSearch("edit.withAi", "Edit with AI")).toBe(1);
+
+    // Saving a meeting template still opens its card.
+    await recordMeeting(window);
+    const meetingEditor = window.getByTestId("mind-editor");
+    await pointAndClick(window, meetingEditor);
+    await window.keyboard.type("## Decisions ");
+    await window.keyboard.press("End");
+    await window.keyboard.press("Enter");
+    await stopMeeting(window);
+    await pageMenuButton(window).click();
+    const stoppedMenu = window.getByTestId("page-actions");
+    await stoppedMenu.getByTestId("meeting.saveTemplate").click();
+    await expect(stoppedMenu).toBeHidden();
+    const card = window.getByTestId("make-skill-editor");
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId("make-skill-editor-steps")).toHaveValue(/- \*\*Decisions\*\*$/);
+  } finally {
+    await fake.close();
+    await rm(sources, { recursive: true, force: true });
   }
 });
