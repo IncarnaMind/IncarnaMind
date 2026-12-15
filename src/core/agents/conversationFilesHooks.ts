@@ -74,6 +74,9 @@ export function createConversationFilesCleaner(
     clear: (id) => store.clear(id),
     clearMany: (ids) => clearManySettled(ids, (id) => store.clear(id)),
     clearAll: () => store.clearAll(),
+    ...(store.markPendingClear && {
+      markPendingClear: (id: string) => store.markPendingClear?.(id) ?? Promise.resolve(),
+    }),
     ...(onClearFailed && { onClearFailed }),
   };
 }
@@ -242,6 +245,10 @@ export function createCoreConversationFilesHooks(deps: {
     clear: (conversationId) => (sync ? sync.clear(conversationId) : Promise.resolve()),
     clearMany: (conversationIds) => (sync ? sync.clearMany(conversationIds) : Promise.resolve()),
     clearAll: () => (sync ? sync.clearAll() : Promise.resolve()),
+    ...(store?.markPendingClear && {
+      markPendingClear: (conversationId: string) =>
+        store.markPendingClear?.(conversationId) ?? Promise.resolve(),
+    }),
     recordFileRead: deps.agents.recordFileRead,
   };
 }

@@ -794,11 +794,12 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       conversationsRoot: () => c11Convs,
       stateFile: c11State,
     });
-    await c11Store2.clear("conv-real");
+    await expect(c11Store2.clear("conv-real")).rejects.toThrow();
     expect(await readFile(join(c11Victim, CONVERSATION_LIBRARY_DIR, "safe.txt"), "utf8")).toBe(
       "Do not delete",
     );
     expect(existsSync(join(c11RealConv, CONVERSATION_LIBRARY_DIR))).toBe(false);
+    expect(await readFile(c11State, "utf8")).toContain("conv-real");
   });
 
   it("retries failed conversation/Note deletes on the very next sweep before 1 hour (C12) and reports switch-off delete clear failures only when real leftovers fail (C13)", async () => {
@@ -1064,6 +1065,10 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
             clearAttempts += 1;
             if (failClear) throw new Error("Simulated EACCES on revoke clear");
             return base.clear(key);
+          },
+          async evict(opts) {
+            if (failClear) return 0;
+            return base.evict ? base.evict(opts) : 0;
           },
         }),
       });

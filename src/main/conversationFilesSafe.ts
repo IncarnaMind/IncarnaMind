@@ -200,6 +200,7 @@ export async function removeMirroredFolder(
     readonly expectedFolder?: string | null;
     readonly manifestOnly?: boolean;
     readonly shouldAbort?: () => boolean;
+    readonly loggedUnverifiedFolders?: Set<string>;
     readonly log?: Logger;
   },
 ): Promise<MirrorRemovalResult> {
@@ -265,9 +266,12 @@ export async function removeMirroredFolder(
     await removeManifestFile(folder);
   }
   if (sawUnverified) {
-    options?.log?.warn("agents.conversationFiles.ambiguousOrphan", {
-      reason: "unverified-subfolder",
-    });
+    if (!options?.loggedUnverifiedFolders?.has(checked.realFolder)) {
+      options?.loggedUnverifiedFolders?.add(checked.realFolder);
+      options?.log?.warn("agents.conversationFiles.ambiguousOrphan", {
+        reason: "unverified-subfolder",
+      });
+    }
   }
   if (anySkipped) return "skipped";
   if (recorded && !recordedOwned && !anyRemoved) return "skipped";

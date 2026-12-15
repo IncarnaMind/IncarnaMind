@@ -17,6 +17,7 @@ const {
   askInNote,
   askFirstAgent,
   setColumnOpen,
+  turnAppliedMock,
   tellUndo,
   reportError,
   openCited,
@@ -55,6 +56,7 @@ const {
     askInNote: vi.fn(),
     askFirstAgent: vi.fn(),
     setColumnOpen: vi.fn(),
+    turnAppliedMock: vi.fn(() => Promise.resolve()),
     tellUndo: vi.fn(),
     reportError: vi.fn(),
     openCited: vi.fn(),
@@ -99,6 +101,7 @@ vi.mock("../../src/renderer/src/ownAiInNote", () => ({
   isGoing: (ask?: { state?: string }) => ask?.state === "working",
   noteAskShownNow,
   setColumnOpen,
+  turnApplied: turnAppliedMock,
   useNoteAsks: {
     getState: () => noteAsksState,
     subscribe: (fn: (state: unknown) => void) => {
@@ -196,6 +199,7 @@ beforeEach(() => {
   askInNote.mockReset();
   askFirstAgent.mockReset();
   setColumnOpen.mockReset();
+  turnAppliedMock.mockReset().mockImplementation(() => Promise.resolve());
   tellUndo.mockReset();
   reportError.mockReset();
   for (const key of Object.keys(pending)) delete pending[key];
@@ -384,6 +388,32 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     emitTurnEnd("turn-busy", { state: "failed", changed: 0 });
     await vi.waitFor(() => expect(tellUndo).toHaveBeenCalledOnce());
     expect(startCitationUpdate(key)).toBe(true);
+    finishCitationUpdate(key);
+  });
+
+  // protects=askOwnAiToUpdate waits for turnApplied(turnId) before calling finishCitationUpdate so the outgoing CitationView does not re-render while its Proposal is still being accepted (#1741); fails_when=finishCitationUpdate runs before turnApplied settles
+  test("keeps Update active until turnApplied settles after a landed turn (#1741)", async () => {
+    let settleApply: () => void = () => undefined;
+    const applyPending = new Promise<void>((resolve) => {
+      settleApply = resolve;
+    });
+    turnAppliedMock.mockReturnValueOnce(applyPending);
+    askInNote.mockImplementation(async (_mindId, _asked, opts) => {
+      opts?.onTurn?.({ conversationId: "conv-1", turnId: "turn-apply", status: "working" });
+      return "started";
+    });
+    const key = citationUpdateKey("mind", { id: "cit-apply", documentId: "doc-1" });
+    update({ ownAi: { ...OWN_AI, updatingKey: key } });
+    await vi.waitFor(() => expect(askInNote).toHaveBeenCalledOnce());
+    expect(startCitationUpdate(key)).toBe(false);
+
+    emitTurnEnd("turn-apply", { state: "landed", changed: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(turnAppliedMock).toHaveBeenCalledWith("turn-apply");
+    expect(startCitationUpdate(key)).toBe(false);
+
+    settleApply();
+    await vi.waitFor(() => expect(startCitationUpdate(key)).toBe(true));
     finishCitationUpdate(key);
   });
 
