@@ -53,6 +53,10 @@ jobs:
         env:
           CONVERSATION_FILES_MODEL_SEQUENCES: ${{ inputs.sequences || '' }}
           CONVERSATION_FILES_MODEL_LENGTH: ${{ inputs.length || '24' }}
+          # Windows runners give TEMP as an 8.3 short path inside the profile; the tests' real
+          # paths are long ones, so the home guard took them for writes in the real home.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           if [ -z "$CONVERSATION_FILES_MODEL_SEQUENCES" ]; then unset CONVERSATION_FILES_MODEL_SEQUENCES; fi
           npx --no-install vitest run --reporter verbose \
