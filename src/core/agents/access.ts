@@ -13600,8 +13600,21 @@ export function createAgentAccess(
                   },
                   cancelSignal,
                 );
-                cancelControl?.markHandover();
-                editorOutcome = await acceptPromise;
+                let triggerReconcileTimeout: (() => void) | undefined;
+                const racedAccept: Promise<Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>> =
+                  cancelControl
+                    ? Promise.race([
+                        acceptPromise,
+                        new Promise<"timeout">((resolve) => {
+                          triggerReconcileTimeout = () => resolve("timeout");
+                        }),
+                      ])
+                    : acceptPromise;
+                cancelControl?.markHandover(() => {
+                  acceptPromise.catch(() => undefined);
+                  triggerReconcileTimeout?.();
+                });
+                editorOutcome = await racedAccept;
               } catch (error) {
                 deps.editMind(mind.id, (blocks) => {
                   resolveProposals(blocks, mine, "reject");

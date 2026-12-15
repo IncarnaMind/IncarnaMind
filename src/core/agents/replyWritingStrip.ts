@@ -1,4 +1,16 @@
+import {
+  buildMaxProseSnapInFinal,
+  buildNextNonWs,
+  buildNextProseIndex,
+  buildPrevNonWsEnd,
+  type NextProseIndex,
+  type StripWorkStats,
+  trimmedPrefixLengths,
+  zMatch,
+} from "./replyWritingMatch";
 import type { ReplySegment, ReplyWritingPart } from "./replyWritingTypes";
+
+export type { StripWorkStats } from "./replyWritingMatch";
 
 const GLUE_PUNCT = /[\s：:，,。！？；—\-(（[]/;
 
@@ -31,92 +43,152 @@ function spliceRemovedRanges(
   return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-function findWrittenRange(
+function findDirectMatch(
   raw: string,
-  target: string,
+  targetLen: number,
   pos: number,
-  nextProse: string | null,
+  lcp: Int32Array,
+  nextNonWs: Int32Array,
+  proseIdx: NextProseIndex | null,
 ): { start: number; end: number } | null {
-  let searchFrom = pos;
-  while (searchFrom <= raw.length) {
-    const idx = raw.indexOf(target, searchFrom);
-    if (idx === -1) break;
-    const endIdx = idx + target.length;
-    const immediatelyAfterAnchor = raw.slice(pos, idx).trim() === "";
-    const lineOrEndBefore = idx === 0 || raw[idx - 1] === "\n";
-    const lineOrEndAfter = endIdx === raw.length || raw[endIdx] === "\n";
+  const rLen = raw.length;
+  const maxIdx = rLen - targetLen;
+  for (let idx = pos; idx <= maxIdx; idx += 1) {
+    if (lcp[idx - pos] !== targetLen) continue;
+    const endIdx = idx + targetLen;
+    const immediatelyAfterAnchor = (nextNonWs[pos] ?? rLen) >= idx;
+    const lineOrEndBefore = idx === 0 || raw.charCodeAt(idx - 1) === 10;
+    const lineOrEndAfter = endIdx === rLen || raw.charCodeAt(endIdx) === 10;
     const followedByNextProse =
-      nextProse !== null && raw.slice(endIdx).trimStart().startsWith(nextProse);
+      proseIdx !== null && proseIdx.starts[nextNonWs[endIdx] ?? rLen] === 1;
     const beforeOk =
       lineOrEndBefore ||
       immediatelyAfterAnchor ||
       (followedByNextProse && (pos > 0 || GLUE_PUNCT.test(raw[idx - 1] ?? "")));
     const afterOk =
-      lineOrEndAfter ||
-      (followedByNextProse && !(nextProse !== null && raw.slice(idx).startsWith(nextProse)));
+      lineOrEndAfter || (followedByNextProse && proseIdx !== null && proseIdx.starts[idx] === 0);
     if (beforeOk && afterOk) return { start: idx, end: endIdx };
-    searchFrom = idx + 1;
   }
   return null;
 }
 
 /** Deduplicated trimmed snapshots of a streamed writing part, from shortest prefix to final text (#4392). */
 export function partSnapshots(part: ReplyWritingPart): string[] {
-  const finalText = part.text.trim();
-  if (finalText === "") return [];
-  if (!part.prefixLengths || part.prefixLengths.length === 0) return [finalText];
-  const out: string[] = [];
-  for (const len of part.prefixLengths) {
-    const snap = part.text.slice(0, len).trim();
-    if (snap !== "" && snap !== out.at(-1)) out.push(snap);
-  }
-  if (finalText !== out.at(-1)) out.push(finalText);
-  return out;
+  const { finalText, lens } = trimmedPrefixLengths(part);
+  return lens.map((len) => finalText.slice(0, len));
 }
 
 function stripWritingPart(
   raw: string,
   part: ReplyWritingPart,
   pos: number,
-  nextProse: string | null,
+  nextNonWs: Int32Array,
+  prevNonWsEnd: Int32Array,
+  proseIdx: NextProseIndex | null,
   removals: { start: number; end: number }[],
+  stats?: StripWorkStats,
 ): number {
-  const finalText = part.text.trim();
-  if (finalText === "") return pos;
-  const direct = findWrittenRange(raw, finalText, pos, nextProse);
+  const { finalText, lens } = trimmedPrefixLengths(part);
+  const fLen = finalText.length;
+  if (fLen === 0 || lens.length === 0) return pos;
+
+  const lcp = zMatch(finalText, raw, pos, stats);
+  const direct = findDirectMatch(raw, fLen, pos, lcp, nextNonWs, proseIdx);
   const hasPrefixes = (part.prefixLengths?.length ?? 0) > 0;
-  if (direct && (!hasPrefixes || raw.slice(pos, direct.start).trim() === "")) {
+  const rLen = raw.length;
+  if (direct && (!hasPrefixes || (nextNonWs[pos] ?? rLen) >= direct.start)) {
     removals.push(direct);
     return direct.end;
   }
-  const cands = partSnapshots(part);
-  const first = cands[0];
-  if (first === undefined || raw.indexOf(first, pos) === -1) return pos;
+
+  const firstLen = lens[0] ?? fLen;
+  let hasFirst = false;
+  for (let i = 0; i < lcp.length; i += 1) {
+    if ((lcp[i] ?? 0) >= firstLen) {
+      hasFirst = true;
+      break;
+    }
+  }
+  if (!hasFirst) return pos;
+
+  const isSnapLen = new Uint8Array(fLen + 1);
+  const snapIndexByLen = new Int32Array(fLen + 1).fill(-1);
+  for (let k = 0; k < lens.length; k += 1) {
+    const len = lens[k];
+    if (len !== undefined) {
+      isSnapLen[len] = 1;
+      snapIndexByLen[len] = k;
+    }
+  }
+
+  const maxLineSnap = new Int32Array(fLen + 1);
+  for (let x = 1; x <= fLen; x += 1) {
+    const prevLen = x - 1;
+    maxLineSnap[x] =
+      prevLen > 0 && isSnapLen[prevLen] === 1 && finalText.charCodeAt(prevLen) === 10
+        ? prevLen
+        : (maxLineSnap[x - 1] ?? 0);
+  }
+  const maxProseSnap =
+    proseIdx !== null ? buildMaxProseSnapInFinal(finalText, isSnapLen, proseIdx.text, stats) : null;
+
   let cursor = pos;
+  let minK = 0;
   const maxPrefixStart = direct ? direct.start : Number.POSITIVE_INFINITY;
-  for (let k = 0; k < cands.length; k += 1) {
-    const cand = cands[k];
-    if (cand === undefined) continue;
-    const isFinal = k === cands.length - 1;
-    const range = findWrittenRange(raw, cand, cursor, nextProse);
-    if (!range || (!isFinal && range.start >= maxPrefixStart)) continue;
-    if (!isFinal) {
-      let shadowed = false;
-      for (let j = cands.length - 1; j > k; j -= 1) {
-        const longer = cands[j];
-        if (
-          longer !== undefined &&
-          raw.startsWith(longer, range.start) &&
-          findWrittenRange(raw, longer, range.start, nextProse)?.start === range.start
-        ) {
-          shadowed = true;
-          break;
+  for (let idx = pos; idx < rLen && minK < lens.length; idx += 1) {
+    const matchLen = lcp[idx - pos] ?? 0;
+    const minLen = lens[minK] ?? fLen;
+    if (matchLen < minLen) continue;
+
+    const beforeAlwaysOk =
+      idx === 0 || raw.charCodeAt(idx - 1) === 10 || (nextNonWs[cursor] ?? rLen) >= idx;
+    const beforeWithProseOk =
+      proseIdx !== null && (cursor > 0 || GLUE_PUNCT.test(raw[idx - 1] ?? ""));
+    if (!beforeAlwaysOk && !beforeWithProseOk) continue;
+
+    const endMatch = idx + matchLen;
+    const bestLineL =
+      isSnapLen[matchLen] === 1 && (endMatch === rLen || raw.charCodeAt(endMatch) === 10)
+        ? matchLen
+        : (maxLineSnap[matchLen] ?? 0);
+
+    let bestProseL = 0;
+    if (proseIdx !== null && proseIdx.starts[idx] === 0) {
+      const pAfter = nextNonWs[endMatch] ?? rLen;
+      if (pAfter < rLen && proseIdx.starts[pAfter] === 1) {
+        const eAfter = prevNonWsEnd[pAfter] ?? 0;
+        if (eAfter > idx && eAfter <= endMatch && isSnapLen[eAfter - idx] === 1) {
+          bestProseL = eAfter - idx;
         }
       }
-      if (shadowed) continue;
+      const inFinal = maxProseSnap?.[matchLen] ?? 0;
+      if (inFinal > bestProseL) bestProseL = inFinal;
+      if (endMatch > idx) {
+        const pLen = proseIdx.text.length;
+        for (let pi = proseIdx.prevIdx[endMatch - 1] ?? -1; pi >= 0; pi -= 1) {
+          const p = proseIdx.positions[pi] ?? -1;
+          if (p <= idx || p + pLen <= endMatch) break;
+          const eStraddle = prevNonWsEnd[p] ?? 0;
+          if (eStraddle > idx && eStraddle <= endMatch && isSnapLen[eStraddle - idx] === 1) {
+            if (eStraddle - idx > bestProseL) bestProseL = eStraddle - idx;
+            break;
+          }
+        }
+      }
     }
-    removals.push(range);
-    cursor = range.end;
+
+    const bestShadowL = bestLineL > bestProseL ? bestLineL : bestProseL;
+    const bestValidL = beforeAlwaysOk ? bestShadowL : bestProseL;
+    if (bestValidL === 0 || bestValidL < bestShadowL) continue;
+
+    const k = snapIndexByLen[bestValidL] ?? -1;
+    const isFinal = k === lens.length - 1;
+    if (k < minK || (!isFinal && idx >= maxPrefixStart)) continue;
+
+    removals.push({ start: idx, end: idx + bestValidL });
+    cursor = idx + bestValidL;
+    minK = k + 1;
+    idx = cursor - 1;
   }
   return cursor;
 }
@@ -126,7 +198,11 @@ function stripWritingPart(
  * writing), leaving earlier and later prose — including closing sentences that repeat words from
  * the writing — untouched (#4392).
  */
-export function stripWrittenSegments(reply: string, segments: readonly ReplySegment[]): string {
+export function stripWrittenSegments(
+  reply: string,
+  segments: readonly ReplySegment[],
+  stats?: StripWorkStats,
+): string {
   const raw = reply.trim();
   if (raw === "") return "";
   const nonEmpty = segments
@@ -157,26 +233,40 @@ export function stripWrittenSegments(reply: string, segments: readonly ReplySegm
     return raw;
   }
 
+  const nextNonWs = buildNextNonWs(raw);
+  const prevNonWsEnd = buildPrevNonWsEnd(raw);
   let pos = 0;
   const removals: { start: number; end: number }[] = [];
   for (let i = 0; i < nonEmpty.length; i += 1) {
     const seg = nonEmpty[i];
     if (!seg) continue;
     if (seg.kind === "prose") {
-      const idx = raw.indexOf(seg.text, pos);
-      if (idx !== -1) pos = idx + seg.text.length;
+      if (stats) {
+        const lcp = zMatch(seg.text, raw, pos, stats);
+        const found = lcp.indexOf(seg.text.length);
+        if (found !== -1) pos = pos + found + seg.text.length;
+      } else {
+        const idx = raw.indexOf(seg.text, pos);
+        if (idx !== -1) pos = idx + seg.text.length;
+      }
       continue;
     }
     const nextProse = nonEmpty.slice(i + 1).find((each) => each.kind === "prose")?.text ?? null;
-    const hasPrefixes = seg.parts.some((each) => (each.prefixLengths?.length ?? 0) > 0);
-    const whole = findWrittenRange(raw, seg.text, pos, nextProse);
-    if (whole && (!hasPrefixes || raw.slice(pos, whole.start).trim() === "")) {
-      removals.push(whole);
-      pos = whole.end;
-      continue;
+    const proseIdx = buildNextProseIndex(raw, pos, nextProse, stats);
+    const singleSamePart = seg.parts.length === 1 && seg.parts[0]?.text.trim() === seg.text;
+    if (!singleSamePart) {
+      const hasPrefixes = seg.parts.some((each) => (each.prefixLengths?.length ?? 0) > 0);
+      const wholeLcp = zMatch(seg.text, raw, pos, stats);
+      const whole = findDirectMatch(raw, seg.text.length, pos, wholeLcp, nextNonWs, proseIdx);
+      if (whole && (!hasPrefixes || (nextNonWs[pos] ?? raw.length) >= whole.start)) {
+        removals.push(whole);
+        pos = whole.end;
+        continue;
+      }
     }
-    for (const part of seg.parts) {
-      pos = stripWritingPart(raw, part, pos, nextProse, removals);
+    const parts = seg.parts.length > 0 ? seg.parts : [{ text: seg.text }];
+    for (const part of parts) {
+      pos = stripWritingPart(raw, part, pos, nextNonWs, prevNonWsEnd, proseIdx, removals, stats);
     }
   }
   return removals.length === 0 ? raw : spliceRemovedRanges(raw, removals);

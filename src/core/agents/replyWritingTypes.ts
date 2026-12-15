@@ -13,8 +13,12 @@ export interface ReplyWritingLandResult {
 
 export interface ReplyWritingLandControl {
   readonly signal: AbortSignal;
-  /** Marks that this landing was handed to an open editor whose final outcome must reconcile after abort. */
-  markHandover(): void;
+  /**
+   * Marks that this landing was handed to an open editor whose final outcome must reconcile after
+   * abort. `onReconcileTimeout` resolves a silent editor wait as `"timeout"` so core rolls back
+   * staged proposals (or confirms an already-applied write) before deciding copy text (#4392).
+   */
+  markHandover(onReconcileTimeout?: () => void): void;
 }
 
 /** Registration handed from `start_writing` to the active Note conversation turn (#4392). */
@@ -74,6 +78,7 @@ export interface InFlightLanding<TTurn extends ReplyWritingTurn = ReplyWritingTu
   readonly endedTurn: boolean;
   readonly cancel: AbortController;
   handedToEditor: boolean;
+  onReconcileTimeout?: (() => void) | undefined;
   landed: boolean;
   settled: boolean;
   reconciled: boolean;
