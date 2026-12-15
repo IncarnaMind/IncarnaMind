@@ -109,7 +109,7 @@ export async function clearOneConversationFolder(
     readonly preloadedRecord?: RecordedConversationDir | null;
     readonly attemptedFolders?: Set<string>;
   },
-): Promise<void> {
+): Promise<boolean> {
   const root = await deps.currentRoot();
   const cached = deps.knownFolders.get(key);
   let recorded: RecordedConversationDir | null = null;
@@ -124,6 +124,15 @@ export async function clearOneConversationFolder(
     }
   }
   const ownFolder = cached ?? (await deps.folderOf(key));
+  if (!root && !ownFolder) {
+    if (recorded) {
+      deps.log?.warn("agents.conversationFiles.skipUnsafeFolder", {
+        reason: "unknown-root-and-folder",
+      });
+    }
+    if (stateError !== null) throw stateError;
+    return false;
+  }
   const expectedFolder = !root ? ownFolder : null;
   let folderCleared = false;
   try {
@@ -148,6 +157,7 @@ export async function clearOneConversationFolder(
     await deps.state.delete(key);
     deps.knownKeys.delete(key);
     deps.knownFolders.delete(key);
+    return true;
   } catch (error) {
     if (!folderCleared && stateError === null) {
       let libraryDir = recorded?.libraryDir;
@@ -190,10 +200,12 @@ export async function evictConversationFiles(
     options.protectKeys?.has(key) === true || options.isProtected?.(key) === true;
 
   const remaining = new Map(all.map((each) => [each.key, each.entry]));
+  const attempted = new Set<string>();
   let removed = 0;
 
   const tryEvict = async (key: string, expectedLastUsedAt?: number): Promise<boolean> => {
-    if (protectedNow(key)) return false;
+    if (attempted.has(key) || protectedNow(key)) return false;
+    attempted.add(key);
     try {
       const didRemove = await deps.evictKey(key, expectedLastUsedAt, () => protectedNow(key));
       if (!didRemove) return false;

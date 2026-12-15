@@ -238,7 +238,9 @@ export function createConversationFilesStore(
 
     clear(conversationKey: string) {
       bump(conversationKey);
-      return enqueue(conversationKey, () => clearOneConversationFolder(clearDeps, conversationKey));
+      return enqueue(conversationKey, async () => {
+        await clearOneConversationFolder(clearDeps, conversationKey);
+      });
     },
 
     async clearAll() {
@@ -254,13 +256,15 @@ export function createConversationFilesStore(
       for (const key of keys) bump(key);
       const persistedByKey = new Map(persisted.map((each) => [each.key, each.entry]));
       const attemptedFolders = new Set<string>();
+      let skippedUnknown = false;
       const keyErrors = await runBatchedAll(keys, (key) =>
-        enqueue(key, () =>
-          clearOneConversationFolder(clearDeps, key, {
+        enqueue(key, async () => {
+          const cleared = await clearOneConversationFolder(clearDeps, key, {
             preloadedRecord: persistedByKey.get(key) ?? null,
             attemptedFolders,
-          }),
-        ),
+          });
+          if (!cleared) skippedUnknown = true;
+        }),
       );
       errors.push(...keyErrors);
       if (root) {
@@ -274,7 +278,7 @@ export function createConversationFilesStore(
           )),
         );
       }
-      if (errors.length === 0) await state.clear();
+      if (errors.length === 0 && !skippedUnknown) await state.clear();
       if (errors.length === 1) throw errors[0];
       if (errors.length > 1) {
         throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
@@ -298,8 +302,7 @@ export function createConversationFilesStore(
                 return false;
               }
               bump(key);
-              await clearOneConversationFolder(clearDeps, key, { preloadedRecord: latest });
-              return true;
+              return clearOneConversationFolder(clearDeps, key, { preloadedRecord: latest });
             }),
           log: options.log,
         },

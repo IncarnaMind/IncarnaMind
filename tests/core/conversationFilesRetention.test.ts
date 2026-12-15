@@ -110,26 +110,29 @@ async function launchCoreEnv(options: {
   nowMs?: () => number;
   bounds?: ConversationFilesBounds;
   log?: Logger;
+  folderOf?: (key: string) => Promise<string | null> | string | null;
+  conversationsRoot?: () => Promise<string | null> | string | null;
   storeOverride?: (base: ConversationFilesAdapter) => ConversationFilesAdapter;
   onRun?: (request: RunRequest, folder: string) => Promise<RunEnd>;
 }) {
   const conversationsDir = options.conversationsDir ?? (await createTempDataFolder());
   const stateFile =
     options.stateFile ?? join(await createTempDataFolder(), "conversation-files-dirs.json");
-  const folderFor = async (key: string) => {
+  const defaultFolderFor = async (key: string) => {
     const dir = join(conversationsDir, key);
     await mkdir(dir, { recursive: true });
     return dir;
   };
+  const folderFor = options.folderOf ?? defaultFolderFor;
   const runner: OwnAiRunner = {
     installed: async () => true,
     status: async () => ({ kind: "ready" }),
     choosesModes: () => false,
-    folder: folderFor,
+    folder: async (key) => (await folderFor(key)) ?? "",
     purge: async () => true,
     async run(request) {
       const dir = request.conversation
-        ? await folderFor(request.conversation.key)
+        ? ((await folderFor(request.conversation.key)) ?? conversationsDir)
         : conversationsDir;
       if (options.onRun) return options.onRun(request, dir);
       return { kind: "finished", reply: "OK." };
@@ -137,12 +140,45 @@ async function launchCoreEnv(options: {
   };
   const baseStore = createConversationFilesStore({
     folderOf: folderFor,
-    conversationsRoot: () => conversationsDir,
+    conversationsRoot: options.conversationsRoot ?? (() => conversationsDir),
     stateFile,
     ...(options.bounds && { bounds: options.bounds }),
     ...(options.log && { log: options.log }),
   });
-  const store = options.storeOverride ? options.storeOverride(baseStore) : baseStore;
+  const overridden = options.storeOverride ? options.storeOverride(baseStore) : baseStore;
+  let sweepsStarted = 0;
+  let sweepsFinished = 0;
+  const sweepWaiters: Array<{ target: number; resolve: () => void }> = [];
+  const waitForSweepTarget = (target: number): Promise<void> =>
+    sweepsFinished >= target
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          sweepWaiters.push({ target, resolve });
+        });
+  const origEvict = overridden.evict?.bind(overridden);
+  const store: ConversationFilesAdapter = origEvict
+    ? {
+        ...overridden,
+        async evict(evictOptions) {
+          const seq = ++sweepsStarted;
+          try {
+            return await origEvict(evictOptions);
+          } finally {
+            sweepsFinished = seq;
+            for (let i = sweepWaiters.length - 1; i >= 0; i -= 1) {
+              const waiter = sweepWaiters[i];
+              if (waiter && sweepsFinished >= waiter.target) {
+                sweepWaiters.splice(i, 1);
+                waiter.resolve();
+              }
+            }
+          }
+        },
+      }
+    : overridden;
+  const startupSweep = origEvict ? waitForSweepTarget(1) : Promise.resolve();
+  const waitForFreshSweep = (): Promise<void> =>
+    origEvict ? waitForSweepTarget(sweepsStarted + 1) : Promise.resolve();
   const dataDir = options.dataDir ?? (await createTempDataFolder());
   const core = startCore(dataDir, {
     agents: await agentsAdapter(dataDir),
@@ -176,6 +212,8 @@ async function launchCoreEnv(options: {
     stateFile,
     store,
     folderFor,
+    startupSweep,
+    waitForFreshSweep,
   };
 }
 
@@ -300,13 +338,12 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       const lockedConv1 = !isRoot() && process.platform !== "win32";
       if (lockedConv1) await chmod(conv1Dir, 0o500);
 
-      // Advance fake clock past 1 hour: periodic sweep removes Conv 2, logs failure for locked Conv 1, spares Conv 3 & Conv 4.
+      // Advance fake clock past 1 hour: next periodic sweep removes Conv 2, logs failure for locked Conv 1, spares Conv 3 & Conv 4.
       nowMs += CONVERSATION_FILES_IDLE_MS + 60_000;
-      await vi.waitFor(() => {
-        expect(
-          existsSync(join(env.conversationsDir, conv2, CONVERSATION_LIBRARY_FALLBACK_DIR)),
-        ).toBe(false);
-      });
+      await env.waitForFreshSweep();
+      expect(existsSync(join(env.conversationsDir, conv2, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(
+        false,
+      );
       // User's own library/ in Conv 2 stays untouched.
       expect(await readFile(join(userLibDir, "user-keep.txt"), "utf8")).toBe("User owned.");
       // Conv 3 (running + sentMeanwhile) and Conv 4 (active Check) are SPARED!
@@ -314,21 +351,14 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       expect(existsSync(join(env.conversationsDir, conv4, CONVERSATION_LIBRARY_DIR))).toBe(true);
 
       if (lockedConv1) {
-        await vi.waitFor(() => {
-          expect(warnings.some((w) => w.event === "agents.conversationFiles.evictFailed")).toBe(
-            true,
-          );
-        });
+        expect(warnings.some((w) => w.event === "agents.conversationFiles.evictFailed")).toBe(true);
         expect(existsSync(join(conv1Dir, CONVERSATION_LIBRARY_DIR))).toBe(true);
         // Unlock Conv 1 -> next periodic sweep removes it automatically!
         await chmod(conv1Dir, 0o700);
-        await vi.waitFor(() => {
-          expect(existsSync(join(conv1Dir, CONVERSATION_LIBRARY_DIR))).toBe(false);
-        });
+        await env.waitForFreshSweep();
+        expect(existsSync(join(conv1Dir, CONVERSATION_LIBRARY_DIR))).toBe(false);
       } else {
-        await vi.waitFor(() => {
-          expect(existsSync(join(conv1Dir, CONVERSATION_LIBRARY_DIR))).toBe(false);
-        });
+        expect(existsSync(join(conv1Dir, CONVERSATION_LIBRARY_DIR))).toBe(false);
       }
 
       // B.4: ZERO Activity lines recorded for any sweep or sweep failure!
@@ -431,9 +461,8 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
     });
     let convB = "";
     try {
-      await vi.waitFor(() => {
-        expect(existsSync(join(conversationsDir, convA, CONVERSATION_LIBRARY_DIR))).toBe(false);
-      });
+      await launch2.startupSweep;
+      expect(existsSync(join(conversationsDir, convA, CONVERSATION_LIBRARY_DIR))).toBe(false);
       // Lay out Conv B before closing.
       const mindB = (await launch2.core.listMinds())[0];
       expect(mindB).toBeDefined();
@@ -459,9 +488,8 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       nowMs: () => nowMs,
     });
     try {
-      await vi.waitFor(() => {
-        expect(existsSync(join(conversationsDir, convB, CONVERSATION_LIBRARY_DIR))).toBe(false);
-      });
+      await launch3.startupSweep;
+      expect(existsSync(join(conversationsDir, convB, CONVERSATION_LIBRARY_DIR))).toBe(false);
     } finally {
       await launch3.core.close();
     }
@@ -476,7 +504,7 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       nowMs: () => nowMs,
     });
     try {
-      await new Promise((r) => setTimeout(r, 30));
+      await launch4.startupSweep;
       expect(existsSync(cleanStateFile)).toBe(false);
     } finally {
       await launch4.core.close();
@@ -1060,13 +1088,19 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
 
         // Revoke consent while clear fails both attempts -> files stay on disk, Activity recorded.
         await env.core.revokeConsent("hosted-agents", `agent:${env.pairing.id}`);
-        await vi.waitFor(() => {
-          expect(clearAttempts).toBeGreaterThanOrEqual(2);
-        });
-        await vi.waitFor(async () => {
-          const activity = await env.core.listAgentActivity(env.pairing.id);
-          expect(activity.some((e) => e.problem === "files-clear-failed")).toBe(true);
-        });
+        await vi.waitFor(
+          () => {
+            expect(clearAttempts).toBeGreaterThanOrEqual(2);
+          },
+          { timeout: 10_000 },
+        );
+        await vi.waitFor(
+          async () => {
+            const activity = await env.core.listAgentActivity(env.pairing.id);
+            expect(activity.some((e) => e.problem === "files-clear-failed")).toBe(true);
+          },
+          { timeout: 10_000 },
+        );
         expect(existsSync(libDir)).toBe(true);
 
         // Filesystem recovers while consent stays OFF.
@@ -1081,10 +1115,21 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
             })
           ).pairing;
           await env.core.allowDataFlow("hosted-agents", `agent:${other.id}`);
+          await vi.waitFor(
+            () => {
+              expect(existsSync(libDir)).toBe(false);
+            },
+            { timeout: 10_000 },
+          );
+        } else {
+          await env.waitForFreshSweep();
+          await vi.waitFor(
+            () => {
+              expect(existsSync(libDir)).toBe(false);
+            },
+            { timeout: 10_000 },
+          );
         }
-        await vi.waitFor(() => {
-          expect(existsSync(libDir)).toBe(false);
-        });
         // Consent is still off and nothing was laid out again!
         const flows = await env.core.listDataFlows();
         const entry = flows.find(
@@ -1243,6 +1288,78 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       expect(await readFile(stateFile, "utf8")).not.toContain("conv-eacces");
     } finally {
       await chmod(stateFile, 0o600).catch(() => undefined);
+    }
+  });
+
+  it("refuses to sweep a record pointing outside any root when both root and folder are unknown (switch off and on)", async () => {
+    const nowMs = Date.UTC(2026, 6, 1, 14, 0, 0);
+    for (const conversationFiles of [false, true]) {
+      const victimDir = await createTempDataFolder();
+      const victimLib = join(victimDir, CONVERSATION_LIBRARY_DIR);
+      await mkdir(victimLib, { recursive: true });
+      await writeFile(join(victimLib, "keep.txt"), "Must stay untouched.", "utf8");
+
+      const dataDir = await createTempDataFolder();
+      const stateFile = join(dataDir, "conversation-files-dirs.json");
+      await writeFile(
+        stateFile,
+        JSON.stringify({
+          version: 1,
+          conversations: {
+            "conv-outside": {
+              folder: victimDir,
+              libraryDir: CONVERSATION_LIBRARY_DIR,
+              fileCount: 1,
+              totalBytes: 20,
+              lastUsedAt: nowMs - 2 * CONVERSATION_FILES_IDLE_MS,
+            },
+          },
+        }),
+        "utf8",
+      );
+
+      const { log, warnings } = makeCapturingLogger();
+      const env = await launchCoreEnv({
+        dataDir,
+        stateFile,
+        conversationFiles,
+        nowMs: () => nowMs,
+        bounds: { idleMs: CONVERSATION_FILES_IDLE_MS, sweepMs: 60_000 },
+        log,
+        folderOf: () => null,
+        conversationsRoot: () => null,
+      });
+      try {
+        await env.startupSweep;
+        // Nothing removed from the outside folder.
+        expect(await readFile(join(victimLib, "keep.txt"), "utf8")).toBe("Must stay untouched.");
+        // State record kept intact.
+        const saved = JSON.parse(await readFile(stateFile, "utf8")) as {
+          conversations: Record<string, { folder: string; libraryDir: string }>;
+        };
+        expect(saved.conversations["conv-outside"]?.folder).toBe(victimDir);
+        // Exactly one warning in the log, and zero Activity lines.
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toEqual({
+          event: "agents.conversationFiles.skipUnsafeFolder",
+          fields: { reason: "unknown-root-and-folder" },
+        });
+        const activity = await env.core.listAgentActivity(env.pairing.id);
+        expect(activity.some((entry) => entry.problem === "files-clear-failed")).toBe(false);
+
+        // Even when both idle and byte bounds match in one evict call, still refuses with one warning.
+        warnings.length = 0;
+        const removed = await env.store.evict?.({
+          nowMs,
+          idleMs: CONVERSATION_FILES_IDLE_MS,
+          maxTotalBytes: 1,
+        });
+        expect(removed).toBe(0);
+        expect(warnings).toHaveLength(1);
+        expect(await readFile(join(victimLib, "keep.txt"), "utf8")).toBe("Must stay untouched.");
+      } finally {
+        await env.core.close();
+      }
     }
   });
 });

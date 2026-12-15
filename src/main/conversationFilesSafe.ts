@@ -238,6 +238,12 @@ export async function removeMirroredFolder(
     readonly log?: Logger;
   },
 ): Promise<void> {
+  if (!options?.root && !options?.expectedFolder) {
+    options?.log?.warn("agents.conversationFiles.skipUnsafeFolder", {
+      reason: "unknown-root-and-folder",
+    });
+    return;
+  }
   const checked = await verifySafeConversationDir(folder, options?.root);
   if (!checked.ok) {
     if (checked.reason !== "missing") {

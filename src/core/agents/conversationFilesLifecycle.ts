@@ -58,34 +58,46 @@ export function createCoreConversationFilesLifecycle(
     }
   };
 
+  let startupSweep: Promise<void> = Promise.resolve();
+  let runSweepNow: () => Promise<void> = async () => undefined;
+
   if (sweepOptions && store?.evict && !lifetime.aborted) {
     const idleMs = store.bounds?.idleMs ?? CONVERSATION_FILES_IDLE_MS;
     const sweepMs = store.bounds?.sweepMs ?? CONVERSATION_FILES_SWEEP_INTERVAL_MS;
     const nowMs = sweepOptions.nowMs;
     const onEvicted = sweepOptions.onEvicted;
-    let sweeping = false;
-    const runSweep = async () => {
-      if (sweeping || lifetime.aborted || !store.evict) return;
-      sweeping = true;
-      try {
-        const protectKeys = ownAiConversations.activeConversationIds();
-        await store.evict({
-          nowMs: nowMs?.() ?? Date.now(),
-          idleMs,
-          protectKeys,
-          isProtected: (key) => ownAiConversations.activeConversationIds().has(key),
-          onEvicted,
-        });
-        await retryPendingRevokes();
-      } catch (error) {
-        log?.warn("agents.conversationFiles.sweepFailed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
-      } finally {
-        sweeping = false;
-      }
+    let inFlight: Promise<void> | null = null;
+    const runSweep = (): Promise<void> => {
+      if (inFlight) return inFlight;
+      if (lifetime.aborted || !store.evict) return Promise.resolve();
+      const evict = store.evict;
+      const run = (async () => {
+        try {
+          const protectKeys = ownAiConversations.activeConversationIds();
+          await evict({
+            nowMs: nowMs?.() ?? Date.now(),
+            idleMs,
+            protectKeys,
+            isProtected: (key) => ownAiConversations.activeConversationIds().has(key),
+            onEvicted,
+          });
+          await retryPendingRevokes();
+        } catch (error) {
+          log?.warn("agents.conversationFiles.sweepFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        } finally {
+          inFlight = null;
+        }
+      })();
+      inFlight = run;
+      return run;
     };
-    void runSweep();
+    runSweepNow = async () => {
+      if (inFlight) await inFlight;
+      await runSweep();
+    };
+    startupSweep = runSweep();
     const timer = setInterval(() => {
       void runSweep();
     }, sweepMs);
@@ -94,6 +106,8 @@ export function createCoreConversationFilesLifecycle(
   }
 
   return {
+    startupSweep,
+    sweepNow: runSweepNow,
     clearMind: enabled
       ? (mindId: string): Promise<void> => ownAiConversations.clearMindsConversationFiles([mindId])
       : undefined,
