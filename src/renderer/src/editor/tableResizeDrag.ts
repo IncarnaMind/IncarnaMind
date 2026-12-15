@@ -22,6 +22,7 @@ export interface TableResizeGuide {
   y: number;
   length: number;
   label: string | null;
+  origin?: { left: number; top: number };
 }
 
 export interface DragCallbacks {
@@ -46,12 +47,14 @@ export function startColumnOrCornerDrag(
   if (!colgroup) return;
 
   const scale = tableScale(tableEl);
-  const startWidths = readCurrentColumnWidths(editor, tableNode, tableEl, scale);
-  const hadStoredWidths = tableNodeColumnWidths(tableNode) !== null;
+  const storedWidths = tableNodeColumnWidths(tableNode);
+  const startWidths = readCurrentColumnWidths(editor, tableNode, tableEl, scale, storedWidths);
+  const hadStoredWidths = storedWidths !== null;
   const minColW = measureMinColWidth(tableEl, scale);
   const minColWidths = new Array<number>(startWidths.length).fill(minColW);
   const maxTableW = measureMaxTableWidth(editor, tableEl, scale);
   const unit = editorLengthUnit(tableEl);
+  const frameEl = tableEl.closest<HTMLElement>(".mind-editor-frame");
   const startX = event.clientX;
   let latestWidths: number[] | null = null;
   let lastClientX: number | null = null;
@@ -69,19 +72,25 @@ export function startColumnOrCornerDrag(
         ? resizeColumnBorder(startWidths, colIndex, deltaPx, minColWidths, maxTableW)
         : resizeTableCorner(startWidths, deltaPx, minColWidths, maxTableW);
     latestWidths = next;
-    applyTableWidthsToDom(tableEl, colgroup, next.length, next);
+    // Measure clean pre-write layout before mutating col widths so drag frames avoid a forced reflow.
     const box = tableEl.getBoundingClientRect();
+    const origin = frameEl?.getBoundingClientRect();
+    const nextTotalPx = next.reduce((s, w) => s + w, 0);
+    const nextTotal = nextTotalPx * scale;
+    const align = tableEl.dataset.tableAlign;
+    const nextLeft =
+      align === "center"
+        ? box.left + (box.width - nextTotal) / 2
+        : align === "right"
+          ? box.right - nextTotal
+          : box.left;
     const colRight =
       mode === "col"
-        ? box.left + next.slice(0, colIndex + 1).reduce((s, w) => s + w, 0) * scale
-        : box.right;
+        ? nextLeft + next.slice(0, colIndex + 1).reduce((s, w) => s + w, 0) * scale
+        : nextLeft + nextTotal;
     const readout =
-      mode === "col"
-        ? formatLength(next[colIndex] ?? 0, unit)
-        : formatLength(
-            next.reduce((s, w) => s + w, 0),
-            unit,
-          );
+      mode === "col" ? formatLength(next[colIndex] ?? 0, unit) : formatLength(nextTotalPx, unit);
+    applyTableWidthsToDom(tableEl, colgroup, next.length, next);
     cb.emitGuide({
       kind: mode,
       dragging: true,
@@ -89,16 +98,17 @@ export function startColumnOrCornerDrag(
       y: box.top,
       length: box.height,
       label: readout,
+      ...(origin && { origin: { left: origin.left, top: origin.top } }),
     });
     notifyTableLayout(editor);
   };
 
   const onMove = (move: PointerEvent) => {
     lastClientX = move.clientX;
-    if (frame) cancelAnimationFrame(frame);
+    if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      paint(move.clientX);
+      if (lastClientX !== null) paint(lastClientX);
     });
   };
   const finish = (commit: boolean) => {
@@ -161,6 +171,7 @@ export function startRowDrag(
   const prevStyleHeight = trEl.style.height;
   const minRowH = measureMinRowHeight(tableEl, scale);
   const unit = editorLengthUnit(tableEl);
+  const frameEl = tableEl.closest<HTMLElement>(".mind-editor-frame");
   const startY = event.clientY;
   let latestHeight: number | null = null;
   let lastClientY: number | null = null;
@@ -174,25 +185,27 @@ export function startRowDrag(
     const deltaPx = (clientY - startY) / scale;
     const next = clampRowHeight(startHeight + deltaPx, minRowH);
     latestHeight = next;
-    trEl.style.height = `calc(${next} * var(--table-px, 1px))`;
     const tableBox = tableEl.getBoundingClientRect();
     const rowBox = trEl.getBoundingClientRect();
+    const origin = frameEl?.getBoundingClientRect();
+    trEl.style.height = `calc(${next} * var(--table-px, 1px))`;
     cb.emitGuide({
       kind: "row",
       dragging: true,
       x: tableBox.left,
-      y: rowBox.bottom,
+      y: rowBox.top + next * scale,
       length: tableBox.width,
       label: formatLength(next, unit),
+      ...(origin && { origin: { left: origin.left, top: origin.top } }),
     });
     notifyTableLayout(editor);
   };
   const onMove = (move: PointerEvent) => {
     lastClientY = move.clientY;
-    if (frame) cancelAnimationFrame(frame);
+    if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      paint(move.clientY);
+      if (lastClientY !== null) paint(lastClientY);
     });
   };
   const finish = (commit: boolean) => {
