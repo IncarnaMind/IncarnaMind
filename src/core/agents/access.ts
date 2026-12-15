@@ -1839,7 +1839,7 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   libraryLists(reach: AgentReach & { source: LibrarySource }): LibraryLists;
   /** The version of the Library's lists as a Note's own Check counts them, which its marks compare. */
   libraryVersion(mindId: string): string;
-  citing: Pick<Citing, "citeQuote" | "locate">;
+  citing: Pick<Citing, "citeQuote" | "locate"> & Partial<Pick<Citing, "citeUnit">>;
   /** A quote of a file an agent cites by its path (`FileCiting`, #3509). */
   citeFile: FileCiting["cite"];
   /** Whether the Document is a file an agent cited by its path, evidence for what cites it alone. */
@@ -14746,6 +14746,7 @@ export function createAgentAccess(
             grant?.kind === "conversation" && grant.lookupFile
               ? createReportFileQuoteResolver({
                   lookupFile: grant.lookupFile,
+                  ...(grant.lookupDocument && { lookupDocument: grant.lookupDocument }),
                   liveById,
                   usableInScope: (id) => usable(inScope, id),
                   notCited: deps.notCited,
@@ -14753,6 +14754,10 @@ export function createAgentAccess(
                   passagesCovering: deps.passagesCovering,
                   passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
                   citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
+                  ...(deps.citing.citeUnit && {
+                    citeUnit: (passageId, quote, page, at) =>
+                      deps.citing.citeUnit?.(passageId, quote, page, at) ?? null,
+                  }),
                   outcomes: resolvedCites,
                 })
               : null;
@@ -14789,9 +14794,9 @@ export function createAgentAccess(
             resolvedCites.set(token, outcome);
             return outcome;
           };
-          const citationOfToken = (given: unknown): Citation | null => {
+          const citationsOfToken = (given: unknown): readonly Citation[] | null => {
             const outcome = resolveReportCite(parseWorkedCiteInput(given));
-            return outcome.kind === "found" ? outcome.citation : null;
+            return outcome.kind === "found" ? (outcome.citations ?? [outcome.citation]) : null;
           };
           const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)
             ? input.rows
@@ -14806,7 +14811,7 @@ export function createAgentAccess(
               resolveReportResultCites(each, resolveReportCite);
             const change = givenChange(each.change);
             const working = isRecord(each.working)
-              ? workedFrom(each.working, citationOfToken, cited)
+              ? workedFrom(each.working, citationsOfToken, cited)
               : undefined;
             const run = working
               ? working.ok
@@ -14935,9 +14940,11 @@ export function createAgentAccess(
           }
           const reportDocIds = [
             ...[...resolvedCites.values()].flatMap((each) =>
-              each.kind === "found" || each.kind === "unsure-word" || each.kind === "no-text"
-                ? [each.citation.documentId]
-                : [],
+              each.kind === "found"
+                ? (each.citations ?? [each.citation]).map((citation) => citation.documentId)
+                : each.kind === "unsure-word" || each.kind === "no-text"
+                  ? [each.citation.documentId]
+                  : [],
             ),
             ...worked,
           ];

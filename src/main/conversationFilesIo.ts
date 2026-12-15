@@ -1,5 +1,6 @@
 import { constants as fsConstants } from "node:fs";
 import { chmod, lstat, mkdir, open, rm, unlink } from "node:fs/promises";
+import type { ConversationFilePathBinding } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_LIBRARY_DIR } from "../core/agents/conversationFilesFormat";
 
 export {
@@ -38,6 +39,7 @@ export interface ManifestData {
   libraryDir: string;
   index?: ManifestEntry;
   files: Record<string, ManifestEntry>;
+  bindings?: Record<string, ConversationFilePathBinding>;
 }
 
 export const isSafeSingleSegment = (value: string): boolean =>
@@ -99,7 +101,33 @@ export function parseManifest(raw: string): ManifestData | null {
       if (entry) files[key] = entry;
     }
     const index = parseEntry(obj.index);
-    return { version: 1, libraryDir, ...(index && { index }), files };
+    let bindings: Record<string, ConversationFilePathBinding> | undefined;
+    if (obj.bindings && typeof obj.bindings === "object" && !Array.isArray(obj.bindings)) {
+      const parsedBindings: Record<string, ConversationFilePathBinding> = {};
+      for (const [key, val] of Object.entries(obj.bindings as Record<string, unknown>)) {
+        if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+        const r = val as Record<string, unknown>;
+        if (
+          typeof r.documentId === "string" &&
+          typeof r.name === "string" &&
+          typeof r.contentHash === "string"
+        ) {
+          parsedBindings[key] = {
+            documentId: r.documentId,
+            name: r.name,
+            contentHash: r.contentHash,
+          };
+        }
+      }
+      if (Object.keys(parsedBindings).length > 0) bindings = parsedBindings;
+    }
+    return {
+      version: 1,
+      libraryDir,
+      ...(index && { index }),
+      files,
+      ...(bindings && { bindings }),
+    };
   } catch {
     return null;
   }

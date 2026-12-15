@@ -1,5 +1,6 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import { isInside, pathIn } from "../documents/files";
+import type { ConversationFilePathBinding } from "./conversationFilesAdapter";
 import { AgentRefusedError } from "./refusals";
 
 export const foldFileKey = (value: string): string => value.normalize("NFC").toLowerCase();
@@ -95,6 +96,19 @@ function stripAbsoluteRoot(slashed: string, roots: readonly string[] | undefined
   return null;
 }
 
+function normalizeLookupPath(
+  rawPath: string,
+  options?: { readonly roots?: readonly string[]; readonly allowRelative?: boolean },
+): string | null {
+  const slashed = rawPath.trim().replaceAll("\\", "/");
+  if (slashed === "") return null;
+  if (isAbsoluteSlashed(slashed)) {
+    return stripAbsoluteRoot(slashed, options?.roots);
+  }
+  if (options?.allowRelative === false) return null;
+  return normalizeRelSegments(slashed);
+}
+
 /**
  * Resolves a relative or absolute path inside the conversation folder to its mirrored entry.
  * Only paths under our mirrored subfolder (`fullRelPath`) match; files outside our subfolder or
@@ -109,16 +123,122 @@ export function lookupConversationFile(
   rawPath: string,
   options?: { readonly roots?: readonly string[]; readonly allowRelative?: boolean },
 ): ConversationFileLookup | null {
-  const slashed = rawPath.trim().replaceAll("\\", "/");
-  if (slashed === "") return null;
-  let normalized: string | null;
-  if (isAbsoluteSlashed(slashed)) {
-    normalized = stripAbsoluteRoot(slashed, options?.roots);
-  } else if (options?.allowRelative === false) {
-    normalized = null;
-  } else {
-    normalized = normalizeRelSegments(slashed);
-  }
+  const normalized = normalizeLookupPath(rawPath, options);
   if (!normalized) return null;
   return plan.byPath.get(normalized) ?? plan.byPathLower.get(foldFileKey(normalized)) ?? null;
+}
+
+export type ConversationBindingsMap = Map<
+  string,
+  { readonly relPath: string; readonly binding: ConversationFilePathBinding }
+>;
+
+export function mergeConversationBindings(
+  existing: ConversationBindingsMap | undefined,
+  persisted: Readonly<Record<string, ConversationFilePathBinding>> | undefined,
+): ConversationBindingsMap {
+  const merged: ConversationBindingsMap = new Map(existing ?? []);
+  if (persisted) {
+    for (const [relPath, binding] of Object.entries(persisted)) {
+      const key = foldFileKey(relPath);
+      if (!merged.has(key)) merged.set(key, { relPath, binding });
+    }
+  }
+  return merged;
+}
+
+export function bindingsToRecord(
+  map: ReadonlyMap<
+    string,
+    { readonly relPath: string; readonly binding: ConversationFilePathBinding }
+  >,
+): Record<string, ConversationFilePathBinding> {
+  const out: Record<string, ConversationFilePathBinding> = {};
+  for (const { relPath, binding } of map.values()) out[relPath] = binding;
+  return out;
+}
+
+export function updateDocumentBindings(
+  base: ConversationBindingsMap,
+  entries: readonly (
+    | {
+        readonly kind: "document";
+        readonly relPath: string;
+        readonly documentId: string;
+        readonly name: string;
+        readonly contentHash: string;
+      }
+    | { readonly kind: "note" }
+  )[],
+): ConversationBindingsMap {
+  const next: ConversationBindingsMap = new Map(base);
+  for (const entry of entries) {
+    if (entry.kind !== "document") continue;
+    next.set(foldFileKey(entry.relPath), {
+      relPath: entry.relPath,
+      binding: {
+        documentId: entry.documentId,
+        name: entry.name,
+        contentHash: entry.contentHash,
+      },
+    });
+  }
+  return next;
+}
+
+export function findBoundDocument(
+  entries: readonly (
+    | {
+        readonly kind: "document";
+        readonly documentId: string;
+        readonly name: string;
+        readonly contentHash: string;
+      }
+    | { readonly kind: "note" }
+  )[],
+  bindings: ReadonlyMap<
+    string,
+    { readonly relPath: string; readonly binding: ConversationFilePathBinding }
+  >,
+  documentId: string,
+): ConversationFilePathBinding | null {
+  for (const entry of entries) {
+    if (entry.kind === "document" && entry.documentId === documentId) {
+      return { documentId: entry.documentId, name: entry.name, contentHash: entry.contentHash };
+    }
+  }
+  let historical: ConversationFilePathBinding | null = null;
+  for (const { binding } of bindings.values()) {
+    if (binding.documentId === documentId) historical = binding;
+  }
+  return historical;
+}
+
+/**
+ * Resolves a previously bound mirrored path (now absent from the live plan because its Document was
+ * deleted, moved, renamed, or unshared) back to its original Document identity & version (#4392).
+ */
+export function lookupHistoricalBinding(
+  bindings: ReadonlyMap<
+    string,
+    { readonly relPath: string; readonly binding: ConversationFilePathBinding }
+  >,
+  libraryDir: string,
+  rawPath: string,
+  options?: { readonly roots?: readonly string[]; readonly allowRelative?: boolean },
+): ConversationFileLookup | null {
+  const normalized = normalizeLookupPath(rawPath, options);
+  if (!normalized) return null;
+  const prefix = `${foldFileKey(libraryDir)}/`;
+  const folded = foldFileKey(normalized);
+  if (!folded.startsWith(prefix)) return null;
+  const hit = bindings.get(folded.slice(prefix.length));
+  if (!hit) return null;
+  return {
+    kind: "document",
+    documentId: hit.binding.documentId,
+    name: hit.binding.name,
+    contentHash: hit.binding.contentHash,
+    fullRelPath: `${libraryDir}/${hit.relPath}`,
+  };
 }

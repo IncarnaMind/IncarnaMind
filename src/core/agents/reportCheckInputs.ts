@@ -5,7 +5,14 @@ import { parseSentenceHandle } from "./inlineCitations";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
 
-export type ReportCiteInput = string | { readonly file: string; readonly quote: string };
+export type ReportCiteInput =
+  | string
+  | {
+      readonly file: string;
+      readonly quote: string;
+      readonly documentId?: string;
+      readonly version?: string;
+    };
 
 const buildReportCheckInputSchema = (
   withFileQuotes: boolean,
@@ -16,6 +23,14 @@ const buildReportCheckInputSchema = (
       .string()
       .describe(`Relative path in ${libraryDir}/ from ${conversationIndexRel(libraryDir)}.`),
     quote: z.string().describe("Exact words copied from that file."),
+    documentId: z
+      .string()
+      .optional()
+      .describe(`Document's documentId from ${conversationIndexRel(libraryDir)}.`),
+    version: z
+      .string()
+      .optional()
+      .describe(`Document's version from ${conversationIndexRel(libraryDir)}.`),
   });
   const citeEntry = withFileQuotes ? z.union([z.string(), fileQuoteCiteSchema]) : z.string();
   const citeDesc = withFileQuotes
@@ -127,7 +142,16 @@ function asReportCite(raw: unknown): ReportCiteInput | null {
     if (typeof obj.file === "string" && typeof obj.quote === "string") {
       const file = obj.file.trim();
       const quote = obj.quote.trim();
-      if (file !== "" && quote !== "") return { file, quote };
+      const documentId = typeof obj.documentId === "string" ? obj.documentId.trim() : "";
+      const version = typeof obj.version === "string" ? obj.version.trim() : "";
+      if (file !== "" && quote !== "") {
+        return {
+          file,
+          quote,
+          ...(documentId !== "" && { documentId }),
+          ...(version !== "" && { version }),
+        };
+      }
     }
   }
   return null;

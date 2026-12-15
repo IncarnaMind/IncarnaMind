@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger, OwnAiRunner } from "../core/adapters";
 import type {
+  ConversationFilePathBinding,
   ConversationFileSyncItem,
   ConversationFilesAdapter,
   ConversationFilesBounds,
@@ -130,7 +131,12 @@ export function createConversationFilesStore(
             ? recorded.libraryDir
             : await chooseLibraryDir(folder, null);
       const realConversationDir = verified ?? (await realpath(folder).catch(() => folder));
-      return { libraryDir, conversationDir: folder, realConversationDir };
+      return {
+        libraryDir,
+        conversationDir: folder,
+        realConversationDir,
+        ...(read.kind === "ok" && read.manifest.bindings && { bindings: read.manifest.bindings }),
+      };
     },
 
     sync(
@@ -139,6 +145,7 @@ export function createConversationFilesStore(
       renderIndex: string | ((sizes: ReadonlyMap<string, number>) => string),
       requestedDir?: string,
       nowMs?: number,
+      bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
     ) {
       knownKeys.add(conversationKey);
       const genAtCall = generations.get(conversationKey) ?? 0;
@@ -220,18 +227,29 @@ export function createConversationFilesStore(
         if (await abortIfStale()) return;
         await maybeYield();
 
+        const nextBindings =
+          bindings && Object.keys(bindings).length > 0 ? { ...bindings } : undefined;
+        if (
+          JSON.stringify(nextBindings ?? null) !== JSON.stringify(prevManifest?.bindings ?? null)
+        ) {
+          dirty = true;
+        }
         if (dirty) {
           await writeManifest(folder, {
             version: 1,
             libraryDir,
             ...(nextIndex && { index: nextIndex }),
             files: nextFiles,
+            ...(nextBindings && { bindings: nextBindings }),
           });
         }
         await state.set(conversationKey, {
           folder,
           libraryDir,
-          fileCount: Object.keys(nextFiles).length,
+          fileCount: Math.max(
+            Object.keys(nextFiles).length,
+            nextBindings ? Object.keys(nextBindings).length : 0,
+          ),
           totalBytes,
           lastUsedAt: usedAt,
         });

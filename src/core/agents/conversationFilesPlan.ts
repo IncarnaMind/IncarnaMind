@@ -1,4 +1,5 @@
 import type { DocumentKind } from "../api";
+import type { ConversationFilePathBinding } from "./conversationFilesAdapter";
 import {
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileLookup,
@@ -13,6 +14,8 @@ import {
   claimUniqueName,
   type FolderDirMeta,
   NAME_COLLATOR,
+  reclaimDocumentFileName,
+  reservePreviousDocumentPaths,
   resolveFolderDirs,
 } from "./conversationFilesLayout";
 
@@ -99,6 +102,8 @@ export function planConversationFiles(input: {
   readonly notes: readonly ConversationFileNoteMeta[];
   readonly notSharedCount: number;
   readonly nothingShared: boolean;
+  /** Earlier relPath -> Document bindings for this conversation so no other Document steals a path (#4392). */
+  readonly previousBindings?: Readonly<Record<string, ConversationFilePathBinding>>;
 }): ConversationFilePlan {
   const libraryDir = input.libraryDir ?? CONVERSATION_LIBRARY_DIR;
   const maxRelPathChars = Math.max(24, input.maxRelPathChars ?? DEFAULT_MAX_REL_PATH_CHARS);
@@ -171,11 +176,30 @@ export function planConversationFiles(input: {
   };
   register(indexRel, { kind: "index", fullRelPath: indexRel });
 
+  const priorByDoc = reservePreviousDocumentPaths(input.previousBindings, takenIn);
+  const reclaimedInDir = new Map<string, Set<string>>();
+  const reclaimedSet = (dir: string) => {
+    const key = foldFileKey(dir);
+    let set = reclaimedInDir.get(key);
+    if (!set) {
+      set = new Set<string>();
+      reclaimedInDir.set(key, set);
+    }
+    return set;
+  };
+
   for (const { doc, folderLabel } of sortedDocs) {
     const dir = dirOfFolder(doc.folderId);
     const maxFileChars = Math.max(12, maxRelPathChars - dir.length - 1);
     const baseName = sanitizeFileSegment(doc.name.replace(TXT_EXTENSION, ""), "document");
-    const fileName = claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars, nextIn(dir));
+    const fileName =
+      reclaimDocumentFileName(
+        priorByDoc.get(doc.id),
+        dir,
+        baseName,
+        maxFileChars,
+        reclaimedSet(dir),
+      ) ?? claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars, nextIn(dir));
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
     const entry: Extract<ConversationFileEntry, { kind: "document" }> = {

@@ -8,11 +8,19 @@ export interface ConversationFileSyncItem {
   readContent(): string;
 }
 
+/** Document identity and content version bound to a mirrored relative path (#4392). */
+export interface ConversationFilePathBinding {
+  readonly documentId: string;
+  readonly name: string;
+  readonly contentHash: string;
+}
+
 /** Resolved conversation directory paths and chosen mirrored subfolder name (#4392). */
 export interface ConversationFilesTarget {
   readonly libraryDir: string;
   readonly conversationDir: string;
   readonly realConversationDir: string;
+  readonly bindings?: Readonly<Record<string, ConversationFilePathBinding>>;
 }
 
 /** Options for idle and total-size eviction of mirrored conversation files (#4392). */
@@ -56,6 +64,7 @@ export interface ConversationFilesAdapter {
     indexText: string | ((sizes: ReadonlyMap<string, number>) => string),
     libraryDir?: string,
     nowMs?: number,
+    bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
   ): Promise<{ readonly libraryDir: string } | undefined>;
   clear(conversationKey: string): Promise<void>;
   clearAll(): Promise<void>;

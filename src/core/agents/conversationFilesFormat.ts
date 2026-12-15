@@ -7,6 +7,7 @@ export {
   type ConversationFileLookup,
   foldFileKey,
   lookupConversationFile,
+  lookupHistoricalBinding,
 } from "./conversationFilesPaths";
 
 /** Subfolder inside a conversation's working folder holding mirrored Library text files (#4392). */
@@ -158,6 +159,8 @@ export function formatConversationIndex(input: {
     readonly documentKind: string;
     readonly folderLabel: string;
     readonly size: number;
+    readonly documentId?: string;
+    readonly contentHash?: string;
   }[];
   readonly notes: readonly {
     readonly mindId: string;
@@ -193,8 +196,12 @@ export function formatConversationIndex(input: {
   if (input.documents.length > 0) {
     lines.push("", `Documents (${input.documents.length}):`);
     for (const doc of input.documents) {
+      const identity =
+        doc.documentId && doc.contentHash
+          ? ` | documentId: ${doc.documentId} | version: ${doc.contentHash}`
+          : "";
       lines.push(
-        `- ${doc.fullRelPath} | ${doc.name} | ${doc.documentKind} | Folder: ${doc.folderLabel} | ${formatByteSize(doc.size)}`,
+        `- ${doc.fullRelPath} | ${doc.name} | ${doc.documentKind} | Folder: ${doc.folderLabel} | ${formatByteSize(doc.size)}${identity}`,
       );
     }
   }

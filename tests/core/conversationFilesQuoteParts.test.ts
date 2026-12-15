@@ -1,0 +1,946 @@
+/**
+ * Regression and correctness tests for #4392 quote parts, worked inputs across Passages,
+ * and Document-identity/version pinning for mirrored file quotes:
+ * 1. Cross-Passage / cross-Page file quotes (2 parts, 3 parts across 1 or 3 Passages,
+ *    break inside a word, break inside a number, Chinese without spaces, ellipsis across pages):
+ *    every part is confirmed or the whole quote is refused — never "found" on part of a quote.
+ * 2. Worked input whose cite is a cross-Passage file quote keeps every confirmed part so a number
+ *    in the second (or third) half is accepted and all parts are stored as evidence.
+ * 3. A same-name Document added to a Folder never takes an earlier Document's path; quotes carry
+ *    Document identity & content version and refuse plainly when the quoted Document is gone or
+ *    changed rather than silently resolving to another Document.
+ */
+
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { type Core, DATABASE_FILE } from "../../src/core";
+import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
+import { resolveReportFileQuote } from "../../src/core/agents/reportFileQuote";
+import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { agentsAdapter, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { note, readMind, writeMind } from "../helpers/minds";
+import { scriptedModels } from "../helpers/models";
+import { buildPdf } from "../helpers/pdf";
+
+interface Agent {
+  callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
+  close?(): Promise<void>;
+}
+
+type RunRequest = Parameters<OwnAiRunner["run"]>[0];
+type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
+
+const structured = <T>(result: unknown): T => {
+  const { isError, structuredContent, content } = result as {
+    isError?: boolean;
+    structuredContent?: unknown;
+    content?: { text?: string }[];
+  };
+  expect(isError ?? false, content?.[0]?.text).toBe(false);
+  return structuredContent as T;
+};
+
+async function waitTurnEnded(
+  core: Core,
+  start: NoteRequestStart,
+  events: NoteTurnEvent[],
+): Promise<NoteTurnEvent> {
+  expect(start.kind === "started" || start.kind === "sent").toBe(true);
+  if (start.kind !== "started" && start.kind !== "sent") {
+    throw new Error(`Expected started/sent, got ${start.kind}`);
+  }
+  const { turnId } = start;
+  const existing = events.find(
+    (each) =>
+      each.turnId === turnId &&
+      (each.state === "landed" || each.state === "failed" || each.state === "stopped"),
+  );
+  if (existing) return existing;
+  return new Promise<NoteTurnEvent>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      off();
+      reject(new Error(`Turn ${turnId} did not end in time`));
+    }, 20_000);
+    const off = core.on("agents.noteTurn", (event) => {
+      if (
+        event.turnId === turnId &&
+        (event.state === "landed" || event.state === "failed" || event.state === "stopped")
+      ) {
+        clearTimeout(timer);
+        off();
+        resolve(event);
+      }
+    });
+  });
+}
+
+async function addDocToFolder(core: Core, filePath: string, folderId: string) {
+  const [doc] = await addAndProcess(core, [filePath]);
+  if (!doc) throw new Error(`Failed to process ${filePath}`);
+  await core.assignDocumentGroup(doc.id, folderId);
+  return doc;
+}
+
+async function setupEnv(
+  act: (agent: Agent, request: RunRequest, folder: string) => Promise<RunEnd>,
+  options: {
+    client?: OwnAiClient;
+    dataDir?: string;
+    conversationsDir?: string;
+    stateFile?: string;
+    connectAgent?: boolean;
+  } = {},
+) {
+  const conversationsDir = options.conversationsDir ?? (await createTempDataFolder());
+  const stateFile =
+    options.stateFile ?? join(await createTempDataFolder(), "conversation-files-dirs.json");
+  const folderFor = async (key: string) => {
+    const dir = join(conversationsDir, key);
+    await mkdir(dir, { recursive: true });
+    return dir;
+  };
+  const adapter: OwnAiRunner = {
+    installed: async () => true,
+    status: async () => ({ kind: "ready" }),
+    choosesModes: () => false,
+    folder: folderFor,
+    purge: async () => true,
+    async run(request) {
+      const agent = (await connectLegacyAgent(request.server)) as unknown as Agent;
+      try {
+        const dir = request.conversation
+          ? await folderFor(request.conversation.key)
+          : conversationsDir;
+        return await act(agent, request, dir);
+      } finally {
+        await agent.close?.().catch(() => undefined);
+      }
+    },
+  };
+  const store = createConversationFilesStore({
+    folderOf: folderFor,
+    conversationsRoot: () => conversationsDir,
+    stateFile,
+  });
+  const started = options.dataDir
+    ? {
+        core: startCore(options.dataDir, {
+          createChatModel: scriptedModels(checkingModel({})).createChatModel,
+          agents: await agentsAdapter(options.dataDir),
+          ownAi: adapter,
+          conversationFiles: true,
+          conversationFilesStore: store,
+        }),
+        dataDir: options.dataDir,
+      }
+    : await startAgentsCore(
+        checkingModel({}),
+        {
+          ownAi: adapter,
+          conversationFiles: true,
+          conversationFilesStore: store,
+        },
+        { modelSetUp: false },
+      );
+  const { core, dataDir } = started;
+  core.on("consent.requested", (req) => void core.respondToConsent(req.requestId, true));
+  await core.setAgentsEnabled(true);
+  const pairing =
+    options.connectAgent === false
+      ? undefined
+      : (
+          await core.connectAgent({
+            name: "QuoteParts Agent",
+            client: options.client ?? "claude-code",
+            folderIds: [ALL_SHARED_ID],
+            propose: true,
+          })
+        ).pairing;
+  const events: NoteTurnEvent[] = [];
+  core.on("agents.noteTurn", (e) => events.push(e));
+  return { core, dataDir, pairing, events, conversationsDir, stateFile };
+}
+
+function setPagesAndPassages(
+  dataDir: string,
+  doc: { id: string; contentHash: string },
+  pages: readonly string[],
+  passageRanges: readonly [number, number][],
+) {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    const nowIso = new Date().toISOString();
+    db.transaction(() => {
+      db.run("DELETE FROM document_pages WHERE document_id = ?", [doc.id]);
+      pages.forEach((text, idx) => {
+        db.run(
+          `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors, scale_marker, text, created_at, updated_at, version_at)
+           VALUES (?, ?, ?, ?, 'page', NULL, NULL, '', ?, ?, ?, ?)`,
+          [randomUUID(), doc.id, doc.contentHash, idx + 1, text, nowIso, nowIso, nowIso],
+        );
+      });
+      db.run("DELETE FROM passages WHERE document_id = ?", [doc.id]);
+      passageRanges.forEach(([from, to], pos) => {
+        const text = pages.slice(from - 1, to).join("\n\n");
+        db.run(
+          `INSERT INTO passages (id, document_id, content_hash, position, text, page_from, page_to, window_from, window_to, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            randomUUID(),
+            doc.id,
+            doc.contentHash,
+            pos,
+            text,
+            from,
+            to,
+            0,
+            BigInt(text.length),
+            nowIso,
+            nowIso,
+          ],
+        );
+      });
+    });
+  } finally {
+    db.close();
+  }
+}
+
+describe("quote parts, worked multi-Passage cites, and Document-identity file quotes (#4392)", () => {
+  it("confirms every part of 2-part, 3-part (single or split Passage), mid-word, mid-number, and no-space Chinese quotes, and refuses any partial or fabricated half", async () => {
+    const twoP1 = "Delivery shall be completed no later than the end of";
+    const twoP2 = "March 2027.";
+    const threeP1 = "March 2027. Stage one design finishes in January,";
+    const threeP2 = "stage two installation runs through February,";
+    const threeP3 = "and final handover closes in March 2027.";
+    const wordP1 = "The harbour covenant is inter-";
+    const wordP2 = "national in scope across ports.";
+    const numP1 = "During fiscal years 2026–";
+    const numP2 = "2027 revenue grew 15%.";
+    const splitDigitP1 = "Allocation code 402";
+    const splitDigitP2 = "85 confirmed.";
+    const zhP1 = "项目交付截止日期不得晚于二零二七年";
+    const zhP2 = "三月底并完成全部验收。";
+
+    let reportRes: { marked: number; unconfirmed: number[] } | undefined;
+
+    const env = await setupEnv(async (agent, request, folder) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const indexText = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+      const relOf = (stem: string) =>
+        [...indexText.matchAll(new RegExp(`^- (library/[^\\s|]+${stem}[^\\s|]*)`, "gm"))][0]?.[1] ??
+        "";
+      const twoRel = relOf("TwoPart");
+      const threeRel = relOf("ThreeInOne");
+      const wordRel = relOf("WordBreak");
+      const numRel = relOf("NumBreak");
+      const digitRel = relOf("DigitBreak");
+      const zhRel = relOf("ZhNoSpace");
+      expect(twoRel).not.toBe("");
+      expect(threeRel).not.toBe("");
+      expect(wordRel).not.toBe("");
+      expect(numRel).not.toBe("");
+      expect(digitRel).not.toBe("");
+      expect(zhRel).not.toBe("");
+
+      const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      expect(batch.sentences).toHaveLength(11);
+      const [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11] = batch.sentences;
+
+      reportRes = structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: batch.task,
+            results: [
+              // 1: 2-part EN across 2 Passages (deciding date on p2) -> confirmed with pages 1 & 2.
+              {
+                n: s1?.n,
+                verdict: "supported",
+                cites: [{ file: twoRel, quote: `${twoP1} ${twoP2}` }],
+              },
+              // 2: 2-part EN with fabricated date on p2 -> refused.
+              {
+                n: s2?.n,
+                verdict: "supported",
+                cites: [{ file: twoRel, quote: `${twoP1} April 2027.` }],
+              },
+              // 3: 3-part quote inside ONE Passage spanning pages 1–3 (and "March 2027." repeats on p1 & p3) -> confirmed!
+              {
+                n: s3?.n,
+                verdict: "supported",
+                cites: [{ file: threeRel, quote: `${threeP1}\n${threeP2}\n${threeP3}` }],
+              },
+              // 4: Break inside a hyphenated word across 2 Passages ("inter-" | "national") -> confirmed!
+              {
+                n: s4?.n,
+                verdict: "supported",
+                cites: [
+                  {
+                    file: wordRel,
+                    quote: "The harbour covenant is international in scope across ports.",
+                  },
+                ],
+              },
+              // 5: Break inside a word with fabricated second half -> refused!
+              {
+                n: s5?.n,
+                verdict: "supported",
+                cites: [
+                  {
+                    file: wordRel,
+                    quote: "The harbour covenant is interstate in scope across ports.",
+                  },
+                ],
+              },
+              // 6: Break inside a number range across 2 Passages ("2026–" | "2027") -> confirmed!
+              {
+                n: s6?.n,
+                verdict: "supported",
+                cites: [{ file: numRel, quote: "During fiscal years 2026-2027 revenue grew 15%." }],
+              },
+              // 7: Chinese text with no spaces across 2 Passages -> confirmed!
+              {
+                n: s7?.n,
+                verdict: "supported",
+                cites: [{ file: zhRel, quote: `${zhP1}${zhP2}` }],
+              },
+              // 8: Chinese text with fabricated date in second half -> refused!
+              {
+                n: s8?.n,
+                verdict: "supported",
+                cites: [{ file: zhRel, quote: `${zhP1}四月底并完成全部验收。` }],
+              },
+              // 9: Ellipsis quote jumping from Page 1 to Page 3 inside one 3-page Passage -> confirmed with p1 and p3!
+              {
+                n: s9?.n,
+                verdict: "supported",
+                cites: [
+                  {
+                    file: threeRel,
+                    quote:
+                      "Stage one design finishes in January ... and final handover closes in March 2027.",
+                  },
+                ],
+              },
+              // 10: Split digits across page break ("402" | "85") quoted as broken -> confirmed!
+              {
+                n: s10?.n,
+                verdict: "supported",
+                cites: [{ file: digitRel, quote: `${splitDigitP1}\n${splitDigitP2}` }],
+              },
+              // 11: Split digits across page break with wrong second half ("402" | "99") -> refused!
+              {
+                n: s11?.n,
+                verdict: "supported",
+                cites: [{ file: digitRel, quote: `${splitDigitP1}\n99 confirmed.` }],
+              },
+            ],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Checked." };
+    });
+
+    try {
+      const folder = await env.core.createLibraryGroup({ name: "Harbour", description: "" });
+      const src = await createSourceFolder();
+      const twoDoc = await addDocToFolder(
+        env.core,
+        await writeSourceFile(
+          src,
+          "TwoPart.pdf",
+          buildPdf([{ lines: [twoP1] }, { lines: [twoP2] }]),
+        ),
+        folder.id,
+      );
+      const threeDoc = await addDocToFolder(
+        env.core,
+        await writeSourceFile(
+          src,
+          "ThreeInOne.pdf",
+          buildPdf([{ lines: [threeP1] }, { lines: [threeP2] }, { lines: [threeP3] }]),
+        ),
+        folder.id,
+      );
+      const wordDoc = await addDocToFolder(
+        env.core,
+        await writeSourceFile(
+          src,
+          "WordBreak.pdf",
+          buildPdf([{ lines: [wordP1] }, { lines: [wordP2] }]),
+        ),
+        folder.id,
+      );
+      const numDoc = await addDocToFolder(
+        env.core,
+        await writeSourceFile(
+          src,
+          "NumBreak.pdf",
+          buildPdf([{ lines: [numP1] }, { lines: [numP2] }]),
+        ),
+        folder.id,
+      );
+      const digitDoc = await addDocToFolder(
+        env.core,
+        await writeSourceFile(
+          src,
+          "DigitBreak.pdf",
+          buildPdf([{ lines: [splitDigitP1] }, { lines: [splitDigitP2] }]),
+        ),
+        folder.id,
+      );
+      const zhDoc = await addDocToFolder(
+        env.core,
+        await writeSourceFile(src, "ZhNoSpace.md", `${zhP1}\n${zhP2}`),
+        folder.id,
+      );
+
+      setPagesAndPassages(
+        env.dataDir,
+        twoDoc,
+        [twoP1, twoP2],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+      );
+      // One Passage spanning all 3 pages (common when pages are short).
+      setPagesAndPassages(env.dataDir, threeDoc, [threeP1, threeP2, threeP3], [[1, 3]]);
+      setPagesAndPassages(
+        env.dataDir,
+        wordDoc,
+        [wordP1, wordP2],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+      );
+      setPagesAndPassages(
+        env.dataDir,
+        numDoc,
+        [numP1, numP2],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+      );
+      setPagesAndPassages(
+        env.dataDir,
+        digitDoc,
+        [splitDigitP1, splitDigitP2],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+      );
+      setPagesAndPassages(
+        env.dataDir,
+        zhDoc,
+        [zhP1, zhP2],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+      );
+
+      const mind = await env.core.createMind({ title: "Quote Parts", folderId: folder.id });
+      const client = await connectToMind(env.core, mind.id);
+      writeMind(client, [
+        note("Delivery completes by the end of March 2027."),
+        note("Delivery completes by the end of April 2027."),
+        note("All three stages close in March 2027."),
+        note("The harbour covenant is international in scope."),
+        note("The harbour covenant is interstate in scope."),
+        note("During fiscal years 2026-2027 revenue grew 15%."),
+        note("项目交付截止日期不得晚于二零二七年三月底。"),
+        note("项目交付截止日期不得晚于二零二七年四月底。"),
+        note("Stage one begins in January and handover closes in March 2027."),
+        note("Allocation code 402 85 was confirmed."),
+        note("Allocation code 402 99 was confirmed."),
+      ]);
+      await client.settled();
+
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing?.id ?? "",
+        words: "Check every sentence.",
+      });
+      expect((await waitTurnEnded(env.core, start, env.events)).state).toBe("landed");
+
+      expect(reportRes?.unconfirmed).toEqual([2, 5, 8, 11]);
+
+      const marks = claimSpans(readMind(client), null);
+      client.doc.destroy();
+      expect(marks).toHaveLength(11);
+      expect(marks[0]?.check?.state).toBe("supported");
+      expect(marks[0]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 2]);
+      expect(marks[1]?.check?.state).toBe("not-checked");
+      expect(marks[2]?.check?.state).toBe("supported");
+      expect(marks[2]?.check?.parts?.[0]?.evidence.flatMap((c) => [c.pageFrom, c.pageTo])).toEqual([
+        1, 2, 3, 3,
+      ]);
+      expect(marks[3]?.check?.state).toBe("supported");
+      expect(marks[3]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 2]);
+      expect(marks[4]?.check?.state).toBe("not-checked");
+      expect(marks[5]?.check?.state).toBe("supported");
+      expect(marks[5]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 2]);
+      expect(marks[6]?.check?.state).toBe("supported");
+      expect(marks[6]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 2]);
+      expect(marks[7]?.check?.state).toBe("not-checked");
+      expect(marks[8]?.check?.state).toBe("supported");
+      expect(marks[8]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 3]);
+      expect(marks[9]?.check?.state).toBe("supported");
+      expect(marks[9]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 2]);
+      expect(marks[10]?.check?.state).toBe("not-checked");
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("keeps every part of a cross-Passage file quote on a worked input so numbers in the second half confirm and store all parts", async () => {
+    const p1 = "Phase One shore-power capital expenditure";
+    const p2 = "totalled £2.4 million under the 2026 contract.";
+    const zhP1 = "港务岸电改造合同";
+    const zhP2 = "总金额为860万元。";
+
+    let reportRes: { marked: number; unconfirmed: number[]; workings?: unknown[] } | undefined;
+
+    const env = await setupEnv(async (agent, request, folder) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const indexText = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+      const enRel = [...indexText.matchAll(/^- (library\/[^\s|]+WorkedEn[^\s|]*)/gm)][0]?.[1] ?? "";
+      const zhRel = [...indexText.matchAll(/^- (library\/[^\s|]+WorkedZh[^\s|]*)/gm)][0]?.[1] ?? "";
+      expect(enRel).not.toBe("");
+      expect(zhRel).not.toBe("");
+
+      const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      expect(batch.sentences).toHaveLength(3);
+      const [s1, s2, s3] = batch.sentences;
+
+      reportRes = structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: batch.task,
+            results: [
+              // Number 2.4 sits ONLY in Page 2 of the cross-Passage file quote.
+              {
+                n: s1?.n,
+                verdict: "supported",
+                working: {
+                  inputs: [
+                    { name: "capex", value: 2.4, cite: { file: enRel, quote: `${p1}\n${p2}` } },
+                  ],
+                  expression: "capex * 2",
+                  figure: "£4.8 million",
+                },
+              },
+              // Chinese number 860 sits ONLY in Page 2 of the no-space cross-Passage file quote.
+              {
+                n: s2?.n,
+                verdict: "supported",
+                working: {
+                  inputs: [
+                    { name: "amount", value: 860, cite: { file: zhRel, quote: `${zhP1}${zhP2}` } },
+                  ],
+                  expression: "amount / 2",
+                  figure: "430万元",
+                },
+              },
+              // Fabricated second half with invented number -> refused!
+              {
+                n: s3?.n,
+                verdict: "supported",
+                working: {
+                  inputs: [
+                    {
+                      name: "fake",
+                      value: 9.9,
+                      cite: { file: enRel, quote: `${p1}\ntotalled £9.9 million.` },
+                    },
+                  ],
+                  expression: "fake * 2",
+                  figure: "£19.8 million",
+                },
+              },
+            ],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Worked checks done." };
+    });
+
+    try {
+      const folder = await env.core.createLibraryGroup({ name: "Marine", description: "" });
+      const src = await createSourceFolder();
+      const enDoc = await addDocToFolder(
+        env.core,
+        await writeSourceFile(src, "WorkedEn.pdf", buildPdf([{ lines: [p1] }, { lines: [p2] }])),
+        folder.id,
+      );
+      const zhDoc = await addDocToFolder(
+        env.core,
+        await writeSourceFile(src, "WorkedZh.md", `${zhP1}\n${zhP2}`),
+        folder.id,
+      );
+      setPagesAndPassages(
+        env.dataDir,
+        enDoc,
+        [p1, p2],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+      );
+      setPagesAndPassages(
+        env.dataDir,
+        zhDoc,
+        [zhP1, zhP2],
+        [
+          [1, 1],
+          [2, 2],
+        ],
+      );
+
+      const mind = await env.core.createMind({ title: "Worked Multi-Part", folderId: folder.id });
+      const client = await connectToMind(env.core, mind.id);
+      writeMind(client, [
+        note("Doubling Phase One shore-power capital expenditure equals £4.8 million."),
+        note("一期岸电改造合同总金额的一半为430万元。"),
+        note("Doubling the invented figure equals £19.8 million."),
+      ]);
+      await client.settled();
+
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing?.id ?? "",
+        words: "Check worked figures.",
+      });
+      expect((await waitTurnEnded(env.core, start, env.events)).state).toBe("landed");
+
+      expect(reportRes?.unconfirmed).toEqual([3]);
+
+      const marks = claimSpans(readMind(client), null);
+      client.doc.destroy();
+      // Sentences 1 & 2 confirm with BOTH pages as evidence; sentence 3 stays unconfirmed/unmarked.
+      expect(marks).toHaveLength(2);
+      expect(marks[0]?.check?.state).toBe("supported");
+      expect(marks[0]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 2]);
+      expect(marks[1]?.check?.state).toBe("supported");
+      expect(marks[1]?.check?.parts?.[0]?.evidence.map((c) => c.pageFrom)).toEqual([1, 2]);
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("keeps paths bound to their Document across turns and restarts, exposes documentId/version in INDEX.txt, and refuses stale paths instead of resolving to a same-name Document", async () => {
+    const sharedSentence = "Quarterly port throughput reached 4200 containers.";
+    const onlyInNew = "New replacement report clause unique to document B.";
+
+    let turn = 0;
+    let firstPath = "";
+    let firstDocId = "";
+    let firstVersion = "";
+    let turn2Index = "";
+    let turn2Report: { marked: number; unconfirmed: number[]; changedCites?: number[] } | undefined;
+    let turn3Index = "";
+    let turn3Report: { marked: number; unconfirmed: number[] } | undefined;
+
+    const act = async (agent: Agent, request: RunRequest, folder: string): Promise<RunEnd> => {
+      turn += 1;
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const indexText = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+      if (turn === 1) {
+        const match =
+          /^- (library\/[^\s|]+Report\.txt) \| [^|]+ \| [^|]+ \| Folder: [^|]+ \| [^|]+ \| documentId: ([^\s|]+) \| version: ([^\s|]+)/m.exec(
+            indexText,
+          );
+        firstPath = match?.[1] ?? "";
+        firstDocId = match?.[2] ?? "";
+        firstVersion = match?.[3] ?? "";
+        return { kind: "finished", reply: "Turn 1 read." };
+      }
+      if (turn === 2) {
+        turn2Index = indexText;
+        const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        const [s1, s2] = batch.sentences;
+        // s1 quotes ONLY-IN-NEW text via the OLD path (must NOT silently resolve to the new Document!)
+        // s2 quotes docA's real text via docA's old path + documentId + version (must confirm docA!)
+        turn2Report = structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: batch.task,
+              results: [
+                { n: s1?.n, verdict: "supported", cites: [{ file: firstPath, quote: onlyInNew }] },
+                {
+                  n: s2?.n,
+                  verdict: "supported",
+                  cites: [
+                    {
+                      file: firstPath,
+                      documentId: firstDocId,
+                      version: firstVersion,
+                      quote: sharedSentence,
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Turn 2 done." };
+      }
+      turn3Index = indexText;
+      const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const [s1] = batch.sentences;
+      // After docA is deleted and replaced by a same-name docC with the SAME sharedSentence,
+      // quoting the old path must refuse as document-removed (never confirm against docC!).
+      turn3Report = structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: batch.task,
+            results: [
+              {
+                n: s1?.n,
+                verdict: "supported",
+                cites: [{ file: firstPath, quote: sharedSentence }],
+              },
+            ],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Turn 3 done." };
+    };
+
+    const dataDir = await createTempDataFolder();
+    const conversationsDir = await createTempDataFolder();
+    const stateFile = join(await createTempDataFolder(), "conversation-files-dirs.json");
+    const env1 = await setupEnv(act, { dataDir, conversationsDir, stateFile });
+    let folderId = "";
+    let mindId = "";
+    let convId = "";
+    let docAId = "";
+    let docBId = "";
+
+    try {
+      const folder = await env1.core.createLibraryGroup({ name: "Finance", description: "" });
+      folderId = folder.id;
+      const src1 = await createSourceFolder();
+      // Add candidate docs until we have one with a lexicographically larger id for Turn 1
+      // and a same-name doc with a smaller id to add before Turn 2 (no raw SQL id edits).
+      const firstAdded = await addDocToFolder(
+        env1.core,
+        await writeSourceFile(src1, "Report.md", `${sharedSentence}\nOriginal document A body.`),
+        folder.id,
+      );
+      docAId = firstAdded.id;
+      const docAPrefix = firstAdded.id.slice(0, 1);
+      if (docAPrefix < "4") {
+        // Re-add once or twice until docA has an id that a newly added doc can sort before.
+        await env1.core.deleteDocument(docAId);
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          const altSrc = await createSourceFolder();
+          const candidate = await addDocToFolder(
+            env1.core,
+            await writeSourceFile(
+              altSrc,
+              "Report.md",
+              `${sharedSentence}\nOriginal document A body.`,
+            ),
+            folder.id,
+          );
+          if (candidate.id.slice(0, 1) >= "8" || attempt === 19) {
+            docAId = candidate.id;
+            break;
+          }
+          await env1.core.deleteDocument(candidate.id);
+        }
+      }
+
+      const mind = await env1.core.createMind({ title: "Same-Name Guard", folderId: folder.id });
+      mindId = mind.id;
+      const client = await connectToMind(env1.core, mind.id);
+      writeMind(client, [
+        note("Replacement clause unique to document B."),
+        note("Quarterly port throughput reached 4200 containers."),
+      ]);
+      await client.settled();
+
+      // Turn 1: only docA exists -> claims library/Finance/Report.txt.
+      const pairingId = env1.pairing?.id ?? "";
+      const s1 = await env1.core.askInNote({
+        mindId: mind.id,
+        pairingId,
+        words: "Read the report.",
+      });
+      expect((await waitTurnEnded(env1.core, s1, env1.events)).state).toBe("landed");
+      convId = s1.kind === "started" ? s1.conversationId : "";
+      expect(firstPath).toBe("library/Finance/Report.txt");
+      expect(firstDocId).toBe(docAId);
+      expect(firstVersion).not.toBe("");
+
+      // Add same-name docB with a lexicographically smaller id than docA.
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const src2 = await createSourceFolder();
+        const candidate = await addDocToFolder(
+          env1.core,
+          await writeSourceFile(src2, "Report.md", `${onlyInNew}\n${sharedSentence}`),
+          folder.id,
+        );
+        if (candidate.id < docAId || attempt === 19) {
+          docBId = candidate.id;
+          break;
+        }
+        await env1.core.deleteDocument(candidate.id);
+      }
+      expect(docBId < docAId).toBe(true);
+
+      // Turn 2: docA MUST keep library/Finance/Report.txt; docB MUST take Report (2).txt.
+      const s2 = await env1.core.askInNote({
+        mindId: mind.id,
+        pairingId,
+        conversationId: convId,
+        words: "Check the two sentences.",
+      });
+      expect((await waitTurnEnded(env1.core, s2, env1.events)).state).toBe("landed");
+      expect(turn2Index).toContain(
+        `- library/Finance/Report.txt | Report | markdown | Folder: Finance |`,
+      );
+      expect(turn2Index).toContain(`documentId: ${docAId}`);
+      expect(turn2Index).toContain(
+        `- library/Finance/Report (2).txt | Report | markdown | Folder: Finance |`,
+      );
+      expect(turn2Index).toContain(`documentId: ${docBId}`);
+      expect(turn2Report?.unconfirmed).toEqual([1]);
+
+      const marks2 = claimSpans(readMind(client), null);
+      expect(marks2[0]?.check?.state).toBe("not-checked");
+      expect(marks2[1]?.check?.state).toBe("supported");
+      expect(marks2[1]?.check?.parts?.[0]?.evidence[0]?.documentId).toBe(docAId);
+      client.doc.destroy();
+
+      // Now delete BOTH docA and docB, then add a brand-new same-name docC holding sharedSentence.
+      await env1.core.deleteDocument(docAId);
+      await env1.core.deleteDocument(docBId);
+    } finally {
+      await env1.core.close();
+    }
+
+    // Restart Core (fresh in-memory plans) so persisted manifest bindings are also proven!
+    const env2 = await setupEnv(act, {
+      dataDir,
+      conversationsDir,
+      stateFile,
+      connectAgent: false,
+    });
+    try {
+      const src3 = await createSourceFolder();
+      const docC = await addDocToFolder(
+        env2.core,
+        await writeSourceFile(src3, "Report.md", `${sharedSentence}\nBrand new document C.`),
+        folderId,
+      );
+
+      // Write a fresh Note in the same conversation? Check a new sentence in the same Note.
+      const client2 = await connectToMind(env2.core, mindId);
+      writeMind(client2, [
+        note("Quarterly port throughput reached 4200 containers after replacement."),
+      ]);
+      await client2.settled();
+
+      const s3 = await env2.core.askInNote({
+        mindId,
+        pairingId: env1.pairing?.id ?? "",
+        conversationId: convId,
+        words: "Check again using earlier path.",
+      });
+      expect((await waitTurnEnded(env2.core, s3, env2.events)).state).toBe("landed");
+
+      // docC must NOT steal library/Finance/Report.txt (already bound to deleted docA).
+      expect(turn3Index).not.toContain(`- library/Finance/Report.txt |`);
+      expect(turn3Index).toContain(`documentId: ${docC.id}`);
+      expect(turn3Report).toBeDefined();
+
+      const marks3 = claimSpans(readMind(client2), null);
+      client2.doc.destroy();
+      expect(marks3).toHaveLength(1);
+      // Old path bound to deleted docA -> cant-check (document-removed), NEVER supported against docC!
+      expect(marks3[0]?.check?.state).not.toBe("supported");
+    } finally {
+      await env2.core.close();
+    }
+  });
+
+  it("resolves explicit documentId + version directly and refuses plainly when gone, changed, or path points to another Document", () => {
+    const quote = "Quarterly port throughput reached 4200 containers.";
+    const lookupPointsAtDocB = () => ({
+      kind: "document" as const,
+      documentId: "doc-b",
+      name: "Report.pdf",
+      contentHash: "hash-b",
+      fullRelPath: "library/Finance/Report.txt",
+    });
+
+    // Path now points at doc-b, but quote names doc-a which is gone -> document-removed (never resolves to doc-b!).
+    const gone = resolveReportFileQuote(
+      { file: "library/Finance/Report.txt", documentId: "doc-a", version: "hash-a", quote },
+      {
+        lookupFile: lookupPointsAtDocB,
+        liveById: new Map([["doc-b", { name: "Report.pdf", contentHash: "hash-b" }]]),
+        usableInScope: () => true,
+        notCited: () => false,
+        pageTexts: () => [{ page: 1, kind: "page", text: quote, label: null, anchors: null }],
+        passagesOf: () => [{ passageId: "p-b", pageFrom: 1, pageTo: 1, text: quote }],
+        citeQuote: () => {
+          throw new Error("must not cite doc-b for a doc-a quote");
+        },
+      },
+    );
+    expect(gone).toEqual({ kind: "document-removed" });
+
+    // Path points at doc-b, quote names doc-a whose content changed from hash-a to hash-a2 -> changed!
+    const changed = resolveReportFileQuote(
+      { file: "library/Finance/Report.txt", documentId: "doc-a", version: "hash-a", quote },
+      {
+        lookupFile: lookupPointsAtDocB,
+        liveById: new Map([
+          ["doc-a", { name: "Report.pdf", contentHash: "hash-a2" }],
+          ["doc-b", { name: "Report.pdf", contentHash: "hash-b" }],
+        ]),
+        usableInScope: () => true,
+        notCited: () => false,
+        pageTexts: () => [{ page: 1, kind: "page", text: quote, label: null, anchors: null }],
+        passagesOf: () => [{ passageId: "p-a", pageFrom: 1, pageTo: 1, text: quote }],
+        citeQuote: () => {
+          throw new Error("must not cite changed doc-a");
+        },
+      },
+    );
+    expect(changed).toEqual({ kind: "changed", document: "Report.pdf", documentId: "doc-a" });
+  });
+});
