@@ -1,5 +1,6 @@
 import type { NoteDoing, NoteReadBatch, NoteStep } from "../../../../core/api";
 import { countUniqueReads } from "../../../../shared/noteRead";
+import { isHiddenOwnToolReadStep } from "../../../../shared/ownToolDescriptionRead";
 
 export interface GroupedDocumentRead {
   readonly key: string;
@@ -20,11 +21,14 @@ const NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
 
 /** Whether a step failed or a Document could not be read (#3940); user-denied or stopped own steps are not failures. */
 export const isFailedStep = (step: NoteStep): boolean =>
-  ((step.kind === "call" || step.kind === "libraryIndex") && step.done === false) ||
-  (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by)));
+  !isHiddenOwnToolReadStep(step) &&
+  (((step.kind === "call" || step.kind === "libraryIndex") && step.done === false) ||
+    (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by))));
 
 export const showInStepList = (step: NoteStep): boolean =>
-  step.kind !== "said" && (step.kind !== "reasoning" || !!step.going || step.text.trim() !== "");
+  step.kind !== "said" &&
+  !isHiddenOwnToolReadStep(step) &&
+  (step.kind !== "reasoning" || !!step.going || step.text.trim() !== "");
 
 const isSuccessfulRead = (step: NoteStep): step is CallStep =>
   step.kind === "call" &&
@@ -177,7 +181,7 @@ export function trailingReadRun(steps: readonly NoteStep[]): GroupedDocumentRead
   for (let index = steps.length - 1; index >= 0; index -= 1) {
     const step = steps[index];
     if (!step) continue;
-    if (step.kind === "said") continue;
+    if (step.kind === "said" || isHiddenOwnToolReadStep(step)) continue;
     if (isSuccessfulRead(step)) collected.push({ step, index });
     else break;
   }
@@ -204,7 +208,7 @@ export function liveReadRun(
     for (let index = steps.length - 1; index >= 0; index -= 1) {
       const step = steps[index];
       if (!step) continue;
-      if (step.kind === "said") continue;
+      if (step.kind === "said" || isHiddenOwnToolReadStep(step)) continue;
       if (isSuccessfulRead(step)) {
         runStart = index;
         trailingCalls.push({ step, index });

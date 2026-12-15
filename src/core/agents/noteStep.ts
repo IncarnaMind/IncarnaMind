@@ -65,6 +65,8 @@ export type NoteStep =
       durationMs?: number;
       /** Live-only: Python is starting before `run_analysis` executes (#4213). */
       startingPython?: true;
+      /** True when `run_analysis` reached its start wait bound while Python kept starting (#4213). */
+      stillStarting?: true;
       writeProblem?: NoteWriteProblem;
       /** The file it saved in the Output location, which the User can open or show (#3751). */
       file?: AgentSavedFile;

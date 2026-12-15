@@ -18,6 +18,7 @@ import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
+import { swallowOwnToolDescriptionRead } from "../../shared/ownToolDescriptionRead";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
 import type {
   Logger,
@@ -3791,6 +3792,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         trace.current()?.firstText();
       if (step.kind === "tool" && !step.done) trace?.current()?.firstTool();
       if (step.kind === "mode") trace?.mode(step.mode);
+      if (
+        step.kind === "own" &&
+        swallowOwnToolDescriptionRead(step, ownSteps, (of) => {
+          if (of === current && !keepsDoing(of)) of.doing = remainingDoing(of);
+          tellWorking();
+        })
+      )
+        return;
       // A title in the stream is a preview. Only the program's classified event can change read scope.
       if (step.kind === "own" && step.preview) {
         if (!current || signal.aborted || over) return;
@@ -3977,17 +3986,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           delete taken.going;
           if (entry.of === now && !keepsDoing(now)) now.doing = remainingDoing(now);
         } else if (step.state === "done" || step.state === "failed") {
-          runSteps.endTiming(taken);
-          delete taken.going;
-          if (
-            step.state === "failed" &&
-            taken.by !== "deny" &&
-            taken.by !== "refused" &&
-            taken.by !== "stopped" &&
-            taken.by !== "closed"
-          ) {
-            taken.failed = true;
-          }
+          runSteps.finishOwn(taken, step.state === "failed");
           if (entry.of === now && !keepsDoing(now)) now.doing = remainingDoing(now);
         } else if (entry.of === now && step.state === "going") {
           now.calledSince = true;

@@ -292,7 +292,7 @@ export interface CallHears {
   /** Live bounded-set read count when the turn has unread Documents in scope (#3977). */
   coverageStatus?(): { read: number; total: number } | null;
   /** Reports `run_analysis` startup phase so the User sees Python starting while waiting (#4213). */
-  analysisPhase?(phase: "starting" | "running"): void;
+  analysisPhase?(phase: "starting" | "running" | "still-starting"): void;
 }
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

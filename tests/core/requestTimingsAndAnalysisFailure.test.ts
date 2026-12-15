@@ -253,7 +253,9 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
       (s): s is Extract<NoteStep, { kind: "call" }> =>
         s.kind === "call" && s.tool === "read_passages",
     );
-    const savedOwn = savedSteps.find((s): s is Extract<NoteStep, { kind: "own" }> => s.kind === "own");
+    const savedOwn = savedSteps.find(
+      (s): s is Extract<NoteStep, { kind: "own" }> => s.kind === "own",
+    );
     expect(savedCall?.durationMs).toBe(callStep?.durationMs);
     expect(savedOwn?.durationMs).toBe(ownStep?.durationMs);
   });
@@ -359,6 +361,68 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     expect(analysisLog).toContain("outcome=failed");
   });
 
+  // protects=when Python hits the 45 s start wait limit and keeps starting in the background, run_analysis tells the AI Python is still starting, the step keeps stillStarting:true (not failed, not "Worked out figures") across restart, and request.tool does not log outcome=failed (#4213); fails_when=still-starting reads as worked or as failed
+  it("records stillStarting (neither worked nor failed) when Python is still starting at the wait limit", async () => {
+    const slowRuntime: AnalysisRuntime = {
+      languages: [FAKE_PYTHON],
+      async run(_job, _signal, onPhase) {
+        onPhase?.("starting");
+        return endedBefore({
+          kind: "unavailable",
+          reason: "starting",
+          detail: "Python is still starting.",
+        });
+      },
+      close() {},
+    };
+    let toolReport = "";
+    const ctx = await setupConversation({
+      client: "antigravity",
+      withTraceStore: false,
+      analysisRuntime: slowRuntime,
+      async run(request) {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        const res = (await agent.callTool({
+          name: "run_analysis",
+          arguments: {
+            title: "Count documents",
+            inputs: [{ name: "docs", library: "documents" }],
+            code: 'result("n", len(inputs["docs"]))',
+          },
+        })) as { structuredContent?: { id: string | null; report: string } };
+        toolReport = res.structuredContent?.report ?? "";
+        return { kind: "finished", reply: "Python is still starting." };
+      },
+    });
+
+    const start = await ctx.core.askInNote({ mindId: ctx.mind.id, words: "Count documents." });
+    if (start.kind !== "started") throw new Error("Request did not start.");
+    const landed = await ctx.ended;
+
+    expect(toolReport).toContain("Python is still starting");
+    const step = landed.steps.find(
+      (each): each is Extract<NoteStep, { kind: "call" }> =>
+        each.kind === "call" && each.tool === "run_analysis",
+    );
+    expect(step).toMatchObject({ kind: "call", tool: "run_analysis", stillStarting: true });
+    expect(step?.done).toBeUndefined();
+
+    const logText = await ctx.readLog();
+    const analysisLog = logText
+      .split("\n")
+      .find((line) => line.includes(start.turnId) && line.includes("name=run_analysis"));
+    expect(analysisLog).toContain("outcome=ok");
+
+    const turns = await ctx.core.noteConversation(start.conversationId);
+    const saved = turns[0]?.steps?.find(
+      (s): s is Extract<NoteStep, { kind: "call" }> =>
+        s.kind === "call" && s.tool === "run_analysis",
+    );
+    expect(saved).toMatchObject({ kind: "call", tool: "run_analysis", stillStarting: true });
+    expect(saved?.done).toBeUndefined();
+  });
+
   // protects=while run_analysis waits for Python to start, core emits startingPython:true on both doing and the active step, then clears it once Python is running (#4213); fails_when=no startingPython phase reaches the renderer
   it("emits startingPython live while Python starts and clears it once running", async () => {
     let releaseStart: (() => void) | null = null;
@@ -460,5 +524,106 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     const saved = turns[0]?.steps?.find((s) => s.kind === "call" && s.tool === "run_analysis");
     expect(saved).toMatchObject({ kind: "call", tool: "run_analysis", done: true });
     expect("startingPython" in (saved ?? {})).toBe(false);
+  });
+
+  // protects=reads of our own MCP Tool description files (naming our server and a Tool in the path) never become steps or count in reading summaries, across any AI program, while a User's own file sharing a Tool name in a Linked folder stays shown (#4213); fails_when=mcp/incarnamind_note/<tool>.json leaks into live or saved steps, or a User's own report_check.json is hidden
+  it("hides reads of our own Tool description files while keeping a User file that shares a Tool name", async () => {
+    const toolSchema1 = "/Users/alice/.agent/mcp/incarnamind_note/report_check.json";
+    const toolSchema2 =
+      "C:\\Users\\alice\\AppData\\Local\\agent\\mcp\\incarnamind_note\\run_analysis.json";
+    const userLinkedFile = "/Users/alice/Documents/Harbour/report_check.json";
+    const userCapitalizedDir = "/Users/alice/IncarnaMind/report_check.json";
+    const ctx = await setupConversation({
+      client: "antigravity",
+      withTraceStore: false,
+      async run(request) {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: ctx.doc.id },
+        });
+        // Two reads of our own Tool description files between real steps (the second preceded by a preview).
+        request.progress?.({
+          kind: "own",
+          id: "schema-1",
+          action: { kind: "read", value: toolSchema1 },
+          state: "going",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "schema-1",
+          action: { kind: "read", value: toolSchema1 },
+          state: "done",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "schema-2",
+          action: { kind: "other", value: "Read" },
+          state: "going",
+          preview: true,
+        });
+        request.progress?.({
+          kind: "own",
+          id: "schema-2",
+          action: { kind: "read", value: toolSchema2 },
+          state: "done",
+        });
+        // A User's own files sharing a Tool name (in their Linked folder / folder named IncarnaMind) stay shown.
+        request.progress?.({
+          kind: "own",
+          id: "user-file-1",
+          action: { kind: "read", value: userLinkedFile },
+          state: "going",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "user-file-1",
+          action: { kind: "read", value: userLinkedFile },
+          state: "done",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "user-file-2",
+          action: { kind: "read", value: userCapitalizedDir },
+          state: "going",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "user-file-2",
+          action: { kind: "read", value: userCapitalizedDir },
+          state: "done",
+        });
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: ctx.mind.id },
+        });
+        return { kind: "finished", reply: "Checked." };
+      },
+    });
+
+    const start = await ctx.core.askInNote({ mindId: ctx.mind.id, words: "Check this Note." });
+    if (start.kind !== "started") throw new Error("Request did not start.");
+    const landed = await ctx.ended;
+
+    const ownReads = landed.steps.filter(
+      (each): each is Extract<NoteStep, { kind: "own" }> => each.kind === "own",
+    );
+    expect(ownReads.map((each) => each.action.value)).toEqual([userLinkedFile, userCapitalizedDir]);
+    expect(landed.steps.map((each) => (each.kind === "call" ? each.tool : each.kind))).toEqual([
+      "read_passages",
+      "own",
+      "own",
+      "read_mind",
+    ]);
+
+    const turns = await ctx.core.noteConversation(start.conversationId);
+    const savedSteps = turns[0]?.steps ?? [];
+    expect(savedSteps.map((each) => (each.kind === "call" ? each.tool : each.kind))).toEqual([
+      "read_passages",
+      "own",
+      "own",
+      "read_mind",
+    ]);
   });
 });

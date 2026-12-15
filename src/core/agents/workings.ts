@@ -196,7 +196,7 @@ export function createWorkOut(deps: WorkOutDeps) {
     given: Record<string, unknown>,
     to: WorkFor,
     signal: AbortSignal,
-    onPhase?: (phase: "starting" | "running") => void,
+    onPhase?: (phase: "starting" | "running" | "still-starting") => void,
   ): Promise<Done<AgentAnalysed>> {
     const { analysisRuntime } = deps;
     if (!pythonRuns(analysisRuntime)) throw new Error("No Python runtime.");
@@ -301,7 +301,9 @@ export function createWorkOut(deps: WorkOutDeps) {
         report: fullReport,
       });
     }
-    const failed = run.end.kind !== "done" && run.end.kind !== "stopped";
+    const stillStarting = run.end.kind === "unavailable" && run.end.reason === "starting";
+    if (stillStarting) onPhase?.("still-starting");
+    const failed = !stillStarting && run.end.kind !== "done" && run.end.kind !== "stopped";
     return {
       result: { id, report: fullReport },
       documentIds,

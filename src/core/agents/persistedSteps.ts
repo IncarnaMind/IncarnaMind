@@ -1,3 +1,4 @@
+import { isOwnToolDescriptionRead } from "../../shared/ownToolDescriptionRead";
 import {
   AGENT_TOOLS,
   type AgentHandedFileInfo,
@@ -126,6 +127,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       continue;
     }
     if (step.kind === "own") {
+      if (isOwnToolDescriptionRead(step.action)) continue;
       const size = parseActionSize(step.action.size);
       const by = step.by !== undefined && OWN_ANSWERED.has(step.by) ? step.by : undefined;
       const durationMs = parseDurationMs(step.durationMs);
@@ -158,6 +160,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       ...(typeof step.mindId === "string" && { mindId: step.mindId }),
       ...(typeof step.waiting === "number" && { waiting: step.waiting }),
       ...(typeof step.done === "boolean" && { done: step.done }),
+      ...(step.stillStarting && { stillStarting: true as const }),
       ...(durationMs !== undefined && { durationMs }),
       ...(step.writeProblem && { writeProblem: step.writeProblem }),
       ...(handed && { handed }),
@@ -233,6 +236,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           ...(typeof each.mindId === "string" && { mindId: each.mindId }),
           ...(typeof each.waiting === "number" && { waiting: each.waiting }),
           ...(typeof each.done === "boolean" && { done: each.done }),
+          ...(each.stillStarting === true && { stillStarting: true as const }),
           ...(durationMs !== undefined && { durationMs }),
           ...(writeProblem && { writeProblem }),
           ...(handed && { handed }),

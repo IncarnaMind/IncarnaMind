@@ -1,33 +1,34 @@
 /**
- * Startup timeout, retry cooldown, and result parsing for the Pyodide Analysis window (./analysis; #4213).
+ * Bounded-wait startup coordinator and result parsing for the Pyodide Analysis window (./analysis; #4213).
  *
- * A failed start (timeout, page load error, or worker failing to initialize) places Python on a
- * bounded cooldown so an immediate follow-up `run_analysis` call fails at once instead of stalling
- * a second full timeout; once the cooldown passes or the runtime closes, the next call tries again.
+ * The 45 s wait limit bounds how long one call waits for Python to finish starting, NOT the start
+ * itself: when the wait limit expires, the call answers in plain words that Python is still
+ * starting while the single start continues in the background. A follow-up call joins the same
+ * in-flight start and waits only for the remainder. Only a real failure (process exit, page load
+ * error, worker error) marks startup failed and clears the slot so the next call starts once more.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Logger } from "../core";
+import type { AnalysisRuntime, Logger } from "../core";
 import { isRecord } from "../core/errors";
 import {
   type AnalysisEnd,
+  type AnalysisJob,
   type AnalysisResult,
   type AnalysisVersions,
   noAnalysisOutput,
   readAnalysisEnd,
   readAnalysisOutput,
 } from "../shared/analysis";
-import type { AnalysisReply } from "../shared/analysisWindow";
+import type { AnalysisReady, AnalysisReply } from "../shared/analysisWindow";
 
 /**
- * Maximum wait for Pyodide to start or load a job's extra packages. Provisional 45 s ceiling
- * pending 3-OS CI measurement via `specs.yml` on Linux, macOS, and Windows (#4213).
+ * Maximum time one `run_analysis` call waits for Python to finish starting (45 s). Grounded in
+ * ADR-0023 (3.6–6.2 s cold Pyodide across Linux, macOS, Windows), ADR-0025 (1.8–6.8 s extra
+ * packages), and Linux smoke logs (#4213). Bounds the User's wait, not the start itself.
  */
-export const ANALYSIS_START_LIMIT_MS = 45_000;
-
-/** Wait after a start failure before retrying Python startup so immediate retries fail fast. */
-export const ANALYSIS_START_COOLDOWN_MS = 5 * 60_000;
+export const ANALYSIS_START_WAIT_MS = 45_000;
 
 export type AnalysisWaitOutcome =
   | { kind: "reply"; reply: AnalysisReply }
@@ -37,36 +38,133 @@ export type AnalysisWaitOutcome =
   | { kind: "no-start" }
   | { kind: "gone"; reason: string };
 
-export interface AnalysisStartCooldown {
-  /** Active failure message and remaining cooldown ms when retries should fail immediately; else null. */
-  active(): { message: string; retryInMs: number } | null;
-  recordFailure(message: string): void;
-  clear(): void;
+export interface AnalysisStartHandle<T> {
+  /** Resolves when Python is ready or fails for a real reason (process exit, load/worker error). */
+  readonly ready: Promise<AnalysisReady>;
+  /** True once `ready` has resolved with `{ ok: true }`. */
+  readonly isReady: boolean;
+  /** The underlying sandbox instance. */
+  readonly value: T;
+  /** Terminates the sandbox window/process. */
+  close(reason: string): void;
 }
 
-export function createAnalysisStartCooldown(
-  cooldownMs = ANALYSIS_START_COOLDOWN_MS,
-  clock: () => number = () => performance.now(),
-): AnalysisStartCooldown {
-  let until: number | null = null;
-  let lastMessage = "Python didn't start in time.";
+export type AnalysisAcquireResult<T> =
+  | { kind: "ready"; sandbox: T; handle: AnalysisStartHandle<T> }
+  | { kind: "still-starting"; elapsedMs: number; waitLimitMs: number }
+  | { kind: "failed"; message: string }
+  | { kind: "stopped" };
+
+export interface AnalysisStartCoordinatorOptions<T> {
+  start(): AnalysisStartHandle<T>;
+  log: Pick<Logger, "info">;
+  waitLimitMs?: number;
+  /** Called once when a started handle finishes booting cleanly (e.g. to arm idle cleanup). */
+  onReady?(handle: AnalysisStartHandle<T>): void;
+  clock?: () => number;
+  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
+}
+
+export interface AnalysisStartCoordinator<T> {
+  acquire(signal: AbortSignal, onStarting?: () => void): Promise<AnalysisAcquireResult<T>>;
+  /** Closes `handle` if it is still current, and starts a replacement immediately when `again` is true. */
+  replace(handle: AnalysisStartHandle<T>, again: boolean): void;
+  /** Closes the current handle if idle (only when already ready, never mid-start). */
+  closeIfIdle(): void;
+  /** Closes any running or starting handle and wakes all pending waiters (app quit). */
+  close(): void;
+}
+
+export function createAnalysisStartCoordinator<T>(
+  options: AnalysisStartCoordinatorOptions<T>,
+): AnalysisStartCoordinator<T> {
+  const waitLimitMs = options.waitLimitMs ?? ANALYSIS_START_WAIT_MS;
+  const clock = options.clock ?? (() => performance.now());
+  const setTimer = options.setTimer ?? setTimeout;
+  const clearTimer = options.clearTimer ?? clearTimeout;
+
+  let current: { handle: AnalysisStartHandle<T>; startedAt: number } | null = null;
+  let closed = false;
+  const onCloseWaiters = new Set<() => void>();
+
+  const beginStart = () => {
+    const handle = options.start();
+    const entry = { handle, startedAt: clock() };
+    current = entry;
+    void handle.ready.then((state) => {
+      if (closed || current !== entry) return;
+      if (state.ok) {
+        options.onReady?.(handle);
+      } else {
+        current = null;
+        handle.close("closed");
+      }
+    });
+    return entry;
+  };
 
   return {
-    active() {
-      if (until === null) return null;
-      const retryInMs = Math.round(until - clock());
-      if (retryInMs <= 0) {
-        until = null;
-        return null;
+    async acquire(signal, onStarting) {
+      if (closed || signal.aborted) return { kind: "stopped" };
+      const entry = current ?? beginStart();
+      if (entry.handle.isReady) {
+        return { kind: "ready", sandbox: entry.handle.value, handle: entry.handle };
       }
-      return { message: lastMessage, retryInMs };
+      onStarting?.();
+      return new Promise<AnalysisAcquireResult<T>>((resolve) => {
+        let settled = false;
+        const finish = (result: AnalysisAcquireResult<T>) => {
+          if (settled) return;
+          settled = true;
+          clearTimer(timer);
+          signal.removeEventListener("abort", onAbort);
+          onCloseWaiters.delete(onClose);
+          resolve(result);
+        };
+        const onAbort = () => finish({ kind: "stopped" });
+        const onClose = () => finish({ kind: "stopped" });
+        const timer = setTimer(() => {
+          const elapsedMs = Math.max(0, Math.round(clock() - entry.startedAt));
+          options.log.info("analysis.stillStarting", { waitLimitMs, elapsedMs });
+          finish({ kind: "still-starting", elapsedMs, waitLimitMs });
+        }, waitLimitMs);
+        signal.addEventListener("abort", onAbort, { once: true });
+        onCloseWaiters.add(onClose);
+        void entry.handle.ready.then((state) => {
+          if (closed) {
+            finish({ kind: "stopped" });
+          } else if (state.ok) {
+            finish({ kind: "ready", sandbox: entry.handle.value, handle: entry.handle });
+          } else {
+            finish({ kind: "failed", message: state.message });
+          }
+        });
+      });
     },
-    recordFailure(message: string) {
-      lastMessage = message;
-      until = clock() + cooldownMs;
+
+    replace(handle, again) {
+      if (current?.handle !== handle) return;
+      current = null;
+      handle.close("closed");
+      if (again && !closed) beginStart();
     },
-    clear() {
-      until = null;
+
+    closeIfIdle() {
+      if (!current || !current.handle.isReady) return;
+      const handle = current.handle;
+      current = null;
+      handle.close("closed");
+    },
+
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const wake of [...onCloseWaiters]) wake();
+      onCloseWaiters.clear();
+      const active = current;
+      current = null;
+      active?.handle.close("closed");
     },
   };
 }
@@ -147,4 +245,29 @@ export function endForWaitOutcome(
           ? { kind: "stopped" }
           : { kind: "crashed" };
   }
+}
+
+/**
+ * Runs an analysis job through `runtime`, rejoining the same in-flight Python start while the
+ * runtime answers `unavailable` (`reason: "starting"`) up to `maxWaitMs`, as the packaged engine
+ * check waits through a slow first start (#4213). Any real failure returns at once.
+ */
+export async function runAnalysisUntilStarted(
+  runtime: Pick<AnalysisRuntime, "run">,
+  job: AnalysisJob,
+  signal: AbortSignal,
+  maxWaitMs = 4 * 60_000,
+  clock: () => number = () => performance.now(),
+): Promise<AnalysisResult> {
+  const deadline = clock() + maxWaitMs;
+  let result = await runtime.run(job, signal);
+  while (
+    !signal.aborted &&
+    result.end.kind === "unavailable" &&
+    result.end.reason === "starting" &&
+    clock() < deadline
+  ) {
+    result = await runtime.run(job, signal);
+  }
+  return result;
 }

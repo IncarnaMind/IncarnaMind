@@ -345,4 +345,149 @@ describe("Note step durations, failed run_analysis wording, and Starting Python 
       expect(stepRow?.textContent).toContain(want.running);
     },
   );
+
+  // protects=a recorded run with two reads of our own Tool description files between real steps shows only the real steps and keeps consecutive Document reads grouped without counting the Tool files, in EN and zh-CN, while a User's own report_check.json in their Linked folder stays shown (#4213); fails_when=mcp/incarnamind_note/<tool>.json renders as a step or splits/inflates a reading summary, or a User file named report_check.json disappears
+  test.each([
+    {
+      language: "en" as const,
+      readSummary: "Read 2 Documents",
+    },
+    {
+      language: "zh-CN" as const,
+      readSummary: "读了 2 个文档",
+    },
+  ])(
+    "hides Tool description file reads from recorded steps and reading summaries while keeping User report_check.json ($language)",
+    async (want) => {
+      setLanguage(want.language);
+      const userFile = "/Users/alice/Documents/Harbour/report_check.json";
+      const turn = makeTurn("turn-recorded-tool-schemas", {
+        outcome: "landed",
+        reply: "Checked.",
+        workedMs: 12_000,
+        steps: [
+          {
+            kind: "call",
+            tool: "read_passages",
+            summary: "Q3 report",
+            documentId: "doc-1",
+            done: true,
+            durationMs: 1_200,
+          },
+          {
+            kind: "own",
+            action: {
+              kind: "read",
+              value: "/Users/alice/.agent/mcp/incarnamind_note/report_check.json",
+            },
+            durationMs: 50,
+          },
+          {
+            kind: "own",
+            action: {
+              kind: "read",
+              value: "/Users/alice/.agent/mcp/incarnamind_note/run_analysis.json",
+            },
+            durationMs: 40,
+          },
+          {
+            kind: "call",
+            tool: "read_passages",
+            summary: "Q4 annex",
+            documentId: "doc-2",
+            done: true,
+            durationMs: 2_300,
+          },
+          {
+            kind: "own",
+            action: {
+              kind: "read",
+              value: userFile,
+            },
+            durationMs: 1_100,
+          },
+          {
+            kind: "call",
+            tool: "report_check",
+            summary: "Harbour notes",
+            done: true,
+            durationMs: 4_000,
+          },
+        ],
+      });
+
+      await renderTurns([turn]);
+      const toggle = container.querySelector(
+        '[data-testid="note-column-steps-toggle"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        toggle?.click();
+      });
+
+      const list = container.querySelector('[data-testid="note-column-steps-list"]');
+      const text = list?.textContent ?? "";
+      expect(text).not.toContain("incarnamind_note");
+      expect(text).not.toContain("run_analysis.json");
+      expect(text).toContain(want.readSummary);
+      expect(text).toContain(userFile);
+
+      // Only 3 visible rows: collapsed 2-Document read group + User's own report_check.json + report_check step.
+      const readGroups = list?.querySelectorAll('[data-testid="note-column-reads-toggle"]') ?? [];
+      const toolRows = list?.querySelectorAll('[data-testid="note-column-tool-row"]') ?? [];
+      expect(readGroups).toHaveLength(1);
+      expect(toolRows).toHaveLength(2);
+    },
+  );
+
+  // protects=a run_analysis step that hit the 45 s start wait limit reads "Python is still starting" / "Python 仍在启动中" (never "Worked out figures" and never failed) (#4213); fails_when=stillStarting renders as worked or as failed
+  test.each([
+    {
+      language: "en" as const,
+      stillStarting: "Python is still starting",
+      worked: "Worked out figures",
+      failed: "Couldn’t work out figures",
+    },
+    {
+      language: "zh-CN" as const,
+      stillStarting: "Python 仍在启动中",
+      worked: "计算了数字",
+      failed: "未能计算数字",
+    },
+  ])(
+    "renders still-starting run_analysis step in plain words without marking it worked or failed ($language)",
+    async (want) => {
+      setLanguage(want.language);
+      const turn = makeTurn("turn-still-starting", {
+        outcome: "landed",
+        reply: "Python is still starting.",
+        workedMs: 45_000,
+        steps: [
+          {
+            kind: "call",
+            tool: "run_analysis",
+            summary: "Totals",
+            stillStarting: true,
+            durationMs: 45_000,
+          },
+        ],
+      });
+
+      await renderTurns([turn]);
+      // Not a real failure: never appears in the collapsed failed-steps list.
+      expect(container.querySelector('[data-testid="note-column-failed-steps"]')).toBeNull();
+
+      const toggle = container.querySelector(
+        '[data-testid="note-column-steps-toggle"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        toggle?.click();
+      });
+      const row = container.querySelector(
+        '[data-testid="note-column-steps-list"] [data-testid="note-column-tool-row"]',
+      );
+      expect(row?.textContent).toContain(want.stillStarting);
+      expect(row?.textContent).not.toContain(want.worked);
+      expect(row?.textContent).not.toContain(want.failed);
+    },
+  );
 });

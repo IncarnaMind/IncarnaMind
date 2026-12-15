@@ -12,7 +12,7 @@ export function analysisPhaseHandler(
   active: ActiveCall,
   step: CallStep,
   update: () => void,
-): ((phase: "starting" | "running") => void) | undefined {
+): ((phase: "starting" | "running" | "still-starting") => void) | undefined {
   if (tool !== "run_analysis") return undefined;
   return (phase) => {
     if (phase === "starting") {
@@ -21,6 +21,7 @@ export function analysisPhaseHandler(
     } else {
       delete active.startingPython;
       delete step.startingPython;
+      if (phase === "still-starting") step.stillStarting = true;
     }
     update();
   };
@@ -151,10 +152,15 @@ export function createNoteRunSteps() {
         candidates.find((each) => each.summary === "") ??
         (candidates.length === 1 ? candidates[0] : undefined);
       if (step) {
+        const stillStarting = step.stillStarting;
         delete step.documentIds;
         delete step.readBatch;
         delete step.startingPython;
         Object.assign(step, result);
+        if (stillStarting) {
+          step.stillStarting = true;
+          delete step.done;
+        }
         if (step.durationMs === undefined) endTiming(step);
         delete step.going;
         recorded.add(step);
@@ -179,6 +185,16 @@ export function createNoteRunSteps() {
       delete step.startingPython;
       delete step.going;
       return steps;
+    },
+    finishOwn(step: OwnStep, failed: boolean) {
+      const notRun =
+        step.by === "deny" ||
+        step.by === "refused" ||
+        step.by === "stopped" ||
+        step.by === "closed";
+      if (!notRun) endTiming(step);
+      delete step.going;
+      if (failed && !notRun) step.failed = true;
     },
     hasRecordedCall(steps: readonly NoteStep[], tool: AgentToolName) {
       return steps.some((step) => step.kind === "call" && step.tool === tool && recorded.has(step));

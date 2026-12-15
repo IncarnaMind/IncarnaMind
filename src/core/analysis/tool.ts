@@ -118,7 +118,9 @@ function libraryRunReport(
   if (end.kind !== "done") {
     const at = end.kind === "error" && end.line !== null ? ` on line ${end.line}` : "";
     lines.push(
-      `The run did not finish (${end.kind}${at}), so it gave no number. An error's message isn't shown, because it can quote the lists.`,
+      end.kind === "unavailable" && end.reason === "starting"
+        ? "Python is still starting on this computer. Try again in a moment."
+        : `The run did not finish (${end.kind}${at}), so it gave no number. An error's message isn't shown, because it can quote the lists.`,
     );
     return lines.join("\n");
   }
