@@ -716,10 +716,11 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
     expect(res2?.libraryDir).toBe(CONVERSATION_LIBRARY_FALLBACK_DIR);
     expect(existsSync(join(convOrphan, CONVERSATION_LIBRARY_DIR, "Docs", "Secret.txt"))).toBe(true);
 
-    // clearAll removes BOTH incarnamind-library/ AND orphaned library/, while preserving User's conv-user/library/mine.txt!
+    // clearAll removes incarnamind-library/ (owned by valid manifest/record) while keeping unowned library/
+    // (no record and no valid manifest) and User's conv-user/library/mine.txt intact, logging ambiguousOrphan once!
     await c9Store2.clearAll();
     expect(existsSync(join(convOrphan, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
-    expect(existsSync(join(convOrphan, CONVERSATION_LIBRARY_DIR))).toBe(false);
+    expect(existsSync(join(convOrphan, CONVERSATION_LIBRARY_DIR))).toBe(true);
     expect(existsSync(join(convOrphan, MANIFEST_FILE))).toBe(false);
     expect(await readFile(join(convUserOwned, CONVERSATION_LIBRARY_DIR, "mine.txt"), "utf8")).toBe(
       "User's own notes.",
@@ -1185,17 +1186,18 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       }
     };
 
-    // 1. Failed delete retires in-memory ownership immediately while keeping the disk save retryable.
+    // 1. Failed delete leaves in-memory and disk state untouched so retry removes both together.
     await failNextSaveOnce(() => state.delete("c1"));
-    expect(await state.get("c1")).toBeNull();
+    expect(await state.get("c1")).toEqual(entry1);
     expect(await readFile(stateFile, "utf8")).toContain("c1");
     await state.delete("c1");
+    expect(await state.get("c1")).toBeNull();
     const afterDelete = JSON.parse(await readFile(stateFile, "utf8")) as {
       conversations: Record<string, unknown>;
     };
     expect(Object.keys(afterDelete.conversations)).toEqual([]);
 
-    // 2. Failed set stays pending -> retry actually writes the record to disk.
+    // 2. Failed set leaves state untouched -> retry writes the record to disk.
     await failNextSaveOnce(() => state.set("c2", entry2));
     expect(await state.get("c2")).toBeNull();
     await state.set("c2", entry2);
@@ -1204,16 +1206,17 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
     };
     expect(Object.keys(afterSet.conversations)).toEqual(["c2"]);
 
-    // 3. Failed clear retires in-memory ownership immediately while keeping the disk save retryable.
+    // 3. Failed clear leaves in-memory and disk state untouched so retry clears both together.
     await failNextSaveOnce(() => state.clear());
-    expect(await state.all()).toHaveLength(0);
+    expect(await state.all()).toHaveLength(1);
     await state.clear();
+    expect(await state.all()).toHaveLength(0);
     const afterClear = JSON.parse(await readFile(stateFile, "utf8")) as {
       conversations: Record<string, unknown>;
     };
     expect(Object.keys(afterClear.conversations)).toEqual([]);
 
-    // 4. End-to-end store.clear: if state save fails once after removing files, retry removes the disk record so restart never trusts a stale record.
+    // 4. End-to-end store.clear: if state save fails once, mirrored files stay intact until retry persists removal first.
     const convsRoot = await createTempDataFolder();
     const convFolder = join(convsRoot, "conv-retry");
     await mkdir(convFolder, { recursive: true });
@@ -1228,10 +1231,11 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       "Index\n",
     );
     await failNextSaveOnce(() => store.clear("conv-retry"));
-    // Mirrored files are already gone, and disk record still holds conv-retry until retry succeeds.
-    expect(existsSync(join(convFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
+    // Neither mirrored files nor disk record were removed when state save failed.
+    expect(existsSync(join(convFolder, CONVERSATION_LIBRARY_DIR))).toBe(true);
     expect(await readFile(stateFile, "utf8")).toContain("conv-retry");
     await store.clear("conv-retry");
+    expect(existsSync(join(convFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
     expect(await readFile(stateFile, "utf8")).not.toContain("conv-retry");
   });
 

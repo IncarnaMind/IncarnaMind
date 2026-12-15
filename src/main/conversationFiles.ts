@@ -171,12 +171,12 @@ export function createConversationFilesStore(
         let dirty = prevManifest === null;
         const abortIfStale = async (): Promise<boolean> => {
           if (!isStale()) return false;
+          await state.delete(conversationKey);
           await removeMirroredFolder(
             folder,
             { folder, libraryDir, fileCount: readBudget },
             { root, expectedFolder: folder, log: options.log },
           );
-          await state.delete(conversationKey);
           return true;
         };
 

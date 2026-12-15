@@ -1,6 +1,9 @@
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import type { ConversationFilesEvictOptions } from "../core/agents/conversationFilesAdapter";
 import {
+  canSafelyClearDir,
   type MirrorRemovalResult,
   readManifestStatus,
   removeMirroredFolder,
@@ -19,8 +22,9 @@ export interface ClearOneDeps {
 }
 
 /**
- * Safely clears one conversation's mirrored files (clearing both any mismatched recorded folder
- * and the conversation's own real folder) and marks `pendingClear` on failure for sweep retry (#4392).
+ * Safely clears one conversation's mirrored files: persists the record's removal first so a failed
+ * state save deletes nothing and never resurrects a stale record after restart, then removes the
+ * mirrored folder (re-marking `pendingClear` only if the folder itself still exists on disk) (#4392).
  */
 export async function clearOneConversationFolder(
   deps: ClearOneDeps,
@@ -49,13 +53,6 @@ export async function clearOneConversationFolder(
       stateError = error;
     }
   }
-  if (recorded === null && stateError === null && deps.state.hasPendingDelete(key)) {
-    // Physical removal already succeeded before an earlier state save failed: persist state only (#4392).
-    await deps.state.delete(key);
-    deps.knownKeys.delete(key);
-    deps.knownFolders.delete(key);
-    return "already-absent";
-  }
   const ownFolder =
     options?.preloadedOwnFolder !== undefined
       ? options.preloadedOwnFolder
@@ -71,12 +68,27 @@ export async function clearOneConversationFolder(
     return recorded || deps.knownKeys.has(key) ? "skipped" : "already-absent";
   }
   const expectedFolder = !root ? ownFolder : null;
-  let folderCleared = false;
+  if (options?.keepRecordOnSkip) {
+    if (recorded && recorded.folder !== ownFolder) {
+      if (!(await canSafelyClearDir(recorded.folder, root, expectedFolder))) return "skipped";
+    }
+    if (ownFolder && !(await canSafelyClearDir(ownFolder, root, expectedFolder))) {
+      return "skipped";
+    }
+    if (options.shouldAbort?.()) return "skipped";
+  }
+  if (recorded && recorded.folder !== ownFolder) options?.attemptedFolders?.add(recorded.folder);
+  if (ownFolder) options?.attemptedFolders?.add(ownFolder);
+
+  // Persist record removal BEFORE deleting the folder so a failed state save deletes nothing (#4392).
+  if (stateError === null && recorded !== null) {
+    await deps.state.delete(key);
+  }
+
   try {
     let anyRemoved = false;
     let anySkipped = false;
     if (recorded && recorded.folder !== ownFolder) {
-      options?.attemptedFolders?.add(recorded.folder);
       const outcome = await removeMirroredFolder(recorded.folder, recorded, {
         root,
         expectedFolder,
@@ -87,7 +99,6 @@ export async function clearOneConversationFolder(
       else if (outcome === "removed") anyRemoved = true;
     }
     if (ownFolder) {
-      options?.attemptedFolders?.add(ownFolder);
       const outcome = await removeMirroredFolder(
         ownFolder,
         recorded && recorded.folder === ownFolder ? recorded : null,
@@ -105,25 +116,27 @@ export async function clearOneConversationFolder(
     if (options?.shouldAbort?.() || (anySkipped && options?.keepRecordOnSkip)) {
       return "skipped";
     }
-    folderCleared = true;
     if (stateError !== null) throw stateError;
-    await deps.state.delete(key);
     deps.knownKeys.delete(key);
     deps.knownFolders.delete(key);
     return anyRemoved ? "removed" : "already-absent";
   } catch (error) {
-    if (!folderCleared && stateError === null) {
+    if (stateError === null && ownFolder) {
       let libraryDir = recorded?.libraryDir;
-      if (!libraryDir && ownFolder) {
+      if (!libraryDir) {
         const read = await readManifestStatus(ownFolder, 0).catch(() => null);
         if (read?.kind === "ok") libraryDir = read.manifest.libraryDir;
       }
-      await deps.state
-        .markPendingClear(
-          key,
-          ownFolder && libraryDir ? { folder: ownFolder, libraryDir } : undefined,
-        )
-        .catch(() => undefined);
+      if (libraryDir) {
+        const stillExists = await lstat(join(ownFolder, libraryDir))
+          .then(() => true)
+          .catch(() => false);
+        if (stillExists) {
+          await deps.state
+            .markPendingClear(key, { folder: ownFolder, libraryDir })
+            .catch(() => undefined);
+        }
+      }
     }
     throw error;
   }
@@ -146,11 +159,6 @@ export async function evictConversationFiles(
   },
   options: ConversationFilesEvictOptions,
 ): Promise<number> {
-  await deps.state.flushPending().catch((error: unknown) => {
-    deps.log?.warn("agents.conversationFiles.evictFailed", {
-      error: error instanceof Error ? error.name : "unknown",
-    });
-  });
   const all = await deps.state.all();
   if (all.length === 0) return 0;
 

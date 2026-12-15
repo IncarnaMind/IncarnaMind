@@ -2,7 +2,7 @@ import type { Dirent } from "node:fs";
 import { lstat, readdir, realpath, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { errorCode } from "./conversationFilesIo";
-import { isStrictlyInside } from "./conversationFilesOrphan";
+import { isStrictlyInside } from "./conversationFilesSafe";
 
 async function unlinkSafe(full: string): Promise<boolean> {
   try {

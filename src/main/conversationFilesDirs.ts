@@ -23,6 +23,7 @@ import {
   writeOwnerFile,
 } from "./conversationFilesIo";
 import {
+  canSafelyClearDir,
   type ManifestLookupResult,
   type MirrorRemovalResult,
   removeManifestFile,
@@ -38,6 +39,7 @@ import {
 } from "./conversationFilesState";
 
 export {
+  canSafelyClearDir,
   type MirrorRemovalResult,
   removeManifestFile,
   removeOwnedSubfolder,
@@ -118,12 +120,15 @@ export async function clearRootConversations(
       const child = join(root, entry.name);
       if (attemptedFolders.has(child)) return;
       const found = persisted.find((each) => each.entry.folder === child);
-      const outcome = await removeMirroredFolder(child, found?.entry, { root, log });
       if (found) {
-        if (outcome === "skipped") {
+        if (!(await canSafelyClearDir(child, root))) {
           throw new Error("Mirrored Library folder could not be verified or cleared.");
         }
         await deleteKey(found.key);
+      }
+      const outcome = await removeMirroredFolder(child, found?.entry, { root, log });
+      if (found && outcome === "skipped") {
+        throw new Error("Mirrored Library folder could not be verified or cleared.");
       }
     },
   );

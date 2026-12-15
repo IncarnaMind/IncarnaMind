@@ -31,21 +31,28 @@ function makeCapturingLogger() {
 }
 
 describe("PR #4399 Major review threads (#4392)", { timeout: 30_000 }, () => {
-  it("Thread 1 (4925904821): leaves a User's library/ holding our INDEX.txt plus their own file intact, while removing true orphans and recorded/manifest folders", async () => {
+  it("Thread 1: keeps any folder without a record or valid manifest regardless of INDEX.txt, while removing manifest-owned and recorded folders", async () => {
     const convsRoot = await createTempDataFolder();
     const stateFile = join(await createTempDataFolder(), "state.json");
     const { log, warnings } = makeCapturingLogger();
 
-    // (a) User's own library/ containing a copied INDEX.txt plus one file of theirs.
-    const userConv = join(convsRoot, "conv-user");
-    const userLib = join(userConv, CONVERSATION_LIBRARY_DIR);
-    await mkdir(join(userLib, "Unfiled"), { recursive: true });
-    const copiedIndex = `${CONVERSATION_INDEX_HEADER}\n\nDocuments (1):\n- ${CONVERSATION_LIBRARY_DIR}/Unfiled/Report.txt | Report | text | Folder: Not in a Folder | 10 B\n`;
-    await writeFile(join(userLib, CONVERSATION_INDEX_FILE), copiedIndex, "utf8");
-    await writeFile(join(userLib, "Unfiled", "Report.txt"), "Report body", "utf8");
-    await writeFile(join(userLib, "personal.txt"), "User's own file.", "utf8");
+    // (a) User's library/ with no record and no manifest, INDEX.txt listing mine.txt under Documents.
+    const listedConv = join(convsRoot, "conv-listed-user");
+    const listedLib = join(listedConv, CONVERSATION_LIBRARY_DIR);
+    await mkdir(listedLib, { recursive: true });
+    const listedIndex = `${CONVERSATION_INDEX_HEADER}\n\nDocuments (1):\n- ${CONVERSATION_LIBRARY_DIR}/mine.txt | mine | text | Folder: Not in a Folder | 10 B\n`;
+    await writeFile(join(listedLib, CONVERSATION_INDEX_FILE), listedIndex, "utf8");
+    await writeFile(join(listedLib, "mine.txt"), "User listed file.", "utf8");
 
-    // (b) True orphan of ours: no record and no manifest, holds ONLY INDEX.txt and listed files.
+    // (b) User's library/ with no record and no manifest, INDEX.txt listing mine.txt/ (trailing slash).
+    const slashConv = join(convsRoot, "conv-slash-user");
+    const slashLib = join(slashConv, CONVERSATION_LIBRARY_DIR);
+    await mkdir(slashLib, { recursive: true });
+    const slashIndex = `${CONVERSATION_INDEX_HEADER}\n\nDocuments (1):\n- ${CONVERSATION_LIBRARY_DIR}/mine.txt/ | mine | text | Folder: Not in a Folder | 10 B\n`;
+    await writeFile(join(slashLib, CONVERSATION_INDEX_FILE), slashIndex, "utf8");
+    await writeFile(join(slashLib, "mine.txt"), "User trailing-slash file.", "utf8");
+
+    // (c) Header-only orphan with no record and no manifest: now stays and logs ambiguous once.
     const orphanConv = join(convsRoot, "conv-orphan");
     const orphanLib = join(orphanConv, CONVERSATION_LIBRARY_FALLBACK_DIR);
     await mkdir(join(orphanLib, "Unfiled"), { recursive: true });
@@ -53,34 +60,66 @@ describe("PR #4399 Major review threads (#4392)", { timeout: 30_000 }, () => {
     await writeFile(join(orphanLib, CONVERSATION_INDEX_FILE), orphanIndex, "utf8");
     await writeFile(join(orphanLib, "Unfiled", "Doc.txt"), "Doc body", "utf8");
 
-    // (c) Folder backed by a valid record and manifest (with an extra file) is removed as today.
-    const ownedConv = join(convsRoot, "conv-owned");
-    await mkdir(ownedConv, { recursive: true });
+    // (d) Folder with a valid manifest and no state record: still removed.
+    const manifestOnlyConv = join(convsRoot, "conv-manifest-only");
+    await mkdir(manifestOnlyConv, { recursive: true });
+    const seedStore = createConversationFilesStore({
+      folderOf: () => manifestOnlyConv,
+      conversationsRoot: () => convsRoot,
+      stateFile: join(await createTempDataFolder(), "other-state.json"),
+    });
+    await seedStore.sync(
+      "conv-manifest-only",
+      [{ relPath: "Unfiled/M.txt", contentKey: "m1", readContent: () => "Manifest owned" }],
+      `${CONVERSATION_INDEX_HEADER}\n`,
+    );
+
+    // (e) Folder backed by a state record (with manifest deleted): still removed.
+    const recordedOnlyConv = join(convsRoot, "conv-recorded-only");
+    await mkdir(recordedOnlyConv, { recursive: true });
     const store = createConversationFilesStore({
-      folderOf: (key) => (key === "conv-owned" ? ownedConv : null),
+      folderOf: (key) => {
+        if (key === "conv-listed-user") return listedConv;
+        if (key === "conv-slash-user") return slashConv;
+        if (key === "conv-recorded-only") return recordedOnlyConv;
+        return null;
+      },
       conversationsRoot: () => convsRoot,
       stateFile,
       log,
     });
     await store.sync(
-      "conv-owned",
-      [{ relPath: "Unfiled/A.txt", contentKey: "k1", readContent: () => "Alpha" }],
+      "conv-recorded-only",
+      [{ relPath: "Unfiled/R.txt", contentKey: "r1", readContent: () => "Recorded owned" }],
       `${CONVERSATION_INDEX_HEADER}\n`,
     );
-    await writeFile(join(ownedConv, CONVERSATION_LIBRARY_DIR, "extra.txt"), "Extra", "utf8");
+    await rm(join(recordedOnlyConv, MANIFEST_FILE));
+
+    // Direct clear() on both unrecorded/unmanifested variants must also keep them intact.
+    await store.clear("conv-listed-user");
+    await store.clear("conv-slash-user");
+    expect(await readFile(join(listedLib, "mine.txt"), "utf8")).toBe("User listed file.");
+    expect(await readFile(join(slashLib, "mine.txt"), "utf8")).toBe("User trailing-slash file.");
 
     await store.clearAll();
 
-    // User's library/ stays byte-for-byte intact and is logged as ambiguous.
-    expect(await readFile(join(userLib, "personal.txt"), "utf8")).toBe("User's own file.");
-    expect(await readFile(join(userLib, CONVERSATION_INDEX_FILE), "utf8")).toBe(copiedIndex);
-    expect(await readFile(join(userLib, "Unfiled", "Report.txt"), "utf8")).toBe("Report body");
-    expect(warnings.some((w) => w.event === "agents.conversationFiles.ambiguousOrphan")).toBe(true);
+    // All three unrecorded/unmanifested folders stay intact; ambiguousOrphan is logged without names.
+    expect(await readFile(join(listedLib, "mine.txt"), "utf8")).toBe("User listed file.");
+    expect(await readFile(join(slashLib, "mine.txt"), "utf8")).toBe("User trailing-slash file.");
+    expect(await readFile(join(orphanLib, "Unfiled", "Doc.txt"), "utf8")).toBe("Doc body");
+    const ambiguousLogs = warnings.filter(
+      (w) => w.event === "agents.conversationFiles.ambiguousOrphan",
+    );
+    expect(ambiguousLogs.length).toBeGreaterThanOrEqual(1);
+    for (const entry of ambiguousLogs) {
+      expect(JSON.stringify(entry.fields ?? {})).not.toContain("mine.txt");
+      expect(JSON.stringify(entry.fields ?? {})).not.toContain("conv-listed-user");
+    }
 
-    // True orphan and recorded/manifest folder are removed.
-    expect(existsSync(orphanLib)).toBe(false);
-    expect(existsSync(join(ownedConv, CONVERSATION_LIBRARY_DIR))).toBe(false);
-    expect(existsSync(join(ownedConv, MANIFEST_FILE))).toBe(false);
+    // Manifest-only and recorded-only folders are both removed.
+    expect(existsSync(join(manifestOnlyConv, CONVERSATION_LIBRARY_DIR))).toBe(false);
+    expect(existsSync(join(manifestOnlyConv, MANIFEST_FILE))).toBe(false);
+    expect(existsSync(join(recordedOnlyConv, CONVERSATION_LIBRARY_DIR))).toBe(false);
   });
 
   it("Thread 2 (4925904811): pruneUnexpected revalidates after yield so a wanted directory swapped for a symlink never touches outside files", async () => {
@@ -114,47 +153,93 @@ describe("PR #4399 Major review threads (#4392)", { timeout: 30_000 }, () => {
     expect(await readFile(outsideSecret, "utf8")).toBe("Must not be deleted.");
   });
 
-  it("Thread 3 (4925904827): retry after failed state save persists state only and never deletes a User's recreated library/", async () => {
+  it("Thread 3: failed state save deletes nothing and survives restart across all 3x3 clear/clearAll/evict combinations", async () => {
     if (process.platform === "win32" || isRoot()) return;
-    const convsRoot = await createTempDataFolder();
-    const stateParent = await createTempDataFolder();
-    const stateDir = join(stateParent, "sub");
-    await mkdir(stateDir, { recursive: true });
-    const stateFile = join(stateDir, "state.json");
-    const convFolder = join(convsRoot, "conv-retry");
-    await mkdir(convFolder, { recursive: true });
+    const ops = ["clear", "clearAll", "evict"] as const;
+    const nowMs = 10 * CONVERSATION_FILES_IDLE_MS;
 
-    const store = createConversationFilesStore({
-      folderOf: () => convFolder,
-      conversationsRoot: () => convsRoot,
-      stateFile,
-    });
-    await store.sync(
-      "conv-retry",
-      [{ relPath: "Unfiled/A.txt", contentKey: "k1", readContent: () => "Alpha" }],
-      `${CONVERSATION_INDEX_HEADER}\n`,
-    );
+    for (const failOp of ops) {
+      for (const retryOp of ops) {
+        const convsRoot = await createTempDataFolder();
+        const stateParent = await createTempDataFolder();
+        const stateDir = join(stateParent, "sub");
+        await mkdir(stateDir, { recursive: true });
+        const stateFile = join(stateDir, "state.json");
+        const convFolder = join(convsRoot, "conv-retry");
+        await mkdir(convFolder, { recursive: true });
 
-    await chmod(stateParent, 0o000);
-    try {
-      await expect(store.clear("conv-retry")).rejects.toThrow();
-    } finally {
-      await chmod(stateParent, 0o700);
+        const makeStore = () =>
+          createConversationFilesStore({
+            folderOf: () => convFolder,
+            conversationsRoot: () => convsRoot,
+            stateFile,
+          });
+
+        const store1 = makeStore();
+        await store1.sync(
+          "conv-retry",
+          [{ relPath: "Unfiled/A.txt", contentKey: "k1", readContent: () => "Alpha" }],
+          `${CONVERSATION_INDEX_HEADER}\n`,
+          undefined,
+          nowMs - 2 * CONVERSATION_FILES_IDLE_MS,
+        );
+
+        await chmod(stateParent, 0o000);
+        try {
+          if (failOp === "clear") {
+            await expect(store1.clear("conv-retry")).rejects.toThrow();
+          } else if (failOp === "clearAll") {
+            await expect(store1.clearAll()).rejects.toThrow();
+          } else {
+            const count = await store1.evict?.({ nowMs, idleMs: CONVERSATION_FILES_IDLE_MS });
+            expect(count).toBe(0);
+          }
+        } finally {
+          await chmod(stateParent, 0o700);
+        }
+
+        // Failed save must delete NOTHING on disk and leave both record and folder intact.
+        expect(existsSync(join(convFolder, CONVERSATION_LIBRARY_DIR, "Unfiled", "A.txt"))).toBe(
+          true,
+        );
+        expect(existsSync(join(convFolder, MANIFEST_FILE))).toBe(true);
+        const afterFailState = JSON.parse(await readFile(stateFile, "utf8")) as {
+          conversations: Record<string, unknown>;
+        };
+        expect(afterFailState.conversations["conv-retry"]).toBeDefined();
+
+        // Simulate a real app restart: fresh store on the same state file retries and cleans up.
+        const store2 = makeStore();
+        if (retryOp === "clear") {
+          await store2.clear("conv-retry");
+        } else if (retryOp === "clearAll") {
+          await store2.clearAll();
+        } else {
+          const count = await store2.evict?.({ nowMs, idleMs: CONVERSATION_FILES_IDLE_MS });
+          expect(count).toBe(1);
+        }
+        expect(existsSync(join(convFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
+        expect(existsSync(join(convFolder, MANIFEST_FILE))).toBe(false);
+        const afterRetryState = JSON.parse(await readFile(stateFile, "utf8")) as {
+          conversations: Record<string, unknown>;
+        };
+        expect(afterRetryState.conversations["conv-retry"]).toBeUndefined();
+
+        // User then creates their own library/mine.txt; another restart + retryOp keeps it intact.
+        const userLib = join(convFolder, CONVERSATION_LIBRARY_DIR);
+        await mkdir(userLib, { recursive: true });
+        await writeFile(join(userLib, "mine.txt"), "User replacement file.", "utf8");
+        const store3 = makeStore();
+        if (retryOp === "clear") {
+          await store3.clear("conv-retry");
+        } else if (retryOp === "clearAll") {
+          await store3.clearAll();
+        } else {
+          await store3.evict?.({ nowMs, idleMs: CONVERSATION_FILES_IDLE_MS });
+        }
+        expect(await readFile(join(userLib, "mine.txt"), "utf8")).toBe("User replacement file.");
+      }
     }
-    expect(existsSync(join(convFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
-
-    // User creates their own library/ before the retry runs.
-    const userLib = join(convFolder, CONVERSATION_LIBRARY_DIR);
-    await mkdir(userLib, { recursive: true });
-    await writeFile(join(userLib, "mine.txt"), "User replacement file.", "utf8");
-
-    // Retry must save state only and leave the User's new library/ untouched.
-    await store.clear("conv-retry");
-    expect(await readFile(join(userLib, "mine.txt"), "utf8")).toBe("User replacement file.");
-    const saved = JSON.parse(await readFile(stateFile, "utf8")) as {
-      conversations: Record<string, unknown>;
-    };
-    expect(saved.conversations["conv-retry"]).toBeUndefined();
   });
 
   it("Thread 4 (4925904803): eviction keeps the record and does not emit onEvicted when safe removal skips an unverified folder", async () => {
