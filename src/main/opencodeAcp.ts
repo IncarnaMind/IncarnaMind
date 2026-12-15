@@ -106,7 +106,14 @@ export function bindOpenCodeTurnCallbacks(
   "onInitialized" | "onOurToolCompleted" | "inspectMode"
 > {
   const inheritedConfigContent = environment.OPENCODE_CONFIG_CONTENT ?? "";
-  const precheck = mergeOpenCodeConfig(environment.OPENCODE_CONFIG_CONTENT, SERVER);
+  const precheck = mergeOpenCodeConfig(
+    environment.OPENCODE_CONFIG_CONTENT,
+    SERVER,
+    undefined,
+    undefined,
+    undefined,
+    run.filesMode === true,
+  );
   const inspectConfigContent = precheck.kind === "ok" ? precheck.content : "";
   let reportedAtInit = "";
   let droppedToDefault = false;
@@ -151,7 +158,14 @@ async function prepareOpenCodeRun(
   environment: Readonly<Record<string, string | undefined>>,
 ): Promise<AcpPreparedRun> {
   // Validate inherited OPENCODE_CONFIG_CONTENT before touching disk or spawning any OpenCode process.
-  const precheck = mergeOpenCodeConfig(environment.OPENCODE_CONFIG_CONTENT, SERVER);
+  const precheck = mergeOpenCodeConfig(
+    environment.OPENCODE_CONFIG_CONTENT,
+    SERVER,
+    undefined,
+    undefined,
+    undefined,
+    run.filesMode === true,
+  );
   if (precheck.kind === "invalid") {
     console.warn("OpenCode couldn't start because OPENCODE_CONFIG_CONTENT isn't valid JSON.");
     return { kind: "failed", reason: "bad-config" };
