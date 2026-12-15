@@ -3632,7 +3632,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 closingLater.add(before);
               } else end();
             },
-            () => close(before, { state: "failed", problem: "failed" }, ""),
+            end,
           );
         } else if (before.calls > 0) {
           before.closing = end;
@@ -3787,6 +3787,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           error: error instanceof Error ? error.name : "unknown",
         });
       },
+      onDrainTimeout: () => callStop.abort(),
     });
     let activeGrant: ConversationTurnGrant | null = null;
     const progress = (step: OwnAiProgress) => {
@@ -3854,7 +3855,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               pendingTurnEnds,
               replyWriting.finishOnTurnEnd(closing, answered, signal.aborted || Boolean(lost)),
               finish,
-              () => close(closing, { state: "failed", problem: "failed" }, ""),
+              finish,
             );
           } else {
             finish();
@@ -5156,7 +5157,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           end = await runOnce(false, sessionId);
         }
         if (current && end) {
-          await replyWriting.finishOnTurnEnd(current, end, signal.aborted || Boolean(lost));
+          void replyWriting.finishOnTurnEnd(current, end, signal.aborted || Boolean(lost));
         }
       }
     } finally {

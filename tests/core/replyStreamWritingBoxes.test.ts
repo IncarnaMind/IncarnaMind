@@ -220,7 +220,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     expect(endRo.problem).toBe("read-only");
     expect(endRo.reply).toBe("");
 
-    // 1b. Newer-version Note with own-tool flush (no IncarnaMind Tool call) followed by "Done."
+    // 1b. Newer-version Note with no Tool call between the unplaced writing and "Done."
     const midNewer = gate();
     const bumpedNewer = gate();
     const envNewer = await setupEnv(
@@ -239,19 +239,6 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
         request.progress?.({ kind: "said", text: "Unplaced newer-version body." });
         midNewer.reached();
         await bumpedNewer.shut;
-        request.progress?.({
-          kind: "own",
-          id: "own-1",
-          state: "going",
-          action: { kind: "read", value: "notes.md" },
-        });
-        request.progress?.({
-          kind: "own",
-          id: "own-1",
-          state: "done",
-          action: { kind: "read", value: "notes.md" },
-        });
-        request.progress?.({ kind: "said", text: "Done." });
         return { kind: "finished", reply: "Done." };
       },
       { client: "claude-code" },
@@ -850,8 +837,15 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
         env.waitEnd(first, 12_000),
         env.waitEnd(second, 12_000),
       ]);
-      expect(end1.state).toBe("failed");
+      const notice = translate("en", "agents.propose.replyFallbackOther");
+      expect(end1.state).toBe("landed");
+      expect(end1.problem).toBe("writing-in-reply");
+      expect(end1.applied).toEqual([]);
+      expect(end1.reply).toBe(`${notice}\n\nStuck landing text.`);
       expect(end2.state).toBe("failed");
+      releaseStuckLanding.open();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(await readNoteLines(env.core, mind.id)).toEqual([]);
     } finally {
       releaseStuckLanding.open();
     }
@@ -936,5 +930,434 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
       largeMedian,
       `delta 1x30k median (${largeMedian.toFixed(2)} ms) vs 4x7.5k median (${smallMedian.toFixed(2)} ms)`,
     ).toBeLessThan(Math.max(smallMedian * 2.2, smallMedian + 5));
+  });
+
+  // protects=Review 1 (#4392): when a writing clashes and is kept in the reply (fallbackReplies) and a later Tool call informs the AI, pre-writing prose stays in the reply even when the runner's final reply holds only the last part (ACP shape); fails_when=pre-writing or mid-turn prose is dropped because fallbackReplies does not set landingFailed
+  it("Review 1: preserves prose before a clashing writing kept in the reply across ACP-shaped final replies", async () => {
+    const notice = translate("en", "agents.propose.replyFallbackChanged");
+
+    // 1a. User types in the Note while writing streams -> read_mind tells AI -> "Done."
+    {
+      const mid = gate();
+      const edited = gate();
+      const env = await setupEnv(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        request.progress?.({ kind: "said", text: "Checking the harbour log first." });
+        const read = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        structured(
+          await agent.callTool({
+            name: "start_writing",
+            arguments: { mindId, paragraph: "¶1+", version: read.version },
+          }),
+        );
+        request.progress?.({ kind: "said", text: "Clashing draft paragraph." });
+        mid.reached();
+        await edited.shut;
+        refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
+        request.progress?.({ kind: "said", text: "Done." });
+        return { kind: "finished", reply: "Done." };
+      });
+      const mind = await env.core.createMind({ title: "Clash Tool Done", folderId: env.folder.id });
+      const client = await connectToMind(env.core, mind.id);
+      await writeMind(client, [note("Seed line.")]);
+      await client.settled();
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Update note",
+      });
+      await mid.at;
+      await writeMind(client, [note("User typed while streaming.")]);
+      await client.settled();
+      edited.open();
+      const end = await env.waitEnd(start);
+      client.doc.destroy();
+
+      expect(end.state).toBe("landed");
+      expect(end.problem).toBe("writing-in-reply");
+      expect(end.reply).toBe(
+        `Checking the harbour log first.\n\n${notice}\n\nClashing draft paragraph.\n\nDone.`,
+      );
+    }
+
+    // 1b. User types in the Note while writing streams -> read_mind tells AI -> explanation typed after
+    {
+      const mid = gate();
+      const edited = gate();
+      const env = await setupEnv(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        request.progress?.({ kind: "said", text: "Reviewed the Q2 ledger first." });
+        const read = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        structured(
+          await agent.callTool({
+            name: "start_writing",
+            arguments: { mindId, paragraph: "¶1+", version: read.version },
+          }),
+        );
+        request.progress?.({ kind: "said", text: "Second clashing draft." });
+        mid.reached();
+        await edited.shut;
+        refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
+        const after = "I saw your edit in the note, so I kept the draft here.";
+        request.progress?.({ kind: "said", text: after });
+        return { kind: "finished", reply: after };
+      });
+      const mind = await env.core.createMind({
+        title: "Clash Tool Typed After",
+        folderId: env.folder.id,
+      });
+      const client = await connectToMind(env.core, mind.id);
+      await writeMind(client, [note("Seed line.")]);
+      await client.settled();
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Update note",
+      });
+      await mid.at;
+      await writeMind(client, [note("User edited seed line.")]);
+      await client.settled();
+      edited.open();
+      const end = await env.waitEnd(start);
+      client.doc.destroy();
+
+      expect(end.state).toBe("landed");
+      expect(end.problem).toBe("writing-in-reply");
+      expect(end.reply).toBe(
+        `Reviewed the Q2 ledger first.\n\n${notice}\n\nSecond clashing draft.\n\nI saw your edit in the note, so I kept the draft here.`,
+      );
+    }
+
+    // 1c. Own tool ends clashing writing -> words -> read_mind tells AI -> more words
+    {
+      const mid = gate();
+      const edited = gate();
+      const env = await setupEnv(
+        async (agent, request) => {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          request.progress?.({ kind: "said", text: "Starting with the berth numbers." });
+          const read = structured<{ version: string }>(
+            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+          );
+          structured(
+            await agent.callTool({
+              name: "start_writing",
+              arguments: { mindId, paragraph: "¶1+", version: read.version },
+            }),
+          );
+          request.progress?.({ kind: "said", text: "Third clashing draft." });
+          mid.reached();
+          await edited.shut;
+          request.progress?.({
+            kind: "own",
+            id: "own-check-1",
+            state: "going",
+            action: { kind: "read", value: "library/report.md" },
+          });
+          request.progress?.({
+            kind: "own",
+            id: "own-check-1",
+            state: "done",
+            action: { kind: "read", value: "library/report.md" },
+          });
+          request.progress?.({ kind: "said", text: "Checked the harbour table too." });
+          refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
+          request.progress?.({ kind: "said", text: "Noted that you edited the note." });
+          return { kind: "finished", reply: "Noted that you edited the note." };
+        },
+        { client: "claude-code" },
+      );
+      const mind = await env.core.createMind({
+        title: "Clash Own Then ReadMind",
+        folderId: env.folder.id,
+      });
+      const client = await connectToMind(env.core, mind.id);
+      await writeMind(client, [note("Seed line.")]);
+      await client.settled();
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Update note",
+      });
+      await mid.at;
+      await writeMind(client, [note("User edited berth line.")]);
+      await client.settled();
+      edited.open();
+      const end = await env.waitEnd(start);
+      client.doc.destroy();
+
+      expect(end.state).toBe("landed");
+      expect(end.problem).toBe("writing-in-reply");
+      expect(end.reply).toBe(
+        `Starting with the berth numbers.\n\n${notice}\n\nThird clashing draft.\n\nChecked the harbour table too.\n\nNoted that you edited the note.`,
+      );
+    }
+  });
+
+  // protects=Review 2 (#4392): when an own tool or an unoffered Tool ends a clashing writing and the AI then answers without calling one of our offered Tools, the answer stays in the reply after the notice and copy text in order once; fails_when=afterUninformedFailure drops substantive post-tool answers
+  it("Review 2: keeps answers spoken after an own or unoffered Tool ends a clashing writing", async () => {
+    const notice = translate("en", "agents.propose.replyFallbackChanged");
+    const answer =
+      "The analysis shows ferries carried 212,000 passengers, up 14% over last spring.";
+    for (const kind of ["own-answer", "unoffered-answer", "own-closing"] as const) {
+      const mid = gate();
+      const edited = gate();
+      const env = await setupEnv(
+        async (agent, request) => {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          const read = structured<{ version: string }>(
+            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+          );
+          structured(
+            await agent.callTool({
+              name: "start_writing",
+              arguments: { mindId, paragraph: "¶1+", version: read.version },
+            }),
+          );
+          request.progress?.({ kind: "said", text: "Clashing harbour summary." });
+          mid.reached();
+          await edited.shut;
+          if (kind === "unoffered-answer") {
+            try {
+              await agent.callTool({ name: "list_minds", arguments: {} });
+            } catch {
+              // Withheld/unoffered tool refusal.
+            }
+          } else {
+            request.progress?.({
+              kind: "own",
+              id: `own-${kind}`,
+              state: "going",
+              action: { kind: "read", value: "library/ferries.md" },
+            });
+            request.progress?.({
+              kind: "own",
+              id: `own-${kind}`,
+              state: "done",
+              action: { kind: "read", value: "library/ferries.md" },
+            });
+          }
+          const spoken = kind === "own-closing" ? "Done." : answer;
+          request.progress?.({ kind: "said", text: spoken });
+          return { kind: "finished", reply: spoken };
+        },
+        { client: "claude-code" },
+      );
+      const mind = await env.core.createMind({
+        title: `Post-tool ${kind}`,
+        folderId: env.folder.id,
+      });
+      const client = await connectToMind(env.core, mind.id);
+      await writeMind(client, [note("Seed line.")]);
+      await client.settled();
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Write summary and analyze",
+      });
+      await mid.at;
+      await writeMind(client, [note("User edited seed line.")]);
+      await client.settled();
+      edited.open();
+      const end = await env.waitEnd(start);
+      client.doc.destroy();
+
+      const expectedAfter = kind === "own-closing" ? "Done." : answer;
+      expect(end.state, kind).toBe("landed");
+      expect(end.problem, kind).toBe("writing-in-reply");
+      expect(end.reply, kind).toBe(`${notice}\n\nClashing harbour summary.\n\n${expectedAfter}`);
+    }
+  });
+
+  // protects=Review 3 (#4392): a landing still held when the 8 s drain bound ends keeps the writing as copy text under the not-placed line and cannot also land once the hold releases later, while a 2 s hold still lands in the Note; fails_when=held writing is lost, hangs, or lands in both places
+  it("Review 3: held landing keeps copy text at the 8 s bound without landing later, while a 2 s hold lands", async () => {
+    const notice = translate("en", "agents.propose.replyFallbackOther");
+
+    // 3a. Held for ever -> ends at 8 s bound with copy text in reply, nothing in Note.
+    {
+      const release = gate();
+      const env = await setupEnv(
+        async (agent, request) => {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          structured(
+            await agent.callTool({
+              name: "start_writing",
+              arguments: { mindId, paragraph: "¶0+" },
+            }),
+          );
+          request.progress?.({ kind: "said", text: "Held forever paragraph." });
+          return { kind: "finished", reply: "Held forever paragraph." };
+        },
+        {
+          beforeCall: async (tool) => {
+            if (tool === "propose_changes") await release.shut;
+          },
+        },
+      );
+      const mind = await env.core.createMind({ title: "Held forever", folderId: env.folder.id });
+      try {
+        const start = await env.core.askInNote({
+          mindId: mind.id,
+          pairingId: env.pairing.id,
+          words: "Write note",
+        });
+        const end = await env.waitEnd(start, 12_000);
+        expect(end.state).toBe("landed");
+        expect(end.problem).toBe("writing-in-reply");
+        expect(end.applied).toEqual([]);
+        expect(end.reply).toBe(`${notice}\n\nHeld forever paragraph.`);
+        expect(await readNoteLines(env.core, mind.id)).toEqual([]);
+      } finally {
+        release.open();
+      }
+    }
+
+    // 3b. Held 9 s (released past 8 s bound) -> ends with copy text in reply and never lands after release.
+    {
+      const entered = gate();
+      const release = gate();
+      const env = await setupEnv(
+        async (agent, request) => {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          structured(
+            await agent.callTool({
+              name: "start_writing",
+              arguments: { mindId, paragraph: "¶0+" },
+            }),
+          );
+          request.progress?.({ kind: "said", text: "Held nine seconds paragraph." });
+          return { kind: "finished", reply: "Held nine seconds paragraph." };
+        },
+        {
+          beforeCall: async (tool) => {
+            if (tool === "propose_changes") {
+              entered.reached();
+              await release.shut;
+            }
+          },
+        },
+      );
+      const mind = await env.core.createMind({ title: "Held 9s", folderId: env.folder.id });
+      let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const start = await env.core.askInNote({
+          mindId: mind.id,
+          pairingId: env.pairing.id,
+          words: "Write note",
+        });
+        await entered.at;
+        releaseTimer = setTimeout(() => release.open(), 9_000);
+        const end = await env.waitEnd(start, 12_000);
+        expect(end.state).toBe("landed");
+        expect(end.problem).toBe("writing-in-reply");
+        expect(end.applied).toEqual([]);
+        expect(end.reply).toBe(`${notice}\n\nHeld nine seconds paragraph.`);
+        // Wait until past the 9 s release so any late write would have happened.
+        await release.shut;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(await readNoteLines(env.core, mind.id)).toEqual([]);
+      } finally {
+        if (releaseTimer) clearTimeout(releaseTimer);
+        release.open();
+      }
+    }
+
+    // 3c. Held 2 s (within 8 s bound) -> lands in the Note as today.
+    {
+      const env = await setupEnv(
+        async (agent, request) => {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          structured(
+            await agent.callTool({
+              name: "start_writing",
+              arguments: { mindId, paragraph: "¶0+" },
+            }),
+          );
+          request.progress?.({ kind: "said", text: "Held two seconds paragraph." });
+          return { kind: "finished", reply: "Held two seconds paragraph." };
+        },
+        {
+          beforeCall: async (tool) => {
+            if (tool === "propose_changes") {
+              await new Promise((resolve) => setTimeout(resolve, 2_000));
+            }
+          },
+        },
+      );
+      const mind = await env.core.createMind({ title: "Held 2s", folderId: env.folder.id });
+      const end = await env.waitEnd(
+        await env.core.askInNote({
+          mindId: mind.id,
+          pairingId: env.pairing.id,
+          words: "Write note",
+        }),
+        12_000,
+      );
+      expect(end.state).toBe("landed");
+      expect(end.problem).toBeNull();
+      expect(end.applied.length).toBeGreaterThan(0);
+      expect(end.reply).toBe("");
+      expect(await readNoteLines(env.core, mind.id)).toEqual(["Held two seconds paragraph."]);
+    }
+  }, 45_000);
+
+  // protects=Review 4 (#4392): isNewerVersionWriteCall checks the conversation's own Note id so a newer-version propose_changes failure on another Note does not mark this request newer-version; fails_when=another Note's newer-version refusal fails this conversation's request as newer-version
+  it("Review 4: scopes newer-version write failures to the conversation's own Note", async () => {
+    let targetMindId = "";
+    const env = await setupEnv(async (agent) => {
+      refusal(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetMindId,
+            changes: [{ paragraph: "¶0+", text: "Proposed line." }],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Could not edit that note." };
+    });
+
+    const ownMind = await env.core.createMind({ title: "Own Note", folderId: env.folder.id });
+    const otherMind = await env.core.createMind({ title: "Other Note", folderId: env.folder.id });
+    const bump = async (mindId: string) => {
+      const client = await connectToMind(env.core, mindId);
+      client.doc.transact(() => {
+        client.doc
+          .getMap(MIND_SETTINGS_FIELD)
+          .set(CONTENT_SCHEMA_VERSION_KEY, CONTENT_SCHEMA_VERSION + 1);
+      });
+      await client.settled();
+      client.doc.destroy();
+    };
+    await bump(otherMind.id);
+
+    // 4a. Newer-version propose_changes against ANOTHER Note does not mark own Note's request newer-version.
+    targetMindId = otherMind.id;
+    const otherEnd = await env.waitEnd(
+      await env.core.askInNote({
+        mindId: ownMind.id,
+        pairingId: env.pairing.id,
+        words: "Try editing other note",
+      }),
+    );
+    expect(otherEnd.state).toBe("landed");
+    expect(otherEnd.problem).toBeNull();
+
+    // 4b. Newer-version propose_changes against the conversation's OWN Note marks it newer-version.
+    await bump(ownMind.id);
+    targetMindId = ownMind.id;
+    const ownEnd = await env.waitEnd(
+      await env.core.askInNote({
+        mindId: ownMind.id,
+        pairingId: env.pairing.id,
+        words: "Try editing own note",
+      }),
+    );
+    expect(ownEnd.state).toBe("failed");
+    expect(ownEnd.problem).toBe("newer-version");
   });
 });

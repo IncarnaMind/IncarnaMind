@@ -1,6 +1,7 @@
 import type {
   ActiveReplyWriting,
   ReplySegment,
+  ReplyWritingStart,
   ReplyWritingTurn,
   TurnReplyWritingState,
 } from "./replyWritingTypes";
@@ -16,35 +17,43 @@ export function hasNonWhitespace(text: string): boolean {
   return /\S/.test(text);
 }
 
-export function markUninformedFailure(
+export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
+  of: TTurn,
   state: TurnReplyWritingState,
-  failedSegment: ReplySegment,
-): void {
-  state.uninformedFailure = true;
-  const failedAt = state.segments.indexOf(failedSegment);
-  if (failedAt === -1) return;
-  for (let i = failedAt + 1; i < state.segments.length; i += 1) {
-    const seg = state.segments[i];
-    if (seg?.kind === "prose") seg.afterUninformedFailure = true;
-  }
+  start: ReplyWritingStart,
+  segment: ReplySegment,
+): ActiveReplyWriting<TTurn> {
+  return {
+    of,
+    callId: start.callId,
+    mindId: start.mindId,
+    paragraph: start.paragraph,
+    version: start.version,
+    inputVersion: start.inputVersion,
+    land: start.land,
+    replyBeforeStart: of.written,
+    seenToolIdsAtStart: new Set(state.seenToolIds),
+    seenOwnIdsAtStart: new Set(state.seenOwnIds),
+    segment,
+    segmentText: "",
+    segmentLength: 0,
+    segmentPrefix: "",
+    segmentSuffix: "",
+    chunks: [],
+    receivedSaid: false,
+    started: false,
+    toldWriting: false,
+  };
 }
 
 export function appendProseSegment(state: TurnReplyWritingState, text: string): void {
   state.suppressEndReply = false;
   const last = state.segments.at(-1);
-  if (
-    last?.kind === "prose" &&
-    Boolean(last.afterUninformedFailure) === state.uninformedFailure &&
-    text.startsWith(last.text)
-  ) {
+  if (last?.kind === "prose" && text.startsWith(last.text)) {
     last.text = text;
     return;
   }
-  state.segments.push({
-    kind: "prose",
-    text,
-    ...(state.uninformedFailure && { afterUninformedFailure: true }),
-  });
+  state.segments.push({ kind: "prose", text });
 }
 
 function rememberSegment<TTurn extends ReplyWritingTurn>(

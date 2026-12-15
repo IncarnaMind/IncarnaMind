@@ -110,7 +110,51 @@ export function stripWrittenSegments(reply: string, segments: readonly ReplySegm
   return removals.length === 0 ? raw : spliceRemovedRanges(raw, removals);
 }
 
-const NO_REPLY_PROBLEMS: ReadonlySet<string> = new Set(["read-only", "access", "local-mode"]);
+const NO_REPLY_PROBLEMS: ReadonlySet<string> = new Set(["access", "local-mode"]);
+
+function segmentReplyParts(segments: readonly ReplySegment[]): string[] {
+  const parts: string[] = [];
+  for (const seg of segments) {
+    if (seg.kind === "prose") {
+      const text = seg.text.trim();
+      if (text !== "") parts.push(text);
+    } else if (seg.fallback !== undefined && seg.fallback !== "") {
+      parts.push(seg.fallback);
+    }
+  }
+  return parts;
+}
+
+function mergeSegmentsWithStripped(segments: readonly ReplySegment[], stripped: string): string {
+  const parts = segmentReplyParts(segments);
+  if (stripped === "") return parts.join("\n\n");
+  if (parts.length === 0) return stripped;
+
+  const lastSeg = segments.at(-1);
+  if (lastSeg?.kind === "prose") {
+    const lastText = lastSeg.text.trim();
+    if (lastText !== "" && stripped.startsWith(lastText)) {
+      return [...parts.slice(0, -1), stripped].join("\n\n");
+    }
+  }
+
+  const proseParts = segments
+    .filter((seg) => seg.kind === "prose")
+    .map((seg) => seg.text.trim())
+    .filter((text) => text !== "");
+  let remainder = stripped;
+  for (const prose of proseParts) {
+    if (remainder === prose) {
+      remainder = "";
+      break;
+    }
+    if (remainder.startsWith(prose)) {
+      remainder = remainder.slice(prose.length).trimStart();
+    }
+  }
+  if (remainder === "") return parts.join("\n\n");
+  return `${parts.join("\n\n")}\n\n${remainder}`;
+}
 
 export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
   enabled: boolean,
@@ -120,12 +164,6 @@ export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
   outcomeState: NoteTurnEvent["state"],
   problem?: string | null,
 ): string {
-  const appendFallbacks = (base: string): string => {
-    const fallbacks = state?.fallbackReplies ?? [];
-    if (fallbacks.length === 0) return base;
-    const joined = fallbacks.join("\n\n");
-    return base === "" ? joined : `${base}\n\n${joined}`;
-  };
   const fallback =
     end.kind === "finished"
       ? end.reply.trim() || (outcomeState !== "landed" ? of.written.trim() : "")
@@ -133,38 +171,24 @@ export function resolveTurnReplyAfterWriting<TTurn extends ReplyWritingTurn>(
         ? ""
         : of.written.trim();
   if (!enabled || !state?.used) return fallback;
-  const validProse = state.segments
-    .filter((seg) => seg.kind === "prose" && !seg.afterUninformedFailure)
-    .map((seg) => seg.text.trim())
-    .filter((text) => text !== "");
-  const joinedProse = validProse.join("\n\n");
+  const joined = segmentReplyParts(state.segments).join("\n\n");
   if (
     state.abortedInWriting ||
-    state.uninformedFailure ||
+    state.endedInUnplacedWriting ||
     outcomeState === "stopped" ||
     end.kind !== "finished" ||
     (problem != null && NO_REPLY_PROBLEMS.has(problem))
   ) {
-    return appendFallbacks(joinedProse);
+    return joined;
   }
   const stripped = stripWrittenSegments(end.reply, state.segments);
-  if (state.landingFailed) {
-    if (stripped === "") return appendFallbacks(joinedProse);
-    if (validProse.length === 0) return appendFallbacks(stripped);
-    const lastProse = validProse.at(-1);
-    const prefixProse =
-      lastProse !== undefined && stripped.startsWith(lastProse)
-        ? validProse.slice(0, -1)
-        : validProse.filter((part) => !stripped.includes(part));
-    return appendFallbacks(
-      prefixProse.length > 0 ? `${prefixProse.join("\n\n")}\n\n${stripped}` : stripped,
-    );
+  if (state.landingFailed || state.fallbackReplies.length > 0) {
+    return mergeSegmentsWithStripped(state.segments, stripped);
   }
   if (state.endedInWriting || state.suppressEndReply) {
-    const base = stripped !== "" ? stripped : joinedProse;
-    return appendFallbacks(base);
+    return stripped !== "" ? stripped : joined;
   }
-  return appendFallbacks(stripped || (outcomeState !== "landed" ? joinedProse : ""));
+  return stripped || (outcomeState !== "landed" ? joined : "");
 }
 
 export function resolveEffectiveEnd<TTurn extends ReplyWritingTurn>(

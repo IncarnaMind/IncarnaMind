@@ -44,8 +44,19 @@ export interface ReplyWritingTurn {
 export interface ReplySegment {
   readonly kind: "prose" | "writing";
   text: string;
-  /** Prose spoken after an unplaced writing whose failure was never delivered to the AI (#4392). */
-  afterUninformedFailure?: boolean;
+  /** Notice and copy text kept in the reply when this writing could not be placed in the Note (#4392). */
+  fallback?: string;
+}
+
+export interface InFlightLanding<TTurn extends ReplyWritingTurn = ReplyWritingTurn> {
+  readonly of: TTurn;
+  readonly mindId: string;
+  readonly callId: string;
+  readonly segment: ReplySegment;
+  readonly trimmed: string;
+  readonly endedTurn: boolean;
+  timedOut: boolean;
+  promise: Promise<void>;
 }
 
 export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
@@ -76,7 +87,7 @@ export interface TurnReplyWritingState {
   abortedInWriting: boolean;
   suppressEndReply: boolean;
   landingFailed: boolean;
-  uninformedFailure: boolean;
+  endedInUnplacedWriting: boolean;
   pendingAiFailure: string | null;
   readonly segments: ReplySegment[];
   readonly fallbackReplies: string[];
@@ -92,7 +103,7 @@ export const emptyReplyWritingState = (): TurnReplyWritingState => ({
   abortedInWriting: false,
   suppressEndReply: false,
   landingFailed: false,
-  uninformedFailure: false,
+  endedInUnplacedWriting: false,
   pendingAiFailure: null,
   segments: [],
   fallbackReplies: [],
@@ -105,7 +116,7 @@ export const emptyReplyWritingState = (): TurnReplyWritingState => ({
 /** Upper bound on draining pending reply-stream landings when a run ends or throws (#4392). */
 export const LANDING_DRAIN_MS = 8_000;
 
-/** Whether a failed call means the Note being edited was written by a newer IncarnaMind (#4392). */
+/** Whether a failed call means the conversation's own Note was written by a newer IncarnaMind (#4392). */
 export function isNewerVersionWriteCall(
   call: {
     tool: AgentToolName;
@@ -116,8 +127,8 @@ export function isNewerVersionWriteCall(
 ): boolean {
   return (
     call.writeProblem === "newer-version" &&
-    (call.tool === "propose_changes" ||
-      call.effects.some((each) => each.scope.kind === "mind" && each.scope.mindId === mindId))
+    (call.tool === "propose_changes" || call.tool === "start_writing") &&
+    call.effects.some((each) => each.scope.kind === "mind" && each.scope.mindId === mindId)
   );
 }
 
@@ -157,7 +168,7 @@ export function trackPendingTurnEnd(
  * `signal` aborts). On timeout/abort, runs `onTimeout` and closes any stuck pending turns (#4392).
  */
 export async function drainPendingLandings(
-  allInFlight: ReadonlySet<Promise<void>>,
+  allInFlight: ReadonlySet<{ readonly promise: Promise<void> }>,
   pendingEnds: ReadonlySet<PendingTurnEnd>,
   onTimeout: () => void,
   signal?: AbortSignal,
@@ -167,7 +178,7 @@ export async function drainPendingLandings(
   let settled = false;
   const drain = (async () => {
     while (allInFlight.size > 0 || pendingEnds.size > 0) {
-      if (allInFlight.size > 0) await Promise.all([...allInFlight]);
+      if (allInFlight.size > 0) await Promise.all([...allInFlight].map((each) => each.promise));
       if (pendingEnds.size > 0) await Promise.all([...pendingEnds].map((each) => each.done));
     }
     settled = true;
@@ -199,6 +210,28 @@ export async function drainPendingLandings(
     for (const each of [...pendingEnds]) each.forceFinish();
   }
   return settled;
+}
+
+export function keepTimedOutLandings<TTurn extends ReplyWritingTurn>(
+  allInFlight: Set<InFlightLanding<TTurn>>,
+  stateOf: (of: TTurn) => TurnReplyWritingState,
+  clearDraft: (mindId: string, callId: string) => void,
+  stopped: boolean,
+  fallbackNotice: string,
+): void {
+  for (const record of [...allInFlight]) {
+    record.timedOut = true;
+    allInFlight.delete(record);
+    const state = stateOf(record.of);
+    state.inFlight.delete(record.promise);
+    clearDraft(record.mindId, record.callId);
+    if (!stopped) {
+      const fallback = `${fallbackNotice}\n\n${record.trimmed}`;
+      record.segment.fallback = fallback;
+      state.fallbackReplies.push(fallback);
+      if (record.endedTurn) state.endedInUnplacedWriting = true;
+    }
+  }
 }
 
 const NO_FALLBACK_PROBLEMS: ReadonlySet<AgentProblem> = new Set([

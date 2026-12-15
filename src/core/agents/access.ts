@@ -13184,6 +13184,7 @@ export function createAgentAccess(
       const named = known ? mindName(known) : "";
       let draftLanded = false;
       const runPropose = async (admitted: AdmittedPairing, hears: CallHears | null) => {
+        if (internalProposeInputs.has(input)) notStopped(hears);
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
