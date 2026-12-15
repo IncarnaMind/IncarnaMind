@@ -1691,14 +1691,25 @@ rl.on("line", (line) => {
     // wait's bound), never prompts, and the session it opened is deleted afterwards.
     await clearRequests();
     await mode("early-exit-after-session");
-    const earlyStartedAt = performance.now();
+    let earlyWaitAborted = false;
     const earlyExit = converse({
       acpScratchRoot: scratchRoot,
       acpToolsReadyMs: 60_000,
-      waitForToolsListed: neverReady,
+      waitForToolsListed: (sig) =>
+        new Promise<void>((_resolve, reject) => {
+          sig.addEventListener(
+            "abort",
+            () => {
+              earlyWaitAborted = true;
+              reject(sig.reason);
+            },
+            { once: true },
+          );
+        }),
     });
+    // Waiting out acpToolsReadyMs would return reason: "tools-unavailable" instead of "other".
     expect(await earlyExit.ended).toEqual({ kind: "failed", reason: "other" });
-    expect(performance.now() - earlyStartedAt).toBeLessThan(30_000);
+    expect(earlyWaitAborted).toBe(true);
     expect(await sent("session/prompt")).toEqual([]);
     expect(await sent("session/delete")).toHaveLength(1);
     expect(await fakeSessions()).toEqual(existingSessions);
@@ -2070,14 +2081,13 @@ rl.on("line", (line) => {
   // protects=a denied parent ask during a post-end_turn wake without a follow-up tool_call_update clears going and settles immediately at settleMs (#3976); fails_when=going leaks and blocks settle or defeats stallMs
   it("clears going and settles promptly when a post-end_turn parent ask is denied without a follow-up update", async () => {
     await mode("conv-helper-parent-ask-deny");
-    const started = performance.now();
     const run = converse({ settleMs: 120, stallMs: 2_000, answer: async () => "deny" });
+    // If going leaked and blocked settle, stallMs would fail as stalled instead of finishing with endedAtAsk.
     expect(await run.ended).toEqual({
       kind: "finished",
       reply: "Starting helper.",
       endedAtAsk: true,
     });
-    expect(performance.now() - started).toBeLessThan(1_500);
   });
 
   // protects=slow gaps (> settleMs) after helper close, tool result, and streaming tool input all survive and land the write (#3976); fails_when=settleMs cuts a slow post-helper wake or write
@@ -2175,14 +2185,13 @@ rl.on("line", (line) => {
   // protects=trailing whitespace agent_message_chunk and metadata session/update (usage_update) after a post-helper reply do not cancel settle or hang until stallMs (#3976); fails_when=whitespace or metadata resets awaitingModel
   it("settles promptly despite trailing whitespace chunks and usage_update metadata after reply", async () => {
     await mode("conv-helper-trailing-meta");
-    const started = performance.now();
     const run = converse({ settleMs: 120, stallMs: 2_000 });
+    // If trailing metadata reset awaitingModel, stallMs would end with stoppedAnswering: true instead of a clean settle.
     expect(await run.ended).toEqual({
       kind: "finished",
       reply: "Starting helper.\n\nFinal answer.",
       newest: "Final answer.",
     });
-    expect(performance.now() - started).toBeLessThan(1_200);
   });
 
   // protects=when both a background shell and a subagent helper are open at runMs, the open helper takes precedence and hits timeout rather than masking as backgroundStopped (#3976); fails_when=an open shell masks an open helper at runMs

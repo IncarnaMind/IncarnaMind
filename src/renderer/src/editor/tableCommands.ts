@@ -17,6 +17,7 @@ import {
   openAnalysisTableCard,
 } from "./analysisTableCommands";
 import { setTableRoles } from "./figureTableRoles";
+import { focusNow } from "./footnoteSchema";
 import { insertBlock } from "./insertBlock";
 import { asOwnUndoStep } from "./selectionCommands";
 import { runAddColumnPreservingWidths, TABLE_SIZE_ACTIONS } from "./tableResizeCommit";
@@ -137,7 +138,7 @@ export function runTableAction(editor: Editor, action: TableAction): boolean {
   if (editor.view.composing) return false;
   if (action.id === "size") return action.run(editor);
   const done = asOwnUndoStep(editor, () => action.run(editor));
-  editor.commands.focus();
+  focusNow(editor);
   return done;
 }
 
@@ -281,9 +282,10 @@ export function insertEmptyTable(
   if (pos === null) return false;
   editor
     .chain()
-    .focus()
     .setTextSelection(TextSelection.near(editor.state.doc.resolve(pos + 1)).from)
+    .scrollIntoView()
     .run();
+  focusNow(editor);
   return true;
 }
 

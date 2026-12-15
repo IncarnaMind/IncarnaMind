@@ -28,6 +28,7 @@ import {
   SURFACES,
   type Surface,
 } from "../commands/registry";
+import { focusNow } from "../editor/footnoteSchema";
 import { useT } from "../i18n";
 import type { ObjectKind, ObjectRef } from "../objects";
 import { useSelection } from "../selection";
@@ -304,6 +305,7 @@ export function ObjectMenu({
 
   const run = (item: MenuItem) => {
     if (item.enabled !== true) return;
+    if (note) focusNow(note);
     menu.close();
     commands.run(item.command.id, ctx).catch(useAppStore.getState().reportError);
   };
@@ -389,6 +391,7 @@ export function ObjectMenu({
         title=""
         className={menuClass}
         onKeyDown={(event) => {
+          if (event.key === "Escape" && note) focusNow(note);
           menu.menuProps.onKeyDown(event);
           // The ⋯ button can be out of sight, so Esc returns to the row.
           if (event.key === "Escape") focusRow(button.current);

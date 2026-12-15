@@ -25,7 +25,7 @@ import {
   rememberPreviewResult,
   syncPreviewCache,
 } from "../../src/core/agents/previewCitationCache";
-import { shortCiteCheck } from "../../src/core/agents/shortCiteHandles";
+import { SHORT_CITE_BIGRAMS, shortCiteCheck } from "../../src/core/agents/shortCiteHandles";
 import type { Citation, NoteTurnEvent } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { withoutInertBrackets } from "../../src/shared/inertBrackets";
@@ -52,6 +52,35 @@ function structured<T>(result: unknown): T {
 function extractHandles(result: unknown): string[] {
   const text = JSON.stringify(result);
   return [...new Set([...text.matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map((m) => m[0]))];
+}
+
+/**
+ * Picks a valid check bigram absent from `handles` and from the exact check letters of every
+ * sentence index in `indices` on the same Passage(s), so made-up handles cannot match either live
+ * or out-of-range checks (#1741). `shortCiteCheck` shifts by `5 * S (mod 422)` per sentence.
+ */
+function nonMatchingCheckLetters(
+  handles: readonly string[],
+  indices: readonly number[] = [1, 2],
+): string {
+  const mod = SHORT_CITE_BIGRAMS.length;
+  const used = new Set<string>();
+  for (const handle of handles) {
+    const match = /^\[:\d+\.(\d+)([a-z]{2})\]$/.exec(handle);
+    if (!match?.[1] || !match[2]) continue;
+    const baseIndex = Number(match[1]);
+    const basePos = SHORT_CITE_BIGRAMS.indexOf(match[2]);
+    used.add(match[2]);
+    if (basePos < 0) continue;
+    for (const targetIndex of indices) {
+      const targetPos = (((basePos + 5 * (targetIndex - baseIndex)) % mod) + mod) % mod;
+      const targetBigram = SHORT_CITE_BIGRAMS[targetPos];
+      if (targetBigram) used.add(targetBigram);
+    }
+  }
+  const picked = SHORT_CITE_BIGRAMS.find((bigram) => !used.has(bigram));
+  if (!picked) throw new Error("No unused check bigram");
+  return picked;
 }
 
 async function inspectNoteCitations(
@@ -239,7 +268,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
       await core.assignDocumentGroup(revokeDoc.id, privateFolder.id);
       await core.setNotCited(notCitedDoc.id, true);
 
-      const unknown = "[:999.1aa]";
+      const unknown = `[:999.1${nonMatchingCheckLetters([...enHandles, ...zhHandles, revokeHandle, notCitedHandle], [1])}]`;
       const buildMarkdown = (wrap: boolean) => {
         const w = (h: string) => (wrap ? `\`${h}\`` : h);
         return [
@@ -613,19 +642,9 @@ describe("Citation handles in inline code spans (#4380)", () => {
       folderIds: [shared.id],
       propose: true,
     });
-    const { launch: otherLaunch } = await core.connectAgent({
-      name: "Other Agent 4383",
-      folderIds: [shared.id],
-      propose: true,
-    });
     const agent = await connectLegacyAgent(launch);
-    const otherAgent = await connectLegacyAgent(otherLaunch);
     try {
       const readEn = await agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: harbour.id, cited: true },
-      });
-      const readOther = await otherAgent.callTool({
         name: "read_passages",
         arguments: { documentId: harbour.id, cited: true },
       });
@@ -634,12 +653,33 @@ describe("Citation handles in inline code spans (#4380)", () => {
         arguments: { documentId: zhDoc.id, cited: true },
       });
       const enHandles = extractHandles(readEn);
-      const otherHandles = extractHandles(readOther);
       const zhHandles = extractHandles(readZh);
       const [h1, h2] = enHandles;
-      const [otherH1] = otherHandles;
       const [z1] = zhHandles;
-      if (!h1 || !h2 || !otherH1 || !z1) throw new Error("Missing handles");
+      if (!h1 || !h2 || !z1) throw new Error("Missing handles");
+
+      // A second pairing can hash to h1's check bigram (1 in 422); pick one whose handle differs (#1741).
+      let otherH1 = "";
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const { launch: otherLaunch } = await core.connectAgent({
+          name: `Other Agent 4383 ${attempt}`,
+          folderIds: [shared.id],
+          propose: true,
+        });
+        const otherAgent = await connectLegacyAgent(otherLaunch);
+        try {
+          const readOther = await otherAgent.callTool({
+            name: "read_passages",
+            arguments: { documentId: harbour.id, cited: true },
+          });
+          otherH1 = extractHandles(readOther)[0] ?? "";
+        } finally {
+          await otherAgent.close();
+        }
+        if (otherH1 !== "" && otherH1 !== h1) break;
+      }
+      expect(otherH1).toBeTruthy();
+      expect(otherH1).not.toBe(h1);
 
       const enPassageId =
         structured<{ passages: { passageId: string }[] }>(readEn).passages[0]?.passageId ?? "";
@@ -653,7 +693,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
       const h2Inner = h2.slice(2, -1);
       const h2Short = `.${h2Inner.split(".")[1]}`;
       const passageNum = h1Inner.split(".")[0] ?? "1";
-      const wrongLetters = h1Inner.endsWith("ab") ? "cd" : "ab";
+      const wrongLetters = nonMatchingCheckLetters([...enHandles, ...zhHandles], [1, 2]);
       const wrongSameNum = `[:${passageNum}.1${wrongLetters}]`;
       const exampleHandle = `[:${passageNum}.2${wrongLetters}]`;
       const listAndQuoteNote = await core.createMind({
@@ -698,7 +738,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
         `Handles look like [:P.Sxx]; for example ${exampleHandle} or [:12.3].`,
       );
       expect(inspected3.text).toContain(wrongSameNum);
-      if (otherH1 !== h1) expect(inspected3.text).toContain(otherH1);
+      expect(inspected3.text).toContain(otherH1);
       expect(inspected3.text).not.toContain(enPassageId);
       expect(inspected3.text).not.toContain(zhPassageId);
 
@@ -784,7 +824,6 @@ describe("Citation handles in inline code spans (#4380)", () => {
       expect(changedInspected.text).not.toContain("`");
     } finally {
       await agent.close();
-      await otherAgent.close();
     }
   }, 60_000);
 
@@ -818,7 +857,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
         await agent.callTool({ name: "read_deck", arguments: { documentId: handed.fileId } }),
       );
       const h1Num = h1.slice(2, -1).split(".")[0] ?? "1";
-      const wrongDeckLetters = h1.slice(-3, -1) === "ab" ? "cd" : "ab";
+      const wrongDeckLetters = nonMatchingCheckLetters(handles, [1, 2]);
       const deckExample1 = `[:${h1Num}.2${wrongDeckLetters}]`;
       const deckExample2 = `[:${h1Num}.1${wrongDeckLetters}]`;
       const deckProp = structured<{
@@ -869,6 +908,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
   it("keeps Citation on unclosed given handle and preserves literal code examples in streamed and landed replies (#4383)", async () => {
     let mode: "complete-no-close" | "literal-tail" | "wrong-letters" = "complete-no-close";
     let issuedHandle = "";
+    let issuedBad = "";
     let otherPairingHandle = "";
     const ownAi: OwnAiRunner = {
       installed: async () => true,
@@ -885,11 +925,13 @@ describe("Citation handles in inline code spans (#4380)", () => {
             name: "search",
             arguments: { query: "Harborview excursions", cited: true },
           });
-          const handle = extractHandles(found)[0];
+          const foundHandles = extractHandles(found);
+          const handle = foundHandles[0];
           if (!handle) throw new Error("Missing handle");
           issuedHandle = handle;
           const pNum = handle.slice(2, -1).split(".")[0] ?? "1";
-          const bad = handle.slice(-3, -1) === "ab" ? "cd" : "ab";
+          const bad = nonMatchingCheckLetters(foundHandles, [1, 2]);
+          issuedBad = bad;
           let reply: string;
           if (mode === "complete-no-close") {
             reply = `Harborview recorded 19 excursions \`${handle}`;
@@ -925,21 +967,6 @@ describe("Citation handles in inline code spans (#4380)", () => {
       folderIds: [folder.id],
       propose: true,
     });
-    const { launch: otherLaunch } = await core.connectAgent({
-      name: "Other Peer",
-      folderIds: [folder.id],
-      propose: true,
-    });
-    const otherPeer = await connectLegacyAgent(otherLaunch);
-    try {
-      const otherRead = await otherPeer.callTool({
-        name: "read_passages",
-        arguments: { documentId: doc.id, cited: true },
-      });
-      otherPairingHandle = extractHandles(otherRead)[0] ?? "";
-    } finally {
-      await otherPeer.close();
-    }
     const mind = await core.createMind({ title: "Unclosed Test", folderId: folder.id });
     const client = await connectToMind(core, mind.id);
     writeMind(client, [note("Draft.")]);
@@ -983,10 +1010,35 @@ describe("Citation handles in inline code spans (#4380)", () => {
       expect(literal.landed?.reply).toBe("Python slices like `[:3");
       expect(literal.landed?.citations ?? []).toHaveLength(0);
 
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const { launch: otherLaunch } = await core.connectAgent({
+          name: `Other Peer ${attempt}`,
+          folderIds: [folder.id],
+          propose: true,
+        });
+        const otherPeer = await connectLegacyAgent(otherLaunch);
+        try {
+          const otherRead = await otherPeer.callTool({
+            name: "read_passages",
+            arguments: { documentId: doc.id, cited: true },
+          });
+          otherPairingHandle = extractHandles(otherRead)[0] ?? "";
+        } finally {
+          await otherPeer.close();
+        }
+        if (
+          otherPairingHandle !== "" &&
+          otherPairingHandle.slice(-3, -1) !== issuedHandle.slice(-3, -1)
+        ) {
+          break;
+        }
+      }
+      expect(otherPairingHandle).toBeTruthy();
+      expect(otherPairingHandle).not.toBe(issuedHandle);
+
       const wrong = await runTurn("wrong-letters");
       const pNum = issuedHandle.slice(2, -1).split(".")[0] ?? "1";
-      const bad = issuedHandle.slice(-3, -1) === "ab" ? "cd" : "ab";
-      const expectedLiteral = `Handles look like \`[:P.Sxx]\`; for example \`[:${pNum}.2${bad}]\` or \`[:12.3]\`. Wrong \`[:${pNum}.1${bad}]\` and other \`${otherPairingHandle}\`.`;
+      const expectedLiteral = `Handles look like \`[:P.Sxx]\`; for example \`[:${pNum}.2${issuedBad}]\` or \`[:12.3]\`. Wrong \`[:${pNum}.1${issuedBad}]\` and other \`${otherPairingHandle}\`.`;
       const streamedWithText = wrong.streaming.find((ev) =>
         (ev.reply ?? "").includes("Handles look like"),
       );

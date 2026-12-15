@@ -104,8 +104,8 @@ const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, f
   file_device, file_number, file_created_ns`;
 
 /** A file's identity on its disk (`FileIdentity`), set together with `identityValues`. */
-const IDENTITY_COLUMNS = "file_device = ?, file_number = ?, file_created_ns = ?";
-const identityValues = (identity: FileIdentity | null) =>
+export const IDENTITY_COLUMNS = "file_device = ?, file_number = ?, file_created_ns = ?";
+export const identityValues = (identity: FileIdentity | null) =>
   [identity?.device ?? null, identity?.number ?? null, identity?.createdNs ?? null] as const;
 
 /** Set where a Document's path comes to name a file that may be another, until it is seen. */

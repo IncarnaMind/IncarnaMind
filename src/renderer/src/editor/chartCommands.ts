@@ -33,6 +33,7 @@ import {
 } from "../../../shared/charts";
 import { figureRunsFor, keptBinding } from "../../../shared/figureRuns";
 import { readProposalAttribute } from "../../../shared/proposals";
+import { focusNow } from "./footnoteSchema";
 import { asOwnUndoStep } from "./selectionCommands";
 
 const readText = (node: ProseMirrorNode): SourceLine => sourceLineOf(node.toJSON());
@@ -133,7 +134,7 @@ export function insertChart(editor: Editor, chart: ChartAttributes): boolean {
     const tr = state.tr.insert(after, node);
     tr.setSelection(NodeSelection.create(tr.doc, after)).scrollIntoView();
     editor.view.dispatch(tr);
-    editor.commands.focus();
+    focusNow(editor);
     return true;
   });
 }

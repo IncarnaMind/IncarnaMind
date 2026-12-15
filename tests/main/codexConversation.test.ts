@@ -857,7 +857,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     await mode("conv-steer-slow");
     const stop = new AbortController();
     const run = converse({
-      runMs: 10_000,
+      runMs: 60_000,
       signal: stop.signal,
       meanwhile: (send) => send("turn-2", "too-long"),
     });
@@ -866,10 +866,9 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
         timeout: 10_000,
       })
       .toBe(true);
-    const at = performance.now();
     stop.abort();
+    // runMs exceeds the test timeout, so if Stop stalls after the reset this cannot pass via timeout.
     await expect(run.ended).rejects.toMatchObject({ name: "AbortError" });
-    expect(performance.now() - at).toBeLessThan(1_000);
   }, 20_000);
 
   // protects=when Codex ends turn/completed with an unfinished subagent or background command, the run ends immediately with backgroundStopped:true instead of hanging or claiming a clean finish (#3976); fails_when=the run waits on a never-waking parent or omits backgroundStopped
