@@ -99,6 +99,10 @@ export const messages = {
   "agents.propose.namesJoin": "、",
   "agents.propose.insertOnly":
     "start_writing 只能在以 + 结尾的位置插入内容（¶0+、¶end+、¶3+ 或 ¶+），不能用于 {name}。修改或删除已有内容请用 propose_changes。",
+  "agents.propose.replyFallbackChanged":
+    "写入期间笔记内容已变动，无法直接放入笔记。你可以从这里复制进去：",
+  "agents.propose.replyFallbackOther": "无法直接放入笔记。你可以从这里复制进去：",
+  "agents.propose.replyFallbackTooLong": "内容过长，无法直接放入笔记。你可以从这里复制进去：",
   "agents.propose.namesMore": "另外 {count} 个段落",
   "agents.propose.namesNoRecord":
     "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取这篇笔记。",

@@ -7,6 +7,7 @@ import {
   type Core,
   createCore,
   type Keychain,
+  type NoteDraftEvent,
   type NoteTurnEvent,
 } from "../../src/core";
 import { agentSocketPath } from "../../src/core/agents";
@@ -328,6 +329,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     applyMindUpdate: (mindId, update) => core.applyMindUpdate(mindId, update),
     async onNoteTurn(listener: (event: NoteTurnEvent) => void) {
       return core.on("agents.noteTurn", listener);
+    },
+    async onNoteDraft(listener: (event: NoteDraftEvent) => void) {
+      return core.on("agents.noteDraft", listener);
     },
     searchPassages: (query, opts) => core.searchPassages(query, opts),
     checkItem: (input) => core.checkItem(input),

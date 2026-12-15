@@ -2,11 +2,46 @@
  * Tracks OpenCode v2.4.2 background helpers (`subagent`) and background shells (`shell`) across
  * an ACP conversation run, plus the post-`end_turn` settle timer (#3976).
  */
+import { missingAcpSession } from "./acpAdapter";
 import { object } from "./agentCommand";
 
 export const OPENCODE_SETTLE_MS = 10_000;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** OpenCode's `ToolOutput.truncate` trailing notice on a cut tool result (#4043). */
+const OPENCODE_TRUNCATION_MARKER =
+  /(?:^|\n)\[showing [^\n\]]+; (?:full output saved to [^\]]+|output couldn't be saved: [^\]]+)\]\s*$/;
+
+/**
+ * Whether an ACP `tool_call_update` for one of IncarnaMind's own Tools shows OpenCode truncated
+ * the result (`rawOutput.metadata.truncated === true` or its trailing `[showing N lines of M; ...]`
+ * notice; #4043).
+ */
+export function isOpenCodeResultTruncated(toolCall: Record<string, unknown>): boolean {
+  if (object(object(toolCall.rawOutput).metadata).truncated === true) return true;
+  if (!Array.isArray(toolCall.content)) return false;
+  for (const part of toolCall.content) {
+    const entry = object(part);
+    const body = entry.type === "content" ? text(object(entry.content).text) : text(entry.text);
+    if (body !== "" && OPENCODE_TRUNCATION_MARKER.test(body)) return true;
+  }
+  return false;
+}
+
+/**
+ * OpenCode-specific missing-session fallback (#4049): matches `-32002` or OpenCode's wording
+ * identifying the requested session as missing (such as `-32602 "Invalid params: session not found:
+ * ses_..."`), while never swallowing service errors like `"No session database connection is available"`.
+ */
+export function isMissingOpenCodeSession(error: unknown): boolean {
+  if (missingAcpSession(error)) return true;
+  const { code, message } = object(error);
+  if (code === -32601 || typeof message !== "string") return false;
+  return /(?:session(?:\s+\S+)?\s+not found|not found:\s*session|unknown session|\bno such session\b|\bno session\s+(?:found|for|with)\b|^no session$)/i.test(
+    message.trim(),
+  );
+}
 
 export type OpenCodeEndTurnAction = "done" | "background" | "settle";
 

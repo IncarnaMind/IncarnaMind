@@ -1,3 +1,4 @@
+import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { OwnAiEnd } from "../adapters";
 import type { NoteTurnEvent } from "../api";
 import type { OwnAiProgress } from "./ownAiProgress";
@@ -7,6 +8,7 @@ import {
   type ReplyWritingHears,
   type ReplyWritingStart,
   type ReplyWritingTurn,
+  replyFallbackNotice,
   resolveTurnReplyAfterWriting,
   type TurnReplyWritingState,
 } from "./replyWritingTypes";
@@ -21,8 +23,8 @@ export type {
 
 /**
  * Feeds reply text after a successful `start_writing` call into `StreamedDrafts` chunk by chunk
- * and lands it through `propose_changes` when the next Tool call starts or the request ends (#4392).
- * Inactive (no-op) whenever `enabled` is false so the default switch-off path is untouched.
+ * and lands it through `propose_changes` when the next Tool call starts, a later message is taken,
+ * or the request ends (#4392). Inactive (no-op) whenever `enabled` is false.
  */
 export function createReplyWritingController<TTurn extends ReplyWritingTurn>(deps: {
   enabled: boolean;
@@ -33,9 +35,11 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
   keepsDoing(of: TTurn): boolean;
   hasActiveOwn(of: TTurn): boolean;
   tellWorking(waitMs?: number): void;
+  t(key: MessageKey, params?: MessageParams): string;
   onLandError(error: unknown): void;
 }) {
   const byTurn = new WeakMap<TTurn, TurnReplyWritingState>();
+  const allInFlight = new Set<Promise<void>>();
   let active: ActiveReplyWriting<TTurn> | null = null;
 
   const stateOf = (of: TTurn): TurnReplyWritingState => {
@@ -104,26 +108,35 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
         });
       })
       .catch((error: unknown) => {
-        state.landingFailed = true;
         deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
+        const notice = !deps.isStopped() ? replyFallbackNotice(error, deps.t) : null;
+        if (notice !== null) {
+          state.fallbackReplies.push(`${notice}\n\n${trimmed}`);
+          return;
+        }
+        state.landingFailed = true;
         deps.onLandError(error);
       })
       .finally(() => {
         state.inFlight.delete(landing);
+        allInFlight.delete(landing);
       });
     state.inFlight.add(landing);
+    allInFlight.add(landing);
     return landing;
   };
 
+  const waitAllPending = (): Promise<void> =>
+    allInFlight.size === 0 ? Promise.resolve() : Promise.all(allInFlight).then(() => undefined);
+
   const finishActiveFor = (of: TTurn): Promise<void> => {
-    const state = byTurn.get(of);
     const tasks: Promise<void>[] = [];
     if (active && active.of === of) {
       const entry = active;
       active = null;
       tasks.push(finishEntry(entry));
     }
-    if (state && state.inFlight.size > 0) tasks.push(...state.inFlight);
+    if (allInFlight.size > 0) tasks.push(...allInFlight);
     return tasks.length === 0 ? Promise.resolve() : Promise.all(tasks).then(() => undefined);
   };
 
@@ -263,11 +276,17 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       if (state && state.inFlight.size > 0) await Promise.all(state.inFlight);
     },
 
+    waitAllPending,
+
     discardAll(): void {
       if (!active) return;
       const entry = active;
       active = null;
       deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
+    },
+
+    usedBy(of: TTurn): boolean {
+      return deps.enabled && byTurn.get(of)?.used === true;
     },
 
     isActive(of: TTurn): boolean {

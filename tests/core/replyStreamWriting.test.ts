@@ -219,8 +219,9 @@ async function readNoteText(core: Core, mindId: string) {
   });
   const json = stripIds(root.toJSON());
   const pending = pendingProposals(client.blocks);
+  const requestIds = [...new Set(pending.map((each) => each.request))];
   client.doc.destroy();
-  return { blocks, json, pendingCount: pending.length };
+  return { blocks, json, pendingCount: pending.length, requestCount: requestIds.length };
 }
 
 describe("Live Note writing from the reply stream (#4392)", () => {
@@ -313,32 +314,46 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(deltas.map((d) => d.parts[0]?.textDelta)).toEqual(chunks);
     expect(env.drafts.some((d) => d.kind === "landing" && d.mindId === mind.id)).toBe(true);
 
-    // Compare landed Note block-for-block against a propose_changes insertion of the exact same Markdown.
-    const referenceMind = await env.core.createMind({ title: "Summary", folderId: env.folder.id });
-    const desktop = await env.core.connectAgent({
-      name: "Desktop",
-      client: "claude-desktop",
-      folderIds: [ALL_SHARED_ID],
-      propose: true,
-    });
-    const desktopAgent = (await connectLegacyAgent(desktop.launch)) as unknown as Agent;
-    try {
+    // Compare landed Note block-for-block, pending count, and one-request grouping against a
+    // conversation propose_changes insertion of the exact same Markdown.
+    const refEnv = await setupEnv(async (agent, request) => {
+      const targetId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       structured(
-        await desktopAgent.callTool({
+        await agent.callTool({
           name: "propose_changes",
           arguments: {
-            mindId: referenceMind.id,
+            mindId: targetId,
             changes: [{ paragraph: "¶0+", text: richMarkdown }],
           },
         }),
       );
-    } finally {
-      await desktopAgent.close?.();
-    }
+      return { kind: "finished", reply: "" };
+    });
+    const referenceMind = await refEnv.core.createMind({
+      title: "Summary",
+      folderId: refEnv.folder.id,
+    });
+    const refEnd = await refEnv.waitEnd(
+      await refEnv.core.askInNote({
+        mindId: referenceMind.id,
+        pairingId: refEnv.pairing.id,
+        words: "Write a detailed summary into this note.",
+      }),
+    );
+    expect(refEnd.state).toBe("landed");
 
     const streamedNote = await readNoteText(env.core, mind.id);
-    const proposedNote = await readNoteText(env.core, referenceMind.id);
+    const proposedNote = await readNoteText(refEnv.core, referenceMind.id);
     expect(streamedNote.json).toEqual(proposedNote.json);
+    expect(streamedNote.pendingCount).toBe(proposedNote.pendingCount);
+    expect(streamedNote.pendingCount).toBeGreaterThan(0);
+    expect(streamedNote.requestCount).toBe(1);
+    expect(proposedNote.requestCount).toBe(1);
+    expect(
+      ended.applied.map((a) => ({ added: a.added, changed: a.changed, tables: a.tables })),
+    ).toEqual(
+      refEnd.applied.map((a) => ({ added: a.added, changed: a.changed, tables: a.tables })),
+    );
     expect(streamedNote.blocks.map((b) => b.type)).toEqual([
       "heading",
       "paragraph",
@@ -1002,5 +1017,339 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     await checkDone;
     expect(sealedTools.length).toBeGreaterThan(0);
     expect(sealedTools).not.toContain("start_writing");
+  });
+
+  // protects=with conversationFiles off, the answered branch keeps main's exact reply expression across all 5 empty/failed/endedBy cases and the 2 equal cases (#4392); fails_when=partial streamed words leak into an answered turn's reply with the switch off
+  it("keeps switch-off answered replies identical to main across empty, failed, endedBy, and normal turns", async () => {
+    const cases: {
+      name: string;
+      said: string | null;
+      answeredEnd: RunEnd;
+      expectedReply: string;
+    }[] = [
+      {
+        name: "finished empty after partial said",
+        said: "Partial draft words",
+        answeredEnd: { kind: "finished", reply: "" },
+        expectedReply: "",
+      },
+      {
+        name: "finished whitespace after partial said",
+        said: "Partial draft words",
+        answeredEnd: { kind: "finished", reply: "   " },
+        expectedReply: "",
+      },
+      {
+        name: "failed other after partial said",
+        said: "Partial draft words",
+        answeredEnd: { kind: "failed", reason: "other" },
+        expectedReply: "",
+      },
+      {
+        name: "failed plan-limit after partial said",
+        said: "Partial draft words",
+        answeredEnd: { kind: "failed", reason: "plan-limit" },
+        expectedReply: "",
+      },
+      {
+        name: "finished with endedBy after partial said",
+        said: "Partial draft words",
+        answeredEnd: { kind: "finished", reply: "", endedBy: "timeout" },
+        expectedReply: "",
+      },
+      {
+        name: "no words said and finished empty",
+        said: null,
+        answeredEnd: { kind: "finished", reply: "" },
+        expectedReply: "",
+      },
+      {
+        name: "finished with words",
+        said: "Partial draft words",
+        answeredEnd: { kind: "finished", reply: "  Final answer.  " },
+        expectedReply: "Final answer.",
+      },
+    ];
+
+    for (const tc of cases) {
+      const ready = gate();
+      const gotFollowup = gate();
+      let followupId = "";
+      const env = await setupEnv(
+        async (_agent, request) => {
+          request.own?.meanwhile?.(
+            (id) => {
+              followupId = id;
+              gotFollowup.reached();
+            },
+            () => false,
+          );
+          if (tc.said !== null) request.progress?.({ kind: "said", text: tc.said });
+          ready.reached();
+          await gotFollowup.at;
+          request.progress?.({ kind: "answered", end: tc.answeredEnd });
+          request.progress?.({ kind: "taken", id: followupId });
+          return { kind: "finished", reply: "Follow-up reply." };
+        },
+        { conversationFiles: false, client: "claude-code" },
+      );
+
+      const mind = await env.core.createMind({ title: tc.name, folderId: env.folder.id });
+      const first = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "First request",
+      });
+      await ready.at;
+      const second = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        conversationId: first.kind === "started" ? first.conversationId : undefined,
+        words: "Second request",
+      });
+      if (second.kind === "sent") {
+        await env.core.sendNowInNote(second.conversationId, second.turnId);
+      }
+      const firstEnd = await env.waitEnd(first);
+      const secondEnd = await env.waitEnd(second);
+      expect(firstEnd.reply, tc.name).toBe(tc.expectedReply);
+      expect(secondEnd.reply, tc.name).toBe("Follow-up reply.");
+    }
+  });
+
+  // protects=when a follow-up request is taken mid-writing without a preceding answered event, the first writing lands whole under request 1, clears its drawing, and request 2 starts clean (with or without its own writing) (#4392); fails_when=writing is dropped, drawing lingers into request 2, or both drawings overlap
+  it("lands active writing cleanly when steered by taken mid-writing, with and without a second writing", async () => {
+    for (const secondWrites of [false, true]) {
+      const midWrite = gate();
+      const gotFollowup = gate();
+      let followupId = "";
+      const env = await setupEnv(
+        async (agent, request) => {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          request.own?.meanwhile?.(
+            (id) => {
+              followupId = id;
+              gotFollowup.reached();
+            },
+            () => false,
+          );
+          structured(
+            await agent.callTool({
+              name: "start_writing",
+              arguments: { mindId, paragraph: "¶0+" },
+            }),
+          );
+          request.progress?.({ kind: "said", text: "First request streamed paragraph." });
+          midWrite.reached();
+          await gotFollowup.at;
+          // Steer directly via `taken` with no preceding `answered` event.
+          request.progress?.({ kind: "taken", id: followupId });
+          if (secondWrites) {
+            const read = structured<{ version: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+            );
+            structured(
+              await agent.callTool({
+                name: "start_writing",
+                arguments: { mindId, paragraph: "¶end+", version: read.version },
+              }),
+            );
+            request.progress?.({ kind: "said", text: "Second request streamed paragraph." });
+            return { kind: "finished", reply: "Second request streamed paragraph." };
+          }
+          return { kind: "finished", reply: "Follow-up answered without writing." };
+        },
+        { conversationFiles: true, client: "claude-code" },
+      );
+
+      const mind = await env.core.createMind({
+        title: secondWrites ? "Taken two writes" : "Taken one write",
+        folderId: env.folder.id,
+      });
+      const first = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Write first part",
+      });
+      await midWrite.at;
+      expect((await env.core.noteDrafts()).length).toBe(1);
+      const second = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        conversationId: first.kind === "started" ? first.conversationId : undefined,
+        words: secondWrites ? "Write second part" : "Just answer me",
+      });
+      if (second.kind === "sent") {
+        await env.core.sendNowInNote(second.conversationId, second.turnId);
+      }
+
+      const firstEnd = await env.waitEnd(first);
+      const secondEnd = await env.waitEnd(second);
+      expect(firstEnd.state).toBe("landed");
+      expect(firstEnd.applied.length).toBeGreaterThan(0);
+      expect(firstEnd.reply).toBe("");
+      expect(secondEnd.state).toBe("landed");
+      expect(await env.core.noteDrafts()).toEqual([]);
+
+      const noteState = await readNoteText(env.core, mind.id);
+      const texts = noteState.blocks.map((b) => b.text);
+      expect(texts).toContain("First request streamed paragraph.");
+      if (secondWrites) {
+        expect(secondEnd.applied.length).toBeGreaterThan(0);
+        expect(secondEnd.reply).toBe("");
+        expect(texts).toContain("Second request streamed paragraph.");
+        const landingCount = env.drafts.filter((d) => d.kind === "landing").length;
+        expect(landingCount).toBe(2);
+      } else {
+        expect(secondEnd.reply).toBe("Follow-up answered without writing.");
+      }
+    }
+  });
+
+  // protects=when landing is refused because the User edited the Note mid-writing or the writing exceeds 100,000 characters, the written text becomes the request's reply under a plain notice in EN/zh-CN, the request ends landed, the drawing clears, and the Note stays untouched (#4392); fails_when=text is lost, request fails, or Note is modified
+  it("falls back to reply with plain EN/zh-CN notice when Note changes mid-writing or writing exceeds 100,000 chars", async () => {
+    // 1. User edits above the place mid-writing (English and Simplified Chinese).
+    for (const lang of ["en", "zh-CN"] as const) {
+      const midStream = gate();
+      const edited = gate();
+      let startToolDescription = "";
+      const writtenText = "## Preserved Summary\n\nEvery word of this writing must survive.";
+      const env = await setupEnv(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        const tools = (await agent.listTools()).tools;
+        startToolDescription =
+          tools.find((tool) => tool.name === "start_writing")?.description ?? "";
+        const read = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        structured(
+          await agent.callTool({
+            name: "start_writing",
+            arguments: { mindId, paragraph: "¶1+", version: read.version },
+          }),
+        );
+        request.progress?.({ kind: "said", text: writtenText });
+        midStream.reached();
+        await edited.shut;
+        return { kind: "finished", reply: writtenText };
+      });
+      await env.core.updateSettings({ user: { language: lang } });
+
+      const mind = await env.core.createMind({
+        title: "Edited mid-write",
+        folderId: env.folder.id,
+      });
+      const client = await connectToMind(env.core, mind.id);
+      await writeMind(client, [note("Original first paragraph.")]);
+      await client.settled();
+
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Add a summary after paragraph 1",
+      });
+      await midStream.at;
+      // User edits paragraph 1 while the AI is writing.
+      await writeMind(client, [note("User edited first paragraph.")]);
+      await client.settled();
+      edited.open();
+
+      const end = await env.waitEnd(start);
+      client.doc.destroy();
+
+      expect(startToolDescription).toContain("100,000");
+      expect(end.state).toBe("landed");
+      expect(end.problem).toBeNull();
+      expect(end.applied).toEqual([]);
+      expect(end.reply).toContain(writtenText);
+      expect(end.reply).toContain(
+        lang === "en"
+          ? "Could not place this in the note because the note changed"
+          : "写入期间笔记内容已变动，无法直接放入笔记",
+      );
+      expect(await env.core.noteDrafts()).toEqual([]);
+      expect(env.drafts.some((d) => d.kind === "clear")).toBe(true);
+      const after = await readNoteText(env.core, mind.id);
+      expect(after.blocks.map((b) => b.text)).toEqual(["User edited first paragraph."]);
+    }
+
+    // 2. Writing over 100,000 characters.
+    const hugeWriting = "A".repeat(100_050);
+    const longEnv = await setupEnv(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      structured(
+        await agent.callTool({
+          name: "start_writing",
+          arguments: { mindId, paragraph: "¶1+", version: read.version },
+        }),
+      );
+      request.progress?.({ kind: "said", text: hugeWriting });
+      return { kind: "finished", reply: hugeWriting };
+    });
+    const longMind = await longEnv.core.createMind({
+      title: "Too long write",
+      folderId: longEnv.folder.id,
+    });
+    const longClient = await connectToMind(longEnv.core, longMind.id);
+    await writeMind(longClient, [note("Keep this paragraph intact.")]);
+    await longClient.settled();
+    longClient.doc.destroy();
+
+    const longEnd = await longEnv.waitEnd(
+      await longEnv.core.askInNote({
+        mindId: longMind.id,
+        pairingId: longEnv.pairing.id,
+        words: "Write a huge summary",
+      }),
+    );
+    expect(longEnd.state).toBe("landed");
+    expect(longEnd.problem).toBeNull();
+    expect(longEnd.applied).toEqual([]);
+    expect(longEnd.reply).toContain("Could not place this in the note because it is too long");
+    expect(longEnd.reply).toContain(hugeWriting);
+    expect(await longEnv.core.noteDrafts()).toEqual([]);
+    const afterLong = await readNoteText(longEnv.core, longMind.id);
+    expect(afterLong.blocks.map((b) => b.text)).toEqual(["Keep this paragraph intact."]);
+  });
+
+  // protects=when a program's final reply joins text before or after the streamed writing (e.g. Claude Code replies.join), the written run is stripped while surrounding prose is preserved (#4392); fails_when=joined final reply repeats the written Markdown
+  it("strips the written run from a joined final reply while keeping surrounding words", async () => {
+    const written = "## Findings\n\nFerries carried 212,000 passengers.";
+    const env = await setupEnv(
+      async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        request.progress?.({ kind: "said", text: "Checked the harbour log." });
+        structured(
+          await agent.callTool({
+            name: "start_writing",
+            arguments: { mindId, paragraph: "¶0+" },
+          }),
+        );
+        request.progress?.({ kind: "said", text: written });
+        return {
+          kind: "finished",
+          reply: `Checked the harbour log.\n\n${written}\n\nLet me know if you want a breakdown by month.`,
+        };
+      },
+      { conversationFiles: true, client: "claude-code" },
+    );
+
+    const mind = await env.core.createMind({ title: "Joined reply", folderId: env.folder.id });
+    const end = await env.waitEnd(
+      await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairing.id,
+        words: "Summarise the harbour log",
+      }),
+    );
+    expect(end.state).toBe("landed");
+    expect(end.applied.length).toBeGreaterThan(0);
+    expect(end.reply).toBe(
+      "Checked the harbour log.\n\nLet me know if you want a breakdown by month.",
+    );
+    expect(end.reply).not.toContain("Ferries carried 212,000 passengers.");
   });
 });

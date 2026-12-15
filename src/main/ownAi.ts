@@ -1124,6 +1124,7 @@ export function createOwnAi({
         ...(request.model && { model: request.model }),
         ...(request.modes && { modes: request.modes }),
         ...(request.listModels && { listModels: true }),
+        ...(request.conversationFiles && { filesMode: true }),
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
         signal,

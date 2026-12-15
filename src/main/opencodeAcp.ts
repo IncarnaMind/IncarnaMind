@@ -22,7 +22,6 @@ import {
   type AcpSealedCheckRun,
   defaultAcpFailure,
   deleteAcpSessions,
-  missingAcpSession,
   runAcpConversation,
   runAcpSealedCheck,
   sweepAcpRuns,
@@ -53,34 +52,20 @@ import {
   questionOfOpenCode,
   refusalOfOpenCode,
 } from "./opencodeAsks";
-import { createOpenCodeHelpers } from "./opencodeHelpers";
+import {
+  createOpenCodeHelpers,
+  isMissingOpenCodeSession,
+  isOpenCodeResultTruncated,
+} from "./opencodeHelpers";
 import { OPENCODE_INSTRUCTIONS } from "./opencodeInstructions";
+
+export { isMissingOpenCodeSession, isOpenCodeResultTruncated };
 
 const SERVER = "incarnamind_note";
 const RUN_FOLDER_PREFIX = "incarnamind-opencode-";
 const RUN_MARK = ".incarnamind-opencode-run";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
-
-/** OpenCode's `ToolOutput.truncate` trailing notice on a cut tool result (#4043). */
-const OPENCODE_TRUNCATION_MARKER =
-  /(?:^|\n)\[showing [^\n\]]+; (?:full output saved to [^\]]+|output couldn't be saved: [^\]]+)\]\s*$/;
-
-/**
- * Whether an ACP `tool_call_update` for one of IncarnaMind's own Tools shows OpenCode truncated
- * the result (`rawOutput.metadata.truncated === true` or its trailing `[showing N lines of M; ...]`
- * notice; #4043).
- */
-export function isOpenCodeResultTruncated(toolCall: Record<string, unknown>): boolean {
-  if (object(object(toolCall.rawOutput).metadata).truncated === true) return true;
-  if (!Array.isArray(toolCall.content)) return false;
-  for (const part of toolCall.content) {
-    const entry = object(part);
-    const body = entry.type === "content" ? text(object(entry.content).text) : text(entry.text);
-    if (body !== "" && OPENCODE_TRUNCATION_MARKER.test(body)) return true;
-  }
-  return false;
-}
 
 /** Removes OpenCode run scratch folders (holding per-run `0o600` grant tokens) whose app is gone (#3966). */
 export const sweepOpenCodeRuns = (folder = tmpdir()): Promise<void> =>
@@ -93,23 +78,11 @@ function classifyOpenCodeError(error: unknown): OwnAiFailure {
   return defaultAcpFailure(error);
 }
 
-/**
- * OpenCode-specific missing-session fallback (#4049): matches `-32002` or OpenCode's wording
- * identifying the requested session as missing (such as `-32602 "Invalid params: session not found:
- * ses_..."`), while never swallowing service errors like `"No session database connection is available"`.
- */
-export function isMissingOpenCodeSession(error: unknown): boolean {
-  if (missingAcpSession(error)) return true;
-  const { code, message } = object(error);
-  if (code === -32601 || typeof message !== "string") return false;
-  return /(?:session(?:\s+\S+)?\s+not found|not found:\s*session|unknown session|\bno such session\b|\bno session\s+(?:found|for|with)\b|^no session$)/i.test(
-    message.trim(),
-  );
-}
-
 export interface OpenCodeConversation extends AcpConversationRun {
   /** Override per-run `tool_output` limits (`OPENCODE_TOOL_OUTPUT` by default; `null` omits it). */
   toolOutput?: Readonly<{ max_bytes: number; max_lines: number }> | null;
+  /** True when conversation-files mode exposes `start_writing` (#4392). */
+  filesMode?: boolean;
   /**
    * Optional cached permission inspector (so `debug agents --standalone` runs once when a
    * conversation opens or resumes rather than before every turn). Receives the merged
@@ -227,6 +200,7 @@ async function prepareOpenCodeRun(
       instructionsFile,
       mcpServer,
       toolOutput,
+      run.filesMode === true,
     );
     if (mergedConfig.kind === "invalid") {
       await cleanup();

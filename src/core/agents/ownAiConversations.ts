@@ -3571,6 +3571,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     // Requests whose AI took a later one while a call of theirs still ran, and their ends.
     const closingLater = new Set<Taken>();
+    const pendingTakeEnds = new Set<Promise<void>>();
     const closeLater = (of: Taken) => {
       const end = of.closing;
       of.closing = null;
@@ -3586,9 +3587,36 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (at === -1) return;
       const before = current;
       if (before) {
-        const end = () => close(before, outcomeOf(before, { kind: "finished", reply: "" }), "");
-        // A call it started still running ends it once it has told what it did.
-        if (before.calls > 0) {
+        const finishingBefore = replyWriting.hasActiveOrPending(before)
+          ? replyWriting.finishOnTurnEnd(
+              before,
+              { kind: "finished", reply: "" },
+              signal.aborted || Boolean(lost),
+            )
+          : null;
+        const end = () => {
+          const syntheticEnd: OwnAiEnd = { kind: "finished", reply: "" };
+          if (!replyWriting.usedBy(before)) {
+            close(before, outcomeOf(before, syntheticEnd), "");
+            return;
+          }
+          const outcome = answeredOf(before, replyWriting.effectiveEnd(before, syntheticEnd));
+          close(
+            before,
+            outcome,
+            replyWriting.resolveReply(before, syntheticEnd, outcome.state, outcome.problem),
+          );
+        };
+        if (finishingBefore) {
+          const done = finishingBefore.finally(() => {
+            pendingTakeEnds.delete(done);
+            if (before.calls > 0) {
+              before.closing = end;
+              closingLater.add(before);
+            } else end();
+          });
+          pendingTakeEnds.add(done);
+        } else if (before.calls > 0) {
           before.closing = end;
           closingLater.add(before);
         } else end();
@@ -3733,6 +3761,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       keepsDoing,
       hasActiveOwn,
       tellWorking,
+      t: (key, params) => translate(uiLanguage(), key, params),
       onLandError: (error) => {
         options.log.warn("agents.ownAiConversation.replyWriteFailed", {
           conversationId: conversation.id,
@@ -3785,11 +3814,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const closing = current;
         if (closing) {
           const finish = () => {
-            const outcome = answeredOf(closing, replyWriting.effectiveEnd(closing, answered));
+            const usedWriting = replyWriting.usedBy(closing);
+            const outcome = answeredOf(
+              closing,
+              usedWriting ? replyWriting.effectiveEnd(closing, answered) : answered,
+            );
+            const reply = usedWriting
+              ? replyWriting.resolveReply(closing, answered, outcome.state, outcome.problem)
+              : answered.kind === "finished"
+                ? answered.reply.trim()
+                : "";
             close(
               closing,
               outcome,
-              replyWriting.resolveReply(closing, answered, outcome.state, outcome.problem),
+              reply,
               answered.kind === "finished" && answered.endedAtAsk === true,
               answered.kind === "finished" ? answered.newest : undefined,
             );
@@ -4961,6 +4999,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               ...(grant.waitForToolsListed && { waitForToolsListed: grant.waitForToolsListed }),
               ...(grant.toolsAlive && { toolsAlive: grant.toolsAlive }),
               tools: "all",
+              ...(options.conversationFiles && { conversationFiles: true }),
               own: { ask: trace ? traceQuestion(trace, ask) : ask, meanwhile },
               ...(trace && { trace }),
               instructions: turnFiles.instructions(),
@@ -5100,6 +5139,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (current && end) {
           await replyWriting.finishOnTurnEnd(current, end, signal.aborted || Boolean(lost));
         }
+        await replyWriting.waitAllPending();
+        if (pendingTakeEnds.size > 0) await Promise.all(pendingTakeEnds);
       }
     } finally {
       if (!signal.aborted && !lost && current && current.lastToldReply === "") {
@@ -5171,12 +5212,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // conversation again on that.
     const neverTaken = unsent();
     if (current) {
+      const usedWriting = replyWriting.usedBy(current);
       const outcome = lost
         ? ({ state: "failed", problem: lost } as const)
         : signal.aborted && !(finalEnd.kind === "finished" && finalEnd.backgroundStopped)
           ? ({ state: "stopped", problem: null } as const)
-          : answeredOf(current, replyWriting.effectiveEnd(current, finalEnd));
-      const reply = replyWriting.resolveReply(current, finalEnd, outcome.state, outcome.problem);
+          : answeredOf(
+              current,
+              usedWriting ? replyWriting.effectiveEnd(current, finalEnd) : finalEnd,
+            );
+      const reply = usedWriting
+        ? replyWriting.resolveReply(current, finalEnd, outcome.state, outcome.problem)
+        : finalEnd.kind === "finished"
+          ? finalEnd.reply.trim() || (outcome.state !== "landed" ? current.written.trim() : "")
+          : outcome.problem === "read-only"
+            ? ""
+            : current.written.trim();
       close(
         current,
         outcome,
