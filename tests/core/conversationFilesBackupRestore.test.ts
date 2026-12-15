@@ -39,7 +39,11 @@ import {
   createHostConversationFilesAdapters,
 } from "../../src/main/conversationFiles";
 import { MAX_UNSAFE_RECORD_SKIPS } from "../../src/main/conversationFilesEvict";
-import { MANIFEST_FILE, type ManifestData } from "../../src/main/conversationFilesIo";
+import {
+  MANIFEST_FILE,
+  type ManifestData,
+  parseManifest,
+} from "../../src/main/conversationFilesIo";
 import {
   removeVerifiedSubfolder,
   verifyManifestOwnsDirWithIds,
@@ -565,5 +569,89 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     await symlink(victim, join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Data.txt"));
     expect(await removeVerifiedSubfolder(convDir, verified)).toBe("skipped");
     expect(await readFile(victim, "utf8")).toBe("Victim untouched\n");
+  });
+
+  it("keeps unknown manifest fields (such as bindings from another feature) across parseManifest and store.sync rewrites, while still verifying ownership", async () => {
+    const base = await makeTempDir("im-4392-unknown-manifest-fields-");
+    const root = join(base, "conversations");
+    const stateFile = join(base, "state.json");
+    await mkdir(root, { recursive: true });
+
+    const store = createConversationFilesStore({
+      folderOf: (key) => join(root, key),
+      conversationsRoot: () => root,
+      stateFile,
+    });
+    await store.sync(
+      "conv-ext",
+      [sampleItem("Docs/Keep.txt", "Keep content\n")],
+      `${CONVERSATION_INDEX_HEADER}\n`,
+      undefined,
+      1_000,
+    );
+
+    // Inject unknown top-level fields (e.g. bindings from another PR) and an unknown per-file field.
+    const manifestPath = join(root, "conv-ext", MANIFEST_FILE);
+    const existing = JSON.parse(await readFile(manifestPath, "utf8")) as ManifestData;
+    const withUnknown: Record<string, unknown> = {
+      ...existing,
+      bindings: { "Docs/Keep.txt": { docId: "doc-1", version: 3 } },
+      futureFlag: true,
+      files: {
+        ...existing.files,
+        "Docs/Keep.txt": { ...existing.files["Docs/Keep.txt"], extraEntryField: "preserve-me" },
+      },
+    };
+    const rawWithProto = JSON.stringify(withUnknown).replace(
+      "{",
+      '{"__proto__":{"polluted":true},',
+    );
+    await writeFile(manifestPath, rawWithProto, "utf8");
+
+    // parseManifest keeps unknown fields and ignores __proto__.
+    const parsed = parseManifest(rawWithProto);
+    expect(parsed).not.toBeNull();
+    if (!parsed) return;
+    expect(parsed.bindings).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
+    expect(parsed.futureFlag).toBe(true);
+    expect(parsed.files["Docs/Keep.txt"]?.extraEntryField).toBe("preserve-me");
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+    expect(Object.hasOwn(parsed, "__proto__")).toBe(false);
+
+    // Ownership verification still succeeds when unknown fields are present.
+    expect(await verifyManifestOwnsDirWithIds(join(root, "conv-ext"), parsed)).not.toBeNull();
+
+    // Rewriting the manifest via store.sync (adding a second file -> dirty=true) preserves unknown fields.
+    await store.sync(
+      "conv-ext",
+      [
+        sampleItem("Docs/Keep.txt", "Keep content\n"),
+        sampleItem("Docs/Added.txt", "Added content\n"),
+      ],
+      `${CONVERSATION_INDEX_HEADER}\n`,
+      undefined,
+      2_000,
+    );
+    const rewritten = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+    expect(rewritten.bindings).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
+    expect(rewritten.futureFlag).toBe(true);
+    const rewrittenFiles = rewritten.files as Record<string, Record<string, unknown>>;
+    expect(rewrittenFiles["Docs/Keep.txt"]?.extraEntryField).toBe("preserve-me");
+    expect(rewrittenFiles["Docs/Added.txt"]?.sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // A second rewrite modifying an existing file still preserves top-level unknown fields.
+    await store.sync(
+      "conv-ext",
+      [sampleItem("Docs/Keep.txt", "Updated content\n")],
+      `${CONVERSATION_INDEX_HEADER}\n`,
+      undefined,
+      3_000,
+    );
+    const rewrittenAgain = JSON.parse(await readFile(manifestPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(rewrittenAgain.bindings).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
+    expect(rewrittenAgain.futureFlag).toBe(true);
   });
 });
