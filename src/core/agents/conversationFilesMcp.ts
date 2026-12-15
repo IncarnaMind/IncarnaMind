@@ -28,13 +28,19 @@ export function installWithheldToolDispatch(
   registered: ReadonlyMap<string, RegisteredToolDispatchEntry>,
   access: {
     readonly withheldToolRefusal?: (name: string) => string | null;
-    readonly beforeMcpToolCall?: () => Promise<void>;
+    readonly beforeMcpToolCall?: (tool?: string) => Promise<void>;
   },
   refused: (error: unknown) => CallToolResult,
 ): void {
   server.server.setRequestHandler("tools/call", async (request, ctx) => {
-    if (access.beforeMcpToolCall) await access.beforeMcpToolCall();
     const name = request.params.name;
+    if (access.beforeMcpToolCall) {
+      try {
+        await access.beforeMcpToolCall(name);
+      } catch (error) {
+        return refused(error);
+      }
+    }
     const message = access.withheldToolRefusal?.(name);
     if (typeof message === "string") {
       return refused(new AgentRefusedError("off", message));

@@ -3776,6 +3776,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       resolveTarget: (targetMindId, version) =>
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
       isStopped: () => signal.aborted || over || lost !== null,
+      signal,
       hasLanded: landedIn,
       keepsDoing,
       hasActiveOwn,
@@ -4006,11 +4007,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (step.kind === "said") {
         if (step.delta !== undefined && replyWriting.isActive(now)) {
-          if (step.delta !== "") replyWriting.onSaid(now, step.text, step.delta);
+          if (step.delta !== "") replyWriting.onSaid(now, step.text, step.delta, step.partId);
           return;
         }
         if (!hasNonWhitespace(step.text)) return;
-        if (replyWriting.onSaid(now, step.text, step.delta)) return;
+        if (replyWriting.onSaid(now, step.text, step.delta, step.partId)) return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
