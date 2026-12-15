@@ -9,8 +9,10 @@ const { inFlightFs, workerState } = vi.hoisted(() => ({
   inFlightFs: new Set<Promise<unknown>>(),
   workerState: {
     adds: [] as { root: string; armedAt: number }[],
+    spawns: [] as number[],
+    liveWorker: null as FakeWatchWorker | null,
+    autoArm: true,
     crashForRoot: (_root: string): Error | null => null,
-    spawnCount: 0,
   },
 }));
 
@@ -35,26 +37,32 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 class FakeWatchWorker extends EventEmitter {
-  private ended = false;
+  ended = false;
+  readonly added = new Map<number, string>();
 
   postMessage(request: WatchWorkerRequest): void {
     if (this.ended) return;
     if ("close" in request) {
       this.ended = true;
+      if (workerState.liveWorker === this) workerState.liveWorker = null;
       this.emit("exit", 0);
       return;
     }
-    if (request.kind === "remove") return;
+    if (request.kind === "remove") {
+      this.added.delete(request.id);
+      return;
+    }
+    this.added.set(request.id, request.root);
     workerState.adds.push({ root: request.root, armedAt: Date.now() });
     const crash = workerState.crashForRoot(request.root);
     if (crash) {
       queueMicrotask(() => {
         if (this.ended) return;
-        this.ended = true;
-        this.emit("error", crash);
+        this.crash(crash);
       });
       return;
     }
+    if (!workerState.autoArm) return;
     const armed: WatchWorkerMessage = {
       kind: "armed",
       id: request.id,
@@ -66,6 +74,23 @@ class FakeWatchWorker extends EventEmitter {
     });
   }
 
+  emitArmed(id: number, root: string): void {
+    if (this.ended) return;
+    const armed: WatchWorkerMessage = {
+      kind: "armed",
+      id,
+      roots: [resolve(root)],
+    };
+    this.emit("message", armed);
+  }
+
+  crash(error: Error): void {
+    if (this.ended) return;
+    this.ended = true;
+    if (workerState.liveWorker === this) workerState.liveWorker = null;
+    this.emit("error", error);
+  }
+
   unref(): void {
     // No-op in fake worker.
   }
@@ -73,6 +98,7 @@ class FakeWatchWorker extends EventEmitter {
   terminate(): Promise<number> {
     if (!this.ended) {
       this.ended = true;
+      if (workerState.liveWorker === this) workerState.liveWorker = null;
       this.emit("exit", 0);
     }
     return Promise.resolve(0);
@@ -81,11 +107,14 @@ class FakeWatchWorker extends EventEmitter {
 
 vi.mock("../../src/core/documents/watchWorker?nodeWorker", () => ({
   default: () => {
-    workerState.spawnCount += 1;
-    return new FakeWatchWorker();
+    workerState.spawns.push(Date.now());
+    const worker = new FakeWatchWorker();
+    workerState.liveWorker = worker;
+    return worker;
   },
 }));
 
+import { openOsWatch } from "../../src/core/documents/osWatch";
 import { createResilientOsWatch } from "../../src/core/documents/osWatchRetry";
 
 const tempDirs: string[] = [];
@@ -105,6 +134,13 @@ async function rootIdOf(dir: string): Promise<string> {
   return `${info.dev}:${info.ino}`;
 }
 
+function watchError(code: string, path?: string): NodeJS.ErrnoException {
+  const err = new Error(`watch failed (${code})`) as NodeJS.ErrnoException;
+  err.code = code;
+  if (path !== undefined) err.path = path;
+  return err;
+}
+
 const nextImmediate = () => new Promise<void>((resolveImmediate) => setImmediate(resolveImmediate));
 
 async function flushWork(): Promise<void> {
@@ -116,11 +152,38 @@ async function flushWork(): Promise<void> {
   throw new Error(`Timed out waiting for ${inFlightFs.size} fs probe(s) to settle`);
 }
 
+function makeWatch(root: string, unreadable: string[]) {
+  return createResilientOsWatch({
+    root,
+    recursive: true,
+    settleMs: 300,
+    isClosed: () => false,
+    isKnownUnreadable: () => false,
+    onEvent: () => undefined,
+    onUnreadable: (code) => unreadable.push(code),
+    onProbeGone: () => undefined,
+    onProbeUnreadable: () => undefined,
+  });
+}
+
+function maxSpawnsInWindow(spawns: readonly number[], windowMs: number): number {
+  let max = 0;
+  let left = 0;
+  for (let right = 0; right < spawns.length; right += 1) {
+    const rightAt = spawns[right] ?? 0;
+    while ((spawns[left] ?? 0) < rightAt - windowMs) left += 1;
+    max = Math.max(max, right - left + 1);
+  }
+  return max;
+}
+
 afterEach(async () => {
   vi.useRealTimers();
   workerState.adds = [];
+  workerState.spawns = [];
+  workerState.liveWorker = null;
+  workerState.autoArm = true;
   workerState.crashForRoot = () => null;
-  workerState.spawnCount = 0;
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (!dir) continue;
@@ -130,101 +193,299 @@ afterEach(async () => {
 
 let nextBaseTime = 1_000_000;
 
+function startFakeClock(): number {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const baseTime = nextBaseTime;
+  nextBaseTime += 10_000_000;
+  vi.setSystemTime(baseTime);
+  return baseTime;
+}
+
 describe.skipIf(process.platform === "win32")(
-  "shared watch worker drops healthy sibling only to re-arm it at once (#4407)",
+  "shared watch worker blame and respawn limit (#4407)",
   () => {
-    // protects=when a faulting folder ends the real shared watch worker repeatedly (including past MAX_RESPAWNS_IN_WINDOW), osWatch notifies the healthy sibling via onDropped so it re-arms at every fault time with no backoff while only the faulting folder backs off (#4407); fails_when=osWatch falls through to onError on every active folder and backs off healthy siblings
-    test.each([
-      { name: "path-attributed worker crash", attachPath: true },
+    // protects=real-shape watch worker end after every folder reported watching: only a path inside a root blames that folder and re-arms healthy folders at once; no path or a path outside every root blames nobody so every folder backs off together (#4407); fails_when=unattributed end re-arms one folder or path-attributed end backs off healthy siblings
+    test("after all folders report watching, only a path inside one root blames that folder; no path or an outside path backs off all together", async () => {
+      const healthyRoot = await makeTempDir("all-armed-healthy");
+      const faultyRoot = await makeTempDir("all-armed-faulty");
+      const outsideRoot = await makeTempDir("all-armed-outside");
+      const healthyId = await rootIdOf(healthyRoot);
+      const faultyId = await rootIdOf(faultyRoot);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+      // 1. Named path inside faultyRoot after all folders reported armed: only faulty backs off.
       {
-        name: "unattributed worker crash while healthy folder is already armed",
-        attachPath: false,
-      },
-    ])(
-      "healthy folder stays at fault times across respawn-window exhaustion ($name)",
-      async ({ attachPath }) => {
-        const healthyRoot = await makeTempDir("healthy");
-        const faultyRoot = await makeTempDir("faulty");
-        const healthyRootId = await rootIdOf(healthyRoot);
-        const faultyRootId = await rootIdOf(faultyRoot);
-
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-        const baseTime = nextBaseTime;
-        nextBaseTime += 1_000_000;
-        vi.setSystemTime(baseTime);
-
-        workerState.crashForRoot = (root) => {
-          if (root !== faultyRoot) return null;
-          const err = new Error("watch failed (ENOSPC)") as NodeJS.ErrnoException;
-          err.code = "ENOSPC";
-          if (attachPath) err.path = faultyRoot;
-          return err;
-        };
-
-        const healthyUnreadable: string[] = [];
-        const faultyUnreadable: string[] = [];
-        const healthyWatch = createResilientOsWatch({
-          root: healthyRoot,
-          recursive: true,
-          settleMs: 300,
-          isClosed: () => false,
-          isKnownUnreadable: () => false,
-          onEvent: () => undefined,
-          onUnreadable: (code) => healthyUnreadable.push(code),
-          onProbeGone: () => undefined,
-          onProbeUnreadable: () => undefined,
-        });
-        const faultyWatch = createResilientOsWatch({
-          root: faultyRoot,
-          recursive: true,
-          settleMs: 300,
-          isClosed: () => false,
-          isKnownUnreadable: () => false,
-          onEvent: () => undefined,
-          onUnreadable: (code) => faultyUnreadable.push(code),
-          onProbeGone: () => undefined,
-          onProbeUnreadable: () => undefined,
-        });
-
+        const base = startFakeClock();
+        const healthyErrors: string[] = [];
+        const faultyErrors: string[] = [];
+        const healthy = makeWatch(healthyRoot, healthyErrors);
+        const faulty = makeWatch(faultyRoot, faultyErrors);
         try {
-          healthyWatch.arm(healthyRootId);
+          healthy.arm(healthyId);
+          faulty.arm(faultyId);
           await flushWork();
-          faultyWatch.arm(faultyRootId);
+          const worker = workerState.liveWorker;
+          expect(worker?.added.size).toBe(2);
+
+          worker?.crash(watchError("ENOSPC", join(faultyRoot, "sub")));
           await flushWork();
 
-          expect(healthyWatch.isActive()).toBe(true);
-          expect(faultyWatch.isActive()).toBe(false);
-
-          for (let sec = 1; sec <= 190; sec += 1) {
-            await vi.advanceTimersByTimeAsync(1_000);
-            await flushWork();
-            healthyWatch.onCleanSweep(healthyRootId);
-            faultyWatch.onCleanSweep(faultyRootId);
-            await flushWork();
-            expect(healthyWatch.isActive()).toBe(true);
-          }
-
-          const faultyArmTimes = workerState.adds
-            .filter((entry) => entry.root === faultyRoot)
-            .map((entry) => entry.armedAt - baseTime);
-          const healthyArmTimes = workerState.adds
-            .filter((entry) => entry.root === healthyRoot)
-            .map((entry) => entry.armedAt - baseTime);
-
-          expect(faultyArmTimes).toEqual([
-            0, 1_000, 3_000, 7_000, 15_000, 31_000, 63_000, 123_000, 183_000,
-          ]);
-          // Initial arm at 0, then an immediate re-arm at every fault time including t=7_000 (4th crash in 10 s).
-          expect(healthyArmTimes).toEqual([0, ...faultyArmTimes]);
-          expect(healthyUnreadable).toEqual([]);
-          expect(faultyUnreadable).toHaveLength(faultyArmTimes.length);
+          expect(healthy.isActive()).toBe(true);
+          expect(faulty.isActive()).toBe(false);
+          expect(healthyErrors).toEqual([]);
+          expect(faultyErrors).toEqual(["ENOSPC"]);
+          expect(
+            workerState.adds
+              .filter((entry) => entry.root === healthyRoot)
+              .map((entry) => entry.armedAt - base),
+          ).toEqual([0, 0]);
         } finally {
-          healthyWatch.close();
-          faultyWatch.close();
-          warn.mockRestore();
+          healthy.close();
+          faulty.close();
         }
-      },
-    );
+        workerState.adds = [];
+        workerState.spawns = [];
+      }
+
+      // 2. No path after all folders reported armed: nobody blamed, both back off together (0 healthy re-arms).
+      for (const err of [watchError("ENOSPC"), watchError("ENOSPC", join(outsideRoot, "x"))]) {
+        const base = startFakeClock();
+        const healthyErrors: string[] = [];
+        const faultyErrors: string[] = [];
+        const healthy = makeWatch(healthyRoot, healthyErrors);
+        const faulty = makeWatch(faultyRoot, faultyErrors);
+        try {
+          healthy.arm(healthyId);
+          faulty.arm(faultyId);
+          await flushWork();
+
+          workerState.liveWorker?.crash(err);
+          await flushWork();
+
+          expect(healthy.isActive()).toBe(false);
+          expect(faulty.isActive()).toBe(false);
+          expect(healthyErrors).toEqual(["ENOSPC"]);
+          expect(faultyErrors).toEqual(["ENOSPC"]);
+          expect(
+            workerState.adds
+              .filter((entry) => entry.root === healthyRoot)
+              .map((entry) => entry.armedAt - base),
+          ).toEqual([0]);
+          expect(workerState.spawns.map((at) => at - base)).toEqual([0]);
+        } finally {
+          healthy.close();
+          faulty.close();
+        }
+        workerState.adds = [];
+        workerState.spawns = [];
+      }
+      warn.mockRestore();
+    });
+
+    // protects=dropping the !sub.armed guess prevents wrongly blaming a newly added healthy folder when the worker ends without a path (#4407); fails_when=an un-armed healthy folder is blamed and backs off while an already-armed faulty folder respawns at once
+    test("worker end without a path never blames a newly added folder that has not reported watching yet", async () => {
+      const existingRoot = await makeTempDir("already-armed");
+      const newHealthyRoot = await makeTempDir("just-added");
+      const existingId = await rootIdOf(existingRoot);
+      const newHealthyId = await rootIdOf(newHealthyRoot);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const base = startFakeClock();
+      workerState.autoArm = false;
+
+      const existingErrors: string[] = [];
+      const newHealthyErrors: string[] = [];
+      const existing = makeWatch(existingRoot, existingErrors);
+      const newHealthy = makeWatch(newHealthyRoot, newHealthyErrors);
+
+      try {
+        existing.arm(existingId);
+        await flushWork();
+        const worker = workerState.liveWorker;
+        const firstId = [...(worker?.added.keys() ?? [])][0];
+        expect(firstId).toBeDefined();
+        if (firstId !== undefined) worker?.emitArmed(firstId, existingRoot);
+
+        // New healthy folder is added and has NOT reported armed yet when the worker crashes without a path.
+        newHealthy.arm(newHealthyId);
+        await flushWork();
+        worker?.crash(watchError("EIO"));
+        await flushWork();
+
+        expect(existing.isActive()).toBe(false);
+        expect(newHealthy.isActive()).toBe(false);
+        expect(existingErrors).toEqual(["EIO"]);
+        expect(newHealthyErrors).toEqual(["EIO"]);
+        expect(workerState.spawns.map((at) => at - base)).toEqual([0]);
+      } finally {
+        existing.close();
+        newHealthy.close();
+        warn.mockRestore();
+      }
+    });
+
+    // protects=worker ending before any folder reports watching still blames a folder whose root matches error.path and backs off all when no path is given (#4407); fails_when=path matching requires prior armed message or unattributed pre-arm crash re-arms immediately
+    test("worker end before any folder reports watching blames only a matching root path and backs off all without a path", async () => {
+      const healthyRoot = await makeTempDir("pre-arm-healthy");
+      const faultyRoot = await makeTempDir("pre-arm-faulty");
+      const healthyId = await rootIdOf(healthyRoot);
+      const faultyId = await rootIdOf(faultyRoot);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      workerState.autoArm = false;
+
+      // With a path in faultyRoot before either reports armed: faulty backs off, healthy re-arms at once.
+      {
+        const base = startFakeClock();
+        const healthyErrors: string[] = [];
+        const faultyErrors: string[] = [];
+        const healthy = makeWatch(healthyRoot, healthyErrors);
+        const faulty = makeWatch(faultyRoot, faultyErrors);
+        try {
+          healthy.arm(healthyId);
+          faulty.arm(faultyId);
+          workerState.liveWorker?.crash(watchError("EACCES", faultyRoot));
+          await flushWork();
+
+          expect(healthy.isActive()).toBe(true);
+          expect(faulty.isActive()).toBe(false);
+          expect(healthyErrors).toEqual([]);
+          expect(faultyErrors).toEqual(["EACCES"]);
+          expect(workerState.spawns.map((at) => at - base)).toEqual([0, 0]);
+        } finally {
+          healthy.close();
+          faulty.close();
+        }
+        workerState.adds = [];
+        workerState.spawns = [];
+      }
+
+      // Without a path before either reports armed: both back off together.
+      {
+        const base = startFakeClock();
+        const healthyErrors: string[] = [];
+        const faultyErrors: string[] = [];
+        const healthy = makeWatch(healthyRoot, healthyErrors);
+        const faulty = makeWatch(faultyRoot, faultyErrors);
+        try {
+          healthy.arm(healthyId);
+          faulty.arm(faultyId);
+          workerState.liveWorker?.crash(watchError("EACCES"));
+          await flushWork();
+
+          expect(healthy.isActive()).toBe(false);
+          expect(faulty.isActive()).toBe(false);
+          expect(healthyErrors).toEqual(["EACCES"]);
+          expect(faultyErrors).toEqual(["EACCES"]);
+          expect(workerState.spawns.map((at) => at - base)).toEqual([0]);
+        } finally {
+          healthy.close();
+          faulty.close();
+        }
+      }
+      warn.mockRestore();
+    });
+
+    // protects=removing a folder while it is backing off cancels its retry cleanly without starting further watches or leaving workers running (#4407); fails_when=closed folder re-arms after its backoff timer fires
+    test("removing a folder while backing off cancels its retries cleanly", async () => {
+      const healthyRoot = await makeTempDir("remove-healthy");
+      const faultyRoot = await makeTempDir("remove-faulty");
+      const healthyId = await rootIdOf(healthyRoot);
+      const faultyId = await rootIdOf(faultyRoot);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      startFakeClock();
+
+      const healthyErrors: string[] = [];
+      const faultyErrors: string[] = [];
+      const healthy = makeWatch(healthyRoot, healthyErrors);
+      const faulty = makeWatch(faultyRoot, faultyErrors);
+
+      try {
+        healthy.arm(healthyId);
+        faulty.arm(faultyId);
+        await flushWork();
+
+        workerState.liveWorker?.crash(watchError("ENOSPC", faultyRoot));
+        await flushWork();
+        expect(healthy.isActive()).toBe(true);
+        expect(faulty.isActive()).toBe(false);
+
+        const faultyAddsBeforeClose = workerState.adds.filter((e) => e.root === faultyRoot).length;
+        faulty.close();
+        await vi.advanceTimersByTimeAsync(120_000);
+        await flushWork();
+
+        expect(workerState.adds.filter((e) => e.root === faultyRoot)).toHaveLength(
+          faultyAddsBeforeClose,
+        );
+        expect(healthy.isActive()).toBe(true);
+      } finally {
+        healthy.close();
+        faulty.close();
+        warn.mockRestore();
+      }
+      expect(workerState.liveWorker).toBeNull();
+    });
+
+    // protects=healthy folder re-arms share the 3-in-10s respawn limit so 100 forced ends in a row with a named path never start more than 3 workers in any 10 s window (#4407); fails_when=healthy re-arms bypass the respawn limit and start >3 workers in 10 s
+    test("100 forced ends in a row with a named path never start more than 3 workers in any 10 s", async () => {
+      const healthyRoot = await makeTempDir("limit-healthy");
+      const faultyRoot = await makeTempDir("limit-faulty");
+      const healthyId = await rootIdOf(healthyRoot);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      startFakeClock();
+
+      const healthyErrors: string[] = [];
+      const healthy = makeWatch(healthyRoot, healthyErrors);
+      const faultHandles: (() => void)[] = [];
+
+      try {
+        healthy.arm(healthyId);
+        await flushWork();
+        expect(healthy.isActive()).toBe(true);
+
+        let forcedEnds = 0;
+        let sawLimitWait = false;
+        while (forcedEnds < 100) {
+          if (workerState.liveWorker && !workerState.liveWorker.ended) {
+            // Attach a faulty watch to the live worker, then end the worker naming its root.
+            const closeFaulty = openOsWatch(
+              faultyRoot,
+              true,
+              () => undefined,
+              () => undefined,
+            );
+            faultHandles.push(closeFaulty);
+            await flushWork();
+            workerState.liveWorker?.crash(watchError("ENOSPC", faultyRoot));
+            forcedEnds += 1;
+            await flushWork();
+            if (!healthy.isActive()) sawLimitWait = true;
+            continue;
+          }
+          // Advance fake time while waiting for the 10 s respawn limit; clean sweeps must not bypass it.
+          await vi.advanceTimersByTimeAsync(1_000);
+          await flushWork();
+          healthy.onCleanSweep(healthyId);
+          await flushWork();
+        }
+
+        // Advance past the final cooldown so healthy finishes re-arming cleanly.
+        for (let step = 0; step < 12 && !healthy.isActive(); step += 1) {
+          await vi.advanceTimersByTimeAsync(1_000);
+          await flushWork();
+          healthy.onCleanSweep(healthyId);
+          await flushWork();
+        }
+
+        expect(forcedEnds).toBe(100);
+        expect(sawLimitWait).toBe(true);
+        expect(healthy.isActive()).toBe(true);
+        expect(healthyErrors).toEqual([]);
+        expect(maxSpawnsInWindow(workerState.spawns, 10_000)).toBeLessThanOrEqual(3);
+      } finally {
+        for (const close of faultHandles) close();
+        healthy.close();
+        warn.mockRestore();
+      }
+    });
   },
 );
