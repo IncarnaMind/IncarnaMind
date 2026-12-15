@@ -3788,6 +3788,64 @@ export async function focusEditor(window: Page, editor: Locator): Promise<void> 
 }
 
 /**
+ * Finds a point to click that clears a prior selection and closes any floating selection menu
+ * without landing on the menu itself, an undo pill, or another control (#1741). Prefers the
+ * point just beside `start`, then clear points inside the same editable surface or container.
+ */
+async function slideSelectDismissPoint(
+  line: Locator,
+  start: { x: number; y: number },
+): Promise<{ x: number; y: number } | null> {
+  return line.evaluate((element, origin) => {
+    const blocked =
+      '[data-testid="selection-menu"], .selection-menu-frame, [data-testid="viewer-selection-menu"], [data-testid="undo-pill"], button, a, input, textarea, [role^="menuitem"]';
+    const editor = element.closest('[contenteditable="true"]');
+    const container =
+      element.closest(
+        '[data-testid="mind-scroller"], [data-testid="viewer"], [data-testid="mind-pane"]',
+      ) ?? document.body;
+    const cRect = container.getBoundingClientRect();
+    const lRect = element.getBoundingClientRect();
+    const menu = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="selection-menu"], [data-testid="viewer-selection-menu"]',
+      ),
+    ]
+      .map((node) => node.getBoundingClientRect())
+      .find((rect) => rect.width > 0 && rect.height > 0);
+    const candidates: { x: number; y: number }[] = [{ x: origin.x - 6, y: origin.y }];
+    if (menu) {
+      candidates.push(
+        { x: menu.right + 8, y: origin.y },
+        { x: menu.left - 8, y: origin.y },
+        { x: lRect.left + 4, y: menu.top - 8 },
+        { x: lRect.left + 4, y: menu.bottom + 8 },
+      );
+    }
+    const clampedY = Math.min(cRect.bottom - 8, Math.max(cRect.top + 8, origin.y));
+    candidates.push({ x: cRect.left + 8, y: clampedY }, { x: cRect.right - 8, y: clampedY });
+
+    const clearIn = (point: { x: number; y: number }, within: Element) => {
+      if (
+        point.x < cRect.left + 2 ||
+        point.x > cRect.right - 2 ||
+        point.y < cRect.top + 2 ||
+        point.y > cRect.bottom - 2
+      ) {
+        return false;
+      }
+      const hit = document.elementFromPoint(point.x, point.y);
+      return hit !== null && within.contains(hit) && hit.closest(blocked) === null;
+    };
+    if (editor) {
+      const inEditor = candidates.find((point) => clearIn(point, editor));
+      if (inEditor) return inEditor;
+    }
+    return candidates.find((point) => clearIn(point, container)) ?? null;
+  }, start);
+}
+
+/**
  * Selects `words` in a line of text as a person does with the mouse: slides to
  * the first letter, presses, slides along to the end of them and lets go. With
  * `to`, the drag goes on to the end of other words, in a line further down.
@@ -3799,16 +3857,15 @@ export async function slideSelect(
   to?: { line: Locator; words: string },
 ): Promise<void> {
   // On a busy machine a drag can stop a letter short or auto-scroll into another paragraph; a
-  // retry collapses the selection first so the floating selection menu closes instead of taking
-  // a click meant for the text beside the words (#1741).
+  // retry clears the selection at a point outside any floating menu so the menu closes without
+  // taking a click meant for text or sending a key into an active edit (#1741).
   let tries = 0;
   await expect(async () => {
     if (tries++ > 0) {
-      const editable = await line.evaluate((el) => Boolean(el.closest('[contenteditable="true"]')));
-      if (editable) await window.keyboard.press("ArrowRight");
-      await window.evaluate(() => {
-        if (!getSelection()?.isCollapsed) getSelection()?.removeAllRanges();
-      });
+      const prior = await wordsBox(line, words);
+      const dismiss = await slideSelectDismissPoint(line, prior.start);
+      if (dismiss) await window.mouse.click(dismiss.x, dismiss.y);
+      else await window.evaluate(() => getSelection()?.removeAllRanges());
       await window.evaluate(
         () =>
           new Promise<void>((resolve) =>
