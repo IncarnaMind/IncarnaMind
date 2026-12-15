@@ -8,12 +8,11 @@ import type {
   ConnectorState,
 } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
-import { focusComposer } from "../../commands/assistant";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../store";
-import { CheckLineIcon, PencilLineIcon, TrashLineIcon } from "../icons";
+import { PencilLineIcon, TrashLineIcon } from "../icons";
 import { ProblemMark } from "../ProblemLine";
 import { SettingsBackLink } from "../SettingsBackLink";
 import {
@@ -23,6 +22,7 @@ import {
   SettingsSwitch,
 } from "../settings/SettingsGroup";
 import { buttonStyle, errorTextClass, iconButtonClass, primaryButtonClass } from "../ui";
+import { ConnectorConnectedRow } from "./ConnectorConnectedRow";
 import { ConnectorForm } from "./ConnectorForm";
 import { ConnectorTile } from "./ConnectorTile";
 import { ConnectorTools, ReviewedTools } from "./ConnectorTools";
@@ -213,36 +213,7 @@ export function ConnectorDetail({
           </p>
         )}
       </div>
-      {justConnected && connector?.state === "ready" && (
-        <SettingsGroup>
-          <SettingsRow
-            role="status"
-            data-testid="connector-connected"
-            label={
-              <span className="flex items-center gap-2">
-                <CheckLineIcon className="shrink-0 text-ink-secondary" />
-                {t("connectors.directory.done", { name })}
-              </span>
-            }
-            control={
-              <button
-                type="button"
-                data-testid="connector-try"
-                onClick={(event) => {
-                  // The window is inert until Settings has closed: the composer can take the focus then.
-                  event.currentTarget
-                    .closest("dialog")
-                    ?.addEventListener("close", () => focusComposer(), { once: true });
-                  useAppStore.getState().closeSettings();
-                }}
-                className={buttonStyle("secondary", "sm")}
-              >
-                {t("connectors.directory.try")}
-              </button>
-            }
-          />
-        </SettingsGroup>
-      )}
+      {justConnected && connector?.state === "ready" && <ConnectorConnectedRow name={name} />}
       {entry && !connector && ownApp && (
         <ClientForm
           submitLabel={t("connectors.directory.connect")}

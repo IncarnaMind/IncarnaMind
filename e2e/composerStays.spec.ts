@@ -3,14 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
-import {
-  allItem,
-  allItemByKey,
-  fromAllItemMenu,
-  fromFolderMenu,
-  openAll,
-  openFolderInAll,
-} from "./all";
+import { allItemByKey, fromFolderMenu, openFolderInAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -244,25 +237,23 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await start(1600, 900, language, [cedarFinal, cedarNotes]);
     try {
       await writeMind(window, "Tide notes", "Check the Cedar evidence before asking again.");
-      await openAll(window);
-      const finalRow = allItem(window, "Cedar final");
-      const notesRow = allItem(window, "Cedar notes");
-      await pointAndClick(window, finalRow.getByTestId("all-open"), {
-        modifiers: ["ControlOrMeta"],
+      const expectedIds = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const docs = await bridge.listDocuments();
+        return docs
+          .filter((doc) => doc.name === "Cedar final" || doc.name === "Cedar notes")
+          .map((doc) => doc.id)
+          .sort();
       });
-      await pointAndClick(window, notesRow.getByTestId("all-open"), {
-        modifiers: ["ControlOrMeta"],
-      });
-      await expect(window.getByTestId("all-selection")).toBeVisible();
-      const expectedIds = [
-        await finalRow.getAttribute("data-item"),
-        await notesRow.getAttribute("data-item"),
-      ]
-        .flatMap((key) => (key?.startsWith("document:") ? [key.slice("document:".length)] : []))
-        .sort();
       expect(expectedIds).toHaveLength(2);
-      await fromAllItemMenu(window, notesRow, "document.ask");
       const composer = window.getByTestId("composer");
+      const picker = window.getByTestId("scope-picker");
+      await window.keyboard.press("ControlOrMeta+j");
+      for (const name of ["Cedar final", "Cedar notes"]) {
+        await window.keyboard.type("@Cedar");
+        await expect(picker).toBeVisible();
+        await pointAndClick(window, picker.getByTestId("scope-choice").filter({ hasText: name }));
+      }
       await expect.poll(() => itemsInScope(composer)).toBe(2);
       const restricted = { folderIds: [], tagIds: [], documentIds: expectedIds };
       const everywhere = { folderIds: [], tagIds: [], documentIds: [] };

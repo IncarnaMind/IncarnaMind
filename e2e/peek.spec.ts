@@ -540,11 +540,11 @@ test("the Folder and the Tags of a peeked Document change in the peek, by keyboa
   }
 });
 
-test("Open ↵ in the peek opens the Document in its tab, and Ask about this scopes the next Question to it", async () => {
+test("Open ↵ in the peek opens the Document in its tab, and Ask about this routes to the User's own AI", async () => {
   const [path] = await writeTexts(["Tides"]);
   const { app, window } = await start();
   try {
-    // With no model and no AI there is no assistant (#3767).
+    // Even with a saved model and the test flag, document.ask routes to the User's own AI (#4257).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     await openShortlist(window);
     await addAndShow(window, [path as string]);
@@ -563,9 +563,11 @@ test("Open ↵ in the peek opens the Document in its tab, and Ask about this sco
     await window.keyboard.press("Space");
     await peek.getByTestId("peek-ask").click();
     await expect(peek).toHaveCount(0);
-    const chips = window.getByTestId("composer").getByTestId("scope-chip");
-    await expect(chips).toHaveCount(1);
-    await expect(chips).toContainText("Tides");
+    const notice = window.getByTestId("error-notice").last();
+    await expect(notice).toBeVisible();
+    await expect(notice.getByTestId("error-notice-message")).toContainText("Asking needs your AI");
+    await expect(notice.getByTestId("error-notice-action")).toHaveText("Connect your AI");
+    await expect(window.getByTestId("composer").getByTestId("scope-chip")).toHaveCount(0);
   } finally {
     await app.close();
   }

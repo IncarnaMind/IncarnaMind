@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/core";
 import type { EditAction } from "../../../core/api";
 import { translate } from "../../../shared/i18n";
 import { actOnAppliedEdit } from "../appliedEdits";
+import { agentsToAsk } from "../askYourAi";
 import { useComposer } from "../composer";
 import { holdsAiText } from "../editor/aiText";
 import { type AppliedAction, type AppliedLine, appliedLineIn } from "../editor/appliedEditLine";
@@ -20,6 +21,7 @@ import {
   useEdits,
 } from "../editWithAi";
 import { markSelectionAsMine } from "../markAsMine";
+import { noteAskShownNow } from "../ownAiInNote";
 import { ownAiOnlyNow } from "../ownAiPanel";
 import { useAppStore } from "../store";
 import { noteHandle } from "./handles";
@@ -85,6 +87,14 @@ function withSelection() {
   return selectionForEdit(note.editor.state) ? note : null;
 }
 
+/** Whether selection AI commands can actually run on this Note (hides dead connect-notice items). */
+function withSelectionAi() {
+  const note = withSelection();
+  if (!note) return null;
+  if (!ownAiOnlyNow()) return note;
+  return noteAskShownNow(note.mindId) || agentsToAsk(note.mindId).length > 0 ? note : null;
+}
+
 /** The Mind last written in, while it has AI text selected. */
 function withAiText() {
   const note = noteHandle.current;
@@ -102,7 +112,7 @@ const editAction = (
   appliesToText: true,
   // It applies at once; ⌘Z takes it back.
   reversible: true,
-  when: () => withSelection() !== null,
+  when: () => withSelectionAi() !== null,
   run() {
     const note = withSelection();
     if (note) void requestEdit(note.editor, note.mindId, note.doc, action);
@@ -220,7 +230,7 @@ export const proposalCommands: readonly Command[] = [
     appliesToText: true,
     // What the User then asks for applies at once; ⌘Z takes it back.
     reversible: true,
-    when: () => withSelection() !== null,
+    when: () => withSelectionAi() !== null,
     run() {
       const note = withSelection();
       if (!note || requestEditField(note.editor, true)) return;
@@ -238,7 +248,7 @@ export const proposalCommands: readonly Command[] = [
     group: "main",
     appliesToText: true,
     reversible: true,
-    when: () => withSelection() !== null,
+    when: () => withSelectionAi() !== null,
     run() {
       const note = withSelection();
       if (!note) return;
@@ -256,16 +266,16 @@ export const proposalCommands: readonly Command[] = [
     },
   },
   {
-    // It changes nothing in the Note: the answer goes to the assistant (#2348).
+    // It changes nothing in the Note: the answer goes to the User's own AI (#2348, #3612).
     id: "edit.explain",
     label: "editor.ai.explain",
     group: "main",
     appliesToText: true,
     reversible: true,
-    when: () => withSelection() !== null,
+    when: () => withSelectionAi() !== null,
     run() {
       const note = withSelection();
-      if (note) void explainSelection(note.editor, note.mindId, note.doc);
+      if (note) void explainSelection(note.editor, note.mindId);
     },
   },
   {

@@ -31,7 +31,6 @@ import { forgetConversationPick, showConversationModel } from "./conversationMod
 import { core } from "./core";
 import { documentsOnScreen } from "./documentsOnScreen";
 import { describeError } from "./errors";
-import { cancelExplain } from "./explainQueue";
 import { translateNow } from "./i18n";
 import { currentTabOf, WINDOW_ID } from "./layoutSlice";
 import { useNotices } from "./notices";
@@ -497,8 +496,6 @@ export function stopWriting(): void {
   const answerId = answerBeingWritten();
   if (answerId) stopAnswer(answerId);
   else if (answerId === "") useConversations.setState({ stopWanted: true });
-  // A Question that waited for this Answer isn't asked by stopping it (#2348).
-  cancelExplain();
 }
 
 /**
