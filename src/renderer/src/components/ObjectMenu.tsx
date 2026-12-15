@@ -304,7 +304,8 @@ export function ObjectMenu({
 
   const run = (item: MenuItem) => {
     if (item.enabled !== true) return;
-    menu.close();
+    fold.close({ instant: true });
+    menu.close({ instant: true });
     commands.run(item.command.id, ctx).catch(useAppStore.getState().reportError);
   };
 

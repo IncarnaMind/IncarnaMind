@@ -52,6 +52,7 @@ import { tagLinks } from "../../shared/tagLinks";
 import { showOpened } from "./agentOpened";
 import { showJustLinked } from "./allLinked";
 import { onlyFolderOf, showAllOf, useAllView } from "./allView";
+import { openNewNoteForScope } from "./askScopeReach";
 import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
 import { attentionOrder } from "./attention";
 import { canvasOf, loadCanvases } from "./canvases";
@@ -1434,13 +1435,11 @@ export const useAppStore = create<AppState>()((set, get) => {
       set({ questionToStart: { mindId, scope } });
     },
 
-    // From a Folder as it is, the new Mind is the Folder's.
+    // From a Folder as it is, the new Mind is the Folder's; from Documents, unfiled as before.
     startMindFrom: ({ kind, scope, title }) =>
-      get().createMind({
-        startQuestion: true,
+      openNewNoteForScope(scope, {
         title,
-        scope,
-        folderId: kind === "folder" ? (scope.folderIds[0] ?? null) : null,
+        ...(kind !== "folder" && { folderId: null }),
       }),
 
     moveToFolder: async (items, folderId) => {
