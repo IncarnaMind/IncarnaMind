@@ -166,6 +166,12 @@ import {
 } from "./search";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
+import {
+  type CheckRecordDocument,
+  type DocumentSideTables,
+  listCheckRecordDocuments,
+  loadDocumentSides,
+} from "./sideTables";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
@@ -752,15 +758,15 @@ export function createDocuments(options: DocumentsOptions) {
 
   const unreadDocuments = (documentIds?: readonly string[]): Document[] => {
     const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
-    return db
-      .all<DocumentRow>(
+    return toDocuments(
+      db.all<DocumentRow>(
         `SELECT ${COLUMNS} FROM documents
          WHERE ${where} AND (status IN ('failed', 'no-text') OR failure_reason IS NOT NULL
            OR unread_parts IS NOT NULL)
          ORDER BY created_at DESC, rowid DESC`,
         params,
-      )
-      .map(toDocument);
+      ),
+    );
   };
 
   /**
@@ -808,14 +814,15 @@ export function createDocuments(options: DocumentsOptions) {
   // and again, and the log would fill with the same line.
   const loggedUnreadParts = new Set<string>();
   const loggedSpeakers = new Set<string>();
-  const toDocument = (row: DocumentRow): Document => {
+  const toDocument = (row: DocumentRow, sides?: DocumentSideTables): Document => {
     const unreadParts = parseUnreadParts(row.unread_parts);
     const unreadPartsUnknown = row.unread_parts !== null && unreadParts === null;
     if (unreadPartsUnknown && !loggedUnreadParts.has(row.id)) {
       loggedUnreadParts.add(row.id);
       log.warn("documents.unreadPartsUnreadable", { documentId: row.id });
     }
-    const speakers = readStoredSpeakers(row.speakers);
+    const speakers =
+      row.speakers === null ? { speakers: null, dropped: 0 } : readStoredSpeakers(row.speakers);
     if (speakers.dropped > 0 && !loggedSpeakers.has(row.id)) {
       loggedSpeakers.add(row.id);
       log.warn("documents.speakersUnreadable", { documentId: row.id, dropped: speakers.dropped });
@@ -856,7 +863,7 @@ export function createDocuments(options: DocumentsOptions) {
       unreadPartsUnknown,
       readHiddenSheets: row.read_hidden_sheets === 1,
       folderId: row.folder_id,
-      tags: tagsOfDocument(db, row.id),
+      tags: sides ? (sides.tags.get(row.id) ?? []) : tagsOfDocument(db, row.id),
       tagging,
       // Why it failed, or why it waits when that is worth saying (a plan's or a rate limit).
       taggingError:
@@ -875,8 +882,13 @@ export function createDocuments(options: DocumentsOptions) {
       fileCreatedAt: fileCreatedAt(row.file_created_ns),
       properties: parseFileProperties(row.file_properties),
       title: row.title,
-      web: row.kind === "web" ? webPageInfo(db, row.id) : null,
-      reference: referenceOf(db, row.id),
+      web:
+        row.kind === "web"
+          ? sides
+            ? (sides.webPages.get(row.id) ?? null)
+            : webPageInfo(db, row.id)
+          : null,
+      reference: sides ? (sides.references.get(row.id) ?? null) : referenceOf(db, row.id),
       ownFile: ownFileOf(row),
       convertedFrom: row.converted_from,
       yourNote:
@@ -886,14 +898,22 @@ export function createDocuments(options: DocumentsOptions) {
       meetingMindId: row.meeting_mind_id,
       speakers: speakers.speakers,
       notCited: row.not_cited === 1,
-      found: foundSourceOf(db, row.id),
-      importedAs: importedMindOf(row.id),
-      handedBy: handedByOf(row.id),
+      found: sides ? (sides.foundSources.get(row.id) ?? null) : foundSourceOf(db, row.id),
+      importedAs: sides ? (sides.importedMinds.get(row.id) ?? null) : importedMindOf(row.id),
+      handedBy: sides ? (sides.handedBy.get(row.id) ?? null) : handedByOf(row.id),
       citedBy: row.cited_by,
       textEncoding: row.text_encoding,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
+  };
+
+  const toDocuments = (rows: readonly DocumentRow[], allLive = false): Document[] => {
+    if (rows.length === 0) return [];
+    const [only] = rows;
+    if (rows.length === 1 && only) return [toDocument(only)];
+    const sides = loadDocumentSides(db, rows, allLive);
+    return rows.map((row) => toDocument(row, sides));
   };
 
   const find = (id: string) =>
@@ -2683,12 +2703,14 @@ export function createDocuments(options: DocumentsOptions) {
   /** Most recently added first, only those the filter keeps. */
   const list = (filter: DocumentFilter = {}): Document[] => {
     const { where, params } = filterWhere(filter);
-    return db
-      .all<DocumentRow>(
+    const allLive = where === "deleted_at IS NULL";
+    return toDocuments(
+      db.all<DocumentRow>(
         `SELECT ${COLUMNS} FROM documents WHERE ${where} ORDER BY created_at DESC, rowid DESC`,
         params,
-      )
-      .map(toDocument);
+      ),
+      allLive,
+    );
   };
 
   /** As `list`, each Document as its own row tells it (`DocumentFromRow`). */
@@ -2742,7 +2764,7 @@ export function createDocuments(options: DocumentsOptions) {
         contentHash: row.content_hash,
         name: row.name,
         title: row.title,
-        speakers: readStoredSpeakers(row.speakers).speakers,
+        speakers: row.speakers === null ? null : readStoredSpeakers(row.speakers).speakers,
         notCited: row.not_cited === 1,
       }));
 
@@ -3724,6 +3746,10 @@ export function createDocuments(options: DocumentsOptions) {
     announce,
 
     list,
+    listForCheckRecord: (refs?: {
+      ids: readonly string[];
+      hashes: readonly string[];
+    }): CheckRecordDocument[] => listCheckRecordDocuments(db, refs),
     rows,
     names,
     speakersOf,
@@ -3863,14 +3889,25 @@ export function createDocuments(options: DocumentsOptions) {
     /** The live Documents (of these, or all of them) whose text is still being read: queued or extracting, newest first. */
     reading(documentIds?: readonly string[]): Document[] {
       const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
-      return db
-        .all<DocumentRow>(
+      return toDocuments(
+        db.all<DocumentRow>(
           `SELECT ${COLUMNS} FROM documents
            WHERE ${where} AND status IN ('queued', 'extracting')
            ORDER BY created_at DESC, rowid DESC`,
           params,
-        )
-        .map(toDocument);
+        ),
+      );
+    },
+
+    /** Names of live Documents still being read, newest first, in one query (#4411, #462). */
+    readingNames(documentIds?: readonly string[]): { name: string }[] {
+      const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
+      return db.all<{ name: string }>(
+        `SELECT name FROM documents
+         WHERE ${where} AND status IN ('queued', 'extracting')
+         ORDER BY created_at DESC, rowid DESC`,
+        params,
+      );
     },
 
     /**
@@ -3915,10 +3952,11 @@ export function createDocuments(options: DocumentsOptions) {
 
     /** The live Documents among `ids`, in that order. */
     getMany(documentIds: readonly string[]): Document[] {
-      return documentIds.flatMap((id) => {
+      const found = documentIds.flatMap((id) => {
         const row = find(id);
-        return row ? [toDocument(row)] : [];
+        return row ? [row] : [];
       });
+      return toDocuments(found);
     },
 
     /**

@@ -323,12 +323,13 @@ import {
   createContextCitations,
   withoutWrittenIds,
 } from "./contextCitations";
+import { blocksNeedDocuments, messagesNeedDocuments } from "./contextDocuments";
 import {
   coverageInstructions,
   coverageNudge,
   coverageOf,
   documentsAsked,
-  namedCoverage,
+  namedCoverageOf,
   type SizedDocument,
 } from "./coverage";
 import {
@@ -1822,14 +1823,12 @@ export function createAnswers(options: AnswersOptions) {
           ...new Set([...read.cited, ...written.map((citation) => citation.documentId)]),
         ];
         const { passages, searched } = read;
-        const titles = new Map(options.documents.names().map((each) => [each.id, each.title]));
-        namedAtEnd = namedCoverage(
+        namedAtEnd = namedCoverageOf(
           context.question,
           cited.length > 0 ? cited : passages,
           [...new Set([...cited, ...passages, ...searched])],
-          options.documents
-            .searchableBySize(documentIds)
-            .map((each) => ({ ...each, title: titles.get(each.id) })),
+          () => options.documents.searchableBySize(documentIds),
+          options.documents.names,
         );
       }
       return namedAtEnd;
@@ -4682,7 +4681,6 @@ export function createAnswers(options: AnswersOptions) {
     if (mindId === null) return null;
     const name = options.readableMindName(mindId);
     if (name === null) return null;
-    const documents = options.documents.names();
     const ids = contextCitationsFor(mindId);
     const readsPictures = model === null || options.readsImages?.(model) !== false;
     const reading = content.peek(mindId, (blocks) =>
@@ -4690,7 +4688,7 @@ export function createAnswers(options: AnswersOptions) {
         blocks,
         name,
         focus,
-        documents,
+        blocksNeedDocuments(blocks) ? options.documents.names() : [],
         ids,
         readsPictures,
         undefined,
@@ -4824,8 +4822,6 @@ export function createAnswers(options: AnswersOptions) {
       : mind && earlier.length > 0
         ? mind.reading.section(MIND_TOKEN_LIMIT, asking)
         : mind?.section;
-    const documents = options.documents.names();
-    const contextDocuments = documents.filter((document) => !otherSide(document.id));
     const shown = callOnly ? [] : namesOnScreen(onScreen, documentIds);
     const ids = (callOnly ? null : mind?.ids) ?? contextCitationsFor(mind?.mindId ?? null, wallId);
     const named = help ? [] : namedMinds(mind?.mindId ?? null, wallId);
@@ -4871,6 +4867,9 @@ export function createAnswers(options: AnswersOptions) {
             message.kind === "answer" ? { ...message, citations: [] } : message,
           )
         : earlier;
+    const contextDocuments = messagesNeedDocuments(read)
+      ? options.documents.names().filter((document) => !otherSide(document.id))
+      : [];
     const { context, origins } = conversationContextOf(read, question.text, {
       mind: section,
       documents: contextDocuments,
@@ -4994,6 +4993,7 @@ export function createAnswers(options: AnswersOptions) {
     mindId: string | null,
     wallId?: string | null,
   ): { quoted: Quoted[]; pictured: AskedQuote[]; leftOut: AskedQuote[] } {
+    if (quotes.length === 0) return { quoted: [], pictured: [], leftOut: [] };
     const quoted: Quoted[] = [];
     const pictured: AskedQuote[] = [];
     const leftOut: AskedQuote[] = [];

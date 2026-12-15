@@ -5,7 +5,8 @@ import {
   shownDocumentName,
 } from "../../shared/citations";
 import type { Translate } from "../../shared/locations";
-import type { CitationAttributes, Document, RecordCiteResult } from "../api";
+import type { CitationAttributes, RecordCiteResult } from "../api";
+import type { CheckRecordDocument } from "../documents/sideTables";
 import type { Language } from "../language";
 import type { RecordDocument } from "./read";
 
@@ -15,14 +16,13 @@ export function documentOf(
   attributes: Partial<CitationAttributes>,
   sources: {
     language: Language;
-    documents: readonly Document[];
+    documents: readonly CheckRecordDocument[];
     t: Translate;
     readQuote(attributes: Partial<CitationAttributes>): string | null;
   },
 ): RecordDocument {
   const { language, documents, t, readQuote } = sources;
-  const found = liveDocumentOf(attributes, documents);
-  const live = found && documents.find((each) => each.id === found.id);
+  const live = liveDocumentOf(attributes, documents);
   const sha256 = attributes.contentHash ? attributes.contentHash : null;
   return {
     name: citedName(
@@ -34,7 +34,7 @@ export function documentOf(
       language,
     ),
     file: live ? (live.web?.address ?? fileNameOf(live.path)) : null,
-    deleted: found === undefined,
+    deleted: live === undefined,
     size: live && sha256 !== null && live.contentHash === sha256 ? live.size : null,
     sha256,
     location: citedLocation(attributes, t, documents),
@@ -45,7 +45,7 @@ export function documentOf(
 /** A record cite's resolved source is its stable id, never a same-content replacement. */
 export function recordCiteDocumentOf(
   cite: RecordCiteResult,
-  { documents, t }: { documents: readonly Document[]; t: Translate },
+  { documents, t }: { documents: readonly CheckRecordDocument[]; t: Translate },
 ): RecordDocument | null {
   const hasEvidence =
     cite.documentId !== undefined ||
@@ -55,7 +55,9 @@ export function recordCiteDocumentOf(
     cite.pageFrom !== undefined ||
     cite.passage !== undefined;
   if (!hasEvidence) return null;
-  const live = documents.find((each) => each.id === cite.documentId);
+  const live = cite.documentId
+    ? liveDocumentOf({ documentId: cite.documentId }, documents)
+    : undefined;
   const hasDocument = cite.documentId !== undefined || cite.documentName !== undefined;
   const sha256 = cite.contentHash ?? null;
   return {

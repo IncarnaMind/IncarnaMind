@@ -18,13 +18,13 @@ import type {
   ChatProvider,
   CheckRecordFormat,
   CitationAttributes,
-  Document,
   FigureScheduleRow,
   KeptCitationText,
   Mind,
   UnreadFile,
 } from "../api";
 import { describeModel } from "../chatModelNames";
+import type { CheckRecordDocument } from "../documents/sideTables";
 import { TranslatableError } from "../errors";
 import { gatedFigureText } from "../exports/figures";
 import { printedPdf } from "../exports/printedPdf";
@@ -35,6 +35,7 @@ import { renderCsv } from "./csv";
 import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
 import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
+import { collectDocumentRefs, type DocumentRefs } from "./recordRefs";
 import {
   createWallGate,
   gateFigureScheduleRow,
@@ -48,7 +49,9 @@ export interface CheckRecordDependencies {
   /** Reads a Mind's Blocks; the Mind is left as it is. */
   read<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
   providers(): Promise<ChatProvider[]>;
-  documents(): readonly Document[];
+  documents(): readonly CheckRecordDocument[];
+  /** Loads only the Documents referenced by the Note when `reach === null` and `hasWall` is known (#4411). */
+  documentsFor?(refs: DocumentRefs): readonly CheckRecordDocument[];
   keptCitationTexts(): readonly KeptCitationText[];
   /** A Citation's quote as its Document's text reads it, or null when the Document or the quote isn't there. */
   readableQuote(attributes: Partial<CitationAttributes>): string | null;
@@ -60,7 +63,13 @@ export interface CheckRecordDependencies {
   paper(): PrintPaper;
   now(): string;
   /** The note's Figure schedule: the figures of its one Check (#1932). */
-  figures(mindId: string): readonly FigureScheduleRow[];
+  figures(
+    mindId: string,
+    known?: {
+      documents: readonly CheckRecordDocument[];
+      libraryVersion: string | (() => string | null | undefined) | null;
+    },
+  ): readonly FigureScheduleRow[];
   /** The User, whose own check marks are theirs (#1933); null before they make one. */
   personId(): string | null;
   /** The version of the Library's own lists on this Note's side of the Folder walls (#2525). */
@@ -120,20 +129,32 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
     const mind = deps.mind(mindId);
     const language = deps.language();
     const providers = await deps.providers();
-    const documents = deps.documents();
     const t = translatorFor(language);
     const keptInside = deps.keptInside
       ? (documentId: string) => deps.keptInside?.(mind.id, documentId) ?? null
       : null;
     const hasWall = deps.hasWall ? deps.hasWall(mind.id) : undefined;
+    const documents =
+      reach === null && hasWall !== undefined && deps.documentsFor
+        ? deps.documentsFor(deps.read(mind.id, collectDocumentRefs))
+        : deps.documents();
     const gate = createWallGate({
       documents,
       reach,
       keptInside,
       ...(hasWall !== undefined && { hasWall }),
     });
+    let cachedLibraryVersion: string | null | undefined;
+    const resolveLibraryVersion = () => {
+      if (cachedLibraryVersion === undefined) {
+        cachedLibraryVersion = deps.libraryVersion?.(mind.id) ?? null;
+      }
+      return cachedLibraryVersion;
+    };
     const resolvedLibraryVersion =
-      reach === null ? (libraryVersion ?? deps.libraryVersion?.(mind.id) ?? null) : libraryVersion;
+      reach === null
+        ? (libraryVersion ?? (deps.libraryVersion ? resolveLibraryVersion : null))
+        : libraryVersion;
     const figureWriting = {
       gate,
       withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
@@ -225,7 +246,9 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       for (const label of labels) models.set(label, (models.get(label) ?? 0) + 1);
     }
 
-    const figures = deps.figures(mind.id).map((row) => gateFigureScheduleRow(row, gate, reach, t));
+    const figures = deps
+      .figures(mind.id, { documents, libraryVersion: resolvedLibraryVersion })
+      .map((row) => gateFigureScheduleRow(row, gate, reach, t));
 
     return {
       mind: resolvedTitle || t("mind.untitled"),

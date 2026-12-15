@@ -144,6 +144,7 @@ import { dispatchNarrowOwnAiCheck } from "./answers/checks/checkAnywayPolicy";
 import { createCheckItems } from "./answers/checks/checkItems";
 import { chosenScopeAccess } from "./answers/checks/chosenScopeReach";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
+import { figuresInMind } from "./answers/checks/figureOccurrences";
 import {
   checkedVersionOf,
   createFileChecks,
@@ -191,6 +192,7 @@ import {
   type AgentClientId,
   type AgentOpened,
   type AgentPairing,
+  ANALYSIS_TABLE_ATTRIBUTE,
   type AnnotationColour,
   type AnswerPlace,
   BLOCK_ID_ATTRIBUTE,
@@ -2699,8 +2701,7 @@ export function createCore(adapters: CoreAdapters): Core {
       recheckWhereSelected: (quote) => recheckWhereSelected(documents, quote),
       searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds ?? undefined),
       unread: (documentIds) => documents.unreadFiles(documentIds ?? undefined),
-      reading: (documentIds) =>
-        documents.reading(documentIds ?? undefined).map((each) => ({ name: each.name })),
+      reading: (documentIds) => documents.readingNames(documentIds ?? undefined),
       search: searchDocuments,
       highlightText: (documentIds, query) => {
         const wanted = documentIds === null ? null : new Set(documentIds);
@@ -3479,7 +3480,7 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   const userLibraryVersion = (mindId: string | null) => libraryVersion(libraryListsOf(mindId));
   const versionsFor = (mindId: string | null) =>
-    versionsWithLibrary(documentVersions(), userLibraryVersion(mindId));
+    versionsWithLibrary(documentVersions(), () => userLibraryVersion(mindId));
 
   // One object for the life of the core: a total's source footing is cached by it (#2998).
   const scheduleDocuments = {
@@ -3489,14 +3490,17 @@ export function createCore(adapters: CoreAdapters): Core {
       documents.pageTexts(documentId, contentHash, from, to),
   };
 
-  const wallFigureWritingFor = (mindId: string) => {
+  const wallFigureWritingFor = (
+    mindId: string,
+    knownDocs?: readonly { id: string; contentHash: string }[],
+  ) => {
     if (!hasWallOutside(mindId)) return null;
     const { language } = settings.get();
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
     return {
       gate: createWallGate({
-        documents: documents.names(),
+        documents: knownDocs ?? documents.names(),
         keptInside: (documentId) =>
           mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
         hasWall: true,
@@ -3516,12 +3520,31 @@ export function createCore(adapters: CoreAdapters): Core {
     );
   };
 
-  function readFigureSchedule(mindId: string) {
+  function readFigureSchedule(
+    mindId: string,
+    known?: {
+      documents: readonly { id: string; contentHash: string }[];
+      libraryVersion: string | (() => string | null | undefined) | null;
+    },
+  ) {
     const mind = minds.get(mindId);
     const scope = content.readSettings(mind.id, mindScopeIn);
     const language = settings.get().language;
-    const wallWriting = wallFigureWritingFor(mind.id);
     return content.read(mind.id, (blocks) => {
+      const hasFigures =
+        figuresInMind(blocks).length > 0 ||
+        blocks
+          .toArray()
+          .some(
+            (b) =>
+              b instanceof Y.XmlElement &&
+              b.nodeName === "table" &&
+              b.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null,
+          );
+      const wallWriting =
+        hasFigures && mind.title === "" && mind.autoTitle !== ""
+          ? wallFigureWritingFor(mind.id, known?.documents)
+          : null;
       const resolvedTitle =
         wallWriting && mind.title === ""
           ? mind.autoTitle !== ""
@@ -3530,13 +3553,18 @@ export function createCore(adapters: CoreAdapters): Core {
               })
             : ""
           : mindName(mind);
+      const versions = !hasFigures
+        ? new Map<string, string>()
+        : known
+          ? versionsWithLibrary(known.documents, known.libraryVersion)
+          : versionsFor(mind.id);
       return figureSchedule({
         mindId: mind.id,
         name: resolvedTitle || translate(language, "mind.untitled"),
         title: resolvedTitle,
         basis: fingerprintOfBlocks(blocks),
         blocks,
-        versions: versionsFor(mind.id),
+        versions,
         folderId: mind.folderId,
         scope,
         personId: settings.get().user.personId,
@@ -3856,7 +3884,7 @@ export function createCore(adapters: CoreAdapters): Core {
     read: (mindId, look) => content.peek(mindId, look),
     entries: (mindId) => aiUse.list(mindId),
     providers: () => chat.list(),
-    documents: () => documents.list(),
+    documents: () => documents.names(),
     libraryVersion: userLibraryVersion,
     keptCitationTexts: () => documents.keptCitationTexts(),
     language: () => settings.get().language,
@@ -3964,7 +3992,8 @@ export function createCore(adapters: CoreAdapters): Core {
       (typeof mindId === "string" && checkTargets.mind(mindId)) || minds.get(mindId),
     read: (mindId, look) => checkTargets.peek(mindId, look),
     providers: () => chat.list(),
-    documents: () => documents.list(),
+    documents: () => documents.listForCheckRecord(),
+    documentsFor: (refs) => documents.listForCheckRecord(refs),
     libraryVersion: userLibraryVersion,
     keptCitationTexts: () => documents.keptCitationTexts(),
     readableQuote: ({ documentId, contentHash, pageFrom, pageTo, quote }) =>
@@ -3983,7 +4012,8 @@ export function createCore(adapters: CoreAdapters): Core {
     printer: adapters.printer ?? null,
     paper: systemPaper,
     now,
-    figures: (mindId) => (fileCheckIdOf(mindId) === null ? readFigureSchedule(mindId).rows : []),
+    figures: (mindId, known) =>
+      fileCheckIdOf(mindId) === null ? readFigureSchedule(mindId, known).rows : [],
     personId: () => settings.get().user.personId,
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
@@ -7421,7 +7451,7 @@ export function createCore(adapters: CoreAdapters): Core {
         reach,
         title: checkTargets.title(mindId),
       });
-      const liveDocs = documents.list();
+      const liveDocs = documents.names();
       const allLiveInReach = reach === null || liveDocs.every((doc) => reach.has(doc.id));
       let supported = 0;
       let checking = 0;
@@ -8295,7 +8325,7 @@ export function createCore(adapters: CoreAdapters): Core {
     mindId: string,
     sentence: Parameters<NonNullable<Parameters<typeof createAgentAsk>[0]["allowFixQuote"]>>[2],
   ): boolean => {
-    const liveDocs = documents.list();
+    const liveDocs = documents.names();
     const readable = agents.reads(
       pairingId,
       { folderIds: [], documentIds: liveDocs.map((each) => each.id) },
@@ -10088,7 +10118,7 @@ export function createCore(adapters: CoreAdapters): Core {
         // Sorted before it returns: the model it is lent is given back then.
         try {
           const { failed } = await library.organizeAtOnce(
-            ids ?? documents.list().map((each) => each.id),
+            ids ?? documents.ids(),
             lifetime.signal,
             undefined,
             once.permit,
@@ -10106,7 +10136,7 @@ export function createCore(adapters: CoreAdapters): Core {
         usageData.record({
           event: "organize_run",
           fields: {
-            documents: Array.isArray(ids) ? new Set(ids).size : documents.list().length,
+            documents: Array.isArray(ids) ? new Set(ids).size : documents.ids().length,
             all: ids === undefined,
             model: classifier.kind,
           },
@@ -10650,10 +10680,10 @@ export function createCore(adapters: CoreAdapters): Core {
       const schedule = readFigureSchedule(mindId);
       if (schedule.progress) throw new InvalidInputError({ key: "error.figure.checking" });
       const providers = await chat.list();
-      const liveDocs = documents.list();
+      const liveDocs = documents.names();
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
-        documents: documents.names(),
+        documents: liveDocs,
         modelName: (model) => formatScheduleModel(providers, model, settings.get().language),
         gate: createWallGate({
           documents: liveDocs,

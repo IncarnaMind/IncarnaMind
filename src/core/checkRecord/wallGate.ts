@@ -431,7 +431,7 @@ export function gateRecordCite(
     })
     .map((candidate) => ({
       id: candidate.id,
-      name: documents.find((each) => each.id === candidate.id)?.name ?? candidate.name,
+      name: liveDocumentOf({ documentId: candidate.id }, documents)?.name ?? candidate.name,
     }));
   return { walledFolder, withheld, candidates };
 }
