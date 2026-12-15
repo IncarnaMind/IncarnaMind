@@ -19,6 +19,8 @@ export interface TreeScanOptions {
 }
 
 export interface TreeSnapshot {
+  /** Device + inode identity of the root directory, used to detect replaced folders (#4407). */
+  rootId: string;
   /** Absolute file path -> `"f:<size>:<mtimeMs>"`. */
   files: Map<string, string>;
   /** Absolute directory path -> `mtimeMs` from `lstat`. */
@@ -146,7 +148,11 @@ export async function scanTreeSnapshot(
   });
   if (!okFiles) return { kind: "cancelled" };
 
-  return { kind: "ok", snapshot: { files, dirs }, unreadableDirs };
+  return {
+    kind: "ok",
+    snapshot: { rootId: `${probed.dev}:${probed.ino}`, files, dirs },
+    unreadableDirs,
+  };
 }
 
 function removeSubtree(snapshot: TreeSnapshot, dir: string): void {
@@ -172,6 +178,9 @@ export async function scanChangedDirs(
   if (probed === "gone") return { kind: "gone" };
   if ("unreadable" in probed) return { kind: "unreadable", code: probed.unreadable };
   if (options.isCancelled()) return { kind: "cancelled" };
+
+  const rootId = `${probed.dev}:${probed.ino}`;
+  if (previous.rootId !== rootId) return scanTreeSnapshot(root, options);
 
   const nowMs = Date.now();
   const changedDirs: { path: string; mtimeMs: number }[] = [];
@@ -208,6 +217,7 @@ export async function scanChangedDirs(
   }
 
   const next: TreeSnapshot = {
+    rootId,
     files: new Map(previous.files),
     dirs: new Map(previous.dirs),
   };

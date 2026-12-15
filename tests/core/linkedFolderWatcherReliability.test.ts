@@ -9,7 +9,7 @@ import {
   repeatedNames,
   topmost,
 } from "../../src/core/documents/batchFound";
-import { formatWatchWorkerExit } from "../../src/core/documents/osWatch";
+import { formatWatchWorkerExit, openOsWatch } from "../../src/core/documents/osWatch";
 import { createSweepScheduler } from "../../src/core/documents/sweepScheduler";
 import { fsWatchFolder, type WatchFolder } from "../../src/core/documents/watcher";
 import {
@@ -760,4 +760,217 @@ console.log("CORE_CLOSED");
     expect(exited.code, `stderr:\n${stderr}`).toBe(0);
     expect(exited.signal).toBeNull();
   }, 45_000);
+
+  // protects=direct OS watch isolation (#4407): when one watched folder turns unreadable (chmod 000) on macOS/Linux, a second folder on the shared watch worker keeps delivering live OS watch events with no uncaught exception; fails_when=Linux recursive_watch throws uncaught EACCES or tears down sibling folders' live watch
+  test.skipIf(process.platform === "win32")(
+    "openOsWatch keeps a second folder's live watch running when the first turns unreadable (chmod 000)",
+    async () => {
+      const first = await createSourceFolder();
+      const second = await createSourceFolder();
+      await writeSourceFile(first, "SeedA.txt", "First folder.\n");
+      await writeSourceFile(second, "SeedB.txt", "Second folder.\n");
+
+      const secondEvents: (string | null)[] = [];
+      const secondErrors: unknown[] = [];
+      const closeFirst = openOsWatch(
+        first,
+        true,
+        () => undefined,
+        () => undefined,
+      );
+      const closeSecond = openOsWatch(
+        second,
+        true,
+        (name) => secondEvents.push(name),
+        (err) => secondErrors.push(err),
+      );
+      try {
+        // Allow worker thread to register both OS watches before changing permissions.
+        await sleep(250);
+        await chmod(first, 0o000);
+        await sleep(300);
+
+        await writeSourceFile(second, "LiveB.txt", "Delivered live on sibling.\n");
+        await vi.waitFor(
+          () => {
+            expect(secondEvents.some((name) => name === null || name.includes("LiveB.txt"))).toBe(
+              true,
+            );
+          },
+          { timeout: 5_000, interval: 50 },
+        );
+        expect(secondErrors).toEqual([]);
+      } finally {
+        closeFirst();
+        closeSecond();
+        await chmod(first, 0o755).catch(() => undefined);
+      }
+    },
+    15_000,
+  );
+
+  // protects=two Linked folders when the first turns chmod 000 (#4407): no uncaught exception, the second still reports a new file live, the first never marks Documents missing, and after chmod 755 the first reports a new file live again; fails_when=unreadable root crashes the process, kills the sibling watch, or fails to re-arm live watching on recovery
+  test.skipIf(process.platform === "win32")(
+    "second Linked folder stays live while first is chmod 000, and first reports live again after chmod 755",
+    async () => {
+      const firstRoot = await createSourceFolder();
+      const secondRoot = await createSourceFolder();
+      const firstSeed = await writeSourceFile(firstRoot, "FirstSeed.txt", "First seed.\n");
+      const secondSeed = await writeSourceFile(secondRoot, "SecondSeed.txt", "Second seed.\n");
+      const dataDir = await createTempDataFolder();
+      const core = startCore(dataDir, {
+        linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      });
+      try {
+        await linkAndProcess(core, firstRoot);
+        await linkAndProcess(core, secondRoot);
+        await sleep(250);
+
+        await chmod(firstRoot, 0o000);
+        await sleep(350);
+
+        // Second folder keeps reporting new files live without calling checkWatchedFolders().
+        const secondLive = await writeSourceFile(
+          secondRoot,
+          "LiveWhileFirstLocked.txt",
+          "Live on second folder.\n",
+        );
+        await waitForDocuments(core, (docs) => {
+          expect(documentAt(docs, secondSeed).fileStatus).toBe("available");
+          expect(documentAt(docs, secondLive).status).toBe("ready");
+          expect(documentAt(docs, firstSeed).fileStatus).not.toBe("missing");
+        });
+
+        // Restore first folder readability, recover via sweep, then verify live watch is back.
+        await chmod(firstRoot, 0o755);
+        core.checkWatchedFolders();
+        await sleep(400);
+
+        const firstLive = await writeSourceFile(
+          firstRoot,
+          "LiveAfterRecovery.txt",
+          "Live again on first folder.\n",
+        );
+        await waitForDocuments(core, (docs) => {
+          expect(documentAt(docs, firstSeed).fileStatus).toBe("available");
+          expect(documentAt(docs, firstLive).status).toBe("ready");
+        });
+      } finally {
+        await chmod(firstRoot, 0o755).catch(() => undefined);
+        core.close();
+      }
+    },
+    30_000,
+  );
+
+  // protects=unreadable subfolder inside a Linked folder on Linux/macOS (#4407): raises no uncaught exception, keeps sibling Linked folder live, avoids tight retry loops, keeps locked subfolder Documents available while catching sibling deletions via sweep, and restores live watching after chmod 755; fails_when=subfolder EACCES crashes, loops, or stops live watching after unlock
+  test.skipIf(process.platform === "win32")(
+    "subfolder turning chmod 000 keeps sibling folder live, avoids retry loops, and recovers live watch after chmod 755",
+    async () => {
+      const firstRoot = await createSourceFolder();
+      const secondRoot = await createSourceFolder();
+      const lockedSub = join(firstRoot, "Locked");
+      const openDoc = await writeSourceFile(firstRoot, "Open.txt", "Open sibling.\n");
+      const lockedDoc = await writeSourceFile(firstRoot, "Locked/Secret.txt", "Locked file.\n");
+      await writeSourceFile(secondRoot, "Other.txt", "Other folder.\n");
+      const dataDir = await createTempDataFolder();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const core = startCore(dataDir, {
+        linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      });
+      try {
+        await linkAndProcess(core, firstRoot);
+        await linkAndProcess(core, secondRoot);
+        await sleep(250);
+
+        await chmod(lockedSub, 0o000);
+        await sleep(350);
+
+        // Sibling Linked folder keeps its live watch uninterrupted.
+        const secondLive = await writeSourceFile(
+          secondRoot,
+          "LiveDuringSubfolderLock.txt",
+          "Live sibling file.\n",
+        );
+        await waitForDocuments(core, (docs) => {
+          expect(documentAt(docs, secondLive).status).toBe("ready");
+        });
+
+        // Readable sibling deletion in the affected folder is caught while locked subfolder stays available.
+        await rm(openDoc);
+        core.checkWatchedFolders();
+        await waitForDocuments(core, (docs) => {
+          expect(documentAt(docs, openDoc).fileStatus).toBe("missing");
+          expect(documentAt(docs, lockedDoc).fileStatus).toBe("available");
+        });
+
+        // No worker exit and no tight retry warning spam while locked.
+        await sleep(800);
+        const warnings = warn.mock.calls.map((args) => args.map(String).join(" "));
+        expect(warnings.filter((line) => line.includes("Folder-watch worker exited"))).toEqual([]);
+        expect(warnings.filter((line) => line.includes("EACCES")).length).toBeLessThanOrEqual(1);
+
+        // Unlock subfolder, let recovery sweep re-arm live OS watch, and verify live pickup inside it.
+        await chmod(lockedSub, 0o755);
+        core.checkWatchedFolders();
+        await sleep(400);
+
+        const recoveredLive = await writeSourceFile(
+          firstRoot,
+          "Locked/LiveAfterUnlock.txt",
+          "Live inside recovered subfolder.\n",
+        );
+        await waitForDocuments(core, (docs) => {
+          expect(documentAt(docs, recoveredLive).status).toBe("ready");
+        });
+      } finally {
+        await chmod(lockedSub, 0o755).catch(() => undefined);
+        warn.mockRestore();
+        core.close();
+      }
+    },
+    30_000,
+  );
+
+  // protects=replaced Linked folder root (#4407): moving away and recreating a watched folder raises no uncaught exception, updates Documents cleanly, and restores live watching on the replacement directory inode; fails_when=replacement throws or leaves OS watch pinned to the old inode
+  test.skipIf(process.platform === "win32")(
+    "replacing a watched Linked folder updates Documents and restores live watch on the new directory",
+    async () => {
+      const parent = await createSourceFolder();
+      const root = join(parent, "Watched");
+      const moved = join(parent, "WatchedOld");
+      await mkdir(root, { recursive: true });
+      const beforeDoc = await writeSourceFile(root, "Before.txt", "Before replace.\n");
+      const dataDir = await createTempDataFolder();
+      const core = startCore(dataDir, {
+        linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      });
+      try {
+        await linkAndProcess(core, root);
+        await sleep(250);
+
+        await rename(root, moved);
+        await mkdir(root, { recursive: true });
+        const afterReplace = await writeSourceFile(root, "AfterReplace.txt", "Replaced dir.\n");
+        core.checkWatchedFolders();
+        await waitForDocuments(core, (docs) => {
+          expect(documentAt(docs, beforeDoc).fileStatus).toBe("missing");
+          expect(documentAt(docs, afterReplace).status).toBe("ready");
+        });
+
+        await sleep(350);
+        const liveInReplacement = await writeSourceFile(
+          root,
+          "LiveInReplacement.txt",
+          "Live on replacement inode.\n",
+        );
+        await waitForDocuments(core, (docs) => {
+          expect(documentAt(docs, liveInReplacement).status).toBe("ready");
+        });
+      } finally {
+        core.close();
+      }
+    },
+    30_000,
+  );
 });

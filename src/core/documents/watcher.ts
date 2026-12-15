@@ -20,7 +20,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { isInside } from "./files";
-import { openOsWatch } from "./osWatch";
+import { createResilientOsWatch } from "./osWatchRetry";
 import { type ScheduledSweepTask, type SweepMode, sharedSweepScheduler } from "./sweepScheduler";
 import {
   diffTreeSnapshots,
@@ -96,7 +96,6 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
     }
     const pending = new Map<string, Pending>();
     let closed = false;
-    let closeOsWatch: (() => void) | undefined;
     let startLook: ReturnType<typeof setTimeout> | undefined;
     let snapshot: TreeSnapshot | null = null;
     let baselineAttempted = false;
@@ -152,6 +151,29 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       for (const dir of dirs) options.onUnreadable?.(dir.code);
     };
 
+    const osWatch = createResilientOsWatch({
+      root,
+      recursive,
+      settleMs,
+      isClosed: () => closed,
+      isKnownUnreadable: () => rootUnreadable || unreadableDirPaths.size > 0,
+      onEvent(filename) {
+        // No name: something changed, but not said where. Look at the whole folder.
+        touched(filename ? join(root, filename) : root);
+      },
+      onUnreadable: (code) => options.onUnreadable?.(code),
+      onProbeGone() {
+        const hadSnapshot = snapshot !== null;
+        snapshot = null;
+        wasGone = true;
+        if (hadSnapshot) listener.onChange([root]);
+      },
+      onProbeUnreadable(code) {
+        rootUnreadable = true;
+        options.onUnreadable?.(code);
+      },
+    });
+
     const runSweep = async (mode: SweepMode): Promise<{ changed: boolean }> => {
       if (closed) return { changed: false };
       sweeping = true;
@@ -161,16 +183,23 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
         shouldSkip: options.shouldSkip,
         isCancelled: () => closed,
       };
+      const needFull =
+        mode === "full" ||
+        snapshot === null ||
+        rootUnreadable ||
+        unreadableDirPaths.size > 0 ||
+        !osWatch.isActive();
       const scanned =
-        mode === "light" && snapshot !== null
-          ? await scanChangedDirs(root, snapshot, scanOpts)
-          : await scanTreeSnapshot(root, scanOpts);
+        needFull || snapshot === null
+          ? await scanTreeSnapshot(root, scanOpts)
+          : await scanChangedDirs(root, snapshot, scanOpts);
       sweeping = false;
       if (closed || scanned.kind === "cancelled") return { changed: false };
       if (mode === "full") baselineAttempted = true;
       if (scanned.kind === "unreadable") {
         // Keep the prior snapshot intact: a failed listing never implies files were deleted.
         rootUnreadable = true;
+        osWatch.clearRetry();
         options.onUnreadable?.(scanned.code);
         return { changed: false };
       }
@@ -184,6 +213,7 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
         wasGone = true;
         rootUnreadable = false;
         unreadableDirPaths.clear();
+        osWatch.close();
         if (hadSnapshot) listener.onChange([root]);
         return { changed: hadSnapshot };
       }
@@ -197,7 +227,12 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
         }
       }
       for (const dir of currentUnreadable) unreadableDirPaths.add(dir);
-      if (mode === "full" && scanned.unreadableDirs.length === 0) options.onReadable?.();
+      if (scanned.unreadableDirs.length > 0) {
+        osWatch.clearRetry();
+      } else {
+        if (needFull) options.onReadable?.();
+        osWatch.onCleanSweep(scanned.snapshot.rootId);
+      }
       if (rootUnreadable) {
         rootUnreadable = false;
         snapshot = scanned.snapshot;
@@ -231,6 +266,7 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
           snapshot.files.delete(path);
         }
       }
+      snapshot.rootId = scanned.snapshot.rootId;
       for (const [dir, mtimeMs] of scanned.snapshot.dirs) snapshot.dirs.set(dir, mtimeMs);
       for (const dir of [...snapshot.dirs.keys()]) {
         if (!scanned.snapshot.dirs.has(dir) && !insideSkipped(dir)) snapshot.dirs.delete(dir);
@@ -256,28 +292,12 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       closed = true;
       sharedSweepScheduler.remove(sweepTask);
       clearTimeout(startLook);
-      closeOsWatch?.();
-      closeOsWatch = undefined;
+      osWatch.close();
       for (const entry of pending.values()) clearTimeout(entry.timer);
       pending.clear();
     };
 
-    const fail = (error: unknown) => {
-      if (closed) return;
-      stop();
-      listener.onError(error);
-    };
-
-    closeOsWatch = openOsWatch(
-      root,
-      recursive,
-      (filename) => {
-        if (closed) return;
-        // No name: something changed, but not said where. Look at the whole folder.
-        touched(filename ? join(root, filename) : root);
-      },
-      fail,
-    );
+    osWatch.arm();
     startLook = setTimeout(() => {
       if (!closed) listener.onChange([root]);
     }, lookMs);

@@ -1,9 +1,15 @@
 /**
- * Off-main-thread `fs.watch` host used on macOS (#4407). libuv's `uv__fsevents_close` waits
- * synchronously on `fseventsd`, which can stall the Electron main process for seconds when the OS
- * daemon is busy; running `fs.watch` on one unref'd worker thread keeps `close()` non-blocking.
+ * Off-main-thread `fs.watch` host used on macOS and Linux (#4407).
+ * - On macOS, libuv's `uv__fsevents_close` waits synchronously on `fseventsd`, which can stall
+ *   the Electron main process for seconds when the OS daemon is busy.
+ * - On Linux, Node's JS recursive watcher (`internal/fs/recursive_watch.js`) calls `lstatSync` /
+ *   `statSync` / `watch` inside `FSEvent._handle.onchange` without catching `EACCES`/`EPERM`/
+ *   `ENOTDIR`, raising an uncaught exception when a watched root or subfolder turns unreadable or
+ *   is replaced. Hosting `fs.watch` in this unref'd worker isolates the core process and tears down
+ *   only the faulting folder's watcher so sibling folders keep their live watch.
  */
-import { type FSWatcher, watch } from "node:fs";
+import { type FSWatcher, realpathSync, watch } from "node:fs";
+import { resolve, sep } from "node:path";
 import { parentPort } from "node:worker_threads";
 
 export type WatchWorkerRequest =
@@ -13,18 +19,110 @@ export type WatchWorkerRequest =
 
 export type WatchWorkerMessage =
   | { kind: "event"; id: number; filename: string | null }
-  | { kind: "error"; id: number; message: string };
+  | { kind: "error"; id: number; message: string; code?: string };
 
 const port = parentPort;
 if (!port) throw new Error("The folder-watch worker must run as a worker thread.");
 
-const watchers = new Map<number, FSWatcher>();
+interface WatchEntry {
+  readonly id: number;
+  readonly roots: readonly string[];
+  readonly watcher: FSWatcher;
+}
+
+const watchers = new Map<number, WatchEntry>();
 
 const send = (message: WatchWorkerMessage) => port.postMessage(message);
 
+function errorCodeOf(error: unknown): string | undefined {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" && code.length > 0 ? code : undefined;
+}
+
+function errorPathOf(error: unknown): string | null {
+  const raw = (error as { path?: unknown } | undefined)?.path;
+  if (typeof raw === "string" && raw.length > 0) return resolve(raw);
+  if (Buffer.isBuffer(raw) && raw.length > 0) return resolve(raw.toString("utf8"));
+  return null;
+}
+
+function matchesRoot(root: string, path: string): boolean {
+  if (path === root) return true;
+  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+  return path.startsWith(prefix);
+}
+
+function rootsOf(root: string): string[] {
+  const normalized = resolve(root);
+  try {
+    const real = realpathSync(normalized);
+    return real === normalized ? [normalized] : [normalized, real];
+  } catch {
+    return [normalized];
+  }
+}
+
+function sendError(id: number, error: unknown): void {
+  const code = errorCodeOf(error);
+  send({
+    kind: "error",
+    id,
+    message: error instanceof Error ? error.message : String(error),
+    ...(code && { code }),
+  });
+}
+
+function failEntry(entry: WatchEntry, error: unknown): void {
+  if (watchers.get(entry.id) !== entry) return;
+  watchers.delete(entry.id);
+  try {
+    entry.watcher.close();
+  } catch {
+    // Already closed or invalidated.
+  }
+  sendError(entry.id, error);
+}
+
+// Isolate synchronous throws from Node's Linux recursive_watch event handler to the matching
+// folder so sibling Linked folders keep their live watch without restarting the worker.
+process.on("uncaughtException", (error) => {
+  const faultPath = errorPathOf(error);
+  if (faultPath !== null) {
+    let matched: WatchEntry | null = null;
+    let matchedLen = -1;
+    for (const entry of watchers.values()) {
+      for (const root of entry.roots) {
+        if (matchesRoot(root, faultPath) && root.length > matchedLen) {
+          matched = entry;
+          matchedLen = root.length;
+        }
+      }
+    }
+    if (matched) {
+      failEntry(matched, error);
+      return;
+    }
+  }
+  for (const entry of [...watchers.values()]) {
+    try {
+      entry.watcher.close();
+    } catch {
+      // Ignore close errors while exiting.
+    }
+  }
+  watchers.clear();
+  throw error;
+});
+
 port.on("message", (request: WatchWorkerRequest) => {
   if ("close" in request) {
-    for (const watcher of watchers.values()) watcher.close();
+    for (const entry of watchers.values()) {
+      try {
+        entry.watcher.close();
+      } catch {
+        // Ignore close errors during shutdown.
+      }
+    }
     watchers.clear();
     port.close();
     return;
@@ -33,10 +131,15 @@ port.on("message", (request: WatchWorkerRequest) => {
     const existing = watchers.get(request.id);
     if (!existing) return;
     watchers.delete(request.id);
-    existing.close();
+    try {
+      existing.watcher.close();
+    } catch {
+      // Ignore close errors on already-invalidated handles.
+    }
     return;
   }
   try {
+    const roots = rootsOf(request.root);
     const watcher = watch(
       request.root,
       { recursive: request.recursive, persistent: false },
@@ -45,22 +148,10 @@ port.on("message", (request: WatchWorkerRequest) => {
         send({ kind: "event", id: request.id, filename: filename ? filename.toString() : null });
       },
     );
-    watcher.on("error", (error) => {
-      if (watchers.get(request.id) !== watcher) return;
-      watchers.delete(request.id);
-      watcher.close();
-      send({
-        kind: "error",
-        id: request.id,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    });
-    watchers.set(request.id, watcher);
+    const entry: WatchEntry = { id: request.id, roots, watcher };
+    watcher.on("error", (error) => failEntry(entry, error));
+    watchers.set(request.id, entry);
   } catch (error) {
-    send({
-      kind: "error",
-      id: request.id,
-      message: error instanceof Error ? error.message : String(error),
-    });
+    sendError(request.id, error);
   }
 });
