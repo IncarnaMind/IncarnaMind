@@ -8,6 +8,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { CITATION_NODE, DATABASE_FILE } from "../../src/core";
+import { isEditDistanceOne } from "../../src/core/agents/citations";
 import {
   findInlineQuoteTags,
   parseSentenceHandle,
@@ -22,6 +23,7 @@ import {
 import { DEFAULT_RESULT_BOUND, resultFits } from "../../src/core/agents/resultBound";
 import {
   MAX_SHORT_HANDLE_SENTENCES,
+  passageCheckSeed,
   SHORT_CITE_BIGRAM_SET,
   SHORT_CITE_BIGRAMS,
   sha256,
@@ -724,21 +726,23 @@ describe("short Citation handles (#4065)", () => {
         }),
       );
       const passageText = read.passages[0]?.text ?? "";
-      const good = passageText.match(/(\[:(\d+)\.(\d+)([a-z]{2})\]) Harbour revenue/) ?? [];
+      const good = passageText.match(/(\[:(\d+)\.(\d+)[a-z]{2}\]) Harbour revenue/) ?? [];
       const goodTag = good[1] ?? "";
       const pNum = Number(good[2] ?? "0");
       const sNum = Number(good[3] ?? "0");
-      const goodCheck = good[4] ?? "";
       expect(goodTag).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
 
-      // Two letters off and not a swap: one letter off gets "Did you mean" advice instead.
-      const badCheck =
-        SHORT_CITE_BIGRAMS.find(
-          (bg) =>
-            bg[0] !== goodCheck[0] &&
-            bg[1] !== goodCheck[1] &&
-            !(bg[0] === goodCheck[1] && bg[1] === goodCheck[0]),
-        ) ?? "zz";
+      const issuedHandles = [...passageText.matchAll(/\[:(\d+\.\d+[a-z]{2})\]/g)].map(
+        (m) => m[1] ?? "",
+      );
+      // At edit distance > 1 from every handle in the Passage so no sentence gets "Did you mean" advice.
+      const badCheck = SHORT_CITE_BIGRAMS.find((bg) => {
+        const candidate = `${pNum}.${sNum}${bg}`;
+        return issuedHandles.every(
+          (handle) => handle !== candidate && !isEditDistanceOne(handle, candidate),
+        );
+      });
+      if (!badCheck) throw new Error("Expected a check bigram far from all issued handles.");
       const wrongCheckTag = shortSentenceTag(pNum, sNum, badCheck);
       const truncatedTag = `[:${pNum}.${sNum}]`;
 
@@ -1812,7 +1816,12 @@ describe("short Citation handles (#4065)", () => {
 
         // 2. Revoke Vault: exact handle, valid-check unissued S=2, and distance-1 typo all get generic unknown with ZERO leak.
         await core.updateAgent(conn.pairing.id, { folderIds: [coast.id] });
-        const secretTypo = `${secretTag1.slice(0, -2)}${secretTag1.at(-2) === "z" ? "a" : "z"}]`;
+        const secretCheck1 = secretTag1.slice(-3, -1);
+        const secretTypoLast = ["z", "a", "b"].find(
+          (ch) => ch !== secretCheck1[1] && `${secretCheck1[0] ?? ""}${ch}` !== briefCheck1,
+        );
+        if (!secretTypoLast) throw new Error("Expected a non-colliding typo character.");
+        const secretTypo = `${secretTag1.slice(0, -2)}${secretTypoLast}]`;
         const checkedRevoked = structured<{
           citations: { cite: string; check: string; text?: string }[];
         }>(
@@ -2070,5 +2079,86 @@ describe("short Citation handles (#4065)", () => {
     } finally {
       db.close();
     }
+  });
+
+  // protects=across all 422 possible check bigrams, a wrong-check handle is never accepted, a handle at edit distance 1 from a sibling sentence suggests that sibling, and a handle beyond edit distance 1 from every issued handle gets no near-match advice; fails_when=check verification accepts a wrong bigram or near-match lookup misses/over-triggers across seeds
+  it("keeps wrong-check rejection and near-match boundaries exact across all 422 check bigrams", () => {
+    const text = [
+      "# Adversarial",
+      "",
+      "Harbour revenue reached 420 million in 2025. POSIX [:alpha:] and ratio [:30] appear verbatim, plus decoy [:1.1aa].",
+    ].join("\n");
+    const spans = citeSpansOf(text);
+    expect(spans).toHaveLength(3);
+    const sNum = 2;
+    const pairingId = "pairing-all-422";
+    const contentHash = "hash-all-422";
+    const idForSeed = new Map<number, string>();
+    for (let i = 0; idForSeed.size < SHORT_CITE_BIGRAMS.length; i += 1) {
+      const pid = `passage-${i}`;
+      const seed = passageCheckSeed(pairingId, pid, contentHash);
+      if (!idForSeed.has(seed)) idForSeed.set(seed, pid);
+    }
+
+    const seenGoodChecks = new Set<string>();
+    const siblingNearHits: Array<{ goodCheck: string; wrongTag: string; near: string[] }> = [];
+
+    for (let seed = 0; seed < SHORT_CITE_BIGRAMS.length; seed += 1) {
+      const pid = idForSeed.get(seed);
+      if (!pid) throw new Error(`Missing passageId for seed ${seed}`);
+      const registry = createPassageCiteRegistry();
+      const entry = registry.indexPassage(pairingId, pid, contentHash, text);
+      const pNum = entry.number;
+      if (pNum === null) throw new Error("Expected short Passage number.");
+      const goodCheck = entry.checkOf(sNum);
+      seenGoodChecks.add(goodCheck);
+
+      const issuedInners = spans.map((sp) => `${pNum}.${sp.index}${entry.checkOf(sp.index)}`);
+
+      const naiveBad =
+        SHORT_CITE_BIGRAMS.find(
+          (bg) =>
+            bg[0] !== goodCheck[0] &&
+            bg[1] !== goodCheck[1] &&
+            !(bg[0] === goodCheck[1] && bg[1] === goodCheck[0]),
+        ) ?? "zz";
+      expect(
+        registry.resolveShort(pairingId, pNum, sNum, naiveBad, () => ({ text, contentHash })),
+      ).toEqual({ status: "unknown" });
+      const naiveNear = registry
+        .nearShortSentenceRefs(pairingId, `${pNum}.${sNum}${naiveBad}`)
+        .filter((r) => r.index >= 1 && r.index <= spans.length)
+        .map((r) => shortSentenceTag(r.passageNumber, r.index, r.check));
+      if (naiveNear.length > 0) {
+        siblingNearHits.push({
+          goodCheck,
+          wrongTag: shortSentenceTag(pNum, sNum, naiveBad),
+          near: naiveNear,
+        });
+      }
+
+      const farBad = SHORT_CITE_BIGRAMS.find((bg) => {
+        const candidate = `${pNum}.${sNum}${bg}`;
+        return issuedInners.every(
+          (handle) => handle !== candidate && !isEditDistanceOne(handle, candidate),
+        );
+      });
+      expect(farBad).toBeDefined();
+      if (!farBad) continue;
+      expect(
+        registry.resolveShort(pairingId, pNum, sNum, farBad, () => ({ text, contentHash })),
+      ).toEqual({ status: "unknown" });
+      expect(
+        registry
+          .nearShortSentenceRefs(pairingId, `${pNum}.${sNum}${farBad}`)
+          .filter((r) => r.index >= 1 && r.index <= spans.length),
+      ).toEqual([]);
+    }
+
+    expect(seenGoodChecks.size).toBe(SHORT_CITE_BIGRAMS.length);
+    expect(siblingNearHits).toEqual([
+      { goodCheck: "av", wrongTag: "[:1.2ba]", near: ["[:1.3ba]"] },
+      { goodCheck: "zt", wrongTag: "[:1.2aa]", near: ["[:1.3aa]"] },
+    ]);
   });
 });
