@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { access, stat } from "node:fs/promises";
+import { access, readdir, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { splitSearchPath, windowsPathExts } from "./cliPresence";
 
@@ -24,6 +24,15 @@ export function localClaudeBinaryPath(home: string, platform: NodeJS.Platform): 
   return join(home, ".local", "bin", platform === "win32" ? "claude.exe" : "claude");
 }
 
+async function readFolderNames(folder: string): Promise<readonly string[] | null | "unreadable"> {
+  try {
+    return await readdir(folder);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : "unreadable";
+  }
+}
+
 export async function resolveCommandInFolders(
   command: string,
   folders: readonly string[],
@@ -31,12 +40,30 @@ export async function resolveCommandInFolders(
   pathExt?: string,
 ): Promise<string | null> {
   if (isAbsolute(command)) return (await isRunnableFile(command, platform)) ? command : null;
-  const names =
-    platform === "win32" ? windowsPathExts(pathExt).map((ext) => `${command}${ext}`) : [command];
-  for (const folder of folders) {
-    if (!isAbsolute(folder)) continue;
+  const windows = platform === "win32";
+  const names = windows ? windowsPathExts(pathExt).map((ext) => `${command}${ext}`) : [command];
+  const absoluteFolders = folders.filter((folder) => isAbsolute(folder));
+  const listings = await Promise.all(absoluteFolders.map((folder) => readFolderNames(folder)));
+  for (let index = 0; index < absoluteFolders.length; index++) {
+    const folder = absoluteFolders[index];
+    const listing = listings[index];
+    if (!folder || listing === null || listing === undefined) continue;
+    if (listing === "unreadable") {
+      for (const name of names) {
+        const candidate = join(folder, name);
+        if (await isRunnableFile(candidate, platform)) return candidate;
+      }
+      continue;
+    }
+    const byKey = new Map<string, string>();
+    for (const entry of listing) {
+      const entryKey = windows ? entry.toLowerCase() : entry;
+      if (!byKey.has(entryKey)) byKey.set(entryKey, entry);
+    }
     for (const name of names) {
-      const candidate = join(folder, name);
+      const actual = byKey.get(windows ? name.toLowerCase() : name);
+      if (!actual) continue;
+      const candidate = join(folder, actual);
       if (await isRunnableFile(candidate, platform)) return candidate;
     }
   }
@@ -73,4 +100,22 @@ export async function resolveCommandOnPath(
     if (await isRunnableFile(local, platform)) return local;
   }
   return null;
+}
+
+/** Shares one in-flight PATH scan across concurrent callers while each later call scans fresh. */
+export function createCommandFinder(
+  command: string,
+  options: Parameters<typeof resolveCommandOnPath>[1],
+): () => Promise<string | null> {
+  let pending: Promise<string | null> | null = null;
+  return () => {
+    if (pending) return pending;
+    const scan = resolveCommandOnPath(command, options);
+    pending = scan;
+    const clear = () => {
+      if (pending === scan) pending = null;
+    };
+    scan.then(clear, clear);
+    return scan;
+  };
 }

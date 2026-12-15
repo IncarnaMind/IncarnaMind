@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { resolveCommandOnPath } from "../../src/main/claudeBinary";
+import { resolveCommandInFolders, resolveCommandOnPath } from "../../src/main/claudeBinary";
 import {
   createClaudeCodeInstaller,
   isTrustedInstallerUrl,
@@ -391,6 +391,53 @@ describe("createClaudeCodeInstaller host adapter (#3638)", () => {
       });
     } finally {
       await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  // protects=#1741: resolveCommandInFolders lists folders once while preserving PATH and PATHEXT priority, case-insensitive Windows matching, and coalescing concurrent findBinary() scans; fails_when=a later folder or lower-priority PATHEXT wins, a directory matches, or concurrent findBinary calls scan separately
+  it("preserves PATH and PATHEXT priority in resolveCommandInFolders and coalesces concurrent findBinary calls", async () => {
+    const root = await mkdtemp(join(tmpdir(), "im-installer-folders-"));
+    const first = join(root, "first");
+    const second = join(root, "second");
+    const missing = join(root, "missing");
+    try {
+      await mkdir(first, { recursive: true });
+      await mkdir(second, { recursive: true });
+      // A directory named claude.exe must not shadow a runnable file.
+      await mkdir(join(first, "claude.exe"));
+      await writeFile(join(first, "CLAUDE.CMD"), "@echo off\r\n");
+      await writeFile(join(second, "claude.exe"), "binary");
+
+      expect(
+        await resolveCommandInFolders("claude", [missing, first, second], "win32", ".EXE;.CMD"),
+      ).toBe(join(first, "CLAUDE.CMD"));
+
+      await rm(join(first, "claude.exe"), { recursive: true });
+      await writeFile(join(first, "claude.exe"), "binary");
+      expect(
+        await resolveCommandInFolders("claude", [missing, first, second], "win32", ".EXE;.CMD"),
+      ).toBe(join(first, "claude.exe"));
+
+      let envReads = 0;
+      const installer = createClaudeCodeInstaller({
+        home: join(root, "home"),
+        platform: "win32",
+        environment: async () => {
+          envReads++;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return { PATH: `${missing};${first};${second}`, PATHEXT: ".EXE;.CMD" };
+        },
+      });
+      const [r1, r2] = await Promise.all([installer.findBinary(), installer.findBinary()]);
+      expect(r1).toBe(join(first, "claude.exe"));
+      expect(r2).toBe(r1);
+      expect(envReads).toBe(1);
+
+      await rm(join(first, "claude.exe"));
+      expect(await installer.findBinary()).toBe(join(first, "CLAUDE.CMD"));
+      expect(envReads).toBe(2);
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

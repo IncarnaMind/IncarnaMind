@@ -548,6 +548,7 @@ async function act(mode, prompt) {
     notify("turn/started", { threadId: sub, turn: { id: "sub-turn-left", status: "inProgress" } });
     reply("Started a helper to read the rest.");
     setTimeout(() => {
+      note("subagent-late.jsonl", { completed: true });
       notify("turn/completed", {
         threadId: sub,
         turn: { id: "sub-turn-left", status: "completed" },
@@ -562,7 +563,7 @@ async function act(mode, prompt) {
           agentThreadId: sub,
         },
       });
-    }, 300);
+    }, 3_000);
   } else if (mode === "conv-subagent-wait") {
     const sub = "sub-thread-wait";
     item(false, {
