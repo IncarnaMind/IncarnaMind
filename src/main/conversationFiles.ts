@@ -288,10 +288,10 @@ export function createHostConversationFilesAdapters(
   argv: readonly string[] = process.argv,
   env: Readonly<Record<string, string | undefined>> = process.env,
   log?: Logger,
-): { conversationFiles?: true; conversationFilesStore: ConversationFilesAdapter } {
+): { conversationFiles: boolean; conversationFilesStore: ConversationFilesAdapter } {
   const enabled = isConversationFilesEnabled(argv, env);
   return {
-    ...(enabled && { conversationFiles: true }),
+    conversationFiles: enabled,
     conversationFilesStore: createConversationFilesStore({
       folderOf: (key) => ownAi?.folder?.(key) ?? null,
       conversationsRoot,

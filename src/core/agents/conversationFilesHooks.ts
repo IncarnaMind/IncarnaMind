@@ -127,7 +127,7 @@ export function createCoreConversationFilesHooks(deps: {
   activeConversationIds?: () => ReadonlySet<string>;
   lifetime?: AbortSignal;
 }): (ConversationFilesTurnHooks & { forgetPlan(conversationId: string): void }) | undefined {
-  if (deps.adapters.conversationFiles !== true) return undefined;
+  if (deps.adapters.conversationFiles === false) return undefined;
   const hasScope = (s: SearchScope) =>
     s.folderIds.length > 0 || s.documentIds.length > 0 || s.tagIds.length > 0;
   const folderByDocument = (): ReadonlyMap<string, string> => {
