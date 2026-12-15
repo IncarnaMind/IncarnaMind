@@ -14,6 +14,7 @@ import type {
   DocumentText,
   MindContentSnapshot,
   NoteAnswer,
+  NoteDraftEvent,
   NoteMode,
   NoteModels,
   NoteRequestInput,
@@ -106,6 +107,7 @@ export interface LiveCoreHost {
   readFileCheckState(documentId: string): Promise<Uint8Array | null>;
   applyMindUpdate(mindId: string, update: Uint8Array): Promise<void>;
   onNoteTurn(listener: (event: NoteTurnEvent) => void): Promise<() => void>;
+  onNoteDraft?(listener: (event: NoteDraftEvent) => void): Promise<() => void>;
   searchPassages(query: string, options?: SearchPassagesOptions): Promise<PassageSearchResult[]>;
   checkItem(input: CheckItemInput): Promise<CheckItemStart>;
   readCheckDoc?(item: Extract<CheckItem, { kind: "file" | "canvas" }>): Promise<CheckDoc | null>;

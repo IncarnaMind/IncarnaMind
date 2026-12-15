@@ -54,6 +54,7 @@ import {
   conversationFilesServerInstructions,
   FILES_MODE_TOOL_TEXT,
 } from "./conversationFilesPrompt";
+import { startWritingToolConfig } from "./mcpStartWriting";
 import { reportCheckInputSchema, reportCheckInputSchemaForFiles } from "./reportCheckInputs";
 import {
   DEFAULT_RESULT_BOUND,
@@ -953,6 +954,11 @@ export function createAgentServer(
       return answer("propose_changes", () => access.proposeChanges(input, callId));
     },
   );
+  if (filesMode && allowed?.has("start_writing") === true) {
+    registerTool("start_writing", startWritingToolConfig, (input) =>
+      answer("start_writing", () => access.startWriting(input)),
+    );
+  }
 
   registerTool(
     "create_mind",

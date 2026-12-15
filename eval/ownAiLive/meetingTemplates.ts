@@ -607,7 +607,7 @@ export async function runMeetingTemplates(options: {
       templateId: spec.templateId,
       timeoutMs,
     });
-    const { errors, finishedAtMs, firstWordsMs, landedResultMs } = turn;
+    const { errors, finishedAtMs, firstWordsMs, firstDraftMs, landedResultMs } = turn;
     const t0 = turn.startedAtMs;
     const activeConversationId = turn.conversationId;
     const activeTurnId = turn.turnId;
@@ -756,6 +756,7 @@ export async function runMeetingTemplates(options: {
           startedAtMs: t0,
           finishedAtMs,
           firstWordsMs,
+          firstDraftMs,
           landedResultMs,
           wireEvents: turnWire,
           traceEvents: traceDetails.traceEvents,
