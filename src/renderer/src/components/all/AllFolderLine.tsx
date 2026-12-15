@@ -15,7 +15,7 @@ import { CloseLineIcon, FolderLineIcon, LockLineIcon } from "../icons";
 import { ObjectMenu, useObjectMenu } from "../ObjectMenu";
 import { dropIntoClass } from "../sidebarRows";
 import { FolderForm } from "./FolderForm";
-import { LinkedFolderState } from "./LinkedFolderState";
+import { AllFolderNewNote, LinkedFolderState } from "./LinkedFolderState";
 
 /**
  * Shown while All is filtered to one Folder: its name, a Linked folder's marked with its state, and its ⋯ with
@@ -111,6 +111,7 @@ export function AllFolderLine({ folder }: { folder: LibraryGroup }) {
             <LockLineIcon className="text-ink-meta" />
           </span>
         )}
+        <AllFolderNewNote scopeFolderId={folder.id} />
         <ObjectMenu
           target={object}
           label={t("folder.more", { name: folder.name })}

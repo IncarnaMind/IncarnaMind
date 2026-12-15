@@ -214,7 +214,7 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(chosen.washed).toContain(selected.trim());
 
     // The card's own Open brings the page back with the quote washed, as the chip does.
-    await window.getByTestId("document-tab").getByTestId("tab-close").first().click();
+    await window.getByTestId("document-tab").locator("..").getByTestId("tab-close").first().click();
     await expect(viewer).toHaveCount(0);
     await ensureReplyOpen(window);
     const openCard = await cardOf(window, citation.getByTestId("citation-chip"));

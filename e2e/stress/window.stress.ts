@@ -245,9 +245,9 @@ test("W1a-W1c: 50 mixed tabs, switching, closing/reopening, dragging, 3 groups, 
         await window.mouse.click(box.x + box.width / 2, box.y + box.height / 2, {
           button: "right",
         });
-        await expect(activeTab.getByTestId("tab-actions")).toBeVisible();
+        await expect(activeTab.locator("..").getByTestId("tab-actions")).toBeVisible();
         await window.keyboard.press("Escape");
-        await expect(activeTab.getByTestId("tab-actions")).toBeHidden();
+        await expect(activeTab.locator("..").getByTestId("tab-actions")).toBeHidden();
       },
     );
     motions.push(tabMenuMotion);

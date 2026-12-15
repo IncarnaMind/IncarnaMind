@@ -634,7 +634,7 @@ test("under 1,000px a side dock sits at the bottom and goes back when wider; gro
   await window
     .getByTestId("tab-group")
     .nth(1)
-    .getByRole("tablist")
+    .getByTestId("tab-list")
     .first()
     .getByRole("tab")
     .first()

@@ -134,7 +134,7 @@ test("every pane header's contents sit on the band's centre line and their rules
       window.getByTestId("plus-menu"),
       window.getByTestId("sidebar-toggle"),
       activeTab.getByTestId("tab-title"),
-      activeTab.getByTestId("tab-close"),
+      activeTab.locator("..").getByTestId("tab-close"),
       otherTab.getByTestId("tab-title"),
       window.getByTestId("new-tab"),
       window.getByTestId("export-mind"),

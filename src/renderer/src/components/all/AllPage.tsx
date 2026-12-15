@@ -38,7 +38,7 @@ import { AllItems } from "./AllItems";
 import { AllLinkedLine } from "./AllLinkedLine";
 import { AllSelectionBar } from "./AllSelectionBar";
 import { kindWords } from "./itemWords";
-import { NothingToRead, useNothingToRead } from "./LinkedFolderState";
+import { LinkedFolderEmptyNotice, useLinkedFolderEmptyState } from "./LinkedFolderState";
 import { useFocusKept } from "./useFocusKept";
 
 const NO_GROUPS: readonly never[] = [];
@@ -163,7 +163,8 @@ export function AllPage() {
       ? state.linkedFolders.find((each) => each.folderId === folder.boundFolderId)
       : undefined,
   );
-  const nothingToRead = useNothingToRead(linkedShown?.linked ?? folderLinked);
+  const emptyLinked = useLinkedFolderEmptyState(linkedShown?.linked ?? folderLinked);
+  const extraFilter = view.filter !== "all" || view.search.trim() !== "" || view.kinds.size > 0;
   useForgetGoneFolders(folders);
   useFocusKept(shown, scroller);
   const narrowed =
@@ -188,8 +189,11 @@ export function AllPage() {
         <UnreadFilesLine files={unread} testId="all-unread" className="mb-3" />
         {findingSources && <FindSourcesPanel />}
         <ReferenceImportPanel />
-        {shown.length === 0 && nothingToRead ? (
-          <NothingToRead name={linkedShown?.name ?? folder?.name ?? ""} />
+        {shown.length === 0 && !extraFilter && emptyLinked !== null ? (
+          <LinkedFolderEmptyNotice
+            state={emptyLinked}
+            name={linkedShown?.name ?? folder?.name ?? ""}
+          />
         ) : items.length === 0 ? (
           <AllEmpty />
         ) : shown.length === 0 ? (

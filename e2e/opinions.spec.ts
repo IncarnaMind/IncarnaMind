@@ -601,7 +601,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await screenshot(window, `opinions-source-${language}-${width}`);
         const sourceTab = window.getByTestId("document-tab").first();
         await sourceTab.hover();
-        await pointAndClick(window, sourceTab.getByTestId("tab-close"));
+        await pointAndClick(window, sourceTab.locator("..").getByTestId("tab-close"));
         await expect(viewer).toHaveCount(0);
 
         const quantifier =
@@ -1058,7 +1058,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await screenshot(window, `opinions-current-source-${language}-900`);
         const sourceTab = window.getByTestId("document-tab").first();
         await sourceTab.hover();
-        await pointAndClick(window, sourceTab.getByTestId("tab-close"));
+        await pointAndClick(window, sourceTab.locator("..").getByTestId("tab-close"));
         await expect(viewer).toHaveCount(0);
         await expect(window.getByTestId("mind-editor")).toBeVisible();
         expect(

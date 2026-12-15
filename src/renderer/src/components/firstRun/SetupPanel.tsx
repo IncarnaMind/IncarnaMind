@@ -36,6 +36,8 @@ export const setupLinkClass =
 export interface StepPlace {
   steps: readonly SetupStep[];
   at: number;
+  /** Completed step summaries shown beside their step names on later steps (e.g. connected AI). */
+  done?: Partial<Record<SetupStep, string>>;
   next(): void;
   /** Absent on the first step shown. */
   back?(): void;
@@ -142,22 +144,36 @@ export function SetupPanel({
           className="grid flex-1 gap-1.5"
           style={{ gridTemplateColumns: `repeat(${place.steps.length}, minmax(0, 1fr))` }}
         >
-          {place.steps.map((step, index) => (
-            <li
-              key={step}
-              data-testid="setup-progress-step"
-              aria-current={index === place.at ? "step" : undefined}
-              className={`flex min-w-0 flex-col gap-[7px] text-small leading-4 ${
-                index === place.at ? "text-ink" : "text-ink-meta"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-[3px] rounded-full ${index <= place.at ? "bg-ink" : "bg-rule-strong"}`}
-              />
-              <span className="truncate">{t(STEP_NAMES[step])}</span>
-            </li>
-          ))}
+          {place.steps.map((step, index) => {
+            const done = index < place.at ? place.done?.[step] : undefined;
+            const label = done ? `${t(STEP_NAMES[step])} · ${done}` : t(STEP_NAMES[step]);
+            return (
+              <li
+                key={step}
+                data-testid="setup-progress-step"
+                data-step={step}
+                aria-current={index === place.at ? "step" : undefined}
+                className={`flex min-w-0 flex-col gap-[7px] text-small leading-4 ${
+                  index === place.at ? "text-ink" : "text-ink-meta"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-[3px] rounded-full ${index <= place.at ? "bg-ink" : "bg-rule-strong"}`}
+                />
+                <span className="flex min-w-0 items-center gap-1" title={done ? label : undefined}>
+                  {done && (
+                    <CheckLineIcon
+                      aria-hidden="true"
+                      data-testid="setup-progress-done"
+                      className="size-3.5 shrink-0 text-ink"
+                    />
+                  )}
+                  <span className="truncate">{label}</span>
+                </span>
+              </li>
+            );
+          })}
         </ol>
       </div>
       <div ref={body} className="flex flex-1 flex-col gap-4 px-6 pt-5 pb-1">

@@ -109,7 +109,8 @@ export function NewMenu({ place = "sidebar" }: { place?: "sidebar" | "home" | "a
         data-testid={testId(each.testId)}
         disabled={each === ADD_DOCUMENTS && picking}
         onClick={() => {
-          menu.close();
+          more.close({ instant: true });
+          menu.close({ instant: true });
           entry.run();
         }}
         className={`${menuItemClass} pl-2`}

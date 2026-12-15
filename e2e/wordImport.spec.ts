@@ -734,7 +734,7 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   await expect(panel).toBeHidden();
   const mindTab = window.getByTestId("mind-tab").filter({ hasText: "Supply agreement" });
   await mindTab.hover();
-  await mindTab.getByTestId("tab-close").click();
+  await mindTab.locator("..").getByTestId("tab-close").click();
   await expect(window.getByTestId("mind-pane")).toHaveCount(0);
   await openDocumentMenu(row);
   const menu = row.getByTestId("document-file-actions");

@@ -1,7 +1,16 @@
 import type { LinkedFolder } from "../../../../core/api";
+import { folderScope } from "../../../../shared/searchScope";
+import { openNewNoteForScope } from "../../askScopeReach";
 import { useLanguage, useT } from "../../i18n";
-import { linkedFolderRowState, rowStateLabel } from "../../linkedFolders";
+import {
+  type LinkedFolderEmptyState,
+  linkedFolderEmptyState,
+  linkedFolderRowState,
+  rowStateLabel,
+} from "../../linkedFolders";
 import { useAppStore } from "../../store";
+import { MindLineIcon } from "../icons";
+import { buttonStyle } from "../ui";
 
 const useHasContents = (linked: LinkedFolder | undefined) =>
   useAppStore((state) =>
@@ -28,22 +37,61 @@ export function LinkedFolderState({ linked }: { linked: LinkedFolder }) {
   );
 }
 
-/** Whether All, filtered to this Linked folder, shows it with nothing read in it yet (#763). */
-export function useNothingToRead(linked: LinkedFolder | undefined): boolean {
+/** State explaining why a Linked folder in All's filter currently shows no items. */
+export function useLinkedFolderEmptyState(
+  linked: LinkedFolder | undefined,
+): LinkedFolderEmptyState | null {
   const hasContents = useHasContents(linked);
-  return linked !== undefined && linkedFolderRowState(linked, hasContents).kind === "empty";
+  return linkedFolderEmptyState(linked, hasContents);
 }
 
-/** Where All's items would be: why a Linked folder shows nothing, as its line says it is empty. */
-export function NothingToRead({ name }: { name: string }) {
+/** Where All's items would be when a Linked folder has nothing shown yet (empty, reading, or paused). */
+export function LinkedFolderEmptyNotice({
+  state,
+  name,
+}: {
+  state: LinkedFolderEmptyState;
+  name: string;
+}) {
   const t = useT();
+  const language = useLanguage();
+  if (state.kind === "empty") {
+    return (
+      <p
+        role="status"
+        data-testid="linked-folder-nothing-to-read"
+        className="py-16 text-center text-ui text-ink-meta"
+      >
+        {t("linkedFolders.nothingToRead.notice", { folder: name })}
+      </p>
+    );
+  }
+  const status = rowStateLabel(state, t, language);
+  if (!status) return null;
   return (
     <p
       role="status"
-      data-testid="linked-folder-nothing-to-read"
+      data-testid={state.kind === "paused" ? "linked-folder-paused" : "linked-folder-reading"}
+      data-state={state.kind}
       className="py-16 text-center text-ui text-ink-meta"
     >
-      {t("linkedFolders.nothingToRead.notice", { folder: name })}
+      {status.full}
     </p>
+  );
+}
+
+/** Labelled action on a Folder's or Linked folder's header line in All to start a scoped Note (#822). */
+export function AllFolderNewNote({ scopeFolderId }: { scopeFolderId: string }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      data-testid="all-folder-new-note"
+      onClick={() => void openNewNoteForScope(folderScope(scopeFolderId))}
+      className={buttonStyle("secondary", "sm")}
+    >
+      <MindLineIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      <span>{t("menu.newMind")}</span>
+    </button>
   );
 }

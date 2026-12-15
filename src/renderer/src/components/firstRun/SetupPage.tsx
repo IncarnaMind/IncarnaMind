@@ -3,6 +3,7 @@ import appIcon from "../../../../../build/icon/png/128x128.png";
 import type { FirstRunStep, WorkKind } from "../../../../core/api";
 import { useAgentClients, useAgentPairings } from "../../agentNote";
 import { core } from "../../core";
+import { useLanguage } from "../../i18n";
 import { useAppStore } from "../../store";
 import { useTranscriptionServicesRead } from "../../transcriptionServices";
 import { ConsentDialog } from "../ConsentDialog";
@@ -14,6 +15,7 @@ import type { SetupStep, StepPlace } from "./SetupPanel";
 import { TranscriptionStep } from "./TranscriptionStep";
 import { WorkStep } from "./WorkStep";
 import { YourAiStep } from "./YourAiStep";
+import { connectedAiStepLabel } from "./yourAiList";
 
 const FIRST_RUN: readonly SetupStep[] = ["work", "ai", "meetings"];
 
@@ -43,10 +45,12 @@ function SetupSteps({
   workRef.current = work;
   const [sent, setSent] = useState(first.picksSent);
   const [ending, setEnding] = useState(false);
+  const language = useLanguage();
   // Read on the first step shown, so Your AI and Meetings have their lists as they open.
   useAgentClients();
-  useAgentPairings();
+  const pairings = useAgentPairings();
   useTranscriptionServicesRead();
+  const aiDone = connectedAiStepLabel(pairings, language);
   const persist = (nextAt: number, nextWork: readonly WorkKind[]) => {
     const step = steps[nextAt];
     if (step === "work" || step === "ai" || step === "meetings") {
@@ -63,6 +67,7 @@ function SetupSteps({
   const place: StepPlace = {
     steps,
     at,
+    ...(aiDone !== null && { done: { ai: aiDone } }),
     next: () => {
       if (at + 1 < steps.length) {
         const nextAt = at + 1;

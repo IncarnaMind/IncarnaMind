@@ -22,7 +22,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Lists whose items can be selected, where a list's own keys act. */
 const SELECTABLE_LIST =
-  '[role="listbox"], [role="tree"], [role="treegrid"], [role="grid"], [role="tablist"]';
+  '[role="listbox"], [role="tree"], [role="treegrid"], [role="grid"], [role="tablist"], [role="tab"]';
 
 /** A row of an object (a Document, a Folder) counts as a list's, the sidebar's and the Library's having no roles. */
 const ROW = "[data-object-row]";

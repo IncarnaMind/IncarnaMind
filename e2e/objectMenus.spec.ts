@@ -467,7 +467,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   const tab = window.getByTestId("mind-tab").last();
   await tab.click();
   await rightClick(window, tab);
-  const tabMenu = tab.getByTestId("tab-actions");
+  const tabMenu = tab.locator("..").getByTestId("tab-actions");
   const byRightClick = await menuCommands(tabMenu);
   // Its Mind's items first, then the tab's own, and Delete last.
   const tabOwn = byRightClick.indexOf("tab.split");
@@ -889,7 +889,7 @@ for (const language of ["en", "zh-CN"] as const) {
         "tab",
         async () => {
           await rightClick(window, tab);
-          return tab.getByTestId("tab-actions");
+          return tab.locator("..").getByTestId("tab-actions");
         },
       ],
       [

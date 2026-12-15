@@ -204,6 +204,7 @@ export function usePopoverMenu({
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const skipExit = useRef(false);
   const [open, setOpen] = useState(false);
   const [openSeq, setOpenSeq] = useState(0);
   const outer = useRef(around);
@@ -363,7 +364,10 @@ export function usePopoverMenu({
   return {
     open,
     show,
-    close: () => menu.current?.hidePopover(),
+    close: (options?: { instant?: boolean }) => {
+      if (options?.instant) skipExit.current = true;
+      menu.current?.hidePopover();
+    },
     buttonProps: {
       ref: button,
       popoverTarget: id,
@@ -377,7 +381,11 @@ export function usePopoverMenu({
       // Before it shows, so a menu that renders its items only while open has them when it paints.
       // Closing, a still copy fades out in place so the menu itself is gone at once.
       onBeforeToggle: (event: ToggleEvent<HTMLDivElement>) => {
-        if (event.newState === "closed" && menu.current) exit(menu.current, {});
+        if (event.newState === "closed") {
+          const skip = skipExit.current;
+          skipExit.current = false;
+          if (!skip && menu.current) exit(menu.current, {});
+        }
         // Untouched from the moment it opens, not from a render after: keys can come first.
         if (event.newState === "closed") quiet.current = false;
         if (event.newState === "open") {
@@ -473,6 +481,7 @@ export function useSubmenu() {
   const id = useId();
   const item = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const skipExit = useRef(false);
   const [open, setOpen] = useState(false);
 
   const show = (focus: boolean) => {
@@ -485,7 +494,8 @@ export function useSubmenu() {
       submenu.showPopover({ source: item.current ?? undefined });
     if (focus) focusFirst(submenu, true);
   };
-  const hide = () => {
+  const hide = (options?: { instant?: boolean }) => {
+    if (options?.instant) skipExit.current = true;
     if (menu.current?.matches(":popover-open")) menu.current.hidePopover();
   };
 
@@ -508,6 +518,7 @@ export function useSubmenu() {
 
   return {
     open,
+    close: hide,
     itemProps: {
       ref: item,
       role: "menuitem" as const,
@@ -535,7 +546,11 @@ export function useSubmenu() {
         if (event.newState === "open") {
           menu.current?.toggleAttribute("data-pointer-open", wasPointerLast());
           placeBeside();
-        } else if (menu.current) exit(menu.current, {});
+        } else {
+          const skip = skipExit.current;
+          skipExit.current = false;
+          if (!skip && menu.current) exit(menu.current, {});
+        }
       },
       onKeyDown: (event: KeyboardEvent) => {
         menu.current?.removeAttribute("data-pointer-open");

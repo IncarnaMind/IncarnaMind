@@ -43,9 +43,9 @@ export const messages = {
   "linkedFolders.state.empty": "Nothing to read yet",
   "linkedFolders.state.empty.compact": "Nothing yet",
   "linkedFolders.state.empty.full": "Nothing to read yet: IncarnaMind reads {formats} files.",
-  "linkedFolders.state.indexing": "Indexing {indexed} of {files}",
+  "linkedFolders.state.indexing": "Reading {indexed} of {files} files",
   "linkedFolders.state.indexing.compact": "{indexed} of {files}",
-  "linkedFolders.state.indexing.full": "Indexing {indexed} of {files} files, newest first",
+  "linkedFolders.state.indexing.full": "Reading {indexed} of {files} files, newest first",
   "linkedFolders.state.onlineOnly": "{count} online-only",
   "linkedFolders.state.onlineOnly.full.one":
     "1 online-only file isn’t downloaded, so it isn’t read",
