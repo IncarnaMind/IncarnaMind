@@ -940,6 +940,7 @@ export function createDocuments(options: DocumentsOptions) {
       markArrived(db, id, at, arrivalPlace(db, at, options.localOnly?.() ?? false));
       record();
     });
+    library.noteHashed(id, Date.now());
   }
 
   /**
@@ -1968,7 +1969,11 @@ export function createDocuments(options: DocumentsOptions) {
       const { status, replaced } = recorded;
       // Any vectors from an earlier processing went with the old Passages.
       if (replaced) vectors.removeDocument(job.documentId);
-      const rereadPriority = observedVersions.rereadPriority(job, result);
+      const rereadPriority = observedVersions.rereadPriority(
+        job,
+        result,
+        options.readsTimedByWriter(job.file),
+      );
       if (rereadPriority !== null) {
         process(job.documentId, rereadPriority, true);
         return;
@@ -3765,6 +3770,7 @@ export function createDocuments(options: DocumentsOptions) {
           hasJob: (documentId) => processor.has(documentId),
           scheduleObserved: observedVersions.schedule,
           noteInFlight: observedVersions.noteInFlight,
+          noteHashed: library.noteHashed,
           announce,
         },
         id,

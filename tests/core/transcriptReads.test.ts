@@ -348,4 +348,34 @@ describe("A recording call's Transcript is read at its own spacing (#3055)", {
       6,
     );
   });
+
+  test("many lines written while a live Transcript is still being read do not trigger back-to-back rereads (#3055, #462)", async () => {
+    const calls = await recordingCalls();
+    const live = await calls.start();
+    // Feed 20 s worth of speech rapidly while the first Transcript read is running so the file's
+    // size and mtime change on disk during extraction.
+    calls.record(3 * SECOND);
+    const { documentId } = await until(calls.core, live.id, (each) => each.documentId !== null);
+    const tid = documentId as string;
+    for (let i = 0; i < 6; i += 1) {
+      calls.record(3 * SECOND);
+    }
+    await until(calls.core, live.id, (transcript) => transcript.lines >= 15);
+    await calls.reported(calls.vttOf(live.id));
+    await vi.waitFor(
+      async () => {
+        expect((await documentOf(calls.core, tid)).status).toBe("ready");
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+    // Only the initial read ran before FIRST_SPACING elapsed (never one read per written line).
+    expect(calls.reads(tid)).toBe(1);
+
+    calls.clock.advance(FIRST_SPACING);
+    await calls.readAgain(await documentOf(calls.core, tid));
+    expect(calls.reads(tid)).toBe(2);
+
+    await stoppedMeeting(calls.core, calls.dataDir, live.id);
+    expect(calls.reads(tid)).toBe(3);
+  });
 });

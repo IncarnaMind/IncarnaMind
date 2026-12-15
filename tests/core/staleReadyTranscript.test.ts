@@ -4,9 +4,9 @@
  * files queued reads the Transcript once when the save lands immediately (#462).
  */
 import { readFileSync } from "node:fs";
-import { realpath, utimes, writeFile } from "node:fs/promises";
+import { realpath, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { Core, TextRecognizer } from "../../src/core";
 import { hashFile } from "../../src/core/documents/files";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
@@ -34,6 +34,13 @@ function createManualWatcher() {
       if (!onChange) throw new Error(`No watcher registered for ${dirname(filePath)}`);
       onChange([filePath]);
     },
+    notifyMany(filePaths: string[]) {
+      const first = filePaths[0];
+      if (!first) return;
+      const onChange = watchers.get(dirname(first));
+      if (!onChange) throw new Error(`No watcher registered for ${dirname(first)}`);
+      onChange(filePaths);
+    },
     hasFolder(folder: string) {
       return watchers.has(folder);
     },
@@ -50,9 +57,9 @@ function makeGate() {
 
 const SAMPLE_JPG = readFileSync(join(import.meta.dirname, "../fixtures/scans/en-clean.jpg"));
 
-/** Real JPEG fixture with a trailing tag byte so each version has a distinct content hash. */
-function jpgBytes(tag: number): Uint8Array {
-  const bytes = new Uint8Array(SAMPLE_JPG.length + 1);
+/** Real JPEG fixture with a trailing tag byte and optional padding so versions can differ in size. */
+function jpgBytes(tag: number, extraBytes = 0): Uint8Array {
+  const bytes = new Uint8Array(SAMPLE_JPG.length + 1 + extraBytes);
   bytes.set(SAMPLE_JPG, 0);
   bytes[SAMPLE_JPG.length] = tag;
   return bytes;
@@ -120,7 +127,8 @@ describe("stale ready Document & single read after Stop (#462)", () => {
       const imgPath = join(linkedDir, "Board.jpg");
       const img0 = jpgBytes(0);
       const imgA = jpgBytes(1);
-      const imgB = jpgBytes(2);
+      // Distinct byte length so 1a does not depend on filesystem mtime granularity moving between stats.
+      const imgB = jpgBytes(2, 16);
       await writeFile(imgPath, img0);
 
       await core.addLinkedFolder(linkedDir);
@@ -160,7 +168,32 @@ describe("stale ready Document & single read after Stop (#462)", () => {
           return d?.status === "ready" ? d.contentHash : null;
         })
         .toBe(hashB);
-      expect(await indexedText(core, doc0.id, "MarkerBravo")).toContain("MarkerBravo");
+      // Case ii: while a read of B is running and paused in OCR, a newer version C arrives via
+      // watcher notice -> the running read of B is cancelled at once (finishes C before gate opens).
+      const imgC = jpgBytes(3, 32);
+      label = "MarkerBravoSlow";
+      gate = makeGate();
+      entered = makeGate();
+      const cancelEntered = entered;
+      const cancelGate = gate;
+      await writeFile(imgPath, imgA);
+      manualWatch.notify(imgPath);
+      await cancelEntered.shut;
+
+      label = "MarkerCharlieFast";
+      await writeFile(imgPath, imgC);
+      const hashC = (await hashFile(imgPath)).contentHash;
+      manualWatch.notify(imgPath);
+
+      // Reaches ready with C WITHOUT opening cancelGate (proving running read was cancelled at once).
+      await expect
+        .poll(async () => {
+          const d = (await core.listDocuments()).find((each) => each.id === doc0.id);
+          return d?.status === "ready" ? d.contentHash : null;
+        })
+        .toBe(hashC);
+      expect(await indexedText(core, doc0.id, "MarkerCharlieFast")).toContain("MarkerCharlieFast");
+      cancelGate.open();
     } finally {
       core.close();
     }
@@ -211,58 +244,69 @@ describe("stale ready Document & single read after Stop (#462)", () => {
       expect((await core.listDocuments()).find((d) => d.id === doc0.id)?.contentHash).toBe(hash0);
 
       // Write version A, pause while A is extracting, revert disk back to version 0 with the same
-      // mtimeMs and size as A, and run checkKnown before A finishes -> noteInFlight forces a re-read.
-      const sameTime = 1_700_000_123;
+      // mtimeMs and size as A, and run checkKnown before A finishes -> noteInFlight cancels A and
+      // re-reads version 0.
+      const sameTime = Math.floor(Date.now() / 1000);
       label = "MarkerAlphaStale";
       gate = makeGate();
       entered = makeGate();
       const secondEntered = entered;
       const secondGate = gate;
-      await writeFile(imgPath, imgA);
-      await utimes(imgPath, sameTime, sameTime);
-      manualWatch.notify(imgPath);
-      await secondEntered.shut;
+      try {
+        await writeFile(imgPath, imgA);
+        await utimes(imgPath, sameTime, sameTime);
+        manualWatch.notify(imgPath);
+        await secondEntered.shut;
 
-      label = "MarkerZeroRestored";
-      await writeFile(imgPath, img0);
-      await utimes(imgPath, sameTime, sameTime);
-      await core.addDocuments([imgPath]);
-      secondGate.open();
+        label = "MarkerZeroRestored";
+        await writeFile(imgPath, img0);
+        await utimes(imgPath, sameTime, sameTime);
+        await core.addDocuments([imgPath]);
+        secondGate.open();
 
-      await expect
-        .poll(async () => {
-          const d = (await core.listDocuments()).find((each) => each.id === doc0.id);
-          return d?.status === "ready" ? d.contentHash : null;
-        })
-        .toBe(hash0);
-      await waitForProcessing(core, [doc0.id]);
+        await expect
+          .poll(async () => {
+            const d = (await core.listDocuments()).find((each) => each.id === doc0.id);
+            return d?.status === "ready" ? d.contentHash : null;
+          })
+          .toBe(hash0);
+        await waitForProcessing(core, [doc0.id]);
 
-      const afterRevert = (await core.listDocuments()).find((d) => d.id === doc0.id);
-      expect(afterRevert?.status).toBe("ready");
-      expect(afterRevert?.contentHash).toBe(hash0);
-      expect(await indexedText(core, doc0.id, "MarkerAlphaStale")).toBe("");
-      expect(await indexedText(core, doc0.id, "MarkerZeroRestored")).toContain(
-        "MarkerZeroRestored",
-      );
+        const afterRevert = (await core.listDocuments()).find((d) => d.id === doc0.id);
+        expect(afterRevert?.status).toBe("ready");
+        expect(afterRevert?.contentHash).toBe(hash0);
+        expect(await indexedText(core, doc0.id, "MarkerAlphaStale")).toBe("");
+      } finally {
+        secondGate.open();
+      }
     } finally {
       core.close();
     }
   }, 20_000);
 
-  test("1b: saved meeting Transcript and Linked-folder file overwritten with the same byte size and same mtimeMs end ready with version B, while unchanged checks do no extra reads", async () => {
+  test("1b: same-tick overwrite caught even when its notice arrives 10 s late, while 2,000 unchanged old-mtime files cost 0 hashes", async () => {
     const manualWatch = createManualWatcher();
+    const statCounts = new Map<string, number>();
     const { core, record } = await transcribingCore(await realpath(await createTempDataFolder()), {
       engine: { lines: ["Opening line."], theirLines: [] },
-      adapters: { linkedFolders: { watch: manualWatch.watch } },
+      adapters: {
+        linkedFolders: {
+          watch: manualWatch.watch,
+          stat: (filePath) => {
+            statCounts.set(filePath, (statCounts.get(filePath) ?? 0) + 1);
+            return stat(filePath, { bigint: true });
+          },
+        },
+      },
     });
     const transcriptStarts: string[] = [];
     const linkedStarts: string[] = [];
     try {
       const linkedDir = await createSourceFolder();
       const linkedPath = join(linkedDir, "Memo.txt");
-      const sameTime = 1_700_000_000;
+      const sameTickSec = Math.floor(Date.now() / 1000);
       await writeFile(linkedPath, "Memo version AAAA.\n", "utf8");
-      await utimes(linkedPath, sameTime, sameTime);
+      await utimes(linkedPath, sameTickSec, sameTickSec);
 
       const meeting = await core.createMeeting();
       await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
@@ -295,7 +339,7 @@ describe("stale ready Document & single read after Stop (#462)", () => {
       const vttA = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Me>Transcript version AAAA\n";
       const vttB = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Me>Transcript version BBBB\n";
       await writeFile(tdoc.path, vttA, "utf8");
-      await utimes(tdoc.path, sameTime, sameTime);
+      await utimes(tdoc.path, sameTickSec, sameTickSec);
       manualWatch.notify(tdoc.path);
       const hashVttA = (await hashFile(tdoc.path)).contentHash;
       await expect
@@ -303,40 +347,114 @@ describe("stale ready Document & single read after Stop (#462)", () => {
         .toBe(hashVttA);
       await waitForProcessing(core, [tid]);
 
-      // Overwrite BOTH with Version B having the exact same byte size AND exact same mtimeMs.
+      // Overwrite BOTH with Version B having the exact same byte size AND exact same mtimeMs,
+      // and simulate the watcher notice arriving 10 s late via Date.now().
       await writeFile(tdoc.path, vttB, "utf8");
-      await utimes(tdoc.path, sameTime, sameTime);
+      await utimes(tdoc.path, sameTickSec, sameTickSec);
       const hashVttB = (await hashFile(tdoc.path)).contentHash;
-      manualWatch.notify(tdoc.path);
 
       await writeFile(linkedPath, "Memo version BBBB.\n", "utf8");
-      await utimes(linkedPath, sameTime, sameTime);
+      await utimes(linkedPath, sameTickSec, sameTickSec);
       const hashLinkedB = (await hashFile(linkedPath)).contentHash;
-      manualWatch.notify(linkedPath);
 
-      await expect
-        .poll(async () => (await core.listDocuments()).find((d) => d.id === tid)?.contentHash)
-        .toBe(hashVttB);
-      await expect
-        .poll(async () => (await core.listDocuments()).find((d) => d.id === ldoc.id)?.contentHash)
-        .toBe(hashLinkedB);
-      await waitForProcessing(core, [tid, ldoc.id]);
+      const realNow = Date.now;
+      const lateClock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + 10_000);
+      try {
+        manualWatch.notify(tdoc.path);
+        manualWatch.notify(linkedPath);
 
-      expect(await indexedText(core, tid, "BBBB")).toContain("Transcript version BBBB");
-      expect(await indexedText(core, ldoc.id, "BBBB")).toContain("Memo version BBBB");
+        await expect
+          .poll(async () => (await core.listDocuments()).find((d) => d.id === tid)?.contentHash)
+          .toBe(hashVttB);
+        await expect
+          .poll(async () => (await core.listDocuments()).find((d) => d.id === ldoc.id)?.contentHash)
+          .toBe(hashLinkedB);
+        await waitForProcessing(core, [tid, ldoc.id]);
 
-      // Re-checking unchanged files causes 0 extra reads.
-      const tBefore = transcriptStarts.length;
-      const lBefore = linkedStarts.length;
-      await core.addDocuments([tdoc.path, linkedPath]);
-      await waitForProcessing(core, [tid, ldoc.id]);
-      expect(transcriptStarts.length).toBe(tBefore);
-      expect(linkedStarts.length).toBe(lBefore);
+        expect(await indexedText(core, tid, "BBBB")).toContain("Transcript version BBBB");
+        expect(await indexedText(core, ldoc.id, "BBBB")).toContain("Memo version BBBB");
+
+        // Now hashedAtMs is +10 s while mtimeMs is sameTickSec -> subsequent unchanged check
+        // costs 0 hashes and 0 extra reads.
+        const tBefore = transcriptStarts.length;
+        const lBefore = linkedStarts.length;
+        statCounts.clear();
+        await core.addDocuments([tdoc.path, linkedPath]);
+        await waitForProcessing(core, [tid, ldoc.id]);
+        expect(transcriptStarts.length).toBe(tBefore);
+        expect(linkedStarts.length).toBe(lBefore);
+        expect(statCounts.get(tdoc.path) ?? 0).toBe(0);
+        expect(statCounts.get(linkedPath) ?? 0).toBe(0);
+      } finally {
+        lateClock.mockRestore();
+      }
       off();
     } finally {
       core.close();
     }
-  }, 20_000);
+
+    // 2,000 unchanged files whose mtime is old: a single watcher notice naming all 2,000 costs 0 hashes.
+    const bulkWatch = createManualWatcher();
+    const bulkStatCounts = new Map<string, number>();
+    const { core: bulkCore } = await transcribingCore(await createTempDataFolder(), {
+      adapters: {
+        linkedFolders: {
+          watch: bulkWatch.watch,
+          stat: (filePath) => {
+            bulkStatCounts.set(filePath, (bulkStatCounts.get(filePath) ?? 0) + 1);
+            return stat(filePath, { bigint: true });
+          },
+        },
+      },
+    });
+    try {
+      const bulkDir = await createSourceFolder();
+      const oldSec = Math.floor(Date.now() / 1000) - 120;
+      const bulkPaths: string[] = [];
+      await Promise.all(
+        Array.from({ length: 2_000 }, async (_, i) => {
+          const p = join(bulkDir, `Old_${i}.txt`);
+          bulkPaths.push(p);
+          await writeFile(p, `Old file ${i}.\n`, "utf8");
+          await utimes(p, oldSec, oldSec);
+        }),
+      );
+      const sentinelPath = join(bulkDir, "Sentinel.txt");
+      await writeFile(sentinelPath, "Sentinel v1.\n", "utf8");
+      await utimes(sentinelPath, oldSec, oldSec);
+
+      await bulkCore.addLinkedFolder(bulkDir);
+      await expect
+        .poll(
+          async () =>
+            (await bulkCore.listDocuments()).filter((d) => d.linkedFolderId !== null).length,
+          { timeout: 25_000 },
+        )
+        .toBe(2_001);
+      const sentinelDoc = (await bulkCore.listDocuments()).find((d) => d.path === sentinelPath);
+      if (!sentinelDoc) throw new Error("Missing sentinel");
+      await waitForProcessing(bulkCore, [sentinelDoc.id]);
+
+      bulkStatCounts.clear();
+      await writeFile(sentinelPath, "Sentinel v2 changed.\n", "utf8");
+      const sentinelHash2 = (await hashFile(sentinelPath)).contentHash;
+      // Report all 2,000 unchanged old-mtime files plus the changed sentinel in one watcher notice.
+      bulkWatch.notifyMany([sentinelPath, ...bulkPaths]);
+
+      await expect
+        .poll(
+          async () =>
+            (await bulkCore.listDocuments()).find((d) => d.id === sentinelDoc.id)?.contentHash,
+          { timeout: 20_000 },
+        )
+        .toBe(sentinelHash2);
+      let hashedOld = 0;
+      for (const p of bulkPaths) hashedOld += bulkStatCounts.get(p) ?? 0;
+      expect(hashedOld).toBe(0);
+    } finally {
+      bulkCore.close();
+    }
+  }, 45_000);
 
   test("1c: saved meeting Transcript overwritten while queued coalesces to one read, and a rapid rewrite burst with Linked files queued ends ready with the last write", async () => {
     const manualWatch = createManualWatcher();

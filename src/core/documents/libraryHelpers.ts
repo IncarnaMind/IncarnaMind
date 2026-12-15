@@ -1,5 +1,6 @@
+import { basename } from "node:path";
 import type { LinkedFolderLayout } from "../api";
-import { isInside, parentOf } from "./files";
+import { type FileIdentity, isInside, parentOf } from "./files";
 
 /** A folder is laid out flat when this share of its folders with files hold exactly one. */
 const FLAT_SHARE = 0.9;
@@ -31,4 +32,112 @@ export function topmostPaths(paths: string[]): string[] {
   const kept: string[] = [];
   for (const path of sorted) if (!kept.some((each) => isInside(each, path))) kept.push(path);
   return kept;
+}
+
+/**
+ * Window in which an equal `(size, mtimeMs)` can still hide a same-tick rewrite, matching Git's
+ * racily-clean rule (#462): only files whose `mtimeMs` is not older than `hashedAtMs - 2 s` need
+ * re-hashing on an explicit watcher notice.
+ */
+export const RACILY_CLEAN_MS = 2_000;
+
+export const isRacilyClean = (mtimeMs: number, hashedAtMs: number): boolean =>
+  Number.isFinite(hashedAtMs) && mtimeMs >= hashedAtMs - RACILY_CLEAN_MS;
+
+/**
+ * True when a file returned to its indexed bytes after a newer version failed to read, clearing
+ * that failure. Partial-read notices (`pages-unread`, `forms-unread`) belong to the indexed version.
+ */
+export const isRecoveredFromFailure = (
+  newVersion: boolean,
+  status: string,
+  failureReason: string | null,
+): boolean =>
+  !newVersion &&
+  status !== "failed" &&
+  failureReason !== null &&
+  failureReason !== "pages-unread" &&
+  failureReason !== "forms-unread";
+
+/** A file's identity on its disk (`FileIdentity`), set together with `identityValues`. */
+export const IDENTITY_COLUMNS = "file_device = ?, file_number = ?, file_created_ns = ?";
+export const identityValues = (identity: FileIdentity | null) =>
+  [identity?.device ?? null, identity?.number ?? null, identity?.createdNs ?? null] as const;
+
+/** Set where a Document's path comes to name a file that may be another, until it is seen. */
+export const FORGET_FILE_IDENTITY =
+  "file_device = NULL, file_number = NULL, file_created_ns = NULL";
+
+/** Whether `checkKnown` actually needs to rewrite the row's metadata columns after hashing. */
+export const fileMetadataChanged = (
+  row: {
+    size: number;
+    file_mtime_ms: number | null;
+    file_status: string;
+    file_device: string | null;
+    file_number: string | null;
+    file_created_ns: string | null;
+  },
+  size: number,
+  mtimeMs: number,
+  placeChanged: boolean,
+  identity: FileIdentity | null,
+): boolean =>
+  placeChanged ||
+  row.size !== size ||
+  row.file_mtime_ms !== mtimeMs ||
+  row.file_status !== "available" ||
+  row.file_device !== (identity?.device ?? null) ||
+  row.file_number !== (identity?.number ?? null) ||
+  row.file_created_ns !== (identity?.createdNs ?? null);
+
+/** Where a Document's file belongs (`documents.source_kind`). */
+export type SourceKind = "linked-folder" | "data-folder" | "file";
+
+/** Where a file belongs, and its Folder: what `placeOf` works out from its path. */
+export interface Place {
+  linkedFolderId: string | null;
+  folderId: string | null;
+  sourceKind: SourceKind;
+  relativePath: string | null;
+}
+
+/** A Place's columns, set together with `placeValues`. */
+export const PLACE_COLUMNS =
+  "linked_folder_id = ?, folder_id = ?, source_kind = ?, relative_path = ?";
+
+export const placeValues = (place: Place) =>
+  [place.linkedFolderId, place.folderId, place.sourceKind, place.relativePath] as const;
+
+export const placeDiffers = (
+  row: {
+    linked_folder_id: string | null;
+    folder_id: string | null;
+    source_kind: string;
+    relative_path: string | null;
+  },
+  place: Place,
+): boolean =>
+  row.linked_folder_id !== place.linkedFolderId ||
+  row.folder_id !== place.folderId ||
+  row.source_kind !== place.sourceKind ||
+  row.relative_path !== place.relativePath;
+
+const EDITED_SIZE_SHARE = 0.1;
+const EDITED_SIZE_BYTES = 16 * 1024;
+
+/** Whether two file sizes are close enough to match a Document moved and edited across disks. */
+export const closeInSize = (a: number, b: number): boolean =>
+  Math.abs(a - b) <= Math.max(EDITED_SIZE_BYTES, EDITED_SIZE_SHARE * Math.max(a, b));
+
+/** The file names that more than one of these paths has. */
+export function repeatedNames(paths: Iterable<string>): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const path of paths) {
+    const name = basename(path);
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
 }

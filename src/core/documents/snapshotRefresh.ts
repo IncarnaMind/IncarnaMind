@@ -41,6 +41,7 @@ export interface SnapshotRefreshDeps {
   hasJob: (id: string) => boolean;
   scheduleObserved: (id: string, contentHash: string, priority: boolean) => void;
   noteInFlight: (id: string, contentHash: string, priority: boolean) => void;
+  noteHashed?: (id: string, atMs: number) => void;
   announce: (id: string) => void;
 }
 
@@ -53,21 +54,23 @@ export interface ObservedVersionDeps {
 
 /**
  * Coordinates observed file versions across `library.checkKnown`, `refreshSnapshot`, and worker
- * completions (#462): merges duplicate queued reads into one, lets a running read finish before
- * queuing a follow-up if the file changed meanwhile, and prevents stale versions from settling ready.
+ * completions (#462): merges duplicate queued reads into one, cancels a running read at once when
+ * a different version arrives (keeping a running read of the same version), and prevents stale
+ * versions from settling ready.
  */
 export function createObservedVersionTracker(deps: ObservedVersionDeps) {
   const observed = new Map<string, { hash: string; priority: boolean; seq: number }>();
-  const startedSeq = new Map<string, number>();
+  const started = new Map<string, { seq: number; hash: string | null }>();
   let nextSeq = 0;
 
   return {
     noteStart(documentId: string): void {
-      startedSeq.set(documentId, observed.get(documentId)?.seq ?? 0);
+      const current = observed.get(documentId);
+      started.set(documentId, { seq: current?.seq ?? 0, hash: current?.hash ?? null });
     },
     forget(documentId: string): void {
       observed.delete(documentId);
-      startedSeq.delete(documentId);
+      started.delete(documentId);
     },
     schedule(documentId: string, contentHash: string, priority: boolean): void {
       const prev = observed.get(documentId);
@@ -79,28 +82,34 @@ export function createObservedVersionTracker(deps: ObservedVersionDeps) {
         deps.markQueuedIfNeeded(documentId);
         return;
       }
-      if (state === "running") return;
+      if (state === "running" && started.get(documentId)?.hash === contentHash) return;
       deps.process(documentId, nextPriority, true);
     },
     noteInFlight(documentId: string, contentHash: string, priority: boolean): void {
-      if (deps.stateOf(documentId) === "idle") return;
+      const state = deps.stateOf(documentId);
+      if (state === "idle") return;
       const prev = observed.get(documentId);
-      observed.set(documentId, {
-        hash: contentHash,
-        priority: priority || prev?.priority === true,
-        seq: ++nextSeq,
-      });
+      const nextPriority = priority || prev?.priority === true;
+      observed.set(documentId, { hash: contentHash, priority: nextPriority, seq: ++nextSeq });
+      if (state === "running" && started.get(documentId)?.hash !== contentHash) {
+        deps.process(documentId, nextPriority, true);
+      }
     },
-    rereadPriority(job: ProcessingJob, result: ProcessingResult): boolean | null {
-      const startSeq = startedSeq.get(job.documentId) ?? 0;
-      startedSeq.delete(job.documentId);
+    rereadPriority(
+      job: ProcessingJob,
+      result: ProcessingResult,
+      timedByWriter = false,
+    ): boolean | null {
+      const startSeq = started.get(job.documentId)?.seq ?? 0;
+      started.delete(job.documentId);
       if (result.outcome === "stopped") return null;
       if (result.outcome === "file-unreadable") {
         observed.delete(job.documentId);
         return null;
       }
       const expected = observed.get(job.documentId);
-      const changedDuring = result.outcome !== "crashed" && result.changedWhileReading === true;
+      const changedDuring =
+        !timedByWriter && result.outcome !== "crashed" && result.changedWhileReading === true;
       const hashBehind =
         expected !== undefined &&
         expected.seq > startSeq &&
@@ -171,6 +180,7 @@ export async function refreshDocumentSnapshot(
 ): Promise<string | null> {
   const row = deps.find(id);
   if (!row || row.path !== path) return null;
+  const hashStartMs = Date.now();
   const read = await readSnapshotFile(path, deps.stat);
   const current = deps.find(id);
   if (!current || current.path !== path) return null;
@@ -185,6 +195,7 @@ export async function refreshDocumentSnapshot(
     }
     return null;
   }
+  deps.noteHashed?.(id, hashStartMs);
   const stored = deps.db.get<{
     file_device: string | null;
     file_number: string | null;

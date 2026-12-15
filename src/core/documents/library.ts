@@ -73,7 +73,22 @@ import {
   unknownKindReason,
   walk,
 } from "./files";
-import { suggestLayout, topmostPaths } from "./libraryHelpers";
+import {
+  closeInSize,
+  FORGET_FILE_IDENTITY,
+  fileMetadataChanged,
+  IDENTITY_COLUMNS,
+  identityValues,
+  isRacilyClean,
+  isRecoveredFromFailure,
+  PLACE_COLUMNS,
+  type Place,
+  placeDiffers,
+  placeValues,
+  repeatedNames,
+  suggestLayout,
+  topmostPaths,
+} from "./libraryHelpers";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 import type { FolderWatcher, WatchFolder } from "./watcher";
 
@@ -97,57 +112,14 @@ export interface FileRow {
   file_device: string | null;
   file_number: string | null;
   file_created_ns: string | null;
+  updated_at: string;
 }
 
 const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, file_status,
   linked_folder_id, folder_id, source_kind, relative_path, status, failure_reason,
-  file_device, file_number, file_created_ns`;
+  file_device, file_number, file_created_ns, updated_at`;
 
-/** A file's identity on its disk (`FileIdentity`), set together with `identityValues`. */
-export const IDENTITY_COLUMNS = "file_device = ?, file_number = ?, file_created_ns = ?";
-export const identityValues = (identity: FileIdentity | null) =>
-  [identity?.device ?? null, identity?.number ?? null, identity?.createdNs ?? null] as const;
-
-/** Set where a Document's path comes to name a file that may be another, until it is seen. */
-export const FORGET_FILE_IDENTITY =
-  "file_device = NULL, file_number = NULL, file_created_ns = NULL";
-
-/**
- * A file from another disk is only taken for a Document moved and edited
- * (`editedDocument`) if its size is this close to the Document's: within this
- * share of the larger, or this many bytes for small files.
- */
-const EDITED_SIZE_SHARE = 0.1;
-const EDITED_SIZE_BYTES = 16 * 1024;
-const closeInSize = (a: number, b: number) =>
-  Math.abs(a - b) <= Math.max(EDITED_SIZE_BYTES, EDITED_SIZE_SHARE * Math.max(a, b));
-
-/** The file names that more than one of these files has. */
-function repeatedNames(paths: Iterable<string>): Set<string> {
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const path of paths) {
-    const name = basename(path);
-    if (seen.has(name)) repeated.add(name);
-    seen.add(name);
-  }
-  return repeated;
-}
-
-/**
- * Where a Document's file belongs (`documents.source_kind`): in a Linked
- * folder, in the data folder (a web page's snapshot, saved text, the old
- * layout's copies), or added on its own.
- */
-type SourceKind = "linked-folder" | "data-folder" | "file";
-
-/** Where a file belongs, and its Folder: what `placeOf` works out from its path. */
-interface Place {
-  linkedFolderId: string | null;
-  folderId: string | null;
-  sourceKind: SourceKind;
-  relativePath: string | null;
-}
+export { FORGET_FILE_IDENTITY, IDENTITY_COLUMNS, identityValues };
 
 /** At most this many of a Linked folder's files are looked for in a folder offered as its new place. */
 const LOCATE_SAMPLE = 100;
@@ -687,17 +659,6 @@ export function createLibrary(options: LibraryOptions) {
     };
   };
 
-  /** A Place's columns, set together with `placeValues`. */
-  const PLACE_COLUMNS = "linked_folder_id = ?, folder_id = ?, source_kind = ?, relative_path = ?";
-  const placeValues = (place: Place) =>
-    [place.linkedFolderId, place.folderId, place.sourceKind, place.relativePath] as const;
-
-  const placeDiffers = (row: FileRow, place: Place) =>
-    row.linked_folder_id !== place.linkedFolderId ||
-    row.folder_id !== place.folderId ||
-    row.source_kind !== place.sourceKind ||
-    row.relative_path !== place.relativePath;
-
   /**
    * The User removed the Document at this path from this Linked folder: its
    * file stays out, wherever the folder is.
@@ -734,10 +695,13 @@ export function createLibrary(options: LibraryOptions) {
     changes.announced.add(row.id);
   }
 
+  /** Last OS-clock timestamp at which each Document's file was hashed, for Git's racily-clean rule (#462). */
+  const hashedAtMs = new Map<string, number>();
+
   /**
    * A known Document whose file is still at its path: reads it again only if
-   * its size or modified time changed. Returns false if it turned out to be
-   * gone after all.
+   * its size or modified time changed, or an explicit notice names a racily-clean
+   * or in-flight file (#462). Returns false if it turned out to be gone after all.
    */
   async function checkKnown(
     row: FileRow,
@@ -748,8 +712,10 @@ export function createLibrary(options: LibraryOptions) {
     const place = placeOf(row.path, file.owner);
     const placeChanged = placeDiffers(row, place);
     const unchanged = row.size === file.size && row.file_mtime_ms === file.mtimeMs;
+    const hashedAt = hashedAtMs.get(row.id) ?? Date.parse(row.updated_at);
+    const mustHash = !unchanged || (explicitPath && isRacilyClean(file.mtimeMs, hashedAt));
     // A placeholder isn't read: what was indexed of it stands.
-    if (file.onlineOnly || (unchanged && !explicitPath)) {
+    if (file.onlineOnly || !mustHash) {
       // Back after being out of reach, or unreadable: it can be opened again, or still waits.
       if (row.file_status !== "available" && !file.onlineOnly && !(await canOpen(row.path))) {
         setFileStatus(row, "unavailable", changes);
@@ -768,6 +734,7 @@ export function createLibrary(options: LibraryOptions) {
       if (row.status === "queued") hooks.stillQueued(row.id);
       return true;
     }
+    const hashStartMs = Date.now();
     let hashed: Awaited<ReturnType<typeof hashFile>>;
     try {
       hashed = await hashFile(row.path);
@@ -776,25 +743,30 @@ export function createLibrary(options: LibraryOptions) {
       setFileStatus(row, "unavailable", changes);
       return true;
     }
+    hashedAtMs.set(row.id, hashStartMs);
     const identity = await identify(row.path);
     const current = documentById(row.id);
     if (!current || current.path !== row.path) return true; // removed or moved meanwhile
     const newVersion = hashed.contentHash !== current.content_hash;
-    // Put back as the version indexed, after a version that couldn't be read: nothing failed now.
-    const recovered = !newVersion && current.status !== "failed" && current.failure_reason !== null;
-    db.run(
-      `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
-         ${PLACE_COLUMNS}, ${IDENTITY_COLUMNS}, updated_at = ?
-       WHERE id = ?`,
-      [
-        hashed.size,
-        file.mtimeMs,
-        ...placeValues(place),
-        ...identityValues(identity),
-        now(),
-        row.id,
-      ],
-    );
+    const recovered = isRecoveredFromFailure(newVersion, current.status, current.failure_reason);
+    if (
+      newVersion ||
+      fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity)
+    ) {
+      db.run(
+        `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
+           ${PLACE_COLUMNS}, ${IDENTITY_COLUMNS}, updated_at = ?
+         WHERE id = ?`,
+        [
+          hashed.size,
+          file.mtimeMs,
+          ...placeValues(place),
+          ...identityValues(identity),
+          now(),
+          row.id,
+        ],
+      );
+    }
     if (recovered) {
       db.run(
         `UPDATE documents SET failure_reason = NULL, failure_message = NULL
@@ -1059,6 +1031,7 @@ export function createLibrary(options: LibraryOptions) {
     arrival: { at: string; seq: number } | null,
   ): Promise<string | undefined> {
     if (!explicit && file.owner && removedByUser(file.path, file.owner)) return undefined;
+    const hashStartMs = Date.now();
     let hashed: Awaited<ReturnType<typeof hashFile>>;
     try {
       hashed = await hashFile(file.path);
@@ -1083,6 +1056,7 @@ export function createLibrary(options: LibraryOptions) {
       newVersion: moved?.content_hash !== hashed.contentHash,
     };
     if (moved && (await relocate(moved, file, seen, changes, moved === copy))) {
+      hashedAtMs.set(moved.id, hashStartMs);
       consumeMatchedSource(moved, removed);
       return moved.id;
     }
@@ -1112,6 +1086,7 @@ export function createLibrary(options: LibraryOptions) {
         at,
       ],
     );
+    hashedAtMs.set(id, hashStartMs);
     if (arrival !== null) markArrived(db, id, arrival.at, arrival.seq);
     // Filed before it is announced: the window hears of its Folder first, so a Document added into
     // one never shows under Not in a Folder on the way (#1741).
@@ -2038,6 +2013,10 @@ export function createLibrary(options: LibraryOptions) {
         finish(changes, new Set());
         return moved;
       })().finally(end);
+    },
+
+    noteHashed(id: string, atMs: number): void {
+      hashedAtMs.set(id, atMs);
     },
 
     close(): void {
