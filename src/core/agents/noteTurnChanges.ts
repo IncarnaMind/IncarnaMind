@@ -1,4 +1,4 @@
-import type { NoteTurnChange } from "../api";
+import type { NoteChangeApplied, NoteTurnChange } from "../api";
 
 export interface NoteChangesState {
   noteChanges: Map<string, TrackedNoteChange>;
@@ -147,4 +147,27 @@ export function noteChangesOf(
     });
   }
   return result;
+}
+
+export function landedSnapshotOf(
+  of: NoteChangesState & {
+    written: string;
+    applied: NoteChangeApplied[];
+    waiting: ReadonlyMap<string, { mindId: string; title: string; count: number }>;
+    made: readonly { mindId: string; title: string }[];
+  },
+  hostMindId: string,
+  liveTitle: (mindId: string, fallback: string) => string,
+) {
+  return {
+    reply: of.written.trim(),
+    applied: of.applied,
+    waiting: [...of.waiting.values()].map((item) => ({
+      ...item,
+      title: liveTitle(item.mindId, item.title),
+    })),
+    made: of.made.map((item) => ({ ...item, title: liveTitle(item.mindId, item.title) })),
+    noteChanges: noteChangesOf(of, hostMindId, liveTitle),
+    waitingRequests: of.waitingRequests,
+  };
 }

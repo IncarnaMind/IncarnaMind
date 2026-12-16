@@ -106,9 +106,16 @@ export const backgroundWords = (
 
 /** What a running request is doing, as a plain localized step label, never raw text or internals. */
 export function doingOf(
-  ask: { doing: NoteDoing | null; quiet: boolean; agent: string; documentsFound: number },
+  ask: {
+    doing: NoteDoing | null;
+    quiet: boolean;
+    agent: string;
+    documentsFound: number;
+    stopping?: boolean;
+  },
   t: Translate,
 ): string {
+  if (ask.stopping) return t("noteAsk.stopping");
   const { doing } = ask;
   if (doing?.kind === "background") return backgroundWords(t, doing);
   if (ask.quiet) return t("noteAsk.pill.quiet", { agent: ask.agent });

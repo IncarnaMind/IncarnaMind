@@ -33,6 +33,7 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
   let armedAt = 0;
   let quickFaults = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let waitingForLimit = false;
   let probeGen = 0;
   let probing = false;
   let retryMs = initialRetryMs;
@@ -40,6 +41,7 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
   const clearRetry = () => {
     probeGen += 1;
     probing = false;
+    waitingForLimit = false;
     if (!retryTimer) return;
     clearTimeout(retryTimer);
     retryTimer = undefined;
@@ -96,11 +98,24 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
     scheduleRetry();
   };
 
-  const onDropped = () => {
+  const onDropped = (delayMs = 0) => {
     if (opts.isClosed() || !active) return;
     if (watchedRootId !== null) lastRootId = watchedRootId;
     disarm();
     opts.onEvent(null);
+    if (delayMs > 0) {
+      clearRetry();
+      waitingForLimit = true;
+      const gen = ++probeGen;
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        waitingForLimit = false;
+        if (gen !== probeGen || opts.isClosed() || active || opts.isKnownUnreadable()) return;
+        arm(lastRootId ?? undefined, true);
+      }, delayMs);
+      retryTimer.unref?.();
+      return;
+    }
     // A sibling folder's fault ended the shared watch worker: re-arm at once with no backoff.
     queueMicrotask(() => {
       if (opts.isClosed() || active || opts.isKnownUnreadable()) return;
@@ -146,7 +161,7 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
     onCleanSweep(rootId: string) {
       if (!active) {
         const sameRoot = lastRootId === null || lastRootId === rootId;
-        if ((retryTimer || probing) && quickFaults >= 2 && sameRoot) return;
+        if ((retryTimer || probing) && (waitingForLimit || quickFaults >= 2) && sameRoot) return;
         retryMs = initialRetryMs;
         if (!sameRoot || (!retryTimer && !probing)) quickFaults = 0;
         arm(rootId);

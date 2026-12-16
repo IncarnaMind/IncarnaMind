@@ -50,18 +50,30 @@ export interface OpenNewNoteOptions {
   folderId?: string | null;
 }
 
-let openingNoteForScope: Promise<string | null> | null = null;
+const openingNotesByScope = new Map<string, Promise<string | null>>();
+
+function scopeGuardKey(scope: SearchScope): string {
+  const norm = (ids: readonly string[]) => [...new Set(ids)].sort();
+  return JSON.stringify({
+    f: norm(scope.folderIds),
+    t: norm(scope.tagIds),
+    d: norm(scope.documentIds),
+  });
+}
 
 /**
  * Opens a new Note scoped to `scope`, filed in `options.folderId` when given or its Folder when
  * `scope` names an organized Folder (unfiled for Documents or an unbound Linked folder), with
- * focus in its ask box. Guards against concurrent double presses so only one Note is made.
+ * focus in its ask box. Guards against concurrent repeats of the same scope so only one Note is
+ * made per scope while distinct scopes each create their own Note (#822).
  */
 export function openNewNoteForScope(
   scope: SearchScope,
   options?: OpenNewNoteOptions,
 ): Promise<string | null> {
-  if (openingNoteForScope) return openingNoteForScope;
+  const key = scopeGuardKey(scope);
+  const existing = openingNotesByScope.get(key);
+  if (existing) return existing;
   const run = (async (): Promise<string | null> => {
     const store = useAppStore.getState();
     const groups = store.library?.groups ?? [];
@@ -88,10 +100,10 @@ export function openNewNoteForScope(
       store.reportError(error);
       return null;
     } finally {
-      openingNoteForScope = null;
+      openingNotesByScope.delete(key);
     }
   })();
-  openingNoteForScope = run;
+  openingNotesByScope.set(key, run);
   return run;
 }
 

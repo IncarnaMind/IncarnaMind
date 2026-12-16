@@ -229,6 +229,7 @@ export const messages = {
   "noteAsk.showInNotes": "在笔记视图中查看",
   "noteAsk.signIn": "登录",
   "noteAsk.stop": "停止",
+  "noteAsk.stopping": "正在停止…",
   "noteAsk.stopped": "已停止。",
   "noteAsk.switchAi": "在“设置 › AI”中更改",
   "noteAsk.tooLong": "已输入 {count} 个字符，最多 {max} 个，缩短后再发送。",
