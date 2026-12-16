@@ -105,6 +105,10 @@ export const messages = {
   "agents.propose.replyFallbackTooLong": "内容过长，无法直接放入笔记。你可以从这里复制进去：",
   "agents.propose.previousWritingNotPlaced":
     "上一段写入的内容未能放入笔记：{reason}本次 {tool} 调用没有执行，如仍需要请重新调用。",
+  "agents.propose.previousWritingTimedOut":
+    "上一段写入的内容未能及时放入笔记，已保留在回复中供用户复制，请勿重新写入。本次 {tool} 调用没有执行，如仍需要请重新调用。",
+  "agents.propose.previousWritingTimedOutNoTool":
+    "上一段写入的内容未能及时放入笔记，已保留在回复中供用户复制，请勿重新写入。",
   "agents.propose.namesMore": "另外 {count} 个段落",
   "agents.propose.namesNoRecord":
     "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取这篇笔记。",
