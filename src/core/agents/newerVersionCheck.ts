@@ -42,6 +42,22 @@ export function newerVersionStopReport(
   };
 }
 
+export function buildCheckReportUsage(input: {
+  mindId: string;
+  verdicts: readonly CheckVerdictEntry[];
+  finished: boolean;
+  stoppedReadOnly: boolean;
+  unkept: number;
+}): CheckReportUsage {
+  if (input.stoppedReadOnly) return newerVersionStopReport(input.mindId, input.verdicts);
+  return {
+    mindId: input.mindId,
+    verdicts: input.verdicts,
+    finished: input.finished,
+    unkept: input.unkept,
+  };
+}
+
 export function endCheckForNewerVersion(state: NewerVersionCheckEndState): void {
   state.checkRuns.delete(state.mindId);
   state.heldTasks.delete(state.mindId);

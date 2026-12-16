@@ -15,6 +15,7 @@ import type {
   UsageDataSender,
   UsageEventMessage,
 } from "../../src/core/adapters";
+import { applyCallLandedUpdate } from "../../src/core/agents/callLandedUpdate";
 import { createTurnChecks } from "../../src/core/agents/noteCheckShares";
 import { prepareCheckTaskOn } from "../../src/core/agents/preloadCheckTask";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
@@ -961,5 +962,263 @@ describe("Newer-version Note Check follow-ups (#4392)", { timeout: 60_000 }, () 
       }),
     ).rejects.toThrow(translate("en", "error.mind.newerVersionEdit"));
     expect(mindBlocksCalls).toBe(0);
+  });
+
+  // protects=when two Checks run at once (two Notes on one pairing, or two programs on one Note), only the Check whose own call was refused ends; and applyCallLandedUpdate ends a Check only on stopReason "newer-version"; fails_when=teardown affects a sibling Note's or sibling program's Check, or applyCallLandedUpdate ends on an unrelated stop reason
+  it("two Checks at once (two Notes, and two programs on one Note): only the refused Check ends, and applyCallLandedUpdate requires stopReason newer-version", async () => {
+    const expectedRefusal = translate("en", "error.mind.newerVersionEdit");
+
+    // Unit check: applyCallLandedUpdate ends a Check only for stopReason "newer-version".
+    const endedTargets: string[] = [];
+    const checkState = {
+      landedOnNote: null as "written" | "checked" | null,
+      doing: { kind: "checking" as const, done: 0, total: 2 },
+      activeCalls: [],
+      turnChecks: {
+        advance: () => false,
+        end: (id: string) => {
+          endedTargets.push(id);
+        },
+        current: () => (endedTargets.length === 0 ? { done: 0, total: 2 } : null),
+      },
+    };
+    applyCallLandedUpdate(
+      checkState,
+      {
+        outcome: "failed",
+        tool: "report_check",
+        checkReport: { finished: false, stopped: true, stopReason: "other" },
+      },
+      "mind-1",
+      "mind-1",
+    );
+    expect(endedTargets).toEqual([]);
+    expect(checkState.doing?.kind).toBe("checking");
+
+    applyCallLandedUpdate(
+      checkState,
+      {
+        outcome: "failed",
+        tool: "report_check",
+        checkReport: { finished: false, stopped: true, stopReason: "newer-version" },
+      },
+      "mind-1",
+      "mind-1",
+    );
+    expect(endedTargets).toEqual(["mind-1"]);
+    expect(checkState.doing).toBeNull();
+
+    // Part A: Two Notes checked at once on the same direct pairing (mindA turns newer, mindB stays editable).
+    const env = await setupEnv(async () => ({ kind: "finished", reply: "" }), {
+      captureUsage: true,
+    });
+    await env.addReadyDoc();
+
+    const mindA = await env.core.createMind({ title: "Parallel Note A", folderId: env.folder.id });
+    const clientA = await connectToMind(env.core, mindA.id);
+    await writeMind(clientA, [note("The harbour opened in 1924.")]);
+    await clientA.settled();
+    clientA.doc.destroy();
+
+    const mindB = await env.core.createMind({ title: "Parallel Note B", folderId: env.folder.id });
+    const clientB = await connectToMind(env.core, mindB.id);
+    await writeMind(clientB, [note("The pier opened in 1931.")]);
+    await clientB.settled();
+    clientB.doc.destroy();
+
+    const endedAsks: AskedCheckEnd[] = [];
+    env.core.on("agents.askedCheckEnded", (event) => endedAsks.push(event));
+
+    await env.core.askAgent({
+      pairingId: env.pairing.id,
+      mindId: mindA.id,
+      ask: { kind: "check" },
+    });
+    await env.core.askAgent({
+      pairingId: env.pairing.id,
+      mindId: mindB.id,
+      ask: { kind: "check" },
+    });
+
+    const agent = (await connectLegacyAgent(env.launch)) as unknown as Agent;
+    try {
+      const drawnA = structured<{ task: string; sentences: { n: number }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mindA.id } }),
+      );
+      const drawnB = structured<{ task: string; sentences: { n: number }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mindB.id } }),
+      );
+
+      await markNewerVersion(env.core, mindA.id);
+      const refusedA = refusal(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: mindA.id,
+            task: drawnA.task,
+            results: drawnA.sentences.map((each) => ({
+              n: each.n,
+              verdict: "not found",
+              reason: "No source.",
+            })),
+          },
+        }),
+      );
+      expect(refusedA).toBe(expectedRefusal);
+      // Only mindA ended; mindB is still active and finishes cleanly.
+      expect(endedAsks).toEqual([{ pairingId: env.pairing.id, mindId: mindA.id }]);
+
+      const reportedB = structured<{ marked: number }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: mindB.id,
+            task: drawnB.task,
+            results: drawnB.sentences.map((each) => ({
+              n: each.n,
+              verdict: "not found",
+              reason: "No source.",
+            })),
+          },
+        }),
+      );
+      expect(reportedB.marked).toBe(drawnB.sentences.length);
+      expect(endedAsks).toEqual([
+        { pairingId: env.pairing.id, mindId: mindA.id },
+        { pairingId: env.pairing.id, mindId: mindB.id },
+      ]);
+    } finally {
+      await agent.close?.();
+    }
+
+    // Part B: Two programs (Claude Code in conversation + Codex via direct askAgent) checking one Note concurrently.
+    let sharedMindId = "";
+    let coreB: Core | null = null;
+    let turnsB: NoteTurnEvent[] = [];
+    let usageB: UsageEventMessage[] = [];
+    const endedAsksB: AskedCheckEnd[] = [];
+    const claudeAfterRefusal: {
+      doing: NoteTurnEvent["doing"];
+      codexEndedCount: number;
+      codexCheckRuns: number;
+    } = {
+      doing: null,
+      codexEndedCount: -1,
+      codexCheckRuns: -1,
+    };
+
+    const envB = await setupEnv(
+      async (convAgent) => {
+        const drawn = structured<{ task: string; sentences: { n: number }[] }>(
+          await convAgent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: sharedMindId },
+          }),
+        );
+        if (!coreB) throw new Error("Expected coreB");
+        await markNewerVersion(coreB, sharedMindId);
+        const claudeRefused = refusal(
+          await convAgent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: sharedMindId,
+              task: drawn.task,
+              results: drawn.sentences.map((each) => ({
+                n: each.n,
+                verdict: "not found",
+                reason: "No source.",
+              })),
+            },
+          }),
+        );
+        expect(claudeRefused).toBe(expectedRefusal);
+        claudeAfterRefusal.doing =
+          [...turnsB].reverse().find((each) => each.pairingId === envB.pairing.id)?.doing ?? null;
+        claudeAfterRefusal.codexEndedCount = endedAsksB.length;
+        claudeAfterRefusal.codexCheckRuns = usageB.filter(
+          (each) => each.event === "check_run" && each.properties.program === "codex",
+        ).length;
+        return { kind: "finished", reply: "" };
+      },
+      { captureUsage: true },
+    );
+    coreB = envB.core;
+    turnsB = envB.turns;
+    usageB = envB.usageEvents;
+    envB.core.on("agents.askedCheckEnded", (event) => endedAsksB.push(event));
+    await envB.addReadyDoc();
+    const codexConnected = await envB.core.connectAgent({
+      name: "Codex",
+      client: "codex",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+
+    const mindC = await envB.core.createMind({
+      title: "Two Programs One Note",
+      folderId: envB.folder.id,
+    });
+    sharedMindId = mindC.id;
+    const clientC = await connectToMind(envB.core, mindC.id);
+    await writeMind(clientC, [note("The beacon lit in 1909."), note("The seawall rose in 1915.")]);
+    await clientC.settled();
+    clientC.doc.destroy();
+
+    await envB.core.askAgent({
+      pairingId: codexConnected.pairing.id,
+      mindId: mindC.id,
+      ask: { kind: "check" },
+    });
+    const codexAgent = (await connectLegacyAgent(codexConnected.launch)) as unknown as Agent;
+    try {
+      const drawnCodex = structured<{ task: string; sentences: { n: number }[] }>(
+        await codexAgent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: mindC.id },
+        }),
+      );
+      const endClaude = await envB.waitEnd(
+        await envB.core.askInNote({
+          mindId: mindC.id,
+          pairingId: envB.pairing.id,
+          words: "Check this note.",
+        }),
+      );
+
+      // Only Claude Code's Check ended on its refusal; Codex's Check on the same Note stayed open.
+      expect(claudeAfterRefusal.doing?.kind).not.toBe("checking");
+      expect(claudeAfterRefusal.codexEndedCount).toBe(0);
+      expect(claudeAfterRefusal.codexCheckRuns).toBe(0);
+      expect(endedAsksB).toEqual([]);
+      expect(endClaude.state).toBe("failed");
+      expect(endClaude.problem).toBe("newer-version");
+
+      // Now Codex's own report_check is refused and ends Codex's Check cleanly.
+      const codexRefused = refusal(
+        await codexAgent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: mindC.id,
+            task: drawnCodex.task,
+            results: drawnCodex.sentences.map((each) => ({
+              n: each.n,
+              verdict: "not found",
+              reason: "No source.",
+            })),
+          },
+        }),
+      );
+      expect(codexRefused).toBe(expectedRefusal);
+      expect(endedAsksB).toEqual([{ pairingId: codexConnected.pairing.id, mindId: mindC.id }]);
+      expect(
+        envB.usageEvents.filter(
+          (each) => each.event === "check_run" && each.properties.program === "codex",
+        ),
+      ).toEqual([
+        expect.objectContaining({ properties: expect.objectContaining({ outcome: "stopped" }) }),
+      ]);
+    } finally {
+      await codexAgent.close?.();
+    }
   });
 });

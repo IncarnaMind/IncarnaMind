@@ -254,6 +254,7 @@ import {
   type ToldVersionsState,
 } from "./namedNotePlaces";
 import {
+  buildCheckReportUsage,
   createNewerVersionCheckStopper,
   newerVersionStopReport,
   stoppedCheckMindId,
@@ -15863,20 +15864,16 @@ export function createAgentAccess(
               ]),
             ],
             ...(reportDisclosed.length > 0 && { disclosedDocumentIds: reportDisclosed }),
-            checkReport: checkStopsReadOnly
-              ? newerVersionStopReport(mind.id, [
-                  ...(landed.value.verdicts ?? []),
-                  ...(more?.ok ? (more.value.tooLongVerdicts ?? []) : []),
-                ])
-              : {
-                  mindId: mind.id,
-                  verdicts: [
-                    ...(landed.value.verdicts ?? []),
-                    ...(more?.ok ? (more.value.tooLongVerdicts ?? []) : []),
-                  ],
-                  finished: grant?.kind !== "check" && checkEnds,
-                  unkept: finalizedUnkept,
-                },
+            checkReport: buildCheckReportUsage({
+              mindId: mind.id,
+              verdicts: [
+                ...(landed.value.verdicts ?? []),
+                ...(more?.ok ? (more.value.tooLongVerdicts ?? []) : []),
+              ],
+              finished: grant?.kind !== "check" && checkEnds,
+              stoppedReadOnly: checkStopsReadOnly,
+              unkept: finalizedUnkept,
+            }),
             usageMeta: { mindId: mind.id, askedCheckHolds },
           };
         },

@@ -15,7 +15,7 @@ export function applyCallLandedUpdate(
     outcome: string;
     tool: string;
     changeCounts?: unknown;
-    checkReport?: { finished: boolean; stopped?: boolean };
+    checkReport?: { finished: boolean; stopped?: boolean; stopReason?: string };
   },
   targetMindId: string | null,
   frontMindId: string,
@@ -37,6 +37,7 @@ export function applyCallLandedUpdate(
     (call.outcome === "done" || call.outcome === "failed") &&
     (call.tool === "check_mind_yourself" || call.tool === "report_check") &&
     call.checkReport?.stopped === true &&
+    call.checkReport.stopReason === "newer-version" &&
     targetMindId !== null
   ) {
     state.turnChecks.end?.(targetMindId);
