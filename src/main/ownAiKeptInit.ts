@@ -9,9 +9,17 @@ import { LOWEST_CLAUDE_CODE, matchesKeptOwnAiVersion } from "./ownAiPersistedPre
 
 export const KEPT_INIT_PROBE_MS = 15_000;
 
+export interface PendingKeptPass {
+  readonly version: string;
+  readonly fingerprint: string;
+  readonly path: string;
+  readonly binaryStatId?: string | null;
+}
+
 export interface KeptInitCallbacks {
+  expectedVersion?: string;
   verifyInitializeVersion?: (version: string) => boolean;
-  onInitializeVerified?: (info?: { customProvider?: boolean }) => void;
+  onInitializeVerified?: (info?: { version?: string; customProvider?: boolean }) => void;
 }
 
 export interface KeptInitGuard {
@@ -23,7 +31,7 @@ export interface KeptInitGuard {
 
 export function createKeptInitGuard(options: {
   verify?: (version: string) => boolean;
-  onVerified?: () => void;
+  onVerified?: (reported: string) => void;
   timeoutMs: number;
   onTimeout: () => void;
 }): KeptInitGuard {
@@ -47,7 +55,7 @@ export function createKeptInitGuard(options: {
       this.clear();
       if (!options.verify) return true;
       if (!options.verify(reported)) return false;
-      if (notify) options.onVerified?.();
+      if (notify) options.onVerified?.(reported);
       return true;
     },
     timedOut: () => didTimeout,
@@ -58,24 +66,29 @@ export function createKeptInitGuard(options: {
 export function buildKeptInitArgs(deps: {
   client: OwnAiClient;
   request: Parameters<OwnAiRunner["run"]>[0];
-  keptPassVersion: Map<OwnAiClient, string>;
-  versionOf: (client: OwnAiClient) => string | null;
+  keptPassPending: Map<OwnAiClient, PendingKeptPass>;
   persistedStore: () => OwnAiPreflightStore | null;
+  onVerified: (pending: PendingKeptPass, verifiedVersion: string) => void;
   onCodexCustomProvider: () => void;
 }): KeptInitCallbacks {
-  const { client, request, keptPassVersion } = deps;
-  const expected =
-    keptPassVersion.get(client) ??
-    (request.onPreflightVerified ? (deps.versionOf(client) ?? "") : undefined);
-  if (expected === undefined) return {};
+  const { client, request, keptPassPending } = deps;
+  const pending = keptPassPending.get(client);
+  if (!pending && !request.onPreflightVerified) return {};
   return {
-    verifyInitializeVersion: (reported) => matchesKeptOwnAiVersion(client, reported, expected),
+    ...(pending && pending.version !== "" && { expectedVersion: pending.version }),
+    verifyInitializeVersion: (reported) => {
+      if (!pending || keptPassPending.get(client) !== pending) return false;
+      return matchesKeptOwnAiVersion(client, reported, pending.version);
+    },
     onInitializeVerified: (info) => {
-      keptPassVersion.delete(client);
+      if (!pending || keptPassPending.get(client) !== pending) return;
+      keptPassPending.delete(client);
       if (client === "codex" && info?.customProvider) {
         deps.onCodexCustomProvider();
         deps.persistedStore()?.delete("codex");
       }
+      const verifiedVersion = info?.version && info.version !== "" ? info.version : pending.version;
+      deps.onVerified(pending, verifiedVersion);
       request.onPreflightVerified?.();
     },
   };

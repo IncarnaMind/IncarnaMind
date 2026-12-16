@@ -134,7 +134,7 @@ export interface CodexConversation {
   /** Verifies `initialize` `userAgent` version on a kept preflight pass before opening any thread (#4213). */
   verifyInitializeVersion?(version: string): boolean;
   /** Called once `initialize` passed `verifyInitializeVersion` (#4213). */
-  onInitializeVerified?(info?: { customProvider?: boolean }): void;
+  onInitializeVerified?(info?: { version?: string; customProvider?: boolean }): void;
   /** Resets the per-request working-time budget at most once per user-sent message id (#3815). */
   resetTime?(id: string): void;
   started?(): void;
@@ -166,6 +166,8 @@ export interface CodexWarmServerHandle {
   lastTurnGracefulStop?: boolean;
   /** Set when a kept-pass `config/read` sees a custom provider so the server is closed after the turn (#4213). */
   doNotPool?: boolean;
+  /** `userAgent` reported by `initialize` on this server. */
+  userAgent?: string;
   close(): Promise<void>;
 }
 
@@ -887,7 +889,13 @@ export async function runCodexConversation(
         });
       };
       if (warm?.initialized) {
-        if (run.verifyInitializeVersion) run.onInitializeVerified?.();
+        if (!initGuard.check(warm.userAgent ?? "", false)) {
+          void warm.close();
+          hardStop.abort(new Error("Codex version no longer matches."));
+          return;
+        }
+        if (run.verifyInitializeVersion)
+          run.onInitializeVerified?.({ version: warm.userAgent ?? "" });
         afterInit();
       } else {
         initGuard.arm();
@@ -902,14 +910,20 @@ export async function runCodexConversation(
               const customProvider =
                 reply.error === undefined && isCodexCustomProviderReply(reply.result, environment);
               if (warm && customProvider) warm.doNotPool = true;
-              if (warm) warm.initialized = true;
-              run.onInitializeVerified?.({ customProvider });
+              if (warm) {
+                warm.initialized = true;
+                warm.userAgent = reported;
+              }
+              run.onInitializeVerified?.({ version: reported, customProvider });
               afterInit();
               return undefined;
             });
             return undefined;
           }
-          if (warm) warm.initialized = true;
+          if (warm) {
+            warm.initialized = true;
+            warm.userAgent = reported;
+          }
           afterInit();
           return undefined;
         });

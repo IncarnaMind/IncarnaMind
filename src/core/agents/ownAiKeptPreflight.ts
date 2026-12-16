@@ -4,6 +4,7 @@
  * check on any pre-verification failure, and manages abortable prewarm leases around `status()`.
  */
 import type { OwnAiClient, OwnAiRunner, OwnAiStatus } from "../adapters";
+import type { ClientPreflightFlightResult } from "./ownAiClientFlight";
 import { decideOwnAiPreflight, type OwnAiAskPreflightProblem } from "./ownAiPreflight";
 
 export type KeptPreflightVerdict = "verified" | "recheck";
@@ -67,6 +68,7 @@ export interface AskPreflightLiveDeps<TResult> {
   status: () => Promise<OwnAiStatus>;
   ensureSocket: () => Promise<unknown>;
   onReady: () => void;
+  onFlightOutcome?: (outcome: ClientPreflightFlightResult) => void;
   onStop: () => TResult;
   onLink: () => TResult;
   onProblem: (
@@ -112,12 +114,20 @@ export async function recheckLivePreflight<TResult>(
     mode: "ask",
   });
   if (installDecision.kind === "problem") {
+    input.onFlightOutcome?.({ kind: "failed", installed: false });
     return input.onProblem(installDecision.problem, installDecision.versions);
   }
-  if (installDecision.kind === "link") return input.onLink();
+  if (installDecision.kind === "link") {
+    input.onFlightOutcome?.({ kind: "failed", installed: false });
+    return input.onLink();
+  }
   const status = await input.status();
   if (input.stopped.aborted) return input.onStop();
-  if (status.kind === "ready") input.onReady();
+  if (status.kind === "ready") {
+    input.onReady();
+  } else {
+    input.onFlightOutcome?.({ kind: "failed", installed: true, status });
+  }
   return finalizeAskStatusPreflight(status, input);
 }
 
@@ -131,6 +141,7 @@ export async function startOrRecheckKeptPreflight<TResult>(input: {
   stopped: AbortSignal;
   invalidate: () => void;
   recheck: () => Promise<"ready" | TResult>;
+  onVerified?: () => void;
   onStarted: () => TResult;
   onStop: () => TResult;
 }): Promise<TResult> {
@@ -147,6 +158,7 @@ export async function startOrRecheckKeptPreflight<TResult>(input: {
     () => run.stop.abort(),
     run.ended,
   );
+  if (verdict === "verified") input.onVerified?.();
   if (input.stopped.aborted) return input.onStop();
   if (verdict === "verified") return input.onStarted();
   input.invalidate();

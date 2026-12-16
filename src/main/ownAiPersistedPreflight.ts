@@ -310,6 +310,7 @@ export async function prewarmOpenCodeStatus(deps: {
   }
   if (keptCheck !== null) {
     deps.persistedStore?.delete("opencode");
+    return prewarmOpenCodeStatus({ ...deps, keptCheck: null });
   }
   return null;
 }

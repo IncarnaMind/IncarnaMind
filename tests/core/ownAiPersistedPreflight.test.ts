@@ -20,6 +20,7 @@
  * 9. Scripted trace before vs after restart records the check, spawn, initialize, session/new, and
  *    ready stretches.
  */
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -39,6 +40,13 @@ interface LoggedSpawn {
   program: string;
   executable: string;
   args: string[];
+  home: string;
+  atMs: number;
+}
+
+interface LoggedRpc {
+  program: string;
+  method: string;
   home: string;
   atMs: number;
 }
@@ -116,13 +124,20 @@ function readPersistedDevicePreflight(dataDir: string): Record<string, unknown> 
   }
 }
 
-function writePersistedDevicePreflight(dataDir: string, value: Record<string, unknown>): void {
+function writePersistedDevicePreflight(
+  dataDir: string,
+  value: Record<string, unknown> | null,
+): void {
   const db = openDatabase(join(dataDir, DATABASE_FILE));
   try {
-    db.run("UPDATE device_settings SET value = ? WHERE key = ? AND deleted_at IS NULL", [
-      JSON.stringify(value),
-      OWN_AI_PREFLIGHT_KEY,
-    ]);
+    db.run("DELETE FROM device_settings WHERE key = ?", [OWN_AI_PREFLIGHT_KEY]);
+    if (value !== null) {
+      const now = new Date().toISOString();
+      db.run(
+        "INSERT INTO device_settings (id, key, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        [randomUUID(), OWN_AI_PREFLIGHT_KEY, JSON.stringify(value), now, now],
+      );
+    }
   } finally {
     db.close();
   }
@@ -228,9 +243,12 @@ rl.on("line", async (line) => {
 `;
 }
 
-function buildCodexScript(stateFile: string): string {
+function buildCodexScript(stateFile: string, rpcLogFile?: string): string {
+  const rpcLogLine = rpcLogFile
+    ? `if (typeof msg.method === "string") appendFileSync(${JSON.stringify(rpcLogFile)}, JSON.stringify({ program: "codex", method: msg.method, home: process.env.HOME ?? "", atMs: Date.now() }) + "\\n");`
+    : "";
   return `
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const readState = () => {
   try { return JSON.parse(readFileSync(${JSON.stringify(stateFile)}, "utf8")); } catch { return {}; }
@@ -255,6 +273,7 @@ const rl = createInterface({ input: process.stdin });
 rl.on("line", async (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
+  ${rpcLogLine}
   const cur = readState();
   if (msg.method === "initialize") {
     await delay(cur.initDelayMs ?? 0);
@@ -325,14 +344,17 @@ function buildAcpScript(
   defaultVersion: string,
   stateFile: string,
   logFile?: string,
+  rpcLogFile?: string,
 ): string {
   const logSnippet = logFile
-    ? `import { appendFileSync } from "node:fs";
-appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: ${JSON.stringify(program)}, executable: process.execPath, args: process.argv.slice(2), home: process.env.HOME ?? "", atMs: Date.now() }) + "\\n");`
+    ? `appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: ${JSON.stringify(program)}, executable: process.execPath, args: process.argv.slice(2), home: process.env.HOME ?? "", atMs: Date.now() }) + "\\n");`
+    : "";
+  const rpcLogLine = rpcLogFile
+    ? `if (typeof msg.method === "string") appendFileSync(${JSON.stringify(rpcLogFile)}, JSON.stringify({ program: ${JSON.stringify(program)}, method: msg.method, home: process.env.HOME ?? "", atMs: Date.now() }) + "\\n");`
     : "";
   return `
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 ${logSnippet}
 const readState = () => {
@@ -416,6 +438,7 @@ const rl = createInterface({ input: process.stdin });
 rl.on("line", async (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
+  ${rpcLogLine}
   const cur = readState();
   if (msg.method === "initialize") {
     await delay(cur.initDelayMs ?? 0);
@@ -468,6 +491,7 @@ describe("persisted own-AI binary check across app restarts (#4213)", () => {
   let conversations: string;
   let acpScratch: string;
   let logFile: string;
+  let rpcLogFile: string;
   let shimScript: string;
   let stateFiles: Record<OwnAiClient, string>;
   let scriptFiles: Record<OwnAiClient, string>;
@@ -489,6 +513,15 @@ describe("persisted own-AI binary check across app restarts (#4213)", () => {
 
   const clearSpawns = async (): Promise<void> => {
     await writeFile(logFile, "");
+    await writeFile(rpcLogFile, "");
+  };
+
+  const readRpcs = async (): Promise<LoggedRpc[]> => {
+    const raw = await readFile(rpcLogFile, "utf8").catch(() => "");
+    return raw
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as LoggedRpc);
   };
 
   const writeExecutableStub = async (
@@ -544,13 +577,27 @@ process.exit(res.status ?? 1);
     } = {},
   ) => {
     const dir = options.dataDir ?? dataDir;
-    const ownAi = createOwnAi({
+    const baseOwnAi = createOwnAi({
       conversations,
       acpScratchRoot: acpScratch,
       extraSearchFolders: async () => [bin],
       warmIdleMs: 5_000,
       ...(options.stallMs !== undefined && { stallMs: options.stallMs }),
     });
+    const leaseKeys: Array<{ client: OwnAiClient; conversationKey: string; leaseKey: string }> = [];
+    const ownAi: typeof baseOwnAi = {
+      ...baseOwnAi,
+      run: (req) => {
+        if (req.leaseKey !== undefined && req.conversation?.key) {
+          leaseKeys.push({
+            client: req.client,
+            conversationKey: req.conversation.key,
+            leaseKey: req.leaseKey,
+          });
+        }
+        return baseOwnAi.run(req);
+      },
+    };
     const core = startCore(dir, {
       build: options.build ?? "1.0.0+test",
       paths: { dataDir: dir, home, documents: join(dir, "Documents"), tempDir: join(root, "tmp") },
@@ -573,7 +620,7 @@ process.exit(res.status ?? 1);
     });
     const events: NoteTurnEvent[] = [];
     core.on("agents.noteTurn", (event) => events.push(event));
-    return { core, ownAi, events };
+    return { core, ownAi, events, leaseKeys };
   };
 
   beforeEach(async () => {
@@ -585,6 +632,7 @@ process.exit(res.status ?? 1);
     conversations = join(root, "conversations");
     acpScratch = join(root, "acp-scratch");
     logFile = join(root, "spawns.jsonl");
+    rpcLogFile = join(root, "rpcs.jsonl");
     await mkdir(home, { recursive: true });
     await mkdir(bin, { recursive: true });
     await mkdir(applications, { recursive: true });
@@ -606,7 +654,7 @@ process.exit(res.status ?? 1);
     scriptFiles["claude-code"] = join(root, "claude.mjs");
     await writeFile(scriptFiles["claude-code"], buildClaudeScript(stateFiles["claude-code"]));
     scriptFiles.codex = join(root, "codex.mjs");
-    await writeFile(scriptFiles.codex, buildCodexScript(stateFiles.codex));
+    await writeFile(scriptFiles.codex, buildCodexScript(stateFiles.codex, rpcLogFile));
     for (const client of [
       "opencode",
       "qwen-code",
@@ -618,7 +666,7 @@ process.exit(res.status ?? 1);
       scriptFiles[client] = join(root, `${client}.mjs`);
       await writeFile(
         scriptFiles[client],
-        buildAcpScript(client, DEFAULT_VERSIONS[client], stateFiles[client]),
+        buildAcpScript(client, DEFAULT_VERSIONS[client], stateFiles[client], undefined, rpcLogFile),
       );
     }
     scriptFiles["custom-acp"] = join(root, "custom-acp-a.mjs");
@@ -1268,20 +1316,27 @@ process.exit(res.status ?? 1);
       pairingId = await enableProgram(s1.core, "codex");
       const started = await s1.core.askInNote({ mindId: noteId, pairingId, words: "Custom 1" });
       expect((await waitTurnEnded(s1.core, started, s1.events)).state).toBe("landed");
+      const lease1 = s1.leaseKeys.find((each) => each.client === "codex");
+      expect(lease1?.leaseKey).toBeTruthy();
       expect(
-        s1.ownAi.hasWarm?.("codex", started.kind === "started" ? started.conversationId : "", ""),
+        s1.ownAi.hasWarm?.("codex", lease1?.conversationKey ?? "", lease1?.leaseKey ?? ""),
       ).toBe(false);
     } finally {
       await s1.core.close();
     }
     expect(readPersistedDevicePreflight(dataDir)?.codex).toBeUndefined();
 
-    // Case B: account login persists a pass, then user switches to custom provider without env_key before restart.
+    // Case B: account login persists a pass and pools the real leaseKey, then user switches to custom provider without env_key before restart.
     await setProgramState("codex", { mode: "ok", customProvider: false });
     const s2 = await startSession();
     try {
       const started = await s2.core.askInNote({ mindId: noteId, pairingId, words: "Account warm" });
       expect((await waitTurnEnded(s2.core, started, s2.events)).state).toBe("landed");
+      const lease2 = s2.leaseKeys.find((each) => each.client === "codex");
+      expect(lease2?.leaseKey).toBeTruthy();
+      expect(
+        s2.ownAi.hasWarm?.("codex", lease2?.conversationKey ?? "", lease2?.leaseKey ?? ""),
+      ).toBe(true);
     } finally {
       await s2.core.close();
     }
@@ -1296,6 +1351,11 @@ process.exit(res.status ?? 1);
         words: "Switched to custom provider",
       });
       expect((await waitTurnEnded(s3.core, started, s3.events)).state).toBe("landed");
+      const lease3 = s3.leaseKeys.find((each) => each.client === "codex");
+      expect(lease3?.leaseKey).toBeTruthy();
+      expect(
+        s3.ownAi.hasWarm?.("codex", lease3?.conversationKey ?? "", lease3?.leaseKey ?? ""),
+      ).toBe(false);
       expect(readPersistedDevicePreflight(dataDir)?.codex).toBeUndefined();
       // Next turn in same session must run fresh (not reuse any warm server from Turn 1).
       const before = (await readSpawns()).length;
@@ -1522,4 +1582,300 @@ process.exit(res.status ?? 1);
     expect(after.initializeMs).toBeGreaterThanOrEqual(30);
     expect(after.sessionNewMs).toBeGreaterThanOrEqual(20);
   });
+
+  // protects=a kept preflight pass is never published as ready until initialize verifies the live version in this app session, so two Notes asking at staggered delays against a below-floor Codex, ACP program, or OpenCode match main's exact outcome for both Notes and send only initialize to the old process (#4213); fails_when=Note 2 takes a premature ready fast path and runs thread/start, turn/start, or fails with problem "failed" instead of main's link or too-old
+  it("keeps two staggered Notes at main parity and sends only initialize when a kept pass is downgraded below the floor (codex, antigravity, opencode)", async () => {
+    const cases: Array<{
+      client: "codex" | "antigravity" | "opencode";
+      belowFloorVersion: string;
+      expectedKind: "link" | "problem";
+      expectedProblem?: string;
+      expectedVersions?: { found: string; lowest: string };
+    }> = [
+      {
+        client: "codex",
+        belowFloorVersion: "codex-cli 0.169.0",
+        expectedKind: "link",
+      },
+      {
+        client: "antigravity",
+        belowFloorVersion: "1.5.19",
+        expectedKind: "problem",
+        expectedProblem: "too-old",
+        expectedVersions: { found: "1.5.19", lowest: "1.5.20" },
+      },
+      {
+        client: "opencode",
+        belowFloorVersion: "2.4.1",
+        expectedKind: "link",
+      },
+    ];
+    const delaysMs = [0, 10, 50, 200, 500];
+    const sleep = (ms: number) =>
+      ms > 0 ? new Promise<void>((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+
+    let note1Id = "";
+    let note2Id = "";
+    const pairingIds = new Map<OwnAiClient, string>();
+
+    // Seed valid kept passes for all three programs.
+    const seed = await startSession();
+    try {
+      note1Id = (await seed.core.createMind({ title: "Race Note 1" })).id;
+      note2Id = (await seed.core.createMind({ title: "Race Note 2" })).id;
+      for (const { client } of cases) {
+        const pid = await enableProgram(seed.core, client);
+        pairingIds.set(client, pid);
+        const s = await seed.core.askInNote({
+          mindId: note1Id,
+          pairingId: pid,
+          words: `Seed ${client}`,
+        });
+        expect((await waitTurnEnded(seed.core, s, seed.events, `seed:${client}`)).state).toBe(
+          "landed",
+        );
+      }
+    } finally {
+      await seed.core.close();
+    }
+
+    const seededRows = readPersistedDevicePreflight(dataDir);
+    expect(seededRows).not.toBeNull();
+
+    for (const testCase of cases) {
+      const { client, belowFloorVersion, expectedKind, expectedProblem, expectedVersions } =
+        testCase;
+      const pairingId = pairingIds.get(client) ?? "";
+      await setProgramState(client, {
+        mode: "ok",
+        version: belowFloorVersion,
+        versionDelayMs: 30,
+        initDelayMs: 60,
+      });
+
+      // Confirm live main-path baseline (no kept row) matches our expected outcome & turn event.
+      writePersistedDevicePreflight(dataDir, null);
+      let baselineTurnState = "";
+      let baselineTurnProblem: string | null = null;
+      const baseline = await startSession();
+      try {
+        const baseStart = await baseline.core.askInNote({
+          mindId: note1Id,
+          pairingId,
+          words: `Baseline ${client}`,
+        });
+        expect(baseStart.kind, `${client} baseline kind`).toBe(expectedKind);
+        if (baseStart.kind === "problem") {
+          expect(baseStart.problem).toBe(expectedProblem);
+          expect(baseStart.versions).toEqual(expectedVersions);
+        }
+        const baseEvent = baseline.events.at(-1);
+        expect(baseEvent, `${client} baseline event`).toBeDefined();
+        baselineTurnState = baseEvent?.state ?? "";
+        baselineTurnProblem = baseEvent?.problem ?? null;
+      } finally {
+        await baseline.core.close();
+      }
+
+      for (const delayMs of delaysMs) {
+        writePersistedDevicePreflight(dataDir, seededRows);
+        await clearSpawns();
+        const session = await startSession();
+        try {
+          const p1 = session.core.askInNote({
+            mindId: note1Id,
+            pairingId,
+            words: `Race ${client} d=${delayMs} note1`,
+          });
+          await sleep(delayMs);
+          const p2 = session.core.askInNote({
+            mindId: note2Id,
+            pairingId,
+            words: `Race ${client} d=${delayMs} note2`,
+          });
+          const [r1, r2] = await Promise.all([p1, p2]);
+          for (const [label, result, targetMindId] of [
+            [`${client} d=${delayMs} note1`, r1, note1Id],
+            [`${client} d=${delayMs} note2`, r2, note2Id],
+          ] as const) {
+            expect(result.kind, `${label} got ${JSON.stringify(result)}`).toBe(expectedKind);
+            if (result.kind === "problem") {
+              expect(result.problem, `${label} problem`).toBe(expectedProblem);
+              expect(result.versions, `${label} versions`).toEqual(expectedVersions);
+            }
+            const noteEvents = session.events.filter((e) => e.mindId === targetMindId);
+            const finalEvent = noteEvents.at(-1);
+            expect(finalEvent?.state, `${label} turn state`).toBe(baselineTurnState);
+            expect(finalEvent?.problem ?? null, `${label} turn problem`).toBe(baselineTurnProblem);
+          }
+          expect(readPersistedDevicePreflight(dataDir)?.[client]).toBeUndefined();
+          const rpcs = (await readRpcs()).filter((r) => r.program === client);
+          expect(
+            rpcs.filter((r) => r.method === "initialize").length,
+            `${client} d=${delayMs} expected initialize RPC`,
+          ).toBeGreaterThanOrEqual(1);
+          const forbidden = rpcs.filter((r) => r.method !== "initialize");
+          expect(
+            forbidden,
+            `${client} d=${delayMs} sent non-initialize RPCs to old process: ${JSON.stringify(forbidden)}`,
+          ).toEqual([]);
+        } finally {
+          await session.core.close();
+        }
+      }
+    }
+  }, 120_000);
+
+  // protects=two concurrent Notes after restart on an up-to-date kept pass both land with zero throwaway checks, and two concurrent asks in the same Note queue the second as a follow-up (or mark it unsent if verification fails); fails_when=shared verification runs extra checks or breaks concurrent Note or same-Note asks
+  it("lands two concurrent Notes after restart with zero throwaway checks and queues concurrent same-Note asks cleanly", async () => {
+    const clients = ["codex", "antigravity", "opencode"] as const;
+    const pairingIds = new Map<OwnAiClient, string>();
+    let note1Id = "";
+    let note2Id = "";
+
+    const seed = await startSession();
+    try {
+      note1Id = (await seed.core.createMind({ title: "Normal Concurrent 1" })).id;
+      note2Id = (await seed.core.createMind({ title: "Normal Concurrent 2" })).id;
+      for (const client of clients) {
+        const pid = await enableProgram(seed.core, client);
+        pairingIds.set(client, pid);
+        const s = await seed.core.askInNote({
+          mindId: note1Id,
+          pairingId: pid,
+          words: `Seed ${client}`,
+        });
+        expect((await waitTurnEnded(seed.core, s, seed.events, `seed:${client}`)).state).toBe(
+          "landed",
+        );
+      }
+    } finally {
+      await seed.core.close();
+    }
+
+    // Two Notes at once after restart: both land with 0 throwaway checks.
+    for (const client of clients) {
+      await setProgramState(client, { mode: "ok", initDelayMs: 60 });
+      await clearSpawns();
+      const s = await startSession();
+      try {
+        const pid = pairingIds.get(client) ?? "";
+        const [r1, r2] = await Promise.all([
+          s.core.askInNote({ mindId: note1Id, pairingId: pid, words: `Warm N1 ${client}` }),
+          s.core.askInNote({ mindId: note2Id, pairingId: pid, words: `Warm N2 ${client}` }),
+        ]);
+        expect(r1.kind, `${client} N1`).toBe("started");
+        expect(r2.kind, `${client} N2`).toBe("started");
+        const [e1, e2] = await Promise.all([
+          waitTurnEnded(s.core, r1, s.events, `${client}:N1`),
+          waitTurnEnded(s.core, r2, s.events, `${client}:N2`),
+        ]);
+        expect(e1.state).toBe("landed");
+        expect(e2.state).toBe("landed");
+        const checks = (await readSpawns()).filter(
+          (sp) => sp.program === client && isThrowawayCheckSpawn(sp, home),
+        );
+        expect(checks, `${client} unexpected checks`).toEqual([]);
+      } finally {
+        await s.core.close();
+      }
+    }
+
+    // Stopping Note 1 during kept-pass initialize hands verification cleanly to waiting Note 2.
+    await setProgramState("antigravity", { mode: "ok", initDelayMs: 120 });
+    await clearSpawns();
+    const sStopLeader = await startSession();
+    try {
+      const pid = pairingIds.get("antigravity") ?? "";
+      const p1 = sStopLeader.core.askInNote({
+        mindId: note1Id,
+        pairingId: pid,
+        words: "Leader stopped",
+      });
+      await new Promise<void>((r) => setTimeout(r, 15));
+      const p2 = sStopLeader.core.askInNote({
+        mindId: note2Id,
+        pairingId: pid,
+        words: "Follower promotes",
+      });
+      await new Promise<void>((r) => setTimeout(r, 15));
+      const conv1 = sStopLeader.events.find((e) => e.mindId === note1Id)?.conversationId ?? "";
+      expect(conv1).toBeTruthy();
+      await sStopLeader.core.stopInNote(conv1);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.kind).toBe("started");
+      expect(r2.kind).toBe("started");
+      const [e1, e2] = await Promise.all([
+        waitTurnEnded(sStopLeader.core, r1, sStopLeader.events, "stop-leader-1"),
+        waitTurnEnded(sStopLeader.core, r2, sStopLeader.events, "stop-leader-2"),
+      ]);
+      expect(e1.state).toBe("stopped");
+      expect(e2.state).toBe("landed");
+    } finally {
+      await sStopLeader.core.close();
+    }
+
+    // Two asks in the SAME Note at about the same time (0 ms and 15 ms): normal case queues Ask 2 as "sent" and lands both; below-floor marks Ask 2 unsent with hadQueued and returns main's problem.
+    for (const sameDelay of [0, 15]) {
+      await setProgramState("antigravity", { mode: "ok", initDelayMs: 80 });
+      await clearSpawns();
+      const sSameOk = await startSession();
+      try {
+        const pid = pairingIds.get("antigravity") ?? "";
+        const p1 = sSameOk.core.askInNote({
+          mindId: note1Id,
+          pairingId: pid,
+          words: `Same note 1 d=${sameDelay}`,
+        });
+        if (sameDelay > 0) await new Promise<void>((r) => setTimeout(r, sameDelay));
+        const p2 = sSameOk.core.askInNote({
+          mindId: note1Id,
+          pairingId: pid,
+          words: `Same note 2 d=${sameDelay}`,
+        });
+        const [a1, a2] = await Promise.all([p1, p2]);
+        expect(a1.kind).toBe("started");
+        expect(a2.kind).toBe("sent");
+        const [e1, e2] = await Promise.all([
+          waitTurnEnded(sSameOk.core, a1, sSameOk.events, `same-ok-1-${sameDelay}`),
+          waitTurnEnded(sSameOk.core, a2, sSameOk.events, `same-ok-2-${sameDelay}`),
+        ]);
+        expect(e1.state).toBe("landed");
+        expect(e2.state).toBe("landed");
+      } finally {
+        await sSameOk.core.close();
+      }
+    }
+
+    await setProgramState("antigravity", {
+      mode: "ok",
+      version: "1.5.19",
+      versionDelayMs: 20,
+      initDelayMs: 80,
+    });
+    await clearSpawns();
+    const sSameOld = await startSession();
+    try {
+      const pid = pairingIds.get("antigravity") ?? "";
+      const [a1, a2] = await Promise.all([
+        sSameOld.core.askInNote({ mindId: note1Id, pairingId: pid, words: "Same old 1" }),
+        new Promise<void>((r) => setTimeout(r, 15)).then(() =>
+          sSameOld.core.askInNote({ mindId: note1Id, pairingId: pid, words: "Same old 2" }),
+        ),
+      ]);
+      expect(a2.kind).toBe("sent");
+      expect(a1.kind).toBe("problem");
+      if (a1.kind === "problem") {
+        expect(a1.problem).toBe("too-old");
+        expect(a1.versions).toEqual({ found: "1.5.19", lowest: "1.5.20" });
+        expect(a1.hadQueued).toBe(true);
+      }
+      const forbidden = (await readRpcs()).filter(
+        (r) => r.program === "antigravity" && r.method !== "initialize",
+      );
+      expect(forbidden).toEqual([]);
+    } finally {
+      await sSameOld.core.close();
+    }
+  }, 60_000);
 });

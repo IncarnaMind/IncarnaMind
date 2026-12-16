@@ -133,11 +133,13 @@ import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { landedSnapshotOf, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import {
+  type ClientPreflightFlight,
+  type ClientPreflightFlightResult,
   checkAskStatusWithWarm,
-  decideOwnAiPreflight,
   finalizeAskStatusPreflight,
   type KeptPreflightGate,
   recheckLivePreflight,
+  runAskStatusPreflight,
   shouldRecheckOwnAiPreflight,
   startOrRecheckKeptPreflight,
 } from "./ownAiPreflight";
@@ -834,6 +836,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const previouslyOffered = new Map<OwnAiClient, Set<string>>();
   /** Programs whose installed/status preflight and model listing already succeeded once. */
   const preflightReady = new Set<OwnAiClient>();
+  const verifyingClient = new Map<OwnAiClient, ClientPreflightFlight>();
   /** Programs that were warmed at least once in this session, even if removed before the next ask. */
   const everWarm = new Set<OwnAiClient>();
   /** Programs seen installed in this session (e.g. when a Note opened), so removal reports missing. */
@@ -2533,89 +2536,54 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       everWarm.has(client) ||
       wasWarm ||
       options.isTickedOnly?.(pairing) === true;
+    let flight: ClientPreflightFlight | null = null;
+    const releaseFlight = (outcome: ClientPreflightFlightResult) => {
+      if (!flight) return;
+      const owned = flight;
+      flight = null;
+      if (verifyingClient.get(client) === owned) verifyingClient.delete(client);
+      owned.settle(outcome);
+    };
     try {
+      const linkPreflight = (): NoteRequestStart => {
+        failPreflight(null);
+        return { kind: "link" };
+      };
       // Nothing of the User's agent is started, its `--version` included, before the consent.
-      if (!preflightReady.has(client)) {
-        const installed =
-          verifiedInstalled !== null ? verifiedInstalled : await runner.installed(client);
-        if (stopped.signal.aborted) return stopPreflight();
-        const installDecision = decideOwnAiPreflight({
-          installed,
-          wasPreviouslyKnown: wasPreviouslyKnown(),
-          mode: "ask",
-        });
-        if (installDecision.kind === "problem") {
-          return problemPreflight(installDecision.problem, installDecision.versions);
-        }
-        if (installDecision.kind === "link") {
-          failPreflight(null);
-          return { kind: "link" };
-        }
-        everInstalled.add(client);
-        explicitModel = resolveExplicitModel(client, model);
-        if (!(await options.consented(pairing))) {
-          if (stopped.signal.aborted) return stopPreflight();
-          failPreflight(null);
-          return { kind: "link" };
-        }
-        if (stopped.signal.aborted) return stopPreflight();
-        status = await checkStatusWithOptionalWarm(runner, pairing, client);
-        if (stopped.signal.aborted) return stopPreflight();
-        if (status.kind === "ready") {
+      const preflightStep = await runAskStatusPreflight({
+        client,
+        verifying: verifyingClient,
+        isReady: () => preflightReady.has(client),
+        verifiedInstalled,
+        verifiedFresh,
+        stopped: stopped.signal,
+        wasPreviouslyKnown,
+        installed: () => runner.installed(client),
+        ...(runner.preflightFresh && {
+          preflightFresh: () => runner.preflightFresh?.(client) ?? Promise.resolve(true),
+        }),
+        consented: () => options.consented(pairing),
+        resolveModel: () => resolveExplicitModel(client, model),
+        checkStatus: (allowKept) => checkStatusWithOptionalWarm(runner, pairing, client, allowKept),
+        onInstalled: () => {
+          everInstalled.add(client);
+        },
+        onWarm: () => {
+          wasWarm = true;
+        },
+        onDropReplaced: (stillInstalled) => dropClientState(client, { replaced: stillInstalled }),
+        onVerified: () => {
           preflightReady.add(client);
           everWarm.add(client);
-        }
-      } else {
-        wasWarm = true;
-        if (runner.preflightFresh && !verifiedFresh) {
-          const fresh = await runner.preflightFresh(client);
-          if (stopped.signal.aborted) return stopPreflight();
-          if (!fresh) {
-            const stillInstalled = await runner.installed(client);
-            dropClientState(client, { replaced: stillInstalled });
-            if (stopped.signal.aborted) return stopPreflight();
-            const installDecision = decideOwnAiPreflight({
-              installed: stillInstalled,
-              wasPreviouslyKnown: true,
-              mode: "ask",
-            });
-            if (installDecision.kind === "problem") {
-              return problemPreflight(installDecision.problem, installDecision.versions);
-            }
-            explicitModel = resolveExplicitModel(client, model);
-            if (!(await options.consented(pairing))) {
-              if (stopped.signal.aborted) return stopPreflight();
-              failPreflight(null);
-              return { kind: "link" };
-            }
-            if (stopped.signal.aborted) return stopPreflight();
-            status = await checkStatusWithOptionalWarm(runner, pairing, client);
-            if (stopped.signal.aborted) return stopPreflight();
-            if (status.kind === "ready") {
-              preflightReady.add(client);
-              everWarm.add(client);
-            }
-          } else {
-            explicitModel = resolveExplicitModel(client, model);
-            if (!(await options.consented(pairing))) {
-              if (stopped.signal.aborted) return stopPreflight();
-              failPreflight(null);
-              return { kind: "link" };
-            }
-            if (stopped.signal.aborted) return stopPreflight();
-            status = { kind: "ready" };
-          }
-        } else {
-          explicitModel = resolveExplicitModel(client, model);
-          if (!(await options.consented(pairing))) {
-            if (stopped.signal.aborted) return stopPreflight();
-            failPreflight(null);
-            return { kind: "link" };
-          }
-          if (stopped.signal.aborted) return stopPreflight();
-          status = { kind: "ready" };
-        }
-      }
+        },
+        onStop: stopPreflight,
+        onLink: linkPreflight,
+        onProblem: problemPreflight,
+      });
+      if (preflightStep.kind === "done") return preflightStep.result;
+      status = preflightStep.status;
+      flight = preflightStep.flight;
+      explicitModel = preflightStep.explicitModel;
       const livePreflightDeps = {
         stopped: stopped.signal,
         lifetimeAborted: options.lifetime.aborted,
@@ -2628,12 +2596,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         onReady: () => {
           preflightReady.add(client);
           everWarm.add(client);
+          releaseFlight({ kind: "verified" });
         },
+        onFlightOutcome: releaseFlight,
         onStop: stopPreflight,
-        onLink: (): NoteRequestStart => {
-          failPreflight(null);
-          return { kind: "link" };
-        },
+        onLink: linkPreflight,
         onProblem: problemPreflight,
       };
       const finalized = await finalizeAskStatusPreflight(status, livePreflightDeps);
@@ -2668,6 +2635,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         stopped: stopped.signal,
         invalidate: () => invalidatePreflight(client),
         recheck: () => recheckLivePreflight(livePreflightDeps),
+        onVerified: () => releaseFlight({ kind: "verified" }),
         onStop: stopPreflight,
         start: (keptGate) =>
           begin({
@@ -2706,6 +2674,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       failPreflight("failed");
       throw error;
     } finally {
+      releaseFlight({ kind: "aborted" });
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
       releaseCheckKeys();
       done.resolve();
@@ -5073,12 +5042,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 modes: modesFor(chosenModes.get(conversation.id)),
               }),
               ...(wantModels && { listModels: true }),
-              ...(turn.keptGate && {
-                onPreflightVerified: () => {
-                  turn.keptGate?.verify();
-                  if (current) tell(event(current, { state: "working" }));
-                },
-              }),
+              ...(turn.keptGate &&
+                !turn.keptGate.verified && {
+                  onPreflightVerified: () => {
+                    preflightReady.add(client);
+                    everWarm.add(client);
+                    turn.keptGate?.verify();
+                    if (current) tell(event(current, { state: "working" }));
+                  },
+                }),
               progress,
               signal: runSignal,
             })

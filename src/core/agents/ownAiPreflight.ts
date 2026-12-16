@@ -10,6 +10,14 @@
 import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../adapters";
 
 export {
+  type ClientPreflightFlight,
+  type ClientPreflightFlightResult,
+  createClientPreflightFlight,
+  resolveUnverifiedClientStatus,
+  runAskStatusPreflight,
+  waitForClientFlight,
+} from "./ownAiClientFlight";
+export {
   awaitKeptPreflightGate,
   checkAskStatusWithWarm,
   createKeptPreflightGate,
@@ -156,6 +164,8 @@ export interface OwnAiPreflightCache<TClient extends string = OwnAiClient> {
   versionOf(client: TClient): string | null;
   /** Records a verified version learned during a direct run before `status()` ran. */
   rememberVersion(client: TClient, version: string): void;
+  /** Synchronously marks `client` as live-verified ready for `version` and `fingerprint` in this session. */
+  markReady(client: TClient, version?: string, fingerprint?: string): void;
   /** Clears remembered preflight facts for `client`, or for every program when omitted. */
   invalidate(client?: TClient): void;
 }
@@ -263,6 +273,12 @@ export function createOwnAiPreflightCache<
 
     rememberVersion(client, version) {
       if (version !== "") versions.set(client, version);
+    },
+
+    markReady(client, version, fingerprint) {
+      ready.add(client);
+      if (version !== undefined && version !== "") versions.set(client, version);
+      if (fingerprint !== undefined && fingerprint !== "") fingerprints.set(client, fingerprint);
     },
 
     invalidate(client) {

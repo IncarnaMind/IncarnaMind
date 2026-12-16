@@ -159,7 +159,7 @@ export interface AcpConversationRun {
   /** Verifies `initialize` `agentInfo.version` on a kept preflight pass before opening any session (#4213). */
   verifyInitializeVersion?(version: string): boolean;
   /** Called once `initialize` passed `verifyInitializeVersion` (#4213). */
-  onInitializeVerified?(): void;
+  onInitializeVerified?(info?: { version?: string }): void;
   /** Existing ACP session id to resume, or null to start a new session. */
   session: string | null;
   /** Persists the session id once opened, before `session/prompt` is sent. */
@@ -1685,7 +1685,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const turnSignal = AbortSignal.any([hardStop.signal, settled.signal]);
     const initGuard = createKeptInitGuard({
       ...(run.verifyInitializeVersion && { verify: run.verifyInitializeVersion }),
-      ...(run.onInitializeVerified && { onVerified: run.onInitializeVerified }),
+      ...(run.onInitializeVerified && {
+        onVerified: (reported) => run.onInitializeVerified?.({ version: reported }),
+      }),
       timeoutMs: Math.min(KEPT_INIT_PROBE_MS, run.stallMs),
       onTimeout: () => abortHard(),
     });

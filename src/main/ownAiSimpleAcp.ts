@@ -242,7 +242,7 @@ export async function executeNoteOnlyAcp(
   if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
   const path = await options.findPath();
   if (path === null) return { kind: "failed", reason: "missing" };
-  let version = options.versionOf(options.client) ?? "";
+  let version = options.versionOf(options.client) ?? options.initGuard?.expectedVersion ?? "";
   if (version === "") {
     const checked = await options.checkVersion(path, request.signal);
     if (checked.kind !== "ok" || !checked.version) return { kind: "failed", reason: "unsupported" };
