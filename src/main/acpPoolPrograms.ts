@@ -28,6 +28,8 @@ export interface AcpPrewarmRequest {
   conversationKey?: string;
   instructions: string;
   version?: string;
+  /** Rejects a kept-preflight prewarm if `initialize` reports a below-floor or changed version (#4213). */
+  verifyVersion?: (version: string) => boolean;
   scratchRoot?: string;
   processes?: string;
   signal?: AbortSignal;
@@ -65,6 +67,22 @@ export const isPooledOwnAiClient = (client: OwnAiClient): client is "opencode" |
   client === "opencode" || client === "antigravity";
 
 export const agentNameOf = (client: AcpPoolClient): string => ACP_POOL_PROGRAMS[client].agent;
+
+/** Cancels permission asks and rejects other RPC requests arriving on an idle or prewarming ACP server. */
+export function replyIdleAcpRequest(
+  rpc: {
+    respond(id: unknown, result: unknown): void;
+    unsupported(id: unknown, method: string): void;
+  } | null,
+  method: string,
+  id: unknown,
+): void {
+  if (method === "session/request_permission") {
+    rpc?.respond(id, { outcome: { outcome: "cancelled" } });
+  } else {
+    rpc?.unsupported(id, method);
+  }
+}
 
 /** Resolves Antigravity's conversation folder through symlinks so it registers one workspace root (#4253). */
 export const poolCwdOf = (client: AcpPoolClient, cwd: string): Promise<string> =>

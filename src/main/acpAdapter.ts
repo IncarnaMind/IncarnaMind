@@ -5,7 +5,6 @@
  * and optional child-session updates) beside this module.
  */
 import { realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import {
@@ -23,8 +22,6 @@ import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   type AcpBackgroundSupport,
   acpConfigOf,
-  acpInitializeFailure,
-  acpTurnErrorFailure,
   defaultAcpFailure,
   explicitModeOf,
   missingAcpSession,
@@ -43,6 +40,10 @@ import {
 } from "./acpPermissionMode";
 import { acpToolOutput, createAcpTitlePreviews } from "./acpStepPreviews";
 import { waitBounded, waitSettle } from "./acpTiming";
+import { createKeptInitGuard, KEPT_INIT_PROBE_MS } from "./ownAiKeptInit";
+
+export { type AcpProbeOptions, probeAcp } from "./acpProbe";
+
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -51,6 +52,7 @@ import {
   processes,
   readJsonLines,
   StalledError,
+  UnreadableLineError,
   wholeTree,
 } from "./agentCommand";
 import { keptBytes, told } from "./keptBytes";
@@ -85,7 +87,6 @@ export {
 export { sweepAcpRuns } from "./acpSweep";
 export { acpWriter } from "./acpWriter";
 
-const PROBE_MS = 15_000;
 const TOOLS_READY_MS = 10_000;
 const TOOLS_SETTLE_MS = 50;
 const DEFAULT_ACP_STOP_GRACE_MS = 3_000;
@@ -155,6 +156,10 @@ export interface AcpConversationRun {
   onProgramVersion?(version: string | null): void;
   /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043). */
   onOutputTruncated?(): void;
+  /** Verifies `initialize` `agentInfo.version` on a kept preflight pass before opening any session (#4213). */
+  verifyInitializeVersion?(version: string): boolean;
+  /** Called once `initialize` passed `verifyInitializeVersion` (#4213). */
+  onInitializeVerified?(): void;
   /** Existing ACP session id to resume, or null to start a new session. */
   session: string | null;
   /** Persists the session id once opened, before `session/prompt` is sent. */
@@ -1678,8 +1683,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     if (run.signal.aborted) hardStop.abort(abortReason());
     else run.signal.addEventListener("abort", onRunAbort, { once: true });
     const turnSignal = AbortSignal.any([hardStop.signal, settled.signal]);
+    const initGuard = createKeptInitGuard({
+      ...(run.verifyInitializeVersion && { verify: run.verifyInitializeVersion }),
+      ...(run.onInitializeVerified && { onVerified: run.onInitializeVerified }),
+      timeoutMs: Math.min(KEPT_INIT_PROBE_MS, run.stallMs),
+      onTimeout: () => abortHard(),
+    });
 
-    let initialized = Boolean(warm?.initialized);
     let lastUnreadable = "";
     const turnHandlers = {
       signal: turnSignal,
@@ -1716,8 +1726,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         clearRpcTrace = rpc.observe;
         const writer = rpc;
         if (warm?.initialized) {
+          if (!initGuard.check(warm.agentVersion)) {
+            void warm.close();
+            abortHard();
+            return;
+          }
           startSessionOnServer(writer);
         } else {
+          initGuard.arm();
           writer.request(
             "initialize",
             {
@@ -1726,12 +1742,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               clientInfo: { name: "incarnamind", version: "1" },
             },
             (message) => {
-              const initFailed = acpInitializeFailure(message, failureOf);
-              if (initFailed !== null) return { kind: "failed", reason: initFailed };
-              initialized = true;
+              initGuard.clear();
+              if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
+                throw new Error(`${agent} didn't take the ACP handshake.`);
+              }
               const result = object(message.result);
               const caps = object(result.agentCapabilities);
               const reported = text(object(result.agentInfo).version);
+              if (!initGuard.check(reported)) return { kind: "failed", reason: "other" };
               if (reported !== "") version = reported;
               if (warm) {
                 warm.initialized = true;
@@ -1816,11 +1834,15 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           ? readJsonLines<OwnAiEnd>(child, { agent, end: cancelAndEnd, ...turnHandlers })
           : Promise.reject(new Error(`${agent} process was not started.`))
     ).finally(() => {
+      initGuard.clear();
       clearStopGrace();
       run.signal.removeEventListener("abort", onRunAbort);
     });
 
     result = await runPromise.catch((error: unknown) => {
+      if (initGuard.timedOut() && !run.signal.aborted) {
+        return { kind: "failed", reason: "other" };
+      }
       const restoredEnd = modeController.pendingEnd();
       if (restoredEnd !== null && settled.signal.aborted && error === settled.signal.reason) {
         if (gracefullyStopped) throw abortReason();
@@ -1879,15 +1901,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           backgroundStopped: true,
         };
       }
-      const caught = acpTurnErrorFailure(
-        error,
-        run.signal.aborted,
-        failedAsync,
-        lastUnreadable,
-        initialized,
-        program.classifyUnreadable,
-      );
-      if (caught !== null) return caught;
+      if (!run.signal.aborted && failedAsync !== null) return failedAsync;
+      if (
+        !run.signal.aborted &&
+        error instanceof UnreadableLineError &&
+        lastUnreadable !== "" &&
+        program.classifyUnreadable
+      ) {
+        const reason = program.classifyUnreadable(lastUnreadable);
+        if (reason !== null) return { kind: "failed", reason };
+      }
       throw error;
     });
   } finally {
@@ -2333,69 +2356,6 @@ export async function runAcpSealedCheck(
       }
     }
     await prepared.cleanup?.();
-  }
-}
-
-export interface AcpProbeOptions {
-  agent: string;
-  path: string;
-  args: readonly string[];
-  cwd?: string;
-  env?: Record<string, string>;
-  signal?: AbortSignal;
-  notedProcesses?: string;
-  timeoutMs?: number;
-}
-
-/**
- * Verifies that an ACP command is present and answers ACP v1 `initialize` with no model call and
- * no session created.
- */
-export async function probeAcp(options: AcpProbeOptions): Promise<boolean> {
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? PROBE_MS);
-  const combined = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  if (combined.aborted) return false;
-  let child: Awaited<ReturnType<typeof processes.spawn>>;
-  try {
-    child = await processes.spawn(options.path, [...options.args], {
-      cwd: options.cwd ?? tmpdir(),
-      ...(options.env && { env: options.env }),
-      processGroup: true,
-    });
-  } catch {
-    return false;
-  }
-  const closed = new Promise((resolve) => child.once("close", resolve));
-  const tree = wholeTree(child, closed, options.notedProcesses);
-  try {
-    return await readJsonLines<boolean>(child, {
-      agent: options.agent,
-      signal: combined,
-      end: () => tree.end(),
-      kept: keptBytes(256 * 1024),
-      lineMaxBytes: 1024 * 1024,
-      begin(stdin) {
-        stdin.write(
-          `${JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "initialize",
-            params: {
-              protocolVersion: 1,
-              clientCapabilities: {},
-              clientInfo: { name: "incarnamind", version: "1" },
-            },
-          })}\n`,
-        );
-      },
-      onMessage(message) {
-        if ("method" in message || message.id !== 1) return undefined;
-        if (message.error !== undefined) return false;
-        return object(message.result).protocolVersion === 1;
-      },
-    });
-  } catch {
-    return false;
   }
 }
 

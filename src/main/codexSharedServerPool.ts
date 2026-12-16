@@ -225,6 +225,7 @@ export function createCodexSharedServerPool(
           end.kind === "finished" &&
           !end.backgroundStopped &&
           !end.endedAtAsk &&
+          !entry.handle.doNotPool &&
           !request.signal.aborted &&
           entry.handle.proc.alive() &&
           servers.get(key) === entry;
@@ -246,6 +247,7 @@ export function createCodexSharedServerPool(
         entry.handle.lastTurnGracefulStop = false;
         if (
           graceful &&
+          !entry.handle.doNotPool &&
           entry.handle.proc.alive() &&
           servers.get(key) === entry &&
           entry.conversations.size > 0

@@ -35,6 +35,7 @@ import {
   poolRequestWithCwd,
   poolServerKey,
   poolSpawnCwdOf,
+  replyIdleAcpRequest,
   staticSpawnSpec,
 } from "./acpPoolPrograms";
 import { acpWriter } from "./acpWriter";
@@ -173,13 +174,7 @@ export function createAcpSharedServerPool(
       tree,
       onIdleMessage(msg) {
         const method = text(msg.method);
-        if (method !== "" && "id" in msg) {
-          if (method === "session/request_permission") {
-            rpcRef?.respond(msg.id, { outcome: { outcome: "cancelled" } });
-          } else {
-            rpcRef?.unsupported(msg.id, method);
-          }
-        }
+        if (method !== "" && "id" in msg) replyIdleAcpRequest(rpcRef, method, msg.id);
       },
       onDead() {
         if (entryRef) void closeEntry(entryRef);
@@ -229,7 +224,11 @@ export function createAcpSharedServerPool(
       const launchKey = launchModeKeyOf(request.client, request.startMode);
       const key = poolServerKey(request.client, request.path, request.leaseKey, launchKey);
       const existing = servers.get(key);
-      if (existing?.handle.proc.alive() && existing.handle.initialized) {
+      if (
+        existing?.handle.proc.alive() &&
+        existing.handle.initialized &&
+        request.verifyVersion?.(existing.handle.agentVersion) !== false
+      ) {
         if (!existing.busy) scheduleIdle(existing);
         return { kind: "ready", version: existing.handle.agentVersion || (request.version ?? "") };
       }
@@ -355,16 +354,10 @@ export function createAcpSharedServerPool(
             onMessage(message) {
               const method = text(message.method);
               if (method !== "" && "id" in message) {
-                if (method === "session/request_permission") {
-                  activeEntry.handle.rpc.respond(message.id, { outcome: { outcome: "cancelled" } });
-                } else {
-                  activeEntry.handle.rpc.unsupported(message.id, method);
-                }
+                replyIdleAcpRequest(activeEntry.handle.rpc, method, message.id);
                 return undefined;
               }
-              if (method === "") {
-                return activeEntry.handle.rpc.answered(message)?.value;
-              }
+              if (method === "") return activeEntry.handle.rpc.answered(message)?.value;
               return undefined;
             },
           });
@@ -373,6 +366,10 @@ export function createAcpSharedServerPool(
             return { kind: "failed" };
           }
           const resolvedInit: { caps: Record<string, unknown>; version: string } = initInfo;
+          if (request.verifyVersion?.(resolvedInit.version) === false) {
+            await closeEntry(activeEntry);
+            return { kind: "failed" };
+          }
           activeEntry.handle.initialized = true;
           activeEntry.handle.agentCapabilities = resolvedInit.caps;
           activeEntry.handle.agentVersion = resolvedInit.version || (request.version ?? "");

@@ -74,6 +74,8 @@ export interface OwnAiRunRequest {
   listModels?: boolean;
   /** Hears what the run is doing as it goes: its words as they come, each call as it starts. */
   progress?(step: OwnAiProgress): void;
+  /** Called once `initialize` verified a kept binary preflight pass before opening any session (#4213). */
+  onPreflightVerified?(): void;
   /**
    * Called once, as the request is about to reach the agent's model; a run that ends before it
    * sent nothing. One that ends "unsupported" always ends before it.

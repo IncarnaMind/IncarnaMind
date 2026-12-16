@@ -1807,7 +1807,7 @@ export type OwnAiClient = NoteConversationClientId;
  * without any model call.
  */
 export type OwnAiStatus =
-  | { kind: "ready" }
+  | { kind: "ready"; readonly fromKeptPreflight?: true }
   | { kind: "missing" }
   | { kind: "signed-out" }
   | { kind: "restricted-mode" }
@@ -1894,7 +1894,6 @@ export type OwnAiFailure =
    */
   | "unusable-path"
   /** The command-line program is no longer installed on this computer. */
-  | "no-answer"
   | "missing"
   | "other";
 
@@ -1996,6 +1995,7 @@ export interface OwnAiRunner {
       conversationKey?: string;
       signal?: AbortSignal;
     },
+    options?: { allowKeptPreflight?: boolean },
   ): Promise<OwnAiStatus>;
   /**
    * Whether the remembered preflight for `client` still matches the current launch environment

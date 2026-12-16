@@ -44,7 +44,6 @@ import {
   endLeftRuns,
   OutputTooLargeError,
   object,
-  older,
   processes,
   StalledError,
   short,
@@ -114,6 +113,7 @@ import {
   runOpenCodeSealedCheck,
   sweepOpenCodeRuns,
 } from "./opencodeAcp";
+import { buildKeptInitArgs, claudeCodeStatus } from "./ownAiKeptInit";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
 import {
@@ -366,7 +366,7 @@ export function createOwnAiWhenPlaced(
     choosesModes: (client) => any().choosesModes(client),
     offeredModes: (client) => any().offeredModes?.(client) ?? NOTE_MODES,
     installed: (client) => any().installed(client),
-    status: (client, warm) => any().status(client, warm),
+    status: (client, warm, options) => any().status(client, warm, options),
     preflightFresh: (client) => any().preflightFresh?.(client) ?? Promise.resolve(true),
     invalidatePreflight: (client) => {
       placed?.invalidatePreflight?.(client);
@@ -833,6 +833,7 @@ export function createOwnAi({
         ...(request.onOutputTruncated && { onOutputTruncated: request.onOutputTruncated }),
         resetTime: resetTimeFor,
         ...(request.started && { started: request.started }),
+        ...keptInitArgs("codex", request),
         signal,
         stopSignal: request.signal,
         maxBytes: maxRunBytes,
@@ -877,7 +878,6 @@ export function createOwnAi({
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
-      if (errorCode(error) === "ENOENT") return { kind: "failed", reason: "missing" };
       request.trace?.current()?.record("error", traceError(error));
       console.warn(
         "A request of a Note's conversation on Codex failed:",
@@ -927,7 +927,6 @@ export function createOwnAi({
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
-      if (errorCode(error) === "ENOENT") return { kind: "failed", reason: "missing" };
       request.trace?.current()?.record("error", traceError(error));
       console.warn(
         "A run of the User's own Codex failed:",
@@ -1164,6 +1163,7 @@ export function createOwnAi({
         ...(request.conversationFiles && { filesMode: true }),
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
+        ...keptInitArgs("opencode", request),
         signal,
         stopSignal: request.signal,
         maxBytes: maxRunBytes,
@@ -1184,7 +1184,6 @@ export function createOwnAi({
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
-      if (errorCode(error) === "ENOENT") return { kind: "failed", reason: "missing" };
       request.trace?.current()?.record("error", traceError(error));
       console.warn(
         "A request of a Note's conversation on OpenCode failed:",
@@ -1264,6 +1263,7 @@ export function createOwnAi({
         versionOf: (c) => preflight.versionOf(c),
         rememberVersion: (c, v) => preflight.rememberVersion(c, v),
         runConversation,
+        initGuard: keptInitArgs(client, request),
       },
       request,
     );
@@ -1329,6 +1329,7 @@ export function createOwnAi({
   let persistedStore: OwnAiPreflightStore | null = preflightStore ?? null;
   let currentAppVersion = appVersion;
   const openCodeVersionCheck = createDeduplicatedOpenCodeVersion();
+  const keptPassVersion = new Map<OwnAiClient, string>();
   const everFoundOnDisk = new Set<OwnAiClient>();
   let opencodeVersionId: string | null = null;
   const binaryStatId = async (filePath: string): Promise<string | null> => {
@@ -1350,7 +1351,6 @@ export function createOwnAi({
       env: await processes.environment(),
       extraSearchFolders: extraSearchFolders ? await extraSearchFolders() : [],
       codexWatchedEnvKeys,
-      customAcpCommand: customAcp.command(),
     });
   const inAppBundle = (filePath: string) =>
     filePath
@@ -1467,8 +1467,13 @@ export function createOwnAi({
   };
   const invalidateClient = (client?: OwnAiClient) => {
     preflight.invalidate(client);
-    if (client === undefined) persistedStore?.clear();
-    else persistedStore?.delete(client);
+    if (client === undefined) {
+      persistedStore?.clear();
+      keptPassVersion.clear();
+    } else {
+      persistedStore?.delete(client);
+      keptPassVersion.delete(client);
+    }
     if (client === undefined || client === "codex") {
       codexWatchedEnvKeys.clear();
       codexCustomProvider = false;
@@ -1487,7 +1492,7 @@ export function createOwnAi({
   const syncClientSnapshot = async (client: OwnAiClient): Promise<ClientSnapshot> => {
     const startCustomGen = customAcp.gen();
     const stale = () => client === "custom-acp" && customAcp.gen() !== startCustomGen;
-    const hadPersisted = persistedStore?.read(client) !== null;
+    const hadPersisted = persistedStore !== null && persistedStore.read(client) !== null;
     const wasKnown =
       preflight.fingerprintOf(client) !== null || everFoundOnDisk.has(client) || hadPersisted;
     const [envKey, path] = await Promise.all([launchEnvKey(client), findRawPath(client)]);
@@ -1512,6 +1517,17 @@ export function createOwnAi({
     preflight.rememberFingerprint(client, snap.fingerprint);
     return preflight.resolvePath(client, async () => snap.path);
   };
+  const keptInitArgs = (client: OwnAiClient, request: Parameters<OwnAiRunner["run"]>[0]) =>
+    buildKeptInitArgs({
+      client,
+      request,
+      keptPassVersion,
+      versionOf: (c) => preflight.versionOf(c),
+      persistedStore: () => persistedStore,
+      onCodexCustomProvider: () => {
+        codexCustomProvider = true;
+      },
+    });
   const claude = () => resolveClientPath("claude-code");
   const codex = () => resolveClientPath("codex");
   const opencode = () => resolveClientPath("opencode");
@@ -1693,7 +1709,7 @@ export function createOwnAi({
       return null;
     },
 
-    async status(client, warm): Promise<OwnAiStatus> {
+    async status(client, warm, options): Promise<OwnAiStatus> {
       const snap = await syncClientSnapshot(client);
       if (snap.kind === "missing") {
         if (client !== "claude-code" || command === null || snap.wasKnown) {
@@ -1702,7 +1718,7 @@ export function createOwnAi({
       }
       const resolvedPath = snap.kind === "found" ? snap.path : null;
       const keptCheck =
-        snap.kind === "found" && !snap.fresh
+        options?.allowKeptPreflight === true && snap.kind === "found" && !snap.fresh
           ? readValidPersistedCheck(persistedStore, client, snap.fingerprint, currentAppVersion)
           : null;
       const ensurePrewarmCwd = async (): Promise<string> => {
@@ -1738,13 +1754,14 @@ export function createOwnAi({
       }
       if (keptCheck !== null && snap.kind === "found") {
         if (client === "opencode") opencodeVersionId = await binaryStatId(snap.path);
+        keptPassVersion.set(client, keptCheck.version);
         await preflight.checkStatus(client, async () => ({
           status: { kind: "ready" },
           ...(keptCheck.version !== "" && { version: keptCheck.version }),
         }));
         preflight.rememberFingerprint(client, snap.fingerprint);
         await preflight.resolvePath(client, async () => snap.path);
-        return { kind: "ready" };
+        return { kind: "ready", fromKeptPreflight: true };
       }
       let watchedKeyAdded = false;
       const result = await preflight.checkStatus(client, async () => {
@@ -1793,25 +1810,7 @@ export function createOwnAi({
           return { status: unhandled };
         }
         if (command === null) return { status: { kind: "missing" } };
-        const executable = resolvedPath ?? command;
-        const version = await short(executable, ["--version"]);
-        if (version.kind === "no-answer") return { status: { kind: "unknown" } };
-        if (version.kind === "absent" || version.code !== 0) return { status: { kind: "missing" } };
-        const found = version.out.match(/\d+\.\d+\.\d+/)?.[0];
-        if (!found || older(found, LOWEST_CLAUDE_CODE)) {
-          return {
-            status: { kind: "too-old", found: found ?? "", lowest: LOWEST_CLAUDE_CODE },
-          };
-        }
-        // 0 signed in, 1 not: anything else says nothing about the sign-in.
-        const signedIn = await short(executable, ["auth", "status"]);
-        if (signedIn.kind === "exited" && signedIn.code === 0) {
-          return { status: { kind: "ready" }, version: found };
-        }
-        if (signedIn.kind === "exited" && signedIn.code === 1) {
-          return { status: { kind: "signed-out" } };
-        }
-        return { status: { kind: "unknown" } };
+        return claudeCodeStatus(resolvedPath ?? command);
       });
       if (
         snap.kind === "found" &&
@@ -1828,13 +1827,15 @@ export function createOwnAi({
         }
         preflight.rememberFingerprint(client, fingerprint);
         await preflight.resolvePath(client, async () => snap.path);
-        writePersistedCheck(
-          persistedStore,
-          client,
-          fingerprint,
-          currentAppVersion,
-          preflight.versionOf(client) ?? "",
-        );
+        if (client !== "codex" || !codexCustomProvider) {
+          writePersistedCheck(
+            persistedStore,
+            client,
+            fingerprint,
+            currentAppVersion,
+            preflight.versionOf(client) ?? "",
+          );
+        }
       }
       return result;
     },

@@ -45,15 +45,15 @@ interface LoggedSpawn {
 
 interface ProgramState {
   version?: string;
-  mode?: "ok" | "signed-out" | "no-answer";
+  mode?: "ok" | "signed-out" | "crash" | "hang-init" | "stall";
+  customProvider?: boolean;
   versionDelayMs?: number;
   initDelayMs?: number;
   sessionDelayMs?: number;
   reply?: string;
 }
 
-const ALL_NINE_CLIENTS: readonly OwnAiClient[] = [
-  "claude-code",
+const PERSISTABLE_CLIENTS: readonly OwnAiClient[] = [
   "codex",
   "opencode",
   "qwen-code",
@@ -61,7 +61,13 @@ const ALL_NINE_CLIENTS: readonly OwnAiClient[] = [
   "antigravity",
   "gemini-cli",
   "goose",
-  "custom-acp",
+];
+
+const NON_PERSISTABLE_CLIENTS: readonly OwnAiClient[] = ["claude-code", "custom-acp"];
+
+const ALL_NINE_CLIENTS: readonly OwnAiClient[] = [
+  ...PERSISTABLE_CLIENTS,
+  ...NON_PERSISTABLE_CLIENTS,
 ];
 
 const DEFAULT_VERSIONS: Record<Exclude<OwnAiClient, "custom-acp">, string> = {
@@ -233,16 +239,17 @@ const state = readState();
 const delay = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 if (process.argv.includes("--version")) {
   await delay(state.versionDelayMs ?? 0);
+  if (state.mode === "crash" || state.mode === "hang-init") process.exit(1);
   console.log(state.version ?? "codex-cli 0.170.0");
   process.exit(0);
 }
 if (process.argv[2] === "login" && process.argv[3] === "status") {
-  if (state.mode === "signed-out") { console.error("Not logged in"); process.exit(1); }
+  if (state.mode === "signed-out" || state.customProvider) { console.error("Not logged in"); process.exit(1); }
   console.log("Logged in");
   process.exit(0);
 }
 const say = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
-if (state.mode === "no-answer") process.exit(1);
+if (state.mode === "crash") process.exit(1);
 let threadId = "thr-1";
 const rl = createInterface({ input: process.stdin });
 rl.on("line", async (line) => {
@@ -251,8 +258,31 @@ rl.on("line", async (line) => {
   const cur = readState();
   if (msg.method === "initialize") {
     await delay(cur.initDelayMs ?? 0);
-    if (cur.mode === "no-answer") { process.exit(1); }
-    say({ id: msg.id, result: { userAgent: "codex-fake/0.170.0" } });
+    if (cur.mode === "crash") { process.exit(1); }
+    if (cur.mode === "hang-init") { return; }
+    const ver = (cur.version ?? "codex-cli 0.170.0").match(/\\d+\\.\\d+\\.\\d+/)?.[0] ?? "0.170.0";
+    say({ id: msg.id, result: { userAgent: "codex-fake/" + ver } });
+    return;
+  }
+  if (msg.method === "config/read") {
+    say({
+      id: msg.id,
+      result: {
+        config: cur.customProvider
+          ? {
+              model_provider: "local",
+              model_providers: {
+                local: {
+                  name: "Local",
+                  base_url: "http://127.0.0.1:1/v1",
+                  wire_api: "responses",
+                  requires_openai_auth: false,
+                },
+              },
+            }
+          : {},
+      },
+    });
     return;
   }
   if (msg.method === "model/list") {
@@ -275,6 +305,7 @@ rl.on("line", async (line) => {
   if (msg.method === "turn/start") {
     const turnId = "turn-1";
     say({ id: msg.id, result: { turn: { id: turnId } } });
+    if (cur.mode === "stall") return;
     if (cur.mode === "signed-out") {
       say({ method: "turn/completed", params: { threadId, turn: { id: turnId, status: "failed", error: { codexErrorInfo: "unauthorized", message: "Unauthorized" }, items: [] } } });
       return;
@@ -311,6 +342,7 @@ const state = readState();
 const delay = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 if (process.argv.includes("--version")) {
   await delay(state.versionDelayMs ?? 0);
+  if (state.mode === "crash" || state.mode === "hang-init") process.exit(1);
   console.log(state.version ?? ${JSON.stringify(defaultVersion)});
   process.exit(0);
 }
@@ -319,7 +351,7 @@ if (process.argv[2] === "debug") {
   process.exit(0);
 }
 const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
-if (state.mode === "no-answer") process.exit(1);
+if (state.mode === "crash") process.exit(1);
 let mcpChild = null;
 const connectMcp = (servers) => {
   if (mcpChild) return;
@@ -387,7 +419,8 @@ rl.on("line", async (line) => {
   const cur = readState();
   if (msg.method === "initialize") {
     await delay(cur.initDelayMs ?? 0);
-    if (cur.mode === "no-answer") process.exit(1);
+    if (cur.mode === "crash") process.exit(1);
+    if (cur.mode === "hang-init") return;
     // OpenCode connects its OPENCODE_CONFIG_CONTENT MCP server before session/new (#3966).
     if (process.env.OPENCODE_CONFIG_CONTENT) connectMcp(undefined);
     const ver = cur.version ?? ${JSON.stringify(defaultVersion)};
@@ -406,6 +439,7 @@ rl.on("line", async (line) => {
     return;
   }
   if (msg.method === "session/prompt") {
+    if (cur.mode === "stall") return;
     if (cur.mode === "signed-out") {
       send({ id: msg.id, error: { code: -32000, message: "Unauthorized: please sign in again." } });
       return;
@@ -501,24 +535,32 @@ process.exit(res.status ?? 1);
   };
 
   const startSession = async (
-    options: { build?: string; requestTraces?: RequestTraceStore; traceAllPrograms?: boolean } = {},
+    options: {
+      build?: string;
+      requestTraces?: RequestTraceStore;
+      traceAllPrograms?: boolean;
+      stallMs?: number;
+      dataDir?: string;
+    } = {},
   ) => {
+    const dir = options.dataDir ?? dataDir;
     const ownAi = createOwnAi({
       conversations,
       acpScratchRoot: acpScratch,
       extraSearchFolders: async () => [bin],
       warmIdleMs: 5_000,
+      ...(options.stallMs !== undefined && { stallMs: options.stallMs }),
     });
-    const core = startCore(dataDir, {
+    const core = startCore(dir, {
       build: options.build ?? "1.0.0+test",
-      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir: join(root, "tmp") },
+      paths: { dataDir: dir, home, documents: join(dir, "Documents"), tempDir: join(root, "tmp") },
       ownAi,
       ...(options.requestTraces && { requestTraces: options.requestTraces }),
       ...(options.traceAllPrograms !== undefined && {
         traceAllOwnAiPrograms: options.traceAllPrograms,
       }),
       agents: {
-        ...(await agentsAdapter(dataDir)),
+        ...(await agentsAdapter(dir)),
         shimScript,
         applications: [applications],
         commandFolders: async () => [bin],
@@ -640,12 +682,12 @@ process.exit(res.status ?? 1);
     await rm(dataDir, { recursive: true, force: true });
   });
 
-  it("runs the throwaway check once on first request, persists hashed fingerprints for all nine programs, skips checks after restart, and keeps Settings checking live", async () => {
+  it("runs the throwaway check once on first request, persists hashed fingerprints for the 7 version-reporting programs only, skips checks after restart, and keeps claude-code, custom-acp and Settings checking live", async () => {
     const pairingIds = new Map<OwnAiClient, string>();
     let noteId = "";
     const customCmd = `${JSON.stringify(process.execPath)} ${JSON.stringify(scriptFiles["custom-acp"])}`;
 
-    // Session 1: no kept checks -> each of the 9 programs runs its throwaway check once and persists it.
+    // Session 1: no kept checks -> each of the 9 programs runs its throwaway check once.
     const s1 = await startSession();
     try {
       const note = await s1.core.createMind({ title: "All Nine" });
@@ -679,21 +721,26 @@ process.exit(res.status ?? 1);
       await s1.core.close();
     }
 
-    // Verify per-device SQLite persistence: all 9 present, hashed fingerprints only, no raw secrets/sign-in state.
+    // Verify per-device SQLite persistence: 7 version-reporting programs stored with hashed fingerprints,
+    // no raw secrets/sign-in state, and neither claude-code nor custom-acp persisted.
     const persisted = readPersistedDevicePreflight(dataDir);
     expect(persisted).not.toBeNull();
     const persistedJson = JSON.stringify(persisted);
     expect(persistedJson).not.toContain("must-never-persist-raw");
     expect(persistedJson).not.toContain("signed");
-    for (const client of ALL_NINE_CLIENTS) {
+    for (const client of PERSISTABLE_CLIENTS) {
       const entry = persisted?.[client] as
         | { fingerprint?: string; appVersion?: string; version?: string }
         | undefined;
       expect(entry?.fingerprint, `${client} hash`).toMatch(/^[0-9a-f]{64}$/);
       expect(entry?.appVersion).toBe("1.0.0+test");
     }
+    for (const client of NON_PERSISTABLE_CLIENTS) {
+      expect(persisted?.[client], `${client} must keep no persisted pass`).toBeUndefined();
+    }
 
-    // Session 2: simulated app restart on the same dataDir -> ZERO throwaway checks across all 9 programs!
+    // Session 2: simulated app restart on the same dataDir -> ZERO throwaway checks for the 7;
+    // claude-code and custom-acp check live as on main.
     await clearSpawns();
     const s2 = await startSession();
     try {
@@ -709,11 +756,18 @@ process.exit(res.status ?? 1);
         expect(ended.reply).toBe(`Answered by ${client}.`);
         const spawns = (await readSpawns()).slice(before).filter((sp) => sp.program === client);
         const checkSpawns = spawns.filter((sp) => isThrowawayCheckSpawn(sp, home));
-        expect(checkSpawns, `${client} must skip throwaway check after restart`).toEqual([]);
+        if (PERSISTABLE_CLIENTS.includes(client)) {
+          expect(checkSpawns, `${client} must skip throwaway check after restart`).toEqual([]);
+        } else {
+          expect(
+            checkSpawns.length,
+            `${client} must keep checking live after restart`,
+          ).toBeGreaterThanOrEqual(1);
+        }
         expect(spawns.length, `${client} still runs the real request`).toBeGreaterThanOrEqual(1);
       }
 
-      // Settings keeps checking live as today: probeCustomAcp / setCustomAcpCommand spawns a live probe.
+      // Settings keeps checking live as today: setCustomAcpCommand spawns a live probe.
       await clearSpawns();
       const reprobed = await s2.core.setCustomAcpCommand(customCmd);
       expect(reprobed.result.kind).toBe("ready");
@@ -724,6 +778,115 @@ process.exit(res.status ?? 1);
     } finally {
       await s2.core.close();
     }
+  });
+
+  // protects=a kept pass never lets a program below the version floor run behind an unchanged shell stub (asdf/pnpm shim shape), drops the row on version mismatch, and gives main's exact outcome across ACP, OpenCode, Codex, and Claude Code; fails_when=a swapped target below the floor runs on a kept pass or returns the wrong outcome
+  it("enforces the version floor behind an unchanged shell stub across ACP, OpenCode, Codex, and Claude Code, and rechecks on version change", async () => {
+    const targets = ["antigravity", "opencode", "codex", "claude-code"] as const;
+    const pairingIds = new Map<OwnAiClient, string>();
+    let noteId = "";
+
+    const s1 = await startSession();
+    try {
+      noteId = (await s1.core.createMind({ title: "Shell Stub Swap" })).id;
+      for (const client of targets) {
+        pairingIds.set(client, await enableProgram(s1.core, client));
+        const started = await s1.core.askInNote({
+          mindId: noteId,
+          pairingId: pairingIds.get(client) ?? "",
+          words: `Warm ${client}`,
+        });
+        expect(
+          (await waitTurnEnded(s1.core, started, s1.events, `stub-warm:${client}`)).state,
+        ).toBe("landed");
+      }
+    } finally {
+      await s1.core.close();
+    }
+
+    // Swap the target version behind unchanged shell stubs to below each program's minimum floor.
+    await setProgramState("antigravity", { version: "1.5.19", mode: "ok" });
+    await setProgramState("opencode", { version: "2.4.1", mode: "ok" });
+    await setProgramState("codex", { version: "codex-cli 0.169.0", mode: "ok" });
+    await setProgramState("claude-code", { version: "2.1.100 (Claude Code)", mode: "ok" });
+
+    const s2 = await startSession();
+    try {
+      const agy = await s2.core.askInNote({
+        mindId: noteId,
+        pairingId: pairingIds.get("antigravity") ?? "",
+        words: "Stub downgrade agy",
+      });
+      expect(agy).toMatchObject({
+        kind: "problem",
+        problem: "too-old",
+        versions: { found: "1.5.19", lowest: "1.5.20" },
+      });
+
+      const oc = await s2.core.askInNote({
+        mindId: noteId,
+        pairingId: pairingIds.get("opencode") ?? "",
+        words: "Stub downgrade opencode",
+      });
+      expect(oc).toEqual({ kind: "link" });
+
+      const cx = await s2.core.askInNote({
+        mindId: noteId,
+        pairingId: pairingIds.get("codex") ?? "",
+        words: "Stub downgrade codex",
+      });
+      expect(cx).toEqual({ kind: "link" });
+
+      const cc = await s2.core.askInNote({
+        mindId: noteId,
+        pairingId: pairingIds.get("claude-code") ?? "",
+        words: "Stub downgrade claude",
+      });
+      expect(cc).toMatchObject({
+        kind: "problem",
+        problem: "too-old",
+        versions: { found: "2.1.100", lowest: "2.1.248" },
+      });
+      expect(s2.events.filter((e) => e.state === "landed")).toEqual([]);
+    } finally {
+      await s2.core.close();
+    }
+    const afterDowngrade = readPersistedDevicePreflight(dataDir);
+    expect(afterDowngrade?.antigravity).toBeUndefined();
+    expect(afterDowngrade?.opencode).toBeUndefined();
+    expect(afterDowngrade?.codex).toBeUndefined();
+
+    // Re-warm antigravity at 1.5.20, then upgrade behind the unchanged stub to 1.6.0 -> drops old row, rechecks once, persists 1.6.0, and lands.
+    await setProgramState("antigravity", { version: "1.5.20", mode: "ok" });
+    const s3 = await startSession();
+    try {
+      const started = await s3.core.askInNote({
+        mindId: noteId,
+        pairingId: pairingIds.get("antigravity") ?? "",
+        words: "Warm 1.5.20",
+      });
+      expect((await waitTurnEnded(s3.core, started, s3.events)).state).toBe("landed");
+    } finally {
+      await s3.core.close();
+    }
+    await setProgramState("antigravity", { version: "1.6.0", mode: "ok" });
+    await clearSpawns();
+    const s4 = await startSession();
+    try {
+      const started = await s4.core.askInNote({
+        mindId: noteId,
+        pairingId: pairingIds.get("antigravity") ?? "",
+        words: "Upgraded behind stub",
+      });
+      expect((await waitTurnEnded(s4.core, started, s4.events)).state).toBe("landed");
+      const checkSpawns = (await readSpawns()).filter(
+        (sp) => sp.program === "antigravity" && isThrowawayCheckSpawn(sp, home),
+      );
+      expect(checkSpawns.length).toBe(2);
+    } finally {
+      await s4.core.close();
+    }
+    expect(readPersistedDevicePreflight(dataDir)?.antigravity).toMatchObject({ version: "1.6.0" });
   });
 
   it("re-runs the check when the binary is replaced, and reports missing with zero spawns and drops the kept check when removed", async () => {
@@ -875,8 +1038,9 @@ process.exit(res.status ?? 1);
     });
   });
 
-  it("reports signed-out and no-answer directly from the request with zero throwaway checks when kept, and drops the kept check", async () => {
-    const clients: readonly OwnAiClient[] = ["antigravity", "codex", "claude-code"];
+  // protects=signed-out reports from the request with 0 throwaway checks, crash/hang at start on a kept pass matches main's exact outcome (link, never no-answer), and mid-turn stall drops the kept pass; fails_when=crash/hang diverges from main or a stalled turn leaves the kept row in SQLite
+  it("matches main on crash at start and reports signed-out from the request", async () => {
+    const clients = ["antigravity", "codex", "opencode"] as const;
     const pairingIds = new Map<OwnAiClient, string>();
     let noteId = "";
 
@@ -899,12 +1063,14 @@ process.exit(res.status ?? 1);
       await s1.core.close();
     }
 
-    // Flip all three to signed-out WITHOUT changing binaries -> restart runs 0 throwaway checks, reports signed-out, drops kept entries.
-    for (const client of clients) await setProgramState(client, { mode: "signed-out" });
+    // Signed-out with kept checks on antigravity and codex: 0 throwaway checks, reports signed-out, drops kept rows.
+    for (const client of ["antigravity", "codex"] as const) {
+      await setProgramState(client, { mode: "signed-out" });
+    }
     await clearSpawns();
     const s2 = await startSession();
     try {
-      for (const client of clients) {
+      for (const client of ["antigravity", "codex"] as const) {
         const before = (await readSpawns()).length;
         const started = await s2.core.askInNote({
           mindId: noteId,
@@ -923,55 +1089,233 @@ process.exit(res.status ?? 1);
       await s2.core.close();
     }
     const afterSignedOut = readPersistedDevicePreflight(dataDir);
-    for (const client of clients) expect(afterSignedOut?.[client]).toBeUndefined();
+    expect(afterSignedOut?.antigravity).toBeUndefined();
+    expect(afterSignedOut?.codex).toBeUndefined();
 
-    // Re-warm antigravity and codex, then simulate initialize failure (no-answer) with kept checks.
-    for (const client of ["antigravity", "codex"] as const) {
-      await setProgramState(client, { mode: "ok" });
-    }
-    const s3 = await startSession();
+    // Compare crash-at-start WITH a kept pass against a fresh dataDir with NOTHING kept (main baseline).
+    for (const client of clients) await setProgramState(client, { mode: "ok" });
+    const warmCrash = await startSession();
     try {
-      for (const client of ["antigravity", "codex"] as const) {
-        const started = await s3.core.askInNote({
+      for (const client of clients) {
+        const started = await warmCrash.core.askInNote({
           mindId: noteId,
           pairingId: pairingIds.get(client) ?? "",
-          words: `Rewarm ${client}`,
+          words: `Rewarm crash ${client}`,
         });
-        expect((await waitTurnEnded(s3.core, started, s3.events)).state).toBe("landed");
+        expect((await waitTurnEnded(warmCrash.core, started, warmCrash.events)).state).toBe(
+          "landed",
+        );
       }
+    } finally {
+      await warmCrash.core.close();
+    }
+
+    for (const client of clients) await setProgramState(client, { mode: "crash" });
+    const freshCrashDir = await createTempDataFolder();
+    try {
+      const mainBaseline = await startSession({ dataDir: freshCrashDir, stallMs: 250 });
+      const keptSession = await startSession({ stallMs: 250 });
+      try {
+        const baselineNote = (await mainBaseline.core.createMind({ title: "Baseline" })).id;
+        for (const client of clients) {
+          const baselinePairing = await enableProgram(mainBaseline.core, client);
+          const mainOutcome = await mainBaseline.core.askInNote({
+            mindId: baselineNote,
+            pairingId: baselinePairing,
+            words: `Baseline crash ${client}`,
+          });
+          const keptOutcome = await keptSession.core.askInNote({
+            mindId: noteId,
+            pairingId: pairingIds.get(client) ?? "",
+            words: `Kept crash ${client}`,
+          });
+          expect(keptOutcome, `${client} crash must match main`).toEqual(mainOutcome);
+          expect(keptOutcome, `${client} crash outcome`).toEqual({ kind: "link" });
+        }
+      } finally {
+        await mainBaseline.core.close();
+        await keptSession.core.close();
+      }
+    } finally {
+      await rm(freshCrashDir, { recursive: true, force: true });
+    }
+    const afterCrash = readPersistedDevicePreflight(dataDir);
+    for (const client of clients) {
+      expect(afterCrash?.[client], `${client} kept row dropped after crash`).toBeUndefined();
+    }
+  });
+
+  // protects=hang at initialize on a kept pass matches main's exact outcome (link) and mid-turn stall drops the kept pass so the next restart re-runs the live check; fails_when=hang returns no-answer instead of main's link or stalled leaves the kept row in SQLite
+  it("matches main on hang at start and drops the kept check on mid-turn stall", async () => {
+    const clients = ["antigravity", "codex", "opencode"] as const;
+    const pairingIds = new Map<OwnAiClient, string>();
+    let noteId = "";
+
+    const warmSession = await startSession();
+    try {
+      noteId = (await warmSession.core.createMind({ title: "Hang and Stall" })).id;
+      for (const client of clients) {
+        pairingIds.set(client, await enableProgram(warmSession.core, client));
+        const started = await warmSession.core.askInNote({
+          mindId: noteId,
+          pairingId: pairingIds.get(client) ?? "",
+          words: `Warm hang ${client}`,
+        });
+        expect((await waitTurnEnded(warmSession.core, started, warmSession.events)).state).toBe(
+          "landed",
+        );
+      }
+    } finally {
+      await warmSession.core.close();
+    }
+
+    for (const client of clients) await setProgramState(client, { mode: "hang-init" });
+    const freshDir = await createTempDataFolder();
+    try {
+      const mainBaseline = await startSession({ dataDir: freshDir, stallMs: 250 });
+      const keptSession = await startSession({ stallMs: 250 });
+      try {
+        const baselineNote = (await mainBaseline.core.createMind({ title: "Baseline" })).id;
+        for (const client of clients) {
+          const baselinePairing = await enableProgram(mainBaseline.core, client);
+          const mainOutcome = await mainBaseline.core.askInNote({
+            mindId: baselineNote,
+            pairingId: baselinePairing,
+            words: `Baseline hang ${client}`,
+          });
+          const keptOutcome = await keptSession.core.askInNote({
+            mindId: noteId,
+            pairingId: pairingIds.get(client) ?? "",
+            words: `Kept hang ${client}`,
+          });
+          expect(keptOutcome, `${client} hang-init must match main`).toEqual(mainOutcome);
+          expect(keptOutcome, `${client} hang-init outcome`).toEqual({ kind: "link" });
+        }
+      } finally {
+        await mainBaseline.core.close();
+        await keptSession.core.close();
+      }
+    } finally {
+      await rm(freshDir, { recursive: true, force: true });
+    }
+    const afterHang = readPersistedDevicePreflight(dataDir);
+    for (const client of clients) {
+      expect(afterHang?.[client], `${client} kept row dropped after hang-init`).toBeUndefined();
+    }
+
+    // Mid-turn stall drops the kept pass so the next restart re-runs the live check.
+    await setProgramState("antigravity", { mode: "ok" });
+    const sWarm = await startSession();
+    try {
+      const started = await sWarm.core.askInNote({
+        mindId: noteId,
+        pairingId: pairingIds.get("antigravity") ?? "",
+        words: "Warm before stall",
+      });
+      expect((await waitTurnEnded(sWarm.core, started, sWarm.events)).state).toBe("landed");
+    } finally {
+      await sWarm.core.close();
+    }
+    expect(readPersistedDevicePreflight(dataDir)?.antigravity).toBeDefined();
+
+    await setProgramState("antigravity", { mode: "stall" });
+    const sStall = await startSession({ stallMs: 250 });
+    try {
+      const started = await sStall.core.askInNote({
+        mindId: noteId,
+        pairingId: pairingIds.get("antigravity") ?? "",
+        words: "Stall mid-turn",
+      });
+      const ended = await waitTurnEnded(sStall.core, started, sStall.events, "stall");
+      expect(ended.state).toBe("failed");
+      expect(ended.problem).toBe("stalled");
+    } finally {
+      await sStall.core.close();
+    }
+    expect(readPersistedDevicePreflight(dataDir)?.antigravity).toBeUndefined();
+
+    await setProgramState("antigravity", { mode: "ok" });
+    await clearSpawns();
+    const sAfterStall = await startSession();
+    try {
+      const started = await sAfterStall.core.askInNote({
+        mindId: noteId,
+        pairingId: pairingIds.get("antigravity") ?? "",
+        words: "Recheck after stall",
+      });
+      expect((await waitTurnEnded(sAfterStall.core, started, sAfterStall.events)).state).toBe(
+        "landed",
+      );
+      const checkSpawns = (await readSpawns()).filter(
+        (sp) => sp.program === "antigravity" && isThrowawayCheckSpawn(sp, home),
+      );
+      expect(checkSpawns.length).toBe(2);
+    } finally {
+      await sAfterStall.core.close();
+    }
+  }, 60_000);
+
+  // protects=Codex custom provider without env_key never retains a warm server after restart (neither when configured before restart nor when switched after an account-login pass was kept); fails_when=useWarmCodex pools a custom-provider Codex server after restart
+  it("never pools Codex with a custom provider without env_key after restart, even with a kept pass", async () => {
+    await setProgramState("codex", { mode: "ok", customProvider: true });
+    let noteId = "";
+    let pairingId = "";
+
+    // Case A: custom provider without env_key before restart -> no pass persisted, not pooled before or after restart.
+    const s1 = await startSession();
+    try {
+      noteId = (await s1.core.createMind({ title: "Codex Custom Provider" })).id;
+      pairingId = await enableProgram(s1.core, "codex");
+      const started = await s1.core.askInNote({ mindId: noteId, pairingId, words: "Custom 1" });
+      expect((await waitTurnEnded(s1.core, started, s1.events)).state).toBe("landed");
+      expect(
+        s1.ownAi.hasWarm?.("codex", started.kind === "started" ? started.conversationId : "", ""),
+      ).toBe(false);
+    } finally {
+      await s1.core.close();
+    }
+    expect(readPersistedDevicePreflight(dataDir)?.codex).toBeUndefined();
+
+    // Case B: account login persists a pass, then user switches to custom provider without env_key before restart.
+    await setProgramState("codex", { mode: "ok", customProvider: false });
+    const s2 = await startSession();
+    try {
+      const started = await s2.core.askInNote({ mindId: noteId, pairingId, words: "Account warm" });
+      expect((await waitTurnEnded(s2.core, started, s2.events)).state).toBe("landed");
+    } finally {
+      await s2.core.close();
+    }
+    expect(readPersistedDevicePreflight(dataDir)?.codex).toBeDefined();
+
+    await setProgramState("codex", { mode: "ok", customProvider: true });
+    const s3 = await startSession();
+    try {
+      const started = await s3.core.askInNote({
+        mindId: noteId,
+        pairingId,
+        words: "Switched to custom provider",
+      });
+      expect((await waitTurnEnded(s3.core, started, s3.events)).state).toBe("landed");
+      expect(readPersistedDevicePreflight(dataDir)?.codex).toBeUndefined();
+      // Next turn in same session must run fresh (not reuse any warm server from Turn 1).
+      const before = (await readSpawns()).length;
+      const t2 = await s3.core.askInNote({
+        mindId: noteId,
+        conversationId: started.kind === "started" ? started.conversationId : undefined,
+        pairingId,
+        words: "Second custom turn",
+      });
+      expect((await waitTurnEnded(s3.core, t2, s3.events)).state).toBe("landed");
+      const appServerSpawns = (await readSpawns())
+        .slice(before)
+        .filter((sp) => sp.program === "codex" && sp.args.includes("app-server"));
+      expect(appServerSpawns.length).toBeGreaterThanOrEqual(1);
     } finally {
       await s3.core.close();
     }
-    for (const client of ["antigravity", "codex"] as const) {
-      await setProgramState(client, { mode: "no-answer" });
-    }
-    await clearSpawns();
-    const s4 = await startSession();
-    try {
-      for (const client of ["antigravity", "codex"] as const) {
-        const before = (await readSpawns()).length;
-        const started = await s4.core.askInNote({
-          mindId: noteId,
-          pairingId: pairingIds.get(client) ?? "",
-          words: `No answer ${client}`,
-        });
-        const ended = await waitTurnEnded(s4.core, started, s4.events);
-        expect(ended.state, `${client} no-answer state`).toBe("failed");
-        expect(ended.problem, `${client} no-answer problem`).toBe("no-answer");
-        const checkSpawns = (await readSpawns())
-          .slice(before)
-          .filter((sp) => sp.program === client && isThrowawayCheckSpawn(sp, home));
-        expect(checkSpawns, `${client} must run 0 throwaway checks before no-answer`).toEqual([]);
-      }
-    } finally {
-      await s4.core.close();
-    }
-    const afterNoAnswer = readPersistedDevicePreflight(dataDir);
-    expect(afterNoAnswer?.antigravity).toBeUndefined();
-    expect(afterNoAnswer?.codex).toBeUndefined();
   });
 
-  it("drops the kept check and re-probes when a custom ACP command is edited even with the same executable path", async () => {
+  it("keeps no persisted check for custom-acp and always probes edited commands live even with the same executable path", async () => {
     const cmdA = `${JSON.stringify(process.execPath)} ${JSON.stringify(scriptFiles["custom-acp"])}`;
     const cmdB = `${JSON.stringify(process.execPath)} ${JSON.stringify(customScriptB)}`;
     let noteId = "";
@@ -989,11 +1333,9 @@ process.exit(res.status ?? 1);
     } finally {
       await s1.core.close();
     }
-    const hashA = (readPersistedDevicePreflight(dataDir)?.["custom-acp"] as { fingerprint: string })
-      ?.fingerprint;
-    expect(hashA).toMatch(/^[0-9a-f]{64}$/);
+    expect(readPersistedDevicePreflight(dataDir)?.["custom-acp"]).toBeUndefined();
 
-    // Edit command in Settings to same node binary + different scriptB -> Settings probes live & drops kept check.
+    // Edit command in Settings to same node binary + different scriptB -> Settings probes live, still nothing persisted.
     await clearSpawns();
     const s2 = await startSession();
     try {
@@ -1006,21 +1348,22 @@ process.exit(res.status ?? 1);
     } finally {
       await s2.core.close();
     }
-    const hashB = (readPersistedDevicePreflight(dataDir)?.["custom-acp"] as { fingerprint: string })
-      ?.fingerprint;
-    expect(hashB).toMatch(/^[0-9a-f]{64}$/);
-    expect(hashB).not.toBe(hashA);
+    expect(readPersistedDevicePreflight(dataDir)?.["custom-acp"]).toBeUndefined();
 
-    // Restart with unchanged cmdB -> 0 throwaway probeAcp spawns!
+    // Restart with unchanged cmdB -> custom-acp still probes live (never skips its check).
     await clearSpawns();
     const s3 = await startSession();
     try {
-      const started = await s3.core.askInNote({ mindId: noteId, pairingId, words: "Run B warm" });
+      const started = await s3.core.askInNote({
+        mindId: noteId,
+        pairingId,
+        words: "Run B restart",
+      });
       const ended = await waitTurnEnded(s3.core, started, s3.events);
       expect(ended.state).toBe("landed");
       expect(ended.reply).toBe("Answered by custom-b.");
       const checkSpawns = (await readSpawns()).filter((sp) => isThrowawayCheckSpawn(sp, home));
-      expect(checkSpawns).toEqual([]);
+      expect(checkSpawns.length).toBeGreaterThanOrEqual(1);
     } finally {
       await s3.core.close();
     }

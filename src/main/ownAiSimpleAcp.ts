@@ -13,6 +13,7 @@ import {
   resolveCustomAcpLaunch,
   runCustomAcpConversation,
 } from "./customAcp";
+import type { KeptInitCallbacks } from "./ownAiKeptInit";
 import { workingTime } from "./ownAiWorkingTime";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -50,6 +51,7 @@ export async function executeSimpleAcpOwn(
   conversation: NonNullable<RunRequest["conversation"]>,
   own: NonNullable<RunRequest["own"]>,
   sessionScope?: string,
+  initGuard?: KeptInitCallbacks,
 ): RunResult {
   const ready = await runtime.folderReady(conversation.key);
   if (ready.kind === "failed") return ready;
@@ -116,6 +118,12 @@ export async function executeSimpleAcpOwn(
       ...(request.conversationFiles && { filesMode: true }),
       ...(request.progress && { progress: request.progress }),
       ...(request.started && { started: request.started }),
+      ...(initGuard?.verifyInitializeVersion && {
+        verifyInitializeVersion: initGuard.verifyInitializeVersion,
+      }),
+      ...(initGuard?.onInitializeVerified && {
+        onInitializeVerified: initGuard.onInitializeVerified,
+      }),
       signal,
       stopSignal: request.signal,
       maxBytes: runtime.maxRunBytes,
@@ -129,9 +137,6 @@ export async function executeSimpleAcpOwn(
     if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
     if (signal.aborted) return { kind: "failed", reason: "timeout" };
     if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
-    if (error instanceof Error && "code" in error && String(error.code) === "ENOENT") {
-      return { kind: "failed", reason: "missing" };
-    }
     request.trace?.current()?.record("error", traceError(error));
     console.warn(
       `A request of a Note's conversation on ${agent} failed:`,
@@ -181,9 +186,6 @@ export async function executeSimpleAcpCheck(
     if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
     if (signal.aborted) return { kind: "failed", reason: "timeout" };
     if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
-    if (error instanceof Error && "code" in error && String(error.code) === "ENOENT") {
-      return { kind: "failed", reason: "missing" };
-    }
     request.trace?.current()?.record("error", traceError(error));
     console.warn(
       `A check run on ${agent} failed:`,
@@ -233,6 +235,7 @@ export async function executeNoteOnlyAcp(
     versionOf: (client: OwnAiClient) => string | null;
     rememberVersion: (client: OwnAiClient, version: string) => void;
     runConversation: Parameters<typeof executeSimpleAcpOwn>[4];
+    initGuard?: KeptInitCallbacks;
   },
   request: RunRequest,
 ): RunResult {
@@ -257,6 +260,8 @@ export async function executeNoteOnlyAcp(
     version,
     request.conversation,
     request.own,
+    undefined,
+    options.initGuard,
   );
 }
 
@@ -279,7 +284,6 @@ export function createCustomAcpController(
   });
   return {
     gen: () => generation,
-    command: () => command,
     setCommand(next: string | null) {
       command = next;
       generation++;

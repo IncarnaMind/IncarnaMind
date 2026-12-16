@@ -23,7 +23,6 @@ import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   MAX_LINE_BYTES,
-  OutputTooLargeError,
   object,
   type PersistentJsonProcess,
   processes,
@@ -49,7 +48,9 @@ import { createCodexDeliveryTracker } from "./codexDelivery";
 import { createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
 import { keptBytes, told } from "./keptBytes";
+import { createKeptInitGuard, KEPT_INIT_PROBE_MS } from "./ownAiKeptInit";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
+import { isCodexCustomProviderReply } from "./ownAiPersistedPreflight";
 import {
   agentSteering,
   codexHomeOf,
@@ -92,19 +93,10 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** Why Codex says a request failed, as IncarnaMind words it; null for a reason it doesn't. */
 function failureOf(error: unknown): OwnAiFailure | null {
-  const rec = object(error);
-  const info = rec.codexErrorInfo;
+  const info = object(error).codexErrorInfo;
   if (info === "unauthorized") return "signed-out";
   if (info === "usageLimitExceeded" || info === "sessionBudgetExceeded") return "plan-limit";
   if (info === "contextWindowExceeded") return "too-long";
-  const message = text(rec.message);
-  if (
-    /unauthorized|invalid[_ ]api[_ ]key|authentication|not logged in|not signed in|login required/i.test(
-      message,
-    )
-  ) {
-    return "signed-out";
-  }
   return null;
 }
 
@@ -139,6 +131,10 @@ export interface CodexConversation {
   onDeliverySettled?(): void;
   /** Called if Codex truncates an `exec`, `wait`, or direct Tool output (#3948). */
   onOutputTruncated?(keptFraction?: number): void;
+  /** Verifies `initialize` `userAgent` version on a kept preflight pass before opening any thread (#4213). */
+  verifyInitializeVersion?(version: string): boolean;
+  /** Called once `initialize` passed `verifyInitializeVersion` (#4213). */
+  onInitializeVerified?(info?: { customProvider?: boolean }): void;
   /** Resets the per-request working-time budget at most once per user-sent message id (#3815). */
   resetTime?(id: string): void;
   started?(): void;
@@ -168,6 +164,8 @@ export interface CodexWarmServerHandle {
   readonly openThreads: Map<string, CodexOpenThreadState>;
   /** Set when the most recent turn settled cleanly via `turn/interrupt` within grace. */
   lastTurnGracefulStop?: boolean;
+  /** Set when a kept-pass `config/read` sees a custom provider so the server is closed after the turn (#4213). */
+  doNotPool?: boolean;
   close(): Promise<void>;
 }
 
@@ -321,12 +319,7 @@ export async function runCodexConversation(
       },
       (message) => {
         const started = object(object(message.result).turn);
-        if (message.error !== undefined) {
-          const classified = failureOf(message.error);
-          if (classified !== null) return { kind: "failed", reason: classified };
-          throw new Error("Codex didn't start its turn.");
-        }
-        if (typeof started.id !== "string") {
+        if (message.error !== undefined || typeof started.id !== "string") {
           throw new Error("Codex didn't start its turn.");
         }
         turnId = started.id;
@@ -370,8 +363,6 @@ export async function runCodexConversation(
   /** A thread Codex couldn't resume or read: lost where Codex no longer has it. */
   const unopened = (error: unknown): OwnAiEnd => {
     if (missingThread(error, run.thread)) return { kind: "failed", reason: "lost-conversation" };
-    const classified = failureOf(error);
-    if (classified !== null) return { kind: "failed", reason: classified };
     run.trace?.current()?.record("error", error);
     return { kind: "failed", reason: "service" };
   };
@@ -389,13 +380,7 @@ export async function runCodexConversation(
   const opened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
     const result = object(message.result);
     const id = object(result.thread).id;
-    if (message.error !== undefined) {
-      if (run.thread !== null) return unopened(message.error);
-      const classified = failureOf(message.error);
-      if (classified !== null) return { kind: "failed", reason: classified };
-      throw new Error("Codex didn't start a thread.");
-    }
-    if (typeof id !== "string" || id === "") {
+    if (message.error !== undefined || typeof id !== "string" || id === "") {
       if (run.thread !== null) return unopened(message.error);
       throw new Error("Codex didn't start a thread.");
     }
@@ -829,9 +814,21 @@ export async function runCodexConversation(
     return undefined;
   };
 
-  let initialized = Boolean(warm?.initialized);
+  const initAbort = new AbortController();
+  const initGuard = createKeptInitGuard({
+    ...(run.verifyInitializeVersion && { verify: run.verifyInitializeVersion }),
+    timeoutMs: Math.min(KEPT_INIT_PROBE_MS, run.stallMs),
+    onTimeout: () => {
+      if (warm) hardStop.abort(new Error("Codex initialize timed out."));
+      else initAbort.abort(new Error("Codex initialize timed out."));
+    },
+  });
   const turnHandlers = {
-    signal: warm ? hardStop.signal : run.signal,
+    signal: warm
+      ? hardStop.signal
+      : run.verifyInitializeVersion
+        ? AbortSignal.any([run.signal, initAbort.signal])
+        : run.signal,
     kept,
     lineMaxBytes: MAX_LINE_BYTES,
     ...(program && { unreadable: program.unreadable }),
@@ -890,15 +887,28 @@ export async function runCodexConversation(
         });
       };
       if (warm?.initialized) {
-        initialized = true;
+        if (run.verifyInitializeVersion) run.onInitializeVerified?.();
         afterInit();
       } else {
+        initGuard.arm();
         writer.request("initialize", initializeParams("incarnamind"), (message) => {
-          if (message.error !== undefined) {
-            return { kind: "failed", reason: failureOf(message.error) ?? "no-answer" };
-          }
-          initialized = true;
+          initGuard.clear();
+          if (message.error !== undefined) throw new Error("Codex didn't take the handshake.");
+          const reported = text(object(message.result).userAgent);
+          if (!initGuard.check(reported, false)) return { kind: "failed", reason: "other" };
           writer.notify("initialized");
+          if (run.verifyInitializeVersion) {
+            writer.request("config/read", {}, (reply) => {
+              const customProvider =
+                reply.error === undefined && isCodexCustomProviderReply(reply.result, environment);
+              if (warm && customProvider) warm.doNotPool = true;
+              if (warm) warm.initialized = true;
+              run.onInitializeVerified?.({ customProvider });
+              afterInit();
+              return undefined;
+            });
+            return undefined;
+          }
           if (warm) warm.initialized = true;
           afterInit();
           return undefined;
@@ -998,14 +1008,12 @@ export async function runCodexConversation(
       ...turnHandlers,
     });
   } catch (error) {
-    if (!run.signal.aborted && object(error).code === "ENOENT") {
-      return { kind: "failed", reason: "missing" };
-    }
-    if (!run.signal.aborted && !initialized && !(error instanceof OutputTooLargeError)) {
-      return { kind: "failed", reason: "no-answer" };
+    if (initGuard.timedOut() && !run.signal.aborted) {
+      return { kind: "failed", reason: "other" };
     }
     throw error;
   } finally {
+    initGuard.clear();
     rpc?.observe();
     stopStderr?.();
     clearStopGrace();

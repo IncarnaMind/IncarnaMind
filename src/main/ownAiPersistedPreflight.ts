@@ -37,6 +37,25 @@ const MINIMUM_VERSION: Partial<Record<OwnAiClient, string>> = {
   goose: LOWEST_GOOSE,
 };
 
+/**
+ * Programs whose Note-conversation request path reports the live program version in `initialize`
+ * before creating any session or sending a prompt, so a persisted pass can never bypass the
+ * version floor behind a wrapper/shim (#4213). `claude-code` reports no version in its request
+ * handshake, and `custom-acp` runs a User script that can change without its launcher changing.
+ */
+const PERSISTABLE_OWN_AI_CLIENTS: ReadonlySet<OwnAiClient> = new Set([
+  "codex",
+  "opencode",
+  "qwen-code",
+  "kimi-code",
+  "antigravity",
+  "gemini-cli",
+  "goose",
+]);
+
+export const isPersistableOwnAiClient = (client: OwnAiClient): boolean =>
+  PERSISTABLE_OWN_AI_CLIENTS.has(client);
+
 /** Programs whose version floor rejects prereleases of the floor version itself (e.g. `1.5.20-rc.1`). */
 const REJECT_FLOOR_PRERELEASE: ReadonlySet<OwnAiClient> = new Set([
   "qwen-code",
@@ -64,7 +83,6 @@ export function computeLaunchEnvKey(input: {
   env: Record<string, string | undefined>;
   extraSearchFolders: readonly string[];
   codexWatchedEnvKeys: ReadonlySet<string>;
-  customAcpCommand: string | null;
 }): string {
   const keys = [
     "PATH",
@@ -94,9 +112,7 @@ export function computeLaunchEnvKey(input: {
           })
           .join("\u0000")
       : "";
-  const customPart =
-    input.client === "custom-acp" ? `\u0000cmd=${input.customAcpCommand?.trim() ?? ""}` : "";
-  return `${envPart}\u0000${presencePart}${customPart}\u0000extra=${input.extraSearchFolders.join("\u0001")}`;
+  return `${envPart}\u0000${presencePart}\u0000extra=${input.extraSearchFolders.join("\u0001")}`;
 }
 
 /** Opaque SHA-256 digest of a launch fingerprint so no raw environment values are persisted. */
@@ -119,6 +135,48 @@ export function meetsMinimumOwnAiVersion(client: OwnAiClient, version: string): 
 }
 
 /**
+ * Whether `reported` from the live `initialize` handshake still meets `client`'s minimum version
+ * floor AND matches the version stored in the kept row (#4213). Empty, below-floor, or changed
+ * versions return false so the row is dropped and the live preflight check runs once.
+ */
+export function matchesKeptOwnAiVersion(
+  client: OwnAiClient,
+  reported: string,
+  expected: string,
+): boolean {
+  if (!meetsMinimumOwnAiVersion(client, reported)) return false;
+  if (REJECT_FLOOR_PRERELEASE.has(client)) {
+    const live = parseWholeSemver(reported);
+    const kept = parseWholeSemver(expected);
+    return live !== null && kept !== null && live.version === kept.version;
+  }
+  const live = reported.match(/\d+\.\d+\.\d+/)?.[0];
+  const kept = expected.match(/\d+\.\d+\.\d+/)?.[0];
+  return live !== undefined && kept !== undefined && live === kept;
+}
+
+/** Whether a `codex app-server` `config/read` reply or launch env configures a custom provider (#4213). */
+export function isCodexCustomProviderReply(
+  result: unknown,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  if (typeof env.OPENAI_BASE_URL === "string" && env.OPENAI_BASE_URL !== "") return true;
+  if (result === null || typeof result !== "object" || Array.isArray(result)) return false;
+  const config = (result as Record<string, unknown>).config;
+  if (config === null || typeof config !== "object" || Array.isArray(config)) return false;
+  const rec = config as Record<string, unknown>;
+  const modelProvider = typeof rec.model_provider === "string" ? rec.model_provider : null;
+  if (modelProvider !== null && modelProvider !== "" && modelProvider !== "openai") return true;
+  const providers = rec.model_providers;
+  if (providers === null || typeof providers !== "object" || Array.isArray(providers)) return false;
+  const key = modelProvider || "openai";
+  const spec = (providers as Record<string, unknown>)[key];
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return false;
+  const baseUrl = (spec as Record<string, unknown>).base_url;
+  return typeof baseUrl === "string" && baseUrl !== "";
+}
+
+/**
  * Returns the persisted binary check for `client` only if its fingerprint digest, our app version,
  * and the program's version floor all still match. Any stale or below-floor entry is deleted.
  */
@@ -128,7 +186,7 @@ export function readValidPersistedCheck(
   fingerprint: string,
   appVersion: string,
 ): PersistedOwnAiCheck | null {
-  if (!store) return null;
+  if (!store || !isPersistableOwnAiClient(client)) return null;
   const kept = store.read(client);
   if (kept === null) return null;
   const valid =
@@ -150,7 +208,9 @@ export function writePersistedCheck(
   appVersion: string,
   version: string,
 ): void {
-  if (!store || !meetsMinimumOwnAiVersion(client, version)) return;
+  if (!store || !isPersistableOwnAiClient(client) || !meetsMinimumOwnAiVersion(client, version)) {
+    return;
+  }
   store.write(client, {
     fingerprint: hashPreflightFingerprint(fingerprint),
     appVersion,
@@ -217,6 +277,10 @@ export async function prewarmOpenCodeStatus(deps: {
     ...(warm.signal !== undefined && { signal: warm.signal }),
     instructions: warm.instructions,
     version: verifiedVersion,
+    ...(keptCheck !== null && {
+      verifyVersion: (reported: string) =>
+        matchesKeptOwnAiVersion("opencode", reported, keptCheck.version),
+    }),
     ...(deps.acpScratchRoot !== undefined && { scratchRoot: deps.acpScratchRoot }),
     ...(deps.noted !== undefined && { processes: deps.noted }),
   });
@@ -246,7 +310,6 @@ export async function prewarmOpenCodeStatus(deps: {
   }
   if (keptCheck !== null) {
     deps.persistedStore?.delete("opencode");
-    if (prewarmed.kind === "failed") return { kind: "unknown" };
   }
   return null;
 }

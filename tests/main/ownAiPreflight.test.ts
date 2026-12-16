@@ -135,7 +135,7 @@ describe("ownAiPreflight cache and invalidation classifier", () => {
       "check-unsupported",
       "bad-config",
       "unreadable",
-      "no-answer",
+      "stalled",
       "missing",
       "other",
     ];
@@ -149,7 +149,6 @@ describe("ownAiPreflight cache and invalidation classifier", () => {
     const keepReasons: OwnAiFailure[] = [
       "plan-limit",
       "timeout",
-      "stalled",
       "compaction",
       "too-much",
       "too-long",

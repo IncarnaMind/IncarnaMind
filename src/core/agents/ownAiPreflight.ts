@@ -9,6 +9,16 @@
  */
 import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../adapters";
 
+export {
+  awaitKeptPreflightGate,
+  checkAskStatusWithWarm,
+  createKeptPreflightGate,
+  finalizeAskStatusPreflight,
+  type KeptPreflightGate,
+  recheckLivePreflight,
+  startOrRecheckKeptPreflight,
+} from "./ownAiKeptPreflight";
+
 /** Failure reasons that indicate the program's sign-in or binary may have changed. */
 const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "signed-out",
@@ -19,7 +29,7 @@ const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "bad-config",
   "restricted-mode",
   "unreadable",
-  "no-answer",
+  "stalled",
   "missing",
   "other",
 ]);
