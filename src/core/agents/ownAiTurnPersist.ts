@@ -241,6 +241,10 @@ export function recordTurnModel(db: Database, turnId: string, model: string | nu
   }
 }
 
+/** Shared SET assignments that erase every User- and Note-bearing turn column on soft delete (#822). */
+export const ERASE_TURN_CONTENT_SQL =
+  "request = '', selection = '', request_payload = NULL, purpose = NULL, reply = '', reply_citations = '[]', check_doc = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', note_changes = '[]', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0";
+
 /**
  * Deletes a request that was never sent, its words cleared, as a deletion to sync (#3765): one
  * still waiting too when `waiting`. Whether there was one; the User's problem when it can't be
@@ -255,7 +259,7 @@ export function discardTurn(
   try {
     return (
       db.all<{ id: string }>(
-        `UPDATE own_ai_turns SET request = '', selection = '', request_payload = NULL, reply = '', reply_citations = '[]', check_doc = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0, deleted_at = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL RETURNING id`,
+        `UPDATE own_ai_turns SET ${ERASE_TURN_CONTENT_SQL}, deleted_at = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL RETURNING id`,
         [at, at, turnId, conversationId, waiting ? "waiting" : "unsent"],
       ).length > 0
     );

@@ -141,6 +141,7 @@ import { landedSnapshotOf, noteChangesOf, recordNoteChange } from "./noteTurnCha
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import {
   discardTurn,
+  ERASE_TURN_CONTENT_SQL,
   insertTurnRow,
   parseNoteChanges,
   parseResultMeta,
@@ -1789,11 +1790,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           );
           db.run(
             `UPDATE own_ai_turns
-             SET request = '', selection = '', reply = '', reply_citations = '[]',
-                 check_doc = NULL, problem_detail = NULL, result_meta = NULL,
-                 mind_title = '', note_changes = '[]', steps = '[]', worked_ms = NULL,
-                 reading = NULL, read_versions = '[]', compacted = 0,
-                 deleted_at = ?, updated_at = ?
+             SET ${ERASE_TURN_CONTENT_SQL}, deleted_at = ?, updated_at = ?
              WHERE conversation_id = ? AND deleted_at IS NULL`,
             [at, at, id],
           );

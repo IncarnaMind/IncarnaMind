@@ -1207,4 +1207,180 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
       core.close();
     }
   });
+
+  // protects=deleting a conversation erases every User- and Note-bearing text column in own_ai_turns (including request_payload and purpose) for landed and Not sent Fix all, composed, and typed turns (#822); fails_when=a deleted conversation still holds a Note sentence or typed word in any text column of own_ai_turns
+  it("erases every text column in own_ai_turns when a conversation with Fix all, composed, and typed turns is deleted", async () => {
+    const setup = await setupCore("claude-code");
+    let core = setup.core;
+    const { dataDir, folder, pairing } = setup;
+    try {
+      const mind = await core.createMind({
+        title: "Confidential Merger Memo",
+        folderId: folder.id,
+      });
+
+      const landedFixSentenceA = "SENTENCE-LANDED-FIX-ALPHA-9182";
+      const landedFixSentenceB = "SENTENCE-LANDED-FIX-BETA-9183";
+      const landedComposedSentence = "SENTENCE-LANDED-COMPOSED-9184";
+      const landedComposedTyped = "TYPED-LANDED-COMPOSED-9185";
+      const landedTypedWord = "TYPED-LANDED-PLAIN-9186";
+
+      const unsentFixSentenceA = "SENTENCE-UNSENT-FIX-ALPHA-9187";
+      const unsentFixSentenceB = "SENTENCE-UNSENT-FIX-BETA-9188";
+      const unsentComposedSentence = "SENTENCE-UNSENT-COMPOSED-9189";
+      const unsentComposedTyped = "TYPED-UNSENT-COMPOSED-9190";
+      const unsentTypedWord = "TYPED-UNSENT-PLAIN-9191";
+
+      // 1. Landed Fix all
+      const landedFix = await askAndLand(core, {
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: null,
+        words: "",
+        fixAsk: true,
+        fix: {
+          language: "en",
+          sentences: [
+            { sentence: landedFixSentenceA, verdict: "contradicted" },
+            { sentence: landedFixSentenceB, verdict: "overstated" },
+          ],
+        },
+      });
+      const convId = landedFix.conversationId;
+
+      // 2. Landed composed request (card-followup)
+      await askAndLand(core, {
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: convId,
+        words: "",
+        composed: {
+          kind: "card-followup",
+          change: landedComposedSentence,
+          request: landedComposedTyped,
+          language: "en",
+        },
+      });
+
+      // 3. Landed typed request
+      await askAndLand(core, {
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: convId,
+        words: `Please rewrite ${landedTypedWord}.`,
+      });
+
+      // Reopen with signed-out status so the next three requests store as Not sent in the same conversation.
+      core.close();
+      core = openTestCore(
+        dataDir,
+        makeRunner({ prompts: [], status: async () => ({ kind: "signed-out" }) }),
+      );
+
+      // 4-6. Not sent Fix all, composed (with update-citation purpose target), and typed requests
+      const unsentFix = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: convId,
+        words: "",
+        fixAsk: true,
+        fix: {
+          language: "en",
+          sentences: [
+            { sentence: unsentFixSentenceA, verdict: "contradicted" },
+            { sentence: unsentFixSentenceB, verdict: "not-found" },
+          ],
+        },
+      });
+      expect(unsentFix.kind).toBe("problem");
+
+      const unsentComposed = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: convId,
+        words: "",
+        fixAsk: true,
+        purpose: {
+          kind: "update-citation",
+          target: {
+            blockId: "b-1",
+            before: "",
+            sentence: unsentComposedSentence,
+            after: "",
+            documentId: "d-1",
+            newContentHash: "hash-1",
+          },
+        },
+        composed: {
+          kind: "card-followup",
+          change: unsentComposedSentence,
+          request: unsentComposedTyped,
+          language: "en",
+        },
+      });
+      expect(unsentComposed.kind).toBe("problem");
+
+      const unsentTyped = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: convId,
+        words: `Check ${unsentTypedWord}.`,
+      });
+      expect(unsentTyped.kind).toBe("problem");
+
+      const beforeTurns = await core.noteConversation(convId);
+      expect(beforeTurns).toHaveLength(6);
+      expect(beforeTurns.filter((t) => t.outcome === "landed")).toHaveLength(3);
+      expect(beforeTurns.filter((t) => t.outcome === "unsent")).toHaveLength(3);
+
+      await core.deleteNoteConversation(convId);
+
+      const needles = [
+        landedFixSentenceA,
+        landedFixSentenceB,
+        landedComposedSentence,
+        landedComposedTyped,
+        landedTypedWord,
+        unsentFixSentenceA,
+        unsentFixSentenceB,
+        unsentComposedSentence,
+        unsentComposedTyped,
+        unsentTypedWord,
+        "Confidential Merger Memo",
+      ];
+
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        const textCols = db
+          .all<{ name: string; type: string }>("PRAGMA table_info(own_ai_turns)")
+          .filter((col) => col.type.toUpperCase().includes("TEXT"))
+          .map((col) => col.name);
+        expect(textCols).toContain("request_payload");
+        expect(textCols).toContain("purpose");
+        expect(textCols).toContain("request");
+
+        const rows = db.all<Record<string, unknown>>(
+          `SELECT ${textCols.join(", ")} FROM own_ai_turns WHERE conversation_id = ?`,
+          [convId],
+        );
+        expect(rows).toHaveLength(6);
+
+        const leaks: { col: string; needle: string }[] = [];
+        for (const row of rows) {
+          for (const col of textCols) {
+            const val = row[col];
+            if (typeof val !== "string" || val === "") continue;
+            for (const needle of needles) {
+              if (val.includes(needle)) leaks.push({ col, needle });
+            }
+          }
+        }
+        expect(leaks).toEqual([]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      core.close();
+    }
+  });
 });
