@@ -6,6 +6,11 @@ export interface ConversationFileSyncItem {
   readonly contentKey: string;
   /** Lazy reader invoked only when the file is missing, changed, or modified on disk. */
   readContent(): string;
+  /**
+   * A Folder's own INDEX.txt: rendered after every other file is laid out, from their sizes on
+   * disk keyed by `relPath`, in place of `readContent` (#4392).
+   */
+  listing?(sizes: ReadonlyMap<string, number>): string;
 }
 
 /** Resolved conversation directory paths and chosen mirrored subfolder name (#4392). */

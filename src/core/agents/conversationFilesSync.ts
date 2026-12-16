@@ -208,14 +208,22 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         });
         await maybeYield();
         if (abandoned()) return null;
-        const items: ConversationFileSyncItem[] = plan.entries.map((entry) => ({
-          relPath: entry.relPath,
-          contentKey: entry.contentKey,
-          readContent: () =>
-            entry.kind === "document"
-              ? readDocumentText(entry.documentId)
-              : (noteTexts.get(entry.mindId) ?? ""),
-        }));
+        const items: ConversationFileSyncItem[] = [
+          ...plan.entries.map((entry) => ({
+            relPath: entry.relPath,
+            contentKey: entry.contentKey,
+            readContent: () =>
+              entry.kind === "document"
+                ? readDocumentText(entry.documentId)
+                : (noteTexts.get(entry.mindId) ?? ""),
+          })),
+          ...plan.listings.map((listing) => ({
+            relPath: listing.relPath,
+            contentKey: "",
+            readContent: () => listing.render(),
+            listing: (sizes: ReadonlyMap<string, number>) => listing.render(sizes),
+          })),
+        ];
         const synced = await deps.store.sync(
           conversationId,
           items,
