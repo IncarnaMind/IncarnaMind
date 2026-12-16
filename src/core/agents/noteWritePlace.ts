@@ -57,22 +57,19 @@ export function parseInsertionPlace(
   throw invalidNoteWrite(t, "paragraph", "agents.propose.insertOnly", { name });
 }
 
-/** The changes, each for the named paragraph it is for, by its place in `note`. */
-export function placeChanges(
-  asked: readonly AskedChange[],
-  note: NamedNote,
-  t: Say,
-): NamedChange[] {
+/** Places one resolved change at a time in `note`, tracking prior anchors and duplicate targets. */
+export function createChangePlacer(note: NamedNote, t: Say): (change: AskedChange) => NamedChange {
   const titled = note.paragraphs[0]?.name === "¶0";
   const count = note.paragraphs.length - (titled ? 1 : 0);
   const last = note.paragraphs.at(-1)?.name ?? null;
   const endN = last !== null ? Number(last.slice(1)) : 0;
+  const indexByName = new Map(note.paragraphs.map((paragraph, index) => [paragraph.name, index]));
   const named = new Set<number>();
   let before: number | null = null;
-  return asked.map((change): NamedChange => {
+  return (change: AskedChange): NamedChange => {
     const n = change.kind === "add" && change.end ? endN : (change.n ?? before ?? endN);
-    const at = note.paragraphs.findIndex((paragraph) => paragraph.name === `¶${n}`);
-    if (at < 0) {
+    const at = indexByName.get(`¶${n}`);
+    if (at === undefined) {
       if (n === 0 && change.kind === "add") {
         before = n;
         return { kind: "add", after: null, text: change.text };
@@ -89,16 +86,26 @@ export function placeChanges(
         "paragraph",
       );
     }
-    before = n;
-    if (change.kind === "add") return { kind: "add", after: at, text: change.text };
-    if (named.has(at)) {
+    if (change.kind !== "add" && named.has(at)) {
       throw invalidNoteWrite(t, "paragraph", "agents.propose.twice", { name: change.name });
     }
+    before = n;
+    if (change.kind === "add") return { kind: "add", after: at, text: change.text };
     named.add(at);
     return change.kind === "remove"
       ? { kind: "remove", at }
       : { kind: "rewrite", at, text: change.text };
-  });
+  };
+}
+
+/** The changes, each for the named paragraph it is for, by its place in `note`. */
+export function placeChanges(
+  asked: readonly AskedChange[],
+  note: NamedNote,
+  t: Say,
+): NamedChange[] {
+  const place = createChangePlacer(note, t);
+  return asked.map(place);
 }
 
 export function throwIfOutOfRange(

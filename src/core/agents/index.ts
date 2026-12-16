@@ -2005,7 +2005,7 @@ export function createAgents(options: AgentsOptions) {
     draftTarget(
       pairingId: string,
       mindId: string,
-      front: Pick<ConversationRun["front"], "mindId" | "selection">,
+      front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
       version?: string,
     ) {
       try {

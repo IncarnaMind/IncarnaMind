@@ -380,7 +380,7 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   draftTarget?(
     pairingId: string,
     mindId: string,
-    front: Pick<ConversationRun["front"], "mindId" | "selection">,
+    front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
     version?: string,
   ): DraftTargetResolver | null;
   /** A grant for one run, which tells it of its own calls and changes, and of no one else's. */
