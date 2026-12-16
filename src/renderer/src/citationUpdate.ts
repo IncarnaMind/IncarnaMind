@@ -18,8 +18,10 @@ import {
   type OwnAiCitationUpdate,
   ownAiUpdateOf,
   startCitationUpdate,
+  TURN_APPLY_WAIT_MS,
   useCitationUpdating,
   waitForNoteTurn,
+  waitWithin,
 } from "./citationUpdateState";
 import { sentenceForUpdate } from "./editor/citationSentence";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
@@ -125,9 +127,10 @@ async function askOwnAiToUpdate({
   const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
   const target = inNote ? (backgroundAgentNow(mindId) ?? undefined) : undefined;
   const newQuote = visibleNewQuote(mindId, ownAi.documentId, ownAi.newQuote, target);
+  const language = mindTextLanguageOf(editor.state);
   const words = updateCitationRequestWords(
     { sentence, documentName: ownAi.documentName, newQuote },
-    mindTextLanguageOf(editor.state),
+    language,
   );
   dismissCard?.();
   try {
@@ -145,6 +148,13 @@ async function askOwnAiToUpdate({
       quote: "",
       selection: null,
       fixAsk: true,
+      composed: {
+        kind: "update-citation",
+        sentence,
+        documentName: ownAi.documentName,
+        newQuote,
+        language,
+      },
       purpose: ownAi.target
         ? { kind: "update-citation", target: ownAi.target }
         : { kind: "update-citation" },
@@ -188,7 +198,7 @@ async function askOwnAiToUpdate({
         tracked.turnId,
         tracked.queued,
       );
-      await turnApplied(tracked.turnId);
+      await waitWithin(turnApplied(tracked.turnId), TURN_APPLY_WAIT_MS);
       // ADR-0034: a valid rewrite committed before Stop stays applied with its Undo, so only report
       // "not updated" when nothing changed and nothing is waiting for review.
       if (ended.changed === 0 && !ended.waiting) {

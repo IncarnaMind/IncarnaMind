@@ -71,13 +71,16 @@ test.afterEach(async () => {
   for (const folder of [dataDir, home, bin]) await removeDataFolder(folder);
 });
 
-const launched = (data: string, { command }: Client) =>
+const launched = (data: string, { command }: Client, conversationFiles = false) =>
   launchApp(data, {
     home,
     ...(command === "claude" && { ownAi: join(bin, command) }),
     ...(command === "codex" && { ownCodex: join(bin, command) }),
     ...(command === "opencode" && { ownOpenCode: join(bin, command) }),
-    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    extraEnv: {
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+      ...(conversationFiles && { INCARNAMIND_CONVERSATION_FILES: "1" }),
+    },
   });
 
 /** "Harbour notes" in "Kestrel Bay", with `client` connected to the folder: its id. */
@@ -310,7 +313,7 @@ test("a conversation whose folder can't be made says so in the Note", async () =
   }
 });
 
-// protects=a conversation whose files can't leave the data folder (a folder there it can't write) is refused alone, before the AI starts, with a line saying its files are still in the data folder, each file kept where it was, and a new conversation of the Note runs at once (#3959); fails_when=it runs without its files, the problem is a generic error, a file is lost, or every conversation of the Note is stuck
+// protects=a conversation whose files can't leave the data folder (a folder there it can't write) is refused alone, before the AI starts, with a line saying its files are still in the data folder, each file kept where it was, and a new conversation of the Note runs at once (#3959), with the conversation's files on (#4392); fails_when=it runs without its files, the problem is a generic error, a file is lost, or every conversation of the Note is stuck
 test("a conversation whose files can't leave the data folder says so, and a new one works", async () => {
   test.skip(
     process.platform === "win32",
@@ -319,7 +322,7 @@ test("a conversation whose files can't leave the data folder says so, and a new 
   test.skip(process.getuid?.() === 0, "The superuser writes to any folder.");
   test.setTimeout(120_000);
   const [claude] = CLIENTS;
-  let { app, window } = await launched(dataDir, claude);
+  let { app, window } = await launched(dataDir, claude, true);
   let mindId = "";
   try {
     await setWindowSize(app, window, 1280, 860);
@@ -339,7 +342,7 @@ test("a conversation whose files can't leave the data folder says so, and a new 
   await chmod(former, 0o555);
   const ranBefore = (await ranIn()).length;
 
-  ({ app, window } = await launched(dataDir, claude));
+  ({ app, window } = await launched(dataDir, claude, true));
   try {
     await setWindowSize(app, window, 1280, 860);
     await dismissChatSetup(window);

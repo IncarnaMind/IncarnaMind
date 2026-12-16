@@ -1,2 +1,2 @@
-/** Maximum trimmed character length of a request typed in a Note's input (#3919). */
-export const MAX_NOTE_ASK_CHARS = 4000;
+/** Maximum trimmed character length of what the User types in a Note's input or selects to ask about (#3919, #822). */
+export const MAX_NOTE_ASK_CHARS = 20_000;

@@ -9,6 +9,7 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { NoteHeldEdit, NoteTurn } from "../../src/core/api";
 import { type MessageKey, translate } from "../../src/shared/i18n";
+import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 
 const calls = vi.hoisted(() => ({
   editHeldInNote:
@@ -198,10 +199,12 @@ describe("a held message's editor", () => {
   // protects=editing a held message past the length limit warns inline and disables Save before sending (#3919); fails_when=Save stays enabled or no inline limit line appears
   test("warns inline and disables Save when edited text exceeds the length limit", async () => {
     await press("note-column-edit");
-    await type("a".repeat(4001));
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("4,001");
+    await type("a".repeat(MAX_NOTE_ASK_CHARS + 1));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      new Intl.NumberFormat("en").format(MAX_NOTE_ASK_CHARS + 1),
+    );
     expect((one("note-column-edit-save") as HTMLButtonElement).disabled).toBe(true);
-    await type("a".repeat(4000));
+    await type("a".repeat(MAX_NOTE_ASK_CHARS));
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect((one("note-column-edit-save") as HTMLButtonElement).disabled).toBe(false);
   });

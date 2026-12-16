@@ -75,11 +75,12 @@ export function shortFolderHash(id: string): string {
 
 export const isWindowsReservedStem = (name: string): boolean => {
   const dot = name.indexOf(".");
-  return WINDOWS_RESERVED.test(dot === -1 ? name : name.slice(0, dot));
+  return WINDOWS_RESERVED.test((dot === -1 ? name : name.slice(0, dot)).replace(/ +$/, ""));
 };
 
 const UNSAFE_CHARS = /[<>:"/\\|?*]/g;
-const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/i;
+// Windows also takes "CON .txt", "COM¹" and "CONIN$" for devices (#4392).
+const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$/i;
 const TRAILING_DOTS_SPACES = /[. ]+$/;
 
 function stripControlChars(raw: string): string {
@@ -129,10 +130,7 @@ export function sanitizeFileSegment(raw: string, fallback = "unnamed"): string {
     .trim();
   const clipped = clipSafeSegment(cleaned, MAX_SEGMENT_CHARS, MAX_SEGMENT_UTF8_BYTES);
   if (clipped === "" || clipped === "." || clipped === "..") return fallback;
-  const dot = clipped.indexOf(".");
-  const stem = dot === -1 ? clipped : clipped.slice(0, dot);
-  if (WINDOWS_RESERVED.test(stem)) return `_${clipped}`;
-  return clipped;
+  return isWindowsReservedStem(clipped) ? `_${clipped}` : clipped;
 }
 
 export function formatByteSize(bytes: number): string {
@@ -148,6 +146,15 @@ const UNREADY_REASON_TEXT = {
   failed: "unavailable (could not be read)",
   missing: "unavailable (file missing)",
 } as const;
+
+/** One Folder's line in a split INDEX.txt (#4392). */
+export interface ConversationIndexFolder {
+  readonly fullRelPath: string;
+  readonly label: string;
+  readonly documents: number;
+  readonly notReady: number;
+  readonly size: number;
+}
 
 export function formatConversationIndex(input: {
   readonly nothingShared: boolean;
@@ -172,6 +179,8 @@ export function formatConversationIndex(input: {
     readonly folderLabel: string;
     readonly reason: keyof typeof UNREADY_REASON_TEXT;
   }[];
+  /** When set, Documents are listed in each Folder's own INDEX.txt and only these lines here. */
+  readonly folders?: readonly ConversationIndexFolder[];
 }): string {
   const lines: string[] = CONVERSATION_INDEX_HEADER.split("\n");
   if (input.nothingShared) {
@@ -190,7 +199,16 @@ export function formatConversationIndex(input: {
       lines.push("No Documents or other Notes are currently in reach.");
     }
   }
-  if (input.documents.length > 0) {
+  if (input.folders) {
+    const total = input.folders.reduce((sum, folder) => sum + folder.documents, 0);
+    lines.push("", `Documents (${total}), listed in each Folder's own INDEX.txt:`);
+    for (const folder of input.folders) {
+      const notReady = folder.notReady > 0 ? ` | ${folder.notReady} not ready yet` : "";
+      lines.push(
+        `- ${folder.fullRelPath} | Folder: ${folder.label} | ${folder.documents} ${folder.documents === 1 ? "Document" : "Documents"} | ${formatByteSize(folder.size)}${notReady}`,
+      );
+    }
+  } else if (input.documents.length > 0) {
     lines.push("", `Documents (${input.documents.length}):`);
     for (const doc of input.documents) {
       lines.push(
@@ -206,7 +224,7 @@ export function formatConversationIndex(input: {
       );
     }
   }
-  if (input.unready.length > 0) {
+  if (!input.folders && input.unready.length > 0) {
     lines.push("", `Not ready yet (${input.unready.length}):`);
     for (const doc of input.unready) {
       lines.push(

@@ -139,40 +139,56 @@ export function nextWritingDelta<TTurn extends ReplyWritingTurn>(
   return `${sep}${text}`;
 }
 
+const BLOCK_SEP = /^\r?\n\r?\n/;
+
 function stripLeadingSequence(
   text: string,
   items: readonly string[],
   mustStartWith?: string,
-): string | null {
+): { rest: string; stripped: boolean; hadBlockSep: boolean } | null {
   let rest = text.trimStart();
+  let stripped = false;
+  let hadBlockSep = false;
   for (const item of items) {
     if (!rest.startsWith(item)) return null;
-    rest = rest.slice(item.length).trimStart();
+    const after = rest.slice(item.length);
+    const blockSep = BLOCK_SEP.test(after);
+    // Without a streamed writing to anchor against, only strip an earlier prose part when it is
+    // separated as its own joined block, never when the writing itself starts with the same
+    // sentence on the same line (#4392).
+    if (mustStartWith === undefined && !blockSep) return null;
+    rest = after.trimStart();
+    stripped = true;
+    hadBlockSep = blockSep;
   }
-  if (mustStartWith === undefined) return rest;
+  if (mustStartWith === undefined) return { rest, stripped, hadBlockSep };
   // A runner that sent the same prose twice without partIds collapses into one prior segment;
   // keep stripping leading copies of the last prior segment while the remainder still starts
   // with the streamed writing (#4392).
   const lastPrior = items.at(-1);
   while (lastPrior && rest.startsWith(lastPrior)) {
-    const after = rest.slice(lastPrior.length).trimStart();
+    const afterRaw = rest.slice(lastPrior.length);
+    const after = afterRaw.trimStart();
     if (!after.startsWith(mustStartWith)) break;
     rest = after;
+    stripped = true;
+    hadBlockSep = BLOCK_SEP.test(afterRaw);
   }
-  return rest.startsWith(mustStartWith) ? rest : null;
+  return rest.startsWith(mustStartWith) ? { rest, stripped, hadBlockSep } : null;
 }
 
 function stripJoinedPrefix(
   finalText: string,
   prior: readonly string[],
   mustStartWith?: string,
-): string {
-  if (prior.length === 0) return finalText;
+): { text: string; stripped: boolean; hadBlockSep: boolean } {
+  if (prior.length === 0) return { text: finalText, stripped: false, hadBlockSep: false };
   for (let start = 0; start < prior.length; start += 1) {
-    const stripped = stripLeadingSequence(finalText, prior.slice(start), mustStartWith);
-    if (stripped !== null) return stripped;
+    const res = stripLeadingSequence(finalText, prior.slice(start), mustStartWith);
+    if (res !== null)
+      return { text: res.rest, stripped: res.stripped, hadBlockSep: res.hadBlockSep };
   }
-  return finalText;
+  return { text: finalText, stripped: false, hadBlockSep: false };
 }
 
 export function finalWritingTail<TTurn extends ReplyWritingTurn>(
@@ -184,20 +200,25 @@ export function finalWritingTail<TTurn extends ReplyWritingTurn>(
       .slice(0, -1)
       .map((each) => each.text.trim())
       .filter((text) => text !== "");
-    const candidate = stripJoinedPrefix(
-      finalText,
-      [...entry.priorSegments, ...earlierParts],
-      entry.segmentText,
-    );
+    const {
+      text: candidate,
+      stripped,
+      hadBlockSep,
+    } = stripJoinedPrefix(finalText, [...entry.priorSegments, ...earlierParts], entry.segmentText);
     if (candidate.length > entry.segmentText.length && candidate.startsWith(entry.segmentText)) {
       const tail = candidate.slice(entry.segmentText.length);
+      // In a joined multi-part reply, words separated as a new block (or glued without a block
+      // break) after the streamed writing are closing reply prose, not an unstreamed writing tail (#4392).
+      if (stripped && (!hadBlockSep || BLOCK_SEP.test(tail))) return null;
       updateCurrentPart(entry, candidate, undefined);
       return tail;
     }
     return null;
   }
-  const afterPrior = stripJoinedPrefix(finalText, entry.priorSegments);
-  const strippedPrior = afterPrior !== finalText;
+  const { text: afterPrior, stripped: strippedPrior } = stripJoinedPrefix(
+    finalText,
+    entry.priorSegments,
+  );
   if (
     afterPrior.trim() !== "" &&
     (strippedPrior || afterPrior.trim() !== entry.replyBeforeStart.trim())

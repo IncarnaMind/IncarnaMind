@@ -2,7 +2,7 @@ import { useLayoutEffect } from "react";
 import { create } from "zustand";
 import { useAskedState } from "../../askedChanges";
 import { useNoteColumns } from "../../noteConversations";
-import { type NoteAsk, useNoteAsks } from "../../ownAiInNote";
+import { type NoteAsk, useNoteAsks, useNoteTrails } from "../../ownAiInNote";
 
 interface Aside {
   readonly ask: NoteAsk;
@@ -12,6 +12,78 @@ interface Aside {
 
 /** By Note: the line at its foot that Undo took away with its change, while Redo can bring both back. */
 const useAside = create<Readonly<Record<string, Aside>>>()(() => ({}));
+
+function dropAsidesWhere(shouldDrop: (mindId: string, aside: Aside) => boolean): void {
+  const current = useAside.getState();
+  let next: Record<string, Aside> | null = null;
+  for (const [mindId, aside] of Object.entries(current)) {
+    if (!shouldDrop(mindId, aside)) continue;
+    if (!next) next = { ...current };
+    delete next[mindId];
+  }
+  if (next) useAside.setState(next, true);
+}
+
+// Drop set-aside lines at the conversation stores so switching conversations, starting a newer
+// request, or typing a draft clears them even while the Note's tab is closed (#4341).
+useNoteColumns.subscribe((state, prev) => {
+  if (Object.keys(useAside.getState()).length === 0) return;
+  const activeChanged = state.activeByPairing !== prev.activeByPairing;
+  const pairingChanged = state.selectedPairingByMind !== prev.selectedPairingByMind;
+  const draftChanged = state.draftByMind !== prev.draftByMind;
+  if (!activeChanged && !pairingChanged && !draftChanged) return;
+  dropAsidesWhere((mindId, aside) => {
+    const { ask, words } = aside;
+    if (activeChanged && state.activeByPairing[ask.pairingId] !== ask.conversationId) return true;
+    if (
+      pairingChanged &&
+      state.selectedPairingByMind[mindId] !== undefined &&
+      state.selectedPairingByMind[mindId] !== ask.pairingId
+    ) {
+      return true;
+    }
+    return draftChanged && (state.draftByMind[mindId] ?? "") !== words;
+  });
+});
+
+useNoteAsks.subscribe((state, prev) => {
+  if (Object.keys(useAside.getState()).length === 0) return;
+  const convChanged = state.byConversation !== prev.byConversation;
+  const lastChanged = state.lastByMind !== prev.lastByMind;
+  if (!convChanged && !lastChanged) return;
+  dropAsidesWhere((mindId, { ask }) => {
+    const { conversationId, turnId } = ask;
+    if (conversationId === null) return false;
+    if (convChanged) {
+      const current = state.byConversation[conversationId];
+      if (current !== undefined && current.turnId !== turnId) return true;
+    }
+    if (lastChanged) {
+      const last = state.lastByMind[mindId];
+      if (last !== undefined && last.conversationId === conversationId && last.turnId !== turnId) {
+        return true;
+      }
+    }
+    return false;
+  });
+});
+
+useNoteTrails.subscribe((state, prev) => {
+  if (Object.keys(useAside.getState()).length === 0) return;
+  if (state.byTurn === prev.byTurn) return;
+  const addedTurns: Array<{ turnId: string; conversationId: string }> = [];
+  for (const [turnId, trail] of Object.entries(state.byTurn)) {
+    if (!(turnId in prev.byTurn)) {
+      addedTurns.push({ turnId, conversationId: trail.conversationId });
+    }
+  }
+  if (addedTurns.length === 0) return;
+  dropAsidesWhere((_, { ask }) =>
+    addedTurns.some(
+      (each) => each.conversationId === ask.conversationId && each.turnId !== ask.turnId,
+    ),
+  );
+});
 
 export function setLineAside(ask: NoteAsk): void {
   if (ask.turnId === null || ask.conversationId === null) return;

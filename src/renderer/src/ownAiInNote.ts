@@ -14,6 +14,7 @@ import type {
   NoteAnswer,
   NoteChangeApplied,
   NoteCitation,
+  NoteComposedRequest,
   NoteFixRequest,
   NoteHeldEdit,
   NoteMode,
@@ -44,7 +45,8 @@ import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk
 import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
-import { caretOf, selectedForRequest } from "./noteAskSelection";
+import * as missingProgram from "./noteAskMissing";
+import { caretOf, refuseLongSelection, selectedForRequest } from "./noteAskSelection";
 import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
@@ -76,6 +78,7 @@ import {
   patchDiscardedTurn,
   patchEndedTurn,
   patchHeldTurn,
+  restoreRefusalOf,
   turnApplied,
   unappliedWritingChanges,
 } from "./ownAiTurnApply";
@@ -112,6 +115,8 @@ export interface NoteAsked {
   fixAsk?: true;
   /** Structured fix request gated in the core against the actual pairing's reach and walls (#4059). */
   fix?: NoteFixRequest;
+  /** Structured app-composed request built whole in the core (#822). */
+  composed?: NoteComposedRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
   /** Explicit purpose carried from the control that sent the request (#4267). */
@@ -447,59 +452,41 @@ export function useBackgroundAgent(mindId: string): AgentPairing | null {
   const hidden = useHiddenForOwnAi();
   const agents = useNoteAgents(mindId);
   const preferredId = useNoteColumns((state) => state.selectedPairingByMind[mindId] ?? "");
-  if (!hidden) return null;
-  if (preferredId) {
-    const preferred = agents.find((each) => each.id === preferredId);
-    if (preferred) return preferred;
-  }
-  return agents[0] ?? null;
+  return hidden ? missingProgram.preferredAgentFor(agents, preferredId) : null;
 }
 
-export function backgroundAgentNow(mindId: string): AgentPairing | null {
-  if (!hiddenForOwnAiNow()) return null;
-  const agents = noteAgentsNow(mindId);
-  const preferredId = useNoteColumns.getState().selectedPairingByMind[mindId] ?? "";
-  if (preferredId) {
-    const preferred = agents.find((each) => each.id === preferredId);
-    if (preferred) return preferred;
-  }
-  return agents[0] ?? null;
-}
+export const backgroundAgentNow = (mindId: string): AgentPairing | null =>
+  hiddenForOwnAiNow()
+    ? missingProgram.preferredAgentFor(
+        noteAgentsNow(mindId),
+        useNoteColumns.getState().selectedPairingByMind[mindId] ?? "",
+      )
+    : null;
 
 /** The name of the agent the Note's input runs on, or "" when none can run here. */
-export function useNoteAgentName(mindId: string): string {
-  const agent = useBackgroundAgent(mindId);
-  return agent ? nameIn(agent) : "";
-}
+export const useNoteAgentName = (mindId: string): string =>
+  missingProgram.shownAgentName(
+    useBackgroundAgent(mindId),
+    missingProgram.useMissingProgramFor(mindId),
+    nameIn,
+  );
 
 /** Whether the Note shows its input: only the User's own AI asks, and one of its agents can run so. */
-export function useNoteAskShown(mindId: string): boolean {
-  return useBackgroundAgent(mindId) !== null;
-}
+export const useNoteAskShown = (mindId: string): boolean =>
+  missingProgram.useNoteAskShownFor(mindId, useHiddenForOwnAi(), useBackgroundAgent(mindId));
 
-export const noteAskShownNow = (mindId: string): boolean => backgroundAgentNow(mindId) !== null;
+export const noteAskShownNow = (mindId: string): boolean =>
+  backgroundAgentNow(mindId) !== null ||
+  (hiddenForOwnAiNow() && missingProgram.missingPairingNow(mindId) !== null);
 
 /** Active conversation id and live ask state for `mindId`'s background agent. */
-export function useActiveConversation(mindId: string): {
-  pairing: AgentPairing | null;
-  conversationId: string | null;
-  seeded: boolean;
-  ask: NoteAsk | undefined;
-} {
-  const pairing = useBackgroundAgent(mindId);
-  const pairingId = pairing?.id ?? "";
-  const conversationId = useNoteColumns((state) =>
-    pairingId ? (state.activeByPairing[pairingId] ?? null) : null,
+export const useActiveConversation = (mindId: string) =>
+  missingProgram.useActiveConversationState(
+    mindId,
+    useBackgroundAgent(mindId),
+    useNoteColumns,
+    useNoteAsks,
   );
-  const seeded = useNoteColumns((state) => (pairingId ? Boolean(state.seeded[pairingId]) : false));
-  const ask = useNoteAsks((state) =>
-    conversationId !== null
-      ? state.byConversation[conversationId]
-      : ((pairingId ? state.pendingByPairing[pairingId] : undefined) ??
-        state.pendingByPairing[mindId]),
-  );
-  return { pairing, conversationId, seeded, ask };
-}
 
 const EMPTY_NOTE_IDS: ReadonlySet<string> = new Set();
 
@@ -891,7 +878,7 @@ export async function askInNote(
   const purpose = opts.purpose ?? asked.purpose;
   const recordedAsked: NoteAsked =
     purpose !== undefined && asked.purpose === undefined ? { ...asked, purpose } : asked;
-  const agent = backgroundAgentNow(mindId);
+  const agent = backgroundAgentNow(mindId) ?? missingProgram.missingPairingNow(mindId);
   const cols = useNoteColumns.getState();
   const pairingId = opts.pairingId ?? agent?.id;
   const pendingKey = pairingId ?? mindId;
@@ -950,7 +937,7 @@ export async function askInNote(
       mindId,
       words: asked.words,
       clientId,
-      ...(opts.pairingId !== undefined && { pairingId: opts.pairingId }),
+      ...(pairingId !== undefined && { pairingId }),
       ...(purpose !== undefined && { purpose }),
       ...(targetConversationId !== undefined && { conversationId: targetConversationId }),
       ...(opts.intoRunning === true && { intoRunning: true }),
@@ -960,10 +947,12 @@ export async function askInNote(
       ...(asked.caret && !asked.selection && { caret: asked.caret }),
       ...(asked.fixAsk === true && { fixAsk: true }),
       ...(asked.fix !== undefined && { fix: asked.fix }),
+      ...(asked.composed !== undefined && { composed: asked.composed }),
       ...(asked.reviseProposal !== undefined && { reviseProposal: asked.reviseProposal }),
     });
   } catch (error) {
     unsent();
+    if (pairingId !== undefined) void preloadAgentsToAsk(mindId);
     throw error;
   } finally {
     if (startingBlank) startingBlankByPairing.delete(pairingId);
@@ -979,6 +968,7 @@ export async function askInNote(
     return start.kind;
   }
   if (start.kind === "sent") {
+    missingProgram.clearAfterSend(mindId);
     if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
     if (useNoteColumns.getState().activeByPairing[start.pairing.id] !== start.conversationId) {
       selectConversation(start.pairing.id, start.conversationId);
@@ -1041,14 +1031,21 @@ export async function askInNote(
       putPending(pendingKey, null);
   } else putPending(pendingKey, base);
   if (start.kind === "problem") {
-    if (conversationId !== null) {
-      selectConversation(start.pairing.id, conversationId);
-    }
+    if (conversationId !== null) selectConversation(start.pairing.id, conversationId);
+    missingProgram.recordProblemOutcome(
+      mindId,
+      start.problem,
+      start.pairing,
+      conversationId,
+      base,
+      () => preloadAgentsToAsk(mindId),
+    );
     const hasQueuedOrTyped =
       start.hadQueued === true ||
       (useNoteColumns.getState().draftByMind[mindId] ?? "").trim() !== "";
     return hasQueuedOrTyped ? "kept-unsent" : "problem";
   }
+  missingProgram.clearAfterSend(mindId);
   clearRestoredDraft(mindId);
   if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
   if (sending) {
@@ -1087,7 +1084,7 @@ function sendingAsk(
   conversationId: string | null,
   asked: NoteAsked,
 ): NoteAsk | null {
-  const agent = backgroundAgentNow(mindId);
+  const agent = backgroundAgentNow(mindId) ?? missingProgram.missingPairingNow(mindId);
   if (!agent) return null;
   return {
     conversationId,
@@ -1165,11 +1162,20 @@ export async function discardUnsentInNote(
   )?.[0];
   try {
     if (!(await discardInNote(conversationId, turn.id))) return;
+    let retriedRestore = false;
     useUndo.getState().push({
       said: (t) => t("noteColumn.discarded"),
       name: (t) => t("undo.name.discardMessage"),
       undo: async () => {
-        const result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+        let result: Awaited<ReturnType<typeof core.restoreDiscardedInNote>>;
+        try {
+          result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+        } catch (error) {
+          const refusal = restoreRefusalOf(error, retriedRestore);
+          retriedRestore = true;
+          throw new UndoRefused(refusal.reason, null, refusal.keep);
+        }
+        retriedRestore = false;
         if (result === "already-restored") {
           readAgain();
           throw new UndoRefused((t) => t("noteColumn.discarded.alreadyBack"), null);
@@ -1182,6 +1188,7 @@ export async function discardUnsentInNote(
         readAgain();
       },
       redo: async () => {
+        retriedRestore = false;
         await discardInNote(conversationId, turn.id);
       },
     });
@@ -1436,7 +1443,7 @@ export async function allowAndAskAgain(
   fallbackPairingId?: string,
 ): Promise<void> {
   const state = useNoteAsks.getState();
-  const agent = backgroundAgentNow(mindId);
+  const agent = backgroundAgentNow(mindId) ?? missingProgram.missingPairingNow(mindId);
   const ask =
     conversationId !== null
       ? state.byConversation[conversationId]
@@ -1468,9 +1475,10 @@ export async function askFromSelection(
   state: EditorState,
   mindId: string,
   words: string,
+  composed?: NoteComposedRequest,
 ): Promise<"started" | "problem" | "link" | "none" | "busy"> {
   const asks = useNoteAsks.getState();
-  const agent = backgroundAgentNow(mindId);
+  const agent = backgroundAgentNow(mindId) ?? missingProgram.missingPairingNow(mindId);
   const cols = useNoteColumns.getState();
   const activeId = agent ? (cols.activeByPairing[agent.id] ?? null) : null;
   const lastConvId = asks.lastByMind[mindId]?.conversationId;
@@ -1487,21 +1495,28 @@ export async function askFromSelection(
   }
   const selected = selectedForRequest(state);
   if (!selected) return "none";
+  if (refuseLongSelection(selected.quote, useAppStore.getState().reportError)) return "problem";
   // The core sends no request about words selected into a run: a run another window began
   // meanwhile makes it "busy", never "sent".
-  const went = await askInNote(
-    mindId,
-    {
-      words,
-      quote: selected.quote,
-      selection: selected.selection,
-    },
-    {
-      ...(agent && cols.seeded[agent.id] && { conversationId: activeId }),
-      ...(agent && { pairingId: agent.id }),
-    },
-  );
-  return went === "sent" ? "busy" : went === "kept-unsent" ? "problem" : went;
+  try {
+    const went = await askInNote(
+      mindId,
+      {
+        words,
+        quote: selected.quote,
+        selection: selected.selection,
+        ...(composed !== undefined && { composed }),
+      },
+      {
+        ...(agent && cols.seeded[agent.id] && { conversationId: activeId }),
+        ...(agent && { pairingId: agent.id }),
+      },
+    );
+    return went === "sent" ? "busy" : went === "kept-unsent" ? "problem" : went;
+  } catch (error) {
+    useAppStore.getState().reportError(error);
+    return "problem";
+  }
 }
 
 /**
@@ -1575,6 +1590,7 @@ export const clearNoteAsk = (
     !isGoing(ask) &&
     (force || (ask.state !== "failed" && (ask.mindId === "" || ask.mindId === mindId)));
   if (force) {
+    missingProgram.dismissMissingProgramPill(mindId, backgroundAgentNow(mindId) !== null);
     void core.markNoteTurnsSeen({ mindId }).catch(useAppStore.getState().reportError);
   }
   if (conversationId !== null) {

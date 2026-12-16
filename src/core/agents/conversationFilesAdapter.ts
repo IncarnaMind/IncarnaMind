@@ -6,6 +6,18 @@ export interface ConversationFileSyncItem {
   readonly contentKey: string;
   /** Lazy reader invoked only when the file is missing, changed, or modified on disk. */
   readContent(): string;
+  /**
+   * A Folder's own INDEX.txt: rendered after every other file is laid out, from their sizes on
+   * disk keyed by `relPath`, in place of `readContent` (#4392).
+   */
+  listing?(sizes: ReadonlyMap<string, number>): string;
+}
+
+/** Document identity and content version bound to a mirrored relative path (#4392). */
+export interface ConversationFilePathBinding {
+  readonly documentId: string;
+  readonly name: string;
+  readonly contentHash: string;
 }
 
 /** Resolved conversation directory paths and chosen mirrored subfolder name (#4392). */
@@ -13,6 +25,9 @@ export interface ConversationFilesTarget {
   readonly libraryDir: string;
   readonly conversationDir: string;
   readonly realConversationDir: string;
+  readonly bindings?: Readonly<Record<string, ConversationFilePathBinding>>;
+  /** Paths reserved by unrecognized manifest bindings so no new Document reuses them (#4392). */
+  readonly reservedPaths?: readonly string[];
 }
 
 /** Options for idle and total-size eviction of mirrored conversation files (#4392). */
@@ -29,6 +44,8 @@ export interface ConversationFilesEvictOptions {
   readonly isProtected?: (conversationKey: string) => boolean;
   /** Called after a conversation's mirrored files are cleanly removed so core can drop cached plans. */
   readonly onEvicted?: (conversationKey: string) => void;
+  /** When false (switch off), do not log ambiguous unverified folders on sweep (#4392). */
+  readonly logAmbiguousOrphans?: boolean;
 }
 
 /** Default retention bounds for mirrored per-conversation Library files (#4392). */
@@ -56,9 +73,79 @@ export interface ConversationFilesAdapter {
     indexText: string | ((sizes: ReadonlyMap<string, number>) => string),
     libraryDir?: string,
     nowMs?: number,
+    bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
   ): Promise<{ readonly libraryDir: string } | undefined>;
   clear(conversationKey: string): Promise<void>;
   clearAll(): Promise<void>;
   markPendingClear?(conversationKey: string): Promise<void>;
   evict?(options: ConversationFilesEvictOptions): Promise<number>;
+}
+
+/**
+ * Thrown when a mirrored Library folder could not be verified as ours and was left in place (#4392).
+ * Carries `folderPath` separately from `message` so structured logs that record `error.name` never
+ * leak parent paths while UI surfaces can tell the User which folder to check.
+ */
+export class UnverifiedConversationFolderError extends Error {
+  readonly folderPath: string;
+  constructor(folderPath: string) {
+    super("Mirrored Library folder could not be verified or cleared.");
+    this.name = "UnverifiedConversationFolderError";
+    this.folderPath = folderPath;
+  }
+}
+
+/** Collects unique unverified folder paths carried by a clear failure or `AggregateError` (#4392). */
+export function unverifiedFolderPathsOf(error: unknown): string[] {
+  const found = new Set<string>();
+  const collect = (value: unknown): void => {
+    if (value instanceof UnverifiedConversationFolderError && value.folderPath) {
+      found.add(value.folderPath);
+      return;
+    }
+    if (value instanceof AggregateError) {
+      for (const each of value.errors) collect(each);
+    }
+  };
+  collect(error);
+  return [...found];
+}
+
+/** Groups failed conversation clears by pairing and extracts any unverified folder paths (#4392). */
+export function collectFailedClearPaths(
+  failedIds: readonly string[],
+  errors: readonly unknown[],
+  pairingById: ReadonlyMap<string, string>,
+): {
+  readonly failedPairings: string[];
+  readonly failedPathsByPairing: ReadonlyMap<string, readonly string[]>;
+  readonly unverifiedPaths: readonly string[];
+} {
+  const failedPairings: string[] = [];
+  const seenPairings = new Set<string>();
+  const pathsByPairing = new Map<string, Set<string>>();
+  const allUnverified = new Set<string>();
+  for (let i = 0; i < failedIds.length; i += 1) {
+    const id = failedIds[i];
+    const paths = unverifiedFolderPathsOf(errors[i]);
+    for (const path of paths) allUnverified.add(path);
+    const pairingId = id ? pairingById.get(id) : undefined;
+    if (!pairingId) continue;
+    if (!seenPairings.has(pairingId)) {
+      seenPairings.add(pairingId);
+      failedPairings.push(pairingId);
+    }
+    if (paths.length > 0) {
+      let set = pathsByPairing.get(pairingId);
+      if (!set) {
+        set = new Set<string>();
+        pathsByPairing.set(pairingId, set);
+      }
+      for (const path of paths) set.add(path);
+    }
+  }
+  const failedPathsByPairing = new Map<string, readonly string[]>(
+    [...pathsByPairing.entries()].map(([pairingId, set]) => [pairingId, [...set]]),
+  );
+  return { failedPairings, failedPathsByPairing, unverifiedPaths: [...allUnverified] };
 }

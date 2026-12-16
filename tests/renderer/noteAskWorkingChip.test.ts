@@ -822,6 +822,30 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
       expect(stopBtn?.disabled).toBe(false);
       expect(stopBtn?.getAttribute("data-stopping")).toBeNull();
       expect(pill?.getAttribute("data-stopping")).toBeNull();
+
+      // Stopping again and receiving a "stopped" event that keeps the ask in byConversation (wrote
+      // before Stop) clears stopping (fails if event.state === "working" is removed from shouldKeepStopping).
+      await act(async () => {
+        stopBtn?.click();
+      });
+      expect(useNoteAsks.getState().byConversation["conv-stop-ui"]?.stopping).toBe(true);
+      expect(
+        mount.querySelector('[data-testid="note-ask-pill"]')?.getAttribute("data-stopping"),
+      ).toBe("");
+      await act(async () => {
+        emitBridge("agents.noteTurn", {
+          ...baseTurnEvent,
+          state: "stopped",
+          turnId: "turn-next",
+          doing: null,
+          applied: [{ mindId: NOTE_A.id, title: NOTE_A.title, added: 1, removed: 0, tables: 0 }],
+        });
+      });
+      expect(useNoteAsks.getState().byConversation["conv-stop-ui"]?.state).toBe("stopped");
+      expect(useNoteAsks.getState().byConversation["conv-stop-ui"]?.stopping).toBeUndefined();
+      expect(
+        mount.querySelector('[data-testid="note-ask-pill"]')?.getAttribute("data-stopping") ?? null,
+      ).toBeNull();
     });
   }
 });

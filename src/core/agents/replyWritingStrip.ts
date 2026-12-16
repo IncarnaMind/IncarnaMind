@@ -188,11 +188,15 @@ export function stripWrittenSegments(
   }
 
   const nextProseAfter: (string | null)[] = new Array(nonEmpty.length).fill(null);
+  const nextWritingAfter: (string | null)[] = new Array(nonEmpty.length).fill(null);
   let upcomingProse: string | null = null;
+  let upcomingWriting: string | null = null;
   for (let i = nonEmpty.length - 1; i >= 0; i -= 1) {
     nextProseAfter[i] = upcomingProse;
+    nextWritingAfter[i] = upcomingWriting;
     const seg = nonEmpty[i];
     if (seg?.kind === "prose") upcomingProse = seg.text;
+    else if (seg?.kind === "writing") upcomingWriting = seg.text;
   }
 
   const nextNonWs = buildNextNonWs(raw);
@@ -204,7 +208,19 @@ export function stripWrittenSegments(
     if (!seg) continue;
     if (seg.kind === "prose") {
       const found = findSubstringFrom(seg.text, raw, pos, nextNonWs, stats);
-      if (found !== -1) pos = found + seg.text.length;
+      if (found !== -1) {
+        const nextPos = found + seg.text.length;
+        // In a last-part-only final reply whose writing starts with the same sentence just said,
+        // advancing past the prose match would skip the only copy of the writing (#4392).
+        const nextWriting = nextWritingAfter[i] ?? null;
+        if (
+          nextWriting === null ||
+          findSubstringFrom(nextWriting, raw, nextPos, nextNonWs, stats) !== -1 ||
+          findSubstringFrom(nextWriting, raw, pos, nextNonWs, stats) === -1
+        ) {
+          pos = nextPos;
+        }
+      }
       continue;
     }
     const nextProse = nextProseAfter[i] ?? null;

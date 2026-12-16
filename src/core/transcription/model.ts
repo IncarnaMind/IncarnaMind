@@ -28,6 +28,7 @@ import {
 } from "../embedding/download";
 import type { ModelSources } from "../embedding/modelSources";
 import { QWEN3_ASR, STREAMING_TRANSDUCER } from "./sherpa";
+import { transcriptionThreads } from "./speechRecovery";
 
 /** A model's files and where they come from. */
 export interface SpeechModelFiles {
@@ -206,8 +207,7 @@ export function transcriptionModelFiles(
     engine: definition.engine,
     files: filesOf(definition),
     vad: join(dataDir, "models", SILERO_VAD.folder, SILERO_VAD.file),
-    // Leaves cores for the app, the capture and the rest of the computer.
-    threads: Math.max(1, Math.min(4, availableParallelism() - 2)),
+    threads: transcriptionThreads(availableParallelism()),
     ...(definition.live && {
       live: { engine: definition.live.engine, files: filesOf(definition.live) },
     }),

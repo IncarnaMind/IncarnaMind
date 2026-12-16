@@ -468,8 +468,10 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
       await decodeEntered;
       await core.resumeMeeting(meeting.id);
 
+      const beforeResume =
+        (await core.listMeetings()).find((each) => each.id === meeting.id)?.transcript?.lines ?? 0;
       record(4 * SECOND, ["microphone", "system"]);
-      await until(core, meeting.id, (t) => t.lines >= 4);
+      await until(core, meeting.id, (t) => t.lines >= Math.max(4, beforeResume + 2));
 
       const secondPress = await press(core, meeting, "answer");
       expectFourNamedTurns(calls.at(-1)?.prompt ?? "", [
