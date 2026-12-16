@@ -3,6 +3,7 @@ import type { OwnAiEnd } from "../adapters";
 import type { NoteTurnEvent } from "../api";
 import type { OwnAiProgress } from "./ownAiProgress";
 import {
+  attachInFlightLanding,
   awaitLandingsBeforeToolCall,
   type ClearLandingsMode,
   createInFlightLanding,
@@ -11,7 +12,7 @@ import {
   type PendingTurnEnd,
   reconcileAndClearLandings,
 } from "./replyWritingDrain";
-import { finalizeWritingTurn, recordLandedVersion } from "./replyWritingReply";
+import { finalizeWritingTurn } from "./replyWritingReply";
 import {
   appendProseSegment,
   applyReplyWritingDelta,
@@ -28,12 +29,16 @@ import {
   type ReplyWritingHears,
   type ReplyWritingStart,
   type ReplyWritingTurn,
-  recordLandingFailure,
   type TurnReplyWritingState,
 } from "./replyWritingTypes";
 import type { DraftTargetResolver, StreamedDrafts } from "./streamedDrafts";
 
-export { LANDING_DRAIN_MS, type PendingTurnEnd, trackPendingTurnEnd } from "./replyWritingDrain";
+export {
+  LANDING_DRAIN_MS,
+  type PendingTurnEnd,
+  RECONCILE_SETTLE_MS,
+  trackPendingTurnEnd,
+} from "./replyWritingDrain";
 export { hasNonWhitespace } from "./replyWritingText";
 export {
   isNewerVersionWriteCall,
@@ -100,48 +105,26 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     try {
       landingPromise = entry.land(fullText, {
         signal: record.cancel.signal,
-        markHandover: () => {
+        markHandover: (onReconcileTimeout) => {
           record.handedToEditor = true;
+          record.onReconcileTimeout = onReconcileTimeout;
         },
       });
     } finally {
       landingFor = prevLandingFor;
     }
-    const landing = landingPromise
-      .then((landed) => {
-        if (landed) {
-          record.landed = true;
-          recordLandedVersion(state, entry, landed);
-        }
-      })
-      .catch((error: unknown) => {
-        if (record.cancel.signal.aborted) {
-          deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
-          return;
-        }
-        deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
-        recordLandingFailure({
-          state,
-          segment: entry.segment,
-          trimmed,
-          endedTurn,
-          stopped: deps.isStopped(),
-          keepStoppedText: !deps.isLost?.(),
-          error,
-          t: deps.t,
-          onLandError: deps.onLandError,
-        });
-      })
-      .finally(() => {
-        record.settled = true;
-        state.inFlight.delete(landing);
-        allInFlight.delete(record);
-        record.wakeWaiters();
-      });
-    record.promise = landing;
-    state.inFlight.add(landing);
-    allInFlight.add(record);
-    return landing;
+    return attachInFlightLanding({
+      record,
+      entry,
+      state,
+      allInFlight,
+      landingPromise,
+      clearDraft: () => deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId),
+      isStopped: deps.isStopped,
+      keepStoppedText: () => !deps.isLost?.(),
+      t: deps.t,
+      onLandError: deps.onLandError,
+    });
   };
 
   const discardAll = (): void => {

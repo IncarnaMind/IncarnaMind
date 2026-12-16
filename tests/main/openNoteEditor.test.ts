@@ -492,4 +492,60 @@ describe("createOpenNoteEditor multi-window guard and timeout handling (#3839)",
     abort.abort();
     expect(await pending).toEqual({ open: true, busy: true });
   });
+
+  // protects=when a second window opens the Note after prepareWrite and closes during the pre-accept check (both with switch off / no AbortSignal and with AbortSignal), acceptInEditor lets Window 1's accept go through instead of refusing as changed (#4392); fails_when=closing late window is treated as changed or busy
+  it.each([false, true] as const)(
+    "lets accept go through when a window that opened the Note after prepareWrite closes during the pre-accept check (withSignal=%s)",
+    async (withSignal) => {
+      const { createOpenNoteEditor } = await import("../../src/main/openNoteEditor");
+      let win2Open = false;
+      const win1 = fakeWindow((req) => {
+        if (req.kind === "prepare")
+          return { kind: "prepare", callId: req.callId, open: true, busy: false, token: "tok-go" };
+        if (req.kind === "accept") return { kind: "accept", callId: req.callId, result: "applied" };
+        if (req.kind === "verify") return { kind: "verify", callId: req.callId, ok: true };
+        return null;
+      });
+      const win2 = fakeWindow((req) => {
+        if (req.kind === "prepare") {
+          if (!win2Open) return { kind: "prepare", callId: req.callId, open: false };
+          // Window opened the Note after prepareWrite, then closes before answering the pre-accept check.
+          queueMicrotask(() => win2.close());
+          return null;
+        }
+        return null;
+      });
+      focusedWindow = win1.window;
+      const editor = createOpenNoteEditor({
+        windows: () => [win1.window, win2.window],
+        trusted: () => true,
+        log,
+      });
+
+      const prep = await editor.prepareWrite("mind-late-close");
+      expect(prep).toEqual({ open: true, busy: false, token: "tok-go" });
+
+      win2Open = true;
+      const abort = withSignal ? new AbortController() : undefined;
+      const outcome = await editor.acceptInEditor(
+        {
+          mindId: "mind-late-close",
+          request: "req-late-close",
+          token: "tok-go",
+          stateVector: new Uint8Array([0]),
+          changed: 1,
+          added: 0,
+          tables: 0,
+        },
+        abort?.signal,
+      );
+      expect(outcome).toBe("applied");
+      expect(win1.requests.some((req) => req.kind === "accept")).toBe(true);
+      expect(win1.requests.some((req) => req.kind === "cancel")).toBe(false);
+      expect(log.warn).toHaveBeenCalledWith(
+        "openNoteEditor.windowGone",
+        expect.objectContaining({ kind: "prepare", mindId: "mind-late-close" }),
+      );
+    },
+  );
 });

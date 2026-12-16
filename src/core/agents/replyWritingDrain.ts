@@ -1,14 +1,24 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { AgentRefusedError, StoppedCall } from "./refusals";
-import type {
-  ActiveReplyWriting,
-  InFlightLanding,
-  ReplyWritingTurn,
-  TurnReplyWritingState,
+import { recordLandedVersion } from "./replyWritingReply";
+import {
+  type ActiveReplyWriting,
+  type InFlightLanding,
+  type ReplyWritingLandResult,
+  type ReplyWritingTurn,
+  recordLandingFailure,
+  type TurnReplyWritingState,
 } from "./replyWritingTypes";
 
 /** Upper bound on draining pending reply-stream landings when a run ends or a Tool call waits (#4392). */
 export const LANDING_DRAIN_MS = 8_000;
+
+/**
+ * Core upper bound on reconciling an aborted landing already handed to an open editor (#4392).
+ * Sits above Electron's 2 s cancel settle so responsive adapters answer first, while bounding a
+ * never-settling editor adapter inside the core.
+ */
+export const RECONCILE_SETTLE_MS = 3_000;
 
 /** Pending queued-turn completion registered while its reply writing finishes landing (#4392). */
 export interface PendingTurnEnd {
@@ -67,6 +77,53 @@ export function createInFlightLanding<TTurn extends ReplyWritingTurn>(
     waitDone,
     wakeWaiters,
   };
+}
+
+/** Attaches landing settlement, error recording, and cleanup to an `InFlightLanding` record (#4392). */
+export function attachInFlightLanding<TTurn extends ReplyWritingTurn>(opts: {
+  record: InFlightLanding<TTurn>;
+  entry: ActiveReplyWriting<TTurn>;
+  state: TurnReplyWritingState;
+  allInFlight: Set<InFlightLanding<TTurn>>;
+  landingPromise: Promise<ReplyWritingLandResult | null>;
+  clearDraft(): void;
+  isStopped(): boolean;
+  keepStoppedText(): boolean;
+  t(key: MessageKey, params?: MessageParams): string;
+  onLandError(error: unknown): void;
+}): Promise<void> {
+  const { record, entry, state, allInFlight } = opts;
+  const landing = opts.landingPromise
+    .then((landed) => {
+      if (record.reconciled || !landed) return;
+      record.landed = true;
+      recordLandedVersion(state, entry, landed);
+    })
+    .catch((error: unknown) => {
+      opts.clearDraft();
+      if (record.reconciled || record.cancel.signal.aborted) return;
+      recordLandingFailure({
+        state,
+        segment: entry.segment,
+        trimmed: record.trimmed,
+        endedTurn: record.endedTurn,
+        stopped: opts.isStopped(),
+        keepStoppedText: opts.keepStoppedText(),
+        error,
+        t: opts.t,
+        onLandError: opts.onLandError,
+      });
+    })
+    .finally(() => {
+      record.settled = true;
+      state.inFlight.delete(landing);
+      allInFlight.delete(record);
+      record.wakeWaiters();
+    });
+  record.promise = landing;
+  state.inFlight.add(landing);
+  allInFlight.add(record);
+  return landing;
 }
 
 /** Races `work` against `limitMs` and `signal` abort, cleaning up timers and listeners. */
@@ -146,6 +203,7 @@ export async function reconcileAndClearLandings<TTurn extends ReplyWritingTurn>(
   clearDraft: (mindId: string, callId: string) => void,
   resolveMode: () => ClearLandingsMode,
   fallbackNotice: () => string,
+  reconcileLimitMs = RECONCILE_SETTLE_MS,
 ): Promise<boolean> {
   const records = [...new Set([...allInFlight, ...reconciling])];
   if (records.length === 0) return true;
@@ -161,7 +219,21 @@ export async function reconcileAndClearLandings<TTurn extends ReplyWritingTurn>(
   }
   try {
     if (handovers.length > 0) {
-      await Promise.all(handovers.map((record) => record.promise));
+      await raceWithDeadline(
+        Promise.all(handovers.map((record) => record.promise)).then(() => undefined),
+        undefined,
+        reconcileLimitMs,
+      );
+      const triggered: InFlightLanding<TTurn>[] = [];
+      for (const record of handovers) {
+        if (!record.settled && record.onReconcileTimeout) {
+          record.onReconcileTimeout();
+          triggered.push(record);
+        }
+      }
+      if (triggered.length > 0) {
+        await Promise.all(triggered.map((record) => record.promise));
+      }
     }
   } finally {
     for (const record of handovers) reconciling.delete(record);
