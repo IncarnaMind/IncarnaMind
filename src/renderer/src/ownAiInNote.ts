@@ -68,6 +68,7 @@ import {
   useNoteConversations,
 } from "./noteConversations";
 import { useNotices } from "./notices";
+import { createBlankSendTracker } from "./ownAiBlankSend";
 import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
 import { markStoppingAsks, shouldKeepStopping } from "./ownAiStopState";
 import {
@@ -742,19 +743,7 @@ function heard(event: NoteTurnEvent): void {
     asked: keptAsked,
   };
   putConversation(event.conversationId, nextAsk);
-  const blank =
-    event.state === "working"
-      ? [...startingBlanks].find(
-          (each) =>
-            each.pairingId === event.pairingId &&
-            each.mindId === event.mindId &&
-            each.adoptedConversationId === null &&
-            !each.knownConversationIds.has(event.conversationId) &&
-            (event.askedIn === null || event.askedIn === clientId),
-        )
-      : undefined;
-  if (blank) {
-    blank.adoptedConversationId = event.conversationId;
+  if (blankSends.adopt(event, clientId)) {
     selectConversation(event.pairingId, event.conversationId);
     if (useNoteAsks.getState().pendingByPairing[event.pairingId]?.turnId === null) {
       putPending(event.pairingId, null);
@@ -788,6 +777,7 @@ function heard(event: NoteTurnEvent): void {
   const cols = useNoteColumns.getState();
   if (
     !was &&
+    !blankSends.hasInFlight(event.pairingId) &&
     (cols.activeByPairing[event.pairingId] ?? null) === null &&
     cols.adoptFirstByPairing[event.pairingId] &&
     !cols.draftByMind[event.mindId]?.trim()
@@ -868,15 +858,7 @@ export interface AskInNoteOptions {
   onTurn?: (info: { conversationId: string; turnId: string; status: "queued" | "working" }) => void;
 }
 
-interface StartingBlank {
-  pairingId: string;
-  mindId: string;
-  knownConversationIds: ReadonlySet<string>;
-  adoptedConversationId: string | null;
-}
-
-/** Blank Sends in flight, matched by Note, pairing, window, and fresh conversation id (#4113). */
-const startingBlanks = new Set<StartingBlank>();
+const blankSends = createBlankSendTracker();
 
 /**
  * Sends a request typed at the Note's foot. "sent": a request of the conversation runs, and this
@@ -922,18 +904,15 @@ export async function askInNote(
     if (typeof targetConversationId === "string") putConversation(targetConversationId, sending);
     else putPending(pendingKey, sending);
   }
-  const startingBlank: StartingBlank | null =
+  const knownIds =
     targetConversationId === null && !opts.intoRunning && pairingId !== undefined
-      ? {
-          pairingId,
-          mindId,
-          knownConversationIds: new Set([
-            ...Object.keys(useNoteAsks.getState().byConversation),
-            ...useNoteConversations.getState().list.map((each) => each.id),
-          ]),
-          adoptedConversationId: null,
-        }
+      ? new Set([
+          ...Object.keys(useNoteAsks.getState().byConversation),
+          ...useNoteConversations.getState().list.map((each) => each.id),
+        ])
       : null;
+  const startingBlank =
+    knownIds && pairingId !== undefined ? blankSends.start(pairingId, mindId, knownIds) : null;
   const unsent = (clearWorking = false) => {
     if (!sending) return;
     if (typeof targetConversationId === "string") {
@@ -959,7 +938,6 @@ export async function askInNote(
       }
     }
   };
-  if (startingBlank) startingBlanks.add(startingBlank);
   let start: Awaited<ReturnType<typeof core.askInNote>>;
   try {
     start = await core.askInNote({
@@ -984,7 +962,7 @@ export async function askInNote(
     if (pairingId !== undefined) void preloadAgentsToAsk(mindId);
     throw error;
   } finally {
-    if (startingBlank) startingBlanks.delete(startingBlank);
+    blankSends.finish(startingBlank);
   }
   if (start.kind === "link") unsent(true);
   else if (start.kind === "busy" || start.kind === "sent") unsent();

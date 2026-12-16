@@ -2492,6 +2492,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       preflightSettled = true;
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
       if (askedIn() === null) askers.delete(turnId);
+      const idle = !running.has(conversation.id) && !preflighting.has(conversation.id);
       endTurn(
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId },
         { state: "stopped", problem: null },
@@ -2507,9 +2508,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           : undefined,
         undefined,
         undefined,
-        !running.has(conversation.id),
+        idle,
       );
-      if (!running.has(conversation.id)) nextHeld(conversation.id);
+      if (idle) nextHeld(conversation.id);
       return { kind: "started", pairing, conversationId: conversation.id, turnId, model: null };
     };
 
@@ -2777,9 +2778,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
       if (stopped.signal.aborted) run.stop.abort();
       else
-        flushDeferredSendNow(held.get(conversation.id) ?? [], (each) =>
-          deliverHeldToRun(conversation.id, each, run),
-        );
+        flushDeferredSendNow(held.get(conversation.id) ?? [], (each) => {
+          try {
+            deliverHeldToRun(conversation.id, each, run);
+          } catch (error) {
+            delete each.sendNowOnStart;
+            options.log.warn("agents.ownAiConversation.deferredSendNowFailed", {
+              turnId: each.turnId,
+              error: error instanceof Error ? error.name : "unknown",
+            });
+          }
+        });
       options.changed?.(conversation.id);
       const outside = options.noteScopeOutside?.(pairing.id, mindId);
       return noteStartResult(

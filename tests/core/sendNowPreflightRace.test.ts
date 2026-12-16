@@ -60,6 +60,7 @@ describe("Note conversation preflight concurrency (#4113)", () => {
   async function setup(options: {
     status: () => Promise<OwnAiStatus>;
     run: (request: RunRequest) => Promise<RunEnd>;
+    preflightFresh?: () => Promise<boolean>;
   }) {
     const runs: RunRequest[] = [];
     const activeRuns = new Set<string>();
@@ -67,6 +68,7 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     const ownAi: OwnAiRunner = {
       installed: async () => true,
       status: options.status,
+      ...(options.preflightFresh && { preflightFresh: options.preflightFresh }),
       choosesModes: () => false,
       purge: async () => true,
       run: async (request) => {
@@ -304,6 +306,147 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       expect((await env.core.noteConversation(convId)).map(recordOf)).toEqual([
         ["first request", "", "unsent"],
         ["urgent follow-up", "", "unsent"],
+      ]);
+    } finally {
+      await env.shutdown();
+    }
+  });
+
+  // protects=stopping Turn 1 during paused preflight and immediately sending Turn 2 on the same conversation never lets Turn 1's late unwind overwrite or clobber Turn 2 (#4113); fails_when=Turn 1's stopPreflight overwrites Turn 2's live preflight or emits a stale stopped end over it
+  it("keeps a second Send clean when Turn 1 is stopped during paused preflight and unwinds after Turn 2 enters preflight", async () => {
+    const preflight1 = gate();
+    const preflight2 = gate();
+    let statusCalls = 0;
+    const env = await setup({
+      status: async () => {
+        statusCalls += 1;
+        const current = statusCalls === 1 ? preflight1 : preflight2;
+        current.reached();
+        await current.shut;
+        return { kind: "ready" };
+      },
+      run: async (request) => ({ kind: "finished", reply: `Reply: ${askedIn(request)}` }),
+    });
+    try {
+      const turn1Promise = env.core.askInNote({ mindId: env.mindId, words: "first request" });
+      await preflight1.at;
+      const convId = (await env.core.noteConversations())[0]?.id ?? "";
+      expect(convId).toBeTruthy();
+
+      await env.core.stopInNote(convId);
+      const turn2Promise = env.core.askInNote({
+        mindId: env.mindId,
+        conversationId: convId,
+        words: "second request after stop",
+      });
+      await preflight2.at;
+
+      // Turn 1 finishes unwinding while Turn 2 is actively preflighting on the same conversation.
+      preflight1.open();
+      await turn1Promise;
+      expect(env.runs).toHaveLength(0);
+
+      // Now release Turn 2's preflight: only Turn 2 runs and lands cleanly.
+      preflight2.open();
+      await expect(turn2Promise).resolves.toMatchObject({
+        kind: "started",
+        conversationId: convId,
+      });
+      await expect
+        .poll(async () => (await env.core.noteConversation(convId)).map(recordOf))
+        .toEqual([
+          ["first request", "", "stopped"],
+          ["second request after stop", "Reply: second request after stop", "landed"],
+        ]);
+      expect(env.runs.map(askedIn)).toEqual(["second request after stop"]);
+      expect(env.maxConcurrent()).toBe(1);
+    } finally {
+      await env.shutdown();
+    }
+  });
+
+  // protects=two Notes sharing one program isolate preflight, Send now, and Stop per conversation without cross-talk (#4113); fails_when=stopping Note A aborts Note B's preflight or Note B's deferred Send now starts two runs on Note B
+  it("isolates preflight, Send now, and Stop across two Notes on the same program", async () => {
+    const noteBPreflight = gate();
+    const noteARun = gate();
+    const noteBRun = gate();
+    const receivedByConversation = new Map<string, { id: string; prompt: string }[]>();
+    let statusCalls = 0;
+    const env = await setup({
+      preflightFresh: async () => false,
+      status: async () => {
+        statusCalls += 1;
+        if (statusCalls === 1) return { kind: "ready" };
+        noteBPreflight.reached();
+        await noteBPreflight.shut;
+        return { kind: "ready" };
+      },
+      run: async (request) => {
+        const asked = askedIn(request);
+        const sent = meanwhileOf(request);
+        if (asked === "note A run") {
+          noteARun.reached();
+          await noteARun.shut;
+          return { kind: "finished", reply: request.signal.aborted ? "" : "Done A." };
+        }
+        noteBRun.reached();
+        await noteBRun.shut;
+        receivedByConversation.set(asked, [...sent]);
+        const [next] = sent;
+        if (next) request.progress?.({ kind: "taken", id: next.id });
+        return { kind: "finished", reply: "Done B follow-up." };
+      },
+    });
+    try {
+      const { id: mindB } = await env.core.createMind({ title: "Second note" });
+      // Note A starts running on the shared pairing.
+      const startA = await env.core.askInNote({ mindId: env.mindId, words: "note A run" });
+      expect(startA).toMatchObject({ kind: "started" });
+      const convA = convOf(startA);
+      await noteARun.at;
+
+      // Note B enters paused preflight on its own blank conversation on the same pairing.
+      const startBPromise = env.core.askInNote({
+        mindId: mindB,
+        conversationId: null,
+        words: "note B first",
+      });
+      await noteBPreflight.at;
+
+      // Queue a follow-up on Note B while Note B is preflighting and press Send now: must defer, not start.
+      const followB = await env.core.askInNote({
+        mindId: mindB,
+        words: "note B urgent",
+      });
+      expect(followB).toMatchObject({ kind: "sent" });
+      const convB = convOf(followB);
+      expect(convB).not.toBe(convA);
+      await env.core.sendNowInNote(convB, idOf(followB));
+      expect(env.runs.map(askedIn)).toEqual(["note A run"]);
+
+      // Stopping Note A stops only convA; Note B's preflight stays alive and starts cleanly once released.
+      await env.core.stopInNote(convA);
+      noteARun.open();
+      noteBPreflight.open();
+      await expect(startBPromise).resolves.toMatchObject({
+        kind: "started",
+        conversationId: convB,
+      });
+      await noteBRun.at;
+      noteBRun.open();
+
+      await expect
+        .poll(async () => (await env.core.noteConversation(convA)).map(recordOf))
+        .toEqual([["note A run", "", "stopped"]]);
+      await expect
+        .poll(async () => (await env.core.noteConversation(convB)).map(recordOf))
+        .toEqual([
+          ["note B first", "", "landed"],
+          ["note B urgent", "Done B follow-up.", "landed"],
+        ]);
+      expect(env.runs.map(askedIn)).toEqual(["note A run", "note B first"]);
+      expect(receivedByConversation.get("note B first")?.map((each) => each.id)).toEqual([
+        idOf(followB),
       ]);
     } finally {
       await env.shutdown();

@@ -1538,6 +1538,54 @@ describe("a change made while the request runs (#3885)", () => {
       expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
       expect(ask("conv-A")?.state).toBe("working");
       expect(ask("conv-A")?.reply).toBe("Note A keeps running");
+
+      // 6. Even when adoptFirstByPairing is on (e.g. a second window opened with zero conversations)
+      // and Note B is closed/not visible, a brand-new conversation started on Note A while Note B's
+      // blank Send is in flight must NOT hijack activeByPairing away from Note B.
+      useNoteColumns.setState((state) => ({
+        activeByPairing: { ...state.activeByPairing, [claude.id]: null },
+        adoptFirstByPairing: { ...state.adoptFirstByPairing, [claude.id]: true },
+        draftByMind: { ...state.draftByMind, "mind-A": "" },
+      }));
+      let resolveAdopt!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveAdopt = resolve;
+        });
+      const pendingAdopt = askInNote(
+        "mind-B",
+        { words: "Blank Send with adoptFirst on", quote: "", selection: null },
+        { conversationId: null, pairingId: claude.id },
+      );
+      tell(
+        event({
+          conversationId: "conv-A-fresh",
+          mindId: "mind-A",
+          turnId: "t-A-fresh",
+          pairingId: claude.id,
+          state: "working",
+        }),
+      );
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+      tell(
+        event({
+          conversationId: "conv-B-fresh",
+          mindId: "mind-B",
+          turnId: "t-B-fresh",
+          pairingId: claude.id,
+          state: "working",
+        }),
+      );
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBe("conv-B-fresh");
+      resolveAdopt({
+        kind: "started",
+        pairing: claude,
+        conversationId: "conv-B-fresh",
+        turnId: "t-B-fresh",
+      });
+      await pendingAdopt;
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBe("conv-B-fresh");
+      expect(ask("conv-A-fresh")?.state).toBe("working");
     } finally {
       bridge.askInNote = originalAsk;
     }
