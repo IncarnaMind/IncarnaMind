@@ -114,7 +114,7 @@ export function conversationFilesInstructionsOf(
           "Change a Note only through IncarnaMind's Tools (`read_mind`, `propose_changes`, `create_mind`).",
         ]
       : [
-          `The User's reachable Documents and other Notes are plain text copies in \`${dir}/\` inside your current working folder; read \`${indexRel}\` first for the full list, sizes, and any unshared or not-ready Documents.`,
+          `The User's reachable Documents and other Notes are plain text copies in \`${dir}/\` inside your current working folder; read \`${indexRel}\` first for the full list, sizes, and any unshared or not-ready Documents; in a large Library it lists Folders, each with its own \`INDEX.txt\`.`,
           `Read the User's Documents and other Notes from those files directly. Change a Note only through IncarnaMind's Tools (\`read_mind\`, \`propose_changes\`, \`create_mind\`); editing files in \`${dir}/\` does not change the Library.`,
         ]),
     "Write into or change a Note only when the request asks for text to be written or changed there (a summary, draft, report, brief, outline, rewrite, or edit). Answer every other request in the conversation and change no Note.",

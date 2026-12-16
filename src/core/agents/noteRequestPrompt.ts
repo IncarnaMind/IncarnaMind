@@ -181,11 +181,16 @@ const unreadLines = (folder: AgentNoteFolderParts | null): string[] =>
     : folderLines({ ...folder, whole: undefined, tooMuch: undefined });
 
 /**
- * Cheap trigger deciding whether to attach an offered whole-Note check task on turn 1 when the AI
- * has no sealed background Check (#4213). The model always decides whether the User actually wants
- * a whole-Note fact check; non-matching or partial/recheck/negative requests skip attaching.
+ * Cheap trigger deciding whether a Note-conversation request asks for a whole-Note check (#4213,
+ * #4036). By default (`allowRecheck` off), recheck words ("again", "重新") are excluded because
+ * turn-1 preloading draws only waiting sentences; callers that only need to recognise a whole-Note
+ * Check request pass `{ allowRecheck: true }`.
  */
-export function looksLikeWholeNoteCheck(request: string): boolean {
+export function looksLikeWholeNoteCheck(
+  request: string,
+  options?: { readonly allowRecheck?: boolean },
+): boolean {
+  const allowRecheck = options?.allowRecheck === true;
   const trimmed = request.trim();
   if (trimmed === "" || trimmed.length > 260) return false;
   const enEdit =
@@ -198,7 +203,7 @@ export function looksLikeWholeNoteCheck(request: string): boolean {
   if (
     enCheck.test(trimmed) &&
     !enEdit.test(trimmed) &&
-    !enRecheck.test(trimmed) &&
+    (allowRecheck || !enRecheck.test(trimmed)) &&
     !enNonFact.test(trimmed)
   ) {
     return true;
@@ -211,7 +216,7 @@ export function looksLikeWholeNoteCheck(request: string): boolean {
   if (
     zhCheck.test(trimmed) &&
     !zhEdit.test(trimmed) &&
-    !zhRecheck.test(trimmed) &&
+    (allowRecheck || !zhRecheck.test(trimmed)) &&
     !zhNonFact.test(trimmed)
   ) {
     return true;
