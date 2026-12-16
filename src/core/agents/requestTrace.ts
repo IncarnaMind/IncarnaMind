@@ -1,7 +1,8 @@
 import type { Logger, OwnAiClient } from "../adapters";
 import type { AgentClientId } from "../api";
-import { redactSecrets } from "../redact";
+import { LOG_PROGRAM_KINDS, logMode, logOutcome, logStepName } from "./requestTraceNames";
 
+export { LOG_PROGRAM_KINDS };
 export const MAX_TRACE_DATA_BYTES = 1_000_000;
 
 export interface RequestTraceEvent {
@@ -27,14 +28,12 @@ export interface RequestTraceChannel {
   current(): RequestTrace | undefined;
   forRequest(id: string): RequestTrace;
   protect(secret: string): void;
+  /** True when a per-request JSONL trace store is active; false when logging timing lines only. */
+  readonly recording?: boolean;
 }
 
 type Activity = "tool" | "program" | "ask" | "waiting";
 type FinishStep = (ok: boolean, result?: unknown) => void;
-
-function nameOf(value: string, secrets: readonly string[]) {
-  return /^[A-Za-z][A-Za-z0-9_.:-]{0,95}$/.test(value) ? redactSecrets(value, secrets) : "unknown";
-}
 
 function sizeOf(value: unknown) {
   try {
@@ -59,7 +58,7 @@ function createRequestTrace({
   checkPairingId,
 }: {
   log: Logger;
-  store: RequestTraceStore;
+  store?: RequestTraceStore;
   conversationId: string;
   requestId: string;
   program: OwnAiClient;
@@ -67,13 +66,14 @@ function createRequestTrace({
   secrets: readonly string[];
   checkPairingId?: string;
 }) {
-  const write = store.open(conversationId, requestId, secrets, checkPairingId);
+  const write = store?.open(conversationId, requestId, secrets, checkPairingId);
   const fields = { conversationId, requestId, program };
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   let ended = false;
   const record = (event: string, data?: unknown, run?: number) => {
-    if (!ended) write({ at: new Date().toISOString(), elapsedMs: elapsed(), event, run, data });
+    if (!ended && write)
+      write({ at: new Date().toISOString(), elapsedMs: elapsed(), event, run, data });
   };
   let cursor = 0;
   const active = { tool: 0, program: 0, ask: 0 };
@@ -96,6 +96,7 @@ function createRequestTrace({
   let asks = 0;
   let modelRequests = 0;
   const pending = new Set<FinishStep>();
+  const failedToolNames = new Map<string, Set<() => void>>();
 
   function firstTool(atMs: number) {
     if (firstToolMs !== undefined) return;
@@ -116,23 +117,38 @@ function createRequestTrace({
     const id = kind === "tool" ? ++toolCalls : kind === "ask" ? ++asks : ++programSteps;
     if (kind === "tool") firstTool(atMs);
     record(`${kind}.start`, { id, name, input }, run);
+    let markedFailed = false;
+    const markFailed = () => {
+      markedFailed = true;
+    };
+    if (kind === "tool") {
+      const set = failedToolNames.get(name) ?? new Set<() => void>();
+      set.add(markFailed);
+      failedToolNames.set(name, set);
+    }
     const finish: FinishStep = (ok, result) => {
       if (!pending.delete(finish)) return;
+      if (kind === "tool") {
+        const set = failedToolNames.get(name);
+        set?.delete(markFailed);
+        if (set?.size === 0) failedToolNames.delete(name);
+      }
       const end = elapsed();
       advance(end);
       active[kind] -= 1;
       const durationMs = end - atMs;
       const resultBytes = sizeOf(result);
-      record(`${kind}.end`, { id, name, ok, durationMs, resultBytes, result }, run);
+      const stepOk = ok && !markedFailed;
+      record(`${kind}.end`, { id, name, ok: stepOk, durationMs, resultBytes, result }, run);
       log.info(`request.${kind}`, {
         ...fields,
-        name: nameOf(name, secrets),
+        name: logStepName(kind, name),
         run,
         step: id,
         atMs,
         durationMs,
         resultBytes,
-        outcome: ok ? "ok" : "failed",
+        outcome: stepOk ? "ok" : "failed",
       });
     };
     pending.add(finish);
@@ -142,15 +158,19 @@ function createRequestTrace({
   const noteMode = (reported: string) => {
     if (reported === mode || ended) return;
     mode = reported;
-    log.info("request.mode", { ...fields, mode: nameOf(mode, secrets), atMs: elapsed() });
+    log.info("request.mode", { ...fields, mode: logMode(mode), atMs: elapsed() });
   };
-  log.info("request.start", { ...fields, mode: nameOf(mode, secrets) });
+  log.info("request.start", { ...fields, mode: logMode(mode) });
   record("start", { ...fields, mode });
 
   return {
     record,
     mode: noteMode,
     step,
+    failTool(name: string) {
+      const first = failedToolNames.get(name)?.values().next().value;
+      first?.();
+    },
     firstTool() {
       if (!ended) firstTool(elapsed());
     },
@@ -173,7 +193,7 @@ function createRequestTrace({
       ended = true;
       log.info("request.end", {
         ...fields,
-        outcome: nameOf(outcome, secrets),
+        outcome: logOutcome(outcome),
         totalMs,
         firstTextMs: firstTextMs ?? null,
         firstToolMs: firstToolMs ?? null,
@@ -200,9 +220,8 @@ export function traceBackgroundCheck(
   signal: AbortSignal,
 ) {
   const { log, requestTraces: store } = options;
-  if (!store) return undefined;
   return createRequestTraceChannel(
-    { log, store, conversationId, checkPairingId, program, mode: "check" },
+    { log, ...(store && { store }), conversationId, checkPairingId, program, mode: "check" },
     crypto.randomUUID(),
     signal,
   );
@@ -218,7 +237,12 @@ export function traceForRun(
     record: (event, data) => trace.record(event, data, run),
     step: (kind, name, input) => trace.step(kind, name, input, run),
   };
-  return { current: () => scoped, forRequest: () => scoped, protect: channel.protect };
+  return {
+    current: () => scoped,
+    forRequest: () => scoped,
+    protect: channel.protect,
+    ...(channel.recording !== undefined && { recording: channel.recording }),
+  };
 }
 
 export function traceQuestion<T, R>(
@@ -268,6 +292,7 @@ export function createRequestTraceChannel(
   if (signal.aborted) stop();
   else signal.addEventListener("abort", stop, { once: true });
   return {
+    recording: options.store !== undefined,
     current: () => records.get(currentId),
     forRequest,
     protect(secret: string) {

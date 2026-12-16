@@ -404,11 +404,13 @@ async function dragAreaOver(
   from: { x: number; y: number },
   to: { x: number; y: number },
 ): Promise<void> {
-  const box = await window
+  const unit = window
     .getByTestId("viewer")
     .locator(`[data-area-unit="${page}"], [data-area-unit=""], .viewer-text-page`)
-    .first()
-    .boundingBox();
+    .first();
+  await expect(unit).toBeVisible();
+  await motionSettled(window);
+  const box = await unit.boundingBox();
   if (!box) throw new Error("The page isn't in view.");
   const at = (point: { x: number; y: number }) => ({
     x: box.x + box.width * point.x,
@@ -430,7 +432,10 @@ async function dragArea(
   to: { x: number; y: number },
 ): Promise<void> {
   const before = await areaChip(window).count();
-  await pointAndClick(window, window.getByTestId("viewer-area-select"));
+  await motionSettled(window);
+  const select = window.getByTestId("viewer-area-select");
+  await pointAndClick(window, select);
+  await expect(select).toHaveAttribute("aria-pressed", "true");
   await dragAreaOver(window, page, from, to);
   await expectAddedChip(window, before);
 }
@@ -447,7 +452,11 @@ async function expectAddedChip(window: Page, before: number): Promise<void> {
 /** Draws an area from the top left of `first` to the bottom right of `last`, wherever the page puts them. */
 async function dragAreaAcross(window: Page, first: Locator, last: Locator): Promise<void> {
   const before = await areaChip(window).count();
-  await pointAndClick(window, window.getByTestId("viewer-area-select"));
+  await motionSettled(window);
+  const select = window.getByTestId("viewer-area-select");
+  await pointAndClick(window, select);
+  await expect(select).toHaveAttribute("aria-pressed", "true");
+  await motionSettled(window);
   const start = await first.boundingBox();
   const end = await last.boundingBox();
   if (!start || !end) throw new Error("The words to draw the area over aren't in view.");

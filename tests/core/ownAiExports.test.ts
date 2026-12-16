@@ -45,7 +45,14 @@ type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
 async function withFilesStore(
   runner: OwnAiRunner,
   files: boolean,
-  options?: { failSync?: boolean },
+  options?: {
+    failSync?: boolean;
+    onSync?: (
+      attempt: number,
+      baseSync: ReturnType<typeof createConversationFilesStore>["sync"],
+      args: Parameters<ReturnType<typeof createConversationFilesStore>["sync"]>,
+    ) => ReturnType<ReturnType<typeof createConversationFilesStore>["sync"]>;
+  },
 ) {
   if (!files) return { ownAi: runner, folderFor: undefined };
   const conversationsDir = await createTempDataFolder();
@@ -58,6 +65,8 @@ async function withFilesStore(
     folderOf: folderFor,
     conversationsRoot: () => conversationsDir,
   });
+  let syncAttempts = 0;
+  const customSync = options?.onSync;
   const store = options?.failSync
     ? {
         ...baseStore,
@@ -65,7 +74,13 @@ async function withFilesStore(
           throw new Error("Simulated layout failure");
         },
       }
-    : baseStore;
+    : customSync
+      ? {
+          ...baseStore,
+          sync: (...args: Parameters<typeof baseStore.sync>) =>
+            customSync(++syncAttempts, baseStore.sync.bind(baseStore), args),
+        }
+      : baseStore;
   return {
     ownAi: { ...runner, folder: folderFor } as OwnAiRunner,
     conversationFiles: true as const,
@@ -1918,4 +1933,292 @@ describe("Exports with the User's own AI (#4303)", () => {
       }
     }
   }, 60_000);
+
+  test("stopped turns and lost-conversation retries follow the documents-readable rule (#4392)", async () => {
+    // 1. Stopped turns on the files path:
+    //    - stopped before any answer: counts nowhere (0)
+    //    - stopped after partial words: counts under answer and documents-readable (1)
+    //    - stopped after a change with an empty reply: counts under documents-readable (1), not answer
+    {
+      let activeMode: "silent" | "partial" | "edit-silent" = "silent";
+      let activeMindId = "";
+      let onStarted: (() => void) | null = null;
+      const runner: OwnAiRunner = {
+        installed: async () => true,
+        purge: async () => true,
+        choosesModes: (c) => c === "claude-code",
+        status: async () => ({ kind: "ready" }),
+        async run(request) {
+          request.started?.();
+          if (activeMode === "partial") {
+            request.progress?.({
+              kind: "said",
+              text: "Berth 4 holds 12 ships.",
+              delta: "Berth 4 holds 12 ships.",
+            });
+          } else if (activeMode === "edit-silent") {
+            const agent = await connectLegacyAgent(request.server);
+            try {
+              const readRes = structured<{ version: string }>(
+                await agent.callTool({
+                  name: "read_mind",
+                  arguments: { mindId: activeMindId, named: true },
+                }),
+              );
+              structured(
+                await agent.callTool({
+                  name: "propose_changes",
+                  arguments: {
+                    mindId: activeMindId,
+                    version: readRes.version,
+                    changes: [{ paragraph: "¶end+", text: "Berth 4 holds 12 ships." }],
+                  },
+                }),
+              );
+            } finally {
+              await agent.close();
+            }
+          }
+          onStarted?.();
+          await new Promise<void>((resolve) => {
+            if (request.signal.aborted) {
+              resolve();
+              return;
+            }
+            request.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          return { kind: "failed", reason: "other" };
+        },
+      };
+      const wired = await withFilesStore(runner, true);
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        {
+          ownAi: wired.ownAi,
+          conversationFiles: true,
+          conversationFilesStore: wired.conversationFilesStore,
+        },
+        { modelSetUp: false },
+      );
+      try {
+        const sources = await createSourceFolder();
+        await addAndProcess(core, [
+          await writeSourceFile(sources, "Harbour.md", "# Harbour\n\nBerth 4 holds 12 ships.\n"),
+        ]);
+        await core.setAgentsEnabled(true);
+        core.on("consent.requested", (req) => {
+          void core.respondToConsent(req.requestId, true);
+        });
+        const claude = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+
+        const runStoppedCase = async (
+          title: string,
+          caseMode: "silent" | "partial" | "edit-silent",
+        ) => {
+          activeMode = caseMode;
+          const mind = await core.createMind({ title });
+          activeMindId = mind.id;
+          const ready = new Promise<void>((resolve) => {
+            onStarted = resolve;
+          });
+          const settled = new Promise<string>((resolve) => {
+            const off = core.on("agents.noteTurn", (ev) => {
+              if (ev.mindId === mind.id && ev.state !== "working") {
+                off();
+                resolve(ev.state);
+              }
+            });
+          });
+          const started = await core.askInNote({
+            mindId: mind.id,
+            words: "Check Harbour.",
+            pairingId: claude.pairing.id,
+          });
+          expect(started.kind).toBe("started");
+          await ready;
+          if (started.kind === "started") await core.stopInNote(started.conversationId);
+          expect(await settled).toBe("stopped");
+          const [uses] = await statementTables(core, mind.id);
+          return uses;
+        };
+
+        const silentUses = await runStoppedCase("Stopped Silent", "silent");
+        expect(silentUses).toBeUndefined();
+
+        const partialUses = await runStoppedCase("Stopped Partial", "partial");
+        expect(partialUses).toEqual([
+          usesHeader("en"),
+          [translate("en", "aiStatement.use.answer"), "Claude Code", "1"],
+          [translate("en", "aiStatement.use.documents-readable"), "Claude Code", "1"],
+        ]);
+
+        const editSilentUses = await runStoppedCase("Stopped Edit Silent", "edit-silent");
+        expect(editSilentUses).toEqual([
+          usesHeader("en"),
+          [translate("en", "aiStatement.use.documents-readable"), "Claude Code", "1"],
+        ]);
+      } finally {
+        core.close();
+      }
+    }
+
+    // 6. Stopped while the files were being laid out: counts nowhere (0).
+    {
+      let releaseSync: () => void = () => {};
+      let syncEntered: () => void = () => {};
+      const syncEnteredPromise = new Promise<void>((resolve) => {
+        syncEntered = resolve;
+      });
+      const syncGate = new Promise<void>((resolve) => {
+        releaseSync = resolve;
+      });
+      let runnerCalled = false;
+      const runner: OwnAiRunner = {
+        installed: async () => true,
+        purge: async () => true,
+        choosesModes: () => false,
+        status: async () => ({ kind: "ready" }),
+        async run() {
+          runnerCalled = true;
+          return { kind: "finished", reply: "Should not run." };
+        },
+      };
+      const wired = await withFilesStore(runner, true, {
+        onSync: async (_attempt, baseSync, args) => {
+          syncEntered();
+          await syncGate;
+          return baseSync(...args);
+        },
+      });
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        {
+          ownAi: wired.ownAi,
+          conversationFiles: true,
+          conversationFilesStore: wired.conversationFilesStore,
+        },
+        { modelSetUp: false },
+      );
+      try {
+        const sources = await createSourceFolder();
+        await addAndProcess(core, [
+          await writeSourceFile(sources, "Harbour.md", "# Harbour\n\nBerth 4 holds 12 ships.\n"),
+        ]);
+        await core.setAgentsEnabled(true);
+        core.on("consent.requested", (req) => {
+          void core.respondToConsent(req.requestId, true);
+        });
+        const claude = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        const mind = await core.createMind({ title: "Stopped During Layout" });
+        const settled = new Promise<string>((resolve) => {
+          const off = core.on("agents.noteTurn", (ev) => {
+            if (ev.mindId === mind.id && ev.state !== "working") {
+              off();
+              resolve(ev.state);
+            }
+          });
+        });
+        const started = await core.askInNote({
+          mindId: mind.id,
+          words: "Read Harbour.",
+          pairingId: claude.pairing.id,
+        });
+        expect(started.kind).toBe("started");
+        await syncEnteredPromise;
+        if (started.kind === "started") await core.stopInNote(started.conversationId);
+        releaseSync();
+        expect(await settled).toBe("stopped");
+        expect(runnerCalled).toBe(false);
+        const [uses] = await statementTables(core, mind.id);
+        expect(uses).toBeUndefined();
+      } finally {
+        core.close();
+      }
+    }
+
+    // 7. Lost-conversation retry whose second layout succeeds clears filesPrepareFailed and counts (1).
+    {
+      let runAttempts = 0;
+      const runner: OwnAiRunner = {
+        installed: async () => true,
+        purge: async () => true,
+        choosesModes: () => false,
+        status: async () => ({ kind: "ready" }),
+        async run(request) {
+          request.started?.();
+          runAttempts += 1;
+          if (runAttempts === 1) {
+            return { kind: "failed", reason: "lost-conversation" };
+          }
+          return { kind: "finished", reply: "Recovered after retry." };
+        },
+      };
+      const wired = await withFilesStore(runner, true, {
+        onSync: async (attempt, baseSync, args) => {
+          if (attempt === 1) throw new Error("Transient layout failure");
+          return baseSync(...args);
+        },
+      });
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        {
+          ownAi: wired.ownAi,
+          conversationFiles: true,
+          conversationFilesStore: wired.conversationFilesStore,
+        },
+        { modelSetUp: false },
+      );
+      try {
+        const sources = await createSourceFolder();
+        await addAndProcess(core, [
+          await writeSourceFile(sources, "Harbour.md", "# Harbour\n\nBerth 4 holds 12 ships.\n"),
+        ]);
+        await core.setAgentsEnabled(true);
+        core.on("consent.requested", (req) => {
+          void core.respondToConsent(req.requestId, true);
+        });
+        const claude = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        const mind = await core.createMind({ title: "Lost Conversation Retry" });
+        const settled = new Promise<string>((resolve) => {
+          const off = core.on("agents.noteTurn", (ev) => {
+            if (ev.mindId === mind.id && ev.state !== "working") {
+              off();
+              resolve(ev.state);
+            }
+          });
+        });
+        const started = await core.askInNote({
+          mindId: mind.id,
+          words: "Read Harbour.",
+          pairingId: claude.pairing.id,
+        });
+        expect(started.kind).toBe("started");
+        expect(await settled).toBe("landed");
+        expect(runAttempts).toBe(2);
+        const [uses] = await statementTables(core, mind.id);
+        expect(uses).toEqual([
+          usesHeader("en"),
+          [translate("en", "aiStatement.use.answer"), "Claude Code", "1"],
+          [translate("en", "aiStatement.use.documents-readable"), "Claude Code", "1"],
+        ]);
+      } finally {
+        core.close();
+      }
+    }
+  }, 90_000);
 });

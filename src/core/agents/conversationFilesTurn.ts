@@ -68,6 +68,7 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
       step: Extract<NoteStep, { kind: "call" | "libraryIndex" }>;
       of: TTurn;
       target: ConversationFileLookup;
+      startedAt: number;
     }
   >();
 
@@ -150,10 +151,10 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
           if (idx >= 0) priorOwn.of.steps[idx] = mappedStep;
           else priorOwn.of.steps.push(mappedStep);
           deps.ownSteps.delete(step.id);
-          entry = { step: mappedStep, of: priorOwn.of, target };
+          entry = { step: mappedStep, of: priorOwn.of, target, startedAt: performance.now() };
         } else {
           now.steps.push(mappedStep);
-          entry = { step: mappedStep, of: now, target };
+          entry = { step: mappedStep, of: now, target, startedAt: performance.now() };
         }
         mirrored.set(step.id, entry);
       }
@@ -172,8 +173,10 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
         }
       } else if (step.state === "done" || step.state === "failed" || step.state === "refused") {
         delete entry.step.going;
-        if (step.state === "done") entry.step.done = true;
-        else entry.step.done = false;
+        if (entry.step.durationMs === undefined) {
+          entry.step.durationMs = Math.max(0, Math.round(performance.now() - entry.startedAt));
+        }
+        entry.step.done = step.state === "done";
         if (step.state === "done") {
           const st = stateOf(entry.of);
           if (target.kind === "document") {

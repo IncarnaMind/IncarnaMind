@@ -1,7 +1,11 @@
-import type { Dirent } from "node:fs";
-import { lstat, readdir, realpath, rmdir, unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { type Dirent, constants as fsConstants } from "node:fs";
+import { lstat, open, readdir, realpath, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
+import {
+  CONVERSATION_INDEX_FILE,
+  CONVERSATION_INDEX_HEADER,
+} from "../core/agents/conversationFilesFormat";
 import {
   errorCode,
   fileMatchesManifest,
@@ -13,6 +17,12 @@ import {
   toSafeSegments,
 } from "./conversationFilesIo";
 import type { MirrorRemovalResult } from "./conversationFilesSafe";
+
+const INDEX_HEADER_BYTES = Buffer.from(CONVERSATION_INDEX_HEADER, "utf8");
+const HASH_READ_FLAGS =
+  fsConstants.O_RDONLY |
+  (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0) |
+  (typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0);
 
 export interface VerifiedMirroredFolder {
   readonly folderDev: bigint;
@@ -31,6 +41,71 @@ export interface VerifiedMirroredFolder {
 }
 
 /**
+ * Verifies a single regular non-symlink file against its manifest entry: fast-paths on exact
+ * `(size, mtimeNs, ctimeNs, ino)`, and falls back to streaming SHA-256 verification when metadata
+ * changed (e.g. backup restore, new Mac migration, `chmod`, or sync tools) while returning the
+ * live stat identity for TOCTOU-safe removal (#4392).
+ */
+async function verifyFileForOwnership(
+  absPath: string,
+  entry: ManifestEntry,
+  requireIndexHeader: boolean,
+): Promise<ManifestEntry | null> {
+  if (await fileMatchesManifest(absPath, entry.contentKey, entry)) return entry;
+  if (!entry.sha256) return null;
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    info = await lstat(absPath);
+  } catch {
+    return null;
+  }
+  if (info.isSymbolicLink() || !info.isFile() || info.size !== entry.size) return null;
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(absPath, HASH_READ_FLAGS);
+  } catch {
+    return null;
+  }
+  try {
+    const fdStat = await handle.stat({ bigint: true });
+    if (!fdStat.isFile() || Number(fdStat.size) !== entry.size) return null;
+    const hash = createHash("sha256");
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    const prefix = requireIndexHeader ? Buffer.allocUnsafe(INDEX_HEADER_BYTES.length) : null;
+    let prefixFilled = 0;
+    let total = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > entry.size) return null;
+      const chunk = buf.subarray(0, bytesRead);
+      if (prefix && prefixFilled < prefix.length) {
+        const take = Math.min(prefix.length - prefixFilled, chunk.length);
+        chunk.copy(prefix, prefixFilled, 0, take);
+        prefixFilled += take;
+      }
+      hash.update(chunk);
+    }
+    if (total !== entry.size) return null;
+    if (prefix && (prefixFilled < prefix.length || !prefix.equals(INDEX_HEADER_BYTES))) {
+      return null;
+    }
+    if (hash.digest("hex") !== entry.sha256) return null;
+    return {
+      ...entry,
+      mtimeNs: fdStat.mtimeNs.toString(),
+      ctimeNs: fdStat.ctimeNs.toString(),
+      ino: fdStat.ino.toString(),
+    };
+  } catch {
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * Verifies `folder` holds a real non-symlink mirrored copy owned wholly by `manifest`, capturing
  * device/inode identities and the exact verified file and subdirectory lists for TOCTOU-safe
  * bottom-up removal (#4392).
@@ -38,24 +113,26 @@ export interface VerifiedMirroredFolder {
 export async function verifyManifestOwnsDirWithIds(
   folder: string,
   manifest: ManifestData,
+  options?: { readonly requireManifestFile?: boolean },
 ): Promise<VerifiedMirroredFolder | null> {
   if (!isCandidateMirroredDir(manifest.libraryDir)) return null;
   if (!manifest.index) return null;
+  const requireManifest = options?.requireManifestFile !== false;
 
   let folderInfo: Awaited<ReturnType<typeof lstat>>;
-  let manifestInfo: Awaited<ReturnType<typeof lstat>>;
+  let manifestInfo: Awaited<ReturnType<typeof lstat>> | null = null;
   let targetInfo: Awaited<ReturnType<typeof lstat>>;
   const manifestPath = join(folder, MANIFEST_FILE);
   const target = join(folder, manifest.libraryDir);
   try {
     folderInfo = await lstat(folder, { bigint: true });
-    manifestInfo = await lstat(manifestPath, { bigint: true });
+    if (requireManifest) manifestInfo = await lstat(manifestPath, { bigint: true });
     targetInfo = await lstat(target, { bigint: true });
   } catch {
     return null;
   }
   if (folderInfo.isSymbolicLink() || !folderInfo.isDirectory()) return null;
-  if (manifestInfo.isSymbolicLink() || !manifestInfo.isFile()) return null;
+  if (manifestInfo && (manifestInfo.isSymbolicLink() || !manifestInfo.isFile())) return null;
   if (targetInfo.isSymbolicLink() || !targetInfo.isDirectory()) return null;
 
   let realFolder: string;
@@ -69,9 +146,8 @@ export async function verifyManifestOwnsDirWithIds(
   if (!isStrictlyInside(realFolder, realTarget)) return null;
 
   const indexPath = join(target, CONVERSATION_INDEX_FILE);
-  if (!(await fileMatchesManifest(indexPath, manifest.index.contentKey, manifest.index))) {
-    return null;
-  }
+  const verifiedIndex = await verifyFileForOwnership(indexPath, manifest.index, true);
+  if (!verifiedIndex) return null;
 
   const allowedDirs = new Set<string>();
   const normalizedFiles = new Map<string, ManifestEntry>();
@@ -116,14 +192,14 @@ export async function verifyManifestOwnsDirWithIds(
       }
       if (!entry.isFile()) return false;
       if (rel === CONVERSATION_INDEX_FILE) {
-        if (!manifest.index) return false;
-        files.push({ rel, absPath: abs, entry: manifest.index });
+        files.push({ rel, absPath: abs, entry: verifiedIndex });
         continue;
       }
       const expected = normalizedFiles.get(rel);
       if (!expected) return false;
-      if (!(await fileMatchesManifest(abs, expected.contentKey, expected))) return false;
-      files.push({ rel, absPath: abs, entry: expected });
+      const verifiedFile = await verifyFileForOwnership(abs, expected, false);
+      if (!verifiedFile) return false;
+      files.push({ rel, absPath: abs, entry: verifiedFile });
     }
     return true;
   };
@@ -134,8 +210,8 @@ export async function verifyManifestOwnsDirWithIds(
     folderIno: BigInt(folderInfo.ino),
     targetDev: BigInt(targetInfo.dev),
     targetIno: BigInt(targetInfo.ino),
-    manifestDev: BigInt(manifestInfo.dev),
-    manifestIno: BigInt(manifestInfo.ino),
+    manifestDev: manifestInfo ? BigInt(manifestInfo.dev) : 0n,
+    manifestIno: manifestInfo ? BigInt(manifestInfo.ino) : 0n,
     target,
     files,
     dirs,

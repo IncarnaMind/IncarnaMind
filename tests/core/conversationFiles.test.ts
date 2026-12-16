@@ -1238,8 +1238,11 @@ describe("conversationFiles end-to-end (#4392)", () => {
       const manifestPath = join(convFolder, MANIFEST_FILE);
       const corpusDir = join(convFolder, CONVERSATION_LIBRARY_DIR, "Corpus");
       const indexText = await readFile(indexPath, "utf8");
-      expect(indexText).toContain("Documents (2000):");
-      const mirrored = (await readdir(corpusDir)).sort();
+      expect(indexText).toContain("Documents (2000), listed in each Folder's own INDEX.txt:");
+      expect(indexText).toContain("- library/Corpus/INDEX.txt | Folder: Corpus | 2000 Documents");
+      const corpusIndex = await readFile(join(corpusDir, "INDEX.txt"), "utf8");
+      expect(corpusIndex).toContain("Documents (2000):");
+      const mirrored = (await readdir(corpusDir)).filter((name) => name !== "INDEX.txt").sort();
       expect(mirrored).toHaveLength(2000);
 
       const snapBeforeUnchanged = await snapshotDir(corpusDir, mirrored);
