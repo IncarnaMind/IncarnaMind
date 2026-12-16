@@ -70,14 +70,10 @@ function canDrawWithoutVersion(
   remove: boolean,
   emptyNote: boolean,
   hasHeld: boolean,
-  hasResolvedAnchor: boolean,
 ): boolean {
-  if (remove) return false;
+  if (remove || hasHeld || !emptyNote) return false;
   const trimmed = paragraph.trim();
-  if (END_ADD.test(trimmed)) return true;
-  if (emptyNote && (ZERO_ADD.test(trimmed) || BARE_ADD.test(trimmed))) return true;
-  if (!hasHeld && hasResolvedAnchor && BARE_ADD.test(trimmed)) return true;
-  return false;
+  return END_ADD.test(trimmed) || ZERO_ADD.test(trimmed) || BARE_ADD.test(trimmed);
 }
 
 /**
@@ -105,14 +101,23 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
     closed.add(draftId);
   };
 
-  const activeFor = (conversationId: string, mindId: string): ActiveDraft[] => {
-    const matches: ActiveDraft[] = [];
-    for (const draft of active.values()) {
-      if (draft.conversationId === conversationId && draft.mindId === mindId) {
-        matches.push(draft);
-      }
+  const activeFor = (conversationId: string, mindId: string): ActiveDraft[] =>
+    [...active.values()].filter(
+      (draft) => draft.conversationId === conversationId && draft.mindId === mindId,
+    );
+
+  const exactDraft = (
+    conversationId: string,
+    mindId: string,
+    callId: string,
+  ): ActiveDraft | null => {
+    const draftId = draftIdOf(conversationId, callId);
+    const exact = active.get(draftId);
+    if (!exact) {
+      markClosed(conversationId, draftId);
+      return null;
     }
-    return matches;
+    return exact.mindId === mindId ? exact : null;
   };
 
   const clearDraft = (draft: ActiveDraft): void => {
@@ -143,7 +148,10 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       let draft = active.get(draftId);
       if (!draft) {
         const target = input.resolveTarget(input.mindId, cleanVersion);
-        if (!target) return false;
+        if (!target) {
+          if (cleanVersion !== undefined) markClosed(input.conversationId, draftId);
+          return false;
+        }
         draft = {
           draftId,
           conversationId: input.conversationId,
@@ -163,6 +171,14 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       }
 
       const deltaParts: NoteDraftPart[] = [];
+      const pushDelta = (part: StoredPart, textDelta: string | undefined) => {
+        deltaParts.push({
+          index: part.index,
+          anchor: part.anchor,
+          remove: part.remove,
+          ...(textDelta ? { textDelta } : {}),
+        });
+      };
 
       const skipForSelection = (
         index: number,
@@ -179,20 +195,31 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       // If `version` arrived after changes were held back, re-resolve against that version now.
       if (cleanVersion !== undefined && draft.version === undefined) {
         const nextResolver = input.resolveTarget(input.mindId, cleanVersion);
-        if (!nextResolver) return false;
+        if (!nextResolver) {
+          clearDraft(draft);
+          return false;
+        }
         draft.version = cleanVersion;
         draft.resolver = nextResolver;
         const heldOrdered = [...draft.held.values()].sort((a, b) => a.index - b.index);
         draft.held.clear();
+        const resolved: { held: HeldPart; anchor: NoteDraftAnchor }[] = [];
+        let anchorCursor = draft.lastAnchor;
         for (const held of heldOrdered) {
           if (draft.skippedSelectionRewrite && BARE_ADD.test(held.paragraph.trim())) {
             draft.skipped.add(held.index);
             continue;
           }
-          const anchor = draft.resolver.resolveAnchor(held.paragraph, draft.lastAnchor);
-          if (!anchor || skipForSelection(held.index, anchor, held.remove)) {
-            continue;
+          const anchor = draft.resolver.resolveAnchor(held.paragraph, anchorCursor);
+          if (!anchor) {
+            clearDraft(draft);
+            return false;
           }
+          if (skipForSelection(held.index, anchor, held.remove)) continue;
+          resolved.push({ held, anchor });
+          anchorCursor = anchor;
+        }
+        for (const { held, anchor } of resolved) {
           const part: StoredPart = {
             index: held.index,
             anchor,
@@ -201,12 +228,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           };
           draft.parts.set(held.index, part);
           draft.lastAnchor = anchor;
-          deltaParts.push({
-            index: part.index,
-            anchor: part.anchor,
-            remove: part.remove,
-            ...(part.text !== "" ? { textDelta: part.text } : {}),
-          });
+          pushDelta(part, part.text);
         }
       }
 
@@ -232,7 +254,6 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
               change.remove === true,
               draft.resolver.emptyNote,
               draft.held.size > 0,
-              draft.lastAnchor !== null,
             )
           ) {
             if (draft.resolver.hasSelection && change.remove === true) {
@@ -249,9 +270,11 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             continue;
           }
           const anchor = draft.resolver.resolveAnchor(change.paragraph, draft.lastAnchor);
-          if (!anchor || skipForSelection(change.index, anchor, change.remove === true)) {
-            continue;
+          if (!anchor) {
+            clearDraft(draft);
+            return false;
           }
+          if (skipForSelection(change.index, anchor, change.remove === true)) continue;
           part = {
             index: change.index,
             anchor,
@@ -269,17 +292,8 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           }
           part.remove = true;
         }
-        if (change.textDelta) {
-          part.text += change.textDelta;
-        }
-        deltaParts.push({
-          index: part.index,
-          anchor: part.anchor,
-          remove: part.remove,
-          ...(change.textDelta !== undefined && change.textDelta !== ""
-            ? { textDelta: change.textDelta }
-            : {}),
-        });
+        if (change.textDelta) part.text += change.textDelta;
+        pushDelta(part, change.textDelta);
       }
 
       if (draft.parts.size === 0) return false;
@@ -306,14 +320,8 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
 
     landing(conversationId: string, mindId: string, requestId: string, callId?: string): boolean {
       if (callId !== undefined && callId !== "") {
-        const draftId = draftIdOf(conversationId, callId);
-        const exact = active.get(draftId);
-        if (!exact) {
-          markClosed(conversationId, draftId);
-          return false;
-        }
-        if (exact.mindId !== mindId) return false;
-        return landDraft(exact, requestId);
+        const exact = exactDraft(conversationId, mindId, callId);
+        return exact ? landDraft(exact, requestId) : false;
       }
 
       const draftsForNote = activeFor(conversationId, mindId);
@@ -328,28 +336,19 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
 
     clearForCall(conversationId: string, mindId: string, callId?: string): void {
       if (callId !== undefined && callId !== "") {
-        const draftId = draftIdOf(conversationId, callId);
-        const exact = active.get(draftId);
-        if (!exact) {
-          markClosed(conversationId, draftId);
-          return;
-        }
-        if (exact.mindId !== mindId) return;
-        clearDraft(exact);
+        const exact = exactDraft(conversationId, mindId, callId);
+        if (exact) clearDraft(exact);
         return;
       }
 
-      for (const draft of activeFor(conversationId, mindId)) {
-        clearDraft(draft);
-      }
+      for (const draft of activeFor(conversationId, mindId)) clearDraft(draft);
     },
 
     clearCall(conversationId: string, callId: string): void {
       const draftId = draftIdOf(conversationId, callId);
       markClosed(conversationId, draftId);
       const draft = active.get(draftId);
-      if (!draft) return;
-      clearDraft(draft);
+      if (draft) clearDraft(draft);
     },
 
     clearConversation(conversationId: string): void {
@@ -364,17 +363,9 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
     },
 
     hasActiveFor(conversationId: string, mindId: string): boolean {
-      for (const draft of active.values()) {
-        if (
-          draft.conversationId === conversationId &&
-          draft.mindId === mindId &&
-          draft.emitted &&
-          draft.parts.size > 0
-        ) {
-          return true;
-        }
-      }
-      return false;
+      return activeFor(conversationId, mindId).some(
+        (draft) => draft.emitted && draft.parts.size > 0,
+      );
     },
 
     snapshots(): NoteDraftSnapshot[] {

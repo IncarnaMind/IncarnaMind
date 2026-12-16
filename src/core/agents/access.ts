@@ -251,7 +251,6 @@ import {
   resolveChangeEnd,
   resolveReadBoundary,
   safeInlineBreak,
-  TOP_ENDED_AT,
   type ToldVersionsState,
 } from "./namedNotePlaces";
 import { defaultNoteSearchScope, summarizeFolderParts } from "./noteSearchScope";
@@ -271,7 +270,7 @@ import {
   noteWriteProblem,
   refusedChangeProblem,
 } from "./noteWriteRefusal";
-import { resolveBuiltOnTold } from "./noteWriteVersion";
+import { resolveBuiltOnTold, validateDraftVersion } from "./noteWriteVersion";
 import {
   type JudgingRules,
   OWN_VERDICTS,
@@ -1396,6 +1395,11 @@ export interface AgentAccess extends AgentPreloadAccess {
    */
   noteFolderParts(mindId: string): AgentNoteFolderParts | null;
   folderParts(folderId: string): AgentNoteFolderParts | null;
+  /**
+   * The line search and list_minds add when the built-in examples are lent only inside the example
+   * Note and this pairing reaches no Documents of its own (#3918); else null.
+   */
+  examplesNotShared(): string | null;
   /**
    * Resolves a streamed `propose_changes` call's target Note mode and paragraph anchors (#4046);
    * returns null when the pairing cannot write to `mindId`.
@@ -8245,6 +8249,7 @@ export function createAgentAccess(
     token: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
+    if (conversationFiles) return { text: t("agents.propose.citationUnknownFilesPath") };
     const near = uniqueNearCitation(pairing, inScope, live, token, recheck);
     return near
       ? { text: formatNearCitationAdvice(near, t), documentId: near.documentId }
@@ -8269,6 +8274,7 @@ export function createAgentAccess(
     ref: SentenceRef,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
+    if (conversationFiles) return { text: t("agents.propose.citationUnknownFilesPath") };
     if (ref.passageNumber !== undefined && ref.check !== undefined) {
       const inspected = passageCites.inspectNumber(pairing.id, ref.passageNumber, (id, place) =>
         passageSnapshot(pairing, inScope, id, place),
@@ -8363,6 +8369,7 @@ export function createAgentAccess(
     raw: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
+    if (conversationFiles) return { text: t("agents.propose.citationUnknownFilesPath") };
     const inner = extractNearMalformedInner(raw);
     if (inner !== null) {
       const near = uniqueNearCitation(pairing, inScope, live, inner, recheck);
@@ -8409,12 +8416,22 @@ export function createAgentAccess(
             location: null,
             quote: null,
             changed: false,
-            text: t("agents.propose.citationUnknownToken"),
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationUnknownToken",
+            ),
           },
         };
       }
       const advice = kept
-        ? { text: t("agents.propose.citationUnknownToken") }
+        ? {
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationUnknownToken",
+            ),
+          }
         : unknownTokenAdvice(pairing, inScope, live, token, recheck);
       return {
         cited: null,
@@ -8645,8 +8662,8 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
     previewCache?: Map<string, Citation | null>,
-  ): InlineScanOptions =>
-    buildCodeSpanScanOptions({
+  ): InlineScanOptions => ({
+    ...buildCodeSpanScanOptions({
       pairingId: pairing.id,
       inScope,
       previewCache,
@@ -8657,7 +8674,9 @@ export function createAgentAccess(
       findPassageInScope: (ref) => findPassageInScope(pairing, inScope, ref),
       isNotCitedPlace,
       notCited: deps.notCited,
-    });
+    }),
+    ...(conversationFiles && { catchAnyShortToken: true }),
+  });
 
   /**
    * Synchronously confirms sentence handles (`[cite:<handle>.<n>]`, lists, ranges), inline Passage
@@ -8778,7 +8797,11 @@ export function createAgentAccess(
         location: null,
         quote: null,
         changed: false,
-        text: t("agents.propose.citationUnknownHandle"),
+        text: t(
+          conversationFiles
+            ? "agents.propose.citationUnknownFilesPath"
+            : "agents.propose.citationUnknownHandle",
+        ),
       });
       return null;
     };
@@ -8817,7 +8840,11 @@ export function createAgentAccess(
             location: null,
             quote: null,
             changed: false,
-            text: t("agents.propose.citationUnknownHandle"),
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationUnknownHandle",
+            ),
           };
           extraReportSources.set(report, { pendingAdvice: { kind: "handle", ref } });
           failedReports.push(report);
@@ -8882,7 +8909,11 @@ export function createAgentAccess(
             location: null,
             quote: null,
             changed: false,
-            text: t("agents.propose.citationMalformed"),
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationMalformed",
+            ),
           };
           extraReportSources.set(report, { pendingAdvice: { kind: "malformed", raw: tag.raw } });
           failedReports.push(report);
@@ -9910,7 +9941,13 @@ export function createAgentAccess(
               const keptNow = deps.citations.find(livePairing.id, pending.token);
               advice =
                 pending.existed || keptNow !== null
-                  ? { text: t("agents.propose.citationUnknownToken") }
+                  ? {
+                      text: t(
+                        conversationFiles
+                          ? "agents.propose.citationUnknownFilesPath"
+                          : "agents.propose.citationUnknownToken",
+                      ),
+                    }
                   : unknownTokenAdvice(
                       livePairing,
                       liveScope,
@@ -11502,6 +11539,17 @@ export function createAgentAccess(
       return mind ? this.folderParts(mind.folderId ?? NOT_IN_A_FOLDER_ID) : null;
     },
 
+    examplesNotShared() {
+      try {
+        return hasUnlentExamples(deps, deps.admit(pairingId))
+          ? t("agents.read.examplesNotShared")
+          : null;
+      } catch (error) {
+        if (error instanceof AgentRefusedError) return null;
+        throw error;
+      }
+    },
+
     draftTarget(mindId, front, version) {
       let pairing: AdmittedPairing;
       let mind: Mind;
@@ -11516,10 +11564,30 @@ export function createAgentAccess(
       const own = wrote(pairing, mind.id);
       const frontForNote = !own && front.mindId === mind.id ? front : null;
       const inScope = new Set(scopeOf(pairing, undefined));
-      const { note, emptyNote } = deps.mindBlocks(mind.id, (blocks) => ({
-        note: namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
-        emptyNote: isEmptyNoteForFirstWrite(blocks),
-      }));
+      const reaches = reachesIn(inScope, deps.liveDocuments());
+      const key = versionKey(pairing, mind.id);
+      const inspected = deps.mindBlocks(mind.id, (blocks) => {
+        if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) return null;
+        const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
+        const note = namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own, mind.id));
+        if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) return null;
+        const validated =
+          version !== undefined && version !== ""
+            ? validateDraftVersion({
+                blocks,
+                note,
+                version,
+                versions: deps.versions,
+                key,
+                pairingId: pairing.id,
+                reaches,
+              })
+            : undefined;
+        if (validated === null) return null;
+        return { note, emptyNote: isEmptyNoteForFirstWrite(blocks), validated };
+      });
+      if (!inspected) return null;
+      const { note, emptyNote, validated } = inspected;
       const indexByBlockId = new Map<string, number>();
       const currentBlockIds = new Set<string>();
       const currentByNumber = new Map<number, string>();
@@ -11531,17 +11599,13 @@ export function createAgentAccess(
         const n = Number(p.name.slice(1));
         if (Number.isInteger(n)) currentByNumber.set(n, p.blockId);
       }
-      const key = versionKey(pairing, mind.id);
-      const toldState = version ? deps.versions.get(key) : undefined;
-      const toldVersion =
-        version && toldState
-          ? toldState.told.find((entry) => entry.version === version)
-          : undefined;
+      const toldVersion = validated?.told ?? undefined;
       const blockIdFor = (n: number): string | null => {
-        if (toldVersion) {
+        if (validated !== undefined) {
+          if (!toldVersion) return null;
+          if (toldVersion.known !== null && !toldVersion.known.has(n)) return null;
           const mapped = toldVersion.blocks.get(n);
-          if (mapped !== undefined) return currentBlockIds.has(mapped) ? mapped : null;
-          return null;
+          return mapped !== undefined && currentBlockIds.has(mapped) ? mapped : null;
         }
         return currentByNumber.get(n) ?? null;
       };
@@ -11586,11 +11650,7 @@ export function createAgentAccess(
                 ? { kind: "after", blockId: previous.blockId }
                 : previous;
             }
-            const endedAt = toldVersion?.endedAt;
-            if (endedAt === TOP_ENDED_AT) return { kind: "top" };
-            if (typeof endedAt === "string" && currentBlockIds.has(endedAt)) {
-              return { kind: "after", blockId: endedAt };
-            }
+            if (validated !== undefined) return validated.bareAddAnchor;
             return { kind: "end" };
           }
           if (n === 0 && plus) {
@@ -11829,7 +11889,13 @@ export function createAgentAccess(
           const kept = deps.citations.find(pairing.id, token);
           if (!kept || !usable(inScope, kept.documentId)) {
             const advice = kept
-              ? { text: t("agents.propose.citationUnknownToken") }
+              ? {
+                  text: t(
+                    conversationFiles
+                      ? "agents.propose.citationUnknownFilesPath"
+                      : "agents.propose.citationUnknownToken",
+                  ),
+                }
               : unknownTokenAdvice(pairing, inScope, live, token, recheckKept);
             if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
             citations.push({
@@ -13872,6 +13938,7 @@ export function createAgentAccess(
           nextToCheck,
           unreadDocuments,
           hasNeedsLookCitation: citations.some(needsLook),
+          omitUncited: conversationFiles,
           written,
           maxUncited: MAX_UNCITED,
           clipFn: clip,
@@ -14105,10 +14172,9 @@ export function createAgentAccess(
         } catch (error) {
           reportHookError("checkTask", mind.id, pairing, error);
         }
-        const { listed: uncited, more: uncitedMore } = uncitedIn(
-          [proseOf(written)],
-          (token) => tokens.get(token)?.cited?.citable === true,
-        );
+        const { listed: uncited, more: uncitedMore } = conversationFiles
+          ? { listed: [] as string[], more: 0 }
+          : uncitedIn([proseOf(written)], (token) => tokens.get(token)?.cited?.citable === true);
         const uncitedLeft =
           uncitedMore > 0
             ? t(

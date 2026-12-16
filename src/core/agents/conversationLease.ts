@@ -12,6 +12,8 @@ export interface LeaseGrantEntry {
   token: string;
   connections: Set<ServedConnection>;
   markToolsListed?: (outcome: AgentToolsListOutcome) => void;
+  conversationMindId?: string;
+  activeAccess?: () => AgentAccess | null;
 }
 
 /** Waits for `task` to settle or `signal` to abort, cleaning up the abort listener either way. */
@@ -191,6 +193,8 @@ export function createConversationLease(
     token,
     connections,
     markToolsListed,
+    conversationMindId: scope.mindId,
+    activeAccess: () => (closedLease ? null : activeAccess),
   });
   return {
     id,

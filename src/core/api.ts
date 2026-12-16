@@ -8,7 +8,7 @@ import type {
   CustomAcpSetResult,
 } from "./agents/customAcpTypes";
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
-import type { NoteStep } from "./agents/noteStep";
+import type { NoteActionLibrary, NoteStep } from "./agents/noteStep";
 import type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
@@ -18,7 +18,7 @@ import type {
   FigureScheduleReason,
 } from "./chatModelNames";
 
-export type { FigureScheduleModel, FigureScheduleReason };
+export type { FigureScheduleModel, FigureScheduleReason, NoteActionLibrary };
 
 import type {
   DeckProposal,
@@ -1683,8 +1683,8 @@ export interface CommandProblem {
 
 /** What a `run_analysis` call's step says of its Analysis (#447): "Ran an analysis on Sales.xlsx". */
 export interface AnalysisCall {
-  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`). */
-  number: number;
+  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`); absent for a "still starting" wait. */
+  number?: number;
   title: string;
   /** The Documents its inputs read, by name, each once. */
   documents: string[];
@@ -11019,6 +11019,8 @@ export const aiUseKinds = [
   "answer",
   /** A Document search completed by the User's own AI for this Note (#4303). */
   "search-documents",
+  /** A Note conversation request that ran with the User's Documents laid out as files (#4392). */
+  "documents-readable",
   /** A web search completed by the User's own AI for this Note (#4303). */
   "search-web",
 ] as const;
@@ -14087,6 +14089,11 @@ export interface NoteTurn {
   workedMs?: number | null;
   /** True Document reading count and per-Document breakdown for this turn (#3977). */
   reading?: NoteTurnReading | null;
+  /**
+   * Its conversation reads the Library from files (#4392): the reply carries no Citation, yet one
+   * with words offers Check and Put it in the Note.
+   */
+  filesPath?: true;
   pairingId?: string;
   client?: AgentClientId;
   agent?: string;
@@ -14172,12 +14179,6 @@ export interface NoteUnseenTurn {
 
 /** Outcome of bringing back a discarded "Not sent" message for Undo (#3815). */
 export type RestoreDiscardedResult = "restored" | "already-restored" | "gone";
-
-export type NoteActionLibrary =
-  | { kind: "documents"; query?: string }
-  | { kind: "document"; name: string; query?: string }
-  | { kind: "folder"; name: string }
-  | { kind: "library" };
 
 /**
  * What the User's own AI does, or asks to do, with a tool of its own in a Note's conversation

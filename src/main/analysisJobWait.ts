@@ -9,14 +9,23 @@
  * error, or exceeding `ANALYSIS_STUCK_START_MS`) fails and tears down the window.
  */
 import type { Logger } from "../core";
-import { type AnalysisResult, endedBefore, noAnalysisOutput } from "../shared/analysis";
 import type { AnalysisReply, AnalysisRequest } from "../shared/analysisWindow";
 import {
-  ANALYSIS_STUCK_START_MS,
-  type AnalysisWaitOutcome,
-  endForWaitOutcome,
-  parseAnalysisWorkerResult,
-} from "./analysisStart";
+  type AwaitPendingJobResult,
+  awaitTaskWithAbort,
+  earlyPendingResult,
+  resolveAnalysisOutcome,
+  stillStartingAnalysisResult,
+} from "./analysisJobOutcome";
+import { ANALYSIS_STUCK_START_MS, type AnalysisWaitOutcome } from "./analysisStart";
+
+export {
+  type AwaitPendingJobResult,
+  awaitTaskWithAbort,
+  earlyPendingResult,
+  resolveAnalysisOutcome,
+  stillStartingAnalysisResult,
+};
 
 export interface PendingAnalysisJob {
   readonly id: number;
@@ -170,15 +179,11 @@ export function startPendingAnalysisJob(options: StartPendingJobOptions): Pendin
   };
 }
 
-export type AwaitPendingJobResult =
-  | { kind: "done"; outcome: AnalysisWaitOutcome; ms: number }
-  | { kind: "still-starting" }
-  | { kind: "stopped" };
-
 export async function awaitPendingAnalysisJob(
   pending: PendingAnalysisJob,
   options: {
     waitLimitMs: number;
+    overallLimitMs?: number;
     signal: AbortSignal;
     alreadyWaiting: boolean;
     /** True when awaiting our own (or shared) job; false when waiting behind a different job. */
@@ -188,27 +193,34 @@ export async function awaitPendingAnalysisJob(
   },
 ): Promise<AwaitPendingJobResult> {
   const { waitLimitMs, signal, alreadyWaiting, isOwner, onPhase, log } = options;
+  const overallLimitMs = options.overallLimitMs ?? ANALYSIS_STUCK_START_MS;
   const detach = pending.attach();
   try {
     const initial = pending.settledOutcome();
-    if (initial !== null) return { kind: "done", ...initial };
+    if (initial !== null) return { kind: "done", ...initial, startWaitMs: 0 };
     if (signal.aborted) return { kind: "stopped" };
 
-    // Waiting behind another caller's job (whether queued or already started) is always bounded by
-    // `waitLimitMs`, never reports "running" for our unstarted job, and never aborts that job.
-    if (!isOwner || !pending.isStarted()) {
+    // "still starting" only bounds waiting while the job has not started yet; once running, a
+    // waiter behind another caller's job waits up to `overallLimitMs` without aborting it (#4213).
+    let startWaitMs = 0;
+    if (!pending.isStarted()) {
+      if (overallLimitMs <= 0) return { kind: "wait-timed-out" };
       if (waitLimitMs <= 0) {
         log.info("analysis.stillStarting", {
           waitLimitMs: 0,
           elapsedMs: Math.max(0, Math.round(performance.now() - pending.sentAt)),
-          phase: pending.isStarted() ? "busy" : "job-start",
+          phase: "job-start",
         });
         return { kind: "still-starting" };
       }
+      const preStartedAt = performance.now();
+      const boundMs = Math.min(waitLimitMs, overallLimitMs);
+      const hitOverall = overallLimitMs < waitLimitMs;
       const preResult = await new Promise<
         | { kind: "started" }
         | { kind: "done"; outcome: AnalysisWaitOutcome; ms: number }
         | { kind: "still-starting" }
+        | { kind: "wait-timed-out" }
         | { kind: "stopped" }
       >((resolve) => {
         let done = false;
@@ -219,6 +231,7 @@ export async function awaitPendingAnalysisJob(
             | { kind: "started" }
             | { kind: "done"; outcome: AnalysisWaitOutcome; ms: number }
             | { kind: "still-starting" }
+            | { kind: "wait-timed-out" }
             | { kind: "stopped" },
         ) => {
           if (done) return;
@@ -229,103 +242,48 @@ export async function awaitPendingAnalysisJob(
           resolve(value);
         };
         const onAbort = () => finish({ kind: "stopped" });
-        if (!pending.isStarted()) {
-          if (alreadyWaiting) {
-            onPhase?.("starting");
-          } else {
-            slowStart = setTimeout(() => {
-              if (!done && !pending.isStarted() && pending.settledOutcome() === null) {
-                onPhase?.("starting");
-              }
-            }, 400);
-          }
+        if (alreadyWaiting) {
+          onPhase?.("starting");
+        } else {
+          slowStart = setTimeout(() => {
+            if (!done && !pending.isStarted() && pending.settledOutcome() === null) {
+              onPhase?.("starting");
+            }
+          }, 400);
         }
         waitTimer = setTimeout(() => {
+          if (hitOverall) {
+            finish({ kind: "wait-timed-out" });
+            return;
+          }
           log.info("analysis.stillStarting", {
             waitLimitMs,
             elapsedMs: Math.max(0, Math.round(performance.now() - pending.sentAt)),
-            phase: pending.isStarted() ? "busy" : "job-start",
+            phase: "job-start",
           });
           finish({ kind: "still-starting" });
-        }, waitLimitMs);
+        }, boundMs);
         signal.addEventListener("abort", onAbort, { once: true });
         void pending.finished.then((res) => finish({ kind: "done", ...res }));
-        if (isOwner) {
-          void pending.whenStarted.then(() => {
-            const settledNow = pending.settledOutcome();
-            if (settledNow !== null) finish({ kind: "done", ...settledNow });
-            else finish({ kind: "started" });
-          });
-        }
+        void pending.whenStarted.then(() => {
+          const settledNow = pending.settledOutcome();
+          if (settledNow !== null) finish({ kind: "done", ...settledNow });
+          else finish({ kind: "started" });
+        });
       });
+      startWaitMs = Math.max(0, performance.now() - preStartedAt);
+      if (preResult.kind === "done") return { ...preResult, startWaitMs };
       if (preResult.kind !== "started") return preResult;
     }
 
     const afterStart = pending.settledOutcome();
-    if (afterStart !== null) return { kind: "done", ...afterStart };
+    if (afterStart !== null) return { kind: "done", ...afterStart, startWaitMs };
     if (signal.aborted) return { kind: "stopped" };
-    onPhase?.("running");
-    return await new Promise<AwaitPendingJobResult>((resolve) => {
-      let done = false;
-      const finish = (value: AwaitPendingJobResult) => {
-        if (done) return;
-        done = true;
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      };
-      const onAbort = () => finish({ kind: "stopped" });
-      signal.addEventListener("abort", onAbort, { once: true });
-      void pending.finished.then((res) => finish({ kind: "done", ...res }));
-    });
+    if (isOwner) onPhase?.("running");
+    const runWaitMs = isOwner ? undefined : Math.max(0, overallLimitMs - Math.round(startWaitMs));
+    const waited = await awaitTaskWithAbort(pending.finished, signal, runWaitMs);
+    return waited.kind === "done" ? { kind: "done", ...waited.value, startWaitMs } : waited;
   } finally {
     detach();
   }
-}
-
-export const stillStartingAnalysisResult = (): AnalysisResult =>
-  endedBefore({ kind: "unavailable", reason: "starting", detail: "Python is still starting." });
-
-export const earlyPendingResult = (
-  waited: Exclude<AwaitPendingJobResult, { kind: "done" }>,
-): AnalysisResult =>
-  waited.kind === "still-starting"
-    ? stillStartingAnalysisResult()
-    : endedBefore({ kind: "stopped" });
-
-export function resolveAnalysisOutcome(options: {
-  outcome: AnalysisWaitOutcome;
-  ms: number;
-  limitMs: number;
-  memoryKb: number | null;
-  restartAboveKb: number;
-  log: Pick<Logger, "info" | "error">;
-}): { result: AnalysisResult; replace: "none" | "close" | "restart" } {
-  const { outcome, ms, limitMs, memoryKb, restartAboveKb, log } = options;
-  let result: AnalysisResult;
-  let replace: "none" | "close" | "restart" = "none";
-  if (outcome.kind === "reply") {
-    if ("result" in outcome.reply) {
-      result = parseAnalysisWorkerResult(outcome.reply.result, ms);
-      if (result.end.kind === "out-of-memory" || (memoryKb ?? 0) > restartAboveKb) {
-        replace = "restart";
-      }
-    } else {
-      log.error("analysis.failed", { message: outcome.reply.failure });
-      result = { end: { kind: "crashed" }, output: noAnalysisOutput(), ms };
-      replace = "restart";
-    }
-  } else {
-    result = { ...endedBefore(endForWaitOutcome(outcome, limitMs)), ms };
-    if (outcome.kind === "no-start") {
-      log.error("analysis.noStart", { limitMs: ANALYSIS_STUCK_START_MS });
-      replace = "close";
-    } else {
-      if (outcome.kind === "gone" && outcome.reason !== "closed") {
-        log.error("analysis.windowGone", { reason: outcome.reason });
-      }
-      if (outcome.kind !== "gone" || outcome.reason !== "closed") replace = "restart";
-    }
-  }
-  log.info("analysis.ran", { ms, end: result.end.kind });
-  return { result, replace };
 }

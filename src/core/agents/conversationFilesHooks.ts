@@ -6,58 +6,26 @@ import type { Database } from "../storage";
 import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
   type ConversationFilesAdapter,
+  unverifiedFolderPathsOf,
 } from "./conversationFilesAdapter";
+import { clearManySettled } from "./conversationFilesClearMany";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
+import {
+  type ConversationFilesReachWatch,
+  createConversationFilesReachWatch,
+  laidOutConversations,
+  type ReachEvents,
+  wireReachWatch,
+} from "./conversationFilesReachWatch";
 import type {
   ConversationFilesCleaner,
   ConversationFilesTurnHooks,
 } from "./conversationFilesReply";
 import {
+  type ConversationFilesSyncDeps,
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
-
-export const CLEAR_CONCURRENCY = 8;
-
-/** Runs `clearOne` with bounded concurrency, never stopping on failure and reporting every failed id. */
-export async function clearManyCollectingFailures(
-  conversationIds: readonly string[],
-  clearOne: (id: string) => Promise<void>,
-  concurrency = CLEAR_CONCURRENCY,
-): Promise<{ readonly failedIds: string[]; readonly errors: unknown[] }> {
-  const failedIds: string[] = [];
-  const errors: unknown[] = [];
-  if (conversationIds.length === 0) return { failedIds, errors };
-  let cursor = 0;
-  const workerCount = Math.min(Math.max(1, concurrency), conversationIds.length);
-  const runWorker = async () => {
-    while (cursor < conversationIds.length) {
-      const id = conversationIds[cursor];
-      cursor += 1;
-      if (id === undefined) continue;
-      try {
-        await clearOne(id);
-      } catch (error) {
-        failedIds.push(id);
-        errors.push(error);
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-  return { failedIds, errors };
-}
-
-export async function clearManySettled(
-  conversationIds: readonly string[],
-  clearOne: (id: string) => Promise<void>,
-  concurrency = CLEAR_CONCURRENCY,
-): Promise<void> {
-  const { errors } = await clearManyCollectingFailures(conversationIds, clearOne, concurrency);
-  if (errors.length === 1) throw errors[0];
-  if (errors.length > 1) {
-    throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
-  }
-}
 
 const canonicalScopeKey = (scope: SearchScope): string =>
   `${[...scope.folderIds].sort().join(",")}|${[...scope.documentIds].sort().join(",")}|${[...scope.tagIds].sort().join(",")}`;
@@ -135,8 +103,17 @@ export function createCoreConversationFilesHooks(deps: {
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
   nowMs?: () => number;
   activeConversationIds?: () => ReadonlySet<string>;
+  /** Whether a program may hold copies now: consent given and Local mode off. */
+  mayHoldFiles?: (pairingId: string) => boolean;
+  /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
+  onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
   lifetime?: AbortSignal;
-}): (ConversationFilesTurnHooks & { forgetPlan(conversationId: string): void }) | undefined {
+}):
+  | (ConversationFilesTurnHooks & {
+      forgetPlan(conversationId: string): void;
+      reachWatch: ConversationFilesReachWatch | null;
+    })
+  | undefined {
   if (deps.adapters.conversationFiles !== true) return undefined;
   const hasScope = (s: SearchScope) =>
     s.folderIds.length > 0 || s.documentIds.length > 0 || s.tagIds.length > 0;
@@ -173,8 +150,8 @@ export function createCoreConversationFilesHooks(deps: {
     if (justLaidOut) set.add(justLaidOut);
     return set;
   };
-  sync = store
-    ? createConversationFilesSync({
+  const syncDeps: ConversationFilesSyncDeps | null = store
+    ? {
         store,
         reach: (pairingId, mindId, scope) => {
           const effective = deps.askScope(pairingId, mindId, scope);
@@ -242,11 +219,18 @@ export function createCoreConversationFilesHooks(deps: {
           }
         },
         log: deps.adapters.log,
-      })
+      }
     : null;
+  sync = syncDeps ? createConversationFilesSync(syncDeps) : null;
+  const reachWatch =
+    sync && syncDeps && createConversationFilesReachWatch({ ...deps, sync, source: syncDeps });
   return {
-    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) =>
-      sync ? sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed) : null,
+    reachWatch,
+    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) => {
+      if (!sync) return null;
+      await reachWatch?.ready(conversationId);
+      return sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed);
+    },
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,
@@ -276,13 +260,13 @@ export function createCoreConversationFiles(
     };
     onClearLeftBehind?: (path: string) => void;
     lifetime: AbortSignal;
+    events: ReachEvents;
   },
 ) {
   const nowMs = () => (deps.adapters.now?.() ?? new Date()).getTime();
-  const conversationFiles = createCoreConversationFilesHooks({ ...deps, nowMs });
   const reportedLeftBehind = new Set<string>();
   const reportClearLeftBehind = (folderPaths: readonly string[]): void => {
-    if (!conversationFiles || deps.lifetime.aborted) return;
+    if (deps.adapters.conversationFiles !== true || deps.lifetime.aborted) return;
     for (const raw of folderPaths) {
       const path = raw.trim();
       if (!path || reportedLeftBehind.has(path)) continue;
@@ -290,17 +274,33 @@ export function createCoreConversationFiles(
       deps.onClearLeftBehind?.(path);
     }
   };
+  const recordClearFailed = (pairingId: string, folderPaths?: readonly string[]): void => {
+    if (deps.lifetime.aborted) return;
+    if (deps.adapters.conversationFiles === true && folderPaths && folderPaths.length > 0) {
+      for (const path of folderPaths) deps.agents.recordFilesClearFailed(pairingId, path);
+      return;
+    }
+    deps.agents.recordFilesClearFailed(pairingId);
+  };
+  const conversationFiles = createCoreConversationFilesHooks({
+    ...deps,
+    nowMs,
+    onClearFailed: (pairingId, error) => {
+      const paths = unverifiedFolderPathsOf(error);
+      if (pairingId) recordClearFailed(pairingId, paths);
+      reportClearLeftBehind(paths);
+    },
+  });
+  const watch = conversationFiles?.reachWatch;
+  if (watch) {
+    wireReachWatch(watch, deps.events, deps.lifetime, () =>
+      laidOutConversations(deps.db, deps.adapters.conversationFilesStore),
+    );
+  }
   const conversationFilesClear = createConversationFilesCleaner(
     deps.adapters.conversationFilesStore,
     conversationFiles,
-    (id, folderPaths) => {
-      if (deps.lifetime.aborted) return;
-      if (conversationFiles && folderPaths && folderPaths.length > 0) {
-        for (const path of folderPaths) deps.agents.recordFilesClearFailed(id, path);
-        return;
-      }
-      deps.agents.recordFilesClearFailed(id);
-    },
+    recordClearFailed,
     conversationFiles ? reportClearLeftBehind : undefined,
   );
   return { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs };

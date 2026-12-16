@@ -9,7 +9,11 @@ import {
 } from "./conversationFilesDirs";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import { MAX_UNSAFE_RECORD_SKIPS, settleUnsafeRecordedSkip } from "./conversationFilesUnsafeSkip";
-import { markPendingClearIfStillPresent, noticeFolderPath } from "./conversationFilesVerify";
+import {
+  leftIn,
+  markPendingClearIfStillPresent,
+  noticeFolderPath,
+} from "./conversationFilesVerify";
 
 export { prepareSyncLibraryDir } from "./conversationFilesSyncDir";
 export { MAX_UNSAFE_RECORD_SKIPS };
@@ -97,7 +101,9 @@ export async function clearOneConversationFolder(
       });
     }
     if (options?.shouldAbort?.()) return "skipped";
-    if (stateError !== null) throw stateError;
+    if (stateError !== null) {
+      throw ownFolder && outcome === "skipped" ? await leftIn(ownFolder, stateError) : stateError;
+    }
     await deps.state.pruneInvalid?.();
     deps.knownKeys.delete(key);
     deps.knownFolders.delete(key);
@@ -126,6 +132,8 @@ export async function clearOneConversationFolder(
       shouldAbort: options?.shouldAbort,
       anyRemoved: ownRemoved,
       unsafeTarget: { readManifest: readManifestStatus },
+    }).catch(async (error: unknown) => {
+      throw await leftIn(recorded.folder, error);
     });
     if (settled === "skipped" && !options?.shouldAbort?.()) {
       options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
@@ -143,7 +151,9 @@ export async function clearOneConversationFolder(
   if (options?.shouldAbort?.()) return "skipped";
 
   // Persist record removal BEFORE deleting the folder so a failed state save deletes nothing (#4392).
-  await deps.state.delete(key);
+  await deps.state.delete(key).catch(async (error: unknown) => {
+    throw await leftIn(ownFolder ?? recorded.folder, error);
+  });
 
   try {
     let anyRemoved = false;
@@ -204,7 +214,7 @@ export async function clearOneConversationFolder(
         },
       );
     }
-    throw error;
+    throw await leftIn(ownFolder ?? recorded.folder, error);
   }
 }
 
