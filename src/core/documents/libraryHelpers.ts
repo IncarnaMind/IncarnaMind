@@ -1,4 +1,6 @@
+import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
+import type { Database } from "../storage";
 import { type FileIdentity, parentOf } from "./files";
 
 /** A folder is laid out flat when this share of its folders with files hold exactly one. */
@@ -116,6 +118,36 @@ export const placeDiffers = (
 
 const EDITED_SIZE_SHARE = 0.1;
 const EDITED_SIZE_BYTES = 16 * 1024;
+
+/** Strings from `from` (inclusive) to `to` (exclusive): every path inside the folder `prefix`. */
+export const insideRange = (prefix: string): readonly [string, string] => {
+  const folder = prefix.endsWith(sep) ? prefix : `${prefix}${sep}`;
+  const next = String.fromCharCode(sep.charCodeAt(0) + 1);
+  return [folder, `${folder.slice(0, -1)}${next}`] as const;
+};
+
+/**
+ * Live Documents at `path` or strictly inside it (#4453): two indexed seeks joined with
+ * `UNION ALL` instead of `path = ? OR (path >= ? AND path < ?)`, which SQLite runs as a full scan.
+ */
+export function queryDocumentsUnder<Row>(db: Database, columns: string, path: string): Row[] {
+  const [from, to] = insideRange(path);
+  if (from === path) {
+    return db.all<Row>(
+      `SELECT ${columns} FROM documents
+       WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
+      [from, to],
+    );
+  }
+  return db.all<Row>(
+    `SELECT ${columns} FROM documents
+     WHERE deleted_at IS NULL AND path = ?
+     UNION ALL
+     SELECT ${columns} FROM documents
+     WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
+    [path, from, to],
+  );
+}
 
 /** Whether two file sizes are close enough to match a Document moved and edited across disks. */
 export const closeInSize = (a: number, b: number): boolean =>
