@@ -183,12 +183,17 @@ async function undoUntil(
 /** ⌘Z takes back what was typed to `expected`, in no more presses than the steps it made; returns presses made. */
 async function undoTyped(window: Page, expected: string, maxSteps: number): Promise<number> {
   const editor = shownEditor(window);
-  const pressed = await undoUntil(
-    window,
-    async () => (await paragraphs(editor).allTextContents()).join("") === expected,
-    maxSteps,
-  );
-  await expect(paragraphs(editor)).toHaveText([expected]);
+  // Undoing back to an empty Note can also undo newMind's Backspace, restoring the initial empty <h1> with no <p>.
+  const done =
+    expected === ""
+      ? async () => (await editor.textContent()) === ""
+      : async () => (await paragraphs(editor).allTextContents()).join("") === expected;
+  const pressed = await undoUntil(window, done, maxSteps);
+  if (expected === "") {
+    await expect(editor).toHaveText("");
+  } else {
+    await expect(paragraphs(editor)).toHaveText([expected]);
+  }
   return pressed;
 }
 
