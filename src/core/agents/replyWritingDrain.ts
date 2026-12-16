@@ -116,14 +116,16 @@ export function attachInFlightLanding<TTurn extends ReplyWritingTurn>(opts: {
     })
     .finally(() => {
       record.settled = true;
-      state.inFlight.delete(landing);
-      allInFlight.delete(record);
-      record.wakeWaiters();
+      if (!record.cancel.signal.aborted) {
+        state.inFlight.delete(record.waitDone);
+        allInFlight.delete(record);
+        record.wakeWaiters();
+      }
     });
   record.promise = landing;
-  state.inFlight.add(landing);
+  state.inFlight.add(record.waitDone);
   allInFlight.add(record);
-  return landing;
+  return record.waitDone;
 }
 
 /** Races `work` against `limitMs` and `signal` abort, cleaning up timers and listeners. */
@@ -161,7 +163,7 @@ async function raceWithDeadline(
  * `signal` aborts). On timeout/abort, runs `onTimeout` and closes any stuck pending turns (#4392).
  */
 export async function drainPendingLandings(
-  allInFlight: ReadonlySet<{ readonly promise: Promise<void> }>,
+  allInFlight: ReadonlySet<{ readonly waitDone: Promise<void> }>,
   pendingEnds: ReadonlySet<PendingTurnEnd>,
   onTimeout: () => Promise<boolean> | boolean,
   signal?: AbortSignal,
@@ -171,7 +173,7 @@ export async function drainPendingLandings(
   let settled = false;
   const drain = (async () => {
     while (allInFlight.size > 0 || pendingEnds.size > 0) {
-      if (allInFlight.size > 0) await Promise.all([...allInFlight].map((each) => each.promise));
+      if (allInFlight.size > 0) await Promise.all([...allInFlight].map((each) => each.waitDone));
       if (pendingEnds.size > 0) await Promise.all([...pendingEnds].map((each) => each.done));
     }
     settled = true;
@@ -238,26 +240,34 @@ export async function reconcileAndClearLandings<TTurn extends ReplyWritingTurn>(
   } finally {
     for (const record of handovers) reconciling.delete(record);
   }
-  const mode = resolveMode();
-  for (const record of records) {
-    if (record.reconciled) continue;
-    record.reconciled = true;
-    allInFlight.delete(record);
-    const state = stateOf(record.of);
-    state.inFlight.delete(record.promise);
-    if (!record.landed) {
-      record.timedOut = true;
-      clearDraft(record.mindId, record.callId);
-      if (mode === "timeout") {
-        const fallback = `${fallbackNotice()}\n\n${record.trimmed}`;
-        record.segment.fallback = fallback;
-        state.fallbackReplies.push(fallback);
-        if (record.endedTurn) state.endedInUnplacedWriting = true;
-      } else if (mode === "stopped" && record.trimmed !== "") {
-        record.segment.stoppedText = record.trimmed;
+  try {
+    const mode = resolveMode();
+    for (const record of records) {
+      if (record.reconciled) continue;
+      record.reconciled = true;
+      allInFlight.delete(record);
+      const state = stateOf(record.of);
+      state.inFlight.delete(record.waitDone);
+      if (!record.landed) {
+        record.timedOut = true;
+        clearDraft(record.mindId, record.callId);
+        if (mode === "timeout") {
+          const fallback = `${fallbackNotice()}\n\n${record.trimmed}`;
+          record.segment.fallback = fallback;
+          state.fallbackReplies.push(fallback);
+          if (record.endedTurn) state.endedInUnplacedWriting = true;
+        } else if (mode === "stopped" && record.trimmed !== "") {
+          record.segment.stoppedText = record.trimmed;
+        }
       }
+      record.wakeWaiters();
     }
-    record.wakeWaiters();
+  } finally {
+    for (const record of records) {
+      allInFlight.delete(record);
+      stateOf(record.of).inFlight.delete(record.waitDone);
+      record.wakeWaiters();
+    }
   }
   return records.every((record) => record.landed);
 }

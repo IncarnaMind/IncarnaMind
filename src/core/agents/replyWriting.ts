@@ -39,6 +39,7 @@ export {
   RECONCILE_SETTLE_MS,
   trackPendingTurnEnd,
 } from "./replyWritingDrain";
+export { endedTurnOutcome } from "./replyWritingReply";
 export { hasNonWhitespace } from "./replyWritingText";
 export {
   isNewerVersionWriteCall,
@@ -156,9 +157,12 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     return allLanded;
   };
 
-  const cancelInFlight = async (): Promise<void> => {
+  const cancelInFlight = async (pendingEnds?: ReadonlySet<PendingTurnEnd>): Promise<void> => {
     discardAll();
     await reconcileAndClear(clearMode);
+    if (pendingEnds) {
+      for (const each of [...pendingEnds]) each.forceFinish();
+    }
   };
 
   const drainPending = (
