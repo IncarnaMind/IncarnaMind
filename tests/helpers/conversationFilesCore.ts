@@ -32,6 +32,8 @@ export interface ConversationFilesHooks {
   onEvicted?: (key: string) => void;
   /** Set, a layout reads every Document's text first and then waits here before it writes. */
   beforeWrite?: (key: string) => Promise<void>;
+  /** Store writes started and not yet ended. */
+  writing?: number;
   inSync?: () => Promise<void>;
   onRun?: (request: Parameters<OwnAiRunner["run"]>[0]) => void;
   /** As the program is about to answer: a test holds the run there, or looks at the folder. */
@@ -99,27 +101,32 @@ export async function startConversationFilesCore(
     ...base,
     async sync(key, items, renderIndex, dir, nowMs, bindings) {
       counts.syncs += 1;
-      await hooks.beforeSync?.(
-        key,
-        typeof renderIndex === "string" ? renderIndex : renderIndex(new Map()),
-      );
-      let counted = items.map((item) => ({
-        ...item,
-        readContent: () => {
-          counts.reads += 1;
-          return item.readContent();
-        },
-      }));
-      if (hooks.beforeWrite) {
-        counted = counted.map((item) => {
-          const text = item.listing ? null : item.readContent();
-          return text === null ? item : { ...item, readContent: () => text };
-        });
-        await hooks.beforeWrite(key);
+      hooks.writing = (hooks.writing ?? 0) + 1;
+      try {
+        await hooks.beforeSync?.(
+          key,
+          typeof renderIndex === "string" ? renderIndex : renderIndex(new Map()),
+        );
+        let counted = items.map((item) => ({
+          ...item,
+          readContent: () => {
+            counts.reads += 1;
+            return item.readContent();
+          },
+        }));
+        if (hooks.beforeWrite) {
+          counted = counted.map((item) => {
+            const text = item.listing ? null : item.readContent();
+            return text === null ? item : { ...item, readContent: () => text };
+          });
+          await hooks.beforeWrite(key);
+        }
+        const written = await base.sync(key, counted, renderIndex, dir, nowMs, bindings);
+        if (written) hooks.afterSync?.(key, bindings ?? {});
+        return written;
+      } finally {
+        hooks.writing -= 1;
       }
-      const written = await base.sync(key, counted, renderIndex, dir, nowMs, bindings);
-      if (written) hooks.afterSync?.(key, bindings ?? {});
-      return written;
     },
     evict(options) {
       return (

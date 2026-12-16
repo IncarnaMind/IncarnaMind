@@ -266,6 +266,12 @@ export async function startLaneWorld(
     }
     release();
     if (pending.size > 0) violations.push(`${pending.size} steps never ended`);
+    // A request sent while a run went on lays out with no step waiting for it.
+    for (let waited = 0; (hooks.writing ?? 0) > 0 && waited < 30_000; waited += 20) {
+      release();
+      await sleep(20);
+    }
+    if ((hooks.writing ?? 0) > 0) violations.push("a store write never ended");
     // A typed layout or a sweep may still be finishing behind the steps that started it.
     await sleep(Math.min(BOUNDS.sweepMs * 2, 200));
   };
