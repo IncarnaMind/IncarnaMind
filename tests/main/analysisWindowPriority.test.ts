@@ -32,6 +32,7 @@ interface FakeWebContents {
   once: (event: string, listener: (...args: unknown[]) => void) => void;
   loadURL: ReturnType<typeof vi.fn>;
   isDestroyed: () => boolean;
+  close: () => void;
   getOSProcessId: () => number;
   send: (channel: string, payload: unknown) => void;
 }
@@ -109,6 +110,9 @@ const mockElectron = vi.hoisted(() => {
         once: (event, listener) => emitter.once(event, listener),
         loadURL: vi.fn(async () => undefined),
         isDestroyed: () => contents.destroyed,
+        close: () => {
+          contents.destroyed = true;
+        },
         getOSProcessId: () => 20_000 + id,
         send: (channel, payload) => {
           contents.sent.push({ channel, payload });
