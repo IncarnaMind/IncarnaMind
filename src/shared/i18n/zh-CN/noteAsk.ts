@@ -210,6 +210,9 @@ export const messages = {
   "noteAsk.problem.timeout": "{agent} 超过 15 分钟仍未完成，已停止。",
   "noteAsk.problem.too-long":
     "{agent} 已停止：内容超出了这个 AI 模型一次能读取的量。缩小要问的范围，或换一个能读取更多内容的模型。",
+  "noteAsk.problem.too-much-for-program": "内容太多，{agent} 一次请求放不下。精简后再发送一次。",
+  "noteAsk.problem.fix-too-much-for-program":
+    "内容太多，{agent} 一次请求放不下。先修改一部分句子，再改其余的。",
   "noteAsk.problem.too-much": "{agent} 写出的内容超过了 IncarnaMind 为一次请求保留的上限，已停止。",
   "noteAsk.problem.too-old":
     "{agent} {found} 版本过旧，需要 {lowest} 或更高版本。更新后再发送一次。",

@@ -36,6 +36,7 @@ import {
   withoutCitations,
 } from "../../ownAiInNote";
 import { putReplyInNote } from "../../putReplyInNote";
+import { isUnsentRowProblem } from "../../ownAiTurnApply";
 import { useAppStore } from "../../store";
 import {
   AskArrowIcon,
@@ -637,6 +638,15 @@ function Turn({
           <SentActions mindId={mindId} conversationId={conversationId} turn={turn} />
         )}
       </div>
+      {state === "unsent" && isUnsentRowProblem(problem) && (
+        <p data-testid="note-column-unsent-problem" className="note-column-interrupted">
+          {failureProblemText(
+            t,
+            language,
+            askFromStoredTurn({ ...turn, problem }, conversationId, agent, pairingId),
+          )}
+        </p>
+      )}
       {modeLine && (
         <p data-testid="own-mode" className="note-column-notice">
           {t(`ownAsk.mode.${trail?.mode ?? turn.mode}` as MessageKey, { agent })}
@@ -842,7 +852,7 @@ function Turn({
         ) : turn.problem === "app-closed" && turn.changedCount === 0 ? (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
             <span>{t("noteAsk.problem.app-closed")}</span>
-            {turn.quote === "" && (
+            {(turn.quote === "" || turn.composed?.kind === "card-followup") && (
               <button
                 type="button"
                 data-testid="own-ask-again"
@@ -939,7 +949,7 @@ function SentActions({
       ) : (
         <span className="note-column-sent-time">{formatDateTime(turn.at, language)}</span>
       )}
-      {turn.quote === "" && (
+      {(turn.quote === "" || turn.composed?.kind === "card-followup") && (
         <button
           type="button"
           data-testid="note-column-send-again"

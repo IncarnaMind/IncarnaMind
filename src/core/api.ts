@@ -13852,6 +13852,13 @@ export interface NoteRequestInput {
   reviseProposal?: NoteReviseProposal;
 }
 
+/** Structured Fix or composed request data stored on a turn so Not sent requests resend whole (#822). */
+export interface NoteTurnRequestPayload {
+  fix?: NoteFixRequest;
+  composed?: NoteComposedRequest;
+  fixAsk?: true;
+}
+
 /**
  * Why a request at a Note's foot didn't go or didn't finish: the check's reasons, and "read-only",
  * the connection may only read and the request would change something.
@@ -13897,7 +13904,11 @@ export type NoteTurnProblem =
   /** The Note was written by a newer version of IncarnaMind (#4392). */
   | "newer-version"
   /** A reply-stream writing could not be placed in the Note and was kept in the reply instead (#4392). */
-  | "writing-in-reply";
+  | "writing-in-reply"
+  /** A held or queued request grew past what its connected program takes in one request (#822). */
+  | "too-much-for-program"
+  /** A held or queued Fix all grew past what its connected program takes in one request (#822). */
+  | "fix-too-much-for-program";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {
@@ -14096,6 +14107,12 @@ export interface NoteTurn {
   versions?: { found: string; lowest: string };
   /** Explicit purpose recorded when the request was sent (#4267). */
   purpose?: NoteRequestPurpose;
+  /** Structured Fix request persisted so Not sent / interrupted turns resend through the fix path (#822). */
+  fix?: NoteFixRequest;
+  /** Structured composed request persisted so Not sent / interrupted turns resend whole (#822). */
+  composed?: NoteComposedRequest;
+  /** True when the turn originated from a Fix or citation-update action (#822). */
+  fixAsk?: true;
   seenAt?: string | null;
 }
 
@@ -14158,6 +14175,9 @@ export interface NoteUnseenTurn {
   request: string;
   quote: string;
   purpose?: NoteRequestPurpose;
+  fix?: NoteFixRequest;
+  composed?: NoteComposedRequest;
+  fixAsk?: true;
   reply: string;
   newest?: string;
   problem: NoteTurnProblem | null;
@@ -17334,6 +17354,7 @@ export interface CoreApi extends VersionsApi {
     conversationId: string,
     turnId: string,
     request: string,
+    payload?: NoteTurnRequestPayload,
   ): Promise<RestoreDiscardedResult>;
   /**
    * Sends a message held for the conversation at once (#3765): into the request running, whose AI

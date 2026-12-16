@@ -1,4 +1,11 @@
-import { MIND_CONTENT_FIELD, type NoteChangeApplied, type NoteTurnEvent } from "../../core/api";
+import {
+  MIND_CONTENT_FIELD,
+  type NoteChangeApplied,
+  type NoteTurn,
+  type NoteTurnEvent,
+  type NoteTurnProblem,
+  type NoteTurnRequestPayload,
+} from "../../core/api";
 import { removesOwnText, requestedRequests, whyItWaits } from "../../shared/askedChanges";
 import { pendingProposals } from "../../shared/proposals";
 import { markTurnFoldable, unmarkTurnFoldable } from "./appliedTurnFold";
@@ -288,5 +295,38 @@ export function restoreRefusalOf(
       t("noteColumn.discarded.couldNotBringBack", {
         reason: wording ? t(wording.key, wording.values) : message,
       }),
+  };
+}
+
+/** Whether an unsent turn's problem renders inline on its own conversation row (#822). */
+export const isUnsentRowProblem = (problem: NoteTurnProblem | null | undefined): boolean =>
+  problem === "too-much-for-program" || problem === "fix-too-much-for-program";
+
+/** Latest unsent turn with a problem that belongs on the input pill (excludes open-column row problems). */
+export function storedPreflightTurnOf(
+  turns: readonly NoteTurn[] | undefined,
+  storedRanAt: number,
+  shownOpen: boolean,
+): NoteTurn | undefined {
+  return turns
+    ?.slice(storedRanAt + 1)
+    .filter(
+      (each) =>
+        each.outcome === "unsent" &&
+        each.problem !== null &&
+        (!shownOpen || !isUnsentRowProblem(each.problem)),
+    )
+    .at(-1);
+}
+
+/** Extracts the structured request payload stored on a turn so Undo restores it (#822). */
+export function turnRequestPayload(
+  turn: Partial<NoteTurnRequestPayload>,
+): NoteTurnRequestPayload | undefined {
+  if (!turn.fix && !turn.composed && !turn.fixAsk) return undefined;
+  return {
+    ...(turn.fix && { fix: turn.fix }),
+    ...(turn.composed && { composed: turn.composed }),
+    ...(turn.fixAsk && { fixAsk: true }),
   };
 }

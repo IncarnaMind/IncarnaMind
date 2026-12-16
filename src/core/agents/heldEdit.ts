@@ -9,6 +9,7 @@ export interface HeldEditable {
   words: string;
   editors: Set<string>;
   fix?: unknown;
+  fixAsk?: true;
   purpose?: NoteRequestPurpose;
 }
 
@@ -45,7 +46,7 @@ export function editHeldMessage(
     unmarked = message.purpose?.kind === "check" && changed !== message.words;
     try {
       deps.db.run(
-        `UPDATE own_ai_turns SET request = ?, ${unmarked ? "purpose = NULL, " : ""}updated_at = ? WHERE id = ? AND outcome = 'waiting'`,
+        `UPDATE own_ai_turns SET request = ?, request_payload = NULL, ${unmarked ? "purpose = NULL, " : ""}updated_at = ? WHERE id = ? AND outcome = 'waiting'`,
         [changed, deps.now(), turnId],
       );
     } catch (error) {
@@ -57,6 +58,7 @@ export function editHeldMessage(
     }
     message.words = changed;
     delete message.fix;
+    delete message.fixAsk;
     if (unmarked) delete message.purpose;
   }
   message.editors.delete(clientId);

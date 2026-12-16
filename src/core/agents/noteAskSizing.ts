@@ -135,6 +135,20 @@ export function createNoteRequestSizing(deps: {
         )
       : currentWords;
 
+  const formatOrCheckTurn = (
+    pairing: BoundPairing,
+    targetMindId: string,
+    wordsText: string,
+    fix: NoteFixRequest | undefined,
+    ctx?: HostRequestContext,
+    quoteText = "",
+    caretText = "",
+  ): string => {
+    if (fix) return fixWordsFor(pairing, targetMindId, fix, ctx);
+    checkHostBound(pairing, targetMindId, wordsText, quoteText, caretText, false, ctx);
+    return wordsText;
+  };
+
   const parseIncoming = (input: {
     fix?: unknown;
     composed?: unknown;
@@ -142,20 +156,21 @@ export function createNoteRequestSizing(deps: {
     quote?: unknown;
   }) => {
     const fixInput = parseFixRequest(input.fix);
-    const composedInput =
+    const composedParsed =
       fixInput !== null ? null : parseComposedRequest(input.composed, deps.maxWords);
+    const composedInput = composedParsed?.composed ?? null;
     const request =
       fixInput !== null
         ? ""
-        : composedInput !== null
-          ? composedInput.words
+        : composedParsed !== null
+          ? composedParsed.words
           : deps.words(input.words, deps.maxWords);
     if (request === "" && fixInput === null) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     const quote =
-      composedInput?.quote !== undefined
-        ? composedInput.quote
+      composedParsed?.quote !== undefined
+        ? composedParsed.quote
         : input.quote === undefined
           ? ""
           : parseSelectionQuote(input.quote, deps.maxQuote);
@@ -170,7 +185,7 @@ export function createNoteRequestSizing(deps: {
       checkHostBound(pairing, targetMindId, request, quoteText, caretText, false, ctx);
       return request;
     };
-    return { fixInput, request, quote, requestFor };
+    return { fixInput, composedInput, request, quote, requestFor };
   };
 
   /** Checks a restored "Not sent" request against the host bound it was stored under (#822). */
@@ -179,6 +194,7 @@ export function createNoteRequestSizing(deps: {
     mindId: string,
     conversationId: string,
     text: string,
+    fixAll = false,
   ): void => {
     const client = deps.agentClient?.(pairingId) ?? null;
     checkHostBound(
@@ -187,10 +203,10 @@ export function createNoteRequestSizing(deps: {
       text,
       "",
       "",
-      false,
+      fixAll,
       { conversationId },
     );
   };
 
-  return { checkRestoredBound, fixWordsFor, syncFixRequest, parseIncoming };
+  return { checkRestoredBound, fixWordsFor, formatOrCheckTurn, syncFixRequest, parseIncoming };
 }

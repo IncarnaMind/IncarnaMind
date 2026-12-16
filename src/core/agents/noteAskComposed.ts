@@ -32,7 +32,7 @@ const nonEmptyString = (value: unknown): string => {
 export function parseComposedRequest(
   value: unknown,
   maxTypedWords: number,
-): { words: string; quote?: string } | null {
+): { words: string; quote?: string; composed: NoteComposedRequest } | null {
   if (value === undefined) return null;
   if (!isRecord(value) || typeof value.kind !== "string") {
     throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -41,7 +41,10 @@ export function parseComposedRequest(
     case "web-search": {
       const language = parseLanguage(value.language);
       const sentence = nonEmptyString(value.sentence);
-      return { words: webSearchRequestWords(sentence, language) };
+      return {
+        words: webSearchRequestWords(sentence, language),
+        composed: { kind: "web-search", sentence, language },
+      };
     }
     case "update-citation": {
       const language = parseLanguage(value.language);
@@ -55,6 +58,13 @@ export function parseComposedRequest(
           { sentence, documentName, newQuote: value.newQuote },
           language,
         ),
+        composed: {
+          kind: "update-citation",
+          sentence,
+          documentName,
+          newQuote: value.newQuote,
+          language,
+        },
       };
     }
     case "meeting-notes": {
@@ -63,7 +73,10 @@ export function parseComposedRequest(
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
       if (value.memo) {
-        return { words: translate(language, "meetings.memo.writeNotesRequest") };
+        return {
+          words: translate(language, "meetings.memo.writeNotesRequest"),
+          composed: { kind: "meeting-notes", memo: true, language },
+        };
       }
       if (value.templateTitle !== undefined && typeof value.templateTitle !== "string") {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -74,6 +87,12 @@ export function parseComposedRequest(
           template !== ""
             ? translate(language, "meetings.foot.writeNotesRequestWithTemplate", { template })
             : translate(language, "meetings.foot.writeNotesRequest"),
+        composed: {
+          kind: "meeting-notes",
+          memo: false,
+          ...(template !== "" && { templateTitle: template }),
+          language,
+        },
       };
     }
     case "card-followup": {
@@ -95,6 +114,7 @@ export function parseComposedRequest(
           request: typed,
         }),
         quote: value.change.trim() || typed,
+        composed: { kind: "card-followup", change: value.change, request: typed, language },
       };
     }
     case "selection": {
@@ -105,10 +125,17 @@ export function parseComposedRequest(
         const target = nonEmptyString(value.language);
         return {
           words: translate(interfaceLanguage, "noteAsk.action.translate", { language: target }),
+          composed: {
+            kind: "selection",
+            action: "translate",
+            language: target,
+            interfaceLanguage,
+          },
         };
       }
       return {
         words: translate(interfaceLanguage, `noteAsk.action.${action}` as "noteAsk.action.explain"),
+        composed: { kind: "selection", action, interfaceLanguage },
       };
     }
     default:
