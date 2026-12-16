@@ -27,11 +27,17 @@ export interface PendingAnalysisJob {
   settledOutcome(): { outcome: AnalysisWaitOutcome; ms: number } | null;
   readonly whenStarted: Promise<void>;
   readonly finished: Promise<{ outcome: AnalysisWaitOutcome; ms: number }>;
-  /** Stops an actively executing job when the caller aborts after execution began. */
+  /** Stops this job (only called once every interested caller has stopped). */
   abortExecution(): void;
+  /**
+   * Registers a caller's signal as interested in this job's result. Persists across 45 s
+   * "still starting" returns so a later Stop still reaches the queued job, while a shared job
+   * keeps running until every interested caller has stopped (#4213).
+   */
+  addInterest(signal: AbortSignal): void;
   /** Tracks whether a caller is currently awaiting this job. */
   attach(): () => void;
-  /** Clears timers without settling if discarded after completion. */
+  /** Clears timers, IPC hooks, and caller interest listeners when discarded. */
   dispose(): void;
 }
 
@@ -50,6 +56,8 @@ export interface StartPendingJobOptions {
   send(request: AnalysisRequest): void;
   /** Called if the job finishes while no caller is attached (e.g. caller left at 45 s). */
   onBackgroundSettled(result: { outcome: AnalysisWaitOutcome; ms: number }): void;
+  /** Called once every caller interested in this job has aborted its signal. */
+  onAllAbandoned(): void;
 }
 
 export function startPendingAnalysisJob(options: StartPendingJobOptions): PendingAnalysisJob {
@@ -59,6 +67,8 @@ export function startPendingAnalysisJob(options: StartPendingJobOptions): Pendin
   let started = false;
   let settled: { outcome: AnalysisWaitOutcome; ms: number } | null = null;
   let attached = 0;
+  let disposed = false;
+  const interests = new Map<AbortSignal, () => void>();
 
   let resolveStarted: () => void = () => {};
   const whenStarted = new Promise<void>((resolve) => {
@@ -84,6 +94,11 @@ export function startPendingAnalysisJob(options: StartPendingJobOptions): Pendin
     }
     options.unregisterReply(request.id);
     options.unregisterStart(request.id);
+  };
+
+  const clearInterests = () => {
+    for (const [sig, listener] of interests) sig.removeEventListener("abort", listener);
+    interests.clear();
   };
 
   const settle = (outcome: AnalysisWaitOutcome) => {
@@ -129,6 +144,15 @@ export function startPendingAnalysisJob(options: StartPendingJobOptions): Pendin
     abortExecution() {
       settle({ kind: "stopped" });
     },
+    addInterest(signal) {
+      if (disposed || signal.aborted || interests.has(signal)) return;
+      const onAbort = () => {
+        interests.delete(signal);
+        if (interests.size === 0 && !disposed) options.onAllAbandoned();
+      };
+      interests.set(signal, onAbort);
+      signal.addEventListener("abort", onAbort, { once: true });
+    },
     attach() {
       attached += 1;
       let released = false;
@@ -139,7 +163,9 @@ export function startPendingAnalysisJob(options: StartPendingJobOptions): Pendin
       };
     },
     dispose() {
+      disposed = true;
       clearHandles();
+      clearInterests();
     },
   };
 }
@@ -155,25 +181,27 @@ export async function awaitPendingAnalysisJob(
     waitLimitMs: number;
     signal: AbortSignal;
     alreadyWaiting: boolean;
+    /** True when awaiting our own (or shared) job; false when waiting behind a different job. */
+    isOwner: boolean;
     onPhase?: (phase: "starting" | "running") => void;
     log: Pick<Logger, "info">;
   },
 ): Promise<AwaitPendingJobResult> {
-  const { waitLimitMs, signal, alreadyWaiting, onPhase, log } = options;
+  const { waitLimitMs, signal, alreadyWaiting, isOwner, onPhase, log } = options;
   const detach = pending.attach();
   try {
     const initial = pending.settledOutcome();
     if (initial !== null) return { kind: "done", ...initial };
-    if (signal.aborted) {
-      if (pending.isStarted()) pending.abortExecution();
-      return { kind: "stopped" };
-    }
-    if (!pending.isStarted()) {
+    if (signal.aborted) return { kind: "stopped" };
+
+    // Waiting behind another caller's job (whether queued or already started) is always bounded by
+    // `waitLimitMs`, never reports "running" for our unstarted job, and never aborts that job.
+    if (!isOwner || !pending.isStarted()) {
       if (waitLimitMs <= 0) {
         log.info("analysis.stillStarting", {
           waitLimitMs: 0,
           elapsedMs: Math.max(0, Math.round(performance.now() - pending.sentAt)),
-          phase: "job-start",
+          phase: pending.isStarted() ? "busy" : "job-start",
         });
         return { kind: "still-starting" };
       }
@@ -201,49 +229,54 @@ export async function awaitPendingAnalysisJob(
           resolve(value);
         };
         const onAbort = () => finish({ kind: "stopped" });
-        if (alreadyWaiting) {
-          onPhase?.("starting");
-        } else {
-          slowStart = setTimeout(() => {
-            if (!done && !pending.isStarted() && pending.settledOutcome() === null) {
-              onPhase?.("starting");
-            }
-          }, 400);
+        if (!pending.isStarted()) {
+          if (alreadyWaiting) {
+            onPhase?.("starting");
+          } else {
+            slowStart = setTimeout(() => {
+              if (!done && !pending.isStarted() && pending.settledOutcome() === null) {
+                onPhase?.("starting");
+              }
+            }, 400);
+          }
         }
         waitTimer = setTimeout(() => {
           log.info("analysis.stillStarting", {
             waitLimitMs,
             elapsedMs: Math.max(0, Math.round(performance.now() - pending.sentAt)),
-            phase: "job-start",
+            phase: pending.isStarted() ? "busy" : "job-start",
           });
           finish({ kind: "still-starting" });
         }, waitLimitMs);
         signal.addEventListener("abort", onAbort, { once: true });
         void pending.finished.then((res) => finish({ kind: "done", ...res }));
-        void pending.whenStarted.then(() => {
-          const settledNow = pending.settledOutcome();
-          if (settledNow !== null) finish({ kind: "done", ...settledNow });
-          else finish({ kind: "started" });
-        });
+        if (isOwner) {
+          void pending.whenStarted.then(() => {
+            const settledNow = pending.settledOutcome();
+            if (settledNow !== null) finish({ kind: "done", ...settledNow });
+            else finish({ kind: "started" });
+          });
+        }
       });
       if (preResult.kind !== "started") return preResult;
     }
 
     const afterStart = pending.settledOutcome();
     if (afterStart !== null) return { kind: "done", ...afterStart };
+    if (signal.aborted) return { kind: "stopped" };
     onPhase?.("running");
-    const onAbort = () => pending.abortExecution();
-    if (signal.aborted) {
-      pending.abortExecution();
-    } else {
+    return await new Promise<AwaitPendingJobResult>((resolve) => {
+      let done = false;
+      const finish = (value: AwaitPendingJobResult) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      };
+      const onAbort = () => finish({ kind: "stopped" });
       signal.addEventListener("abort", onAbort, { once: true });
-    }
-    try {
-      const res = await pending.finished;
-      return { kind: "done", ...res };
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-    }
+      void pending.finished.then((res) => finish({ kind: "done", ...res }));
+    });
   } finally {
     detach();
   }
@@ -251,6 +284,13 @@ export async function awaitPendingAnalysisJob(
 
 export const stillStartingAnalysisResult = (): AnalysisResult =>
   endedBefore({ kind: "unavailable", reason: "starting", detail: "Python is still starting." });
+
+export const earlyPendingResult = (
+  waited: Exclude<AwaitPendingJobResult, { kind: "done" }>,
+): AnalysisResult =>
+  waited.kind === "still-starting"
+    ? stillStartingAnalysisResult()
+    : endedBefore({ kind: "stopped" });
 
 export function resolveAnalysisOutcome(options: {
   outcome: AnalysisWaitOutcome;

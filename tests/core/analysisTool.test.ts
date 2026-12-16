@@ -1022,6 +1022,43 @@ describe("an Analysis an Answer runs", () => {
     );
   });
 
+  // protects=each "Python is still starting" wait does not consume one of the 6 analyses allowed per Answer, so a job taken at 299 s (7 calls) succeeds and all 6 real analysis slots remain available (#4213); fails_when=still-starting answers increment the analysis counter and block call 7 at the 6-analyses limit
+  test("still-starting waits do not count against the six analyses allowed per Answer", async () => {
+    let attempts = 0;
+    const model = analysingModel({
+      query: "revenue",
+      // 6 "still starting" waits + 6 real analyses + 1 extra (7th real) that must hit the limit.
+      runs: Array.from({ length: 13 }, () => salesRun()),
+      answer: "Revenue came to [=1].",
+    });
+    const { core, runtime } = await setUp(model, () => {
+      attempts += 1;
+      if (attempts <= 6) {
+        return {
+          end: {
+            kind: "unavailable",
+            reason: "starting",
+            detail: "Python is still starting.",
+          },
+        };
+      }
+      return totalOf();
+    });
+
+    const { answer } = await askAndRead(core, "What was the total revenue?");
+
+    // 6 waits + 6 real analyses ran (12 runtime calls); the 13th call (7th real analysis) was refused.
+    expect(runtime.jobs).toHaveLength(12);
+    expect(answer.analyses).toHaveLength(6);
+    expect(answer.analyses.map((each) => each.number)).toEqual([1, 2, 3, 4, 5, 6]);
+    const results = told(model, "run_analysis");
+    expect(results.slice(0, 6).every((text) => text.includes("Python is still starting"))).toBe(
+      true,
+    );
+    expect(results[6]).toContain("Analysis 1:");
+    expect(results.at(-1)).toContain("You have run 6 analyses for this Question");
+  });
+
   test("a sheet longer than an Analysis reads is read only in part, and the model is told to say so", async () => {
     const rows = Array.from(
       { length: 200_050 },
