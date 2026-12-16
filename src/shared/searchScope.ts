@@ -145,7 +145,8 @@ export function mindSearchScope(
 
 /**
  * Effective Search scope for a Note's conversation (#4392): shared by the Note's ask box and
- * mirrored conversation files so the box always shows what the AI receives.
+ * mirrored conversation files so the box, INDEX.txt, and library/ always agree, including clamping
+ * a saved scope across work walls without rewriting the saved value.
  */
 export function resolveNoteConversationScope(input: {
   chosen: SearchScope | null;
@@ -153,15 +154,85 @@ export function resolveNoteConversationScope(input: {
   folderHoldsDocument: boolean;
   walledFolderId: string | null;
   ownTranscriptId: string | null;
+  exampleDocumentIds?: readonly string[];
+  wallOfFolder?: (folderId: string) => string | null;
+  documentWallOf?: (documentId: string) => { wallId: string; byUser: boolean } | null;
 }): SearchScope {
-  const { chosen, folderId, folderHoldsDocument, walledFolderId, ownTranscriptId } = input;
+  const {
+    chosen,
+    folderId,
+    folderHoldsDocument,
+    walledFolderId,
+    ownTranscriptId,
+    exampleDocumentIds,
+    wallOfFolder,
+    documentWallOf,
+  } = input;
+  const fallback = (): SearchScope => {
+    if (walledFolderId !== null) return folderScope(walledFolderId);
+    if (exampleDocumentIds && exampleDocumentIds.length > 0) {
+      return { folderIds: [], tagIds: [], documentIds: [...exampleDocumentIds] };
+    }
+    if (folderId === null && ownTranscriptId !== null) {
+      return { folderIds: [], tagIds: [], documentIds: [ownTranscriptId] };
+    }
+    return mindSearchScope(null, folderId, folderHoldsDocument);
+  };
   if (chosen !== null) {
-    if (hasSearchScope(chosen)) return chosen;
-    return walledFolderId !== null ? folderScope(walledFolderId) : NO_SCOPE;
+    if (!hasSearchScope(chosen)) {
+      return walledFolderId !== null ? folderScope(walledFolderId) : NO_SCOPE;
+    }
+    if (walledFolderId !== null) {
+      const foldersAllowed =
+        chosen.tagIds.length === 0 &&
+        chosen.documentIds.length === 0 &&
+        chosen.folderIds.length > 0 &&
+        (wallOfFolder ? chosen.folderIds.every((id) => wallOfFolder(id) === walledFolderId) : true);
+      const docsAllowed =
+        chosen.tagIds.length === 0 &&
+        chosen.folderIds.length === 0 &&
+        chosen.documentIds.length > 0 &&
+        (documentWallOf
+          ? chosen.documentIds.every((id) => {
+              const wall = documentWallOf(id);
+              return wall?.wallId === walledFolderId && wall.byUser;
+            })
+          : true);
+      return foldersAllowed || docsAllowed ? chosen : fallback();
+    }
+    const clamped: SearchScope = {
+      folderIds: wallOfFolder
+        ? chosen.folderIds.filter((id) => wallOfFolder(id) === null)
+        : chosen.folderIds,
+      tagIds: chosen.tagIds,
+      documentIds: documentWallOf
+        ? chosen.documentIds.filter((id) => documentWallOf(id) === null)
+        : chosen.documentIds,
+    };
+    return hasSearchScope(clamped) ? clamped : fallback();
   }
-  if (walledFolderId !== null) return folderScope(walledFolderId);
-  if (folderId === null && ownTranscriptId !== null) {
-    return { folderIds: [], tagIds: [], documentIds: [ownTranscriptId] };
+  return fallback();
+}
+
+const MIDDLE_MIN_UNITS = 14;
+const MIDDLE_TAIL_UNITS = 10;
+const charUnits = (ch: string): number => ((ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1);
+
+/** Splits a Document name so end-overflow cuts the middle and keeps its ending (date or extension). */
+export function splitDocumentMiddle(name: string): { head: string; tail: string } | null {
+  const chars = [...name];
+  const total = chars.reduce((sum, ch) => sum + charUnits(ch), 0);
+  if (total < MIDDLE_MIN_UNITS || chars.length < 6) return null;
+  const maxTailUnits = Math.min(MIDDLE_TAIL_UNITS, Math.floor(total / 2));
+  let tailStart = chars.length;
+  let units = 0;
+  while (tailStart > 2) {
+    const nextUnits = units + charUnits(chars[tailStart - 1] ?? "");
+    if (nextUnits > maxTailUnits && tailStart < chars.length) break;
+    units = nextUnits;
+    tailStart -= 1;
+    if (units >= maxTailUnits) break;
   }
-  return mindSearchScope(null, folderId, folderHoldsDocument);
+  if (tailStart <= 2 || tailStart >= chars.length) return null;
+  return { head: chars.slice(0, tailStart).join(""), tail: chars.slice(tailStart).join("") };
 }

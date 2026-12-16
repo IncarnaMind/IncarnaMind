@@ -3567,6 +3567,9 @@
     min-height: 28px;
     max-width: max-content;
     margin-right: auto;
+    &:has(.note-ask-scope-chip) {
+      flex-basis: 14rem;
+    }
   }
   /*
    * Where a request runs in another Note, its chip says where and opens that Note, and the model
@@ -3614,19 +3617,35 @@
     max-width: min(176px, 100%);
   }
   .note-ask-scope-chip {
-    flex: 0 1 auto;
+    flex: 0 3 auto;
     min-width: 0;
-    max-width: min(180px, 100%);
+    max-width: 100%;
+    overflow: hidden;
     gap: 5px;
     color: var(--color-ink);
     &[data-walled],
     &[data-scope-kind="all"] {
       padding-right: 10px;
     }
-    &[data-deleted],
-    &[data-has-deleted] {
-      max-width: min(220px, 55%);
-    }
+  }
+  .note-ask-scope-text {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: baseline;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .note-ask-scope-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-ask-scope-suffix,
+  .note-ask-scope-tail {
+    flex: none;
+    white-space: pre;
   }
   .ask-scope-chip--deleted {
     color: var(--color-ink-meta);

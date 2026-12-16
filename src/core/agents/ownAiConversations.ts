@@ -4823,6 +4823,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ...convFiles.filesTurnHears(filesHooks, conversation.id),
       ...replyWriting.hearsFor(() => current ?? latest),
       ...(turn.narrow && { narrow: turn.narrow }),
+      ...(convFiles.isAllDocumentsTurn(turn) && { allDocuments: true }),
     };
     const sealedCheck = isSealedCheckClient(client);
     const { entry: warmEntry, retiring: retiringWarm } = acquireWarmLease(
@@ -5115,6 +5116,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             })
             .finally(() => {
               stopToolsWatch?.();
+              turnFiles.end();
               handing.end();
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });

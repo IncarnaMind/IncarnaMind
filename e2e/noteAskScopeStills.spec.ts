@@ -103,16 +103,28 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
     const docAPath = join(sources, "AlphaSpec.md");
     const docBPath = join(sources, "BetaSpec.md");
     const docWallPath = join(sources, "WallBrief.md");
+    const docLongPath = join(
+      sources,
+      "Annual Maritime Operations and Port Expansion Report 2026.md",
+    );
     await writeFile(docAPath, "# Alpha Spec\n\nAlpha requirements for the harbour crossing.\n");
     await writeFile(docBPath, "# Beta Spec\n\nBeta timetable and vessel maintenance notes.\n");
     await writeFile(docWallPath, "# Client Wall\n\nConfidential client terms kept inside.\n");
+    await writeFile(
+      docLongPath,
+      "# Annual Maritime Operations\n\nPort expansion review for 2026.\n",
+    );
 
     const setup = await window.evaluate(
-      async ({ docAPath: a, docBPath: b, docWallPath: w }) => {
+      async ({ docAPath: a, docBPath: b, docWallPath: w, docLongPath: longDoc }) => {
         const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         await core.updateSettings({ device: { meetingNoticeAccepted: true } });
         const folderA = await core.createLibraryGroup({ name: "Project A", description: "" });
         const folderB = await core.createLibraryGroup({ name: "Project B", description: "" });
+        const longFolder = await core.createLibraryGroup({
+          name: "Maritime Logistics and Port Operations Review 2026",
+          description: "",
+        });
         const emptyFolder = await core.createLibraryGroup({
           name: "Empty Folder",
           description: "",
@@ -135,6 +147,7 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
         });
         const addedA = await core.addDocuments([a], { groupId: folderA.id });
         const addedB = await core.addDocuments([b], { groupId: folderB.id });
+        const addedLong = await core.addDocuments([longDoc], { groupId: longFolder.id });
         await core.addDocuments([w], { groupId: wall.id });
 
         const meeting = await core.createMeeting({ folderId: null });
@@ -142,16 +155,19 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
         return {
           folderAId: folderA.id,
           folderBId: folderB.id,
+          longFolderId: longFolder.id,
           emptyFolderId: emptyFolder.id,
           wallId: wall.id,
           wallSubId: wallSub.id,
           docAId: addedA.documents[0]?.id ?? "",
           docBId: addedB.documents[0]?.id ?? "",
+          docLongId: addedLong.documents[0]?.id ?? "",
+          docLongName: addedLong.documents[0]?.name ?? "",
           meetingId: meeting.id,
           meetingMindId: meeting.mindId,
         };
       },
-      { docAPath, docBPath, docWallPath },
+      { docAPath, docBPath, docWallPath, docLongPath },
     );
 
     await expect
@@ -174,7 +190,7 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
       return doc?.name ?? "";
     }, setup.meetingId);
     expect(transcriptName.length).toBeGreaterThan(0);
-    await expectReadyDocuments(window, 4);
+    await expectReadyDocuments(window, 5);
 
     const noteFolder = await writeNote(
       window,
@@ -219,6 +235,20 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
       folderIds: [setup.folderBId],
       tagIds: [],
       documentIds: [],
+    });
+    const noteLongFolder = await writeNote(
+      window,
+      "Harbour quarterly summary",
+      [{ text: "Notes inside a long Folder name." }],
+      { folderId: setup.longFolderId },
+    );
+    const noteLongDoc = await writeNote(window, "Harbour quarterly summary", [
+      { text: "Notes scoped to one long Document." },
+    ]);
+    await saveNoteScope(window, noteLongDoc, {
+      folderIds: [],
+      tagIds: [],
+      documentIds: [setup.docLongId],
     });
 
     interface CaseSpec {
@@ -297,6 +327,22 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
         removable: true,
         label: () => "Project B",
       },
+      {
+        slug: "09-long-folder",
+        mindId: noteLongFolder,
+        kind: "folder",
+        walled: false,
+        removable: true,
+        label: () => "Maritime Logistics and Port Operations Review 2026",
+      },
+      {
+        slug: "10-long-document",
+        mindId: noteLongDoc,
+        kind: "document",
+        walled: false,
+        removable: true,
+        label: () => setup.docLongName,
+      },
     ];
 
     const languages: ("en" | "zh-CN")[] = ["en", "zh-CN"];
@@ -329,6 +375,44 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
               await expect(focusedScopeRemove(window)).toBeVisible();
             } else {
               await expect(focusedScopeRemove(window)).toHaveCount(0);
+            }
+            const layout = await chip.evaluate((el) => {
+              const box = el.closest('[data-testid="note-ask-box"]');
+              const note = box?.querySelector('[data-testid="note-ask-note-chip"]');
+              const suffix = el.querySelector<HTMLElement>(".note-ask-scope-suffix");
+              const tail = el.querySelector<HTMLElement>(".note-ask-scope-tail");
+              const name = el.querySelector<HTMLElement>(".note-ask-scope-name");
+              const boxRect = box?.getBoundingClientRect();
+              const chipRect = el.getBoundingClientRect();
+              const noteRect = note?.getBoundingClientRect();
+              return {
+                sameLine: Boolean(noteRect && Math.abs(noteRect.top - chipRect.top) <= 2),
+                overflowsBox: Boolean(boxRect && chipRect.right > boxRect.right + 1),
+                suffixClipped: Boolean(suffix && suffix.scrollWidth > suffix.clientWidth + 1),
+                tailClipped: Boolean(tail && tail.scrollWidth > tail.clientWidth + 1),
+                nameClipped: Boolean(name && name.scrollWidth > name.clientWidth + 1),
+              };
+            });
+            expect(layout.sameLine, `${item.slug} ${language} ${width} same line`).toBe(true);
+            expect(layout.overflowsBox, `${item.slug} ${language} ${width} no overflow`).toBe(
+              false,
+            );
+            expect(
+              layout.suffixClipped,
+              `${item.slug} ${language} ${width} left-out suffix intact`,
+            ).toBe(false);
+            expect(
+              layout.tailClipped,
+              `${item.slug} ${language} ${width} document ending intact`,
+            ).toBe(false);
+            if (
+              width >= 1440 &&
+              (item.slug === "03-top-level" || item.slug === "06-unfiled-meeting")
+            ) {
+              expect(
+                layout.nameClipped,
+                `${item.slug} ${language} ${width} not prematurely cut`,
+              ).toBe(false);
             }
             if (CAPTURING) {
               await capture(window, `scope-${item.slug}-${language}-${theme}-${width}`);

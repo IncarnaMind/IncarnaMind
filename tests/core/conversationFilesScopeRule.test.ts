@@ -854,6 +854,14 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
       );
       expect(seenFiles[2]?.join("\n")).toContain("Glaciers");
       expect(mindScopeOf(client.doc)).toBeNull();
+      // Verify the check engine itself widened to Glaciers (not only library/), landing a supported
+      // verdict citing Glaciers on the Alpine sentence (Major review finding on #4466).
+      const afterWhole = await started.core.openMind(created.id);
+      const checkDoc = new Y.Doc();
+      Y.applyUpdate(checkDoc, afterWhole.state);
+      const xml = checkDoc.getXmlFragment("blocks").toString();
+      expect(xml).toContain("supported");
+      expect(xml).toContain("Alpine glaciers retreat fastest");
 
       // 4. Subsequent normal request in the Note's box is still scoped to Folder Coast (Glaciers gone).
       const pairing = (await started.core.getAgents()).pairings.find(
@@ -871,6 +879,153 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
       expect(seenFiles[3]?.join("\n")).not.toContain("Glaciers");
     } finally {
       await started.core.close();
+    }
+  });
+
+  it("clamps saved scopes across a work wall in both directions (Scope line and library/ agree, saved scope untouched) (#4392)", async () => {
+    const env = await setupHarness({ conversationFiles: true });
+    try {
+      const sources = await createSourceFolder();
+      const folderA = await env.core.createLibraryGroup({ name: "Project A", description: "" });
+      const folderB = await env.core.createLibraryGroup({ name: "Project B", description: "" });
+      const wall = await env.core.createLibraryGroup({
+        name: "Client Wall",
+        description: "",
+        keepInside: true,
+      });
+      const wallSub = await env.core.createLibraryGroup({
+        name: "Wall Sub",
+        description: "",
+        parentId: wall.id,
+      });
+
+      await addDoc(
+        env.core,
+        await writeSourceFile(sources, "Alpha.txt", "Alpha outside doc."),
+        folderA.id,
+      );
+      await addDoc(
+        env.core,
+        await writeSourceFile(sources, "Beta.txt", "Beta outside doc."),
+        folderB.id,
+      );
+      await addDoc(
+        env.core,
+        await writeSourceFile(sources, "WallRoot.txt", "Wall root doc."),
+        wall.id,
+      );
+      await addDoc(
+        env.core,
+        await writeSourceFile(sources, "WallSubDoc.txt", "Wall sub doc."),
+        wallSub.id,
+      );
+
+      const { pairing: outsidePairing } = await env.core.connectAgent({
+        name: "Outside AI",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+      });
+      const { pairing: wallPairing } = await env.core.connectAgent({
+        name: "Wall AI",
+        client: "claude-code",
+        folderIds: [wall.id],
+      });
+
+      // Direction 1: Note behind wall with saved outside Folder "Project B" -> INDEX.txt and library/ both use "Client Wall"; saved scope untouched.
+      const walledNote = await env.core.createMind({
+        title: "Moved into wall",
+        folderId: wall.id,
+      });
+      const outsideScope = { folderIds: [folderB.id], tagIds: [], documentIds: [] };
+      await updateNoteScope(env.core, walledNote.id, outsideScope);
+      const walledAsk = await env.askAndRead(walledNote.id, wallPairing.id);
+      expect(walledAsk.snapshot.index).toContain("Scope: Folder “Client Wall”");
+      expect(walledAsk.snapshot.index).not.toContain("Project B");
+      expect(walledAsk.snapshot.files.join("\n")).toContain("WallRoot");
+      expect(walledAsk.snapshot.files.join("\n")).toContain("WallSubDoc");
+      expect(walledAsk.snapshot.files.join("\n")).not.toContain("Beta");
+      const walledOpen = await env.core.openMind(walledNote.id);
+      const walledDoc = new Y.Doc();
+      Y.applyUpdate(walledDoc, walledOpen.state);
+      expect(mindScopeOf(walledDoc)).toEqual(outsideScope);
+
+      // Direction 2: Outside Note (in Project A and top-level) with saved walled sub-Folder "Wall Sub" -> "Wall Sub" never appears in INDEX.txt or library/; saved scope untouched.
+      const movedOutNote = await env.core.createMind({
+        title: "Moved out of wall",
+        folderId: folderA.id,
+      });
+      const walledSubScope = { folderIds: [wallSub.id], tagIds: [], documentIds: [] };
+      await updateNoteScope(env.core, movedOutNote.id, walledSubScope);
+      const outA = await env.askAndRead(movedOutNote.id, outsidePairing.id);
+      expect(outA.snapshot.index).toContain("Scope: Folder “Project A”");
+      expect(outA.snapshot.index).not.toContain("Wall Sub");
+      expect(outA.snapshot.index).not.toContain("Client Wall");
+      expect(outA.snapshot.files.join("\n")).toContain("Alpha");
+      expect(outA.snapshot.files.join("\n")).not.toContain("WallSubDoc");
+      const outOpen = await env.core.openMind(movedOutNote.id);
+      const outDoc = new Y.Doc();
+      Y.applyUpdate(outDoc, outOpen.state);
+      expect(mindScopeOf(outDoc)).toEqual(walledSubScope);
+
+      const topMovedOut = await env.core.createMind({ title: "Top moved out" });
+      await updateNoteScope(env.core, topMovedOut.id, walledSubScope);
+      const outTop = await env.askAndRead(topMovedOut.id, outsidePairing.id);
+      expect(outTop.snapshot.index).toContain("Scope: All Documents");
+      expect(outTop.snapshot.index).not.toContain("Wall Sub");
+      expect(outTop.snapshot.files.join("\n")).toContain("Alpha");
+      expect(outTop.snapshot.files.join("\n")).toContain("Beta");
+      expect(outTop.snapshot.files.join("\n")).not.toContain("WallSubDoc");
+
+      // Walled sub-Folder Note cleared with NO_SCOPE: library/ and INDEX.txt agree on Client Wall (including WallRoot, not only WallSubDoc).
+      const wallSubNote = await env.core.createMind({
+        title: "Sub-folder cleared note",
+        folderId: wallSub.id,
+      });
+      await updateNoteScope(env.core, wallSubNote.id, {
+        folderIds: [],
+        tagIds: [],
+        documentIds: [],
+      });
+      const clearedSub = await env.askAndRead(wallSubNote.id, wallPairing.id);
+      expect(clearedSub.snapshot.index).toContain("Scope: Folder “Client Wall”");
+      expect(clearedSub.snapshot.files.join("\n")).toContain("WallRoot");
+      expect(clearedSub.snapshot.files.join("\n")).toContain("WallSubDoc");
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("keeps a lent example Note scoped to its example Documents on the files path (#4392)", async () => {
+    const env = await setupHarness({ conversationFiles: true });
+    try {
+      const sources = await createSourceFolder();
+      const unrelated = await env.core.createLibraryGroup({ name: "Unrelated", description: "" });
+      await addDoc(
+        env.core,
+        await writeSourceFile(sources, "Unrelated.txt", "Unrelated folder document."),
+        unrelated.id,
+      );
+      await env.core.createMind({ title: "Unrelated note", folderId: unrelated.id });
+
+      const examples = await env.core.createExamples();
+      expect(examples.mindId).not.toBeNull();
+      const exampleMindId = examples.mindId ?? "";
+      const allDocs = await env.core.listDocuments();
+      const exampleDocs = allDocs.filter((d) => d.linkedFolderId === examples.linkedFolderId);
+      expect(exampleDocs.length).toBeGreaterThan(0);
+
+      // Pairing sharing only an unrelated Folder still gets the lent example's Documents alone.
+      const { pairing } = await env.core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [unrelated.id],
+      });
+      const asked = await env.askAndRead(exampleMindId, pairing.id);
+      expect(asked.snapshot.files.length).toBe(exampleDocs.length);
+      expect(asked.snapshot.files.join("\n")).not.toContain("Unrelated");
+      expect(asked.snapshot.index).not.toContain("Unrelated note");
+    } finally {
+      await env.core.close();
     }
   });
 

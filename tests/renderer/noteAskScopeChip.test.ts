@@ -477,4 +477,246 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     await mountBox("mind-saved", docSaved, "folder-a");
     expect(chip()?.textContent).toBe("Project B");
   });
+
+  // protects=saved scopes crossing a work wall clamp in both directions without rewriting Y.Doc, and a walled child Folder's Documents do not count as held by its unwalled parent (#4392); fails_when=walled Folder name leaks outside the wall, outside scope shows behind a wall, or Y.Doc is mutated on render
+  it("clamps saved scopes across walls without rewriting saved scope and excludes nested walls from parent counts", async () => {
+    await setConversationFiles(true);
+    seedStore({ language: "en", withWall: true });
+    const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+    const removeBtn = () =>
+      host?.querySelector('[data-testid="note-ask-scope-remove"]') as HTMLButtonElement | null;
+
+    // Direction 1: Note behind wall with saved outside Folder "Project B" -> shows "Client Wall" with no cross; saved Y.Doc untouched.
+    const walledDoc = new Y.Doc();
+    const outsideScope = { folderIds: ["folder-b"], tagIds: [], documentIds: [] };
+    setMindScope(walledDoc, outsideScope);
+    await mountBox("mind-wall-moved", walledDoc, "folder-wall");
+    expect(chip()?.textContent).toBe("Client Wall");
+    expect(chip()?.hasAttribute("data-walled")).toBe(true);
+    expect(removeBtn()).toBeNull();
+    expect(mindScopeOf(walledDoc)).toEqual(outsideScope);
+
+    // Direction 2: Outside Note (in Project A and at top level) with saved walled sub-Folder "Wall Sub" -> never shows "Wall Sub"; saved Y.Doc untouched.
+    const movedOutDoc = new Y.Doc();
+    const walledSubScope = { folderIds: ["folder-wall-sub"], tagIds: [], documentIds: [] };
+    setMindScope(movedOutDoc, walledSubScope);
+    await mountBox("mind-moved-out-a", movedOutDoc, "folder-a");
+    expect(chip()?.textContent).toBe("Project A");
+    expect(chip()?.textContent).not.toContain("Wall Sub");
+    expect(mindScopeOf(movedOutDoc)).toEqual(walledSubScope);
+
+    await mountBox("mind-moved-out-top", movedOutDoc, null);
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+    expect(chip()?.textContent).toBe("All Documents · 1 Folder left out");
+    expect(chip()?.textContent).not.toContain("Wall Sub");
+    expect(mindScopeOf(movedOutDoc)).toEqual(walledSubScope);
+
+    // Nested wall inside an unwalled parent Folder: parent holds no un-walled Documents -> falls back to All Documents.
+    useAppStore.setState((prev) => ({
+      ...prev,
+      library: prev.library
+        ? {
+            ...prev.library,
+            groups: [
+              ...prev.library.groups,
+              {
+                id: "folder-outer",
+                name: "Outer",
+                description: "",
+                parentId: null,
+                keepInside: false,
+              },
+              {
+                id: "folder-inner-wall",
+                name: "Inner Wall",
+                description: "",
+                parentId: "folder-outer",
+                keepInside: true,
+              },
+            ],
+            assignments: [
+              ...prev.library.assignments,
+              {
+                documentId: "doc-in-inner-wall",
+                groupId: "folder-inner-wall",
+                source: "user" as const,
+              },
+            ],
+            documentWalls: {
+              ...(prev.library.documentWalls ?? {}),
+              "doc-in-inner-wall": { wallId: "folder-inner-wall", byUser: true },
+            },
+          }
+        : prev.library,
+      documents: [
+        ...prev.documents,
+        {
+          id: "doc-in-inner-wall",
+          name: "Secret.pdf",
+          kind: "pdf" as const,
+          status: "ready" as const,
+          fileStatus: "ok" as const,
+          folderId: null,
+          linkedFolderId: null,
+          meetingMindId: null,
+          tags: [],
+        } as unknown as (typeof prev.documents)[number],
+      ],
+    }));
+    await mountBox("mind-outer", new Y.Doc(), "folder-outer");
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+  });
+
+  // protects=with switch off, clicking × preserves main's exact saved values across all states; with switch on, clicking × saves values where box, library/, and claimScope agree (#4392); fails_when=switch-off mutates saved scope differently from main or walled sub-Folder saves null instead of NO_SCOPE
+  it("pins exact saved values on × click with switch off (exact main) and switch on (agreeing with claimScope)", async () => {
+    const removeBtn = () =>
+      host?.querySelector('[data-testid="note-ask-scope-remove"]') as HTMLButtonElement | null;
+    const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+
+    // Switch OFF: exact main behaviour (chosenScope(NO_SCOPE, folder)) for every state.
+    await setConversationFiles(false);
+    seedStore({ language: "en", withWall: true });
+
+    const offMeetingDoc = new Y.Doc();
+    setMindScope(offMeetingDoc, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-meeting", offMeetingDoc, null);
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(offMeetingDoc)).toBeNull();
+
+    const offWalledDoc = new Y.Doc();
+    setMindScope(offWalledDoc, { folderIds: ["folder-wall-sub"], tagIds: [], documentIds: [] });
+    await mountBox("mind-wall", offWalledDoc, "folder-wall");
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(offWalledDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
+
+    const offFolderDoc = new Y.Doc();
+    setMindScope(offFolderDoc, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-a", offFolderDoc, "folder-a");
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(offFolderDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
+
+    // Switch ON: walled sub-Folder Note with saved sub-Folder scope saves NO_SCOPE so box, library/, and claimScope all resolve to Client Wall.
+    await setConversationFiles(true);
+    const onWalledSubDoc = new Y.Doc();
+    setMindScope(onWalledSubDoc, { folderIds: ["folder-wall-sub"], tagIds: [], documentIds: [] });
+    await mountBox("mind-wall-sub", onWalledSubDoc, "folder-wall-sub");
+    expect(chip()?.textContent).toBe("Wall Sub");
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(onWalledSubDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
+    expect(chip()?.textContent).toBe("Client Wall");
+    expect(chip()?.hasAttribute("data-walled")).toBe(true);
+    expect(removeBtn()).toBeNull();
+
+    // Switch ON: top-level non-meeting Note with saved scope saves null -> All Documents.
+    const onTopDoc = new Y.Doc();
+    setMindScope(onTopDoc, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-top", onTopDoc, null);
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(onTopDoc)).toBeNull();
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+
+    // Switch ON: unfiled meeting Note saves NO_SCOPE so box, library/, and claimScope all widen to All Documents.
+    const onMeetingDoc = new Y.Doc();
+    await mountBox("mind-meeting", onMeetingDoc, null);
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(onMeetingDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+  });
+
+  // protects=scope chip splits left-out suffix as non-shrinking and middle-truncates long Document names while keeping endings and full tooltips (#4392); fails_when=left-out suffix lacks non-shrinking span or Document name does not preserve its ending
+  it("keeps left-out suffix non-shrinking and middle-splits long Document names in en and zh-CN", async () => {
+    await setConversationFiles(true);
+    const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+
+    for (const language of ["en", "zh-CN"] as const) {
+      seedStore({ language, withWall: true });
+      await mountBox("mind-top", new Y.Doc(), null);
+      expect(chip()?.querySelector(".note-ask-scope-name")?.textContent).toBe(
+        language === "zh-CN" ? "全部文档" : "All Documents",
+      );
+      expect(chip()?.querySelector(".note-ask-scope-suffix")?.textContent).toBe(
+        language === "zh-CN" ? " · 已排除 1 个文件夹" : " · 1 Folder left out",
+      );
+      expect(chip()?.getAttribute("title")).toBe(
+        language === "zh-CN" ? "全部文档 · 已排除 1 个文件夹" : "All Documents · 1 Folder left out",
+      );
+    }
+
+    // Long Document name middle-splits while keeping ending; short Document and Folder do not middle-split.
+    seedStore({ language: "en", withWall: false });
+    useAppStore.setState((prev) => ({
+      ...prev,
+      documents: [
+        ...prev.documents,
+        {
+          id: "doc-long-en",
+          name: "Annual Maritime Operations and Port Expansion Report 2026.pdf",
+          kind: "pdf" as const,
+          status: "ready" as const,
+          fileStatus: "ok" as const,
+          folderId: null,
+          linkedFolderId: null,
+          meetingMindId: null,
+          tags: [],
+        } as unknown as (typeof prev.documents)[number],
+        {
+          id: "doc-long-zh",
+          name: "2026年第一季度港口与航运运营综合评估报告终稿.pdf",
+          kind: "pdf" as const,
+          status: "ready" as const,
+          fileStatus: "ok" as const,
+          folderId: null,
+          linkedFolderId: null,
+          meetingMindId: null,
+          tags: [],
+        } as unknown as (typeof prev.documents)[number],
+        {
+          id: "doc-short",
+          name: "Memo.pdf",
+          kind: "pdf" as const,
+          status: "ready" as const,
+          fileStatus: "ok" as const,
+          folderId: null,
+          linkedFolderId: null,
+          meetingMindId: null,
+          tags: [],
+        } as unknown as (typeof prev.documents)[number],
+      ],
+    }));
+
+    const docLongEn = new Y.Doc();
+    setMindScope(docLongEn, { folderIds: [], tagIds: [], documentIds: ["doc-long-en"] });
+    await mountBox("mind-long-en", docLongEn, null);
+    expect(chip()?.textContent).toBe(
+      "Annual Maritime Operations and Port Expansion Report 2026.pdf",
+    );
+    expect(chip()?.querySelector(".note-ask-scope-tail")?.textContent).toContain("2026.pdf");
+
+    const docLongZh = new Y.Doc();
+    setMindScope(docLongZh, { folderIds: [], tagIds: [], documentIds: ["doc-long-zh"] });
+    await mountBox("mind-long-zh", docLongZh, null);
+    expect(chip()?.textContent).toBe("2026年第一季度港口与航运运营综合评估报告终稿.pdf");
+    expect(chip()?.querySelector(".note-ask-scope-tail")?.textContent).toContain("终稿.pdf");
+
+    const docShort = new Y.Doc();
+    setMindScope(docShort, { folderIds: [], tagIds: [], documentIds: ["doc-short"] });
+    await mountBox("mind-short", docShort, null);
+    expect(chip()?.textContent).toBe("Memo.pdf");
+    expect(chip()?.querySelector(".note-ask-scope-tail")).toBeNull();
+
+    await mountBox("mind-a", new Y.Doc(), "folder-a");
+    expect(chip()?.querySelector(".note-ask-scope-tail")).toBeNull();
+  });
 });

@@ -11,6 +11,7 @@ import {
   type AgentAccess,
   type AgentAccessDeps,
   documentsReadBy,
+  filedReach,
   pairingReaches,
   reachedFolders,
 } from "./access";
@@ -26,26 +27,33 @@ import type { ConversationReachSnapshot } from "./conversationFilesSync";
 import { createConversationPreloadHooks } from "./preloadMeetingTranscript";
 import { AgentRefusedError } from "./refusals";
 
-/**
- * Computes the live reach snapshot for mirroring Documents and other Notes into a conversation
- * folder (#4392), matching pairing Folders, work walls, and the Note box's effective Search scope.
- */
-export function computeConversationReach(input: {
-  admit(): AdmittedPairing;
-  lendingIn(admitted: AdmittedPairing, mindId: string): AgentAccessDeps;
-  mindId: string;
+export interface ConversationReachOptions {
   chosenScope?: SearchScope | null;
   explicitScope?: SearchScope | null;
   allDocuments?: boolean;
   resolveScopeDocs?: (scope: SearchScope, mindId: string) => readonly string[] | null;
   folderHoldsDocument?: (folderId: string) => boolean;
+  documentWallOf?: (documentId: string) => { wallId: string; byUser: boolean } | null;
   tagName?: (id: string) => string | null;
-}): ConversationReachSnapshot {
+}
+
+/**
+ * Computes the live reach snapshot for mirroring Documents and other Notes into a conversation
+ * folder (#4392), matching pairing Folders, work walls, and the Note box's effective Search scope.
+ */
+export function computeConversationReach(
+  input: {
+    admit(): AdmittedPairing;
+    lendingIn(admitted: AdmittedPairing, mindId: string): AgentAccessDeps;
+    mindId: string;
+  } & ConversationReachOptions,
+): ConversationReachSnapshot {
   try {
     const admitted = input.admit();
     const deps = input.lendingIn(admitted, input.mindId);
     const reached = reachedFolders(deps, admitted);
-    const nothingShared = admitted.folderIds.length === 0;
+    const lentDocs = deps.lent?.(admitted).documentIds;
+    const nothingShared = admitted.folderIds.length === 0 && (!lentDocs || lentDocs.length === 0);
     const readableAll = nothingShared
       ? new Set<string>()
       : documentsReadBy(deps, admitted, reached);
@@ -82,6 +90,7 @@ export function computeConversationReach(input: {
       input.explicitScope && hasSearchScope(input.explicitScope)
         ? input.explicitScope
         : (input.chosenScope ?? null);
+    const exampleDocumentIds = deps.exampleDocuments(input.mindId) ?? undefined;
     const effectiveScope =
       input.allDocuments === true
         ? walledFolderId !== null
@@ -93,6 +102,9 @@ export function computeConversationReach(input: {
             folderHoldsDocument,
             walledFolderId,
             ownTranscriptId,
+            exampleDocumentIds,
+            wallOfFolder: (id) => deps.wallOf(id),
+            documentWallOf: input.documentWallOf,
           });
     const scopeNotice = describeConversationScope(
       effectiveScope,
@@ -104,7 +116,7 @@ export function computeConversationReach(input: {
     const ownTranscriptAllowed =
       ownTranscriptId !== null &&
       (readableAll.has(ownTranscriptId) ||
-        (currentMind !== null && pairingReaches(deps, admitted, currentMind, reached)));
+        (currentMind !== null && filedReach(deps, admitted, currentMind, reached)));
     let documentIds: Set<string>;
     if (!scoped) {
       documentIds = new Set(readableAll);
@@ -192,14 +204,7 @@ export function createConversationFilesAgentHelpers<
     conversationReach(
       pairingId: string,
       mindId: string,
-      options?: {
-        chosenScope?: SearchScope | null;
-        explicitScope?: SearchScope | null;
-        allDocuments?: boolean;
-        resolveScopeDocs?: (scope: SearchScope, mindId: string) => readonly string[] | null;
-        folderHoldsDocument?: (folderId: string) => boolean;
-        tagName?: (id: string) => string | null;
-      },
+      options?: ConversationReachOptions,
     ): ConversationReachSnapshot {
       return computeConversationReach({
         admit: () => deps.admissible(pairingId),

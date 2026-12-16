@@ -8,6 +8,7 @@ import {
   NO_SCOPE,
   resolveNoteConversationScope,
   type ScopeKind,
+  splitDocumentMiddle,
 } from "../../../shared/searchScope";
 import { useConversationFilesEnabled } from "../agentNote";
 import { folderWallOf } from "../folders";
@@ -15,7 +16,7 @@ import { useLanguage, useT } from "../i18n";
 import { useMindScope } from "../keptScope";
 import { folderName } from "../linkedFolders";
 import { useFolderHoldsDocuments } from "../scopeDocuments";
-import { useAppStore } from "../store";
+import { allExamples, useAppStore } from "../store";
 import { DocumentLineIcon, FolderLineIcon, RemoveIcon, SearchLineIcon, TagLineIcon } from "./icons";
 
 const MAX_VISIBLE_CHIPS = 3;
@@ -225,7 +226,7 @@ export function NoteScopeChip({
   scope: SearchScope;
   onClear(): void;
   walledFolderId?: string | null;
-  allFallback?: { label: string; title: string };
+  allFallback?: { label: string; suffix?: string; title: string };
 }) {
   const t = useT();
   const language = useLanguage();
@@ -242,7 +243,12 @@ export function NoteScopeChip({
         className="note-ask-input-quote note-ask-scope-chip"
       >
         <SearchLineIcon className="note-ask-chip-icon" aria-hidden="true" />
-        <span className="truncate">{allFallback.label}</span>
+        <span className="note-ask-scope-text">
+          <span className="note-ask-scope-name">{allFallback.label}</span>
+          {allFallback.suffix && (
+            <span className="note-ask-scope-suffix">{allFallback.suffix}</span>
+          )}
+        </span>
       </span>
     );
   }
@@ -276,6 +282,9 @@ export function NoteScopeChip({
   const walled = only && first.walled;
   const removeLabel = only ? t("scope.chip.remove", { name: first.name }) : t("scope.chip.clear");
 
+  const middle =
+    only && first.kind === "document" && !first.deleted ? splitDocumentMiddle(label) : null;
+
   return (
     <span
       data-testid="note-ask-scope-chip"
@@ -290,7 +299,14 @@ export function NoteScopeChip({
       <ScopeIcon
         item={allDocuments ? { kind: "document", documentKind: first.documentKind } : first}
       />
-      <span className="truncate">{label}</span>
+      {middle ? (
+        <span className="note-ask-scope-text">
+          <span className="note-ask-scope-name">{middle.head}</span>
+          <span className="note-ask-scope-tail">{middle.tail}</span>
+        </span>
+      ) : (
+        <span className="truncate">{label}</span>
+      )}
       {!walled && (
         <button
           type="button"
@@ -317,9 +333,28 @@ export function useNoteScopeControl(
   const t = useT();
   const conversationFiles = useConversationFilesEnabled();
   const groups = useAppStore((state) => state.library?.groups);
-  const ownTranscriptId = useAppStore((state) =>
-    mindId ? (state.documents.find((each) => each.meetingMindId === mindId)?.id ?? null) : null,
+  const documentWalls = useAppStore((state) => state.library?.documentWalls);
+  const documents = useAppStore((state) => state.documents);
+  const exampleLinkedFolderId = useAppStore((state) =>
+    mindId
+      ? (allExamples(state).find((each) => each.mindId === mindId)?.linkedFolderId ?? null)
+      : null,
   );
+  let ownTranscriptId: string | null = null;
+  const exampleDocumentIds: string[] = [];
+  if (mindId) {
+    for (const each of documents) {
+      if (
+        each.meetingMindId === mindId &&
+        (ownTranscriptId === null || each.id < ownTranscriptId)
+      ) {
+        ownTranscriptId = each.id;
+      }
+      if (exampleLinkedFolderId !== null && each.linkedFolderId === exampleLinkedFolderId) {
+        exampleDocumentIds.push(each.id);
+      }
+    }
+  }
   const savedScope = useMindScope(doc);
   const folder = folderId ?? null;
   const walledFolderId = folder && groups ? folderWallOf(groups, folder) : null;
@@ -330,34 +365,45 @@ export function useNoteScopeControl(
     folderHoldsDocument,
     walledFolderId,
     ownTranscriptId,
+    exampleDocumentIds,
+    wallOfFolder: groups ? (id) => folderWallOf(groups, id) : undefined,
+    documentWallOf: documentWalls ? (id) => documentWalls[id] ?? null : undefined,
   });
   const leftOutCount = groups?.filter((group) => group.keepInside).length ?? 0;
   const emptyFolderName =
     folder !== null && !folderHoldsDocument && savedScope === null
       ? (groups?.find((group) => group.id === folder)?.name ?? null)
       : null;
-  const allLabel =
+  const allBase = t("composer.scope.all");
+  const allFull =
     leftOutCount === 0
-      ? t("composer.scope.all")
+      ? allBase
       : t(leftOutCount === 1 ? "composer.scope.leftOut.one" : "composer.scope.leftOut", {
           count: leftOutCount,
         });
-  const allTitle =
-    leftOutCount > 0
-      ? allLabel
-      : emptyFolderName !== null
-        ? t("scope.chip.allEmptyFolder", { folder: emptyFolderName })
-        : t("assistant.searchesAll");
+  const allFallback =
+    leftOutCount > 0 && allFull.startsWith(allBase)
+      ? { label: allBase, suffix: allFull.slice(allBase.length), title: allFull }
+      : {
+          label: allFull,
+          title:
+            leftOutCount > 0
+              ? allFull
+              : emptyFolderName !== null
+                ? t("scope.chip.allEmptyFolder", { folder: emptyFolderName })
+                : t("assistant.searchesAll"),
+        };
   const onScopeChange = doc
     ? (next: SearchScope | null) => {
         if (next === null) {
-          if (walledFolderId !== null) {
-            setMindScope(doc, null);
-          } else if (folder === null && ownTranscriptId !== null) {
-            setMindScope(doc, NO_SCOPE);
-          } else {
-            setMindScope(doc, chosenScope(NO_SCOPE, folder));
-          }
+          setMindScope(
+            doc,
+            conversationFiles &&
+              folder === null &&
+              (ownTranscriptId !== null || exampleDocumentIds.length > 0)
+              ? NO_SCOPE
+              : chosenScope(NO_SCOPE, folder),
+          );
           return;
         }
         setMindScope(doc, chosenScope(next, folder));
@@ -365,7 +411,7 @@ export function useNoteScopeControl(
     : undefined;
   return {
     scope: conversationFiles ? effectiveScope : savedScope,
-    allScopeFallback: conversationFiles ? { label: allLabel, title: allTitle } : undefined,
+    allScopeFallback: conversationFiles ? allFallback : undefined,
     onScopeChange,
     walledFolderId,
   };

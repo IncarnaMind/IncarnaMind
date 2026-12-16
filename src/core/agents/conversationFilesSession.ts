@@ -1,5 +1,6 @@
 import type { Logger } from "../adapters";
 import type { SearchScope } from "../api";
+import type { RunGrant } from "./askedChecks";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
 import {
@@ -7,6 +8,18 @@ import {
   conversationInstructions,
 } from "./conversationFilesReply";
 import type { NoteRequestPurpose } from "./noteAskPurpose";
+
+/** True when a run grant widens check search scope to all shared Documents (#4392). */
+export const allDocumentsOfGrant = (grant: RunGrant | undefined): boolean =>
+  (grant?.kind === "conversation" && grant.allDocuments === true) ||
+  ((grant?.kind === "check" || grant?.kind === "conversation") &&
+    grant.narrow?.allDocuments === true);
+
+export interface ConversationFilesGrantHears {
+  allDocuments?: boolean;
+  lookupFile?(rawPath: string): ConversationFileLookup | null;
+  libraryDir?(): string | null;
+}
 
 /** True when a single request explicitly widens mirrored files to all shared Documents (#4392). */
 export const isAllDocumentsTurn = (turn: {
@@ -136,15 +149,21 @@ export function createTurnFilesSession(
   let activeScopeKey =
     filesHooks?.scopeKey(pairingId, initial.mindId, initial.scope, isAllDocumentsTurn(initial)) ??
     null;
+  let ended = false;
   return {
     instructions: () => conversationInstructions(ctx.language?.() ?? null, filesHooks, opts),
     opts: () => opts,
+    end: () => {
+      ended = true;
+    },
     sameScope: (entry: SentFilesEntry): boolean =>
-      !filesHooks ||
-      activeScopeKey ===
-        filesHooks.scopeKey(pairingId, entry.mindId, entry.scope, isAllDocumentsTurn(entry)),
+      !ended &&
+      (!filesHooks ||
+        activeScopeKey ===
+          filesHooks.scopeKey(pairingId, entry.mindId, entry.scope, isAllDocumentsTurn(entry))),
     async prepare(entry: SentFilesEntry, onUnavailable: () => void) {
       if (!filesHooks) return;
+      ended = false;
       const allDocuments = isAllDocumentsTurn(entry);
       activeScopeKey = filesHooks.scopeKey(pairingId, entry.mindId, entry.scope, allDocuments);
       opts = await prepareTurnFiles(

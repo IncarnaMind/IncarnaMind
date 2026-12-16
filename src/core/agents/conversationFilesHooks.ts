@@ -1,7 +1,14 @@
 import { holdsText } from "../../shared/searchScope";
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
-import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
+import type {
+  Document,
+  DocumentFileStatus,
+  DocumentKind,
+  DocumentStatus,
+  Mind,
+  SearchScope,
+} from "../api";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
 import {
@@ -9,6 +16,7 @@ import {
   type ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
+import type { ConversationReachOptions } from "./conversationFilesReach";
 import type {
   ConversationFilesCleaner,
   ConversationFilesTurnHooks,
@@ -94,19 +102,13 @@ export function createCoreConversationFilesHooks(deps: {
     conversationReach(
       pairingId: string,
       mindId: string,
-      options?: {
-        chosenScope?: SearchScope | null;
-        explicitScope?: SearchScope | null;
-        allDocuments?: boolean;
-        resolveScopeDocs?: (scope: SearchScope, mindId: string) => readonly string[] | null;
-        folderHoldsDocument?: (folderId: string) => boolean;
-        tagName?: (id: string) => string | null;
-      },
+      options?: ConversationReachOptions,
     ): ConversationReachSnapshot;
     recordFileRead(pairingId: string, documentId: string, name: string): void;
   };
   mindScope(mindId: string): SearchScope | null;
   resolveScope(scope: SearchScope, mindId: string): readonly string[] | null;
+  documentWalls?(): Readonly<Record<string, { wallId: string; byUser: boolean }>>;
   askScope(
     pairingId: string,
     mindId: string,
@@ -114,6 +116,7 @@ export function createCoreConversationFilesHooks(deps: {
   ): { documentIds: readonly string[]; explicit: boolean } | null;
   library: { folders(): readonly ConversationFileFolderMeta[] };
   documents: {
+    list(): readonly Pick<Document, "id" | "status" | "fileStatus" | "failure" | "pageCount">[];
     rows(): readonly {
       readonly id: string;
       readonly name: string;
@@ -180,25 +183,28 @@ export function createCoreConversationFilesHooks(deps: {
   sync = store
     ? createConversationFilesSync({
         store,
-        reach: (pairingId, mindId, scope, allDocuments) =>
-          deps.agents.conversationReach(pairingId, mindId, {
+        reach: (pairingId, mindId, scope, allDocuments) => {
+          const docWalls = deps.documentWalls?.();
+          return deps.agents.conversationReach(pairingId, mindId, {
             chosenScope: deps.mindScope(mindId),
             explicitScope: scope ?? null,
             ...(allDocuments && { allDocuments: true }),
             resolveScopeDocs: deps.resolveScope,
+            ...(docWalls && { documentWallOf: (id) => docWalls[id] ?? null }),
             folderHoldsDocument: (folderId) => {
               const ids = new Set(
                 deps.resolveScope({ folderIds: [folderId], tagIds: [], documentIds: [] }, mindId) ??
                   [],
               );
-              return deps.documents.rows().some((row) => ids.has(row.id) && holdsText(row));
+              return deps.documents.list().some((doc) => ids.has(doc.id) && holdsText(doc));
             },
             tagName: (id) =>
               deps.db.get<{ name: string }>(
                 "SELECT name FROM tags WHERE id = ? AND deleted_at IS NULL",
                 [id],
               )?.name ?? null,
-          }),
+          });
+        },
         folders: () => deps.library.folders(),
         folderByDocument,
         documents: () => {

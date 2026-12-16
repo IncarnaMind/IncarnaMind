@@ -25,8 +25,13 @@ export function useConversationFilesEnabled(): boolean {
       conversationFilesRead = value;
       if (active) setEnabled(value);
     };
-    core.getAgents().then((settings) => keep(settings.conversationFiles === true), reportError);
-    const stop = core.on("agents.changed", (settings) => keep(settings.conversationFiles === true));
+    Promise.resolve(core.getAgents?.()).then(
+      (settings) => keep(settings?.conversationFiles === true),
+      reportError,
+    );
+    const stop = core.on("agents.changed", (settings) =>
+      keep(settings?.conversationFiles === true),
+    );
     return () => {
       active = false;
       stop();

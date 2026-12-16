@@ -83,7 +83,7 @@ export function NoteAskInput({
   quote: string;
   onWholeNote(): void;
   scope?: SearchScope | null;
-  allScopeFallback?: { label: string; title: string };
+  allScopeFallback?: { label: string; suffix?: string; title: string };
   onScopeChange?(next: SearchScope | null): void;
   walledFolderId?: string | null;
   working: boolean;
