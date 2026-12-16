@@ -162,7 +162,7 @@ export async function clearOneConversationFolder(
       }
     }
     if (recordedSkipped) {
-      return settleUnsafeRecordedSkip(deps, {
+      return await settleUnsafeRecordedSkip(deps, {
         key,
         recorded,
         root,
