@@ -380,6 +380,7 @@ import {
   text,
   whole,
 } from "./refusals";
+import type { ReplyWritingLandControl } from "./replyWritingTypes";
 import {
   parseWorkedCiteInput,
   type ReportCiteInput,
@@ -1381,7 +1382,7 @@ export interface AgentAccess extends AgentPreloadAccess {
   /** Returns a one-line refusal pointing to the mirrored folder if `name` is withheld (#4392). */
   readonly withheldToolRefusal?: (name: string) => string | null;
   /** Flushes any active reply-stream writing before MCP tool dispatch, even for unoffered tools (#4392). */
-  readonly beforeMcpToolCall?: () => Promise<void>;
+  readonly beforeMcpToolCall?: (tool?: string) => Promise<void>;
   /**
    * The Folder a Note is in as the request from its conversation names it, with the parts its
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
@@ -2037,8 +2038,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
   resultBound?(pairingId: string): ResultBound;
   /**
-   * The most UTF-8 bytes a Transcript put into a Write notes request takes (#4341); undefined: it
-   * goes when `resultBound` holds it whole.
+   * Exclusive UTF-8 byte limit that a Transcript put into a Write notes request stays strictly
+   * under (#4341); undefined: it goes when `resultBound` holds it whole.
    */
   transcriptPreloadBytes?(pairingId: string): number | undefined;
   /**
@@ -3554,7 +3555,7 @@ export function createAgentAccess(
     if (grant?.kind === "conversation") grant.markReadsUnknown?.();
   };
   const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
-  const internalProposeInputs = new WeakSet<AgentProposeInput>();
+  const internalProposeInputs = new WeakMap<AgentProposeInput, ReplyWritingLandControl | null>();
   const rulesTracker = createCheckRulesTracker({
     bound,
     fits: resultFits,
@@ -3643,7 +3644,7 @@ export function createAgentAccess(
       grant?.kind === "conversation" &&
       grant.beforeToolCall
     ) {
-      await grant.beforeToolCall();
+      await grant.beforeToolCall(tool);
       const writingFailure = grant.takeReplyWritingFailure?.() ?? null;
       if (writingFailure !== null) {
         throw new AgentRefusedError(
@@ -13184,7 +13185,12 @@ export function createAgentAccess(
       const named = known ? mindName(known) : "";
       let draftLanded = false;
       const runPropose = async (admitted: AdmittedPairing, hears: CallHears | null) => {
-        if (internalProposeInputs.has(input)) notStopped(hears);
+        const cancelControl = internalProposeInputs.get(input) ?? null;
+        const cancelSignal = cancelControl?.signal;
+        if (internalProposeInputs.has(input)) {
+          if (cancelSignal?.aborted) throw stoppedCall(hears);
+          notStopped(hears);
+        }
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
@@ -13223,6 +13229,7 @@ export function createAgentAccess(
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
         const readmit = () => {
+          if (cancelSignal?.aborted) throw stoppedCall(hears);
           notStopped(hears);
           const next =
             inlineFiles.read.length > 0
@@ -13247,8 +13254,9 @@ export function createAgentAccess(
         // tokens are never held across slow file indexing (#3753, #3839).
         const prepared =
           immediate && deps.openNoteEditor
-            ? await deps.openNoteEditor.prepareWrite(mind.id)
+            ? await deps.openNoteEditor.prepareWrite(mind.id, cancelSignal)
             : ({ open: false } as const);
+        if (cancelSignal?.aborted) throw stoppedCall(hears);
         if (prepared.open && prepared.busy) {
           throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
         }
@@ -13577,18 +13585,36 @@ export function createAgentAccess(
               };
               let editorOutcome: Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>;
               try {
-                editorOutcome = await deps.openNoteEditor.acceptInEditor({
-                  mindId: mind.id,
-                  request,
-                  token: prepared.token,
-                  stateVector: staged.stateVector,
-                  changed: summary.changed,
-                  added: summary.added,
-                  tables: summary.tables,
-                  ...(summary.tablesRemoved && { tablesRemoved: true }),
-                  ...(summary.removed && { removed: summary.removed }),
-                  ...(summary.named && { named: summary.named }),
+                const acceptPromise = deps.openNoteEditor.acceptInEditor(
+                  {
+                    mindId: mind.id,
+                    request,
+                    token: prepared.token,
+                    stateVector: staged.stateVector,
+                    changed: summary.changed,
+                    added: summary.added,
+                    tables: summary.tables,
+                    ...(summary.tablesRemoved && { tablesRemoved: true }),
+                    ...(summary.removed && { removed: summary.removed }),
+                    ...(summary.named && { named: summary.named }),
+                  },
+                  cancelSignal,
+                );
+                let triggerReconcileTimeout: (() => void) | undefined;
+                const racedAccept: Promise<Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>> =
+                  cancelControl
+                    ? Promise.race([
+                        acceptPromise,
+                        new Promise<"timeout">((resolve) => {
+                          triggerReconcileTimeout = () => resolve("timeout");
+                        }),
+                      ])
+                    : acceptPromise;
+                cancelControl?.markHandover(() => {
+                  acceptPromise.catch(() => undefined);
+                  triggerReconcileTimeout?.();
                 });
+                editorOutcome = await racedAccept;
               } catch (error) {
                 deps.editMind(mind.id, (blocks) => {
                   resolveProposals(blocks, mine, "reject");
@@ -13617,6 +13643,7 @@ export function createAgentAccess(
                 deps.editMind(mind.id, (blocks) => {
                   if (pendingProposals(blocks).some(mine)) resolveProposals(blocks, mine, "reject");
                 });
+                if (cancelSignal?.aborted) throw stoppedCall(hears);
                 throw new AgentRefusedError("failed", t("agents.problem.failed"));
               } else if (editorOutcome === "timeout") {
                 const confirmed = deps.editMind(mind.id, (blocks) => {
@@ -13633,12 +13660,14 @@ export function createAgentAccess(
                   appliedInEditor = true;
                   appliedNow = true;
                 } else {
+                  if (cancelSignal?.aborted) throw stoppedCall(hears);
                   throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
                 }
               } else if (editorOutcome === "changed") {
                 deps.editMind(mind.id, (blocks) => {
                   resolveProposals(blocks, mine, "reject");
                 });
+                if (cancelSignal?.aborted) throw stoppedCall(hears);
                 throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
               } else {
                 let stale = false;
@@ -13647,6 +13676,7 @@ export function createAgentAccess(
                   stale = pendingProposals(blocks).some((ref) => mine(ref) && out.has(ref.id));
                   resolveProposals(blocks, mine, "reject");
                 });
+                if (cancelSignal?.aborted) throw stoppedCall(hears);
                 if (stale) {
                   throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
                 }
@@ -13944,13 +13974,13 @@ export function createAgentAccess(
           paragraph: validated.paragraph,
           version: validated.version,
           inputVersion: version,
-          land: async (writtenText) => {
+          land: async (writtenText, control) => {
             const nextInput: AgentProposeInput = {
               mindId: mind.id,
               ...(validated.version !== "" ? { version: validated.version } : {}),
               changes: [{ paragraph: validated.paragraph, text: writtenText }],
             };
-            internalProposeInputs.add(nextInput);
+            internalProposeInputs.set(nextInput, control ?? null);
             const proposed = await this.proposeChanges(nextInput, callId);
             const settled = deps.versions.get(key)?.told.at(-1)?.settled ?? "";
             return { version: proposed.version, settled };

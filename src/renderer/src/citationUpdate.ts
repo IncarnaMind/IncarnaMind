@@ -18,8 +18,10 @@ import {
   type OwnAiCitationUpdate,
   ownAiUpdateOf,
   startCitationUpdate,
+  TURN_APPLY_WAIT_MS,
   useCitationUpdating,
   waitForNoteTurn,
+  waitWithin,
 } from "./citationUpdateState";
 import { sentenceForUpdate } from "./editor/citationSentence";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
@@ -34,6 +36,7 @@ import {
   type NoteAsked,
   noteAskShownNow,
   setColumnOpen,
+  turnApplied,
   useNoteAsks,
 } from "./ownAiInNote";
 import { useAppStore } from "./store";
@@ -187,6 +190,7 @@ async function askOwnAiToUpdate({
         tracked.turnId,
         tracked.queued,
       );
+      await waitWithin(turnApplied(tracked.turnId), TURN_APPLY_WAIT_MS);
       // ADR-0034: a valid rewrite committed before Stop stays applied with its Undo, so only report
       // "not updated" when nothing changed and nothing is waiting for review.
       if (ended.changed === 0 && !ended.waiting) {

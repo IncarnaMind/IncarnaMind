@@ -337,7 +337,14 @@ describe("conversationFiles follow-ups (#4392)", () => {
     expect(await readFile(besideFile, "utf8")).toBe("beside\n");
     expect(await readFile(besideSubFile, "utf8")).toBe("beside nested\n");
 
+    // A User file placed inside our recorded library/ folder is also removed with it on clear (#4392).
+    const addedBeforeClear = join(convDir, CONVERSATION_LIBRARY_DIR, "user-before-clear.txt");
+    await writeFile(addedBeforeClear, "inside before clear\n", "utf8");
+    expect(existsSync(addedBeforeClear)).toBe(true);
+
     await store.clear("conv-index");
+    expect(existsSync(addedBeforeClear)).toBe(false);
+    expect(existsSync(join(convDir, CONVERSATION_LIBRARY_DIR))).toBe(false);
     expect(await readFile(besideFile, "utf8")).toBe("beside\n");
     expect(await readFile(besideSubFile, "utf8")).toBe("beside nested\n");
   });

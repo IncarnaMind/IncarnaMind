@@ -65,9 +65,11 @@ import {
   type MarginRoom,
   type MarkLine,
   marginCheckEdge,
+  marginTargetAt,
   markButtonFor,
   PLAIN_MARK_WIDTH,
   placeMarginMarks,
+  type TouchedTarget,
 } from "./marginMarks";
 import { InReplyContext } from "./mindContext";
 import { OpinionCard } from "./OpinionCard";
@@ -257,24 +259,6 @@ interface BoxCache {
   height: number;
   checked: boolean;
 }
-
-interface TableCellTarget {
-  kind: "tableCell";
-  cellAt: number;
-  cellDom: HTMLElement;
-  rowAt: number;
-  rowDom: HTMLElement;
-  tableAt: number;
-  tableDom: HTMLElement;
-}
-
-interface BlockTarget {
-  kind: "block";
-  at: number;
-  dom: HTMLElement;
-}
-
-type TouchedTarget = TableCellTarget | BlockTarget;
 
 const samePx = (a: number, b: number) => Math.abs(a - b) < 0.5;
 const sameBoxSize = (cached: BoxCache | undefined, rect: { width: number; height: number }) =>
@@ -580,42 +564,7 @@ export function MarginChecks({
     /** Cached `--check-gap` from `.margin-checks`, reset on mount/resize to avoid per-measure `getComputedStyle` (#3943). */
     let cachedGap: number | null = null;
 
-    /** The text block or table cell (with its row and table) a position belongs to. */
-    const targetAt = (pos: number): TouchedTarget | null => {
-      const { doc } = editor.state;
-      const $pos = doc.resolve(pos);
-      const text =
-        $pos.depth > 0 && $pos.parent.isTextblock
-          ? $pos.before()
-          : $pos.nodeAfter?.isTextblock
-            ? pos
-            : null;
-      if (text === null) return null;
-      const $text = doc.resolve(text);
-      let tableAt: number | null = null;
-      let rowAt: number | null = null;
-      let cellAt: number | null = null;
-      for (let depth = 1; depth <= $text.depth; depth++) {
-        const role = $text.node(depth).type.spec.tableRole;
-        if (role === "table" && tableAt === null) tableAt = $text.before(depth);
-        else if (role === "row") rowAt = $text.before(depth);
-        else if (role === "cell" || role === "header_cell") cellAt = $text.before(depth);
-      }
-      if (tableAt !== null) {
-        const tableDom = editor.view.nodeDOM(tableAt);
-        if (!(tableDom instanceof HTMLElement)) return null;
-        if (rowAt !== null && cellAt !== null) {
-          const rowDom = editor.view.nodeDOM(rowAt);
-          const cellDom = editor.view.nodeDOM(cellAt);
-          if (rowDom instanceof HTMLElement && cellDom instanceof HTMLElement) {
-            return { kind: "tableCell", cellAt, cellDom, rowAt, rowDom, tableAt, tableDom };
-          }
-        }
-        return { kind: "block", at: tableAt, dom: tableDom };
-      }
-      const dom = editor.view.nodeDOM(text);
-      return dom instanceof HTMLElement ? { kind: "block", at: text, dom } : null;
-    };
+    const targetAt = (pos: number): TouchedTarget | null => marginTargetAt(editor, pos);
 
     const cacheTargetBoxes = (target: TouchedTarget) => {
       if (target.kind === "block") {

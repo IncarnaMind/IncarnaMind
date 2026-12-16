@@ -1,14 +1,14 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger, OwnAiRunner } from "../core/adapters";
-import type {
-  ConversationFileSyncItem,
-  ConversationFilesAdapter,
-  ConversationFilesBounds,
-  ConversationFilesEvictOptions,
-  ConversationFilesTarget,
+import {
+  type ConversationFileSyncItem,
+  type ConversationFilesAdapter,
+  type ConversationFilesBounds,
+  type ConversationFilesEvictOptions,
+  type ConversationFilesTarget,
+  UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
-import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import {
   canSafelyClearDir,
   chooseLibraryDir,
@@ -19,20 +19,14 @@ import {
   removeMirroredFolder,
   syncFilesSliced,
   verifySyncConversationDir,
-  writeManifest,
 } from "./conversationFilesDirs";
 import {
   clearOneConversationFolder,
   evictConversationFiles,
   prepareSyncLibraryDir,
 } from "./conversationFilesEvict";
-import {
-  ensureOwnerDir,
-  fileMatchesManifest,
-  pruneUnexpected,
-  writeOwnerFile,
-} from "./conversationFilesIo";
-import { sha256, syncListings } from "./conversationFilesListings";
+import { ensureOwnerDir, pruneUnexpected } from "./conversationFilesIo";
+import { syncListings } from "./conversationFilesListings";
 import {
   clearAllConversationFolders,
   evictOneConversationKey,
@@ -40,6 +34,7 @@ import {
   markConversationPendingClear,
 } from "./conversationFilesRootSweep";
 import { createConversationFilesState } from "./conversationFilesState";
+import { finalizeSyncManifest } from "./conversationFilesSyncDir";
 import { canonicalFolderKey, createKeyedQueue } from "./conversationFilesVerify";
 
 export { isConversationFilesEnabled };
@@ -221,33 +216,19 @@ export function createConversationFilesStore(
           if (await abortIfStale()) return;
           await maybeYield();
 
-          const sizes = new Map<string, number>();
-          let totalBytes = 0;
-          for (const [rel, entry] of Object.entries(nextFiles)) {
-            sizes.set(rel, entry.size);
-            totalBytes += entry.size;
-          }
-          const indexText = typeof renderIndex === "function" ? renderIndex(sizes) : renderIndex;
-          const indexKey = sha256(indexText);
-          const indexPath = join(libraryPath, CONVERSATION_INDEX_FILE);
-          let nextIndex = prevManifest?.index;
-          if (!(await fileMatchesManifest(indexPath, indexKey, nextIndex))) {
-            dirty = true;
-            nextIndex = await writeOwnerFile(indexPath, indexText, indexKey);
-          }
-          if (nextIndex) totalBytes += nextIndex.size;
-
-          if (await abortIfStale()) return;
-          await maybeYield();
-
-          if (dirty) {
-            await writeManifest(folder, {
-              version: 1,
-              libraryDir,
-              ...(nextIndex && { index: nextIndex }),
-              files: nextFiles,
-            });
-          }
+          const finalized = await finalizeSyncManifest({
+            folder,
+            libraryPath,
+            libraryDir,
+            conversationKey,
+            nextFiles,
+            prevManifest,
+            renderIndex,
+            dirty,
+            abortIfStale,
+            maybeYield,
+          });
+          if (finalized.kind === "aborted") return;
           if (await abortIfStale()) return;
           await state.set(
             conversationKey,
@@ -255,7 +236,7 @@ export function createConversationFilesStore(
               folder,
               libraryDir,
               fileCount: Object.keys(nextFiles).length,
-              totalBytes,
+              totalBytes: finalized.totalBytes,
               lastUsedAt: usedAt,
             },
             { shouldSkip: isStale },
@@ -273,9 +254,16 @@ export function createConversationFilesStore(
     clear(conversationKey: string) {
       bump(conversationKey);
       return enqueue(conversationKey, async () => {
-        const outcome = await clearOneConversationFolder(clearDeps, conversationKey);
+        let skippedFolder: string | undefined;
+        const outcome = await clearOneConversationFolder(clearDeps, conversationKey, {
+          onSkippedFolder: (folderPath) => {
+            skippedFolder = folderPath;
+          },
+        });
         if (outcome === "skipped") {
-          throw new Error("Mirrored Library folder could not be verified or cleared.");
+          throw skippedFolder
+            ? new UnverifiedConversationFolderError(skippedFolder)
+            : new Error("Mirrored Library folder could not be verified or cleared.");
         }
       });
     },
@@ -301,6 +289,7 @@ export function createConversationFilesStore(
             ),
           sweepUnrecordedRoot: (opts, protectedNow) =>
             evictUnrecordedRootFolders(clearDeps, opts, protectedNow, enqueue, enqueueFolder),
+          loggedUnverifiedFolders,
           log: options.log,
         },
         evictOptions,

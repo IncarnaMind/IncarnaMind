@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Logger } from "../core/adapters";
+import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import {
   claimNewLibraryDir,
   readManifestStatus,
@@ -8,8 +10,16 @@ import {
   removeOwnedSubfolder,
   writeManifest,
 } from "./conversationFilesDirs";
-import { ensureOwnerDir, type ManifestData } from "./conversationFilesIo";
+import {
+  ensureOwnerDir,
+  fileMatchesManifest,
+  type ManifestData,
+  type ManifestEntry,
+  writeOwnerFile,
+} from "./conversationFilesIo";
 import type { ConversationFilesState } from "./conversationFilesState";
+
+const sha256 = (value: string): string => createHash("sha256").update(value, "utf8").digest("hex");
 
 /** Resolves or claims our owned subfolder for a sync, clearing stale records safely (#4392). */
 export async function prepareSyncLibraryDir(params: {
@@ -59,7 +69,12 @@ export async function prepareSyncLibraryDir(params: {
       return { kind: "mismatch", libraryDir };
     }
     await ensureOwnerDir(join(params.folder, libraryDir), params.ensured);
-    await writeManifest(params.folder, { version: 1, libraryDir, files: {} });
+    await writeManifest(params.folder, {
+      version: 1,
+      libraryDir,
+      conversationKey: params.conversationKey,
+      files: {},
+    });
   } else {
     if (recorded) {
       await removeMirroredFolder(recorded.folder, recorded, {
@@ -89,7 +104,12 @@ export async function prepareSyncLibraryDir(params: {
       );
       return { kind: "aborted" };
     }
-    await writeManifest(params.folder, { version: 1, libraryDir, files: {} });
+    await writeManifest(params.folder, {
+      version: 1,
+      libraryDir,
+      conversationKey: params.conversationKey,
+      files: {},
+    });
     if (params.requestedDir && libraryDir !== params.requestedDir) {
       return { kind: "mismatch", libraryDir };
     }
@@ -109,4 +129,54 @@ export async function prepareSyncLibraryDir(params: {
   }
   if (params.isStale?.()) return { kind: "aborted" };
   return { kind: "ready", libraryDir, prevManifest, readBudget };
+}
+
+/** Writes `INDEX.txt` and the updated manifest (preserving unknown fields from `prevManifest`). */
+export async function finalizeSyncManifest(params: {
+  readonly folder: string;
+  readonly libraryPath: string;
+  readonly libraryDir: string;
+  readonly conversationKey: string;
+  readonly nextFiles: Record<string, ManifestEntry>;
+  readonly prevManifest: ManifestData | null;
+  readonly renderIndex: string | ((sizes: ReadonlyMap<string, number>) => string);
+  readonly dirty: boolean;
+  readonly abortIfStale: () => Promise<boolean>;
+  readonly maybeYield: () => Promise<void>;
+}): Promise<{ readonly kind: "aborted" } | { readonly kind: "ok"; readonly totalBytes: number }> {
+  const sizes = new Map<string, number>();
+  let totalBytes = 0;
+  for (const [rel, entry] of Object.entries(params.nextFiles)) {
+    sizes.set(rel, entry.size);
+    totalBytes += entry.size;
+  }
+  const indexText =
+    typeof params.renderIndex === "function" ? params.renderIndex(sizes) : params.renderIndex;
+  const indexKey = sha256(indexText);
+  const indexPath = join(params.libraryPath, CONVERSATION_INDEX_FILE);
+  let dirty = params.dirty;
+  let nextIndex = params.prevManifest?.index;
+  if (!(await fileMatchesManifest(indexPath, indexKey, nextIndex))) {
+    dirty = true;
+    nextIndex = await writeOwnerFile(indexPath, indexText, indexKey);
+  }
+  if (nextIndex) totalBytes += nextIndex.size;
+
+  if (await params.abortIfStale()) return { kind: "aborted" };
+  await params.maybeYield();
+
+  if (dirty) {
+    await writeManifest(
+      params.folder,
+      {
+        version: 1,
+        libraryDir: params.libraryDir,
+        conversationKey: params.conversationKey,
+        ...(nextIndex && { index: nextIndex }),
+        files: params.nextFiles,
+      },
+      params.prevManifest,
+    );
+  }
+  return { kind: "ok", totalBytes };
 }

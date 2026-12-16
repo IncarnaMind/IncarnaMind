@@ -1,9 +1,20 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Logger } from "../../src/core/adapters";
+import { UnverifiedConversationFolderError } from "../../src/core/agents/conversationFilesAdapter";
 import {
   clearPairingAfterStop,
   createCoreConversationFilesLifecycle,
@@ -506,39 +517,85 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     await expect(newStore.clear("conv-moved-root")).resolves.toBeUndefined();
     expect(movedLog.warnings.length).toBe(warnsAfterMovedDrop);
 
-    // (b) Folder left as a symbolic link: fails up to MAX_UNSAFE_RECORD_SKIPS - 1, drops on the
-    // MAX_UNSAFE_RECORD_SKIPS-th failure, then sweeps with zero warnings and clears cleanly.
+    // (b) Folder moved outside root and replaced by a symbolic link: NOTHING outside our root is
+    // ever removed from (even when intact). Keeps record, keeps failing, reports target folder.
     await newStore.sync(
-      "conv-symlink",
+      "conv-symlink-outside",
+      [sampleItem("Docs/LinkOut.txt", "Outside link content\n")],
+      `${CONVERSATION_INDEX_HEADER}\n`,
+      undefined,
+      1_000,
+    );
+    const outsideLinkDir = join(newRoot, "conv-symlink-outside");
+    const movedOutsideTarget = join(outsideTarget, "conv-symlink-outside");
+    await rename(outsideLinkDir, movedOutsideTarget);
+    await writeFile(join(movedOutsideTarget, "user-sibling.txt"), "Keep user file\n", "utf8");
+    await symlink(movedOutsideTarget, outsideLinkDir);
+    const realMovedOutside = await realpath(movedOutsideTarget);
+
+    for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS + 1; i += 1) {
+      let caught: unknown;
+      try {
+        await newStore.clear("conv-symlink-outside");
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(UnverifiedConversationFolderError);
+      expect((caught as UnverifiedConversationFolderError).folderPath).toBe(realMovedOutside);
+    }
+    expect(
+      await readFile(
+        join(movedOutsideTarget, CONVERSATION_LIBRARY_DIR, "Docs/LinkOut.txt"),
+        "utf8",
+      ),
+    ).toBe("Outside link content\n");
+    expect(existsSync(join(movedOutsideTarget, MANIFEST_FILE))).toBe(true);
+    expect(await readFile(join(movedOutsideTarget, "user-sibling.txt"), "utf8")).toBe(
+      "Keep user file\n",
+    );
+    const stateAfterOutside = JSON.parse(await readFile(stateFile, "utf8")) as {
+      conversations: Record<string, unknown>;
+    };
+    expect(stateAfterOutside.conversations["conv-symlink-outside"]).toBeDefined();
+
+    // (c) Folder moved INSIDE root and replaced by a symbolic link: fails up to
+    // MAX_UNSAFE_RECORD_SKIPS - 1, and on the MAX_UNSAFE_RECORD_SKIPS-th attempt verifies the moved
+    // copy by manifest, removes ONLY our verified copy and manifest, keeps sibling User files
+    // untouched, and drops the record.
+    await newStore.sync(
+      "conv-symlink-inside",
       [sampleItem("Docs/Link.txt", "Symlink content\n")],
       `${CONVERSATION_INDEX_HEADER}\n`,
       undefined,
       1_000,
     );
-    const linkDir = join(newRoot, "conv-symlink");
-    await rename(linkDir, join(outsideTarget, "conv-symlink"));
-    await symlink(join(outsideTarget, "conv-symlink"), linkDir);
+    const linkDir = join(newRoot, "conv-symlink-inside");
+    const movedInsideTarget = join(newRoot, "moved-inside-target");
+    await rename(linkDir, movedInsideTarget);
+    await writeFile(join(movedInsideTarget, "user-sibling.txt"), "Keep user file\n", "utf8");
+    await symlink(movedInsideTarget, linkDir);
 
     for (let i = 1; i < MAX_UNSAFE_RECORD_SKIPS; i += 1) {
-      await expect(newStore.clear("conv-symlink")).rejects.toThrow();
+      await expect(newStore.clear("conv-symlink-inside")).rejects.toThrow();
+      expect(existsSync(join(movedInsideTarget, CONVERSATION_LIBRARY_DIR, "Docs/Link.txt"))).toBe(
+        true,
+      );
     }
-    // On the MAX_UNSAFE_RECORD_SKIPS-th attempt, the permanently unsafe record is dropped.
-    await expect(newStore.clear("conv-symlink")).resolves.toBeUndefined();
+    await expect(newStore.clear("conv-symlink-inside")).resolves.toBeUndefined();
     const afterDrop = JSON.parse(await readFile(stateFile, "utf8")) as {
       conversations: Record<string, unknown>;
     };
-    expect(afterDrop.conversations["conv-symlink"]).toBeUndefined();
-    expect(
-      await readFile(
-        join(outsideTarget, "conv-symlink", CONVERSATION_LIBRARY_DIR, "Docs/Link.txt"),
-        "utf8",
-      ),
-    ).toBe("Symlink content\n");
+    expect(afterDrop.conversations["conv-symlink-inside"]).toBeUndefined();
+    expect(existsSync(join(movedInsideTarget, CONVERSATION_LIBRARY_DIR))).toBe(false);
+    expect(existsSync(join(movedInsideTarget, MANIFEST_FILE))).toBe(false);
+    expect(await readFile(join(movedInsideTarget, "user-sibling.txt"), "utf8")).toBe(
+      "Keep user file\n",
+    );
 
     const warnsAfterDrop = movedLog.warnings.length;
     await newStore.evict?.({ nowMs: 300_000, idleMs: 1_000 });
     expect(movedLog.warnings.length).toBe(warnsAfterDrop);
-    await expect(newStore.clear("conv-symlink")).resolves.toBeUndefined();
+    await expect(newStore.clear("conv-symlink-inside")).resolves.toBeUndefined();
   });
 
   test("box 6: switch off does not log ambiguousOrphan for a conversation folder holding the User's own library/INDEX.txt and no manifest", async () => {

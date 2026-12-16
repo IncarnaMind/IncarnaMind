@@ -19,6 +19,8 @@ const useStore = create<Store>(() => ({
 }));
 
 let subscribed = false;
+let stateEventSeq = 0;
+let availabilityRequest = 0;
 
 const UNAVAILABLE: ClaudeCodeInstallAvailability = {
   supported: false,
@@ -33,22 +35,45 @@ function settleUnavailableIfPending(): void {
   );
 }
 
+function isInstallState(value: unknown): value is ClaudeCodeInstallState {
+  return value !== null && typeof value === "object" && "kind" in value;
+}
+
+function applyStateFromCall(seenBefore: number, next: unknown): void {
+  // Core emits `claudeCodeInstall.changed` synchronously on every transition; an invoke reply can
+  // resolve after a faster subsequent event (such as an immediate network failure) has already
+  // arrived on the event channel (#1741).
+  if (stateEventSeq !== seenBefore) return;
+  if (isInstallState(next)) {
+    useStore.setState({ state: next, loaded: true });
+  }
+}
+
 function refreshAvailability(): void {
+  const request = ++availabilityRequest;
   if (typeof core.getClaudeCodeInstallAvailability !== "function") {
     settleUnavailableIfPending();
     return;
   }
-  core.getClaudeCodeInstallAvailability().then((availability) => {
-    if (availability && typeof availability === "object") useStore.setState({ availability });
-    else settleUnavailableIfPending();
-  }, settleUnavailableIfPending);
+  core.getClaudeCodeInstallAvailability().then(
+    (availability) => {
+      if (request !== availabilityRequest) return;
+      if (availability && typeof availability === "object") useStore.setState({ availability });
+      else settleUnavailableIfPending();
+    },
+    () => {
+      if (request !== availabilityRequest) return;
+      settleUnavailableIfPending();
+    },
+  );
 }
 
 function ensureLoaded(): void {
   if (!subscribed) {
     subscribed = true;
     core.on("claudeCodeInstall.changed", (next) => {
-      if (!next || typeof next !== "object") return;
+      if (!isInstallState(next)) return;
+      stateEventSeq += 1;
       useStore.setState({ state: next, loaded: true });
       if (next.kind === "awaiting-sign-in" || next.kind === "signed-in" || next.kind === "idle") {
         refreshAvailability();
@@ -60,11 +85,11 @@ function ensureLoaded(): void {
   }
   const { loaded, availability } = useStore.getState();
   if (!loaded) {
+    const seenBefore = stateEventSeq;
     core.getClaudeCodeInstallState().then(
       (state) => {
-        if (state && typeof state === "object" && "kind" in state) {
-          useStore.setState({ state, loaded: true });
-        }
+        if (useStore.getState().loaded) return;
+        applyStateFromCall(seenBefore, state);
       },
       () => undefined,
     );
@@ -100,11 +125,10 @@ export async function startClaudeCodeInstall(): Promise<void> {
   if (useStore.getState().starting) return;
   useStore.setState({ starting: true });
   ensureLoaded();
+  const seenBefore = stateEventSeq;
   try {
     const next = await core.installClaudeCode();
-    if (next && typeof next === "object" && "kind" in next) {
-      useStore.setState({ state: next, loaded: true });
-    }
+    applyStateFromCall(seenBefore, next);
   } catch (error: unknown) {
     useAppStore.getState().reportError(error);
   } finally {
@@ -124,9 +148,10 @@ export function focusClaudeCodeInstallOffer(): void {
 
 export async function openClaudeCodeSignIn(): Promise<void> {
   ensureLoaded();
+  const seenBefore = stateEventSeq;
   try {
     const next = await core.openClaudeCodeSignIn();
-    useStore.setState({ state: next, loaded: true });
+    applyStateFromCall(seenBefore, next);
   } catch (error: unknown) {
     useAppStore.getState().reportError(error);
   }
@@ -134,9 +159,10 @@ export async function openClaudeCodeSignIn(): Promise<void> {
 
 export async function checkClaudeCodeAuth(): Promise<void> {
   ensureLoaded();
+  const seenBefore = stateEventSeq;
   try {
     const next = await core.checkClaudeCodeAuth();
-    useStore.setState({ state: next, loaded: true });
+    applyStateFromCall(seenBefore, next);
   } catch (error: unknown) {
     useAppStore.getState().reportError(error);
   }
@@ -144,9 +170,10 @@ export async function checkClaudeCodeAuth(): Promise<void> {
 
 export async function cancelClaudeCodeInstall(): Promise<void> {
   ensureLoaded();
+  const seenBefore = stateEventSeq;
   try {
     const next = await core.cancelClaudeCodeInstall();
-    useStore.setState({ state: next, loaded: true });
+    applyStateFromCall(seenBefore, next);
     refreshAvailability();
   } catch (error: unknown) {
     useAppStore.getState().reportError(error);
@@ -155,9 +182,10 @@ export async function cancelClaudeCodeInstall(): Promise<void> {
 
 export async function resetClaudeCodeInstall(): Promise<void> {
   ensureLoaded();
+  const seenBefore = stateEventSeq;
   try {
     const next = await core.resetClaudeCodeInstall();
-    useStore.setState({ state: next, loaded: true });
+    applyStateFromCall(seenBefore, next);
     refreshAvailability();
   } catch (error: unknown) {
     useAppStore.getState().reportError(error);
