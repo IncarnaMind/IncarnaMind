@@ -46,7 +46,7 @@ import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
 import { describeError } from "./errors";
-import { refuseLongSelection, selectedForRequest } from "./noteAskSelection";
+import { caretOf, refuseLongSelection, selectedForRequest } from "./noteAskSelection";
 import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
@@ -69,6 +69,7 @@ import {
 } from "./noteConversations";
 import { useNotices } from "./notices";
 import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
+import { markStoppingAsks, shouldKeepStopping } from "./ownAiStopState";
 import {
   applyDiscardedTurn,
   applyTurnChanges,
@@ -167,6 +168,8 @@ export interface NoteAsk {
   asked: NoteAsked;
   /** Program id when known from the pairing or stored turn. */
   client?: string;
+  /** Stop was pressed and the run or editor hand-over is settling (#4392). */
+  stopping?: true;
 }
 
 /** Terminal outcome of a turn, kept by turnId even when a follow-up takes the visible slot. */
@@ -752,6 +755,7 @@ function heard(event: NoteTurnEvent): void {
     ...(event.endedAtAsk && { endedAtAsk: true }),
     held: event.held,
     ...(event.reading !== undefined && { reading: event.reading }),
+    ...(shouldKeepStopping(was, event) && { stopping: true as const }),
     asked: keptAsked,
   };
   putConversation(event.conversationId, nextAsk);
@@ -1118,8 +1122,10 @@ function sendingAsk(
   };
 }
 
-export const stopInNote = (conversationIdOrMindId: string): Promise<void> =>
-  core.stopInNote(conversationIdOrMindId);
+export const stopInNote = (conversationIdOrMindId: string): Promise<void> => {
+  useNoteAsks.setState((state) => markStoppingAsks(state, conversationIdOrMindId));
+  return core.stopInNote(conversationIdOrMindId);
+};
 
 /** The held messages whose editor is open in this window, which ⌘↵ in the input leaves alone. */
 const editingHere = new Set<string>();
@@ -1606,5 +1612,5 @@ export const clearNoteAsk = (
   }
 };
 
-export { caretOf, selectedForRequest } from "./noteAskSelection";
 export { firstWordsOf, withoutCitations } from "./noteAskText";
+export { caretOf, selectedForRequest };

@@ -39,7 +39,6 @@ export function selectionEditRequest(
     composed: { kind: "selection", action: ownAi, interfaceLanguage },
   };
 }
-
 const CARET_WORDS = 80;
 
 /** The opening words of the paragraph the cursor is in, with nothing selected: where to write. */

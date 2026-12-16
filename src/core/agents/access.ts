@@ -377,9 +377,11 @@ import {
   MAX_PATH_CHARS,
   NotReachedError,
   StoppedCall,
+  stoppedRunKey,
   text,
   whole,
 } from "./refusals";
+import { NEWER_VERSION_WRITE_TOOLS, type ReplyWritingLandControl } from "./replyWritingTypes";
 import {
   parseWorkedCiteInput,
   type ReportCiteInput,
@@ -461,6 +463,12 @@ import {
   type WorkFor,
   workedFrom,
 } from "./workings";
+
+const assertEditableBlocks = (blocks: Y.XmlFragment) => {
+  if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) {
+    throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+  }
+};
 
 // ---------------------------------------------------------------------------
 // The interface
@@ -1899,6 +1907,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
   mindBlocks<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
+  /** True when a Mind's stored content came from a newer `CONTENT_SCHEMA_VERSION` (#4392). */
+  mindReadOnly?: (mindId: string) => boolean;
   /** Changes a Mind's Blocks in one Yjs transaction, stored and sent to its open windows. */
   editMind<T>(mindId: string, change: (blocks: Y.XmlFragment) => T): T;
   /**
@@ -2037,8 +2047,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
   resultBound?(pairingId: string): ResultBound;
   /**
-   * The most UTF-8 bytes a Transcript put into a Write notes request takes (#4341); undefined: it
-   * goes when `resultBound` holds it whole.
+   * Exclusive UTF-8 byte limit that a Transcript put into a Write notes request stays strictly
+   * under (#4341); undefined: it goes when `resultBound` holds it whole.
    */
   transcriptPreloadBytes?(pairingId: string): number | undefined;
   /**
@@ -3554,7 +3564,7 @@ export function createAgentAccess(
     if (grant?.kind === "conversation") grant.markReadsUnknown?.();
   };
   const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
-  const internalProposeInputs = new WeakMap<AgentProposeInput, () => boolean>();
+  const internalProposeInputs = new WeakMap<AgentProposeInput, ReplyWritingLandControl | null>();
   const rulesTracker = createCheckRulesTracker({
     bound,
     fits: resultFits,
@@ -3612,18 +3622,26 @@ export function createAgentAccess(
    * check reached its time limit.
    */
   const stoppedCall = (hears: CallHears | null = null) => {
-    const checkStoppedFor = grant?.kind === "check" ? grant.stoppedFor?.() : null;
+    const unshared = hears?.unshared?.() === true;
+    const checkStoppedFor = unshared || grant?.kind !== "check" ? null : grant.stoppedFor?.();
     return new StoppedCall(
       t(
-        hears?.unshared?.()
-          ? "agents.problem.noLongerShared"
-          : checkStoppedFor === "unshared"
-            ? "agents.problem.checkUnshared"
-            : checkStoppedFor === "time-limit"
-              ? "agents.problem.checkTimedOut"
-              : "agents.problem.stopped",
+        checkStoppedFor === "unshared"
+          ? "agents.problem.checkUnshared"
+          : checkStoppedFor === "time-limit"
+            ? "agents.problem.checkTimedOut"
+            : stoppedRunKey(unshared),
       ),
     );
+  };
+
+  const readOnlyMessage = (error: MindReadOnlyError) =>
+    error.wording ? t(error.wording.key, error.wording.values) : error.message;
+
+  const assertEditableMind = (mindId: string) => {
+    if (deps.mindReadOnly?.(mindId)) {
+      throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+    }
   };
 
   async function call<T>(
@@ -3856,14 +3874,11 @@ export function createAgentAccess(
       if (error instanceof StoppedCall) throw error;
       const failedName = failureSummary?.() ?? "";
       const summaryField = failedName ? { summary: clip(failedName, SUMMARY_CHARS) } : {};
-      if (conversationFiles && error instanceof MindReadOnlyError) {
-        const refused = new AgentRefusedError(
-          "failed",
-          error.wording ? t(error.wording.key, error.wording.values) : error.message,
-        );
+      if (error instanceof MindReadOnlyError) {
+        const refused = new AgentRefusedError("failed", readOnlyMessage(error));
         record("failed", {
           problem: "failed",
-          ...((tool === "propose_changes" || tool === "start_writing") && {
+          ...(NEWER_VERSION_WRITE_TOOLS.has(tool) && {
             writeProblem: "newer-version",
           }),
           ...summaryField,
@@ -7011,6 +7026,7 @@ export function createAgentAccess(
             : peeked;
         }
         const allPending = peeked.value.sentences;
+        assertEditableMind(mindId);
         const { pageCap, isWorkbookPage } = pageCapFor(allPending);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
@@ -7359,6 +7375,10 @@ export function createAgentAccess(
             }
           : drawn;
       }
+      if (deps.mindReadOnly?.(mindId)) {
+        rollback();
+        throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+      }
       draws += 1;
       const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
@@ -7615,6 +7635,7 @@ export function createAgentAccess(
         ]
       : inOrder;
     if (doneInAgain && pendingSentences.length === 0) doneInAgain.done = true;
+    if (pendingSentences.length > 0) assertEditableMind(mind.id);
     const read = (all: boolean) => sentencesNow(pairing, mind.id, all, scopeMindId, runKey);
     const inNote = way === "handed" || lead !== null ? read(true) : null;
     const now = inNote ? resultsNow(inNote) : null;
@@ -9299,7 +9320,7 @@ export function createAgentAccess(
       try {
         return await run(pairing, hears, runScope);
       } catch (error) {
-        if (error instanceof StoppedCall) throw error;
+        if (error instanceof StoppedCall || error instanceof MindReadOnlyError) throw error;
         const refused = error instanceof AgentRefusedError;
         if (!refused) deps.reportError(error);
         const problem = refused ? error.problem : "failed";
@@ -13184,9 +13205,10 @@ export function createAgentAccess(
       const named = known ? mindName(known) : "";
       let draftLanded = false;
       const runPropose = async (admitted: AdmittedPairing, hears: CallHears | null) => {
-        const cancelled = internalProposeInputs.get(input);
-        if (cancelled) {
-          if (cancelled()) throw stoppedCall(hears);
+        const cancelControl = internalProposeInputs.get(input) ?? null;
+        const cancelSignal = cancelControl?.signal;
+        if (internalProposeInputs.has(input)) {
+          if (cancelSignal?.aborted) throw stoppedCall(hears);
           notStopped(hears);
         }
         if (!admitted.propose) {
@@ -13227,7 +13249,7 @@ export function createAgentAccess(
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
         const readmit = () => {
-          if (cancelled?.()) throw stoppedCall(hears);
+          if (cancelSignal?.aborted) throw stoppedCall(hears);
           notStopped(hears);
           const next =
             inlineFiles.read.length > 0
@@ -13252,8 +13274,9 @@ export function createAgentAccess(
         // tokens are never held across slow file indexing (#3753, #3839).
         const prepared =
           immediate && deps.openNoteEditor
-            ? await deps.openNoteEditor.prepareWrite(mind.id)
+            ? await deps.openNoteEditor.prepareWrite(mind.id, cancelSignal)
             : ({ open: false } as const);
+        if (cancelSignal?.aborted) throw stoppedCall(hears);
         if (prepared.open && prepared.busy) {
           throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
         }
@@ -13312,6 +13335,7 @@ export function createAgentAccess(
         };
         const reaches = reachesIn(inScope, deps.liveDocuments());
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
+          assertEditableBlocks(blocks);
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
           const {
             changes,
@@ -13582,18 +13606,36 @@ export function createAgentAccess(
               };
               let editorOutcome: Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>;
               try {
-                editorOutcome = await deps.openNoteEditor.acceptInEditor({
-                  mindId: mind.id,
-                  request,
-                  token: prepared.token,
-                  stateVector: staged.stateVector,
-                  changed: summary.changed,
-                  added: summary.added,
-                  tables: summary.tables,
-                  ...(summary.tablesRemoved && { tablesRemoved: true }),
-                  ...(summary.removed && { removed: summary.removed }),
-                  ...(summary.named && { named: summary.named }),
+                const acceptPromise = deps.openNoteEditor.acceptInEditor(
+                  {
+                    mindId: mind.id,
+                    request,
+                    token: prepared.token,
+                    stateVector: staged.stateVector,
+                    changed: summary.changed,
+                    added: summary.added,
+                    tables: summary.tables,
+                    ...(summary.tablesRemoved && { tablesRemoved: true }),
+                    ...(summary.removed && { removed: summary.removed }),
+                    ...(summary.named && { named: summary.named }),
+                  },
+                  cancelSignal,
+                );
+                let triggerReconcileTimeout: (() => void) | undefined;
+                const racedAccept: Promise<Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>> =
+                  cancelControl
+                    ? Promise.race([
+                        acceptPromise,
+                        new Promise<"timeout">((resolve) => {
+                          triggerReconcileTimeout = () => resolve("timeout");
+                        }),
+                      ])
+                    : acceptPromise;
+                cancelControl?.markHandover(() => {
+                  acceptPromise.catch(() => undefined);
+                  triggerReconcileTimeout?.();
                 });
+                editorOutcome = await racedAccept;
               } catch (error) {
                 deps.editMind(mind.id, (blocks) => {
                   resolveProposals(blocks, mine, "reject");
@@ -13622,6 +13664,7 @@ export function createAgentAccess(
                 deps.editMind(mind.id, (blocks) => {
                   if (pendingProposals(blocks).some(mine)) resolveProposals(blocks, mine, "reject");
                 });
+                if (cancelSignal?.aborted) throw stoppedCall(hears);
                 throw new AgentRefusedError("failed", t("agents.problem.failed"));
               } else if (editorOutcome === "timeout") {
                 const confirmed = deps.editMind(mind.id, (blocks) => {
@@ -13638,12 +13681,14 @@ export function createAgentAccess(
                   appliedInEditor = true;
                   appliedNow = true;
                 } else {
+                  if (cancelSignal?.aborted) throw stoppedCall(hears);
                   throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
                 }
               } else if (editorOutcome === "changed") {
                 deps.editMind(mind.id, (blocks) => {
                   resolveProposals(blocks, mine, "reject");
                 });
+                if (cancelSignal?.aborted) throw stoppedCall(hears);
                 throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
               } else {
                 let stale = false;
@@ -13652,6 +13697,7 @@ export function createAgentAccess(
                   stale = pendingProposals(blocks).some((ref) => mine(ref) && out.has(ref.id));
                   resolveProposals(blocks, mine, "reject");
                 });
+                if (cancelSignal?.aborted) throw stoppedCall(hears);
                 if (stale) {
                   throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
                 }
@@ -13910,9 +13956,7 @@ export function createAgentAccess(
         const reaches = reachesIn(inScope, deps.liveDocuments());
         const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
         const validated = deps.mindBlocks(mind.id, (blocks) => {
-          if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) {
-            throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
-          }
+          assertEditableBlocks(blocks);
           const note = namedNote(blocks, namedWords(admitted, inScope, []), naming);
           const target = advanceReplyWritingTarget({
             blocks,
@@ -13949,13 +13993,13 @@ export function createAgentAccess(
           paragraph: validated.paragraph,
           version: validated.version,
           inputVersion: version,
-          land: async (writtenText, isCancelled) => {
+          land: async (writtenText, control) => {
             const nextInput: AgentProposeInput = {
               mindId: mind.id,
               ...(validated.version !== "" ? { version: validated.version } : {}),
               changes: [{ paragraph: validated.paragraph, text: writtenText }],
             };
-            internalProposeInputs.set(nextInput, isCancelled ?? (() => false));
+            internalProposeInputs.set(nextInput, control ?? null);
             const proposed = await this.proposeChanges(nextInput, callId);
             const settled = deps.versions.get(key)?.told.at(-1)?.settled ?? "";
             return { version: proposed.version, settled };
@@ -14116,6 +14160,7 @@ export function createAgentAccess(
       ];
       return call("check_mind", known ? mindName(known) : "", effects, async (pairing) => {
         const mind = ownNote(pairing, input?.mindId);
+        assertEditableMind(mind.id);
         const { running } = deps.checkRuns;
         const run = checkOf(pairing, mind.id);
         const outcome = await within(run, deps.checkWaitMs ?? CHECK_WAIT_MS);
@@ -14177,6 +14222,7 @@ export function createAgentAccess(
         if (!front || !hears?.checkThisNote)
           throw new AgentRefusedError("invalid", t("agents.check.conversationOnly"));
         const mind = mindInScope(pairing, front.mindId);
+        assertEditableMind(mind.id);
         const signal =
           requestSignal && hears.signal
             ? AbortSignal.any([requestSignal, hears.signal])
@@ -14250,6 +14296,7 @@ export function createAgentAccess(
         async (pairing, hears) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          assertEditableMind(mind.id);
           const askedCheckHolds = deps.askedChecks.holds(pairing.id, mind.id);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
@@ -14680,6 +14727,7 @@ export function createAgentAccess(
         async (pairing, hears, reportRunKey) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          assertEditableMind(mind.id);
           const task = text(input?.task, "task", 200);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
@@ -15439,6 +15487,7 @@ export function createAgentAccess(
           // this report into a refusal or count toward the repeat rule (#3961).
           let more: Awaited<ReturnType<typeof drawShared>> | null = null;
           let drawError: string | null = null;
+          let drawReadOnly = false;
           if (share && task === heldTasks.get(mind.id) && (!isConversation || !asksFirst)) {
             if (isConversation && (again || changedCites.length > 0 || unknownCites.length > 0)) {
               const shareEntry = share.tasks.get(task);
@@ -15499,7 +15548,10 @@ export function createAgentAccess(
               );
             } catch (error) {
               if (error instanceof StoppedCall) throw error;
-              if (error instanceof AgentRefusedError) {
+              if (error instanceof MindReadOnlyError) {
+                drawError = readOnlyMessage(error);
+                drawReadOnly = true;
+              } else if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
                 deps.reportError(error);
@@ -15535,7 +15587,10 @@ export function createAgentAccess(
               );
             } catch (error) {
               if (error instanceof StoppedCall) throw error;
-              if (error instanceof AgentRefusedError) {
+              if (error instanceof MindReadOnlyError) {
+                drawError = readOnlyMessage(error);
+                drawReadOnly = true;
+              } else if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
                 deps.reportError(error);
@@ -15575,10 +15630,11 @@ export function createAgentAccess(
           const checkEnds = isConversation
             ? !asksFirst && ended
             : !again && changed.length === 0 && explainIn === null && ended;
+          const checkStopsReadOnly = drawReadOnly;
           let finalizedUnkept = 0;
-          if (checkEnds) {
+          if (checkEnds || checkStopsReadOnly) {
             const unkept =
-              grant?.kind === "check"
+              checkStopsReadOnly || grant?.kind === "check"
                 ? 0
                 : (deps.finalizeUnkept?.(mind.id, share, reportRunKey) ?? 0);
             finalizedUnkept = unkept;
@@ -15667,7 +15723,11 @@ export function createAgentAccess(
           const reportDisclosed = [...changedDocIds, ...(next || shown ? checkNotReadIds : [])];
           return {
             result,
-            rules: { mindId: mind.id, sent: given, ...(checkEnds && { ended: true }) },
+            rules: {
+              mindId: mind.id,
+              sent: given,
+              ...((checkEnds || checkStopsReadOnly) && { ended: true }),
+            },
             count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([
@@ -15686,6 +15746,7 @@ export function createAgentAccess(
                 ...(more?.ok ? (more.value.tooLongVerdicts ?? []) : []),
               ],
               finished: grant?.kind !== "check" && checkEnds,
+              ...(grant?.kind !== "check" && checkStopsReadOnly && { stopped: true as const }),
               unkept: finalizedUnkept,
             },
             usageMeta: { mindId: mind.id, askedCheckHolds },

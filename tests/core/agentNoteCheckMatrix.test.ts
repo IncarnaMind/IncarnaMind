@@ -2,6 +2,8 @@
  * Which Note a check by the AI's own model may take, on every kind of connection (#3967), and a
  * check asked for in a Note's conversation on Claude Code, Codex and OpenCode.
  */
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
@@ -22,6 +24,7 @@ import { createHandOverTurns } from "../../src/core/agents/handedFiles";
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import { MIND_SETTINGS_FIELD, type Mind, type NoteTurnEvent } from "../../src/core/api";
 import { libraryLists } from "../../src/core/library/lists";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
@@ -31,6 +34,7 @@ import { folderScope } from "../../src/shared/searchScope";
 import { writeVerification } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
@@ -131,14 +135,25 @@ async function checkAndReport(agent: Agent, mindId: string) {
  */
 async function setupFixture(
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
-  { client = "opencode", propose = true }: { client?: OwnAiClient; propose?: boolean } = {},
+  {
+    client = "opencode",
+    propose = true,
+    files = false,
+  }: { client?: OwnAiClient; propose?: boolean; files?: boolean } = {},
 ) {
   let actError: unknown = null;
+  const conversations = files ? await createTempDataFolder() : null;
+  const folderFor = async (key: string) => {
+    const dir = join(conversations ?? "", key);
+    await mkdir(dir, { recursive: true });
+    return dir;
+  };
   const ownAi: OwnAiRunner = {
     installed: async () => true,
     status: async () => ({ kind: "ready" }),
     purge: async () => true,
     choosesModes: (each) => each === "claude-code",
+    ...(conversations && { folder: folderFor }),
     async run(request) {
       request.started?.();
       const agent = await connectLegacyAgent(request.server);
@@ -150,7 +165,21 @@ async function setupFixture(
       }
     },
   };
-  const started = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+  const started = await startAgentsCore(
+    checkingModel({}, []),
+    {
+      ownAi,
+      ...(conversations && {
+        conversationFiles: true,
+        conversationFilesStore: createConversationFilesStore({
+          folderOf: folderFor,
+          conversationsRoot: () => conversations,
+          stateFile: join(conversations, "conversation-files-dirs.json"),
+        }),
+      }),
+    },
+    { modelSetUp: false },
+  );
   const { core } = started;
   const sources = await createSourceFolder();
   const [tides, secretDoc] = await addAndProcess(core, [
@@ -870,6 +899,29 @@ describe("which Note a check may take (#3967)", () => {
         problem: "not-found",
         message: `${NOT_FOUND} ${NOT_SHARED}`,
       });
+    }
+  });
+
+  // protects=#4392: the conversation's Note deleted mid-run tells the AI's next call the Note is no longer shared, with mirrored Library files on or off; fails_when=the AI is told the User stopped the request
+  it("tells the AI its Note is no longer shared when the Note is deleted mid-run, with the conversation's files on or off", async () => {
+    for (const files of [false, true]) {
+      let told = "";
+      const fx = await setupFixture(
+        async (agent) => {
+          await fx.core.deleteMind(fx.noteM.mindId);
+          told = refusal(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: fx.noteM.mindId },
+            }),
+          );
+          return { kind: "finished", reply: "Refused." };
+        },
+        { files },
+      );
+      const { turn } = await fx.askAndWait(fx.noteM.mindId);
+      expect(told, `files ${files}`).toBe(NO_LONGER_SHARED);
+      expect(turn.state).toBe("failed");
     }
   });
 

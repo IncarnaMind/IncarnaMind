@@ -251,9 +251,9 @@ export async function attachPreloadOfferPassages(params: {
   passages: AgentCheckPassage[];
   how: string;
 } | null> {
-  const given = params.givenHow();
+  const probeGiven = params.givenHow();
   const probe = params.plainSentences.map((sentence) => ({ ...sentence, passages: [] }));
-  if (!params.resultFits(params.makeCandidate(probe, given.how))) {
+  if (!params.resultFits(params.makeCandidate(probe, probeGiven.how))) {
     return null;
   }
   let entries: readonly SentencePassages[];
@@ -265,14 +265,18 @@ export async function attachPreloadOfferPassages(params: {
   }
   return tryAttachOfferPassages({
     entries,
-    givenHow: () => ({
-      how: given.how,
-      // The plain offer keeps the rules it was drawn with, before those with Passages replace them.
-      commit: () => {
-        params.onPlainFallback?.(params.makeCandidate(params.plainSentences, params.plainHow));
-        given.commit();
-      },
-    }),
+    givenHow: () => {
+      // Re-read rules after entries finish loading so concurrent state changes are reflected (#4036).
+      const given = params.givenHow();
+      return {
+        how: given.how,
+        // The plain offer keeps the rules it was drawn with, before those with Passages replace them.
+        commit: () => {
+          params.onPlainFallback?.(params.makeCandidate(params.plainSentences, params.plainHow));
+          given.commit();
+        },
+      };
+    },
     buildCandidate: (sentences, passages, candidateHow) =>
       params.makeCandidate(sentences, candidateHow, passages),
     resultFits: params.resultFits,

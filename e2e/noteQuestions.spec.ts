@@ -271,6 +271,7 @@ async function layoutOf(card: Locator): Promise<"row" | "split" | "stacked"> {
  * those two don't fit, to stand one under another in that order, each the card's full width.
  */
 async function answersOf(card: Locator): Promise<string[]> {
+  await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
   const answers = card.getByTestId("own-ask-answers");
   const laid = await answers.locator(".approval-button").evaluateAll((buttons) =>
     buttons.map((each) => {
