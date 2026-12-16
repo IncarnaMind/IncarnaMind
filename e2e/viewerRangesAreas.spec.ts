@@ -1243,8 +1243,8 @@ test("drawing a second area while the first area picture is being taken adds bot
         }),
       );
     };
-    drag([0.1, 0.12], [0.85, 0.3], 1);
-    drag([0.1, 0.35], [0.85, 0.55], 2);
+    drag([0.1, 0.25], [0.85, 0.4], 1);
+    drag([0.1, 0.4], [0.85, 0.55], 2);
   });
 
   await expect(areaChip(window)).toHaveCount(2, { timeout: 10_000 });
