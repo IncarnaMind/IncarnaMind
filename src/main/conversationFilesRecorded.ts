@@ -29,3 +29,16 @@ export async function recordedInside(
     .filter(({ entry }) => roots.some((each) => isStrictlyInside(each, entry.folder)))
     .map(({ key }) => key);
 }
+
+/** The store's `touch` and `recorded`; a touch waits its turn in the conversation's queue. */
+export function recordedMethods(
+  state: ConversationFilesState,
+  enqueue: <T>(key: string, run: () => Promise<T>) => Promise<T>,
+  currentRoot: () => Promise<string | null>,
+) {
+  return {
+    touch: (conversationKey: string, nowMs: number) =>
+      enqueue(conversationKey, () => touchRecorded(state, conversationKey, nowMs)),
+    recorded: async () => recordedInside(state, await currentRoot()),
+  };
+}
