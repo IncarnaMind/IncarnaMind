@@ -142,6 +142,26 @@ export function createCoreConversationFilesLifecycle(
     lifetime.addEventListener("abort", () => clearInterval(timer), { once: true });
   }
 
+  /** Clears mirrored files after cloud Answers stop; reports via Activity without rejecting (#4392). */
+  const onLocalMode = async (localOnly: boolean, toggled: boolean): Promise<void> => {
+    if (!enabled) return;
+    if (!localOnly) {
+      localClearPending = false;
+      return;
+    }
+    if (!toggled && !localClearPending) return;
+    localClearPending = true;
+    try {
+      await ownAiConversations.clearConversationFiles();
+      localClearPending = false;
+    } catch (error) {
+      log?.warn("agents.conversationFiles.clearOnLocalModeFailed", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      recordFailedWithPaths(ownAiConversations.pairingsWithConversations(), error);
+    }
+  };
+
   return {
     startupSweep,
     sweepNow: runSweepNow,
@@ -205,24 +225,15 @@ export function createCoreConversationFilesLifecycle(
         });
       }
     },
-    /** Clears mirrored files after cloud Answers stop; reports via Activity without rejecting (#4392). */
-    async onLocalMode(localOnly: boolean, toggled: boolean): Promise<void> {
-      if (!enabled) return;
-      if (!localOnly) {
-        localClearPending = false;
-        return;
-      }
-      if (!toggled && !localClearPending) return;
+    onLocalMode,
+    /**
+     * A start in Local mode owes the clear a quit, a crash or a power cut may have cut short: no
+     * copy stays on disk while Local mode is on (#4392). It runs in the background, in the lanes.
+     */
+    resumeLocalMode(localOnly: boolean): void {
+      if (!enabled || !localOnly) return;
       localClearPending = true;
-      try {
-        await ownAiConversations.clearConversationFiles();
-        localClearPending = false;
-      } catch (error) {
-        log?.warn("agents.conversationFiles.clearOnLocalModeFailed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
-        recordFailedWithPaths(ownAiConversations.pairingsWithConversations(), error);
-      }
+      void onLocalMode(true, false);
     },
   };
 }

@@ -282,7 +282,7 @@ export function createConversationFilesStore(
       return clearAllConversationFolders(clearDeps, bump, enqueue);
     },
 
-    ...recordedMethods(state, enqueue, currentRoot),
+    ...recordedMethods(state, enqueue, currentRoot, clearDeps),
 
     evict(evictOptions: ConversationFilesEvictOptions): Promise<number> {
       const evictDeps = { ...clearDeps, bump };

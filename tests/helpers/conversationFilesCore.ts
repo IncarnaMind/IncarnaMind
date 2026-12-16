@@ -10,6 +10,7 @@ import type {
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { CONVERSATION_KEY } from "../../src/main/conversationsFolder";
 import { setMindScope } from "../../src/shared/mindScope";
 import { buildAgentShim, startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
@@ -46,6 +47,17 @@ export interface ConversationFilesHooks {
 }
 
 /**
+ * A conversation's folder in `dir`, by the app's own rule: a name that isn't a conversation key,
+ * such as a folder of IncarnaMind's records or one a move kept, has none.
+ */
+export function conversationFolderIn(dir: string, key: string): string {
+  if (!CONVERSATION_KEY.test(key)) {
+    throw new Error("A conversation needs a folder of IncarnaMind's own.");
+  }
+  return join(dir, key);
+}
+
+/**
  * A core with conversation files on, a connected program whose consent is given, and a store on
  * a temporary folder that counts its layouts and the Document texts they read; the program
  * records when a request reaches it. Given the folders of one already started, it starts again
@@ -64,7 +76,7 @@ export async function startConversationFilesCore(
   // Not resolved: on Windows runners tmpdir() is the short 8.3 path the home guard allows.
   const conversationsDir = reopen.conversationsDir ?? (await createTempDataFolder());
   const folderOf = async (key: string) => {
-    const dir = join(conversationsDir, key);
+    const dir = conversationFolderIn(conversationsDir, key);
     await mkdir(dir, { recursive: true });
     await hooks.inSync?.();
     return dir;

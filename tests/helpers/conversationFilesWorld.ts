@@ -11,6 +11,7 @@ import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../
 import { NotFoundError } from "../../src/core/errors";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { agentsAdapter } from "./agents";
+import { conversationFolderIn } from "./conversationFilesCore";
 import { createTempDataFolder, startCore } from "./core";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -91,7 +92,7 @@ export async function startWorld(
   const declined = new Set<string>();
   const gates: { entered: (seen: RunSeen) => void; released: Promise<void> }[] = [];
   const folderOf = async (key: string) => {
-    const dir = join(conversationsDir, key);
+    const dir = conversationFolderIn(conversationsDir, key);
     await mkdir(dir, { recursive: true });
     return dir;
   };

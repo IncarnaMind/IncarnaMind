@@ -8554,6 +8554,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   clearMindsFiles = convFilesLifecycle.clearMinds;
   clearFilesOnLocalMode = convFilesLifecycle.onLocalMode;
+  convFilesLifecycle.resumeLocalMode(embedding.localOnly());
   ownAiConversations
     .dropPurged()
     .catch((error: unknown) => console.error("A Note's conversation couldn't be deleted:", error));

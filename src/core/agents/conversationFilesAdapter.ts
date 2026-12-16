@@ -88,9 +88,18 @@ export interface ConversationFilesAdapter {
   recorded?(): Promise<readonly string[]>;
   /**
    * Every conversation that may have a folder on disk: each one recorded, wherever its folder is,
-   * and each folder in the conversations folder, by name. Clear all clears each in its own lane.
+   * and each conversation's folder in the conversations folder, with the names of the folders a
+   * move kept beside its own. Clear all clears each in its own lane.
    */
-  onDisk?(): Promise<readonly string[]>;
+  onDisk?(): Promise<readonly ConversationOnDisk[]>;
+  /** Clears the copies in `folderName`, a folder a move kept beside the conversation's own. */
+  clearMoved?(conversationKey: string, folderName: string): Promise<void>;
+}
+
+/** A conversation that may have copies on disk, and the folders a move kept beside its own. */
+export interface ConversationOnDisk {
+  readonly id: string;
+  readonly moved: readonly string[];
 }
 
 /**

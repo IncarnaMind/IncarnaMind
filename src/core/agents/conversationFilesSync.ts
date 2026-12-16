@@ -219,20 +219,23 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     /**
      * Clears every conversation in its own lane: each one with files asked for in this launch, and
      * each one left on disk that, when its turn comes, nothing in this launch owns (#4392). No
-     * folder goes outside its conversation's lane, so one started meanwhile keeps its files.
+     * folder goes outside its conversation's lane, so one started meanwhile keeps its files. A
+     * folder a move kept beside a conversation's own is cleared even then: its live copy is never
+     * there.
      */
     async clearAll(): Promise<void> {
       const ids = registry.ids();
       const asked = new Set(ids);
       const clears: Promise<void>[] = ids.map((id) => clearInLane(id));
       try {
-        for (const id of (await deps.store.onDisk?.()) ?? []) {
-          if (asked.has(id)) continue;
+        for (const { id, moved } of (await deps.store.onDisk?.()) ?? []) {
+          if (asked.has(id) && moved.length === 0) continue;
           clears.push(
             registry.queue(id, () =>
               slots(async () => {
-                if (registry.isOwned(id)) return;
-                await deps.store.clear(id);
+                const own = asked.has(id) || registry.isOwned(id) ? [] : [deps.store.clear(id)];
+                const each = moved.map((name) => deps.store.clearMoved?.(id, name));
+                throwSettled(await Promise.allSettled([...own, ...each]));
               }),
             ),
           );
