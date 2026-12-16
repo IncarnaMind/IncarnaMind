@@ -110,11 +110,12 @@ interface HostLimits {
   /** A part's, where IncarnaMind starts the program for a Note's conversation (#3970). */
   readonly started?: ResultBound;
   /**
-   * The most UTF-8 bytes of a stopped meeting's Transcript, as a Write notes request carries it
-   * with its sentence handles (#4341); none: it goes only when `result` holds it whole.
+   * Exclusive UTF-8 byte limit that a stopped meeting's Transcript, as a Write notes request
+   * carries it with its sentence handles, stays strictly under (#4341); none: it goes only when
+   * `result` holds it whole.
    */
   readonly transcriptPreload?: number;
-  /** The most UTF-8 bytes of a whole request, past which the program cuts it without saying (#4341). */
+  /** Exclusive UTF-8 byte limit that a whole request stays strictly under, past which the program cuts it without saying (#4341). */
   readonly request?: number;
 }
 
@@ -173,17 +174,19 @@ export function resultBoundFor(client: string | null | undefined): ResultBound {
 }
 
 /**
- * The UTF-8 bytes a stopped meeting's Transcript, between its tags as the Write notes request
- * carries it, stays under for the connected AI program (#4341); undefined: it goes when
- * `resultBoundFor` holds it whole. A larger one is read with `read_passages` instead.
+ * Exclusive UTF-8 byte limit that a stopped meeting's Transcript, between its tags as the Write
+ * notes request carries it, stays strictly under for the connected AI program (#4341); undefined:
+ * it goes when `resultBoundFor` holds it whole. A Transcript of this many bytes or more is read
+ * with `read_passages` instead.
  */
 export function transcriptPreloadBytesFor(client: string | null | undefined): number | undefined {
   return client ? HOST_LIMITS[client]?.transcriptPreload : undefined;
 }
 
 /**
- * The UTF-8 bytes a whole request to the connected AI program stays under, as it is first sent
- * with its instructions (#4341); undefined: the program takes any request IncarnaMind makes whole.
+ * Exclusive UTF-8 byte limit that a whole request to the connected AI program stays strictly under,
+ * as it is first sent with its instructions (#4341); undefined: the program takes any request
+ * IncarnaMind makes whole.
  */
 export function requestBytesFor(client: string | null | undefined): number | undefined {
   return client ? HOST_LIMITS[client]?.request : undefined;

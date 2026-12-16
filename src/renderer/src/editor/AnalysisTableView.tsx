@@ -26,6 +26,7 @@ import { useAppStore } from "../store";
 import { useKeptInsideOf } from "../turnWall";
 import { convertBoundTable, TABLE_DATA_STATE, TABLE_STATE_WORDS } from "./analysisTableCommands";
 import { tableNumberOf } from "./citationNumbers";
+import { resolveDocPos } from "./docPos";
 import { Popover } from "./Popover";
 import { useCitationPeek } from "./peek";
 import { focusQuietly, isQuietFocus } from "./quietFocus";
@@ -115,10 +116,8 @@ export function AnalysisTableView({
   const title = useEditorState({
     editor,
     selector: ({ editor: current }) => {
-      const at = getPos();
-      return typeof at === "number" && at >= 0 && at <= current.state.doc.content.size
-        ? current.state.doc.resolve(at).parent.textContent.trim()
-        : "";
+      const $at = resolveDocPos(current.state.doc, getPos());
+      return $at ? $at.parent.textContent.trim() : "";
     },
   });
   const label = t("figures.table.label", { number, title });

@@ -2,6 +2,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { BLOCK_ID_ATTRIBUTE, CALCULATED_FIGURE_NODE } from "../../../core/api";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { paragraphPlaces } from "./claimChecks";
+import { resolveDocPos } from "./docPos";
 
 export interface CitationSentenceSpan {
   blockId: string;
@@ -55,10 +56,8 @@ function updateSpanForCitation(
 }
 
 function resolveTextblockPos(doc: ProseMirrorNode, pos: number) {
-  // Transient `getPos()` during ProseMirror `updateChildren` + Tiptap `flushSync` can exceed the new doc (#1741).
-  if (pos < 0 || pos >= doc.content.size) return null;
-  const $pos = doc.resolve(pos);
-  return !$pos.parent.isTextblock || $pos.depth === 0 ? null : $pos;
+  const $pos = resolveDocPos(doc, pos);
+  return !$pos?.parent.isTextblock || $pos.depth === 0 ? null : $pos;
 }
 
 /**

@@ -131,7 +131,7 @@ import {
 } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
-import { noteChangesOf, recordNoteChange } from "./noteTurnChanges";
+import { landedSnapshotOf, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { discardTurn, persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
 import { type ActiveCall, changedNothing, landedIn, type Taken, taking } from "./ownAiTurnState";
@@ -1461,7 +1461,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const insertTurn = (
     id: string,
     conversationId: string,
-    pairingId: string,
     mindId: string,
     mindTitle: string,
     request: string,
@@ -1478,7 +1477,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         [id, conversationId, mindId, mindTitle, request, selection, purposeJson, outcome, at, at],
       );
       touchNote(conversationId, mindId, mindTitle, at);
-      activeNoteConversation.set(db, options.newId, at, pairingId, conversationId);
     });
 
   /** Whether the conversation had a request before this one: its agent then holds it to resume. */
@@ -2009,7 +2007,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       insertTurn(
         turnId,
         conversationId,
-        pairing.id,
         heldMindId,
         noteTitle,
         turnRequest,
@@ -2160,7 +2157,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       insertTurn(
         turnId,
         conversation.id,
-        targetPairing.id,
         mindId,
         noteTitle,
         request,
@@ -2334,7 +2330,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     insertTurn(
       turnId,
       conversation.id,
-      pairing.id,
       mindId,
       noteTitle,
       turnRequest,
@@ -2826,6 +2821,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (running.get(conversation.id)?.live === live) running.delete(conversation.id);
       const dropped = live.unsent();
       const heldDropped = !running.has(conversation.id) && heldUnsent(conversation.id);
+      if (options.lifetime.aborted) return;
       const openId = live.turnId();
       if (openId !== null) {
         const snapshot = live.usage();
@@ -3513,6 +3509,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       trace?.finish(of.turnId, outcome.state, { ...outcome, reply });
       const checkEnds = of.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
       if (current === of) current = null;
+      if (options.lifetime.aborted) {
+        of.checks.clear();
+        options.log.info("agents.ownAiConversation.endedAfterClose", {
+          conversationId: conversation.id,
+          turnId: of.turnId,
+        });
+        return;
+      }
       if (outcome.state === "failed" || outcome.problem !== null) {
         options.log.warn("agents.ownAiConversation.ended", {
           problem: outcome.problem ?? "failed",
@@ -3708,7 +3712,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     /** Sends on what the run handed on, in a run begun with the first; with none, the oldest held. */
     const handOn = (next: typeof sent) => {
-      if (isDeleting(conversation.id)) return;
+      if (options.lifetime.aborted || isDeleting(conversation.id)) return;
       const [first, ...rest] = next;
       if (!first) {
         nextHeld(conversation.id);
@@ -3774,6 +3778,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
       isStopped: () => signal.aborted || over || lost !== null,
       unshared: () => lost === "access",
+      isLost: () => lost !== null,
       signal,
       hasLanded: landedIn,
       keepsDoing,
@@ -4325,21 +4330,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       runSteps.settle(of.steps, "failed");
       return runRecordOf(of);
     };
-    turn.live.landed = () => {
-      const of = current ?? latest;
-      const liveTitle = (id: string, fallback: string) => options.titleOf(id) || fallback;
-      return {
-        reply: of.written.trim(),
-        applied: of.applied,
-        waiting: [...of.waiting.values()].map((item) => ({
-          ...item,
-          title: liveTitle(item.mindId, item.title),
-        })),
-        made: of.made.map((item) => ({ ...item, title: liveTitle(item.mindId, item.title) })),
-        noteChanges: noteChangesOf(of, mindId, liveTitle),
-        waitingRequests: of.waitingRequests,
-      };
-    };
+    turn.live.landed = () =>
+      landedSnapshotOf(
+        current ?? latest,
+        mindId,
+        (id, fallback) => options.titleOf(id) || fallback,
+      );
     turn.live.usage = () => {
       const of = current ?? latest;
       return {
@@ -4373,7 +4369,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
     // Local mode, a Stop or access taken back can come while the folder is looked up: then no
     // grant is made and nothing starts. From the grant to the run nothing waits.
-    lost ??= options.heldBack(pairing, mindId);
+    if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
     if (lost || signal.aborted) {
       over = true;
       callStop.abort();
@@ -4864,7 +4860,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Every window hears it started: one that sends another meanwhile sends it into this run.
     if (current) tell(event(current, { state: "working" }));
     const offReach = options.onReachChange(() => {
-      lost ??= options.heldBack(pairing, mindId);
+      if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
       if (lost) {
         stop.abort();
         return;
@@ -5173,6 +5169,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             error: error instanceof Error ? error.name : "unknown",
           });
         }
+      } else {
+        await replyWriting.cancelInFlight();
       }
       if (!signal.aborted && !lost && current && current.lastToldReply === "") {
         try {

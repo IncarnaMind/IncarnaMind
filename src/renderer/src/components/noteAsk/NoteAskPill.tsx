@@ -211,11 +211,13 @@ export function NoteAskPill({
     );
   }
   if (working) {
-    const landed = !ask.quiet && ask.doing?.kind === "landed" ? ask.doing.what : undefined;
+    const landed =
+      !ask.stopping && !ask.quiet && ask.doing?.kind === "landed" ? ask.doing.what : undefined;
     return (
       <div
         data-testid="note-ask-pill"
         data-state="working"
+        data-stopping={ask.stopping ? "" : undefined}
         data-landed={landed}
         role="status"
         aria-live="polite"
@@ -228,7 +230,8 @@ export function NoteAskPill({
             <span />
           </span>
         )}
-        {!ask.quiet &&
+        {!ask.stopping &&
+        !ask.quiet &&
         ask.doing?.kind === "call" &&
         ask.doing.tool === "read_passages" &&
         ask.doing.readBatch &&

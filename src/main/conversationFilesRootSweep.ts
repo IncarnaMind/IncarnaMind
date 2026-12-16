@@ -2,15 +2,15 @@ import type { Dirent } from "node:fs";
 import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "../core/adapters";
-import type { ConversationFilesEvictOptions } from "../core/agents/conversationFilesAdapter";
 import {
-  clearRootConversations,
-  removeMirroredFolder,
-  runBatchedAll,
-} from "./conversationFilesDirs";
-import { clearOneConversationFolder } from "./conversationFilesEvict";
+  type ConversationFilesEvictOptions,
+  UnverifiedConversationFolderError,
+} from "../core/agents/conversationFilesAdapter";
+import { canSafelyClearDir, removeMirroredFolder, runBatchedAll } from "./conversationFilesDirs";
+import { type ClearOneDeps, clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
+import { noticeFolderPath } from "./conversationFilesVerify";
 
 export interface RootSweepDeps {
   readonly state: ConversationFilesState;
@@ -19,6 +19,7 @@ export interface RootSweepDeps {
   folderOf(key: string): Promise<string | null> | string | null;
   currentRoot(): Promise<string | null>;
   readonly loggedUnverifiedFolders?: Set<string>;
+  readonly logAmbiguousOrphans?: boolean;
   readonly log?: Logger;
 }
 
@@ -30,29 +31,66 @@ export async function markConversationPendingClear(
   deps: RootSweepDeps,
   key: string,
 ): Promise<void> {
-  const recorded = await deps.state.get(key);
-  if (recorded) {
-    await deps.state.markPendingClear(key);
-  }
+  await deps.state.markPendingClear(key);
 }
 
-async function addFolderAndReal(target: Set<string>, folder: string): Promise<void> {
-  target.add(folder);
-  const real = await realpath(folder).catch(() => null);
-  if (real) target.add(real);
+async function folderMatches(
+  candidate: string,
+  child: string,
+  realChild: string,
+): Promise<boolean> {
+  if (candidate === child || candidate === realChild) return true;
+  const realCandidate = await realpath(candidate).catch(() => null);
+  return realCandidate === realChild;
+}
+
+async function keyForChildFolder(
+  deps: RootSweepDeps,
+  entryName: string,
+  child: string,
+  realChild: string,
+): Promise<string | null> {
+  for (const [key, folder] of deps.knownFolders.entries()) {
+    if (await folderMatches(folder, child, realChild)) return key;
+  }
+  const byName = await deps.folderOf(entryName);
+  if (byName && (await folderMatches(byName, child, realChild))) return entryName;
+  return null;
+}
+
+async function isChildFolderProtectedNow(
+  deps: RootSweepDeps,
+  options: ConversationFilesEvictOptions,
+  protectedNow: (key: string) => boolean,
+  entryName: string,
+  matchedKey: string | null,
+  child: string,
+  realChild: string,
+): Promise<boolean> {
+  if ((matchedKey && protectedNow(matchedKey)) || protectedNow(entryName)) return true;
+  const candidateKeys = new Set<string>([...deps.knownKeys, ...(options.protectKeys ?? [])]);
+  for (const key of candidateKeys) {
+    if (!protectedNow(key)) continue;
+    const folder = deps.knownFolders.get(key) ?? (await deps.folderOf(key));
+    if (folder && (await folderMatches(folder, child, realChild))) return true;
+  }
+  return false;
 }
 
 /**
  * Scans our own `conversationsRoot` for unrecorded folders left behind by a crash between
- * `state.delete` and folder removal (#4392). Removes only folders holding a valid manifest; leaves
- * folders with no manifest or an invalid manifest untouched (logging ambiguous ones once per run),
- * and never scans outside `conversationsRoot`.
+ * `state.delete` and folder removal (#4392). Holds back when the state file was corrupt on load,
+ * runs each check and removal inside the conversation's and folder's serialized queue, re-reads
+ * the protected set at removal time, and removes only folders whose manifest proves ownership.
  */
 export async function evictUnrecordedRootFolders(
   deps: RootSweepDeps,
   options: ConversationFilesEvictOptions,
   protectedNow: (key: string) => boolean,
+  enqueue: <T>(key: string, task: () => Promise<T>) => Promise<T>,
+  enqueueFolder: <T>(folderKey: string, task: () => Promise<T>) => Promise<T>,
 ): Promise<number> {
+  if (await deps.state.wasCorrupt()) return 0;
   const root = await deps.currentRoot();
   if (!root) return 0;
 
@@ -67,40 +105,103 @@ export async function evictUnrecordedRootFolders(
     return 0;
   }
 
-  const protectedFolders = new Set<string>();
-  const surviving = await deps.state.all();
-  for (const { entry } of surviving) {
-    await addFolderAndReal(protectedFolders, entry.folder);
-  }
-  const candidateKeys = new Set<string>([...deps.knownKeys, ...(options.protectKeys ?? [])]);
-  for (const key of candidateKeys) {
-    if (!protectedNow(key)) continue;
-    const folder = deps.knownFolders.get(key) ?? (await deps.folderOf(key));
-    if (folder) await addFolderAndReal(protectedFolders, folder);
-  }
-
   let removed = 0;
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
     const child = join(root, entry.name);
     const realChild = await realpath(child).catch(() => null);
-    if (!realChild || protectedFolders.has(child) || protectedFolders.has(realChild)) continue;
-    if ((await deps.state.findByFolder(child)) !== null) continue;
-    if (realChild !== child && (await deps.state.findByFolder(realChild)) !== null) continue;
+    if (!realChild) continue;
     try {
-      const outcome = await removeMirroredFolder(child, null, {
-        root,
-        loggedUnverifiedFolders: deps.loggedUnverifiedFolders,
-        log: deps.log,
-      });
-      if (outcome === "removed") removed += 1;
+      const matchedKey = await keyForChildFolder(deps, entry.name, child, realChild);
+      const runWork = async (): Promise<boolean> => {
+        if (matchedKey && (await deps.state.get(matchedKey)) !== null) return false;
+        if ((await deps.state.findByFolder(child)) !== null) return false;
+        if (realChild !== child && (await deps.state.findByFolder(realChild)) !== null)
+          return false;
+        if (
+          await isChildFolderProtectedNow(
+            deps,
+            options,
+            protectedNow,
+            entry.name,
+            matchedKey,
+            child,
+            realChild,
+          )
+        ) {
+          return false;
+        }
+        const outcome = await removeMirroredFolder(child, null, {
+          root,
+          shouldAbort: () =>
+            (matchedKey ? protectedNow(matchedKey) : false) || protectedNow(entry.name),
+          loggedUnverifiedFolders: deps.loggedUnverifiedFolders,
+          logAmbiguousOrphans: options.logAmbiguousOrphans ?? deps.logAmbiguousOrphans,
+          log: deps.log,
+        });
+        return outcome === "removed";
+      };
+      const didRemove = matchedKey
+        ? await enqueue(matchedKey, () => enqueueFolder(realChild, runWork))
+        : await enqueueFolder(realChild, runWork);
+      if (didRemove) {
+        deps.loggedUnverifiedFolders?.delete(`evict-failed:${realChild}`);
+        removed += 1;
+      }
     } catch (error) {
-      deps.log?.warn("agents.conversationFiles.evictFailed", {
-        error: error instanceof Error ? error.name : "unknown",
-      });
+      const logKey = `evict-failed:${realChild}`;
+      if (!deps.loggedUnverifiedFolders?.has(logKey)) {
+        deps.loggedUnverifiedFolders?.add(logKey);
+        deps.log?.warn("agents.conversationFiles.evictFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }
     }
   }
   return removed;
+}
+
+/** Walks `root` to clear any remaining owned conversation folders not already visited (#4392). */
+async function clearRootConversations(
+  root: string,
+  attemptedFolders: ReadonlySet<string>,
+  persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }>,
+  deleteKey: (key: string) => Promise<void>,
+  log?: Logger,
+  loggedUnverifiedFolders?: Set<string>,
+  restoreKey?: (key: string, entry: RecordedConversationDir) => Promise<void>,
+  logAmbiguousOrphans?: boolean,
+): Promise<unknown[]> {
+  let entries: Dirent[] = [];
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? [] : [error];
+  }
+  return runBatchedAll(
+    entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink()),
+    async (entry) => {
+      const child = join(root, entry.name);
+      if (attemptedFolders.has(child)) return;
+      const found = persisted.find((each) => each.entry.folder === child);
+      if (found) {
+        if (!(await canSafelyClearDir(child, root))) {
+          throw new UnverifiedConversationFolderError(await noticeFolderPath(child));
+        }
+        await deleteKey(found.key);
+      }
+      const outcome = await removeMirroredFolder(child, found?.entry, {
+        root,
+        loggedUnverifiedFolders,
+        logAmbiguousOrphans,
+        log,
+      });
+      if (found && outcome === "skipped") {
+        await restoreKey?.(found.key, found.entry).catch(() => undefined);
+        throw new UnverifiedConversationFolderError(await noticeFolderPath(child));
+      }
+    },
+  );
 }
 
 /** Clears all known, persisted, and root-resident mirrored Library folders (#4392). */
@@ -123,12 +224,18 @@ export async function clearAllConversationFolders(
   const attemptedFolders = new Set<string>();
   const keyErrors = await runBatchedAll(keys, (key) =>
     enqueue(key, async () => {
+      let skippedFolder: string | undefined;
       const outcome = await clearOneConversationFolder(deps, key, {
         preloadedRecord: persistedByKey.get(key) ?? null,
         attemptedFolders,
+        onSkippedFolder: (folderPath) => {
+          skippedFolder = folderPath;
+        },
       });
       if (outcome === "skipped") {
-        throw new Error("Mirrored Library folder could not be verified or cleared.");
+        throw skippedFolder
+          ? new UnverifiedConversationFolderError(skippedFolder)
+          : new Error("Mirrored Library folder could not be verified or cleared.");
       }
     }),
   );
@@ -143,6 +250,7 @@ export async function clearAllConversationFolders(
         deps.log,
         deps.loggedUnverifiedFolders,
         (key, entry) => deps.state.set(key, entry),
+        deps.logAmbiguousOrphans,
       )),
     );
   }
@@ -151,4 +259,40 @@ export async function clearAllConversationFolders(
   if (errors.length > 1) {
     throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
   }
+}
+
+/**
+ * Evicts a single conversation key after rechecking protection at every async boundary (#4392):
+ * returns true only when mirrored files were removed or already absent (never on a safety skip).
+ */
+export async function evictOneConversationKey(
+  deps: ClearOneDeps & { readonly bump: (key: string) => number },
+  key: string,
+  expectedLastUsedAt: number | undefined,
+  isProtected: () => boolean,
+  logAmbiguousOrphans?: boolean,
+): Promise<boolean> {
+  if (isProtected()) return false;
+  const latest = await deps.state.get(key);
+  if (!latest || isProtected()) return false;
+  if (
+    expectedLastUsedAt !== undefined &&
+    !latest.pendingClear &&
+    (latest.lastUsedAt ?? 0) > expectedLastUsedAt
+  ) {
+    return false;
+  }
+  const root = await deps.currentRoot();
+  const ownFolder = deps.knownFolders.get(key) ?? (await deps.folderOf(key));
+  if (isProtected()) return false;
+  deps.bump(key);
+  const outcome = await clearOneConversationFolder(deps, key, {
+    preloadedRecord: latest,
+    preloadedRoot: root,
+    preloadedOwnFolder: ownFolder,
+    shouldAbort: isProtected,
+    keepRecordOnSkip: true,
+    logAmbiguousOrphans,
+  });
+  return outcome === "removed" || outcome === "already-absent";
 }

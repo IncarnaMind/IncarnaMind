@@ -23,6 +23,16 @@ export const useNoteConversations = create<{
 
 /** Where the User last moved the conversation, on this computer: it opens there after a restart. */
 const PLACE_KEY = "incarnamind.noteConversation.place";
+/** Retired per-window active-conversation map removed on first seed after update (#1741). */
+const LEGACY_ACTIVE_KEY = "incarnamind.noteConversation.active";
+
+function clearLegacyActiveStorage(): void {
+  try {
+    localStorage.removeItem(LEGACY_ACTIVE_KEY);
+  } catch {
+    // Storage unavailable.
+  }
+}
 
 function savedPlace(): "upward" | "column" {
   try {
@@ -259,6 +269,9 @@ export function seedConversationFor(mindId: string, pairingId: string): Promise<
   if (useNoteColumns.getState().seeded[pairingId]) return Promise.resolve();
   const pending = seedingPairings.get(pairingId);
   if (pending) return pending;
+  if (seedingPairings.size === 0 && Object.keys(useNoteColumns.getState().seeded).length === 0) {
+    clearLegacyActiveStorage();
+  }
   askBridge.listen();
   const task = (async () => {
     const [list, running, savedFromCore] = await Promise.all([

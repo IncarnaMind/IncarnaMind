@@ -1,6 +1,10 @@
 import { constants as fsConstants } from "node:fs";
 import { chmod, lstat, mkdir, open, rm, unlink } from "node:fs/promises";
-import { CONVERSATION_LIBRARY_DIR } from "../core/agents/conversationFilesFormat";
+import { isAbsolute, relative } from "node:path";
+import {
+  CONVERSATION_LIBRARY_DIR,
+  CONVERSATION_LIBRARY_FALLBACK_DIR,
+} from "../core/agents/conversationFilesFormat";
 
 export {
   chooseLibraryDir,
@@ -36,6 +40,7 @@ export interface ManifestEntry {
 export interface ManifestData {
   version: 1;
   libraryDir: string;
+  conversationKey?: string;
   index?: ManifestEntry;
   files: Record<string, ManifestEntry>;
 }
@@ -47,6 +52,24 @@ export const isSafeSingleSegment = (value: string): boolean =>
   !value.includes("/") &&
   !value.includes("\\") &&
   !value.includes("\0");
+
+const FALLBACK_DIR_PATTERN = new RegExp(`^${CONVERSATION_LIBRARY_FALLBACK_DIR}-\\d+$`);
+
+export const isCandidateMirroredDir = (name: string): boolean =>
+  name === CONVERSATION_LIBRARY_DIR ||
+  name === CONVERSATION_LIBRARY_FALLBACK_DIR ||
+  FALLBACK_DIR_PATTERN.test(name);
+
+export function isStrictlyInside(realParent: string, realChild: string): boolean {
+  const rel = relative(realParent, realChild);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith("../") &&
+    !rel.startsWith("..\\") &&
+    !isAbsolute(rel)
+  );
+}
 
 export const errorCode = (error: unknown): string =>
   error instanceof Error && "code" in error ? String(error.code) : "";
@@ -89,7 +112,7 @@ export function parseManifest(raw: string): ManifestData | null {
     const libraryDir =
       rawDir === undefined
         ? CONVERSATION_LIBRARY_DIR
-        : typeof rawDir === "string" && isSafeSingleSegment(rawDir)
+        : typeof rawDir === "string" && isCandidateMirroredDir(rawDir)
           ? rawDir
           : null;
     if (libraryDir === null) return null;
@@ -99,7 +122,17 @@ export function parseManifest(raw: string): ManifestData | null {
       if (entry) files[key] = entry;
     }
     const index = parseEntry(obj.index);
-    return { version: 1, libraryDir, ...(index && { index }), files };
+    const conversationKey =
+      typeof obj.conversationKey === "string" && obj.conversationKey !== ""
+        ? obj.conversationKey
+        : undefined;
+    return {
+      version: 1,
+      libraryDir,
+      ...(conversationKey && { conversationKey }),
+      ...(index && { index }),
+      files,
+    };
   } catch {
     return null;
   }

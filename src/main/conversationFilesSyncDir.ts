@@ -22,8 +22,11 @@ export async function prepareSyncLibraryDir(params: {
   readonly usedAt: number;
   readonly ensured: Set<string>;
   readonly state: ConversationFilesState;
+  readonly isStale?: () => boolean;
+  readonly loggedUnverifiedFolders?: Set<string>;
   readonly log?: Logger;
 }): Promise<
+  | { readonly kind: "aborted" }
   | { readonly kind: "mismatch"; readonly libraryDir: string }
   | {
       readonly kind: "ready";
@@ -32,10 +35,13 @@ export async function prepareSyncLibraryDir(params: {
       readonly readBudget: number;
     }
 > {
+  if (params.isStale?.()) return { kind: "aborted" };
   const recorded = await params.state.get(params.conversationKey);
+  if (params.isStale?.()) return { kind: "aborted" };
   const recordedMatches = recorded !== null && recorded.folder === params.folder;
   const readBudget = Math.max(params.itemCount, recorded?.fileCount ?? 0);
   const read = await readManifestStatus(params.folder, readBudget);
+  if (params.isStale?.()) return { kind: "aborted" };
   if (!recordedMatches && read.kind === "error") throw read.error;
   const prevManifest = read.kind === "ok" ? read.manifest : null;
   let libraryDir: string;
@@ -53,37 +59,64 @@ export async function prepareSyncLibraryDir(params: {
       return { kind: "mismatch", libraryDir };
     }
     await ensureOwnerDir(join(params.folder, libraryDir), params.ensured);
-    await writeManifest(params.folder, { version: 1, libraryDir, files: {} });
+    await writeManifest(params.folder, {
+      version: 1,
+      libraryDir,
+      conversationKey: params.conversationKey,
+      files: {},
+    });
   } else {
     if (recorded) {
       await removeMirroredFolder(recorded.folder, recorded, {
         root: params.root,
         expectedFolder: params.folder,
+        loggedUnverifiedFolders: params.loggedUnverifiedFolders,
         log: params.log,
       });
     }
+    if (params.isStale?.()) return { kind: "aborted" };
     libraryDir = await claimNewLibraryDir(params.folder, params.requestedDir);
     params.ensured.add(join(params.folder, libraryDir));
-    await params.state.set(params.conversationKey, {
-      folder: params.folder,
+    await params.state.set(
+      params.conversationKey,
+      {
+        folder: params.folder,
+        libraryDir,
+        fileCount: readBudget,
+        totalBytes: 0,
+        lastUsedAt: params.usedAt,
+      },
+      { shouldSkip: params.isStale },
+    );
+    if (params.isStale?.()) {
+      await removeOwnedSubfolder(params.folder, libraryDir, params.realFolder).catch(
+        () => undefined,
+      );
+      return { kind: "aborted" };
+    }
+    await writeManifest(params.folder, {
+      version: 1,
       libraryDir,
-      fileCount: readBudget,
-      totalBytes: 0,
-      lastUsedAt: params.usedAt,
+      conversationKey: params.conversationKey,
+      files: {},
     });
-    await writeManifest(params.folder, { version: 1, libraryDir, files: {} });
     if (params.requestedDir && libraryDir !== params.requestedDir) {
       return { kind: "mismatch", libraryDir };
     }
   }
   if (!recordedMatches || recorded.fileCount < readBudget) {
-    await params.state.set(params.conversationKey, {
-      folder: params.folder,
-      libraryDir,
-      fileCount: readBudget,
-      totalBytes: recorded?.totalBytes ?? 0,
-      lastUsedAt: params.usedAt,
-    });
+    await params.state.set(
+      params.conversationKey,
+      {
+        folder: params.folder,
+        libraryDir,
+        fileCount: readBudget,
+        totalBytes: recorded?.totalBytes ?? 0,
+        lastUsedAt: params.usedAt,
+      },
+      { shouldSkip: params.isStale },
+    );
   }
+  if (params.isStale?.()) return { kind: "aborted" };
   return { kind: "ready", libraryDir, prevManifest, readBudget };
 }

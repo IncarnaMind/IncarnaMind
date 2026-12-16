@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { laidOutFile } from "./laidOutFile.mjs";
 
 const args = process.argv.slice(2);
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
@@ -688,7 +689,27 @@ async function runPrompt(promptMode, promptText) {
       content: { type: "text", text: "Scripted reasoning" },
     });
     sendUpdate({ sessionUpdate: "usage_update", used: 10, size: 1000, messageId: "trace-model-1" });
-    await callMcpTool("read_passages", { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT });
+    const file = laidOutFile(currentCwd);
+    if (file) {
+      const read = { toolCallId: "scripted-read", name: "read", kind: "read" };
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        ...read,
+        status: "in_progress",
+        rawInput: { filePath: file.path },
+        locations: [{ path: file.path }],
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        ...read,
+        status: "completed",
+        rawOutput: file.text,
+      });
+    } else {
+      await callMcpTool("read_passages", {
+        documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT,
+      });
+    }
     const call = { toolCallId: "scripted-shell", name: "shell", kind: "execute" };
     sendUpdate({
       sessionUpdate: "tool_call",
