@@ -1,5 +1,6 @@
 import type { SearchScope } from "../api";
 import { createSlots, throwSettled } from "./conversationFilesClearMany";
+import { type ConversationBindingsMap, lookupHistoricalBinding } from "./conversationFilesPaths";
 import { type ConversationFileLookup, lookupConversationFile } from "./conversationFilesPlan";
 import {
   type ConversationFilesSyncDeps,
@@ -22,6 +23,8 @@ export type { ConversationFilesSyncDeps } from "./conversationFilesPublish";
  */
 export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const plans = new Map<string, HeldLayout>();
+  const bindings = new Map<string, ConversationBindingsMap>();
+  const reserved = new Map<string, Set<string>>();
   const registry = createConversationFilesRegistry();
   const inFlight = new Set<string>();
   /** The newest layout asked for as the User types, per conversation, and what each one published was planned from. */
@@ -31,9 +34,15 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const slots = createSlots();
 
   /** Cancels what was asked for before; the clear's own job then runs in the lane. */
-  const forget = (conversationId: string): void => {
+  const drop = (conversationId: string): void => {
     plans.delete(conversationId);
     warmed.delete(conversationId);
+    bindings.delete(conversationId);
+    reserved.delete(conversationId);
+  };
+
+  const forget = (conversationId: string): void => {
+    drop(conversationId);
     registry.cancel(conversationId);
   };
 
@@ -41,15 +50,21 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     forget(conversationId);
     return registry.queue(conversationId, () =>
       slots(async () => {
-        plans.delete(conversationId);
-        warmed.delete(conversationId);
+        drop(conversationId);
         await deps.store.clear(conversationId);
         registry.disown(conversationId);
       }),
     );
   };
 
-  const layOut = createConversationLayOut(deps, { plans, warmed, registry, inFlight });
+  const layOut = createConversationLayOut(deps, {
+    plans,
+    warmed,
+    registry,
+    inFlight,
+    bindings,
+    reserved,
+  });
 
   const asked = (conversationId: string, pairingId: string, mindId: string): number => {
     registry.own(conversationId, { mindId, pairingId });
@@ -131,18 +146,25 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     lookup(
       conversationId: string,
       rawPath: string,
-      options?: { readonly allowRelative?: boolean },
+      options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
     ): ConversationFileLookup | null {
       const saved = plans.get(conversationId);
       if (!saved) return null;
-      return lookupConversationFile(saved.plan, rawPath, {
+      const live = lookupConversationFile(saved.plan, rawPath, {
         roots: saved.roots,
         allowRelative: options?.allowRelative,
+      });
+      if (live || !options?.includeHistorical) return live;
+      return lookupHistoricalBinding(saved.bindings, saved.libraryDir, rawPath, {
+        roots: saved.roots,
+        allowRelative: options.allowRelative,
       });
     },
 
     forgetPlan(conversationId: string): void {
       plans.delete(conversationId);
+      bindings.delete(conversationId);
+      reserved.delete(conversationId);
     },
 
     inFlightIds(): ReadonlySet<string> {
@@ -187,6 +209,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       for (const id of ids) forget(id);
       plans.clear();
       warmed.clear();
+      bindings.clear();
+      reserved.clear();
       const cleared = Promise.withResolvers<boolean>();
       const reached = ids.map(
         (id) =>

@@ -59,7 +59,7 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   lookup(
     conversationId: string,
     rawPath: string,
-    options?: { readonly allowRelative?: boolean },
+    options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
   ): ConversationFileLookup | null;
   scopeKey(pairingId: string, mindId: string, scope?: SearchScope): string;
   recordFileRead(pairingId: string, documentId: string, name: string): void;

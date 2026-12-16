@@ -93,7 +93,7 @@ export async function startConversationFilesCore(
   });
   const store: ConversationFilesAdapter = {
     ...base,
-    async sync(key, items, renderIndex, dir, nowMs) {
+    async sync(key, items, renderIndex, dir, nowMs, bindings) {
       counts.syncs += 1;
       await hooks.beforeSync?.(
         key,
@@ -106,7 +106,7 @@ export async function startConversationFilesCore(
           return item.readContent();
         },
       }));
-      const written = await base.sync(key, counted, renderIndex, dir, nowMs);
+      const written = await base.sync(key, counted, renderIndex, dir, nowMs, bindings);
       hooks.afterSync?.(key);
       return written;
     },

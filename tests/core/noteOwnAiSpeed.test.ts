@@ -734,7 +734,8 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
 
       await core.askInNote({ mindId, words: "Summarize the revenue." });
       await waitDone(1);
-      expect(runs[0]?.trace).toBeUndefined();
+      expect(runs[0]?.trace).toBeDefined();
+      expect(runs[0]?.trace?.recording).toBe(false);
       const tracesRoot = join(traceDir, "request-traces");
       const files = existsSync(tracesRoot) ? await readdir(tracesRoot) : [];
       expect(files).toEqual([]);
@@ -748,6 +749,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       await evalSetup.core.askInNote({ mindId: evalSetup.mindId, words: "Summarize the revenue." });
       await evalSetup.waitDone(1);
       expect(evalSetup.runs[0]?.trace).toBeDefined();
+      expect(evalSetup.runs[0]?.trace?.recording).toBe(true);
     }
   });
 

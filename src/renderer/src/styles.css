@@ -4279,6 +4279,13 @@
     white-space: pre;
     color: var(--color-ink-meta);
   }
+  .note-column-step-duration {
+    flex: none;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--color-ink-meta);
+  }
   .note-column-step-toggle {
     width: fit-content;
     max-width: calc(100% + 6px);

@@ -1,17 +1,20 @@
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
 import type { SearchScope } from "../api";
-import type {
-  ConversationFileSyncItem,
-  ConversationFilesAdapter,
-} from "./conversationFilesAdapter";
+import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
 import { relPathBudgetFor } from "./conversationFilesFormat";
 import {
   type ConversationFilesGatherDeps,
   conversationFilesInputsKey,
   gatherConversationFiles,
 } from "./conversationFilesGather";
-import { createCoreSliceYielder } from "./conversationFilesLayout";
+import { buildConversationSyncItems, createCoreSliceYielder } from "./conversationFilesLayout";
+import {
+  bindingsToRecord,
+  type ConversationBindingsMap,
+  mergeConversationBindings,
+  updateDocumentBindings,
+} from "./conversationFilesPaths";
 import {
   CONVERSATION_LIBRARY_DIR,
   type ConversationFilePlan,
@@ -47,6 +50,7 @@ export interface HeldLayout {
   readonly plan: ConversationFilePlan;
   readonly libraryDir: string;
   readonly roots: readonly string[];
+  readonly bindings: ConversationBindingsMap;
 }
 
 /**
@@ -61,9 +65,11 @@ export function createConversationLayOut(
     readonly warmed: Map<string, { inputsKey: string; generation: number }>;
     readonly registry: ConversationFilesRegistry;
     readonly inFlight: Set<string>;
+    readonly bindings: Map<string, ConversationBindingsMap>;
+    readonly reserved: Map<string, Set<string>>;
   },
 ) {
-  const { plans, warmed, registry, inFlight } = state;
+  const { plans, warmed, registry, inFlight, bindings, reserved } = state;
   const readDocumentText = (documentId: string): string => {
     const units = deps.readUnits(documentId);
     if (units.length > 0) return formatDocumentUnitsText(units);
@@ -142,6 +148,17 @@ export function createConversationLayOut(
         return { libraryDir: held.libraryDir };
       }
 
+      // Read in the lane, so no other layout of this conversation commits between this and the
+      // commit below and a saved path keeps its Document (#4447).
+      const mergedBindings = mergeConversationBindings(
+        bindings.get(conversationId),
+        target?.bindings,
+      );
+      const previousBindings = bindingsToRecord(mergedBindings);
+      const mergedReserved = new Set<string>(reserved.get(conversationId) ?? []);
+      for (const path of target?.reservedPaths ?? []) mergedReserved.add(path);
+      const reservedPaths = mergedReserved.size > 0 ? [...mergedReserved] : undefined;
+
       let plannedDir = libraryDir;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         await maybeYield();
@@ -161,31 +178,20 @@ export function createConversationLayOut(
           notes,
           notSharedCount: reach.notSharedCount,
           nothingShared: reach.nothingShared,
+          previousBindings,
+          ...(reservedPaths && { reservedPaths }),
         });
         await maybeYield();
         if (abandoned() || refused()) return null;
-        const items: ConversationFileSyncItem[] = [
-          ...plan.entries.map((entry) => ({
-            relPath: entry.relPath,
-            contentKey: entry.contentKey,
-            readContent: () =>
-              entry.kind === "document"
-                ? readDocumentText(entry.documentId)
-                : (noteTexts.get(entry.mindId) ?? ""),
-          })),
-          ...plan.listings.map((listing) => ({
-            relPath: listing.relPath,
-            contentKey: "",
-            readContent: () => listing.render(),
-            listing: (sizes: ReadonlyMap<string, number>) => listing.render(sizes),
-          })),
-        ];
+        const nextBindings = updateDocumentBindings(mergedBindings, plan.entries);
+        const items = buildConversationSyncItems(plan, readDocumentText, noteTexts);
         const synced = await deps.store.sync(
           conversationId,
           items,
           (sizes) => plan.renderIndex(sizes),
           plannedDir,
           deps.nowMs?.(),
+          bindingsToRecord(nextBindings),
         );
         if (synced === undefined) {
           plans.delete(conversationId);
@@ -203,7 +209,14 @@ export function createConversationLayOut(
         // A clear since it was asked for may have run before anything was written, so this
         // removes what it wrote, as it does once it is no longer allowed.
         if (!isStale() && !refused()) {
-          plans.set(conversationId, { plan, libraryDir: synced.libraryDir, roots });
+          bindings.set(conversationId, nextBindings);
+          if (mergedReserved.size > 0) reserved.set(conversationId, mergedReserved);
+          plans.set(conversationId, {
+            plan,
+            libraryDir: synced.libraryDir,
+            roots,
+            bindings: nextBindings,
+          });
           await deps.afterLayout?.(conversationId);
         }
         if (isStale() || refused()) {
@@ -220,6 +233,8 @@ export function createConversationLayOut(
       if (request.superseded()) return null;
       plans.delete(conversationId);
       warmed.delete(conversationId);
+      bindings.delete(conversationId);
+      reserved.delete(conversationId);
       await removeQuietly(conversationId, "agents.conversationFiles.clearAfterFailureFailed");
       throw error;
     } finally {

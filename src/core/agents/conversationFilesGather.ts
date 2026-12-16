@@ -1,7 +1,7 @@
 import { isListedMind } from "../../shared/listedMinds";
 import { targetHash } from "../../shared/proposals";
 import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
-import { unreadyReasonOf } from "./conversationFilesLayout";
+import { collectSyncDocuments } from "./conversationFilesLayout";
 import type {
   ConversationFileDocMeta,
   ConversationFileFolderMeta,
@@ -67,31 +67,15 @@ export async function gatherConversationFiles(
   await maybeYield();
   if (abandoned()) return null;
 
-  const documents: ConversationFileDocMeta[] = [];
-  const unreadyDocuments: ConversationFileUnreadyMeta[] = [];
-  for (let i = 0; i < allDocs.length; i += 1) {
-    if (i > 0 && i % 500 === 0) {
-      await maybeYield();
-      if (abandoned()) return null;
-    }
-    const doc = allDocs[i];
-    if (!doc || !reach.documentIds.has(doc.id)) continue;
-    const folderId = folderMap?.get(doc.id) ?? doc.folderId;
-    const reason = unreadyReasonOf(doc);
-    if (reason !== null) {
-      unreadyDocuments.push({ id: doc.id, name: doc.name, kind: doc.kind, folderId, reason });
-      continue;
-    }
-    documents.push({
-      id: doc.id,
-      name: doc.name,
-      kind: doc.kind,
-      folderId,
-      contentHash: doc.contentHash,
-      contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}`,
-      size: 0,
-    });
-  }
+  const collected = await collectSyncDocuments({
+    allDocs,
+    documentIds: reach.documentIds,
+    folderMap,
+    maybeYield,
+    abandoned,
+  });
+  if (!collected) return null;
+  const { documents, unreadyDocuments } = collected;
 
   const notes: ConversationFileNoteMeta[] = [];
   const noteTexts = new Map<string, string>();

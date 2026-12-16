@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger, OwnAiRunner } from "../core/adapters";
 import {
+  type ConversationFilePathBinding,
   type ConversationFileSyncItem,
   type ConversationFilesAdapter,
   type ConversationFilesBounds,
@@ -18,6 +19,7 @@ import {
   readManifestStatus,
   removeMirroredFolder,
   syncFilesSliced,
+  targetBindingsOf,
   verifySyncConversationDir,
 } from "./conversationFilesDirs";
 import {
@@ -116,7 +118,12 @@ export function createConversationFilesStore(
             ? recorded.libraryDir
             : await chooseLibraryDir(folder, null);
       const realConversationDir = verified ?? (await realpath(folder).catch(() => folder));
-      return { libraryDir, conversationDir: folder, realConversationDir };
+      return {
+        libraryDir,
+        conversationDir: folder,
+        realConversationDir,
+        ...(read.kind === "ok" && targetBindingsOf(read.manifest)),
+      };
     },
 
     sync(
@@ -125,6 +132,7 @@ export function createConversationFilesStore(
       renderIndex: string | ((sizes: ReadonlyMap<string, number>) => string),
       requestedDir?: string,
       nowMs?: number,
+      bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
     ) {
       knownKeys.add(conversationKey);
       const genAtCall = generations.get(conversationKey) ?? 0;
@@ -226,6 +234,7 @@ export function createConversationFilesStore(
             prevManifest,
             renderIndex,
             dirty,
+            ...(bindings && { bindings }),
             abortIfStale,
             maybeYield,
           });
@@ -236,7 +245,7 @@ export function createConversationFilesStore(
             {
               folder,
               libraryDir,
-              fileCount: Object.keys(nextFiles).length,
+              fileCount: finalized.fileCount,
               totalBytes: finalized.totalBytes,
               lastUsedAt: usedAt,
             },
