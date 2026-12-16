@@ -279,7 +279,7 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       "Tides rise twice a day.",
       "Tides rise twice a day.",
       "Tides rise twice a day.",
-      "Ships wait, very early, near the pier.",
+      "Ships wait, very early, near the pier each morning along the outer harbour wall.",
       anchorOriginal,
     ];
     for (let i = 0; i < initialLines.length; i++) {
@@ -377,7 +377,12 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       await expect(p3).toHaveText("Tides rise twice你好 a day.");
 
       // 4. Right after a pending delete.
-      await proposeWaiting([{ paragraph: "¶4", text: "Ships wait near the pier." }]);
+      await proposeWaiting([
+        {
+          paragraph: "¶4",
+          text: "Ships wait near the pier each morning along the outer harbour wall.",
+        },
+      ]);
       const p4 = editor.locator(":scope > p").nth(3);
       const del4 = p4.locator("del.proposal-delete");
       await expect(del4).toHaveText(", very early,");
@@ -386,7 +391,9 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       await window.keyboard.press("ArrowRight");
       await composeNiHao(p4);
       await rejectAll();
-      await expect(p4).toHaveText("Ships wait, very early,你好 near the pier.");
+      await expect(p4).toHaveText(
+        "Ships wait, very early,你好 near the pier each morning along the outer harbour wall.",
+      );
     } finally {
       await session.detach();
       await agent.close();
