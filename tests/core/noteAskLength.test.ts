@@ -575,8 +575,8 @@ describe("Note conversation request length limits (#822)", () => {
     }
   });
 
-  // protects=restoreDiscardedInNote restores a 132-sentence Not-sent Fix all (>50,000 chars) whole on Claude Code and checks Antigravity restores against the 160,000-byte host bound instead of the 20,000 typed limit (#822); fails_when=restoreDiscardedInNote refuses stored Fix all requests with error.noteAsk.tooLong or drops the discarded row on a host-bound refusal
-  it("restores a discarded 132-sentence Not-sent Fix all whole and checks against host bound, never 20,000", async () => {
+  // protects=restoreDiscardedInNote restores a 132-sentence Not-sent Fix all (>50,000 chars) whole on Claude Code and never refuses on content size for Antigravity either (size is checked on Send) (#822); fails_when=restoreDiscardedInNote refuses stored Fix all or oversized requests on Undo
+  it("restores a discarded 132-sentence Not-sent Fix all whole without refusing on content size", async () => {
     const signedOutRunner: OwnAiRunner = {
       installed: async () => true,
       status: async () => ({ kind: "signed-out" }),
@@ -641,8 +641,7 @@ describe("Note conversation request length limits (#822)", () => {
         expect(turnsAfter[0]?.request).toContain(each.quote ?? "");
       }
 
-      // On Antigravity, restore accepts a >20,000 stored Fix all within 160,000 bytes and refuses
-      // a request over Antigravity's 160,000-byte bound without losing the discarded row.
+      // On Antigravity, Undo never refuses on content size (even over 160,000 bytes); size is checked on Send.
       const { pairing: agy } = await core.connectAgent({
         name: "Antigravity",
         client: "antigravity",
@@ -668,9 +667,17 @@ describe("Note conversation request length limits (#822)", () => {
       expect(agySaved.length).toBeGreaterThan(25_000);
       expect(await core.discardInNote(agyStart.conversationId, agyStart.turnId)).toBe(true);
 
-      await expect(
-        core.restoreDiscardedInNote(agyStart.conversationId, agyStart.turnId, "z".repeat(160_000)),
-      ).rejects.toThrow(InvalidInputError);
+      expect(
+        await core.restoreDiscardedInNote(
+          agyStart.conversationId,
+          agyStart.turnId,
+          "z".repeat(160_000),
+        ),
+      ).toBe("restored");
+      expect((await core.noteConversation(agyStart.conversationId))[0]?.request).toBe(
+        "z".repeat(160_000),
+      );
+      expect(await core.discardInNote(agyStart.conversationId, agyStart.turnId)).toBe(true);
       expect(
         await core.restoreDiscardedInNote(agyStart.conversationId, agyStart.turnId, agySaved),
       ).toBe("restored");

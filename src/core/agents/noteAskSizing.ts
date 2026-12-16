@@ -188,26 +188,5 @@ export function createNoteRequestSizing(deps: {
     return { fixInput, composedInput, request, quote, requestFor };
   };
 
-  /** Checks a restored "Not sent" request against the host bound it was stored under (#822). */
-  const checkRestoredBound = (
-    pairingId: string,
-    mindId: string,
-    conversationId: string,
-    text: string,
-    quoteText = "",
-    fixAll = false,
-  ): void => {
-    const client = deps.agentClient?.(pairingId) ?? null;
-    checkHostBound(
-      { id: pairingId, name: deps.agentName(pairingId), client },
-      mindId,
-      text,
-      quoteText,
-      "",
-      fixAll,
-      { conversationId },
-    );
-  };
-
-  return { checkRestoredBound, fixWordsFor, formatOrCheckTurn, syncFixRequest, parseIncoming };
+  return { fixWordsFor, formatOrCheckTurn, syncFixRequest, parseIncoming };
 }

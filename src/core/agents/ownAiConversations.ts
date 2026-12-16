@@ -1845,14 +1845,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   }
 
-  const { checkRestoredBound, formatOrCheckTurn, syncFixRequest, parseIncoming } =
-    createNoteRequestSizing({
-      ...options,
-      db,
-      words,
-      maxWords: MAX_WORDS,
-      maxQuote: MAX_QUOTE,
-    });
+  const { formatOrCheckTurn, syncFixRequest, parseIncoming } = createNoteRequestSizing({
+    ...options,
+    db,
+    words,
+    maxWords: MAX_WORDS,
+    maxQuote: MAX_QUOTE,
+  });
 
   async function askNow(
     input: NoteRequestInput,
@@ -5968,10 +5967,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           now: options.now,
           titleOf: options.titleOf,
           pairingIdOf: (id) => conversationById(id)?.pairing_id ?? null,
-          checkBound: checkRestoredBound,
           ...(options.changed && { changed: options.changed }),
-          maxTypedWords: MAX_WORDS,
-          maxQuote: MAX_QUOTE,
         },
         { conversationId, turnId, restore },
       ),

@@ -1618,22 +1618,6 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
         saved.push({ label: c.label, convId, turnId, assertResent: c.assertResent });
       }
 
-      // Parser rejects unknown problem or client values like other core inputs.
-      const firstSaved = saved[0];
-      if (!firstSaved) throw new Error("Expected saved turn");
-      await expect(
-        core.restoreDiscardedInNote(firstSaved.convId, firstSaved.turnId, {
-          request: "Check",
-          problem: "not-a-problem" as NoteTurn["problem"],
-        }),
-      ).rejects.toThrow(InvalidInputError);
-      await expect(
-        core.restoreDiscardedInNote(firstSaved.convId, firstSaved.turnId, {
-          request: "Check",
-          client: "not-a-client" as NoteTurn["client"],
-        }),
-      ).rejects.toThrow(InvalidInputError);
-
       // Restart with a ready runner and verify Send again works identically for all 5 kinds.
       core.close();
       const prompts: string[] = [];
@@ -1646,6 +1630,368 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
         if (!resent) throw new Error(`Missing resent turn for ${item.label}`);
         item.assertResent(resent, prompts.at(-1) ?? "");
       }
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=Undo restores Not sent rows for Note titles holding \p{Cf} characters or over 500 characters, replaces bad optional fields with titleOf/nothing plus a warning instead of refusing, and still refuses missing request or wrong-typed request/quote/payload (#822); fails_when=Undo refuses on ordinary Note titles or bad optional metadata, or accepts wrong-typed request/quote/payload
+  it("restores on Undo for emoji-joiner, RTL, ZWNJ, soft-hyphen, and 600-char Note titles and falls back with warnings on bad optional fields", async () => {
+    const warnings: { event: string; fields?: Record<string, unknown> }[] = [];
+    const log: Logger = {
+      info: () => undefined,
+      warn: (event, fields) => {
+        warnings.push({ event, ...(fields && { fields }) });
+      },
+      error: () => undefined,
+    };
+    const dataDir = await createTempDataFolder();
+    const core = openTestCore(
+      dataDir,
+      makeRunner({ prompts: [], status: async () => ({ kind: "signed-out" }) }),
+      log,
+    );
+    try {
+      const folder = await core.createLibraryGroup({ name: "Titles", description: "" });
+      await core.setAgentsEnabled(true);
+      const { pairing } = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      await core.allowDataFlow("agents", `agent:${pairing.id}`);
+      await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+
+      const titles = [
+        { label: "emoji-joiner", title: "Trip 👨‍👩‍👧" },
+        { label: "arabic-rtl", title: "تقرير \u200F2026" },
+        { label: "persian-zwnj", title: "برنامه\u200Cریزی مالی" },
+        { label: "german-soft-hyphen", title: "Arbeits\u00ADplan 2026" },
+        { label: "600-chars", title: `Long title ${"x".repeat(589)}` },
+      ];
+      expect(titles[4]?.title.length).toBe(600);
+
+      let sampleConvId = "";
+      let sampleTurnId = "";
+      let sampleTitle = "";
+      for (const each of titles) {
+        const note = await core.createMind({ title: each.title, folderId: folder.id });
+        const start = await core.askInNote({
+          mindId: note.id,
+          pairingId: pairing.id,
+          conversationId: null,
+          words: `Question for ${each.label}`,
+        });
+        if (start.kind !== "problem" || !start.conversationId || !start.turnId) {
+          throw new Error(`Expected stored problem turn for ${each.label}`);
+        }
+        const before = (await core.noteConversation(start.conversationId)).find(
+          (t) => t.id === start.turnId,
+        );
+        expect(before?.mindTitle, each.label).toBe(each.title);
+        expect(await core.discardInNote(start.conversationId, start.turnId), each.label).toBe(true);
+        expect(
+          await core.restoreDiscardedInNote(start.conversationId, start.turnId, {
+            request: before?.request ?? "",
+            mindTitle: before?.mindTitle,
+            problem: before?.problem,
+            ...(before?.agent && { agent: before.agent }),
+            ...(before?.client && { client: before.client }),
+          }),
+          each.label,
+        ).toBe("restored");
+        const after = (await core.noteConversation(start.conversationId)).find(
+          (t) => t.id === start.turnId,
+        );
+        expect(after?.mindTitle, each.label).toBe(each.title);
+        expect(after?.request, each.label).toBe(`Question for ${each.label}`);
+        expect(after?.problem, each.label).toBe("signed-out");
+        sampleConvId = start.conversationId;
+        sampleTurnId = start.turnId;
+        sampleTitle = each.title;
+      }
+
+      // Bad optional fields warn and fall back (titleOf for mindTitle, nothing for the rest) without refusing.
+      expect(await core.discardInNote(sampleConvId, sampleTurnId)).toBe(true);
+      warnings.length = 0;
+      expect(
+        await core.restoreDiscardedInNote(sampleConvId, sampleTurnId, {
+          request: "Restored despite bad optional fields",
+          mindTitle: 42 as unknown as string,
+          purpose: { kind: "not-a-purpose" } as unknown as NoteTurn["purpose"],
+          problem: "not-a-problem" as unknown as NoteTurn["problem"],
+          agent: 123 as unknown as string,
+          client: "not-a-client" as unknown as NoteTurn["client"],
+          limit: { kind: "bogus" } as unknown as NoteTurn["limit"],
+          versions: { found: 1, lowest: 2 } as unknown as NoteTurn["versions"],
+        }),
+      ).toBe("restored");
+      const fallbackTurn = (await core.noteConversation(sampleConvId)).find(
+        (t) => t.id === sampleTurnId,
+      );
+      expect(fallbackTurn?.request).toBe("Restored despite bad optional fields");
+      expect(fallbackTurn?.mindTitle).toBe(sampleTitle);
+      expect(fallbackTurn?.purpose).toBeUndefined();
+      expect(fallbackTurn?.problem).toBeNull();
+      expect(fallbackTurn?.agent).toBe("Claude Code");
+      expect(fallbackTurn?.client).toBe("claude-code");
+      expect(fallbackTurn?.limit).toBeUndefined();
+      expect(fallbackTurn?.versions).toBeUndefined();
+      const fallbackDb = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        const rawFallback = fallbackDb.get<{ problem_detail: string | null }>(
+          "SELECT problem_detail FROM own_ai_turns WHERE id = ?",
+          [sampleTurnId],
+        );
+        expect(rawFallback?.problem_detail).toBeNull();
+      } finally {
+        fallbackDb.close();
+      }
+      const warnedFields = warnings
+        .filter((w) => w.event === "agents.ownAiConversation.badRestoreField")
+        .map((w) => w.fields?.field);
+      expect(warnedFields).toEqual(
+        expect.arrayContaining([
+          "mindTitle",
+          "purpose",
+          "problem",
+          "agent",
+          "client",
+          "limit",
+          "versions",
+        ]),
+      );
+
+      // Missing request or wrong type for request, quote, or payload still refuses.
+      expect(await core.discardInNote(sampleConvId, sampleTurnId)).toBe(true);
+      await expect(
+        core.restoreDiscardedInNote(sampleConvId, sampleTurnId, { request: "   " }),
+      ).rejects.toThrow(InvalidInputError);
+      await expect(
+        core.restoreDiscardedInNote(sampleConvId, sampleTurnId, {
+          request: 123 as unknown as string,
+        }),
+      ).rejects.toThrow(InvalidInputError);
+      await expect(
+        core.restoreDiscardedInNote(sampleConvId, sampleTurnId, {
+          request: "Keep me",
+          quote: 123 as unknown as string,
+        }),
+      ).rejects.toThrow(InvalidInputError);
+      await expect(
+        core.restoreDiscardedInNote(sampleConvId, sampleTurnId, {
+          request: "Keep me",
+          payload: "not-an-object" as unknown as NonNullable<NoteTurn["fix"]> as never,
+        }),
+      ).rejects.toThrow(InvalidInputError);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=Discard and Undo restore an oversized held typed, Fix all, or composed request without refusing on size; Send then refuses with the same plain line and succeeds once it fits, both in-process and after a restart between Undo and Send (#822); fails_when=Undo refuses oversized Not sent rows or loses structured data across Undo/restart
+  it("undoes discarded oversized held typed, Fix all, and composed requests, refuses Send with the same line, and sends once it fits (with and without restart)", async () => {
+    let blockFirst: ReturnType<typeof gate> | null = null;
+    let firstStarted: ReturnType<typeof gate> | null = null;
+    const setup = await setupCore("antigravity", {
+      onRun: async (request) => {
+        if (request.prompt.includes("Blocker undo-oversized")) {
+          firstStarted?.open();
+          if (blockFirst) await blockFirst.promise;
+        }
+        return { kind: "finished", reply: "OK." };
+      },
+    });
+    let core = setup.core;
+    const { dataDir, folder, mind, pairing, prompts, fullBytes } = setup;
+    try {
+      const boundaryFix = await buildBoundaryFixAll(core, mind.id, pairing.id, fullBytes);
+      const { bytesOff: baseOff, bytesOn: baseOn } = await measureAntigravityProbe(
+        core,
+        mind.id,
+        pairing.id,
+        fullBytes,
+        { words: "", composed: { kind: "web-search", sentence: "x", language: "en" } },
+      );
+      const composedLen = 160_000 - baseOff - Math.floor((baseOn - baseOff) / 2);
+      const boundarySentence = `UNDO-COMP-${"m".repeat(composedLen - 18)}-UNDO-END`;
+
+      const scopedMind = await createWideScopedMind(core, dataDir, folder.id, pairing.id, "undo");
+      const { bytesOff: sOff, bytesOn: sOn } = await measureAntigravityProbe(
+        core,
+        scopedMind.id,
+        pairing.id,
+        fullBytes,
+        { words: "x" },
+      );
+      const cjkCount = Math.floor((160_000 - sOff - Math.floor((sOn - sOff) / 2)) / 3);
+      const boundaryTyped = `${"恢".repeat(cjkCount - 2)}复完`;
+
+      const cases: Array<{
+        label: string;
+        targetMindId: string;
+        input: Omit<Parameters<Core["askInNote"]>[0], "mindId" | "pairingId" | "conversationId">;
+        expectedProblem: NoteTurnProblem;
+        expectedErrorKey:
+          | "error.noteAsk.fixAllTooMuchForProgram"
+          | "error.noteAsk.tooMuchForProgram";
+        marker: string;
+      }> = [
+        {
+          label: "typed",
+          targetMindId: scopedMind.id,
+          input: { words: boundaryTyped },
+          expectedProblem: "too-much-for-program",
+          expectedErrorKey: "error.noteAsk.tooMuchForProgram",
+          marker: "恢恢恢恢",
+        },
+        {
+          label: "fix-all",
+          targetMindId: mind.id,
+          input: {
+            words: "",
+            fixAsk: true,
+            fix: { sentences: boundaryFix, language: "en" },
+          },
+          expectedProblem: "fix-too-much-for-program",
+          expectedErrorKey: "error.noteAsk.fixAllTooMuchForProgram",
+          marker: "pppppppp",
+        },
+        {
+          label: "composed",
+          targetMindId: mind.id,
+          input: {
+            words: "",
+            composed: { kind: "web-search", sentence: boundarySentence, language: "en" },
+          },
+          expectedProblem: "too-much-for-program",
+          expectedErrorKey: "error.noteAsk.tooMuchForProgram",
+          marker: "UNDO-COMP-",
+        },
+      ];
+
+      for (const restart of [false, true]) {
+        const phase = restart ? "restart" : "live";
+        for (const c of cases) {
+          const tag = `${phase}:${c.label}`;
+          await core.updateSettings({ user: { checkAssistantWrites: false } });
+          blockFirst = gate();
+          firstStarted = gate();
+          const blocker = await core.askInNote({
+            mindId: c.targetMindId,
+            pairingId: pairing.id,
+            conversationId: null,
+            words: `Blocker undo-oversized ${tag}`,
+          });
+          if (blocker.kind !== "started") throw new Error(`Expected started for ${tag}`);
+          await firstStarted.promise;
+
+          const held = await core.askInNote({
+            mindId: c.targetMindId,
+            pairingId: pairing.id,
+            conversationId: blocker.conversationId,
+            ...c.input,
+          });
+          if (held.kind !== "sent") throw new Error(`Expected sent for ${tag}`);
+
+          await core.updateSettings({ user: { checkAssistantWrites: true } });
+          const blockerDone = waitForTurnEnd(core, blocker.turnId);
+          blockFirst.open();
+          expect((await blockerDone).state, tag).toBe("landed");
+
+          const oversized = (await core.noteConversation(blocker.conversationId)).find(
+            (t) => t.id === held.turnId,
+          );
+          expect(oversized?.outcome, tag).toBe("unsent");
+          expect(oversized?.problem, tag).toBe(c.expectedProblem);
+          if (!oversized) throw new Error(`Missing oversized turn for ${tag}`);
+
+          // Discard, then Undo: must succeed even though the request currently exceeds the host bound.
+          expect(await core.discardInNote(blocker.conversationId, held.turnId), tag).toBe(true);
+          const payload =
+            oversized.fix || oversized.composed || oversized.fixAsk
+              ? {
+                  ...(oversized.fix && { fix: oversized.fix }),
+                  ...(oversized.composed && { composed: oversized.composed }),
+                  ...(oversized.fixAsk && { fixAsk: true as const }),
+                }
+              : undefined;
+          expect(
+            await core.restoreDiscardedInNote(blocker.conversationId, held.turnId, {
+              request: oversized.request,
+              ...(oversized.quote !== "" && { quote: oversized.quote }),
+              ...(oversized.purpose && { purpose: oversized.purpose }),
+              ...(payload && { payload }),
+              ...(oversized.mindTitle !== "" && { mindTitle: oversized.mindTitle }),
+              problem: oversized.problem,
+              ...(oversized.agent && { agent: oversized.agent }),
+              ...(oversized.client && { client: oversized.client }),
+            }),
+            tag,
+          ).toBe("restored");
+
+          if (restart) {
+            core.close();
+            core = openTestCore(
+              dataDir,
+              makeRunner({
+                prompts,
+                fullBytes,
+                onRun: async (request) => {
+                  if (request.prompt.includes("Blocker undo-oversized")) {
+                    firstStarted?.open();
+                    if (blockFirst) await blockFirst.promise;
+                  }
+                  return { kind: "finished", reply: "OK." };
+                },
+              }),
+            );
+          }
+
+          const restored = (await core.noteConversation(blocker.conversationId)).find(
+            (t) => t.id === held.turnId,
+          );
+          expect(restored?.outcome, tag).toBe("unsent");
+          expect(restored?.problem, tag).toBe(c.expectedProblem);
+          expect(restored?.request, tag).toBe(oversized.request);
+          if (!restored) throw new Error(`Missing restored turn for ${tag}`);
+
+          // Send while still oversized: refused with the exact same plain line and row stays intact.
+          let refused: unknown;
+          try {
+            await resendStoredTurn(
+              core,
+              c.targetMindId,
+              blocker.conversationId,
+              restored,
+              pairing.id,
+            );
+          } catch (error) {
+            refused = error;
+          }
+          expect(refused, tag).toBeInstanceOf(InvalidInputError);
+          expect((refused as InvalidInputError).wording?.key, tag).toBe(c.expectedErrorKey);
+          const stillThere = (await core.noteConversation(blocker.conversationId)).find(
+            (t) => t.id === held.turnId,
+          );
+          expect(stillThere?.outcome, tag).toBe("unsent");
+
+          // Turn checking off so it fits again: Send lands cleanly through the same path.
+          await core.updateSettings({ user: { checkAssistantWrites: false } });
+          const sent = await resendStoredTurn(
+            core,
+            c.targetMindId,
+            blocker.conversationId,
+            restored,
+            pairing.id,
+          );
+          expect(sent.kind, tag).toBe("started");
+          expect(prompts.at(-1), tag).toContain(c.marker);
+        }
+      }
+
+      for (const bytes of fullBytes) expect(bytes).toBeLessThan(160_000);
     } finally {
       core.close();
     }

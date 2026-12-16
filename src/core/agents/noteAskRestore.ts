@@ -10,15 +10,13 @@ import {
 } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
 import type { Database } from "../storage";
-import { parseSelectionQuote } from "./noteAskComposed";
 import { parseRestoredRequestPayload, serializeRequestPayload } from "./noteAskPayload";
 import { parseNoteRequestPurpose, serializeNoteRequestPurpose } from "./noteAskPurpose";
 import type { NoteTurnRestoreInput } from "./noteAskRestoreTypes";
 
 export type { NoteTurnRestoreInput };
 
-const CONTROL = /[\p{Cc}\p{Cf}]/u;
-const MAX_TITLE = 500;
+const CONTROL_CC = /\p{Cc}/u;
 const MAX_AGENT = 200;
 const MAX_SMALL = 100;
 
@@ -69,56 +67,110 @@ const NOTE_TURN_PROBLEMS = {
 
 const CLIENT_SET: ReadonlySet<string> = new Set(AGENT_CLIENT_IDS);
 
-function optionalBoundedString(value: unknown, max: number): string | undefined {
+function warnBadField(log: Logger | undefined, field: string): void {
+  log?.warn("agents.ownAiConversation.badRestoreField", { field });
+}
+
+function optionalMindTitle(value: unknown, log?: Logger): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || CONTROL.test(value)) {
-    throw new InvalidInputError({ key: "error.agent.askRequest" });
+  if (typeof value !== "string") {
+    warnBadField(log, "mindTitle");
+    return undefined;
+  }
+  return value.trim() === "" ? undefined : value;
+}
+
+function optionalBoundedString(
+  value: unknown,
+  max: number,
+  field: string,
+  log?: Logger,
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || CONTROL_CC.test(value)) {
+    warnBadField(log, field);
+    return undefined;
   }
   const trimmed = value.trim();
-  if (trimmed.length > max) throw new InvalidInputError({ key: "error.agent.askRequest" });
+  if (trimmed.length > max) {
+    warnBadField(log, field);
+    return undefined;
+  }
   return trimmed === "" ? undefined : trimmed;
 }
 
-function parseProblem(value: unknown): NoteTurnProblem | null {
+function optionalPurpose(value: unknown, log?: Logger): NoteRequestPurpose | undefined {
+  if (value === undefined) return undefined;
+  try {
+    return parseNoteRequestPurpose(value);
+  } catch {
+    warnBadField(log, "purpose");
+    return undefined;
+  }
+}
+
+function optionalProblem(value: unknown, log?: Logger): NoteTurnProblem | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string" || !Object.hasOwn(NOTE_TURN_PROBLEMS, value)) {
-    throw new InvalidInputError({ key: "error.agent.askRequest" });
+    warnBadField(log, "problem");
+    return null;
   }
   return value as NoteTurnProblem;
 }
 
-function parseClient(value: unknown): AgentClientId | undefined {
+function optionalClient(value: unknown, log?: Logger): AgentClientId | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || !CLIENT_SET.has(value)) {
-    throw new InvalidInputError({ key: "error.agent.askRequest" });
+    warnBadField(log, "client");
+    return undefined;
   }
   return value as AgentClientId;
 }
 
-function parseLimit(value: unknown): NoteTurnLimit | undefined {
+function optionalLimit(value: unknown, log?: Logger): NoteTurnLimit | undefined {
   if (value === undefined) return undefined;
-  if (!isRecord(value)) throw new InvalidInputError({ key: "error.agent.askRequest" });
+  if (!isRecord(value)) {
+    warnBadField(log, "limit");
+    return undefined;
+  }
   const kind = value.kind;
   if (kind !== undefined && kind !== "plan" && kind !== "key") {
-    throw new InvalidInputError({ key: "error.agent.askRequest" });
+    warnBadField(log, "limit");
+    return undefined;
   }
-  const resetsAt = optionalBoundedString(value.resetsAt, MAX_SMALL);
+  if (
+    value.resetsAt !== undefined &&
+    (typeof value.resetsAt !== "string" ||
+      CONTROL_CC.test(value.resetsAt) ||
+      value.resetsAt.trim().length > MAX_SMALL)
+  ) {
+    warnBadField(log, "limit");
+    return undefined;
+  }
+  const resetsAt =
+    typeof value.resetsAt === "string" && value.resetsAt.trim() !== ""
+      ? value.resetsAt.trim()
+      : undefined;
   if (kind === undefined && resetsAt === undefined) return undefined;
   return { ...(kind !== undefined && { kind }), ...(resetsAt !== undefined && { resetsAt }) };
 }
 
-function parseVersions(value: unknown): { found: string; lowest: string } | undefined {
+function optionalVersions(
+  value: unknown,
+  log?: Logger,
+): { found: string; lowest: string } | undefined {
   if (value === undefined) return undefined;
-  if (!isRecord(value) || typeof value.found !== "string" || typeof value.lowest !== "string") {
-    throw new InvalidInputError({ key: "error.agent.askRequest" });
-  }
   if (
-    CONTROL.test(value.found) ||
-    CONTROL.test(value.lowest) ||
+    !isRecord(value) ||
+    typeof value.found !== "string" ||
+    typeof value.lowest !== "string" ||
+    CONTROL_CC.test(value.found) ||
+    CONTROL_CC.test(value.lowest) ||
     value.found.length > MAX_SMALL ||
     value.lowest.length > MAX_SMALL
   ) {
-    throw new InvalidInputError({ key: "error.agent.askRequest" });
+    warnBadField(log, "versions");
+    return undefined;
   }
   return { found: value.found, lowest: value.lowest };
 }
@@ -135,12 +187,10 @@ export interface ParsedRestoreTurnInput {
 
 /**
  * Validates the single restore object (or legacy plain request string) passed to
- * `restoreDiscardedInNote` (#3815, #822), checking every field like `askInNote`.
+ * `restoreDiscardedInNote` (#3815, #822). Only a missing/wrong-typed request, quote, or payload
+ * refuses; invalid optional metadata warns and falls back so Undo never drops the User's words.
  */
-export function parseRestoreTurnInput(
-  value: unknown,
-  limits: { maxTypedWords: number; maxQuote: number },
-): ParsedRestoreTurnInput {
+export function parseRestoreTurnInput(value: unknown, log?: Logger): ParsedRestoreTurnInput {
   if (typeof value === "string") {
     const request = value.trim();
     if (request === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -159,25 +209,21 @@ export function parseRestoreTurnInput(
   }
   const request = value.request.trim();
   if (request === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
-  const payload = parseRestoredRequestPayload(value.payload, limits.maxTypedWords);
+  const payload = parseRestoredRequestPayload(value.payload, Number.POSITIVE_INFINITY);
   let quote = "";
   if (value.quote !== undefined) {
-    if (payload?.composed?.kind === "card-followup") {
-      if (typeof value.quote !== "string") {
-        throw new InvalidInputError({ key: "error.agent.askRequest" });
-      }
-      quote = value.quote.trim();
-    } else {
-      quote = parseSelectionQuote(value.quote, limits.maxQuote);
+    if (typeof value.quote !== "string") {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
+    quote = value.quote.trim();
   }
-  const purpose = parseNoteRequestPurpose(value.purpose);
-  const mindTitle = optionalBoundedString(value.mindTitle, MAX_TITLE);
-  const problem = parseProblem(value.problem);
-  const agent = optionalBoundedString(value.agent, MAX_AGENT);
-  const client = parseClient(value.client);
-  const limit = parseLimit(value.limit);
-  const versions = parseVersions(value.versions);
+  const purpose = optionalPurpose(value.purpose, log);
+  const mindTitle = optionalMindTitle(value.mindTitle, log);
+  const problem = optionalProblem(value.problem, log);
+  const agent = optionalBoundedString(value.agent, MAX_AGENT, "agent", log);
+  const client = optionalClient(value.client, log);
+  const limit = optionalLimit(value.limit, log);
+  const versions = optionalVersions(value.versions, log);
   const detail = {
     ...(agent !== undefined && { agent }),
     ...(client !== undefined && { client }),
@@ -196,25 +242,12 @@ export function restoreDiscardedTurn(
     now(): string;
     titleOf(mindId: string): string;
     pairingIdOf(conversationId: string): string | null;
-    checkBound(
-      pairingId: string,
-      mindId: string,
-      conversationId: string,
-      text: string,
-      quote: string,
-      fixAll: boolean,
-    ): void;
     changed?(conversationId: string): void;
-    maxTypedWords: number;
-    maxQuote: number;
   },
   input: { conversationId: string; turnId: string; restore: unknown },
 ): RestoreDiscardedResult {
   const { conversationId, turnId, restore } = input;
-  const parsed = parseRestoreTurnInput(restore, {
-    maxTypedWords: deps.maxTypedWords,
-    maxQuote: deps.maxQuote,
-  });
+  const parsed = parseRestoreTurnInput(restore, deps.log);
   const pairingId = deps.pairingIdOf(conversationId);
   if (pairingId === null) return "gone";
   const row = deps.db.get<{ mind_id: string; outcome: string; deleted_at: string | null }>(
@@ -225,14 +258,6 @@ export function restoreDiscardedTurn(
   if (!row) return "gone";
   if (row.deleted_at === null) return "already-restored";
   if (row.outcome !== "unsent") return "gone";
-  deps.checkBound(
-    pairingId,
-    row.mind_id,
-    conversationId,
-    parsed.request,
-    parsed.quote,
-    parsed.payload?.fix !== undefined && parsed.payload.fix.sentences.length > 1,
-  );
   const at = deps.now();
   try {
     deps.db.run(
