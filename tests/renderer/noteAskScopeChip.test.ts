@@ -746,7 +746,7 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
   });
 
   // protects=the Note box row gives way in strict order (program to mark alone -> Note to 8-letter floor -> Folder/Document to 6-letter+ending floor -> model to first-word/6-letter floor -> Note icon alone) while keeping <=12-letter scope names and fixed words whole and preserving the Working-in exception (#4392, #4442); fails_when=a later step shrinks before an earlier step reaches its floor, a name drops below its floor, a <=12-letter Folder/Document name cuts, fixed scope words shrink, or Working-in loses its main-branch exception
-  it("computes the strict five-step give-way order with readable character floors", async () => {
+  it("computes the strict six-step give-way order with readable character floors", async () => {
     const { computeNoteAskUnderFit } = await import(
       "../../src/renderer/src/components/noteAsk/noteAskUnderFit"
     );
@@ -950,5 +950,56 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     expect(
       computeNoteAskUnderFit(mockRow({ ...longTitleNoScope, avail: 420, working: true })).fit,
     ).toBeNull();
+
+    // Step 6 (scope-start): only when all five floors still overflow a narrow meeting box.
+    const meetingRow = mockRow({
+      avail: 350,
+      noteText: "Meeting 2026-12-16 06:09",
+      noteWidth: 200,
+      scopeText: "Transcript · Meeting 2026-",
+      scopeTail: "12-16 06:09",
+      scopeWidth: 310,
+      scopeNameWidth: 160,
+      agentName: 80,
+      modelText: "Sonnet 5.5",
+      modelNameWidth: 74,
+      mode: 92,
+    });
+    const step6 = computeNoteAskUnderFit(meetingRow);
+    expect(step6.fit).toBe("scope-start");
+    expect(step6.scopeMinPx).toBeLessThan(150);
+    // Re-measuring while data-fit="scope-start" hides the tail stays stable (no oscillation back to note-icon).
+    meetingRow.dataset.fit = "scope-start";
+    const tailEl = meetingRow.querySelector<HTMLElement>(".note-ask-scope-tail");
+    const scopeEl = meetingRow.querySelector<HTMLElement>('[data-testid="note-ask-scope-chip"]');
+    if (tailEl && scopeEl) {
+      Object.defineProperty(tailEl, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ width: 0, height: 0, top: 0, bottom: 0, left: 0, right: 0 }),
+      });
+      Object.defineProperty(scopeEl, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ width: 250, height: 24, top: 0, bottom: 24, left: 0, right: 250 }),
+      });
+    }
+    expect(computeNoteAskUnderFit(meetingRow).fit).toBe("scope-start");
+
+    // A <=12-letter scope name ("Project A") in a narrow meeting box never enters scope-start and stays whole.
+    const shortMeeting = computeNoteAskUnderFit(
+      mockRow({
+        avail: 392,
+        noteText: "Meeting 2026-12-16 06:09",
+        noteWidth: 200,
+        scopeText: "Project A",
+        scopeWidth: 115,
+        scopeNameWidth: 75,
+        agentName: 80,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        mode: 92,
+      }),
+    );
+    expect(shortMeeting.fit).toBe("note-icon");
+    expect(shortMeeting.scopeMinPx).toBe(115);
   });
 });

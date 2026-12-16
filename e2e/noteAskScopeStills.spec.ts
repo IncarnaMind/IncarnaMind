@@ -98,7 +98,7 @@ async function assertRowOrderAndFloors(
   language: "en" | "zh-CN",
   theme: "light" | "dark",
   width: number,
-  options: { everydayWholeAt1440?: boolean } = {},
+  options: { everydayWholeAt1440?: boolean; expectedFit?: string } = {},
 ): Promise<void> {
   const layout = await chip.evaluate((el) => {
     const countLetters = (text: string) => {
@@ -194,6 +194,7 @@ async function assertRowOrderAndFloors(
       (!Number.isNaN(noteMinVar) && (noteRect?.width ?? 0) <= noteMinVar + 2);
 
     const scopeFixed = el.hasAttribute("data-scope-fixed");
+    const tailHidden = Boolean(tail && getComputedStyle(tail).display === "none");
     const scopeHeadText = name?.textContent ?? "";
     const scopeFullText = scopeHeadText + (tail?.textContent ?? "");
     const scopeLetters = countLetters(scopeFullText);
@@ -223,6 +224,7 @@ async function assertRowOrderAndFloors(
     return {
       fit: under?.dataset.fit ?? "",
       trim: under?.dataset.fitTrim ?? "",
+      rowOverflowsScroll: Boolean(under && under.scrollWidth > under.clientWidth + 1),
       widths: {
         box: Math.round(boxRect?.width ?? 0),
         note: Math.round(noteRect?.width ?? 0),
@@ -247,8 +249,10 @@ async function assertRowOrderAndFloors(
       noteAtFloorOrIcon,
       scopeFixed,
       scopeLetters,
+      scopeTooltip: el.getAttribute("title") ?? "",
+      tailHidden,
       suffixClipped: Boolean(suffix && suffix.scrollWidth > suffix.clientWidth + 1),
-      tailClipped: Boolean(tail && tail.scrollWidth > tail.clientWidth + 1),
+      tailClipped: Boolean(!tailHidden && tail && tail.scrollWidth > tail.clientWidth + 1),
       nameClipped,
       scopeFloorOk,
       scopeAtFloor,
@@ -262,7 +266,7 @@ async function assertRowOrderAndFloors(
       `[row-widths] ${item.slug} ${language} ${width}px fit=${layout.fit}${layout.trim ? `:${layout.trim}` : ""} ` +
         `box=${layout.widths.box} note=${layout.widths.note} scope=${layout.widths.scope} ` +
         `agent=${layout.widths.agent} model=${layout.widths.model} mode=${layout.widths.mode} ` +
-        `cut=[n:${layout.noteIconOnly ? "icon" : layout.noteClipped ? "1" : "0"},s:${layout.nameClipped ? "1" : "0"},m:${layout.modelClipped ? "1" : "0"}]`,
+        `cut=[n:${layout.noteIconOnly ? "icon" : layout.noteClipped ? "1" : "0"},s:${layout.tailHidden ? "start" : layout.nameClipped ? "1" : "0"},m:${layout.modelClipped ? "1" : "0"}]`,
     );
   }
   const tag = `${item.slug} ${language} ${width}`;
@@ -272,11 +276,22 @@ async function assertRowOrderAndFloors(
   }
   expect(layout.sameLine, `${tag} same line`).toBe(true);
   expect(layout.overflowsBox, `${tag} no overflow`).toBe(false);
+  expect(layout.rowOverflowsScroll, `${tag} row scrollWidth <= clientWidth`).toBe(false);
+  if (options.expectedFit !== undefined) {
+    expect(layout.fit, `${tag} keeps expected data-fit`).toBe(options.expectedFit);
+  }
   // Step 1: AI program is never a cut stub ("Cl…"); whole name or mark alone.
   expect(layout.agentClipped, `${tag} program never a cut stub`).toBe(false);
-  // Fixed words ("All Documents", "1 Folder left out", zh-CN) and endings are never cut.
+  // Fixed words ("All Documents", "1 Folder left out", zh-CN) and kept endings are never cut.
   expect(layout.suffixClipped, `${tag} left-out suffix intact`).toBe(false);
-  expect(layout.tailClipped, `${tag} ending intact`).toBe(false);
+  expect(layout.tailClipped, `${tag} kept ending intact`).toBe(false);
+  if (layout.fit === "scope-start") {
+    expect(layout.tailHidden, `${tag} step 6 hides scope ending`).toBe(true);
+    expect(layout.noteIconOnly, `${tag} step 6 keeps Note at icon alone`).toBe(true);
+    expect(layout.agentMarkOnly, `${tag} step 6 keeps agent at mark alone`).toBe(true);
+  } else {
+    expect(layout.tailHidden, `${tag} ending stays visible before step 6`).toBe(false);
+  }
   if (layout.scopeFixed) {
     expect(layout.nameClipped, `${tag} fixed scope words never cut`).toBe(false);
   }
@@ -289,8 +304,14 @@ async function assertRowOrderAndFloors(
   expect(layout.modelFloorOk, `${tag} Model keeps first-word / >=6-letter floor`).toBe(true);
   if (!layout.scopeFixed && layout.scopeLetters <= 12) {
     expect(layout.nameClipped, `${tag} <=12-letter Folder/Document stays whole`).toBe(false);
+    expect(layout.fit, `${tag} <=12-letter scope never enters scope-start`).not.toBe("scope-start");
   }
-  // Strict five-step give-way order: program mark -> Note -> Scope -> Model -> Note icon.
+  if (layout.nameClipped || layout.fit === "scope-start") {
+    expect(layout.scopeTooltip, `${tag} scope tooltip holds full name`).toContain(
+      item.label(language),
+    );
+  }
+  // Strict six-step give-way order: program mark -> Note -> Scope -> Model -> Note icon -> Scope start.
   if (layout.noteClipped) {
     expect(layout.agentMarkOnly, `${tag} agent at mark before Note cuts`).toBe(true);
   }
@@ -304,7 +325,10 @@ async function assertRowOrderAndFloors(
     expect(layout.scopeAtFloor, `${tag} Scope at floor before Model cuts`).toBe(true);
   }
   if (layout.noteIconOnly) {
-    expect(layout.fit, `${tag} Note icon-only only in step 5`).toBe("note-icon");
+    expect(
+      layout.fit === "note-icon" || layout.fit === "scope-start",
+      `${tag} Note icon-only only in step 5 or 6`,
+    ).toBe(true);
     expect(layout.agentMarkOnly, `${tag} agent at mark when Note is icon-only`).toBe(true);
     expect(layout.noteTooltip, `${tag} full Note title stays in tooltip`).toBe(layout.noteTitle);
   }
@@ -655,8 +679,30 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
               await expect(focusedModel).toBeVisible();
               await expect(focusedAsk.getByTestId("note-ask-mode-choice")).toBeVisible();
             }
+            const expectedFitByCase: Record<string, string> = {
+              "01-folder-with-docs:en:1440": "full",
+              "02-empty-folder:en:1440": "agent-mark",
+              "03-top-level:en:1440": "agent-mark",
+              "04-walled-folder:en:1440": "full",
+              "05-walled-subfolder:en:1440": "full",
+              "06-unfiled-meeting:en:1440": "note-icon",
+              "07-chosen-docs:en:1440": "agent-mark",
+              "08-saved-folder:en:1440": "full",
+              "09-long-folder:en:1440": "cut-scope",
+              "10-long-document:en:1440": "cut-scope",
+              "11-long-note:en:1440": "cut-note",
+              "12-zh-note-and-folder:en:1440": "cut-scope",
+              "01-folder-with-docs:en:900": "cut-note",
+              "02-empty-folder:en:900": "note-icon",
+              "03-top-level:en:900": "note-icon",
+              "04-walled-folder:en:900": "full",
+              "05-walled-subfolder:en:900": "full",
+              "06-unfiled-meeting:en:900": "scope-start",
+              "06-unfiled-meeting:zh-CN:900": "scope-start",
+            };
             await assertRowOrderAndFloors(chip, item, language, theme, width, {
               everydayWholeAt1440: item.slug === "02-empty-folder" || item.slug === "03-top-level",
+              expectedFit: expectedFitByCase[`${item.slug}:${language}:${width}`],
             });
             if (CAPTURING) {
               await capture(window, `scope-${item.slug}-${language}-${theme}-${width}`);
@@ -665,6 +711,47 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
         }
       }
     }
+
+    // Meeting Note at 900 px with a short (<=12-letter) scope name ("Project A"): fits in the
+    // narrow 416 px meeting box without entering scope-start and keeps "Project A" whole.
+    await saveNoteScope(window, setup.meetingMindId, {
+      folderIds: [setup.folderAId],
+      tagIds: [],
+      documentIds: [],
+    });
+    const shortMeetingCase: ScopeRowCase = {
+      slug: "06b-meeting-short-scope",
+      mindId: setup.meetingMindId,
+      kind: "folder",
+      walled: false,
+      removable: true,
+      label: () => "Project A",
+    };
+    await setWindowSize(app, window, 900, 760);
+    for (const language of languages) {
+      await setLanguage(window, language);
+      for (const theme of themes) {
+        await setAppearance(window, theme);
+        await openNote(window, setup.meetingMindId);
+        const chip = focusedScopeChip(window);
+        await expect(chip).toBeVisible();
+        await expect(chip).toHaveText("Project A");
+        const boxWidth = await chip.evaluate((el) =>
+          Math.round(
+            el.closest('[data-testid="note-ask-box"]')?.getBoundingClientRect().width ?? 0,
+          ),
+        );
+        expect(
+          boxWidth,
+          `06b-meeting-short-scope ${language} 900 narrow meeting box`,
+        ).toBeLessThanOrEqual(440);
+        await assertRowOrderAndFloors(chip, shortMeetingCase, language, theme, 900);
+        if (CAPTURING) {
+          await capture(window, `scope-06b-meeting-short-scope-${language}-${theme}-900`);
+        }
+      }
+    }
+    await saveNoteScope(window, setup.meetingMindId, null);
 
     // Verify clicking × widens both a Folder Note and an unfiled meeting Note to All Documents.
     await setLanguage(window, "en");
@@ -857,7 +944,23 @@ test("Note box keeps readable floors for a single-word model (gemini-4-neon) and
             await expect(chip).toBeVisible();
             await expect(chip).toHaveText(item.label(language));
             await expect(focusedModel).toHaveText("gemini-4-neon");
-            await assertRowOrderAndFloors(chip, item, language, theme, width);
+            const expectedGeminiFit: Record<string, string> = {
+              "13-gemini-top-level:en:1440": "agent-mark",
+              "14-gemini-long-folder:en:1440": "cut-scope",
+              "15-gemini-zh-names:en:1440": "cut-scope",
+              "13-gemini-top-level:en:900": "note-icon",
+              "14-gemini-long-folder:en:900": "note-icon",
+              "15-gemini-zh-names:en:900": "note-icon",
+              "13-gemini-top-level:zh-CN:1440": "agent-mark",
+              "14-gemini-long-folder:zh-CN:1440": "cut-scope",
+              "15-gemini-zh-names:zh-CN:1440": "cut-scope",
+              "13-gemini-top-level:zh-CN:900": "note-icon",
+              "14-gemini-long-folder:zh-CN:900": "cut-model",
+              "15-gemini-zh-names:zh-CN:900": "note-icon",
+            };
+            await assertRowOrderAndFloors(chip, item, language, theme, width, {
+              expectedFit: expectedGeminiFit[`${item.slug}:${language}:${width}`],
+            });
             if (CAPTURING) {
               await capture(window, `scope-${item.slug}-${language}-${theme}-${width}`);
             }

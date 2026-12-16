@@ -3780,7 +3780,8 @@
    * driven by `useNoteAskUnderFit`: 1) AI program to mark alone, 2) Note name to its 8-letter
    * floor, 3) Folder/Document name in its middle to its 6-letter+ending floor (<=12 letters and
    * fixed words stay whole), 4) model name to its first-word/6-letter floor, 5) Note chip to its
-   * icon alone. Working-in removes `data-fit` and keeps main's model-first exception.
+   * icon alone, 6) scope name drops its kept ending to its 6-letter start floor alone. Working-in
+   * removes `data-fit` and keeps main's model-first exception.
    */
   .note-ask-under[data-fit] {
     .note-ask-agent {
@@ -3802,7 +3803,8 @@
   .note-ask-under[data-fit="cut-note"],
   .note-ask-under[data-fit="cut-scope"],
   .note-ask-under[data-fit="cut-model"],
-  .note-ask-under[data-fit="note-icon"] {
+  .note-ask-under[data-fit="note-icon"],
+  .note-ask-under[data-fit="scope-start"] {
     .note-ask-agent {
       gap: 0;
       min-width: 0;
@@ -3870,7 +3872,8 @@
       min-width: var(--note-ask-model-min, 34px);
     }
   }
-  .note-ask-under[data-fit="note-icon"] {
+  .note-ask-under[data-fit="note-icon"],
+  .note-ask-under[data-fit="scope-start"] {
     .note-ask-input-chip {
       flex: none;
       width: 24px;
@@ -3917,6 +3920,11 @@
         flex: 0 1 auto;
         min-width: var(--note-ask-model-min, 34px);
       }
+    }
+  }
+  .note-ask-under[data-fit="scope-start"] {
+    .note-ask-scope-tail {
+      display: none;
     }
   }
   @container note-ask-input (width < 380px) {
