@@ -142,3 +142,26 @@ export function mindSearchScope(
     documentIds: [],
   };
 }
+
+/**
+ * Effective Search scope for a Note's conversation (#4392): shared by the Note's ask box and
+ * mirrored conversation files so the box always shows what the AI receives.
+ */
+export function resolveNoteConversationScope(input: {
+  chosen: SearchScope | null;
+  folderId: string | null;
+  folderHoldsDocument: boolean;
+  walledFolderId: string | null;
+  ownTranscriptId: string | null;
+}): SearchScope {
+  const { chosen, folderId, folderHoldsDocument, walledFolderId, ownTranscriptId } = input;
+  if (chosen !== null) {
+    if (hasSearchScope(chosen)) return chosen;
+    return walledFolderId !== null ? folderScope(walledFolderId) : NO_SCOPE;
+  }
+  if (walledFolderId !== null) return folderScope(walledFolderId);
+  if (folderId === null && ownTranscriptId !== null) {
+    return { folderIds: [], tagIds: [], documentIds: [ownTranscriptId] };
+  }
+  return mindSearchScope(null, folderId, folderHoldsDocument);
+}

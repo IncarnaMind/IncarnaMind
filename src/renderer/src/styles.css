@@ -3604,7 +3604,8 @@
     max-width: min(200px, 100%);
     gap: 5px;
     color: var(--color-ink);
-    &[data-walled] {
+    &[data-walled],
+    &[data-scope-kind="all"] {
       padding-right: 10px;
     }
   }
@@ -3618,7 +3619,8 @@
     max-width: min(180px, 100%);
     gap: 5px;
     color: var(--color-ink);
-    &[data-walled] {
+    &[data-walled],
+    &[data-scope-kind="all"] {
       padding-right: 10px;
     }
     &[data-deleted],

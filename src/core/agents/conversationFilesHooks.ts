@@ -1,3 +1,4 @@
+import { holdsText } from "../../shared/searchScope";
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
 import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
@@ -93,12 +94,19 @@ export function createCoreConversationFilesHooks(deps: {
     conversationReach(
       pairingId: string,
       mindId: string,
-      chosenScope?: SearchScope | null,
-      explicitScopeDocs?: readonly string[] | null,
+      options?: {
+        chosenScope?: SearchScope | null;
+        explicitScope?: SearchScope | null;
+        allDocuments?: boolean;
+        resolveScopeDocs?: (scope: SearchScope, mindId: string) => readonly string[] | null;
+        folderHoldsDocument?: (folderId: string) => boolean;
+        tagName?: (id: string) => string | null;
+      },
     ): ConversationReachSnapshot;
     recordFileRead(pairingId: string, documentId: string, name: string): void;
   };
   mindScope(mindId: string): SearchScope | null;
+  resolveScope(scope: SearchScope, mindId: string): readonly string[] | null;
   askScope(
     pairingId: string,
     mindId: string,
@@ -141,7 +149,13 @@ export function createCoreConversationFilesHooks(deps: {
     for (const row of rows) out.set(row.document_id, row.group_id);
     return out;
   };
-  const scopeKey = (pairingId: string, mindId: string, explicitScope?: SearchScope): string => {
+  const scopeKey = (
+    pairingId: string,
+    mindId: string,
+    explicitScope?: SearchScope,
+    allDocuments?: boolean,
+  ): string => {
+    if (allDocuments === true) return "widened:all";
     if (explicitScope && hasScope(explicitScope)) {
       return `explicit:${canonicalScopeKey(explicitScope)}`;
     }
@@ -166,15 +180,25 @@ export function createCoreConversationFilesHooks(deps: {
   sync = store
     ? createConversationFilesSync({
         store,
-        reach: (pairingId, mindId, scope) => {
-          const effective = deps.askScope(pairingId, mindId, scope);
-          return deps.agents.conversationReach(
-            pairingId,
-            mindId,
-            scope ?? deps.mindScope(mindId),
-            effective ? effective.documentIds : null,
-          );
-        },
+        reach: (pairingId, mindId, scope, allDocuments) =>
+          deps.agents.conversationReach(pairingId, mindId, {
+            chosenScope: deps.mindScope(mindId),
+            explicitScope: scope ?? null,
+            ...(allDocuments && { allDocuments: true }),
+            resolveScopeDocs: deps.resolveScope,
+            folderHoldsDocument: (folderId) => {
+              const ids = new Set(
+                deps.resolveScope({ folderIds: [folderId], tagIds: [], documentIds: [] }, mindId) ??
+                  [],
+              );
+              return deps.documents.rows().some((row) => ids.has(row.id) && holdsText(row));
+            },
+            tagName: (id) =>
+              deps.db.get<{ name: string }>(
+                "SELECT name FROM tags WHERE id = ? AND deleted_at IS NULL",
+                [id],
+              )?.name ?? null,
+          }),
         folders: () => deps.library.folders(),
         folderByDocument,
         documents: () => {
@@ -235,8 +259,10 @@ export function createCoreConversationFilesHooks(deps: {
       })
     : null;
   return {
-    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) =>
-      sync ? sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed) : null,
+    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed, allDocuments) =>
+      sync
+        ? sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed, allDocuments)
+        : null,
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,

@@ -1,3 +1,9 @@
+import {
+  folderScope,
+  hasSearchScope,
+  NO_SCOPE,
+  resolveNoteConversationScope,
+} from "../../shared/searchScope";
 import type { Logger } from "../adapters";
 import type { AgentActivity, AgentLaunch, AgentToolName, SearchScope } from "../api";
 import {
@@ -15,20 +21,25 @@ import {
   type RunGrant,
 } from "./askedChecks";
 import { withheldConversationToolLine } from "./conversationFilesPrompt";
+import { describeConversationScope } from "./conversationFilesScopeNotice";
 import type { ConversationReachSnapshot } from "./conversationFilesSync";
 import { createConversationPreloadHooks } from "./preloadMeetingTranscript";
 import { AgentRefusedError } from "./refusals";
 
 /**
  * Computes the live reach snapshot for mirroring Documents and other Notes into a conversation
- * folder (#4392), matching pairing Folders, work walls, lent examples, and Note/turn Search scope.
+ * folder (#4392), matching pairing Folders, work walls, and the Note box's effective Search scope.
  */
 export function computeConversationReach(input: {
   admit(): AdmittedPairing;
   lendingIn(admitted: AdmittedPairing, mindId: string): AgentAccessDeps;
   mindId: string;
   chosenScope?: SearchScope | null;
-  explicitScopeDocs?: readonly string[] | null;
+  explicitScope?: SearchScope | null;
+  allDocuments?: boolean;
+  resolveScopeDocs?: (scope: SearchScope, mindId: string) => readonly string[] | null;
+  folderHoldsDocument?: (folderId: string) => boolean;
+  tagName?: (id: string) => string | null;
 }): ConversationReachSnapshot {
   try {
     const admitted = input.admit();
@@ -38,7 +49,8 @@ export function computeConversationReach(input: {
     const readableAll = nothingShared
       ? new Set<string>()
       : documentsReadBy(deps, admitted, reached);
-    const transcripts = new Set(deps.noteTranscripts().map((each) => each.documentId));
+    const noteTranscriptList = deps.noteTranscripts();
+    const transcripts = new Set(noteTranscriptList.map((each) => each.documentId));
     let notSharedCount = 0;
     for (const doc of deps.liveDocuments()) {
       if (deps.citedOutside(doc.id) || transcripts.has(doc.id)) continue;
@@ -50,34 +62,97 @@ export function computeConversationReach(input: {
         documentIds: new Set(),
         mindIds: new Set(),
         notSharedCount,
+        scopeNotice: null,
       };
     }
-    const chosen = input.chosenScope;
-    const hasChosen =
-      chosen !== undefined &&
-      chosen !== null &&
-      (chosen.folderIds.length > 0 || chosen.documentIds.length > 0 || chosen.tagIds.length > 0);
-    const preferredDocs =
-      input.explicitScopeDocs !== undefined && input.explicitScopeDocs !== null
-        ? input.explicitScopeDocs
-        : hasChosen
-          ? (deps.noteSearchScope?.(input.mindId) ?? null)
-          : null;
-    const documentIds =
-      preferredDocs !== null
-        ? new Set(preferredDocs.filter((id) => readableAll.has(id)))
-        : readableAll;
-    // Other Notes match `list_minds` / `read_mind` reach (pairing reach, never narrowed by Search scope) (#4392).
-    const mindIds = new Set<string>();
-    for (const mind of deps.minds()) {
-      if (mind.id === input.mindId) continue;
-      if (!pairingReaches(deps, admitted, mind, reached)) continue;
-      mindIds.add(mind.id);
+    const currentMind = deps.minds().find((each) => each.id === input.mindId) ?? null;
+    const folderId = currentMind?.folderId ?? null;
+    const walledFolderId = folderId !== null ? deps.wallOf(folderId) : null;
+    const ownTranscriptId =
+      noteTranscriptList.find((each) => each.mindId === input.mindId)?.documentId ?? null;
+    const folderHoldsDocument =
+      folderId !== null &&
+      (input.folderHoldsDocument
+        ? input.folderHoldsDocument(folderId)
+        : (() => {
+            const inFolder = new Set(deps.documentsIn(deps.foldersInside(folderId)));
+            return deps.liveDocuments().some((doc) => inFolder.has(doc.id));
+          })());
+    const chosen =
+      input.explicitScope && hasSearchScope(input.explicitScope)
+        ? input.explicitScope
+        : (input.chosenScope ?? null);
+    const effectiveScope =
+      input.allDocuments === true
+        ? walledFolderId !== null
+          ? folderScope(walledFolderId)
+          : NO_SCOPE
+        : resolveNoteConversationScope({
+            chosen,
+            folderId,
+            folderHoldsDocument,
+            walledFolderId,
+            ownTranscriptId,
+          });
+    const scopeNotice = describeConversationScope(
+      effectiveScope,
+      walledFolderId,
+      deps,
+      input.tagName,
+    );
+    const scoped = hasSearchScope(effectiveScope);
+    const ownTranscriptAllowed =
+      ownTranscriptId !== null &&
+      (readableAll.has(ownTranscriptId) ||
+        (currentMind !== null && pairingReaches(deps, admitted, currentMind, reached)));
+    let documentIds: Set<string>;
+    if (!scoped) {
+      documentIds = new Set(readableAll);
+    } else {
+      const resolved = input.resolveScopeDocs
+        ? (input.resolveScopeDocs(effectiveScope, input.mindId) ?? [])
+        : (deps.noteSearchScope?.(input.mindId) ?? []);
+      documentIds = new Set(resolved.filter((id) => readableAll.has(id)));
     }
-    return { nothingShared: false, documentIds, mindIds, notSharedCount };
+    if (ownTranscriptId !== null && ownTranscriptAllowed) {
+      documentIds.add(ownTranscriptId);
+    }
+    // Other Notes follow the same effective scope as Documents (#4392): Folder scope takes Notes in
+    // those Folders and sub-Folders; Documents/Tag scope takes none; All Documents takes all shared.
+    const mindIds = new Set<string>();
+    if (!scoped || effectiveScope.folderIds.length > 0) {
+      const allowedFolders = scoped
+        ? new Set(effectiveScope.folderIds.flatMap((id) => deps.foldersInside(id)))
+        : null;
+      for (const mind of deps.minds()) {
+        if (mind.id === input.mindId) continue;
+        if (!pairingReaches(deps, admitted, mind, reached)) continue;
+        if (
+          allowedFolders !== null &&
+          (mind.folderId === null || !allowedFolders.has(mind.folderId))
+        ) {
+          continue;
+        }
+        mindIds.add(mind.id);
+      }
+    }
+    return {
+      nothingShared: false,
+      documentIds,
+      mindIds,
+      notSharedCount,
+      scopeNotice,
+      ownTranscriptId: ownTranscriptId !== null && ownTranscriptAllowed ? ownTranscriptId : null,
+    };
   } catch (error) {
     if (error instanceof AgentRefusedError) {
-      return { nothingShared: true, documentIds: new Set(), mindIds: new Set(), notSharedCount: 0 };
+      return {
+        nothingShared: true,
+        documentIds: new Set(),
+        mindIds: new Set(),
+        notSharedCount: 0,
+        scopeNotice: null,
+      };
     }
     throw error;
   }
@@ -117,15 +192,20 @@ export function createConversationFilesAgentHelpers<
     conversationReach(
       pairingId: string,
       mindId: string,
-      chosenScope?: SearchScope | null,
-      explicitScopeDocs?: readonly string[] | null,
+      options?: {
+        chosenScope?: SearchScope | null;
+        explicitScope?: SearchScope | null;
+        allDocuments?: boolean;
+        resolveScopeDocs?: (scope: SearchScope, mindId: string) => readonly string[] | null;
+        folderHoldsDocument?: (folderId: string) => boolean;
+        tagName?: (id: string) => string | null;
+      },
     ): ConversationReachSnapshot {
       return computeConversationReach({
         admit: () => deps.admissible(pairingId),
         lendingIn: deps.lendingIn,
         mindId,
-        chosenScope,
-        explicitScopeDocs,
+        ...options,
       });
     },
 

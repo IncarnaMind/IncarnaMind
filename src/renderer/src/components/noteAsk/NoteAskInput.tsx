@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { SearchScope } from "../../../../core/api";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
-import { hasSearchScope } from "../../../../shared/searchScope";
+import { hasSearchScope, NO_SCOPE } from "../../../../shared/searchScope";
 import { cantReadWordingFor } from "../../askNoneNotice";
 import { clearFieldUndoPending, markFieldUndoPending } from "../../commands/edit";
 import { core } from "../../core";
@@ -58,6 +58,7 @@ export function NoteAskInput({
   quote,
   onWholeNote,
   scope = null,
+  allScopeFallback,
   onScopeChange,
   walledFolderId = null,
   working,
@@ -82,6 +83,7 @@ export function NoteAskInput({
   quote: string;
   onWholeNote(): void;
   scope?: SearchScope | null;
+  allScopeFallback?: { label: string; title: string };
   onScopeChange?(next: SearchScope | null): void;
   walledFolderId?: string | null;
   working: boolean;
@@ -314,13 +316,16 @@ export function NoteAskInput({
               <span className="truncate">{noteTitle}</span>
             </span>
           )}
-          {!workingElsewhere && scope && hasSearchScope(scope) && onScopeChange && (
-            <NoteScopeChip
-              scope={scope}
-              onClear={() => onScopeChange(null)}
-              walledFolderId={walledFolderId}
-            />
-          )}
+          {!workingElsewhere &&
+            ((scope && hasSearchScope(scope)) || allScopeFallback !== undefined) &&
+            onScopeChange && (
+              <NoteScopeChip
+                scope={scope ?? NO_SCOPE}
+                onClear={() => onScopeChange(null)}
+                walledFolderId={walledFolderId}
+                allFallback={allScopeFallback}
+              />
+            )}
         </div>
         <NoteModelChoice mindId={mindId} conversationId={conversationId} busy={working} />
         <NoteModeChoice mindId={mindId} conversationId={conversationId} />

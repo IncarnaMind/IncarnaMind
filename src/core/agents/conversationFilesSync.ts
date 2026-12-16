@@ -7,7 +7,11 @@ import type {
   ConversationFileSyncItem,
   ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
-import { relPathBudgetFor, utf8BytesOf } from "./conversationFilesFormat";
+import {
+  type ConversationScopeNotice,
+  relPathBudgetFor,
+  utf8BytesOf,
+} from "./conversationFilesFormat";
 import { clearManySettled } from "./conversationFilesHooks";
 import { createCoreSliceYielder, unreadyReasonOf } from "./conversationFilesLayout";
 import {
@@ -28,6 +32,8 @@ export interface ConversationReachSnapshot {
   readonly documentIds: ReadonlySet<string>;
   readonly mindIds: ReadonlySet<string>;
   readonly notSharedCount: number;
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscriptId?: string | null;
 }
 
 export interface ConversationFileSourceDoc {
@@ -44,7 +50,12 @@ export interface ConversationFileSourceDoc {
 
 export interface ConversationFilesSyncDeps {
   readonly store: ConversationFilesAdapter;
-  reach(pairingId: string, mindId: string, scope?: SearchScope): ConversationReachSnapshot;
+  reach(
+    pairingId: string,
+    mindId: string,
+    scope?: SearchScope,
+    allDocuments?: boolean,
+  ): ConversationReachSnapshot;
   folders(): readonly ConversationFileFolderMeta[];
   folderByDocument?(): ReadonlyMap<string, string>;
   documents(): readonly ConversationFileSourceDoc[];
@@ -106,6 +117,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     mindId: string,
     scope?: SearchScope,
     stillAllowed?: () => boolean,
+    allDocuments?: boolean,
   ): Promise<{ libraryDir: string } | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
@@ -120,7 +132,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         : [];
       const maybeYield = createCoreSliceYielder();
 
-      const reach = deps.reach(pairingId, mindId, scope);
+      const reach = deps.reach(pairingId, mindId, scope, allDocuments);
       await maybeYield();
       if (abandoned()) return null;
       const folders = deps.folders();
@@ -205,6 +217,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           notes,
           notSharedCount: reach.notSharedCount,
           nothingShared: reach.nothingShared,
+          scopeNotice: reach.scopeNotice,
+          ownTranscriptId: reach.ownTranscriptId,
         });
         await maybeYield();
         if (abandoned()) return null;

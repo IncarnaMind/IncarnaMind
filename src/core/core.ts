@@ -8332,6 +8332,7 @@ export function createCore(adapters: CoreAdapters): Core {
     db,
     agents,
     mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+    resolveScope,
     askScope: resolveAskScope,
     library,
     documents,

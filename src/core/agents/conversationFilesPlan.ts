@@ -2,6 +2,7 @@ import type { DocumentKind } from "../api";
 import {
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileLookup,
+  type ConversationScopeNotice,
   conversationIndexRel,
   DEFAULT_MAX_DIR_CHARS,
   DEFAULT_MAX_REL_PATH_CHARS,
@@ -99,6 +100,8 @@ export function planConversationFiles(input: {
   readonly notes: readonly ConversationFileNoteMeta[];
   readonly notSharedCount: number;
   readonly nothingShared: boolean;
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscriptId?: string | null;
 }): ConversationFilePlan {
   const libraryDir = input.libraryDir ?? CONVERSATION_LIBRARY_DIR;
   const maxRelPathChars = Math.max(24, input.maxRelPathChars ?? DEFAULT_MAX_REL_PATH_CHARS);
@@ -238,18 +241,45 @@ export function planConversationFiles(input: {
         NAME_COLLATOR.compare(a.name, b.name) ||
         NAME_COLLATOR.compare(a.id, b.id),
     );
-  const renderIndex = (sizes?: ReadonlyMap<string, number>): string =>
-    formatConversationIndex({
+  const renderIndex = (sizes?: ReadonlyMap<string, number>): string => {
+    const transcriptId = input.ownTranscriptId ?? null;
+    const readyTranscript =
+      transcriptId !== null
+        ? (docEntries.find((doc) => doc.documentId === transcriptId) ?? null)
+        : null;
+    const unreadyTranscript =
+      transcriptId !== null && !readyTranscript
+        ? (unready.find((doc) => doc.id === transcriptId) ?? null)
+        : null;
+    const ownTranscript = readyTranscript
+      ? {
+          ready: true as const,
+          ...readyTranscript,
+          size: sizes?.get(readyTranscript.relPath) ?? readyTranscript.size,
+        }
+      : unreadyTranscript
+        ? { ready: false as const, ...unreadyTranscript }
+        : null;
+    const scopeDocs = readyTranscript
+      ? docEntries.filter((doc) => doc.documentId !== readyTranscript.documentId)
+      : docEntries;
+    const scopeUnready = unreadyTranscript
+      ? unready.filter((doc) => doc.id !== unreadyTranscript.id)
+      : unready;
+    return formatConversationIndex({
       nothingShared: input.nothingShared,
       notSharedCount: input.notSharedCount,
+      scopeNotice: input.scopeNotice,
+      ownTranscript,
       documents: sizes
-        ? docEntries.map((doc) => ({ ...doc, size: sizes.get(doc.relPath) ?? doc.size }))
-        : docEntries,
+        ? scopeDocs.map((doc) => ({ ...doc, size: sizes.get(doc.relPath) ?? doc.size }))
+        : scopeDocs,
       notes: sizes
         ? noteEntries.map((note) => ({ ...note, size: sizes.get(note.relPath) ?? note.size }))
         : noteEntries,
-      unready,
+      unready: scopeUnready,
     });
+  };
 
   let cachedIndexText: string | undefined;
   return {
