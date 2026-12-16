@@ -745,23 +745,28 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     expect(chip()?.querySelector(".note-ask-scope-tail")?.textContent).toContain("2026");
   });
 
-  // protects=the Note box row gives way in strict order (program to mark alone -> model -> Folder/Document name -> Note name) without cutting fixed scope words (#4392, #4442); fails_when=a later step shrinks before an earlier step finishes or fixed scope words shrink
-  it("computes the strict four-step give-way order for NoteAskInput's bottom row", async () => {
+  // protects=the Note box row gives way in strict order (program to mark alone -> Note to 8-letter floor -> Folder/Document to 6-letter+ending floor -> model to first-word/6-letter floor -> Note icon alone) while keeping <=12-letter scope names and fixed words whole and preserving the Working-in exception (#4392, #4442); fails_when=a later step shrinks before an earlier step reaches its floor, a name drops below its floor, a <=12-letter Folder/Document name cuts, fixed scope words shrink, or Working-in loses its main-branch exception
+  it("computes the strict five-step give-way order with readable character floors", async () => {
     const { computeNoteAskUnderFit } = await import(
       "../../src/renderer/src/components/noteAsk/noteAskUnderFit"
     );
 
-    function mockRow(widths: {
+    function mockRow(opts: {
       avail: number;
-      note: number;
-      scope: number;
-      scopeName?: number;
+      noteText: string;
+      noteWidth: number;
+      scopeText?: string;
+      scopeTail?: string;
+      scopeWidth?: number;
+      scopeNameWidth?: number;
       scopeFixed?: boolean;
       agentName: number;
       agentButton?: boolean;
-      modelName: number;
+      modelText: string;
+      modelNameWidth: number;
       modelButton?: boolean;
       mode: number;
+      working?: boolean;
     }) {
       const setRect = (el: HTMLElement, width: number, scrollWidth = width) => {
         Object.defineProperty(el, "getBoundingClientRect", {
@@ -773,84 +778,177 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
       };
       const row = document.createElement("div");
       row.className = "note-ask-under";
-      setRect(row, widths.avail);
+      setRect(row, opts.avail);
       const about = document.createElement("div");
-      about.className = "note-ask-input-about";
-      const note = document.createElement("span");
-      note.dataset.testid = "note-ask-note-chip";
+      about.className = opts.working
+        ? "note-ask-input-about note-ask-input-about--working"
+        : "note-ask-input-about";
+      const note = document.createElement(opts.working ? "button" : "span");
+      note.dataset.testid = opts.working ? "note-ask-working-note" : "note-ask-note-chip";
       const noteText = document.createElement("span");
       noteText.className = "truncate";
-      setRect(noteText, widths.note - 30, widths.note - 30);
+      noteText.textContent = opts.noteText;
+      setRect(noteText, opts.noteWidth - 39, opts.noteWidth - 39);
       note.appendChild(noteText);
-      setRect(note, widths.note);
+      setRect(note, opts.noteWidth);
       about.appendChild(note);
 
-      const scope = document.createElement("span");
-      scope.dataset.testid = "note-ask-scope-chip";
-      if (widths.scopeFixed) scope.setAttribute("data-scope-fixed", "");
-      const scopeName = document.createElement("span");
-      scopeName.className = "note-ask-scope-name";
-      const sName = widths.scopeName ?? widths.scope - 40;
-      setRect(scopeName, sName, sName);
-      scope.appendChild(scopeName);
-      setRect(scope, widths.scope);
-      about.appendChild(scope);
+      if (opts.scopeWidth !== undefined) {
+        const scope = document.createElement("span");
+        scope.dataset.testid = "note-ask-scope-chip";
+        if (opts.scopeFixed) scope.setAttribute("data-scope-fixed", "");
+        const scopeName = document.createElement("span");
+        scopeName.className = "note-ask-scope-name";
+        scopeName.textContent = opts.scopeText ?? "";
+        const sName = opts.scopeNameWidth ?? opts.scopeWidth - 40;
+        setRect(scopeName, sName, sName);
+        scope.appendChild(scopeName);
+        if (opts.scopeTail) {
+          const tail = document.createElement("span");
+          tail.className = "note-ask-scope-tail";
+          tail.textContent = opts.scopeTail;
+          setRect(tail, 60, 60);
+          scope.appendChild(tail);
+        }
+        setRect(scope, opts.scopeWidth);
+        about.appendChild(scope);
+      }
       row.appendChild(about);
 
-      const agent = document.createElement(widths.agentButton ? "button" : "span");
+      const agent = document.createElement(opts.agentButton ? "button" : "span");
       agent.className = "note-ask-agent";
       const mark = document.createElement("span");
       mark.className = "note-ask-agent-mark";
       setRect(mark, 14);
       const agentName = document.createElement("span");
       agentName.className = "note-ask-model-name";
-      setRect(agentName, widths.agentName, widths.agentName);
+      setRect(agentName, opts.agentName, opts.agentName);
       agent.append(mark, agentName);
       row.appendChild(agent);
 
-      const model = document.createElement(widths.modelButton ? "button" : "span");
-      model.dataset.testid = widths.modelButton ? "note-ask-model" : "note-ask-model-only";
+      const model = document.createElement(opts.modelButton ? "button" : "span");
+      model.dataset.testid = opts.modelButton ? "note-ask-model" : "note-ask-model-only";
       const modelName = document.createElement("span");
       modelName.className = "note-ask-model-name";
-      setRect(modelName, widths.modelName, widths.modelName);
+      modelName.textContent = opts.modelText;
+      setRect(modelName, opts.modelNameWidth, opts.modelNameWidth);
       model.appendChild(modelName);
       row.appendChild(model);
 
       const mode = document.createElement("button");
       mode.dataset.testid = "note-ask-mode-choice";
-      setRect(mode, widths.mode);
+      setRect(mode, opts.mode);
       row.appendChild(mode);
       return row;
     }
 
-    // Named Folder scope: transitions strictly full -> agent-mark -> cut-model -> cut-scope -> cut-note.
-    const namedBase = {
-      note: 150,
-      scope: 220,
-      scopeName: 140,
+    // Long Note + long Folder + long single-word model ("gemini-4-neon"):
+    // transitions strictly full -> agent-mark -> cut-note -> cut-scope -> cut-model -> note-icon.
+    const longBase = {
+      noteText: "Harbour quarterly summary",
+      noteWidth: 210,
+      scopeText: "Maritime Logistics and Port Operations R",
+      scopeTail: "eview 2026",
+      scopeWidth: 340,
+      scopeNameWidth: 240,
       scopeFixed: false,
       agentName: 80,
-      modelName: 76,
+      modelText: "gemini-4-neon",
+      modelNameWidth: 104,
       mode: 88,
     };
-    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 700 })).fit).toBe("full");
-    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 610 })).fit).toBe("agent-mark");
-    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 550 })).fit).toBe("cut-model");
-    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 480 })).fit).toBe("cut-scope");
-    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 380 })).fit).toBe("cut-note");
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 920 })).fit).toBe("full");
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 780 })).fit).toBe("agent-mark");
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 700 })).fit).toBe("cut-note");
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 560 })).fit).toBe("cut-scope");
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 440 })).fit).toBe("cut-model");
+    const iconStep = computeNoteAskUnderFit(mockRow({ ...longBase, avail: 370 }));
+    expect(iconStep.fit).toBe("note-icon");
+    expect(iconStep.noteMinPx).toBeGreaterThan(39);
+    expect(iconStep.scopeMinPx).toBeGreaterThan(100);
+    expect(iconStep.modelMinPx).toBeGreaterThan(40);
 
-    // Fixed scope ("All Documents · 1 Folder left out"): never enters cut-scope; skips to cut-note only after model hits min.
+    // 98-char Note title with no scope chip and Sonnet 5.5 (main's e2e/noteAsk.spec.ts:401):
+    // Note cuts down to its floor first while Sonnet 5.5 stays whole at 1440 and 900.
+    const longTitleNoScope = {
+      noteText:
+        "Harbour interviews: what the pilots, the deckhands and the commuters said about the 07:40 crossing",
+      noteWidth: 610,
+      agentName: 80,
+      modelText: "Sonnet 5.5",
+      modelNameWidth: 74,
+      modelButton: true,
+      mode: 88,
+    };
+    expect(computeNoteAskUnderFit(mockRow({ ...longTitleNoScope, avail: 656 })).fit).toBe(
+      "cut-note",
+    );
+    expect(computeNoteAskUnderFit(mockRow({ ...longTitleNoScope, avail: 520 })).fit).toBe(
+      "cut-note",
+    );
+
+    // Folder name <= 12 letters ("Project A", 9 chars) stays whole: skips cut-scope cleanly.
+    const shortFolder = {
+      noteText: "Quarterly Maritime Operations and Berth Allocation Review Notes",
+      noteWidth: 420,
+      scopeText: "Project A",
+      scopeWidth: 104,
+      scopeNameWidth: 64,
+      scopeFixed: false,
+      agentName: 80,
+      modelText: "Sonnet 5.5",
+      modelNameWidth: 74,
+      mode: 88,
+    };
+    expect(computeNoteAskUnderFit(mockRow({ ...shortFolder, avail: 500 })).fit).toBe("cut-note");
+    const shortFolderTight = computeNoteAskUnderFit(mockRow({ ...shortFolder, avail: 380 }));
+    expect(shortFolderTight.fit).toBe("cut-model");
+    expect(shortFolderTight.scopeMinPx).toBe(104);
+    expect(computeNoteAskUnderFit(mockRow({ ...shortFolder, avail: 345 })).fit).toBe("note-icon");
+
+    // Fixed scope ("All Documents · 1 Folder left out"): skips cut-scope, cuts note -> model -> note-icon.
     const fixedBase = {
-      note: 120,
-      scope: 226,
+      noteText: "Top level note",
+      noteWidth: 132,
+      scopeText: "All Documents · 1 Folder left out",
+      scopeWidth: 257,
       scopeFixed: true,
       agentName: 80,
-      modelName: 76,
+      modelText: "Sonnet 5.5",
+      modelNameWidth: 74,
       mode: 88,
     };
-    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 654 })).fit).toBe("full");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 680 })).fit).toBe("full");
     expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 600 })).fit).toBe("agent-mark");
-    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 525 })).fit).toBe("cut-model");
-    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 480 })).fit).toBe("cut-note");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 565 })).fit).toBe("cut-note");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 545 })).fit).toBe("cut-model");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 520 })).fit).toBe("note-icon");
+
+    // zh-CN Note and Folder names compute floors in CJK character units, not ASCII pixels.
+    const zhRow = computeNoteAskUnderFit(
+      mockRow({
+        avail: 535,
+        noteText: "港口季度运营会议纪要与排班汇总",
+        noteWidth: 235,
+        scopeText: "海事物流与港口运营年",
+        scopeTail: "度复盘报告",
+        scopeWidth: 235,
+        scopeNameWidth: 130,
+        agentName: 80,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        mode: 62,
+      }),
+    );
+    expect(zhRow.fit).toBe("cut-scope");
+    // 8 CJK chars out of 15 + ellipsis is roughly 60% of the Note name width + 39px chrome.
+    expect(zhRow.noteMinPx).toBeGreaterThan(130);
+    // 6 CJK chars out of 10 + ellipsis + 105px chrome (icon, 5-char tail, ×).
+    expect(zhRow.scopeMinPx).toBeGreaterThan(175);
+
+    // Working-in chip bypasses data-fit so main's model-first exception (e2e/app.ts:3274) stands.
+    expect(
+      computeNoteAskUnderFit(mockRow({ ...longTitleNoScope, avail: 420, working: true })).fit,
+    ).toBeNull();
   });
 });

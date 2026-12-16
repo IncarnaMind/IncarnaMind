@@ -69,12 +69,13 @@ const serverOf = () => {
   return JSON.parse(readFileSync(args[at + 1] ?? "", "utf8")).mcpServers.incarnamind;
 };
 
+const DRIVER_MODEL = process.env.INCARNAMIND_DRIVER_MODEL || "claude-sonnet-5-5";
 const MODELS = [
   {
     value: "default",
-    resolvedModel: "claude-sonnet-5-5",
+    resolvedModel: DRIVER_MODEL,
     displayName: "Default (recommended)",
-    description: "Sonnet 5.5 · Best for everyday tasks",
+    description: `${DRIVER_MODEL} · Best for everyday tasks`,
   },
 ];
 
@@ -222,7 +223,7 @@ async function runTurn(message) {
     say({
       type: "system",
       subtype: "init",
-      model: "claude-sonnet-5-5",
+      model: DRIVER_MODEL,
       session_id: `stress-${key}`,
       permissionMode: permission,
       tools: [],
@@ -245,7 +246,7 @@ async function runTurn(message) {
     say({
       type: "system",
       subtype: "init",
-      model: "claude-sonnet-5-5",
+      model: DRIVER_MODEL,
       session_id: `stress-${key}`,
       permissionMode: permission,
       tools: [],
@@ -263,7 +264,7 @@ async function runTurn(message) {
     say({
       type: "system",
       subtype: "init",
-      model: "claude-sonnet-5-5",
+      model: DRIVER_MODEL,
       session_id: `stress-${key}`,
       permissionMode: permission,
       tools: [],
@@ -287,7 +288,7 @@ async function runTurn(message) {
   say({
     type: "system",
     subtype: "init",
-    model: "claude-sonnet-5-5",
+    model: DRIVER_MODEL,
     session_id: `stress-${key}`,
     permissionMode: permission,
     tools: tools.map((t) => `mcp__incarnamind__${t.name}`),
