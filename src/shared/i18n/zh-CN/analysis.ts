@@ -23,6 +23,7 @@ export const messages = {
   "analysis.python.failure.load": "无法在这台电脑上启动",
   "analysis.table.more": "数据分析中还有 {count} 行。",
   "analysis.table.more.one": "数据分析中还有 1 行。",
+  "analysis.unavailable.busy": "无法运行数据分析：Python 正在处理其他分析，请稍后再试。",
   "analysis.unavailable.missing": "无法运行数据分析：缺少部分文件。请重新安装 IncarnaMind。",
   "analysis.unavailable.noSandbox": "沙盒已关闭，无法运行数据分析",
   "analysis.unavailable.noSandbox.fix": "如何解决",
