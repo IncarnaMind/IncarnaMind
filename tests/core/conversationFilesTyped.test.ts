@@ -3,56 +3,14 @@
  * doesn't wait for them: when it starts, what a Send then does, and what removes them.
  */
 
-import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CONVERSATION_FILES_IDLE_MS } from "../../src/core/agents/conversationFilesAdapter";
-import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
-import { setMindScope } from "../../src/shared/mindScope";
-import { ended, startConversationFilesCore } from "../helpers/conversationFilesCore";
-import { buildSyntheticLibrary, changeDocumentText } from "../helpers/conversationFilesScale";
-import { createTempDataFolder } from "../helpers/core";
-import { connectToMind } from "../helpers/mindClient";
-
-/** Six Documents in two Folders: the even ones in the first, named Report-n; the odd in the second. */
-async function typedNote() {
-  const env = await startConversationFilesCore();
-  const library = await buildSyntheticLibrary(
-    env.core,
-    env.dataDir,
-    await createTempDataFolder(),
-    6,
-    2,
-  );
-  const mind = await env.core.createMind({ title: "Typed Note" });
-  const [first, second] = library.folderIds;
-  if (!first || !second) throw new Error("Expected two Folders");
-  const scopeTo = async (folderId: string) => {
-    const client = await connectToMind(env.core, mind.id);
-    setMindScope(client.doc, { folderIds: [folderId], documentIds: [], tagIds: [] });
-    await client.settled();
-    client.doc.destroy();
-  };
-  /** The conversation folders that hold a laid-out index. */
-  const laidOut = async () =>
-    (await readdir(env.conversationsDir)).filter((name) =>
-      existsSync(join(env.conversationsDir, name, CONVERSATION_INDEX_REL)),
-    );
-  const indexOf = (conversationId: string) =>
-    readFile(join(env.conversationsDir, conversationId, CONVERSATION_INDEX_REL), "utf8");
-  const send = async (words: string) => {
-    const start = await env.core.askInNote({ mindId: mind.id, words });
-    expect((await ended(env.core, start, env.events)).state).toBe("landed");
-    if (start.kind !== "started") throw new Error(`Expected a started request, got ${start.kind}`);
-    return start.conversationId;
-  };
-  return { ...env, library, mind, folders: [first, second], scopeTo, laidOut, indexOf, send };
-}
+import { ended, startTypedNote } from "../helpers/conversationFilesCore";
+import { changeDocumentText } from "../helpers/conversationFilesScale";
 
 describe("conversation files laid out as the User types (#4392)", { timeout: 60_000 }, () => {
   it("1. the first character typed lays out the files for the scope the box shows, starting no program", async () => {
-    const env = await typedNote();
+    const env = await startTypedNote();
     await env.scopeTo(env.folders[0] ?? "");
 
     await env.core.typedInNote({ mindId: env.mind.id });
@@ -69,7 +27,7 @@ describe("conversation files laid out as the User types (#4392)", { timeout: 60_
   });
 
   it("1. nothing is laid out while the program may not read the Note's Documents", async () => {
-    const env = await typedNote();
+    const env = await startTypedNote();
     await env.core.revokeConsent("hosted-agents", `agent:${env.pairing.id}`);
 
     await env.core.typedInNote({ mindId: env.mind.id });
@@ -79,7 +37,7 @@ describe("conversation files laid out as the User types (#4392)", { timeout: 60_
   });
 
   it("2. a Send waits for the layout in flight and doesn't lay out again", async () => {
-    const env = await typedNote();
+    const env = await startTypedNote();
     const held = Promise.withResolvers<void>();
     const reached = Promise.withResolvers<void>();
     env.hooks.beforeSync = async () => {
@@ -103,7 +61,7 @@ describe("conversation files laid out as the User types (#4392)", { timeout: 60_
   });
 
   it("2. a layout finished while typing counts for the Send until something in its scope changes", async () => {
-    const env = await typedNote();
+    const env = await startTypedNote();
     await env.core.typedInNote({ mindId: env.mind.id });
     const conversationId = await env.send("Nothing changed since typing.");
     expect(env.counts.syncs).toBe(1);
@@ -125,7 +83,7 @@ describe("conversation files laid out as the User types (#4392)", { timeout: 60_
   });
 
   it("3. changing the scope while typing lays out the new scope, and the Send keeps it", async () => {
-    const env = await typedNote();
+    const env = await startTypedNote();
     await env.scopeTo(env.folders[0] ?? "");
     await env.core.typedInNote({ mindId: env.mind.id });
 
@@ -140,19 +98,19 @@ describe("conversation files laid out as the User types (#4392)", { timeout: 60_
   });
 
   it("4. consent taken back, Local mode and deleting the Note remove the files typing laid out", async () => {
-    const revoked = await typedNote();
+    const revoked = await startTypedNote();
     await revoked.core.typedInNote({ mindId: revoked.mind.id });
     expect(await revoked.laidOut()).toHaveLength(1);
     await revoked.core.revokeConsent("hosted-agents", `agent:${revoked.pairing.id}`);
     await vi.waitFor(async () => expect(await revoked.laidOut()).toEqual([]), { timeout: 10_000 });
 
-    const local = await typedNote();
+    const local = await startTypedNote();
     await local.core.typedInNote({ mindId: local.mind.id });
     expect(await local.laidOut()).toHaveLength(1);
     await local.core.setLocalOnly(true);
     await vi.waitFor(async () => expect(await local.laidOut()).toEqual([]), { timeout: 10_000 });
 
-    const deleted = await typedNote();
+    const deleted = await startTypedNote();
     await deleted.core.typedInNote({ mindId: deleted.mind.id });
     expect(await deleted.laidOut()).toHaveLength(1);
     await deleted.core.deleteMind(deleted.mind.id);
@@ -160,7 +118,7 @@ describe("conversation files laid out as the User types (#4392)", { timeout: 60_
   });
 
   it("4. a Document deleted after typing is gone from the files the Send gives", async () => {
-    const env = await typedNote();
+    const env = await startTypedNote();
     await env.core.typedInNote({ mindId: env.mind.id });
     const [typedId] = await env.laidOut();
     expect(await env.indexOf(typedId ?? "")).toContain("Report-0");
@@ -174,7 +132,7 @@ describe("conversation files laid out as the User types (#4392)", { timeout: 60_
   });
 
   it("5. typed and never sent, the files stay until the idle removal takes them", async () => {
-    const env = await typedNote();
+    const env = await startTypedNote();
     await env.core.typedInNote({ mindId: env.mind.id });
     const idle = { idleMs: CONVERSATION_FILES_IDLE_MS };
 
@@ -185,7 +143,7 @@ describe("conversation files laid out as the User types (#4392)", { timeout: 60_
   });
 
   it("6. a request that wasn't typed in the box lays out at its Send, as before", async () => {
-    const env = await typedNote();
+    const env = await startTypedNote();
     expect(env.counts.syncs).toBe(0);
 
     const conversationId = await env.send("Write notes from this.");

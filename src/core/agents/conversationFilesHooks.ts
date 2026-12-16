@@ -7,57 +7,19 @@ import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
   type ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
+import { clearManySettled } from "./conversationFilesClearMany";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
 import type {
   ConversationFilesCleaner,
   ConversationFilesTurnHooks,
 } from "./conversationFilesReply";
+import { removeTypedOnlyAtStart } from "./conversationFilesRestart";
 import {
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
 
-export const CLEAR_CONCURRENCY = 8;
-
-/** Runs `clearOne` with bounded concurrency, never stopping on failure and reporting every failed id. */
-export async function clearManyCollectingFailures(
-  conversationIds: readonly string[],
-  clearOne: (id: string) => Promise<void>,
-  concurrency = CLEAR_CONCURRENCY,
-): Promise<{ readonly failedIds: string[]; readonly errors: unknown[] }> {
-  const failedIds: string[] = [];
-  const errors: unknown[] = [];
-  if (conversationIds.length === 0) return { failedIds, errors };
-  let cursor = 0;
-  const workerCount = Math.min(Math.max(1, concurrency), conversationIds.length);
-  const runWorker = async () => {
-    while (cursor < conversationIds.length) {
-      const id = conversationIds[cursor];
-      cursor += 1;
-      if (id === undefined) continue;
-      try {
-        await clearOne(id);
-      } catch (error) {
-        failedIds.push(id);
-        errors.push(error);
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-  return { failedIds, errors };
-}
-
-export async function clearManySettled(
-  conversationIds: readonly string[],
-  clearOne: (id: string) => Promise<void>,
-  concurrency = CLEAR_CONCURRENCY,
-): Promise<void> {
-  const { errors } = await clearManyCollectingFailures(conversationIds, clearOne, concurrency);
-  if (errors.length === 1) throw errors[0];
-  if (errors.length > 1) {
-    throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
-  }
-}
+export { CLEAR_CONCURRENCY } from "./conversationFilesClearMany";
 
 const canonicalScopeKey = (scope: SearchScope): string =>
   `${[...scope.folderIds].sort().join(",")}|${[...scope.documentIds].sort().join(",")}|${[...scope.tagIds].sort().join(",")}`;
@@ -244,11 +206,16 @@ export function createCoreConversationFilesHooks(deps: {
         log: deps.adapters.log,
       })
     : null;
+  if (sync && store && !deps.lifetime?.aborted) {
+    const clearMany = sync.clearMany;
+    void removeTypedOnlyAtStart({ store, db: deps.db, clearMany, log: deps.adapters.log });
+  }
   return {
     prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) =>
       sync ? sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed) : null,
-    warm: (conversationId, pairingId, mindId) =>
-      sync ? sync.warm(conversationId, pairingId, mindId) : Promise.resolve(),
+    warm: (conversationId, pairingId, mindId, allowed) =>
+      sync ? sync.warm(conversationId, pairingId, mindId, undefined, allowed) : Promise.resolve(),
+    owned: () => sync?.owned() ?? [],
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,

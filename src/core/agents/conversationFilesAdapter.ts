@@ -68,6 +68,10 @@ export interface ConversationFilesAdapter {
   clearAll(): Promise<void>;
   markPendingClear?(conversationKey: string): Promise<void>;
   evict?(options: ConversationFilesEvictOptions): Promise<number>;
+  /** Marks a conversation's files used now, when a Send uses them without a new layout. */
+  touch?(conversationKey: string, nowMs: number): Promise<void>;
+  /** The conversations with files recorded on disk, from this launch or an earlier one. */
+  recorded?(): Promise<readonly string[]>;
 }
 
 /**

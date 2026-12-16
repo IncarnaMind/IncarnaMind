@@ -1,42 +1,65 @@
-import { mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
+import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { setMindScope } from "../../src/shared/mindScope";
 import { buildAgentShim, startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
-import { blockedProbe } from "./conversationFilesScale";
+import { blockedProbe, buildSyntheticLibrary } from "./conversationFilesScale";
 import { createTempDataFolder } from "./core";
+import { connectToMind } from "./mindClient";
 
 /**
  * A core with conversation files on, a connected program whose consent is given, and a store on
  * a temporary folder that counts its layouts and the Document texts they read; the program
- * records when a request reaches it.
+ * records when a request reaches it. Given the folders of one already started, it starts again
+ * on them, as after a restart.
  */
-export async function startConversationFilesCore() {
+export async function startConversationFilesCore(
+  reopen: { dataDir?: string; conversationsDir?: string; stateFile?: string } = {},
+) {
   await buildAgentShim();
   // Not resolved: on Windows runners tmpdir() is the short 8.3 path the home guard allows.
-  const conversationsDir = await createTempDataFolder();
+  const conversationsDir = reopen.conversationsDir ?? (await createTempDataFolder());
   const folderOf = async (key: string) => {
     const dir = join(conversationsDir, key);
     await mkdir(dir, { recursive: true });
+    await hooks.inSync?.();
     return dir;
   };
   const probe = blockedProbe();
   const timing = { startedAt: 0, readyMs: 0, blockedMs: 0 };
   const counts = { reads: 0, syncs: 0, runs: 0 };
-  /** Runs as each layout reaches the disk, before it writes: a test holds a layout here. */
-  const hooks: { beforeSync?: () => Promise<void> } = {};
+  /**
+   * `beforeSync` runs as each layout reaches the store, before it writes, and `inSync` as the
+   * store finds the folder; `installed` as the program's install is checked; `onRun` as the
+   * program is started; `onClearAll` as every conversation's files are cleared: a test holds a
+   * step there, or looks at the folder.
+   */
+  const hooks: {
+    installed?: () => Promise<void>;
+    beforeSync?: () => Promise<void>;
+    inSync?: () => Promise<void>;
+    onRun?: () => void;
+    onClearAll?: () => void;
+  } = {};
   const runner: OwnAiRunner = {
-    installed: async () => true,
+    installed: async () => {
+      await hooks.installed?.();
+      return true;
+    },
     status: async () => ({ kind: "ready" }),
     choosesModes: () => true,
     folder: folderOf,
     purge: async () => true,
     async run(request) {
       counts.runs += 1;
+      hooks.onRun?.();
       timing.readyMs = performance.now() - timing.startedAt;
       timing.blockedMs = probe.stopMs();
       request.started?.();
@@ -46,6 +69,7 @@ export async function startConversationFilesCore() {
   const base = createConversationFilesStore({
     folderOf,
     conversationsRoot: () => conversationsDir,
+    ...(reopen.stateFile && { stateFile: reopen.stateFile }),
   });
   const store: ConversationFilesAdapter = {
     ...base,
@@ -61,11 +85,15 @@ export async function startConversationFilesCore() {
       }));
       return base.sync(key, counted, renderIndex, dir, nowMs);
     },
+    clearAll() {
+      hooks.onClearAll?.();
+      return base.clearAll();
+    },
   };
   const { core, dataDir } = await startAgentsCore(
     checkingModel({}),
     { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
-    { modelSetUp: false },
+    { modelSetUp: false, ...(reopen.dataDir && { dataDir: reopen.dataDir }) },
   );
   core.on("consent.requested", (request) => {
     void core.respondToConsent(request.requestId, true);
@@ -73,12 +101,16 @@ export async function startConversationFilesCore() {
   await core.setAgentsEnabled(true);
   const events: NoteTurnEvent[] = [];
   core.on("agents.noteTurn", (event) => events.push(event));
-  const { pairing } = await core.connectAgent({
-    name: "Agent",
-    client: "claude-code",
-    folderIds: [ALL_SHARED_ID],
-    propose: true,
-  });
+  const pairing =
+    (await core.getAgents()).pairings[0] ??
+    (
+      await core.connectAgent({
+        name: "Agent",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      })
+    ).pairing;
   return { core, dataDir, conversationsDir, events, pairing, probe, timing, counts, hooks, store };
 }
 
@@ -104,4 +136,42 @@ export function ended(
       resolve(event);
     });
   });
+}
+
+/** Six Documents in two Folders: the even ones in the first, named Report-n; the odd in the second. */
+export async function startTypedNote(
+  reopen: Parameters<typeof startConversationFilesCore>[0] = {},
+) {
+  const env = await startConversationFilesCore(reopen);
+  const library = await buildSyntheticLibrary(
+    env.core,
+    env.dataDir,
+    await createTempDataFolder(),
+    6,
+    2,
+  );
+  const mind = await env.core.createMind({ title: "Typed Note" });
+  const [first, second] = library.folderIds;
+  if (!first || !second) throw new Error("Expected two Folders");
+  const scopeTo = async (folderId: string) => {
+    const client = await connectToMind(env.core, mind.id);
+    setMindScope(client.doc, { folderIds: [folderId], documentIds: [], tagIds: [] });
+    await client.settled();
+    client.doc.destroy();
+  };
+  /** The conversation folders that hold a laid-out index. */
+  const laidOut = async () =>
+    (await readdir(env.conversationsDir)).filter((name) =>
+      existsSync(join(env.conversationsDir, name, CONVERSATION_INDEX_REL)),
+    );
+  const indexOf = (conversationId: string) =>
+    readFile(join(env.conversationsDir, conversationId, CONVERSATION_INDEX_REL), "utf8");
+  const send = async (words: string) => {
+    const start = await env.core.askInNote({ mindId: mind.id, words });
+    const end = await ended(env.core, start, env.events);
+    if (end.state !== "landed") throw new Error(`Expected the request to land, got ${end.state}`);
+    if (start.kind !== "started") throw new Error(`Expected a started request, got ${start.kind}`);
+    return start.conversationId;
+  };
+  return { ...env, library, mind, folders: [first, second], scopeTo, laidOut, indexOf, send };
 }

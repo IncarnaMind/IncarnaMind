@@ -77,7 +77,9 @@ export async function prepareTurnFiles(
   if (!filesHooks) return {};
   try {
     const prepared = await filesHooks.prepare(conversationId, pairingId, mindId, scope);
-    return { libraryDir: prepared?.libraryDir, filesUnavailable: false };
+    // Nothing usable is on disk: the program is not pointed at a folder that isn't there (#4392).
+    if (!prepared) return { filesUnavailable: true };
+    return { libraryDir: prepared.libraryDir, filesUnavailable: false };
   } catch (error) {
     log.warn("agents.ownAiConversation.filesPrepareFailed", {
       error: error instanceof Error ? error.name : "unknown",

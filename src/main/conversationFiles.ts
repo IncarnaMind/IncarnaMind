@@ -27,6 +27,7 @@ import {
 } from "./conversationFilesEvict";
 import { ensureOwnerDir, pruneUnexpected } from "./conversationFilesIo";
 import { syncListings } from "./conversationFilesListings";
+import { recordedInside, touchRecorded } from "./conversationFilesRecorded";
 import {
   clearAllConversationFolders,
   evictOneConversationKey,
@@ -271,6 +272,11 @@ export function createConversationFilesStore(
     clearAll() {
       return clearAllConversationFolders(clearDeps, bump, enqueue);
     },
+
+    touch: (conversationKey: string, nowMs: number) =>
+      enqueue(conversationKey, () => touchRecorded(state, conversationKey, nowMs)),
+
+    recorded: async () => recordedInside(state, await currentRoot()),
 
     evict(evictOptions: ConversationFilesEvictOptions): Promise<number> {
       const evictDeps = { ...clearDeps, bump };
