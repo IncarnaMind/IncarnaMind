@@ -26,13 +26,17 @@ import { findQuoteInPieces, type TextRange } from "../../../shared/quoteMatch";
 import { useViewerHandle, ViewerTabContext } from "../commands/handles";
 import { ChatLineIcon } from "../components/icons";
 import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/OutlinePanel";
-import { core, files } from "../core";
-import { translateNow, useT } from "../i18n";
+import { core } from "../core";
+import { useT } from "../i18n";
 import { useNoAiConnected } from "../ownAiPanel";
-import { preparePicture } from "../pictureFile";
 import { openDocumentPicture, pictureClickHandlers } from "../pictureViewer";
 import { useAppStore, type ViewerTarget } from "../store";
-import { visiblePartOf } from "./captureRect";
+import {
+  asCaptureError,
+  captureVisiblePicture,
+  createSerialQueue,
+  visibleSlideCapture,
+} from "./captureRect";
 import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileStates } from "./FileStates";
@@ -357,85 +361,69 @@ function Slides({
     return number;
   }, [slides]);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const askQueue = useRef(createSerialQueue());
+
   /**
    * Asks about a whole slide (#118): its own text as the quote, cited to the slide; a slide with
    * no text is its picture, cited to the slide, and that Citation can't be checked.
    */
   const askSlide = useCallback(
-    async (number: number) => {
-      const unit = loaded.deck.units.find((each) => each.page === number);
-      const text = unit?.text ?? "";
-      try {
-        let picture: AskedPictureData | undefined;
-        let area = { x: 0, y: 0, width: 1, height: 1 };
-        if (text.trim() === "") {
-          const element = slideElements.current.get(number);
-          if (!element) throw new Error(translateNow("viewer.area.outOfView"));
-          const sheet = element.querySelector<HTMLElement>(".viewer-deck-sheet");
-          if (!sheet) throw new Error(translateNow("viewer.area.outOfView"));
-          const visible = visiblePartOf(sheet);
-          if (visible.width < 8 || visible.height < 8) {
-            throw new Error(translateNow("viewer.area.outOfView"));
+    (number: number) =>
+      askQueue.current(async () => {
+        if (!mounted.current) return;
+        const unit = loaded.deck.units.find((each) => each.page === number);
+        const text = unit?.text ?? "";
+        try {
+          let picture: AskedPictureData | undefined;
+          let area = { x: 0, y: 0, width: 1, height: 1 };
+          if (text.trim() === "") {
+            const element = slideElements.current.get(number);
+            const { visible, area: measuredArea } = visibleSlideCapture(element);
+            area = measuredArea;
+            // The slide's drawing, not its frame: the number, its shadow and the hover button stay out.
+            const ask = element?.querySelector<HTMLElement>('[data-testid="viewer-slide-ask"]');
+            const was = ask?.style.visibility ?? "";
+            if (ask) ask.style.visibility = "hidden";
+            try {
+              // Main-side capture waits for Chromium to redraw and present this hidden state (#1741).
+              picture = await captureVisiblePicture(visible);
+            } catch (error) {
+              throw asCaptureError(error);
+            } finally {
+              if (ask) ask.style.visibility = was;
+            }
           }
-          const box = element.getBoundingClientRect();
-          area = {
-            x: (visible.left - box.left) / Math.max(1, box.width),
-            y: (visible.top - box.top) / Math.max(1, box.height),
-            width: visible.width / Math.max(1, box.width),
-            height: visible.height / Math.max(1, box.height),
-          };
-          // The slide's drawing, not its frame: the number, its shadow and the hover button stay out.
-          const ask = element.querySelector<HTMLElement>('[data-testid="viewer-slide-ask"]');
-          const was = ask?.style.visibility ?? "";
-          if (ask) ask.style.visibility = "hidden";
-          try {
-            // Let the hidden button be painted before the picture is taken, as the area path waits.
-            await new Promise<void>((done) =>
-              requestAnimationFrame(() => requestAnimationFrame(() => done())),
-            );
-            const bytes = await files.captureArea({
-              x: visible.left,
-              y: visible.top,
-              width: visible.width,
-              height: visible.height,
-            });
-            const buffer = new ArrayBuffer(bytes.byteLength);
-            new Uint8Array(buffer).set(bytes);
-            const prepared = await preparePicture(new Blob([buffer], { type: "image/png" }));
-            if ("problem" in prepared) throw new Error(translateNow("viewer.area.failed"));
-            picture = {
-              src: prepared.picture.src,
-              width: prepared.picture.width,
-              height: prepared.picture.height,
-            };
-          } catch (error) {
-            throw new Error(translateNow("viewer.area.failed"), { cause: error });
-          } finally {
-            if (ask) ask.style.visibility = was;
-          }
+          if (!mounted.current) return;
+          const cited = await core.citeSelection({
+            documentId: document.id,
+            parts: text.trim() === "" ? [] : [{ unit: number, text }],
+            unit: number,
+            ...(text.trim() === "" && { area }),
+          });
+          if (!mounted.current) return;
+          putQuoteInComposer({
+            documentId: document.id,
+            documentName: document.name,
+            quote: cited.quote,
+            pageFrom: cited.pageFrom,
+            pageTo: cited.pageTo,
+            location: withoutArea(cited.location),
+            pick: "slide",
+            picture,
+            check: cited.check,
+            checkReason: cited.checkReason,
+          });
+        } catch (error) {
+          if (mounted.current) useAppStore.getState().reportError(error);
         }
-        const cited = await core.citeSelection({
-          documentId: document.id,
-          parts: text.trim() === "" ? [] : [{ unit: number, text }],
-          unit: number,
-          ...(text.trim() === "" && { area }),
-        });
-        putQuoteInComposer({
-          documentId: document.id,
-          documentName: document.name,
-          quote: cited.quote,
-          pageFrom: cited.pageFrom,
-          pageTo: cited.pageTo,
-          location: withoutArea(cited.location),
-          pick: "slide",
-          picture,
-          check: cited.check,
-          checkReason: cited.checkReason,
-        });
-      } catch (error) {
-        useAppStore.getState().reportError(error);
-      }
-    },
+      }),
     [document, loaded.deck.units],
   );
   const slideActions = useMemo<{ ask?: () => void }>(

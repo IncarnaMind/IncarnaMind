@@ -44,8 +44,9 @@ import {
   questionOf,
   refusalOf,
 } from "./codexAsks";
+import { codexCommandActionsOf } from "./codexCommandActions";
 import { createCodexDeliveryTracker } from "./codexDelivery";
-import { createCodexStepPreviews } from "./codexStepPreviews";
+import { createCodexOwnSteps, createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
@@ -240,7 +241,7 @@ export async function runCodexConversation(
     return true;
   };
   // Codex's own steps going, by their item's id, and its file changes, which its question names.
-  const ownSteps = new Map<string, NoteAction>();
+  const ownSteps = createCodexOwnSteps(progress);
   const startedItems = new Set<string>();
   const fileItems = new Map<string, Record<string, unknown>>();
   // When each began: one whose end never comes stops keeping the run from stalling (STEP_MS).
@@ -479,14 +480,9 @@ export async function runCodexConversation(
           ourTools.delete(step);
           progress?.({ kind: "tool", name: refusedOurTool, id: step, done: true, failed: true });
         } else {
-          progress?.({
-            kind: "own",
-            id: step,
-            action: ownSteps.get(step) ?? {
-              kind: "other",
-              value: text(meta.tool_name) || text(params.reason) || method,
-            },
-            state: "refused",
+          ownSteps.refuse(step, {
+            kind: "other",
+            value: text(meta.tool_name) || text(params.reason) || method,
           });
         }
       }
@@ -495,20 +491,22 @@ export async function runCodexConversation(
     const waiting = new AbortController();
     questions.set(id, waiting);
     const { answer, ...asked } = question;
-    const finishRefusedOurTool = () => {
+    const finishRefusedStep = () => {
       const step = text(params.itemId);
       if (step === "") return;
+      ownSteps.forgetMapped(step);
       const toolName = ourTools.get(step);
       if (toolName === undefined) return;
       ourTools.delete(step);
       progress?.({ kind: "tool", name: toolName, id: step, done: true, failed: true });
     };
+    if (asked.step !== null) ownSteps.dropProvisional(asked.step);
     own
       .ask(asked, waiting.signal)
       .then(
         (given) => {
           if (questions.get(id) === waiting && !waiting.signal.aborted) {
-            if (given === "deny") finishRefusedOurTool();
+            if (given === "deny") finishRefusedStep();
             const answered = answer(given);
             if (answered.decision === "cancel") cancelled = true;
             writer.respond(id, answered);
@@ -521,7 +519,7 @@ export async function runCodexConversation(
             "A question of Codex's couldn't wait on the User, so it was refused:",
             error instanceof Error ? error.name : "unknown",
           );
-          finishRefusedOurTool();
+          finishRefusedStep();
           const refused = answer("deny");
           if (refused.decision === "cancel") cancelled = true;
           writer.respond(id, refused);
@@ -539,6 +537,22 @@ export async function runCodexConversation(
     return type === "mcpToolCall"
       ? `${type}\u0000${text(item.server)}\u0000${id}`
       : `${type}\u0000${id}`;
+  };
+
+  const actionsForItem = (
+    item: Record<string, unknown>,
+  ): { actions: NoteAction[]; mapped: boolean; search?: true } => {
+    if (run.filesMode === true && item.type === "commandExecution") {
+      const mapped = codexCommandActionsOf(item, places);
+      if (mapped)
+        return {
+          actions: mapped.actions,
+          mapped: true,
+          ...(mapped.search && { search: true as const }),
+        };
+    }
+    const single = itemActionOf(item, places, asking.steering, SERVER);
+    return { actions: single ? [single] : [], mapped: false };
   };
 
   const itemStarted = (item: Record<string, unknown>) => {
@@ -593,17 +607,17 @@ export async function runCodexConversation(
       openCommands.add(id);
     }
     if (item.type === "fileChange") fileItems.set(id, item);
-    const action = itemActionOf(item, places, asking.steering, SERVER);
-    if (!action || id === "") {
+    const { actions, mapped, search } =
+      id === "" ? { actions: [], mapped: false, search: undefined } : actionsForItem(item);
+    if (actions.length === 0) {
       if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
         progress?.({ kind: "outside" });
       }
       return;
     }
     previews.finishThinking();
-    ownSteps.set(id, action);
     going.set(id, performance.now());
-    progress?.({ kind: "own", id, action, state: "going" });
+    ownSteps.start(id, actions, mapped, search);
   };
 
   const itemCompleted = (item: Record<string, unknown>) => {
@@ -668,28 +682,13 @@ export async function runCodexConversation(
         typeof item.exitCode === "number" &&
         item.exitCode !== 0);
     const output = previews.takeOutput(id, item);
-    const existing = ownSteps.get(id);
-    if (existing) {
-      ownSteps.delete(id);
-      progress?.({
-        kind: "own",
-        id,
-        action: existing,
-        state: failed ? "failed" : "done",
-        ...(output && { output }),
-      });
-      return;
-    }
+    if (ownSteps.finishExisting(id, failed, output)) return;
     if (wasStarted) return;
-    const action = itemActionOf(item, places, asking.steering, SERVER);
-    if (action && id !== "") {
-      progress?.({
-        kind: "own",
-        id,
-        action,
-        state: failed ? "failed" : "done",
-        ...(output && { output }),
-      });
+    const { actions, mapped, search } =
+      id === "" ? { actions: [], mapped: false, search: undefined } : actionsForItem(item);
+    if (mapped && item.status === "declined") return;
+    if (actions.length > 0) {
+      ownSteps.finishDirect(id, actions, failed, output, search);
     } else if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
       progress?.({ kind: "outside" });
     }
@@ -854,6 +853,7 @@ export async function runCodexConversation(
         }
         if (warm?.cachedModels && warm.cachedModels.length > 0) {
           progress?.({ kind: "models", models: [...warm.cachedModels] });
+          if (run.signal.aborted) return;
           openThread();
           return;
         }
@@ -861,6 +861,7 @@ export async function runCodexConversation(
           const listed = codexModelsOf(object(models.result));
           if (warm && listed.length > 0) warm.cachedModels = listed;
           if (listed.length > 0) progress?.({ kind: "models", models: listed });
+          if (run.signal.aborted) return undefined;
           openThread();
           return undefined;
         });

@@ -290,11 +290,13 @@ test("typing above while a photo is made small keeps it where it was pasted", as
       );
     });
 
-    // Typed meanwhile, above it: the word goes in at the start of "One.".
+    // Typed meanwhile, above it: the word goes in at the start of "One.", and continuing to type
+    // after the picture lands must not lose the caret to the paragraph under the picture (#1741).
     await editor.locator("p", { hasText: "One." }).click({ position: { x: 1, y: 8 } });
-    await window.keyboard.type("Early.");
+    await window.keyboard.type("Early.", { delay: 40 });
 
     await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+    await window.keyboard.type("Still.");
     // The picture stands at the end, where it was pasted, not where the ended Note now is... it was
     // asked for after "Two."; the line typed meanwhile is before it and moves nothing.
     const order = await editor.evaluate((element) =>
@@ -305,7 +307,7 @@ test("typing above while a photo is made small keeps it where it was pasted", as
           : (child.textContent ?? "").trim(),
       ),
     );
-    expect(order).toEqual(["Early.One.", "Two.", "PICTURE", ""]);
+    expect(order).toEqual(["Early.Still.One.", "Two.", "PICTURE", ""]);
     // The line typed meanwhile is there, and the picture is not before it.
     expect(order[0]).toContain("Early.");
   } finally {

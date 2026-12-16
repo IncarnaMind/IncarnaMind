@@ -10,10 +10,7 @@
 import type { CheckNumbering, CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
-  type AgentActivity,
   type AgentClientId,
-  type AgentHandedFileInfo,
-  type AgentSavedFile,
   type AgentToolName,
   ASKED_CHECK_MS,
   type AskedCheckEnd,
@@ -21,13 +18,12 @@ import {
   type NoteReadBatch,
   type NoteSelectionBlock,
 } from "../api";
-import type { CheckReportUsage } from "../ownAiUsage";
 import { isSealedCheckClient } from "./clients";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "./conversationFilesPrompt";
 import type { OwnAiNoteCheck } from "./ownRun";
-import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
+import type { RunCall } from "./runCallTypes";
 
-export { ASKED_CHECK_MS };
+export { ASKED_CHECK_MS, type RunCall };
 
 /** Why a repeated whole-call `report_check` refusal stopped a check (#3961). */
 export type CheckRefusalCause = NonNullable<AskedCheckEnd["cause"]>;
@@ -295,47 +291,9 @@ export interface CallHears {
   }): void;
   /** Live bounded-set read count when the turn has unread Documents in scope (#3977). */
   coverageStatus?(): { read: number; total: number } | null;
+  /** Reports `run_analysis` startup phase so the User sees Python starting while waiting (#4213). */
+  analysisPhase?(phase: "starting" | "running" | "still-starting"): void;
 }
-
-/** A call of a run, as its activity row records it, and any file it saved or handed over. */
-export type RunCall = Pick<
-  AgentActivity,
-  "summary" | "outcome" | "problem" | "writeProblem" | "count" | "effects" | "documentIds"
-> & {
-  tool: AgentToolName;
-  saved?: AgentSavedFile;
-  checkReport?: CheckReportUsage;
-  handed?: AgentHandedFileInfo;
-  readBatch?: NoteReadBatch;
-  /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
-  readCursor?: { next?: string; restart?: string };
-  nothingLeft?: true;
-  /** Exact Document coverage delivered by read Tools during this call (#3977). */
-  reads?: readonly RunCallRead[];
-  /** Confirmed Folder or Document list declared by the AI through this call (#3977). */
-  declared?: RunCallDeclaredScope;
-  /** True when a multi-purpose Tool (`run_analysis`, `list_minds`) actually touched Documents (#3977). */
-  touchedDocuments?: boolean;
-  /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
-  changeRequest?: string;
-  /** Earlier owned requests whose Proposals are still pending and now wait with this call. */
-  heldRequests?: { request: string; count: number }[];
-  changeCounts?: {
-    changed: number;
-    added: number;
-    removed: number;
-    tables: number;
-    tablesRemoved: number;
-  };
-  changeFilled?: true;
-  blockIds?: string[];
-  /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
-  canvasId?: string;
-  canvasVersion?: number;
-  /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
-  fileId?: string;
-  fileVersion?: number;
-};
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */
 export type AskedInFront = NoteChangeApplied;

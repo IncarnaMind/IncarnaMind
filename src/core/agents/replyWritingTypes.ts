@@ -61,6 +61,8 @@ export interface ReplyWritingPart {
 export interface ReplySegment {
   readonly kind: "prose" | "writing";
   text: string;
+  /** Optional stream part id of a prose segment so distinct parts with identical text stay separate (#4392). */
+  partId?: string | undefined;
   /** Distinct streamed said parts accumulated into this writing, in order (#4392). */
   parts?: ReplyWritingPart[];
   /** Notice and copy text kept in the reply when this writing could not be placed in the Note (#4392). */
@@ -100,6 +102,7 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
     control?: ReplyWritingLandControl,
   ) => Promise<ReplyWritingLandResult | null>;
   readonly replyBeforeStart: string;
+  readonly priorSegments: readonly string[];
   readonly seenToolIdsAtStart: ReadonlySet<string>;
   readonly seenOwnIdsAtStart: ReadonlySet<string>;
   readonly segment: ReplySegment;
@@ -154,6 +157,16 @@ export const isCleanWritingFinish = (
   end.stoppedAnswering !== true &&
   end.backgroundStopped !== true;
 
+/** Note-writing and Note-marking Tools that record `writeProblem: "newer-version"` on a newer schema (#4392). */
+export const NEWER_VERSION_WRITE_TOOLS: ReadonlySet<AgentToolName> = new Set([
+  "propose_changes",
+  "start_writing",
+  "check_mind",
+  "check_this_note",
+  "check_mind_yourself",
+  "report_check",
+]);
+
 /** Whether a failed call means the conversation's own Note was written by a newer IncarnaMind (#4392). */
 export function isNewerVersionWriteCall(
   call: {
@@ -165,7 +178,7 @@ export function isNewerVersionWriteCall(
 ): boolean {
   return (
     call.writeProblem === "newer-version" &&
-    (call.tool === "propose_changes" || call.tool === "start_writing") &&
+    NEWER_VERSION_WRITE_TOOLS.has(call.tool) &&
     call.effects.some((each) => each.scope.kind === "mind" && each.scope.mindId === mindId)
   );
 }

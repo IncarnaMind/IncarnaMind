@@ -1,9 +1,45 @@
 import type { OwnAiProgress } from "../adapters";
-import type { AgentToolName, NoteStep } from "../api";
+import type { AgentToolName, NoteDoing, NoteStep } from "../api";
+import type { ActiveCall } from "./ownAiTurnState";
 
 type CallStep = Extract<NoteStep, { kind: "call" }>;
 type ReasoningStep = Extract<NoteStep, { kind: "reasoning" }>;
 type OwnStep = Extract<NoteStep, { kind: "own" }>;
+
+/** Builds the `analysisPhase` callback for a `run_analysis` call in a Note conversation (#4213). */
+export function analysisPhaseHandler(
+  tool: AgentToolName,
+  active: ActiveCall,
+  step: CallStep,
+  update: () => void,
+): ((phase: "starting" | "running" | "still-starting") => void) | undefined {
+  if (tool !== "run_analysis") return undefined;
+  return (phase) => {
+    if (phase === "starting") {
+      active.startingPython = true;
+      step.startingPython = true;
+    } else {
+      delete active.startingPython;
+      delete step.startingPython;
+      if (phase === "still-starting") step.stillStarting = true;
+    }
+    update();
+  };
+}
+
+/** Builds the live `NoteDoing` entry for an active server call. */
+export function activeCallDoing(runningCall: ActiveCall, count: number): NoteDoing {
+  return {
+    kind: "call",
+    tool: runningCall.tool,
+    summary: runningCall.summary,
+    count,
+    ...(runningCall.documentIds &&
+      runningCall.documentIds.length > 0 && { documentIds: runningCall.documentIds }),
+    ...(runningCall.readBatch && { readBatch: runningCall.readBatch }),
+    ...(runningCall.startingPython && { startingPython: true as const }),
+  };
+}
 
 export function createNoteRunSteps() {
   const calls = new Map<string, { step: CallStep; steps: NoteStep[] }>();
@@ -11,6 +47,16 @@ export function createNoteRunSteps() {
   const runningOnServer = new WeakSet<CallStep>();
   const thoughts = new Map<string, ReasoningStep>();
   const titleOnly = new WeakSet<NoteStep>();
+  const startedAt = new WeakMap<NoteStep, number>();
+  const beginTiming = (step: NoteStep, reset = false) => {
+    if (reset || !startedAt.has(step)) startedAt.set(step, performance.now());
+  };
+  const endTiming = (step: NoteStep) => {
+    if (step.kind === "said" || step.kind === "reasoning" || step.durationMs !== undefined) return;
+    const from = startedAt.get(step);
+    if (from === undefined) return;
+    step.durationMs = Math.max(0, Math.round(performance.now() - from));
+  };
   const discardCall = (steps: NoteStep[], step: CallStep) => {
     const at = steps.indexOf(step);
     if (at !== -1) steps.splice(at, 1);
@@ -19,10 +65,15 @@ export function createNoteRunSteps() {
 
   return {
     discardCall,
+    beginTiming,
+    endTiming,
     /** What a call that has told only its title so far says of its row. */
     titled(step: OwnStep, progress: Extract<OwnAiProgress, { kind: "own" }>) {
       if (step.going && step.action.kind === "other") titleOnly.add(step);
-      if (progress.state !== "going") delete step.going;
+      if (progress.state !== "going") {
+        endTiming(step);
+        delete step.going;
+      }
       if (progress.state === "failed") step.failed = true;
       if (progress.output !== undefined) step.output = progress.output;
     },
@@ -61,6 +112,7 @@ export function createNoteRunSteps() {
             each.kind === "call" && each.tool === tool && each.id === undefined && !!each.going,
         ) ?? { kind: "call", tool, summary: "", going: true };
         if (step.id === undefined && !steps.includes(step)) steps.push(step);
+        beginTiming(step);
         step.id = id;
         calls.set(id, { step, steps });
       }
@@ -73,10 +125,12 @@ export function createNoteRunSteps() {
       );
       if (preview) {
         runningOnServer.add(preview);
+        beginTiming(preview);
         return preview;
       }
       const step: CallStep = { kind: "call", tool, summary: "", going: true };
       runningOnServer.add(step);
+      beginTiming(step);
       steps.push(step);
       return step;
     },
@@ -98,9 +152,16 @@ export function createNoteRunSteps() {
         candidates.find((each) => each.summary === "") ??
         (candidates.length === 1 ? candidates[0] : undefined);
       if (step) {
+        const stillStarting = step.stillStarting;
         delete step.documentIds;
         delete step.readBatch;
+        delete step.startingPython;
         Object.assign(step, result);
+        if (stillStarting) {
+          step.stillStarting = true;
+          delete step.done;
+        }
+        if (step.durationMs === undefined) endTiming(step);
         delete step.going;
         recorded.add(step);
       } else {
@@ -120,8 +181,20 @@ export function createNoteRunSteps() {
         return steps;
       }
       if (failed && step.done === undefined) step.done = false;
+      endTiming(step);
+      delete step.startingPython;
       delete step.going;
       return steps;
+    },
+    finishOwn(step: OwnStep, failed: boolean) {
+      const notRun =
+        step.by === "deny" ||
+        step.by === "refused" ||
+        step.by === "stopped" ||
+        step.by === "closed";
+      if (!notRun) endTiming(step);
+      delete step.going;
+      if (failed && !notRun) step.failed = true;
     },
     hasRecordedCall(steps: readonly NoteStep[], tool: AgentToolName) {
       return steps.some((step) => step.kind === "call" && step.tool === tool && recorded.has(step));
@@ -142,6 +215,8 @@ export function createNoteRunSteps() {
           delete step.going;
         }
         if ((step.kind === "call" || step.kind === "libraryIndex") && step.going) {
+          endTiming(step);
+          if (step.kind === "call") delete step.startingPython;
           if (as === "failed") {
             if (step.done === undefined) step.done = false;
           } else {
@@ -157,9 +232,18 @@ export function createNoteRunSteps() {
               step.by !== "stopped" &&
               step.by !== "closed"
             ) {
+              endTiming(step);
               step.failed = true;
             }
           } else {
+            if (
+              step.by !== "deny" &&
+              step.by !== "refused" &&
+              step.by !== "stopped" &&
+              step.by !== "closed"
+            ) {
+              endTiming(step);
+            }
             step.stopped = true;
           }
           delete step.going;

@@ -1,6 +1,7 @@
 export const messages = {
   "error.agent.askRequest": "That isn’t a request IncarnaMind can hand to your AI.",
   "error.agent.cantAsk": "That agent can’t read this note now.",
+  "error.agent.cantAskNamed": "{agent} can’t read this note now.",
   "error.agent.cantAskCanvas": "That agent can’t read this Canvas now.",
   "error.agent.cantAskDocument": "That agent can’t read this Document now.",
   "error.agent.cantOrganize":
@@ -14,6 +15,7 @@ export const messages = {
   "error.agent.nameTooLong": "An agent’s name can be at most {max} characters.",
   "error.agent.noFolders": "Choose at least one Folder for the agent to read.",
   "error.agent.notConnected": "That agent isn’t connected.",
+  "error.agent.notConnectedNamed": "{agent} isn’t connected.",
   "error.agent.proposeChoice": "Whether an agent may propose changes must be true or false.",
   "error.agent.selectionTooLong":
     "That’s more than your AI can be handed at once. Select fewer words and ask again.",

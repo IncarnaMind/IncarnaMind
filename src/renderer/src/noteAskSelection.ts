@@ -1,8 +1,48 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
-import type { NoteSelectionBlock } from "../../core/api";
+import type { NoteComposedRequest, NoteSelectionBlock } from "../../core/api";
+import { InvalidInputError } from "../../core/errors";
+import type { Language } from "../../core/language";
+import { translate } from "../../shared/i18n";
+import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { NODE_CHARACTER } from "../../shared/proposals";
 
+/** Whether typed words or a selected quote exceeds `MAX_NOTE_ASK_CHARS` (#822). */
+export const isNoteAskOverLimit = (typed: string, quote = ""): boolean =>
+  typed.length > MAX_NOTE_ASK_CHARS || quote.length > MAX_NOTE_ASK_CHARS;
+
+/** Reports `error.agent.selectionTooLong` and returns true when a selection exceeds `MAX_NOTE_ASK_CHARS` (#822). */
+export function refuseLongSelection(
+  text: string,
+  reportError: (error: unknown) => void,
+  byCodePoints = false,
+): boolean {
+  const length = byCodePoints ? [...text.trim()].length : text.length;
+  if (length <= MAX_NOTE_ASK_CHARS) return false;
+  reportError(new InvalidInputError({ key: "error.agent.selectionTooLong" }));
+  return true;
+}
+
+/** Builds the request text and structured app-composed payload for a selection toolbar action (#822). */
+export function selectionEditRequest(
+  ownAi: "improve" | "shorten" | "translate" | "edit",
+  instruction: string | undefined,
+  interfaceLanguage: Language,
+): { words: string; composed?: NoteComposedRequest } {
+  if (ownAi === "edit") return { words: (instruction ?? "").trim() };
+  if (ownAi === "translate") {
+    const target = instruction?.trim() ?? "";
+    if (target === "") return { words: "" };
+    return {
+      words: translate(interfaceLanguage, "noteAsk.action.translate", { language: target }),
+      composed: { kind: "selection", action: "translate", language: target, interfaceLanguage },
+    };
+  }
+  return {
+    words: translate(interfaceLanguage, `noteAsk.action.${ownAi}` as "noteAsk.action.improve"),
+    composed: { kind: "selection", action: ownAi, interfaceLanguage },
+  };
+}
 const CARET_WORDS = 80;
 
 /** The opening words of the paragraph the cursor is in, with nothing selected: where to write. */
@@ -47,5 +87,5 @@ export function selectedForRequest(
     });
   });
   const quote = state.doc.textBetween(from, to, " ", "").trim();
-  return quote !== "" && selection.length > 0 ? { quote: quote.slice(0, 4000), selection } : null;
+  return quote !== "" && selection.length > 0 ? { quote, selection } : null;
 }

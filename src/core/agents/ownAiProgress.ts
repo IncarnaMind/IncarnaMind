@@ -57,6 +57,8 @@ export type OwnAiProgress =
       output?: string;
       /** True when IncarnaMind's per-program exempt list treats this tool as reading nothing outside the conversation (#4050). */
       conversationOnly?: true;
+      /** True for a file search or folder listing: never maps to a Document read (#4392). */
+      search?: true;
     }
   /** The agent's own permission mode, as it names it at its start and as it changes. */
   | { kind: "mode"; mode: string }
