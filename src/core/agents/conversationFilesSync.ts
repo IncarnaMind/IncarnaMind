@@ -216,31 +216,31 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       );
     },
 
-    /** Waits in every lane until the ones ahead have finished, then clears everything at once. */
+    /**
+     * Clears every conversation in its own lane: each one with files asked for in this launch, and
+     * each one left on disk that, when its turn comes, nothing in this launch owns (#4392). No
+     * folder goes outside its conversation's lane, so one started meanwhile keeps its files.
+     */
     async clearAll(): Promise<void> {
       const ids = registry.ids();
-      const marked = ids.map(forget);
-      plans.clear();
-      warmed.clear();
-      bindings.clear();
-      reserved.clear();
-      const cleared = Promise.withResolvers<boolean>();
-      const reached = ids.map(
-        (id) =>
-          new Promise<void>((arrived) => {
-            void registry.queue(id, async () => {
-              arrived();
-              if (await cleared.promise) registry.disown(id);
-            });
-          }),
-      );
+      const asked = new Set(ids);
+      const clears: Promise<void>[] = ids.map((id) => clearInLane(id));
       try {
-        await Promise.all([...reached, ...marked]);
-        await deps.store.clearAll();
-        cleared.resolve(true);
-      } finally {
-        cleared.resolve(false);
+        for (const id of (await deps.store.onDisk?.()) ?? []) {
+          if (asked.has(id)) continue;
+          clears.push(
+            registry.queue(id, () =>
+              slots(async () => {
+                if (registry.isOwned(id)) return;
+                await deps.store.clear(id);
+              }),
+            ),
+          );
+        }
+      } catch (error: unknown) {
+        clears.push(Promise.reject(error));
       }
+      throwSettled(await Promise.allSettled(clears));
     },
   };
 }

@@ -79,7 +79,11 @@ describe("the Note box's typed layout (#4392)", () => {
     await type("Which regions rose?");
 
     expect(typedInNote).toHaveBeenCalledTimes(1);
-    expect(typedInNote).toHaveBeenCalledWith({ mindId: MIND, conversationId: null });
+    expect(typedInNote).toHaveBeenCalledWith({
+      mindId: MIND,
+      conversationId: null,
+      pairingId: "pairing-1",
+    });
   });
 
   it("tells the core nothing when the box opens with a draft, or until a character comes", async () => {

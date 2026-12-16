@@ -29,7 +29,7 @@ export function useTypedLayout(
       .typedInNote({
         mindId,
         ...((seeded || conversationId !== null) && { conversationId }),
-        ...(conversationId !== null && pairingId !== "" && { pairingId }),
+        ...(pairingId !== "" && { pairingId }),
       })
       .catch((error: unknown) =>
         console.warn("The Note's files couldn't be laid out as the request was typed:", error),

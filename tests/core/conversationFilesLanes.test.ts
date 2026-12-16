@@ -7,7 +7,7 @@
  * keeps each path saved for its conversation since its files were last removed, bound to the same
  * Document, so a later layout never commits bindings it read before an earlier one committed.
  *
- * The four races below are fixed sequences of it. The hunt sets CONVERSATION_FILES_LANES_SEQUENCES
+ * The races below are fixed sequences of it. The hunt sets CONVERSATION_FILES_LANES_SEQUENCES
  * (and _LENGTH, _SEED).
  */
 
@@ -169,6 +169,25 @@ describe("every operation on a conversation's files runs in its lane (#4392)", (
     world.release("write");
     await world.settle();
     expect(await world.copiesOf(0)).toEqual([]);
+    await holds(world);
+    await world.close();
+  }, 120_000);
+
+  it("a conversation that starts while Clear all waits keeps its files while its program reads them", async () => {
+    const world = await startLaneWorld();
+    const slow = world.hold("layout", 0);
+    await world.run({ kind: "type", note: 0 });
+    await slow;
+    await world.run({ kind: "localOn" });
+    await sleep(100);
+    await world.run({ kind: "localOff" });
+    await sleep(100);
+    const running = world.hold("run", 1);
+    await world.run({ kind: "send", note: 1 });
+    await running;
+    world.release("layout");
+    await sleep(1_000);
+    world.release("run");
     await holds(world);
     await world.close();
   }, 120_000);

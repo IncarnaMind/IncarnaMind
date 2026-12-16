@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import { isStrictlyInside } from "./conversationFilesIo";
 import type { ConversationFilesState } from "./conversationFilesState";
 
@@ -30,7 +30,20 @@ export async function recordedInside(
     .map(({ key }) => key);
 }
 
-/** The store's `touch` and `recorded`; a touch waits its turn in the conversation's queue. */
+/** Every conversation recorded anywhere, and every folder in the conversations folder, by name. */
+export async function onDiskKeys(
+  state: ConversationFilesState,
+  root: string | null,
+): Promise<string[]> {
+  const keys = new Set((await state.all()).map(({ key }) => key));
+  const entries = root ? await readdir(root, { withFileTypes: true }).catch(() => []) : [];
+  for (const entry of entries) {
+    if (entry.isDirectory() && !entry.isSymbolicLink()) keys.add(entry.name);
+  }
+  return [...keys];
+}
+
+/** The store's `touch`, `recorded` and `onDisk`; a touch waits its turn in the conversation's queue. */
 export function recordedMethods(
   state: ConversationFilesState,
   enqueue: <T>(key: string, run: () => Promise<T>) => Promise<T>,
@@ -40,5 +53,6 @@ export function recordedMethods(
     touch: (conversationKey: string, nowMs: number) =>
       enqueue(conversationKey, () => touchRecorded(state, conversationKey, nowMs)),
     recorded: async () => recordedInside(state, await currentRoot()),
+    onDisk: async () => onDiskKeys(state, await currentRoot()),
   };
 }

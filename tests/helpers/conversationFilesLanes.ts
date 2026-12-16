@@ -210,7 +210,6 @@ export async function startLaneWorld(
       bound.delete(key);
     };
     hooks.onEvicted = (key) => bound.delete(key);
-    hooks.onClearAll = () => bound.clear();
     hooks.beforeTouch = (key) => holdAt("touch", key);
     hooks.beforeRecorded = () => holdAt("recorded");
     hooks.onRun = (request) => {

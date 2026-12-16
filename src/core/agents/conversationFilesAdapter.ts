@@ -86,6 +86,11 @@ export interface ConversationFilesAdapter {
   touch?(conversationKey: string, nowMs: number): Promise<boolean | void>;
   /** The conversations with files recorded on disk, from this launch or an earlier one. */
   recorded?(): Promise<readonly string[]>;
+  /**
+   * Every conversation that may have a folder on disk: each one recorded, wherever its folder is,
+   * and each folder in the conversations folder, by name. Clear all clears each in its own lane.
+   */
+  onDisk?(): Promise<readonly string[]>;
 }
 
 /**

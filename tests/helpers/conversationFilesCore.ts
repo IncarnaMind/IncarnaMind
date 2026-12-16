@@ -20,9 +20,9 @@ import { connectToMind } from "./mindClient";
 /**
  * `beforeSync` runs as each layout reaches the store, before it writes, and `inSync` as the
  * store finds the folder; `installed` as the program's install is checked; `onRun` as the
- * program is started; `onClearAll` as every conversation's files are cleared; `beforeClear`,
- * `beforeTouch` and `beforeRecorded` as one conversation's files are cleared, marked used, or
- * the recorded ones are listed: a test holds a step there, or looks at the folder.
+ * program is started; `beforeClear`, `beforeTouch` and `beforeRecorded` as one conversation's
+ * files are cleared, marked used, or the recorded ones are listed: a test holds a step there, or
+ * looks at the folder.
  */
 export interface ConversationFilesHooks {
   installed?: () => Promise<void>;
@@ -40,7 +40,6 @@ export interface ConversationFilesHooks {
   onRun?: (request: Parameters<OwnAiRunner["run"]>[0]) => void;
   /** As the program is about to answer: a test holds the run there, or looks at the folder. */
   beforeRunEnds?: (request: Parameters<OwnAiRunner["run"]>[0]) => Promise<void>;
-  onClearAll?: () => void;
   beforeClear?: (key: string) => Promise<void>;
   beforeTouch?: (key: string) => Promise<void>;
   beforeRecorded?: () => Promise<void>;
@@ -141,10 +140,8 @@ export async function startConversationFilesCore(
         }) ?? Promise.resolve(0)
       );
     },
-    clearAll() {
-      hooks.onClearAll?.();
-      return base.clearAll();
-    },
+    clearAll: () => base.clearAll(),
+    onDisk: () => base.onDisk?.() ?? Promise.resolve([]),
     markPendingClear(key) {
       hooks.onMarkPendingClear?.(key);
       return base.markPendingClear?.(key) ?? Promise.resolve();
