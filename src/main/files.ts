@@ -22,6 +22,7 @@ import {
   shell,
 } from "electron";
 import type { Core } from "../core";
+import { TranslatableError } from "../core/errors";
 import { ADDABLE_EXTENSIONS, addFilesTitleByPlatform } from "../shared/addFilesAction";
 import { FILES_CHANNELS, type UnexpectedEnd } from "../shared/bridge";
 import { type MessageKey, translate } from "../shared/i18n";
@@ -87,8 +88,11 @@ export function serveFileActions(
   // The area the User selected in a Document's viewer, as a picture from a freshly presented frame (#118, #1741).
   handle(FILES_CHANNELS.captureArea, async (event, rect: unknown) => {
     refuseUnknown(event);
-    if (!isCaptureAreaRect(rect)) throw new Error("A picture of an area needs its rectangle.");
-    return capturePresentedArea(event.sender, rect);
+    if (!isCaptureAreaRect(rect)) {
+      logger.warn("captureArea.invalidRect");
+      throw new TranslatableError({ key: "viewer.area.failed" });
+    }
+    return capturePresentedArea(event.sender, rect, { logger });
   });
 
   handle(FILES_CHANNELS.openSavedFile, async (event, path: unknown) => {
