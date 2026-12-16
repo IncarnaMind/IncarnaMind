@@ -26,6 +26,8 @@ const ACTION_KINDS = new Set<string>([
   "write",
   "change",
   "read",
+  "find",
+  "list",
   "web",
   "search",
   "tool",

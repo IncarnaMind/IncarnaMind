@@ -94,6 +94,8 @@ export const messages = {
   "noteAsk.doing.list_sorting": "Looking through your Library",
   "noteAsk.doing.own.change": "Changing a file",
   "noteAsk.doing.own.command": "Running a command",
+  "noteAsk.doing.own.find": "Searching files",
+  "noteAsk.doing.own.list": "Listing files",
   "noteAsk.doing.own.read": "Reading a file",
   "noteAsk.doing.own.search": "Searching the web",
   "noteAsk.doing.own.skill": "Using a skill",

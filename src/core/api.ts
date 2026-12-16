@@ -14180,7 +14180,18 @@ export type RestoreDiscardedResult = "restored" | "already-restored" | "gone";
  * a tool of a server the User set up in it; a skill of the User's; any other tool, by name.
  */
 export interface NoteAction {
-  kind: "command" | "write" | "change" | "read" | "web" | "search" | "tool" | "skill" | "other";
+  kind:
+    | "command"
+    | "write"
+    | "change"
+    | "read"
+    | "find"
+    | "list"
+    | "web"
+    | "search"
+    | "tool"
+    | "skill"
+    | "other";
   /** Exactly what it would run, write, read, open or search, or the tool's or skill's name: whole. */
   value: string;
   /** For a file: it is in the conversation's own folder. */

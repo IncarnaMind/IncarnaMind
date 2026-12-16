@@ -620,8 +620,8 @@ describe("asks outside the working folder, as OpenCode 2.4.2 sends them (#3966)"
   const card = (toolCall: Record<string, unknown>) =>
     actionOfOpenCodeTool(toolCall, places, steering, SERVER, { forCard: true });
 
-  // protects=an ask attached to OpenCode's read, grep or glob outside the working folder shows as a read, and one attached to edit shows the change with its diff; fails_when=a read outside the folder shows as a change, or an edit shows as a read
-  it("shows a read, grep or glob ask as a read and an edit ask as a change", () => {
+  // protects=an ask attached to OpenCode's read outside the working folder shows as a read, grep/glob as a file search, list as a folder listing, and edit as a change with its diff; fails_when=a read shows as a change, grep/glob/list show as reads, or an edit shows as a read
+  it("shows a read as a read, grep/glob as a search, list as a listing, and an edit ask as a change", () => {
     expect(
       card({
         toolCallId: "p1",
@@ -642,8 +642,18 @@ describe("asks outside the working folder, as OpenCode 2.4.2 sends them (#3966)"
           rawInput: { path: outsideDir, pattern: "ferry" },
           locations: [{ path: outsideDir }],
         }),
-      ).toEqual({ kind: "read", value: `${outsideDir} ferry`, inFolder: false });
+      ).toEqual({ kind: "find", value: `${outsideDir} ferry`, inFolder: false });
     }
+    expect(
+      card({
+        toolCallId: "p2-list",
+        name: "list",
+        kind: "search",
+        title: outsideDir,
+        rawInput: { path: outsideDir },
+        locations: [{ path: outsideDir }],
+      }),
+    ).toEqual({ kind: "list", value: outsideDir, inFolder: false });
     expect(
       card({
         toolCallId: "p3",
@@ -711,9 +721,9 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
     ).toEqual({ kind: "read", value: outsideFile, inFolder: false });
     expect(
       card({ name: "external_directory", kind: "search", rawInput: { parentDir: outsideDir } }),
-    ).toEqual({ kind: "read", value: outsideDir, inFolder: false });
+    ).toEqual({ kind: "find", value: outsideDir, inFolder: false });
     expect(card({ kind: "search", rawInput: { path: outsideDir, pattern: "*.md" } })).toEqual({
-      kind: "read",
+      kind: "find",
       value: `${outsideDir} *.md`,
       inFolder: false,
     });

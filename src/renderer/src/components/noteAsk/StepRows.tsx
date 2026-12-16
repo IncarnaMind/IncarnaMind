@@ -52,7 +52,13 @@ function stepStatus(step: NoteStep, going: boolean): StepStatus | undefined {
 function stepIconKind(step: NoteStep): StepIconKind {
   if (step.kind === "own") {
     if (step.action.kind === "change" || step.action.kind === "write") return "changed";
-    if (step.action.kind === "read" || step.action.kind === "search") return "read";
+    if (
+      step.action.kind === "read" ||
+      step.action.kind === "find" ||
+      step.action.kind === "list" ||
+      step.action.kind === "search"
+    )
+      return "read";
     if (step.action.kind === "web") return "file";
     return "command";
   }

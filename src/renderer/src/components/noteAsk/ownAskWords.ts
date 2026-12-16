@@ -78,6 +78,8 @@ const DOING: Record<NoteAction["kind"], MessageKey> = {
   write: "noteAsk.doing.own.write",
   change: "noteAsk.doing.own.change",
   read: "noteAsk.doing.own.read",
+  find: "noteAsk.doing.own.find",
+  list: "noteAsk.doing.own.list",
   web: "noteAsk.doing.own.web",
   search: "noteAsk.doing.own.search",
   tool: "noteAsk.doing.own.tool",
@@ -301,7 +303,13 @@ function pageWords(t: Translate, action: NoteAction): string[] {
 
 /** The parts of a card's second line, in order. */
 function partsOf(t: Translate, language: string, action: NoteAction, agent: string): string[] {
-  if (action.kind === "write" || action.kind === "change" || action.kind === "read") {
+  if (
+    action.kind === "write" ||
+    action.kind === "change" ||
+    action.kind === "read" ||
+    action.kind === "find" ||
+    action.kind === "list"
+  ) {
     // A change of several files names each on a line of its own.
     const files = list(
       language,

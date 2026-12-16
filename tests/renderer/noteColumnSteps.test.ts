@@ -3000,4 +3000,53 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(container.querySelector('[data-testid="reply-check"]')).toBeNull();
     expect(container.querySelector('[data-testid="note-column-put-in-note"]')).toBeNull();
   });
+
+  // protects=a run's listing, file search (including a copy-path pattern), and Document read render distinct short lines beside each other in English and Chinese (#4392); fails_when=search or listing steps render as "Read ..." / "读取了 ..."
+  test("words listing, file search, and Document read steps distinctly beside each other in EN and zh-CN (#4392)", async () => {
+    const turn = makeTurn("turn-search-list-read", {
+      outcome: "landed",
+      reply: "Alpha berth depth is 11.4 metres.",
+      steps: [
+        { kind: "own", action: { kind: "list", value: "library/Harbour", inFolder: true } },
+        {
+          kind: "own",
+          action: { kind: "find", value: "library/Harbour/Alpha.txt", inFolder: true },
+        },
+        { kind: "own", action: { kind: "find", value: "library/Harbour berth", inFolder: true } },
+        readStep("doc-alpha", "Alpha"),
+      ],
+      workedMs: 3000,
+    });
+    await renderTurns([turn]);
+
+    const toggle = container.querySelector('[data-testid="note-column-steps-toggle"]');
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      (toggle as HTMLElement).click();
+    });
+
+    const stepLines = () =>
+      Array.from(
+        container.querySelectorAll(
+          '[data-testid="note-column-steps-list"] .note-column-step-row > .note-column-step-label',
+        ),
+      ).map((el) => (el.textContent ?? "").replace(/\s+/g, " ").trim());
+
+    expect(stepLines()).toEqual([
+      "Listed library/Harbour",
+      "Searched library/Harbour/Alpha.txt",
+      "Searched library/Harbour berth",
+      "Read “Alpha”",
+    ]);
+
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(stepLines()).toEqual([
+      "查看了目录 library/Harbour",
+      "搜索了 library/Harbour/Alpha.txt",
+      "搜索了 library/Harbour berth",
+      "读了“Alpha”",
+    ]);
+  });
 });

@@ -139,7 +139,7 @@ export const taking = (
   meetingWrite: { addedIds: [], rewrittenBefore: {}, requests: [] },
 });
 
-const LOOKS = new Set(["read", "web", "search", "other"]);
+const LOOKS = new Set(["read", "find", "list", "web", "search", "other"]);
 const RAN = new Set(["once", "suggested", "request"]);
 
 /** Whether a request made, changed or saved something in IncarnaMind: a Note, a change, a file. */

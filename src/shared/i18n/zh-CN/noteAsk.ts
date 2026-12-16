@@ -92,6 +92,8 @@ export const messages = {
   "noteAsk.doing.list_sorting": "正在查看你的资料库",
   "noteAsk.doing.own.change": "正在修改文件",
   "noteAsk.doing.own.command": "正在运行命令",
+  "noteAsk.doing.own.find": "正在搜索文件",
+  "noteAsk.doing.own.list": "正在查看目录",
   "noteAsk.doing.own.read": "正在读取文件",
   "noteAsk.doing.own.search": "正在联网搜索",
   "noteAsk.doing.own.skill": "正在使用技能",

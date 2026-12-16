@@ -1,4 +1,4 @@
-import type { AgentToolName, NoteDoing, NoteStep } from "../api";
+import type { AgentToolName, NoteAction, NoteDoing, NoteStep } from "../api";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
 import type { OwnAiProgress } from "./ownAiProgress";
@@ -80,6 +80,10 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
     return state;
   };
 
+  const isInFolderLook = (action: NoteAction): boolean =>
+    (action.kind === "read" || action.kind === "find" || action.kind === "list") &&
+    action.inFolder === true;
+
   const lookupStep = (step: OwnAiProgress): ConversationFileLookup | null => {
     if (!deps.files || step.kind !== "own" || step.action.kind !== "read" || step.search === true) {
       return null;
@@ -127,7 +131,7 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
         if (!step.preview && step.state !== "dropped" && step.conversationOnly !== true) {
           const st = stateOf(now);
           st.opaqueActivity = true;
-          if (step.action.kind !== "read" || !step.action.inFolder) {
+          if (!isInFolderLook(step.action)) {
             st.readingUnknown = true;
           } else {
             now.tracker.recordDocumentTool();
@@ -213,11 +217,15 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
     readingFlags(of: TTurn): { readingUnknown?: boolean; opaqueActivity?: boolean } {
       if (!deps.files) return {};
       const st = byTurn.get(of);
+      const hasOpaqueAsk = of.steps.some(
+        (step) => step.kind === "own" && step.by !== undefined && !isInFolderLook(step.action),
+      );
       const readingUnknown =
-        !FILE_READ_EVENT_CLIENTS.has(deps.client) || st?.readingUnknown === true;
+        !FILE_READ_EVENT_CLIENTS.has(deps.client) || st?.readingUnknown === true || hasOpaqueAsk;
+      const opaqueActivity = st?.opaqueActivity === true || hasOpaqueAsk;
       return {
         ...(readingUnknown && { readingUnknown: true }),
-        ...(st?.opaqueActivity && { opaqueActivity: true }),
+        ...(opaqueActivity && { opaqueActivity: true }),
       };
     },
   };

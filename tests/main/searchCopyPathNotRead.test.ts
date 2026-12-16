@@ -383,6 +383,7 @@ describe("Claude Code and OpenCode searches for a copy's path never record Docum
         { id: "c3", name: "Grep", input: { path: "library/Harbour", pattern: alphaRel } },
         { id: "c4", name: "Glob", input: { pattern: alphaRel } },
         { id: "c5", name: "Grep", input: { path: alphaRel, pattern: "berth" } },
+        { id: "c5b", name: "LS", input: { path: "library/Harbour" } },
       ]);
       const s1 = await env.core.askInNote({
         mindId: env.mind.id,
@@ -394,23 +395,27 @@ describe("Claude Code and OpenCode searches for a copy's path never record Docum
       expect(workSteps(e1)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: `library/Harbour ${alphaRel}`, inFolder: true },
+          action: { kind: "find", value: `library/Harbour ${alphaRel}`, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: `${alphaRel} berth`, inFolder: true },
+          action: { kind: "find", value: `${alphaRel} berth`, inFolder: true },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "list", value: "library/Harbour", inFolder: true },
         }),
       ]);
       expect(e1.reading).toMatchObject({
@@ -441,15 +446,15 @@ describe("Claude Code and OpenCode searches for a copy's path never record Docum
       expect(workSteps(e2)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: `library/Harbour ${alphaRel}`, inFolder: true },
+          action: { kind: "find", value: `library/Harbour ${alphaRel}`, inFolder: true },
         }),
         expect.objectContaining({
           kind: "call",
@@ -488,6 +493,7 @@ describe("Claude Code and OpenCode searches for a copy's path never record Docum
         },
         { id: "o4", name: "glob", kind: "search", rawInput: { pattern: alphaRel } },
         { id: "o5", name: "grep", kind: "search", rawInput: { path: alphaRel, pattern: "berth" } },
+        { id: "o5b", name: "list", kind: "search", rawInput: { path: "library/Harbour" } },
       ]);
       const s1 = await env.core.askInNote({
         mindId: env.mind.id,
@@ -499,23 +505,27 @@ describe("Claude Code and OpenCode searches for a copy's path never record Docum
       expect(workSteps(e1)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: `library/Harbour ${alphaRel}`, inFolder: true },
+          action: { kind: "find", value: `library/Harbour ${alphaRel}`, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: `${alphaRel} berth`, inFolder: true },
+          action: { kind: "find", value: `${alphaRel} berth`, inFolder: true },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "list", value: "library/Harbour", inFolder: true },
         }),
       ]);
       expect(e1.reading).toMatchObject({
@@ -551,15 +561,15 @@ describe("Claude Code and OpenCode searches for a copy's path never record Docum
       expect(workSteps(e2)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: alphaRel, inFolder: true },
+          action: { kind: "find", value: alphaRel, inFolder: true },
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: `library/Harbour ${alphaRel}`, inFolder: true },
+          action: { kind: "find", value: `library/Harbour ${alphaRel}`, inFolder: true },
         }),
         expect.objectContaining({
           kind: "call",
