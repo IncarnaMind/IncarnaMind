@@ -150,58 +150,65 @@ describe("a tool result that came back cut (#4341)", () => {
 });
 
 describe("eval:live:profile --shapes long-meeting-notes (#4341)", () => {
-  test.each([
-    false,
-    true,
-  ])("writes notes on 10-, 30- and 60-minute meetings with the Claude Code stand-in, no network (conversation files: %s)", async (files) => {
-    const { status, output, report, markdown } = await runDryProfile("claude-code", undefined, files);
-    expect(status, output).toBe(0);
-    expect(report.dryRun).toBe(true);
-    expect(report.runs.map((run) => run.minutes)).toEqual([10, 30, 60]);
-    for (const run of report.runs) {
-      expect(run.errors).toEqual([]);
-      expect(run.missingLines).toBe(0);
-      expect(run.transcriptLines).toBe(longMeetingTranscript(run.minutes).lines.length);
-      expect(run.citationsByThird.every((count) => count > 0)).toBe(true);
-      expect(run.citesLastThird).toBe(true);
-      expect(run.toolResultsCut).toBe(0);
-      expect(run.modelRequests).toBeGreaterThan(0);
-    }
-    for (const run of report.runs) {
-      expect(run.preloaded).toBe(true);
-      expect(run.readCalls).toBe(0);
-    }
-    expect(report.runs[2]?.preloadedBytes).toBeLessThanOrEqual(288_000);
-    expect(markdown).toContain("| 60 min | 386 / 8689 |");
-  }, 300_000);
+  test.each([false, true])(
+    "writes notes on 10-, 30- and 60-minute meetings with the Claude Code stand-in, no network (conversation files: %s)",
+    async (files) => {
+      const { status, output, report, markdown } = await runDryProfile(
+        "claude-code",
+        undefined,
+        files,
+      );
+      expect(status, output).toBe(0);
+      expect(report.dryRun).toBe(true);
+      expect(report.runs.map((run) => run.minutes)).toEqual([10, 30, 60]);
+      for (const run of report.runs) {
+        expect(run.errors).toEqual([]);
+        expect(run.missingLines).toBe(0);
+        expect(run.transcriptLines).toBe(longMeetingTranscript(run.minutes).lines.length);
+        expect(run.citationsByThird.every((count) => count > 0)).toBe(true);
+        expect(run.citesLastThird).toBe(true);
+        expect(run.toolResultsCut).toBe(0);
+        expect(run.modelRequests).toBeGreaterThan(0);
+      }
+      for (const run of report.runs) {
+        expect(run.preloaded).toBe(true);
+        expect(run.readCalls).toBe(0);
+      }
+      expect(report.runs[2]?.preloadedBytes).toBeLessThanOrEqual(288_000);
+      expect(markdown).toContain("| 60 min | 386 / 8689 |");
+    },
+    300_000,
+  );
 
-  test.each([
-    false,
-    true,
-  ])("puts each Transcript in Antigravity's request, the 60-minute one under 120,000 bytes (conversation files: %s)", async (files) => {
-    const { status, output, report } = await runDryProfile("antigravity", undefined, files);
-    expect(status, output).toBe(0);
-    for (const run of report.runs) {
-      expect(run.errors).toEqual([]);
-      expect(run.preloaded).toBe(true);
-      expect(run.readCalls).toBe(0);
-      expect(run.citesLastThird).toBe(true);
-      expect(run.requestBytes ?? Number.POSITIVE_INFINITY).toBeLessThan(160_000);
-    }
-    expect(report.runs[2]?.preloadedBytes).toBeLessThanOrEqual(120_000);
-  }, 300_000);
+  test.each([false, true])(
+    "puts each Transcript in Antigravity's request, the 60-minute one under 120,000 bytes (conversation files: %s)",
+    async (files) => {
+      const { status, output, report } = await runDryProfile("antigravity", undefined, files);
+      expect(status, output).toBe(0);
+      for (const run of report.runs) {
+        expect(run.errors).toEqual([]);
+        expect(run.preloaded).toBe(true);
+        expect(run.readCalls).toBe(0);
+        expect(run.citesLastThird).toBe(true);
+        expect(run.requestBytes ?? Number.POSITIVE_INFINITY).toBeLessThan(160_000);
+      }
+      expect(report.runs[2]?.preloadedBytes).toBeLessThanOrEqual(120_000);
+    },
+    300_000,
+  );
 
-  test.each([
-    false,
-    true,
-  ])("runs a length asked twice in folders of its own, a one-minute meeting with its three facts (conversation files: %s)", async (files) => {
-    const { status, output, report } = await runDryProfile("claude-code", "1,1", files);
-    expect(status, output).toBe(0);
-    expect(report.runs.map((run) => run.minutes)).toEqual([1, 1]);
-    for (const run of report.runs) {
-      expect(run.errors).toEqual([]);
-      expect(run.missingLines).toBe(0);
-      expect(run.citationsByThird.every((count) => count > 0)).toBe(true);
-    }
-  }, 300_000);
+  test.each([false, true])(
+    "runs a length asked twice in folders of its own, a one-minute meeting with its three facts (conversation files: %s)",
+    async (files) => {
+      const { status, output, report } = await runDryProfile("claude-code", "1,1", files);
+      expect(status, output).toBe(0);
+      expect(report.runs.map((run) => run.minutes)).toEqual([1, 1]);
+      for (const run of report.runs) {
+        expect(run.errors).toEqual([]);
+        expect(run.missingLines).toBe(0);
+        expect(run.citationsByThird.every((count) => count > 0)).toBe(true);
+      }
+    },
+    300_000,
+  );
 });

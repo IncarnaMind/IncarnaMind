@@ -103,7 +103,9 @@ const normalized = (text: string) =>
  */
 function quotedLines(noteText: string, transcript: LongMeetingTranscript): number[][] {
   const text = normalized(noteText);
-  return transcript.lines.flatMap((line, index) => (text.includes(normalized(line)) ? [[index]] : []));
+  return transcript.lines.flatMap((line, index) =>
+    text.includes(normalized(line)) ? [[index]] : [],
+  );
 }
 
 /** Where each Citation of the Transcript in the Note quotes from, by line. */
