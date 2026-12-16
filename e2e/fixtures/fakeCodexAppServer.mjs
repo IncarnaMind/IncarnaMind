@@ -28,6 +28,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { laidOutFile } from "./laidOutFile.mjs";
 
 let traceServer;
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
@@ -244,10 +245,24 @@ async function act(mode, prompt) {
         turnId: turn,
         tokenUsage: { total: { totalTokens: 10 }, last: { totalTokens: 10 } },
       });
-      await client.callTool({
-        name: "read_passages",
-        arguments: { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT },
-      });
+      const file = laidOutFile(cwd);
+      if (file) {
+        const read = {
+          type: "commandExecution",
+          id: "exec-read",
+          command: `/bin/zsh -lc 'cat "${file.path}"'`,
+          cwd,
+          status: "inProgress",
+          commandActions: [{ type: "read", command: `cat "${file.path}"`, path: file.path }],
+        };
+        item(true, read);
+        item(false, { ...read, status: "completed", aggregatedOutput: file.text, exitCode: 0 });
+      } else {
+        await client.callTool({
+          name: "read_passages",
+          arguments: { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT },
+        });
+      }
       await command("echo scripted", ["accept", "cancel"]);
       reply("Scripted reply.");
     } finally {
