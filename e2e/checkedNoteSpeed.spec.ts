@@ -1167,7 +1167,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
       expect(
         checkedTable.median,
         "keydown to next frame in a checked table cell",
-      ).toBeLessThanOrEqual(Math.max(unchecked.table.median * 2.5, unchecked.table.median + 25));
+      ).toBeLessThanOrEqual(unchecked.table.median * 1.5 + 15);
       expect(
         checkedTable.slowest,
         "90th-percentile key in a checked table cell",
@@ -1179,7 +1179,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
         "places measured pasting into a checked paragraph",
       ).toBeLessThanOrEqual(unchecked.paste.measures + 11);
       expect(checkedPaste.median, "paste latency with a check card open").toBeLessThanOrEqual(
-        unchecked.paste.median * 4 + 45,
+        unchecked.paste.median * 2 + 25,
       );
       expect(
         checkedPaste.slowest,
@@ -1197,7 +1197,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
       expect(
         checkedScroll.p95,
         "95th-percentile frame scrolling with a check card open",
-      ).toBeLessThanOrEqual(Math.max(unchecked.scrolled.p95 * 2, unchecked.scrolled.p95 + 20));
+      ).toBeLessThanOrEqual(unchecked.scrolled.p95 * 2);
       expect(
         checkedScroll.max,
         "longest frame scrolling with a check card open",
