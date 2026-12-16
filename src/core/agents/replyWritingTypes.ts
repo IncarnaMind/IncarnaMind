@@ -157,6 +157,16 @@ export const isCleanWritingFinish = (
   end.stoppedAnswering !== true &&
   end.backgroundStopped !== true;
 
+/** Note-writing and Note-marking Tools that record `writeProblem: "newer-version"` on a newer schema (#4392). */
+export const NEWER_VERSION_WRITE_TOOLS: ReadonlySet<AgentToolName> = new Set([
+  "propose_changes",
+  "start_writing",
+  "check_mind",
+  "check_this_note",
+  "check_mind_yourself",
+  "report_check",
+]);
+
 /** Whether a failed call means the conversation's own Note was written by a newer IncarnaMind (#4392). */
 export function isNewerVersionWriteCall(
   call: {
@@ -168,7 +178,7 @@ export function isNewerVersionWriteCall(
 ): boolean {
   return (
     call.writeProblem === "newer-version" &&
-    (call.tool === "propose_changes" || call.tool === "start_writing") &&
+    NEWER_VERSION_WRITE_TOOLS.has(call.tool) &&
     call.effects.some((each) => each.scope.kind === "mind" && each.scope.mindId === mindId)
   );
 }

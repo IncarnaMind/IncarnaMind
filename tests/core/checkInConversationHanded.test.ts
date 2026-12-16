@@ -75,56 +75,65 @@ describe("what a Note's Check in its conversation is handed (#4343)", () => {
   }, 60_000);
 
   // protects=#4343: a Check taken back while its check data is still drawn never hands that data to the next Check, which gets the Note as it is now; fails_when=the late draw replaces the next Check's data and its program is asked about a sentence the Note no longer holds
-  it("hands the next Check its own data when one taken back finishes drawing after it", async () => {
-    const typed = gate();
-    const given: string[][] = [];
-    let queue: ReturnType<typeof sentQueue> | undefined;
-    const run = makeRunner(async (agent, request) => {
-      queue = sentQueue(request);
-      await typed.opened;
-      const sent = await queue.next();
-      const offer = offerInPrompt(sent.prompt);
-      request.progress?.({ kind: "taken", id: sent.id });
-      given.push(offer?.sentences.map((each) => each.text) ?? []);
-      if (offer) await reportSupported(agent, offer);
-      return { kind: "finished", reply: "The ferry sentence is backed." };
-    });
-    const held = heldEmbedder();
-    const { core, mindId, ends, press, states } = await setup(run.adapter, {
-      embedder: held.embedder,
-    });
-    await turnOnEmbeddings(core);
-    await expect.poll(() => held.counts.done > 0 && held.counts.running === 0, SECONDS).toBe(true);
+  it.each([false, true])(
+    "hands the next Check its own data when one taken back finishes drawing after it, conversation files %s",
+    async (files) => {
+      const typed = gate();
+      const given: string[][] = [];
+      let queue: ReturnType<typeof sentQueue> | undefined;
+      const run = makeRunner(async (agent, request) => {
+        queue = sentQueue(request);
+        await typed.opened;
+        const sent = await queue.next();
+        const offer = offerInPrompt(sent.prompt);
+        request.progress?.({ kind: "taken", id: sent.id });
+        given.push(offer?.sentences.map((each) => each.text) ?? []);
+        if (offer) await reportSupported(agent, offer, request);
+        return { kind: "finished", reply: "The ferry sentence is backed." };
+      });
+      const held = heldEmbedder();
+      const { core, mindId, ends, press, states } = await setup(run.adapter, {
+        embedder: held.embedder,
+        files,
+      });
+      await turnOnEmbeddings(core);
+      await expect
+        .poll(() => held.counts.done > 0 && held.counts.running === 0, SECONDS)
+        .toBe(true);
 
-    expect((await core.askInNote({ mindId, words: "Summarise this note." })).kind).toBe("started");
-    await expect.poll(() => run.runs.length, SECONDS).toBe(1);
-    const withdrawn = startedIn(await press());
-    held.shut();
-    await core.sendNowInNote(withdrawn.conversationId, withdrawn.turnId);
-    await expect.poll(() => held.counts.waiting, SECONDS).toBeGreaterThan(0);
-    await core.stopItemCheck({ kind: "note", mindId });
-    await expect.poll(() => ends.length, SECONDS).toBe(1);
-    expect(ends[0]).toMatchObject({ mindId, outcome: "stopped" });
+      expect((await core.askInNote({ mindId, words: "Summarise this note." })).kind).toBe(
+        "started",
+      );
+      await expect.poll(() => run.runs.length, SECONDS).toBe(1);
+      const withdrawn = startedIn(await press());
+      held.shut();
+      await core.sendNowInNote(withdrawn.conversationId, withdrawn.turnId);
+      await expect.poll(() => held.counts.waiting, SECONDS).toBeGreaterThan(0);
+      await core.stopItemCheck({ kind: "note", mindId });
+      await expect.poll(() => ends.length, SECONDS).toBe(1);
+      expect(ends[0]).toMatchObject({ mindId, outcome: "stopped" });
 
-    const client = await connectToMind(core, mindId);
-    editMind(client, (blocks) => blocks.slice(0, 1));
-    await client.settled();
-    const release = held.unshut();
-    const next = startedIn(await press());
-    await core.sendNowInNote(next.conversationId, next.turnId);
-    await expect.poll(() => queue?.queued.length, SECONDS).toBe(1);
+      const client = await connectToMind(core, mindId);
+      editMind(client, (blocks) => blocks.slice(0, 1));
+      await client.settled();
+      const release = held.unshut();
+      const next = startedIn(await press());
+      await core.sendNowInNote(next.conversationId, next.turnId);
+      await expect.poll(() => queue?.queued.length, SECONDS).toBe(1);
 
-    const doneBefore = held.counts.done;
-    release();
-    await expect
-      .poll(() => held.counts.done > doneBefore && held.counts.running === 0, SECONDS)
-      .toBe(true);
-    typed.open();
-    await expect.poll(() => ends.length, SECONDS).toBe(2);
-    expect(given).toEqual([[FERRY]]);
-    expect(ends[1]).toMatchObject({ mindId, outcome: "landed" });
-    expect(await states()).toEqual(["checked 1/1"]);
-  }, 90_000);
+      const doneBefore = held.counts.done;
+      release();
+      await expect
+        .poll(() => held.counts.done > doneBefore && held.counts.running === 0, SECONDS)
+        .toBe(true);
+      typed.open();
+      await expect.poll(() => ends.length, SECONDS).toBe(2);
+      expect(given).toEqual([[FERRY]]);
+      expect(ends[1]).toMatchObject({ mindId, outcome: "landed" });
+      expect(await states()).toEqual(["checked 1/1"]);
+    },
+    90_000,
+  );
 
   // protects=#4343: Stop on a Check sent into a running request whose deletion can't be written leaves the Check where it was and says so, and Stop again takes it back; fails_when=the request leaves the run's queue but stays waiting in storage, and Stop again stops the typed request instead
   it("keeps a Check sent into a run when its Stop can't be written, and takes it back on Stop again", async () => {
@@ -182,27 +191,31 @@ describe("what a Note's Check in its conversation is handed (#4343)", () => {
   }, 90_000);
 
   // protects=#4343: a Check of a Note with nothing left to check still ends well once its program finds so; fails_when=it says no marks came back for a Note that had none to give
-  it("ends well when nothing is left to check", async () => {
-    let mindId = "";
-    const run = makeRunner(async (agent, request) => {
-      const offer = offerIn(request);
-      if (offer) {
-        await reportSupported(agent, offer);
-        return { kind: "finished", reply: "Both sentences are backed." };
-      }
-      const left = await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } });
-      return { kind: "finished", reply: resultText(left).slice(0, 80) };
-    });
-    const s = await setup(run.adapter);
-    mindId = s.mindId;
-    startedIn(await s.press());
-    await expect.poll(() => s.ends.length, SECONDS).toBe(1);
-    expect(await s.states()).toEqual(["checked 2/2"]);
+  it.each([false, true])(
+    "ends well when nothing is left to check, conversation files %s",
+    async (files) => {
+      let mindId = "";
+      const run = makeRunner(async (agent, request) => {
+        const offer = offerIn(request);
+        if (offer) {
+          await reportSupported(agent, offer, request);
+          return { kind: "finished", reply: "Both sentences are backed." };
+        }
+        const left = await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } });
+        return { kind: "finished", reply: resultText(left).slice(0, 80) };
+      });
+      const s = await setup(run.adapter, { files });
+      mindId = s.mindId;
+      startedIn(await s.press());
+      await expect.poll(() => s.ends.length, SECONDS).toBe(1);
+      expect(await s.states()).toEqual(["checked 2/2"]);
 
-    startedIn(await s.press());
-    await expect.poll(() => s.ends.length, SECONDS).toBe(2);
-    expect(offerIn(run.runs[1] as RunRequest)).toBeNull();
-    expect(s.ends[1]).toMatchObject({ mindId, outcome: "landed" });
-    expect(await s.states()).toEqual(["checked 2/2"]);
-  }, 90_000);
+      startedIn(await s.press());
+      await expect.poll(() => s.ends.length, SECONDS).toBe(2);
+      expect(offerIn(run.runs[1] as RunRequest)).toBeNull();
+      expect(s.ends[1]).toMatchObject({ mindId, outcome: "landed" });
+      expect(await s.states()).toEqual(["checked 2/2"]);
+    },
+    90_000,
+  );
 });

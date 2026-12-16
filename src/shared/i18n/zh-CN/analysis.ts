@@ -28,4 +28,5 @@ export const messages = {
   "analysis.unavailable.noSandbox.fix": "如何解决",
   "analysis.unavailable.python": "无法获取数据分析所需的 Python：{reason}。",
   "analysis.unavailable.start": "这台电脑上无法运行数据分析：沙盒未能启动。",
+  "analysis.unavailable.starting": "数据分析尚未就绪：Python 仍在启动中，请稍后再试。",
 } satisfies Record<keyof typeof english, string>;

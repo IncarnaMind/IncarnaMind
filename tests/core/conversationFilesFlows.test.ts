@@ -105,7 +105,9 @@ describe("a Note's conversation on its files: the User's everyday flows (#4392)"
       await env.core.answerInNote(start.conversationId, question?.id ?? "", "once");
       const end = await waitTurnEnded(env.core, start, env.events);
       expect(end).toMatchObject({ state: "landed", reply: "Ran it.", questions: [] });
-      expect(end.steps).toContainEqual({ kind: "own", action: ASKED.action, by: "once" });
+      expect(end.steps).toContainEqual(
+        expect.objectContaining({ kind: "own", action: ASKED.action, by: "once" }),
+      );
       expect(answered).toEqual(["once"]);
     } finally {
       await env.core.close();

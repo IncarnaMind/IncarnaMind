@@ -98,8 +98,11 @@ export function writeupInstructions(plan: WriteupPlan): string {
   ].join("\n");
 }
 
-/** Template lines for a stopped meeting's Write notes request on the User's own AI (#4270). */
-export function ownAiWriteupInstructions(plan: WriteupPlan): string[] {
+/**
+ * Template lines for a stopped meeting's Write notes request on the User's own AI (#4270);
+ * `citesHandles` is false where the agent reads the Library as files and has no handles (#4392).
+ */
+export function ownAiWriteupInstructions(plan: WriteupPlan, citesHandles: boolean): string[] {
   return [
     plan.sections.length > 0
       ? `A Meeting template was chosen. Organize the meeting notes under these exact level-2 Markdown headings (## Heading), in this order, omitting any section not supported by the Transcript: ${JSON.stringify(plan.sections)}.`
@@ -107,7 +110,9 @@ export function ownAiWriteupInstructions(plan: WriteupPlan): string[] {
     plan.fillUncovered
       ? "Keep every heading and line marked as the User's first. For remaining supported facts from the Transcript, put them under the matching template section heading. Omit unsupported sections; never invent material to fill them."
       : "Only fill under the headings and lines marked as the User's; leave out facts that do not answer a line or belong under a heading the User wrote.",
-    "The template does not change which sources, tools, or data you can use, and every sentence still requires its [:…] Transcript citation. Do not copy these instructions into the Note.",
+    citesHandles
+      ? "The template does not change which sources, tools, or data you can use, and every sentence still requires its [:…] Transcript citation. Do not copy these instructions into the Note."
+      : "The template does not change which sources, tools, or data you can use. Do not copy these instructions into the Note.",
     `Template guidance (quoted Markdown): ${JSON.stringify(plan.steps)}`,
   ];
 }
