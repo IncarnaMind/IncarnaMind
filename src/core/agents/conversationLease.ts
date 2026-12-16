@@ -11,7 +11,7 @@ export interface LeaseGrantEntry {
   access: () => AgentAccess;
   token: string;
   connections: Set<ServedConnection>;
-  markToolsListed?: (outcome: AgentToolsListOutcome) => void;
+  markToolsListed?: (outcome: AgentToolsListOutcome, connection?: ServedConnection) => void;
 }
 
 /** Waits for `task` to settle or `signal` to abort, cleaning up the abort listener either way. */
@@ -156,14 +156,24 @@ export function createConversationLease(
   const token = deps.newToken();
   const key = deps.digest(token).toString("hex");
   const connections = new Set<ServedConnection>();
+  const staleConnections = new WeakSet<ServedConnection>();
   const readiness = createGrantReadiness(deps.acceptsDiscover === true);
   const leaseAbort = new AbortController();
   let hadToolConnection = false;
   let activeAccess: AgentAccess | null = null;
   let closedLease = false;
-  const markToolsListed = (outcome: AgentToolsListOutcome) => {
+  const markToolsListed = (outcome: AgentToolsListOutcome, connection?: ServedConnection) => {
+    if (connection !== undefined && staleConnections.has(connection)) return;
     if (outcome === "listed" || outcome === "discovered") hadToolConnection = true;
     readiness.observe(outcome);
+  };
+  const resetReadiness = () => {
+    for (const connection of connections) {
+      staleConnections.add(connection);
+      void connection.close().catch(() => undefined);
+    }
+    hadToolConnection = false;
+    readiness.reset();
   };
   const waitForToolsListed = (signal: AbortSignal, fresh?: boolean): Promise<void> => {
     if (closedLease) {
@@ -225,6 +235,7 @@ export function createConversationLease(
         waitForToolsListed,
         onToolsUnavailable: readiness.onToolsUnavailable,
         discoverOnlyUnlisted: readiness.discoverOnlyUnlisted,
+        resetReadiness,
         toolsAlive,
         setProgramVersion: (reported: string | null) => {
           version = reported;

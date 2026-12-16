@@ -20,13 +20,15 @@
  * 9. Scripted trace before vs after restart records the check, spawn, initialize, session/new, and
  *    ready stretches.
  */
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
-import type { OwnAiClient } from "../../src/core/adapters";
+import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { OWN_AI_PREFLIGHT_KEY } from "../../src/core/agents/ownAiPreflightStore";
 import type { RequestTraceEvent, RequestTraceStore } from "../../src/core/agents/requestTrace";
 import type { NoteRequestStart, NoteTurnEvent } from "../../src/core/api";
@@ -2009,7 +2011,7 @@ process.exit(res.status ?? 1);
             nextSession.events,
             `${tag}:next`,
           );
-          expect(eNext.state, `${tag} next end`).toBe("landed");
+          expect(eNext.state, `${tag} next end (${eNext.problem})`).toBe("landed");
           const checksNext = (await readSpawns()).filter(
             (sp) => sp.program === client && isThrowawayCheckSpawn(sp, home),
           );
@@ -2523,4 +2525,216 @@ process.exit(res.status ?? 1);
       }
     }
   }, 60_000);
+
+  // protects=when a lost-conversation teardown breaks an in-flight MCP tools/list on a warm lease or delivers a late failure from the prior connection, core preserves lost-conversation, resets lease readiness, and retries cleanly while still failing fast on real tools-unavailable (#4213); fails_when=toolsFailedMidRun overwrites lost-conversation or latched/stale readiness aborts the retry
+  it("retries lost-conversation cleanly when teardown breaks tools/list or delivers a late failure, while keeping real tools-unavailable", async () => {
+    const startShim = (launch: {
+      command: string;
+      args: readonly string[];
+      env?: Readonly<Record<string, string>>;
+    }) => {
+      const child = spawn(launch.command, [...launch.args], {
+        env: { ...process.env, ...(launch.env ?? {}) },
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+      const pending = new Map<number, (msg: Record<string, unknown>) => void>();
+      const closed = new Promise<void>((resolve) => {
+        child.once("exit", () => resolve());
+        child.once("close", () => resolve());
+      });
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        const id = typeof parsed.id === "number" ? parsed.id : null;
+        if (id !== null && pending.has(id)) {
+          const resolve = pending.get(id);
+          pending.delete(id);
+          resolve?.(parsed);
+        }
+      });
+      const rpc = (id: number, method: string, params: Record<string, unknown>) =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          pending.set(id, resolve);
+          child.once("exit", () => reject(new Error("shim exited")));
+          child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+        });
+      const notify = (method: string) => {
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method })}\n`);
+      };
+      return {
+        child,
+        closed,
+        async init() {
+          await rpc(1, "initialize", {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "fake-opencode", version: "2.4.2" },
+          });
+          notify("notifications/initialized");
+        },
+        listTools: (bad = false) => rpc(2, "tools/list", bad ? { cursor: 123 } : {}),
+        kill: () => {
+          try {
+            child.kill();
+          } catch {}
+        },
+      };
+    };
+
+    const children: ReturnType<typeof startShim>[] = [];
+    let phase: "seed" | "teardown-race" | "late-error" | "real-tools-fail" = "seed";
+    let phaseAttempts = 0;
+    let staleShim: ReturnType<typeof startShim> | null = null;
+
+    const controlledRunner: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => false,
+      purge: async () => true,
+      closeWarm: async () => undefined,
+      hasWarm: () => false,
+      async run(req) {
+        phaseAttempts += 1;
+        req.started?.();
+        expect(req.leaseKey).toBeTruthy();
+        if (phase === "seed") {
+          const shim = startShim(req.server);
+          children.push(shim);
+          await shim.init();
+          const waitReady = req.waitForToolsListed?.(req.signal, true);
+          await shim.listTools(false);
+          await waitReady;
+          shim.kill();
+          return { kind: "finished", reply: "Seeded session." };
+        }
+        if (phase === "teardown-race") {
+          if (phaseAttempts === 1) {
+            expect(req.conversation?.resume).toBe(true);
+            // Reproduce closeEntry killing shim mid-tools/list right before lost-conversation returns.
+            const shim = startShim(req.server);
+            children.push(shim);
+            await shim.init();
+            await shim.listTools(true);
+            shim.kill();
+            return { kind: "failed", reason: "lost-conversation" };
+          }
+          expect(req.conversation?.resume).toBe(false);
+          const shim = startShim(req.server);
+          children.push(shim);
+          await shim.init();
+          const waitReady = req.waitForToolsListed?.(req.signal, true);
+          await shim.listTools(false);
+          await waitReady;
+          shim.kill();
+          return { kind: "finished", reply: "Recovered from teardown race." };
+        }
+        if (phase === "late-error") {
+          if (phaseAttempts === 1) {
+            expect(req.conversation?.resume).toBe(true);
+            staleShim = startShim(req.server);
+            children.push(staleShim);
+            await staleShim.init();
+            return { kind: "failed", reason: "lost-conversation" };
+          }
+          expect(req.conversation?.resume).toBe(false);
+          // Attempt 1's shim tries to fail tools/list after attempt 2 has already begun.
+          if (staleShim) {
+            await staleShim.listTools(true).catch(() => undefined);
+            staleShim.kill();
+            staleShim = null;
+          }
+          const shim = startShim(req.server);
+          children.push(shim);
+          await shim.init();
+          const waitReady = req.waitForToolsListed?.(req.signal, true);
+          await shim.listTools(false);
+          await waitReady;
+          shim.kill();
+          return { kind: "finished", reply: "Recovered despite late shim failure." };
+        }
+        // real-tools-fail: tools/list fails while waiting for tools -> must still fail with tools-unavailable.
+        const shim = startShim(req.server);
+        children.push(shim);
+        await shim.init();
+        const waiting = req.waitForToolsListed?.(req.signal, true);
+        const [waitOutcome] = await Promise.allSettled([waiting, shim.listTools(true)]);
+        shim.kill();
+        if (waitOutcome.status === "rejected") throw waitOutcome.reason;
+        return { kind: "failed", reason: "other" };
+      },
+    };
+
+    const localDataDir = await createTempDataFolder();
+    const core = startCore(localDataDir, {
+      ownAi: controlledRunner,
+      agents: await agentsAdapter(localDataDir),
+    });
+    const localEvents: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (e) => localEvents.push(e));
+    try {
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "Retry folder", description: "" });
+      const note = await core.createMind({
+        title: "Lost conversation retry note",
+        folderId: folder.id,
+      });
+      const settings = await core.setOwnAiProgram("opencode", true);
+      const pairingId = settings.pairings.find((p) => p.client === "opencode")?.id ?? "";
+      expect(pairingId).not.toBe("");
+      await core.updateAgent(pairingId, { folderIds: [folder.id], propose: true });
+
+      // 1. Seed a conversation so subsequent turns enter with willResume = true.
+      phase = "seed";
+      phaseAttempts = 0;
+      const s0 = await core.askInNote({ mindId: note.id, pairingId, words: "Seed" });
+      const e0 = await waitTurnEnded(core, s0, localEvents, "seed");
+      expect(e0.state).toBe("landed");
+
+      // 2. Teardown breaks tools/list before lost-conversation returns -> must retry and land.
+      phase = "teardown-race";
+      phaseAttempts = 0;
+      const s1 = await core.askInNote({
+        mindId: note.id,
+        pairingId,
+        conversationId: e0.conversationId,
+        words: "Hit teardown race",
+      });
+      const e1 = await waitTurnEnded(core, s1, localEvents, "teardown-race");
+      expect(e1.state, `teardown-race (${e1.problem})`).toBe("landed");
+      expect(phaseAttempts).toBe(2);
+
+      // 3. Stale shim from attempt 1 fails tools/list after attempt 2 starts -> must still land.
+      phase = "late-error";
+      phaseAttempts = 0;
+      const s2 = await core.askInNote({
+        mindId: note.id,
+        pairingId,
+        conversationId: e0.conversationId,
+        words: "Hit late error",
+      });
+      const e2 = await waitTurnEnded(core, s2, localEvents, "late-error");
+      expect(e2.state, `late-error (${e2.problem})`).toBe("landed");
+      expect(phaseAttempts).toBe(2);
+
+      // 4. Genuine tools/list failure without lost-conversation still fails fast as tools-unavailable.
+      phase = "real-tools-fail";
+      phaseAttempts = 0;
+      const s3 = await core.askInNote({
+        mindId: note.id,
+        pairingId,
+        conversationId: null,
+        words: "Trigger real tools failure",
+      });
+      const e3 = await waitTurnEnded(core, s3, localEvents, "real-tools-fail");
+      expect(e3.state).toBe("failed");
+      expect(e3.problem).toBe("tools-unavailable");
+    } finally {
+      for (const child of children) child.kill();
+      await core.close();
+    }
+  }, 30_000);
 });

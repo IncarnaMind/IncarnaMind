@@ -924,7 +924,7 @@ export function createAgents(options: AgentsOptions) {
       access: () => AgentAccess;
       token: string;
       connections: Set<ServedConnection>;
-      markToolsListed: (outcome: AgentToolsListOutcome) => void;
+      markToolsListed: (outcome: AgentToolsListOutcome, connection?: ServedConnection) => void;
     }
   >();
 
@@ -943,6 +943,7 @@ export function createAgents(options: AgentsOptions) {
     const token = `im_${randomBytes(32).toString("base64url")}`;
     const key = digest(token).toString("hex");
     const connections = new Set<ServedConnection>();
+    const staleConnections = new WeakSet<ServedConnection>();
     const readiness = createGrantReadiness(
       clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
     );
@@ -951,13 +952,23 @@ export function createAgents(options: AgentsOptions) {
       access: () => sharedAccess?.() ?? createAgentAccess(hostedAccessDeps, pairingId, grant),
       token,
       connections,
-      markToolsListed: readiness.observe,
+      markToolsListed: (outcome, connection) => {
+        if (connection !== undefined && staleConnections.has(connection)) return;
+        readiness.observe(outcome);
+      },
     });
     return {
       launch: launchFor(token, true),
       waitForToolsListed: readiness.waitForToolsListed,
       onToolsUnavailable: readiness.onToolsUnavailable,
       discoverOnlyUnlisted: readiness.discoverOnlyUnlisted,
+      resetReadiness: () => {
+        for (const connection of connections) {
+          staleConnections.add(connection);
+          void connection.close().catch(() => undefined);
+        }
+        readiness.reset();
+      },
       end: async () => {
         grants.delete(key);
         readiness.clear();
@@ -1182,8 +1193,8 @@ export function createAgents(options: AgentsOptions) {
             if (hostedStandingRefused) return;
             notifyConnected(pairingId);
           },
-          toolsListed: (grant, outcome) => {
-            grants.get(grant)?.markToolsListed(outcome);
+          toolsListed: (grant, outcome, connection) => {
+            grants.get(grant)?.markToolsListed(outcome, connection);
           },
           reportError: options.reportError,
           oversized: (tool, size) => options.log.warn("agents.resultOverBound", { tool, ...size }),

@@ -1528,7 +1528,7 @@ export function serveConnection(
       hostedStandingRefused?: boolean,
     ): void;
     /** Called after a grant connection finishes answering `tools/list` or `server/discover` (#3966, #4049). */
-    toolsListed?(grant: string, outcome: AgentToolsListOutcome): void;
+    toolsListed?(grant: string, outcome: AgentToolsListOutcome, connection?: ServedConnection): void;
     reportError(error: unknown): void;
     oversized?: OversizedResult;
     handshakeTimeoutMs?: number;
@@ -1569,11 +1569,12 @@ export function serveConnection(
         let current: AgentServer | null = null;
         const rawTransport = new StdioServerTransport(input, socket);
         const grantKey = opened.grant;
+        let served: ServedConnection | undefined;
         const transport =
           grantKey !== undefined
             ? observeAgentTransport(
                 rawTransport,
-                (outcome) => options.toolsListed?.(grantKey, outcome),
+                (outcome) => options.toolsListed?.(grantKey, outcome, served),
                 opened.access.requestTrace,
               )
             : rawTransport;
@@ -1594,24 +1595,25 @@ export function serveConnection(
               options.reportError(new Error(`An agent's connection failed (${error.name}).`)),
           },
         );
+        served = {
+          close: async () => {
+            // The wire first, as when the agent goes away: nothing more reaches the core, and
+            // the SDK writes nothing back, such as the end of a Tool-list subscription, which a
+            // destroyed socket would never settle.
+            await transport.close();
+            socket.destroy();
+            await handle.close().catch(() => undefined);
+          },
+          modelChanged: (now) => {
+            heard = true;
+            modelNow = now;
+            current?.modelChanged(now);
+          },
+        };
         socket.resume();
         options.paired(
           opened.pairingId,
-          {
-            close: async () => {
-              // The wire first, as when the agent goes away: nothing more reaches the core, and
-              // the SDK writes nothing back, such as the end of a Tool-list subscription, which a
-              // destroyed socket would never settle.
-              await transport.close();
-              socket.destroy();
-              await handle.close().catch(() => undefined);
-            },
-            modelChanged: (now) => {
-              heard = true;
-              modelNow = now;
-              current?.modelChanged(now);
-            },
-          },
+          served,
           opened.grant,
           handshakeVersion,
           opened.hostedStandingRefused,

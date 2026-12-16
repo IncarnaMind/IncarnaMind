@@ -304,6 +304,7 @@ interface ConversationTurnGrant extends Partial<ConversationPreloadHooks> {
   waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
   onToolsUnavailable?(listener: () => void): () => void;
   discoverOnlyUnlisted?(): boolean;
+  resetReadiness?(): void;
   toolsAlive?(): boolean;
   setProgramVersion?(version: string | null): void;
   programVersion?(): string | null;
@@ -5195,8 +5196,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             })
             .then((result) => {
               if (staleModelDetected) return { kind: "failed" as const, reason: "other" as const };
+              const specificFailure =
+                result.kind === "failed" &&
+                result.reason !== "other" &&
+                result.reason !== "tools-unavailable";
               if (
                 !signal.aborted &&
+                !specificFailure &&
                 (toolsFailedMidRun ||
                   (result.kind === "finished" && grant.discoverOnlyUnlisted?.() === true))
               ) {
@@ -5247,6 +5253,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           !signal.aborted &&
           !lost
         ) {
+          grant.resetReadiness?.();
           end = await runOnce(willResume, sessionId);
         }
         // Saved model from a previous start no longer offered: drop it and run the default (#4442).
@@ -5254,6 +5261,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           staleModelDetected = false;
           modelWasUnverified = false;
           turn.model = undefined;
+          grant.resetReadiness?.();
           end = await runOnce(willResume, sessionId);
         } else if (
           modelWasUnverified &&
@@ -5268,6 +5276,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           modelWasUnverified = false;
           const prevModel = turn.model;
           turn.model = undefined;
+          grant.resetReadiness?.();
           end = await runOnce(willResume, sessionId);
           if (end.kind === "finished") {
             chosenModels.delete(conversation.id);
@@ -5291,6 +5300,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           sessions.restart(conversation.id);
           renewId();
+          grant.resetReadiness?.();
           end = await runOnce(false, sessionId);
         }
         if (current && end) {

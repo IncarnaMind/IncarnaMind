@@ -117,6 +117,7 @@ export async function recheckLivePreflight<TResult>(
     return input.onStop();
   }
   if (input.lifetime.aborted || input.heldBack()) {
+    if (!input.lifetime.aborted && !input.stopped.aborted) await input.ensureSocket();
     input.onFlightOutcome?.({ kind: "aborted" });
     return input.onLink();
   }
@@ -251,6 +252,9 @@ export async function checkAskStatusWithWarm<TEntry extends { inUse: boolean }>(
   try {
     if (isAborted()) {
       prewarmAbort.abort();
+      if (!input.stopped.aborted && !input.lifetime.aborted && input.isHeldBack()) {
+        await input.ensureSocket();
+      }
       return { kind: "aborted" };
     }
     if (input.canPrewarm && (await input.ensureSocket())) {
@@ -259,6 +263,9 @@ export async function checkAskStatusWithWarm<TEntry extends { inUse: boolean }>(
     }
     if (isAborted()) {
       if (prewarm !== null && !prewarm.entry.inUse) await input.closeUnusedPrewarm(prewarm.entry);
+      if (!input.stopped.aborted && !input.lifetime.aborted && input.isHeldBack()) {
+        await input.ensureSocket();
+      }
       return { kind: "aborted" };
     }
     const warmArg =
@@ -272,7 +279,12 @@ export async function checkAskStatusWithWarm<TEntry extends { inUse: boolean }>(
     if ((checked.kind !== "ready" || aborted) && prewarm !== null && !prewarm.entry.inUse) {
       await input.closeUnusedPrewarm(prewarm.entry);
     }
-    if (aborted) return { kind: "aborted" };
+    if (aborted) {
+      if (!input.stopped.aborted && !input.lifetime.aborted && input.isHeldBack()) {
+        await input.ensureSocket();
+      }
+      return { kind: "aborted" };
+    }
     return { kind: "status", status: checked };
   } finally {
     offReach();

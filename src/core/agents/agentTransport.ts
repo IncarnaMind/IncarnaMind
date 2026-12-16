@@ -13,6 +13,7 @@ export interface GrantReadiness {
   waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
   onToolsUnavailable(listener: () => void): () => void;
   discoverOnlyUnlisted(): boolean;
+  reset(): void;
   clear(): void;
 }
 
@@ -81,6 +82,11 @@ export function createGrantReadiness(acceptsDiscover: boolean): GrantReadiness {
       };
     },
     discoverOnlyUnlisted: () => acceptsDiscover && discovered && !toolsListed,
+    reset() {
+      toolsListed = false;
+      discovered = false;
+      failed = false;
+    },
     clear() {
       listedWaiters.clear();
       failureWaiters.clear();
