@@ -44,6 +44,8 @@ export interface World {
   readonly declined: Set<string>;
   /** Every warning and error the core and the store logged. */
   readonly logged: { level: "warn" | "error"; event: string }[];
+  /** Conversations whose copies a removal took away, in the order the removals began. */
+  readonly removed: string[];
   /** The next run waits here instead of finishing at once. */
   gateNext(): RunGate;
   /** Picks which mirrored file a run reports reading, from the files it found. */
@@ -130,6 +132,7 @@ export async function startWorld(
     seen,
     declined,
     logged,
+    removed: [],
     pickRead: (files) => files[0] ?? null,
     gateNext() {
       let entered: (seen: RunSeen) => void = () => undefined;
@@ -253,8 +256,10 @@ export async function startWorld(
       }),
       clearAll: () => tracked(real.clearAll()),
       ...(real.remove && {
-        remove: (...args: Parameters<NonNullable<typeof real.remove>>) =>
-          tracked(real.remove?.(...args) ?? Promise.resolve()),
+        remove: (...args: Parameters<NonNullable<typeof real.remove>>) => {
+          world.removed.push(args[0]);
+          return tracked(real.remove?.(...args) ?? Promise.resolve());
+        },
       }),
     };
     const core = startCore(dataDir, {

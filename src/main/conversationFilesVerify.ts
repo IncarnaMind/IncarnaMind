@@ -1,12 +1,19 @@
 import { constants as fsConstants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import type { Logger } from "../core/adapters";
 import { UnverifiedConversationFolderError } from "../core/agents/conversationFilesAdapter";
 import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_INDEX_HEADER,
 } from "../core/agents/conversationFilesFormat";
-import { errorCode, isStrictlyInside, type ManifestData } from "./conversationFilesIo";
+import {
+  errorCode,
+  isCandidateMirroredDir,
+  isStrictlyInside,
+  MANIFEST_FILE,
+  type ManifestData,
+} from "./conversationFilesIo";
 import type { ConversationFilesState } from "./conversationFilesState";
 import { verifyManifestOwnsDirWithIds } from "./conversationFilesVerifiedRemove";
 
@@ -191,13 +198,33 @@ export async function hasOurIndexHeader(targetDir: string, realFolder: string): 
 }
 
 /**
- * A clear that fails with copies left in `folder` names it, so the User is told where they stay,
- * whether the disk refused the removal or the state write before it (#4392).
+ * Settles a clear that failed (#4392): while one of `folders` still holds copies of ours, the error
+ * names it so the User is told where they stay; with nothing left, it is only logged.
  */
-export async function leftIn(
-  folder: string,
+export async function failedClear(
   error: unknown,
-): Promise<UnverifiedConversationFolderError> {
-  if (error instanceof UnverifiedConversationFolderError) return error;
-  return new UnverifiedConversationFolderError(await noticeFolderPath(folder), { cause: error });
+  folders: readonly (string | null)[],
+  log?: Logger,
+): Promise<void> {
+  if (error instanceof UnverifiedConversationFolderError) throw error;
+  for (const folder of folders) {
+    if (folder && (await holdsCopies(folder))) {
+      throw new UnverifiedConversationFolderError(await noticeFolderPath(folder), { cause: error });
+    }
+  }
+  log?.warn("agents.conversationFiles.clearFailedNothingLeft", {
+    error: errorCode(error) ?? "unknown",
+  });
+}
+
+async function holdsCopies(folder: string): Promise<boolean> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch((error: unknown) =>
+    errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR" ? [] : null,
+  );
+  // A folder that can't be read may still hold them.
+  if (entries === null) return true;
+  return entries.some(
+    (entry) =>
+      entry.name === MANIFEST_FILE || (entry.isDirectory() && isCandidateMirroredDir(entry.name)),
+  );
 }

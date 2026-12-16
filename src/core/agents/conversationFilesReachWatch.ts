@@ -49,6 +49,8 @@ export function createConversationFilesReachWatch(deps: {
     ): ConversationReachSnapshot;
   };
   readonly resolveScope?: (scope: SearchScope, mindId: string) => readonly string[] | null;
+  /** Conversations with a request running now: their copies are taken away first. */
+  readonly activeConversationIds?: () => ReadonlySet<string>;
   /** Whether a program may hold copies now: consent given and Local mode off. */
   readonly mayHoldFiles?: (pairingId: string) => boolean;
   /**
@@ -63,9 +65,8 @@ export function createConversationFilesReachWatch(deps: {
   const { sync, source } = deps;
   const lifetime = deps.lifetime ?? new AbortController().signal;
   const log = deps.adapters?.log;
-  /** What each queued pass must look at: reach again, or only Documents known to be deleted. */
-  const queued = new Map<string, Pending>();
-  let gathering: Pending | null = null;
+  const queued = new Set<string>();
+  let lane: Promise<void> = Promise.resolve();
   const chains = new Map<string, Promise<void>>();
   const atStart = new Map<string, Promise<void>>();
   let started: Promise<void> = Promise.resolve();
@@ -73,32 +74,27 @@ export function createConversationFilesReachWatch(deps: {
   /** Conversations whose copies a clear failed to remove, by pairing, cleared again each pass. */
   const failing = new Map<string, string | undefined>();
 
-  const narrow = async (conversationId: string, pending: Pending): Promise<void> => {
+  const narrow = async (conversationId: string): Promise<void> => {
     await sync.whenPrepared(conversationId);
     const saved = sync.saved(conversationId);
     if (!saved || lifetime.aborted) return;
-    // Working reach out again takes tens of milliseconds a conversation; a deletion names its own.
-    const reach = pending.reach
-      ? deps.agents.conversationReach(saved.pairingId, saved.mindId, {
-          allDocuments: true,
-          ...(deps.resolveScope && { resolveScopeDocs: deps.resolveScope }),
-        })
-      : null;
-    const liveDocuments = reach && new Set(source.documents().map((doc) => doc.id));
-    const listedNotes =
-      reach &&
-      new Set(
-        source
-          .minds()
-          .filter(isListedMind)
-          .map((mind) => mind.id),
-      );
+    // What may be read now, not what the change asked when the pass was queued: a change undone
+    // meanwhile, such as a deletion restored at once or a Folder shared again, takes nothing (#4392).
+    const reach = deps.agents.conversationReach(saved.pairingId, saved.mindId, {
+      allDocuments: true,
+      ...(deps.resolveScope && { resolveScopeDocs: deps.resolveScope }),
+    });
+    const liveDocuments = new Set(source.documents().map((doc) => doc.id));
+    const listedNotes = new Set(
+      source
+        .minds()
+        .filter(isListedMind)
+        .map((mind) => mind.id),
+    );
     const keep = ({ documentId, mindId }: { documentId?: string; mindId?: string }) =>
       documentId !== undefined
-        ? !pending.deleted.has(documentId) &&
-          (!reach || (liveDocuments?.has(documentId) === true && reach.documentIds.has(documentId)))
-        : !reach ||
-          (mindId !== undefined && listedNotes?.has(mindId) === true && reach.mindIds.has(mindId));
+        ? liveDocuments.has(documentId) && reach.documentIds.has(documentId)
+        : mindId !== undefined && listedNotes.has(mindId) && reach.mindIds.has(mindId);
     const kept = saved.plan.narrowed(keep);
     if (
       kept.entries.length === saved.plan.entries.length &&
@@ -106,7 +102,7 @@ export function createConversationFilesReachWatch(deps: {
     ) {
       return;
     }
-    const next = reach ? saved.plan.narrowed(keep, reach) : kept;
+    const next = saved.plan.narrowed(keep, reach);
     const renderIndex = (sizes: ReadonlyMap<string, number>) => next.renderIndex(sizes);
     if (source.store.remove) {
       const keptPaths = new Set([
@@ -128,7 +124,7 @@ export function createConversationFilesReachWatch(deps: {
       const items = syncItemsOf(next, (entry) =>
         entry.kind === "document"
           ? sync.readDocumentText(entry.documentId)
-          : source.readNoteText(entry.mindId, reach?.documentIds ?? new Set()),
+          : source.readNoteText(entry.mindId, reach.documentIds),
       );
       await source.store.sync(conversationId, items, renderIndex, saved.libraryDir, saved.usedAt);
     }
@@ -162,7 +158,7 @@ export function createConversationFilesReachWatch(deps: {
     if (!known) deps.onClearFailed?.(pairingId, error);
   };
 
-  const narrowOrClear = async (conversationId: string, pending: Pending): Promise<void> => {
+  const narrowOrClear = async (conversationId: string): Promise<void> => {
     if (failing.has(conversationId) && !sync.saved(conversationId)) {
       await clearOrKeep(conversationId, failing.get(conversationId));
       return;
@@ -170,7 +166,7 @@ export function createConversationFilesReachWatch(deps: {
     failing.delete(conversationId);
     const pairingId = sync.saved(conversationId)?.pairingId;
     try {
-      await narrow(conversationId, pending);
+      await narrow(conversationId);
     } catch (error) {
       log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
       // Copies we could not narrow are removed whole; the next request lays them out again.
@@ -178,23 +174,45 @@ export function createConversationFilesReachWatch(deps: {
     }
   };
 
-  const schedule = (conversationId: string, pass: Pending): Promise<void> => {
-    const waiting = queued.get(conversationId);
-    if (waiting) {
-      merge(waiting, pass);
-      return chains.get(conversationId) ?? Promise.resolve();
-    }
-    queued.set(conversationId, { reach: pass.reach, deleted: new Set(pass.deleted) });
+  const schedule = (conversationId: string): Promise<void> => {
+    if (queued.has(conversationId)) return chains.get(conversationId) ?? Promise.resolve();
+    queued.add(conversationId);
     const run = (chains.get(conversationId) ?? Promise.resolve()).then(() => {
-      const pending = queued.get(conversationId);
       queued.delete(conversationId);
-      return lifetime.aborted || !pending ? undefined : narrowOrClear(conversationId, pending);
+      return lifetime.aborted ? undefined : narrowOrClear(conversationId);
     });
     chains.set(conversationId, run);
     void run.then(() => {
       if (chains.get(conversationId) === run) chains.delete(conversationId);
     });
     return run;
+  };
+
+  /**
+   * One conversation at a time, the conversation in use first: one with a request running or
+   * being laid out, then the most recently used, so its copies go before the rest's (#4392). A
+   * conversation still being laid out is not waited for; its pass follows its layout.
+   */
+  const passInOrder = (ids: readonly string[]) => {
+    const active = deps.activeConversationIds?.() ?? new Set<string>();
+    const inFlight = sync.inFlightIds();
+    const inUse = (id: string) => active.has(id) || inFlight.has(id);
+    const ordered = [...ids].sort(
+      (a, b) =>
+        Number(inUse(b)) - Number(inUse(a)) ||
+        (sync.saved(b)?.usedAt ?? 0) - (sync.saved(a)?.usedAt ?? 0),
+    );
+    lane = lane
+      .then(async () => {
+        for (const id of ordered) {
+          if (lifetime.aborted) return;
+          const run = schedule(id);
+          if (!inFlight.has(id)) await run;
+        }
+      })
+      .catch((error: unknown) => {
+        log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
+      });
   };
 
   const startOne = async (laidOut: LaidOutConversation): Promise<void> => {
@@ -223,25 +241,14 @@ export function createConversationFilesReachWatch(deps: {
   };
 
   return {
-    /**
-     * Something that can narrow reach changed: Folders, Notes or a program's sharing, or only
-     * these Documents were deleted.
-     */
-    changed(deletedDocumentIds?: readonly string[]): void {
-      if (lifetime.aborted) return;
-      gathering ??= { reach: false, deleted: new Set() };
-      merge(gathering, { reach: !deletedDocumentIds, deleted: new Set(deletedDocumentIds) });
-      if (timer) return;
+    /** Something that can narrow reach changed: Documents, Folders, Notes or a program's sharing. */
+    changed(): void {
+      if (lifetime.aborted || timer) return;
       timer = setTimeout(() => {
         timer = null;
-        const pass = gathering;
-        gathering = null;
-        if (lifetime.aborted || !pass) return;
+        if (lifetime.aborted) return;
         // A first layout still running has no plan yet; its pass waits for it.
-        const ids = [...sync.plannedIds(), ...sync.inFlightIds(), ...failing.keys()];
-        for (const id of new Set(ids)) {
-          void schedule(id, pass);
-        }
+        passInOrder([...new Set([...sync.plannedIds(), ...sync.inFlightIds(), ...failing.keys()])]);
       }, deps.settleMs ?? REACH_SETTLE_MS);
       (timer as { unref?: () => void }).unref?.();
     },
@@ -276,16 +283,6 @@ export function createConversationFilesReachWatch(deps: {
   };
 }
 
-interface Pending {
-  reach: boolean;
-  readonly deleted: Set<string>;
-}
-
-const merge = (into: Pending, from: Pending) => {
-  into.reach ||= from.reach;
-  for (const id of from.deleted) into.deleted.add(id);
-};
-
 export type ConversationFilesReachWatch = ReturnType<typeof createConversationFilesReachWatch>;
 
 export interface ReachEvents {
@@ -294,6 +291,7 @@ export interface ReachEvents {
 
 /** Changes after which a Document or Note may have left a conversation's reach (#4392). */
 const NARROWING_EVENTS = [
+  "documents.removed",
   "documents.moved",
   "documents.tagged",
   "library.changed",
@@ -341,7 +339,6 @@ export function wireReachWatch(
   load: () => Promise<readonly LaidOutConversation[]>,
 ): void {
   for (const name of NARROWING_EVENTS) events.on(name, () => watch.changed());
-  events.on("documents.removed", (ids) => watch.changed(ids));
   lifetime.addEventListener("abort", () => watch.close(), { once: true });
   watch.start(load);
 }

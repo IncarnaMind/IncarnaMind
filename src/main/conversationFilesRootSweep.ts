@@ -7,9 +7,10 @@ import {
   UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
 import { canSafelyClearDir, removeMirroredFolder, runBatchedAll } from "./conversationFilesDirs";
-import { type ClearOneDeps, clearOneConversationFolder } from "./conversationFilesEvict";
+import { clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
+import type { ClearOneDeps } from "./conversationFilesStoreOptions";
 import { noticeFolderPath } from "./conversationFilesVerify";
 
 export interface RootSweepDeps {

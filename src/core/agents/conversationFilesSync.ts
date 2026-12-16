@@ -285,12 +285,15 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       dropState(conversationId);
       return deps.store.clear(conversationId);
     },
+    /** Clears the most recently used first, so the conversation in use is cleared soonest (#4392). */
     clearMany(conversationIds: readonly string[]): Promise<void> {
-      for (const id of conversationIds) {
+      const usedAt = (id: string) => plans.get(id)?.usedAt ?? 0;
+      const ordered = [...conversationIds].sort((a, b) => usedAt(b) - usedAt(a));
+      for (const id of ordered) {
         bump(id);
         dropState(id);
       }
-      return clearManySettled(conversationIds, (id) => deps.store.clear(id));
+      return clearManySettled(ordered, (id) => deps.store.clear(id));
     },
     clearAll(): Promise<void> {
       for (const id of [...plans.keys(), ...generations.keys()]) bump(id);
