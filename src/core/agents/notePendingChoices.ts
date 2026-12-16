@@ -117,8 +117,10 @@ export function modelsListChanged(
   prev: readonly OwnAiModel[] | undefined,
   next: readonly OwnAiModel[],
 ): boolean {
+  // Initial discovery precedes the first run's mode/model steps; broadcasting before mode renders
+  // causes the model chip to appear at the right edge and shift left when mode arrives (#4442).
+  if (prev === undefined) return false;
   return (
-    prev === undefined ||
     prev.length !== next.length ||
     prev.some(
       (each, index) =>
