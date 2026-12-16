@@ -404,11 +404,13 @@ async function dragAreaOver(
   from: { x: number; y: number },
   to: { x: number; y: number },
 ): Promise<void> {
-  const box = await window
+  const unit = window
     .getByTestId("viewer")
     .locator(`[data-area-unit="${page}"], [data-area-unit=""], .viewer-text-page`)
-    .first()
-    .boundingBox();
+    .first();
+  await expect(unit).toBeVisible();
+  await motionSettled(window);
+  const box = await unit.boundingBox();
   if (!box) throw new Error("The page isn't in view.");
   const at = (point: { x: number; y: number }) => ({
     x: box.x + box.width * point.x,
@@ -430,7 +432,10 @@ async function dragArea(
   to: { x: number; y: number },
 ): Promise<void> {
   const before = await areaChip(window).count();
-  await pointAndClick(window, window.getByTestId("viewer-area-select"));
+  await motionSettled(window);
+  const select = window.getByTestId("viewer-area-select");
+  await pointAndClick(window, select);
+  await expect(select).toHaveAttribute("aria-pressed", "true");
   await dragAreaOver(window, page, from, to);
   await expectAddedChip(window, before);
 }
@@ -447,7 +452,11 @@ async function expectAddedChip(window: Page, before: number): Promise<void> {
 /** Draws an area from the top left of `first` to the bottom right of `last`, wherever the page puts them. */
 async function dragAreaAcross(window: Page, first: Locator, last: Locator): Promise<void> {
   const before = await areaChip(window).count();
-  await pointAndClick(window, window.getByTestId("viewer-area-select"));
+  await motionSettled(window);
+  const select = window.getByTestId("viewer-area-select");
+  await pointAndClick(window, select);
+  await expect(select).toHaveAttribute("aria-pressed", "true");
+  await motionSettled(window);
   const start = await first.boundingBox();
   const end = await last.boundingBox();
   if (!start || !end) throw new Error("The words to draw the area over aren't in view.");
@@ -1118,4 +1127,203 @@ test("中文：侧边有笔记时，520–540 像素宽的 PDF 工具栏也放�
   const menu = await header.getByTestId("document-file-menu").boundingBox();
   if (!box || !menu) throw new Error("The toolbar isn't in view.");
   expect(menu.x + menu.width).toBeLessThanOrEqual(box.x + box.width);
+});
+
+/** Counts dark pixels inside `at` (viewport CSS coords) within a thumbnail captured from `sheet`. */
+async function darkPixelsInThumbnailBox(
+  thumbnail: Locator,
+  sheet: { x: number; y: number; width: number; height: number },
+  at: { x: number; y: number; width: number; height: number },
+): Promise<number> {
+  return thumbnail.evaluate(
+    (image, { button, box }) => {
+      const picture = image as HTMLImageElement;
+      const ratio = picture.naturalWidth / box.width;
+      const canvas = document.createElement("canvas");
+      canvas.width = picture.naturalWidth;
+      canvas.height = picture.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) return -1;
+      context.drawImage(picture, 0, 0);
+      const x = Math.max(0, Math.floor((button.x - box.x) * ratio));
+      const y = Math.max(0, Math.floor((button.y - box.y) * ratio));
+      const width = Math.max(1, Math.ceil(button.width * ratio));
+      const height = Math.max(1, Math.ceil(button.height * ratio));
+      if (x + width > canvas.width || y + height > canvas.height) return -2;
+      const pixels = context.getImageData(x, y, width, height).data;
+      let dark = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        const luminance =
+          0.2126 * (pixels[index] ?? 0) +
+          0.7152 * (pixels[index + 1] ?? 0) +
+          0.0722 * (pixels[index + 2] ?? 0);
+        if (luminance < 200) dark += 1;
+      }
+      return dark;
+    },
+    { button: at, box: sheet },
+  );
+}
+
+test("asking about a second slide while the first slide picture is being taken adds both slides", async () => {
+  const { window } = await setUp({ files: [{ name: "Charts.pptx", bytes: BARE_DECK }] });
+  await openDocument(window, /Charts/);
+  const slides = window.getByTestId("viewer-slide");
+  await expect(slides).toHaveCount(2);
+  await expect(slides.nth(0)).toBeVisible();
+  await expect(slides.nth(1)).toBeVisible();
+
+  // Trigger slide 2's ask in the same turn while slide 1's picture capture is in flight.
+  await window.evaluate(() => {
+    const buttons = document.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="viewer-slide-ask"]',
+    );
+    if (buttons.length < 2) throw new Error("Both slide ask buttons must be mounted.");
+    buttons[0]?.click();
+    buttons[1]?.click();
+  });
+
+  const chips = window.getByTestId("composer-slide-chip");
+  await expect(chips).toHaveCount(2, { timeout: 10_000 });
+  await expect(chips.nth(0).getByTestId("composer-slide-chip-show")).toHaveText("Charts · slide 1");
+  await expect(chips.nth(1).getByTestId("composer-slide-chip-show")).toHaveText("Charts · slide 2");
+  await expect(window.getByTestId("error-notice")).toHaveCount(0);
+});
+
+test("drawing a second area while the first area picture is being taken adds both areas", async () => {
+  const { window } = await setUp({
+    files: [{ name: "Chart.pdf", bytes: buildPdf([CHART]) }],
+  });
+  await openDocument(window, /Chart/);
+  await expect(window.getByTestId("viewer").locator(".textLayer")).toContainText("Northwind");
+  await motionSettled(window);
+
+  // Release the first Alt-drag and immediately start a second Alt-drag while the first capture is in flight.
+  await window.evaluate(() => {
+    const viewer = document.querySelector<HTMLElement>('[data-testid="viewer"]');
+    const unit = viewer?.querySelector<HTMLElement>('[data-area-unit="1"]');
+    if (!viewer || !unit) throw new Error("The page isn't in view.");
+    const box = unit.getBoundingClientRect();
+    const drag = (from: [number, number], to: [number, number], pointerId: number) => {
+      const startX = box.left + box.width * from[0];
+      const startY = box.top + box.height * from[1];
+      const endX = box.left + box.width * to[0];
+      const endY = box.top + box.height * to[1];
+      unit.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          altKey: true,
+          pointerId,
+          clientX: startX,
+          clientY: startY,
+        }),
+      );
+      viewer.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          altKey: true,
+          pointerId,
+          clientX: endX,
+          clientY: endY,
+        }),
+      );
+      viewer.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          altKey: true,
+          pointerId,
+          clientX: endX,
+          clientY: endY,
+        }),
+      );
+    };
+    drag([0.1, 0.25], [0.85, 0.4], 1);
+    drag([0.1, 0.4], [0.85, 0.55], 2);
+  });
+
+  await expect(areaChip(window)).toHaveCount(2, { timeout: 10_000 });
+  await expect(areaChip(window).nth(0)).toHaveAttribute("data-check", "found");
+  await expect(areaChip(window).nth(1)).toHaveAttribute("data-check", "found");
+  await expect(window.getByTestId("error-notice")).toHaveCount(0);
+});
+
+test("a picture of a slide at fractional page zoom crops accurately without the hover button", async () => {
+  const { app, window } = await setUp({ files: [{ name: "Charts.pptx", bytes: BARE_DECK }] });
+  await openDocument(window, /Charts/);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1.15);
+  });
+  await expect.poll(() => window.evaluate(() => globalThis.devicePixelRatio)).toBeGreaterThan(1.1);
+  await motionSettled(window);
+
+  const slide = window.getByTestId("viewer-slide").first();
+  await slide.hover();
+  await pointAndClick(window, slide.getByTestId("viewer-slide-ask"));
+
+  const thumbnail = window.getByTestId("composer-slide-thumbnail");
+  await expect(thumbnail).toBeVisible();
+  const sheet = await slide.locator(".viewer-deck-sheet").boundingBox();
+  const button = await slide.getByTestId("viewer-slide-ask").boundingBox();
+  if (!sheet || !button) throw new Error("The slide isn't in view.");
+  const shot = await thumbnail.evaluate((image) => {
+    const picture = image as HTMLImageElement;
+    return {
+      width: picture.naturalWidth,
+      height: picture.naturalHeight,
+      dpr: globalThis.devicePixelRatio,
+    };
+  });
+  expect(Math.abs(shot.width - Math.round(sheet.width * shot.dpr))).toBeLessThanOrEqual(1);
+  expect(Math.abs(shot.height - Math.round(sheet.height * shot.dpr))).toBeLessThanOrEqual(1);
+  expect(await darkPixelsInThumbnailBox(thumbnail, sheet, button)).toBe(0);
+});
+
+test("a picture of a slide with docked DevTools crops accurately to the slide", async () => {
+  test.skip(
+    process.platform === "win32",
+    "Electron opens DevTools detached on Windows when titleBarOverlay is enabled",
+  );
+  const { app, window } = await setUp({ files: [{ name: "Charts.pptx", bytes: BARE_DECK }] });
+  await openDocument(window, /Charts/);
+  const fullWidth = await window.evaluate(() => globalThis.innerWidth);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.webContents.openDevTools({ mode: "right", activate: false });
+  });
+  await expect
+    .poll(() => window.evaluate(() => globalThis.innerWidth), { timeout: 10_000 })
+    .toBeLessThan(fullWidth - 100);
+  await motionSettled(window);
+
+  try {
+    const slide = window.getByTestId("viewer-slide").first();
+    await slide.hover();
+    await pointAndClick(window, slide.getByTestId("viewer-slide-ask"));
+
+    const thumbnail = window.getByTestId("composer-slide-thumbnail");
+    await expect(thumbnail).toBeVisible();
+    const sheet = await slide.locator(".viewer-deck-sheet").boundingBox();
+    const button = await slide.getByTestId("viewer-slide-ask").boundingBox();
+    if (!sheet || !button) throw new Error("The slide isn't in view.");
+    const shot = await thumbnail.evaluate((image) => {
+      const picture = image as HTMLImageElement;
+      return {
+        width: picture.naturalWidth,
+        height: picture.naturalHeight,
+        dpr: globalThis.devicePixelRatio,
+      };
+    });
+    expect(Math.abs(shot.width - Math.round(sheet.width * shot.dpr))).toBeLessThanOrEqual(1);
+    expect(Math.abs(shot.height - Math.round(sheet.height * shot.dpr))).toBeLessThanOrEqual(1);
+    expect(await darkPixelsInThumbnailBox(thumbnail, sheet, button)).toBe(0);
+  } finally {
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.webContents.closeDevTools();
+    });
+  }
 });

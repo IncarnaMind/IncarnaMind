@@ -3633,7 +3633,9 @@ export function createAnswers(options: AnswersOptions) {
         if (analysis.end.kind === "unavailable" && analysis.end.reason === "python") {
           pythonMissed = true;
         }
-        analyses.push(analysis);
+        const stillStarting =
+          analysis.end.kind === "unavailable" && analysis.end.reason === "starting";
+        if (!stillStarting) analyses.push(analysis);
         analysisCalls.set(toolCallId, {
           number: analysis.number,
           title: analysis.title,

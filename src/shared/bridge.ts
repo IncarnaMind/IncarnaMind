@@ -76,7 +76,15 @@ export interface FilesBridge {
    * The window's area at `rect`, in the page's own coordinates, as a PNG: the
    * figure the User selected in a Document's viewer (#118).
    */
-  captureArea(rect: { x: number; y: number; width: number; height: number }): Promise<Uint8Array>;
+  captureArea(rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    viewportWidth: number;
+    viewportHeight: number;
+    devicePixelRatio: number;
+  }): Promise<Uint8Array>;
   /** Shows a file IncarnaMind saved (`CoreApi.saveMindExport`), selected in the system's file manager. */
   showSavedFile(path: string): Promise<void>;
   /** Opens a file IncarnaMind saved (`CoreApi.saveMindExport`) in the system's default app for it. */

@@ -46,6 +46,8 @@ export const messages = {
     "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落只有 1 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationTooManyFiles":
     "未添加：单次调用最多核对 {max} 处文件引文，请分批补充其余引用。",
+  "agents.propose.citationUnknownFilesPath":
+    "未添加：请用纯 Markdown 直接引用文档原文；引用来自核对。",
   "agents.propose.citationUnknownHandle":
     "未添加：该句引用标识无效或已过期，请带 cited: true 重新读取该段落。",
   "agents.propose.citationUnknownPassage":
@@ -105,6 +107,10 @@ export const messages = {
   "agents.propose.replyFallbackTooLong": "内容过长，无法直接放入笔记。你可以从这里复制进去：",
   "agents.propose.previousWritingNotPlaced":
     "上一段写入的内容未能放入笔记：{reason}本次 {tool} 调用没有执行，如仍需要请重新调用。",
+  "agents.propose.previousWritingTimedOut":
+    "上一段写入的内容未能及时放入笔记，已保留在回复中供用户复制，请勿重新写入。本次 {tool} 调用没有执行，如仍需要请重新调用。",
+  "agents.propose.previousWritingTimedOutNoTool":
+    "上一段写入的内容未能及时放入笔记，已保留在回复中供用户复制，请勿重新写入。",
   "agents.propose.namesMore": "另外 {count} 个段落",
   "agents.propose.namesNoRecord":
     "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取这篇笔记。",

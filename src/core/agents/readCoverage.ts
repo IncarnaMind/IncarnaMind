@@ -196,6 +196,7 @@ const STATE_ORDER: Record<NoteReadDocument["state"], number> = {
  */
 export const FILE_READ_EVENT_CLIENTS: ReadonlySet<string> = new Set([
   "claude-code",
+  "codex",
   "opencode",
   "qwen-code",
 ]);

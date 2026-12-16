@@ -1414,7 +1414,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
   }, 180_000);
 
   // protects=a saved Citation for a changed Passage keeps its Document's id so a conversation shows its name only while in the connection's reach or deleted ("Document removed"), hides it while live outside reach, and never rechecks its empty quote into found (#4040); fails_when=a changed-Passage reply Citation leaks its Document's name after the Document leaves reach or flips to found
-  it("keeps documentId on a changed-Passage reply Citation and follows the connection's reach rules", async () => {
+  it("keeps documentId on a changed-Passage reply Citation and follows the connection's reach rules (conversation files switch off)", async () => {
     const sources = await createSourceFolder();
     const filePath = await writeSourceFile(sources, "Tides.md", TIDES);
     let docId = "";
@@ -1459,7 +1459,11 @@ describe("persistent sentence Citation handles (#4040)", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
     coreRef = core;
     try {
       const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });

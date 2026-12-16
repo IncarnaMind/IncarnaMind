@@ -169,28 +169,25 @@
   pointer-events: none;
 }
 
-.ProseMirror[data-table-resize-cursor="col"],
-.ProseMirror[data-table-resize-cursor="col"] table,
-.ProseMirror[data-table-resize-cursor="col"] :is(td, th, td *, th *) {
+.ProseMirror[data-table-resize-cursor="col"] {
   cursor: col-resize;
 }
-.ProseMirror[data-table-resize-cursor="row"],
-.ProseMirror[data-table-resize-cursor="row"] table,
-.ProseMirror[data-table-resize-cursor="row"] :is(td, th, td *, th *) {
+.ProseMirror[data-table-resize-cursor="row"] {
   cursor: row-resize;
 }
-body[data-table-resizing="col"],
-body[data-table-resizing="col"] * {
+body[data-table-resizing]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  user-select: none;
+}
+body[data-table-resizing="col"]::after {
   cursor: col-resize;
-  user-select: none;
 }
-body[data-table-resizing="row"],
-body[data-table-resizing="row"] * {
+body[data-table-resizing="row"]::after {
   cursor: row-resize;
-  user-select: none;
 }
-body[data-table-resizing="corner"],
-body[data-table-resizing="corner"] * {
+body[data-table-resizing="corner"]::after {
   cursor: nwse-resize;
-  user-select: none;
 }

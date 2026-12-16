@@ -25,6 +25,7 @@ import type { RequestTraceChannel } from "../../src/core/agents/requestTrace";
 import { createStreamedDrafts } from "../../src/core/agents/streamedDrafts";
 import type { NoteAnswer, NoteDraftEvent } from "../../src/core/api";
 import { runClaudeCodeTurn } from "../../src/main/claudeCode";
+import { createHostConversationFilesAdapters } from "../../src/main/conversationFiles";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { keptBytes } from "../../src/main/keptBytes";
 import { createOwnAi, createOwnAiWhenPlaced } from "../../src/main/ownAi";
@@ -1190,6 +1191,63 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
       );
     },
   );
+
+  // protects=#4392: with the conversation's files on, nothing is laid out in a conversation's folder before the data folder's copy has moved out, so a copy that can't move stays whole where it is and the request is refused before anything is written; fails_when=the files are laid out first and the move then merges the copy file by file
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "lays out a conversation's files only after its data-folder copy has moved out",
+    async () => {
+      useClaude({ run: session([init(), done]) });
+      const { top, former, root } = await keptInside();
+      await chmod(former, 0o555);
+      const own = createOwnAi({ conversations: root, formerConversations: former });
+      const { conversationFilesStore: store } = createHostConversationFilesAdapters(
+        own,
+        () => root,
+        join(top, "conversation-files-dirs.json"),
+        ["--conversation-files"],
+        {},
+      );
+      const item = { relPath: "Tides.txt", contentKey: "k1", readContent: () => "Spring tides.\n" };
+      await expect(store.resolveTarget?.(KEY)).resolves.toBeNull();
+      await expect(store.sync(KEY, [item], "INDEX\n")).resolves.toBeUndefined();
+      expect(existsSync(join(root, KEY))).toBe(false);
+      await expect(askOn(own).ended).resolves.toEqual({ kind: "failed", reason: "unmoved" });
+      expect(launch).not.toHaveBeenCalled();
+      expect(await readFile(join(former, KEY, "crossings.md"), "utf8")).toBe(
+        "07:40 late on 4 days\n",
+      );
+
+      await chmod(former, 0o755);
+      await expect(store.resolveTarget?.(KEY)).resolves.toMatchObject({
+        conversationDir: join(root, KEY),
+      });
+      expect(await readFile(join(root, KEY, "crossings.md"), "utf8")).toBe(
+        "07:40 late on 4 days\n",
+      );
+    },
+  );
+
+  // protects=#4392 review: a malformed conversation key (a parent step, an absolute path, an empty key, one with a separator) is refused before anything moves, so a persisted key can't move a folder beside the data folder's conversations, while a valid key still waits for its move; fails_when=the move runs before the key is checked
+  it("refuses a malformed key before anything moves, and still waits for a valid key's move", async () => {
+    const { dataDir, former, root } = await keptInside();
+    const beside = join(dataDir, "probe");
+    await mkdir(beside, { recursive: true });
+    await writeFile(join(beside, "kept.md"), "Not a conversation.\n");
+    await mkdir(join(former, "inner", "probe"), { recursive: true });
+    await writeFile(join(former, "inner", "probe", "kept.md"), "Not a conversation.\n");
+    const own = createOwnAi({ conversations: root, formerConversations: former, moveMs: 300 });
+    for (const bad of ["../probe", join(dataDir, "probe"), "", "inner/probe"]) {
+      await expect(own.folder?.(bad), JSON.stringify(bad)).rejects.toThrow(
+        "A conversation needs a folder of IncarnaMind's own.",
+      );
+    }
+    expect(await readFile(join(beside, "kept.md"), "utf8")).toBe("Not a conversation.\n");
+    expect(existsSync(join(former, "inner", "probe", "kept.md"))).toBe(true);
+    expect(existsSync(join(root, "probe"))).toBe(false);
+
+    await expect(own.folder?.(KEY)).resolves.toBe(join(root, KEY));
+    expect(await readFile(join(root, KEY, "crossings.md"), "utf8")).toBe("07:40 late on 4 days\n");
+  });
 
   // protects=a conversation whose move never ends (a disk that stops answering) is refused alone as "unmoved" once the wait is over, while a new conversation of the Note runs at once, and nothing waits on that move: neither the start nor a deletion; fails_when=every request, or the start, waits on that move for ever (#3959 review)
   it("refuses only the conversation whose move never ends", async () => {

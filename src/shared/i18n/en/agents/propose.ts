@@ -49,6 +49,8 @@ export const messages = {
     "Not attached: sentence {index} is out of range for “{document}” ({location}), which has only 1 sentence. Read that paragraph again with cited: true to get the right sentence handle.",
   "agents.propose.citationTooManyFiles":
     "Not attached: at most {max} file citations are checked in one call. Cite the rest in a follow-up call.",
+  "agents.propose.citationUnknownFilesPath":
+    "Not attached: quote the Document’s own words in plain Markdown; Citations come from a Check.",
   "agents.propose.citationUnknownHandle":
     "Not attached: unknown or expired sentence handle. Read the passage again with cited: true.",
   "agents.propose.citationUnknownPassage":
@@ -112,6 +114,10 @@ export const messages = {
     "Could not place this in the note because it is too long. You can copy it in from here:",
   "agents.propose.previousWritingNotPlaced":
     "Your previous writing was not placed in the note: {reason} This {tool} call did not run; call it again if you still need it.",
+  "agents.propose.previousWritingTimedOut":
+    "Your previous writing was not placed in the note in time; it was kept in the reply for the User to copy, so do not write it again. This {tool} call did not run; call it again if you still need it.",
+  "agents.propose.previousWritingTimedOutNoTool":
+    "Your previous writing was not placed in the note in time; it was kept in the reply for the User to copy, so do not write it again.",
   "agents.propose.namesFromTo": "{from} to {to}",
   "agents.propose.namesJoin": ", ",
   "agents.propose.namesMore": "{count} more",

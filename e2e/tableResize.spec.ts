@@ -993,3 +993,206 @@ test("dragging a column edge stays smooth on a 300-row table (< 50 ms per frame)
 
   await app.close();
 });
+
+test("double-click auto-fit works with 1 px and sub-pixel pointer jitter, and dragging selects no text", async () => {
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
+  await dismissChatSetup(window);
+  await setWindowSize(app, window, 1280, 820);
+
+  await setMindJson(window, [
+    {
+      type: "table",
+      content: [
+        {
+          type: "tableRow",
+          content: ["Quarterly regional summary", "Observed metric", "Harbour notes"].map(
+            (text) => ({
+              type: "tableHeader",
+              attrs: { colspan: 1, rowspan: 1 },
+              content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+            }),
+          ),
+        },
+        {
+          type: "tableRow",
+          content: ["North harbour station total", "142.8 tonnes", "Verified against ledger"].map(
+            (text) => ({
+              type: "tableCell",
+              attrs: { colspan: 1, rowspan: 1 },
+              content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+            }),
+          ),
+        },
+      ],
+    },
+  ]);
+
+  const editor = window.getByTestId("mind-editor");
+  const table = editor.locator("table").first();
+  await expect(table.locator("tr")).toHaveCount(2);
+
+  const narrowCol0 = async () => {
+    const edge = await cellBoxOf(table, 0, 0);
+    await window.mouse.move(edge.right, edge.top + edge.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(edge.left - 80, edge.top + edge.height / 2, { steps: 6 });
+    await window.mouse.up();
+    const widths = await columnWidthsOf(table);
+    expect(at(widths, 0)).toBeLessThan(70);
+    return at(widths, 0);
+  };
+
+  // 1. Double-click with a 1 px move between down and up on the FIRST click.
+  const narrowForClick1 = await narrowCol0();
+  const edge1 = await cellBoxOf(table, 0, 0);
+  const y1 = edge1.top + edge1.height / 2;
+  await window.mouse.move(edge1.right, y1);
+  await window.mouse.down({ clickCount: 1 });
+  await window.mouse.move(edge1.right + 1, y1);
+  await window.mouse.up({ clickCount: 1 });
+  await window.mouse.down({ clickCount: 2 });
+  await window.mouse.up({ clickCount: 2 });
+  await window.waitForTimeout(250);
+  const afterClick1 = at(await columnWidthsOf(table), 0);
+
+  // 2. Double-click with a 1 px move between down and up on the SECOND click.
+  const narrowForClick2 = await narrowCol0();
+  const edge2a = await cellBoxOf(table, 0, 0);
+  const y2a = edge2a.top + edge2a.height / 2;
+  await window.mouse.move(edge2a.right, y2a);
+  await window.mouse.down({ clickCount: 1 });
+  await window.mouse.up({ clickCount: 1 });
+  await window.mouse.down({ clickCount: 2 });
+  await window.mouse.move(edge2a.right + 1, y2a);
+  await window.mouse.up({ clickCount: 2 });
+  await window.waitForTimeout(250);
+  const afterClick2 = at(await columnWidthsOf(table), 0);
+
+  // 3. Double-click with a sub-pixel (0.5 px) move between down and up on the SECOND click via CDP.
+  const narrowForSubPx = await narrowCol0();
+  const edge2 = await cellBoxOf(table, 0, 0);
+  const x2 = Math.floor(edge2.right);
+  const y2 = Math.round(edge2.top + edge2.height / 2);
+  await window.evaluate(() => {
+    const seen: number[] = [];
+    let startX: number | null = null;
+    const onDown = (e: PointerEvent) => {
+      startX = e.clientX;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (startX !== null && e.buttons === 1) seen.push(e.clientX - startX);
+    };
+    globalThis.addEventListener("pointerdown", onDown, true);
+    globalThis.addEventListener("pointermove", onMove, true);
+    (globalThis as unknown as Record<string, unknown>).__readSubPxProbe = () => {
+      globalThis.removeEventListener("pointerdown", onDown, true);
+      globalThis.removeEventListener("pointermove", onMove, true);
+      return seen;
+    };
+  });
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x2, y: y2 });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: x2,
+    y: y2,
+    button: "left",
+    buttons: 1,
+    clickCount: 1,
+  });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: x2,
+    y: y2,
+    button: "left",
+    buttons: 0,
+    clickCount: 1,
+  });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: x2,
+    y: y2,
+    button: "left",
+    buttons: 1,
+    clickCount: 2,
+  });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: x2 + 0.5,
+    y: y2,
+    button: "left",
+    buttons: 1,
+  });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: x2 + 0.5,
+    y: y2,
+    button: "left",
+    buttons: 0,
+    clickCount: 2,
+  });
+  await cdp.detach();
+  await window.waitForTimeout(250);
+  const afterSubPx = at(await columnWidthsOf(table), 0);
+  const subPxDeltas = await window.evaluate(() => {
+    const read = (globalThis as unknown as Record<string, () => number[]>).__readSubPxProbe;
+    return read ? read() : [];
+  });
+
+  // 4. Dragging from the first pixel selects no text in the table, before or after any shield mounts.
+  await window.evaluate(() => globalThis.getSelection()?.removeAllRanges());
+  const edge3 = await cellBoxOf(table, 0, 0);
+  const y3 = edge3.top + edge3.height / 2;
+  await window.mouse.move(edge3.right, y3);
+  await window.mouse.down();
+  const selectionsDuringDrag: Array<{ dx: number; text: string }> = [];
+  for (const dx of [1, 2, 3, 4, 8, 24, 48]) {
+    await window.mouse.move(edge3.right + dx, y3);
+    const text = await window.evaluate(() => globalThis.getSelection()?.toString() ?? "");
+    selectionsDuringDrag.push({ dx, text });
+  }
+  await window.mouse.up();
+  const selectionAfterUp = await window.evaluate(() => globalThis.getSelection()?.toString() ?? "");
+  const afterDragWidth = at(await columnWidthsOf(table), 0);
+
+  console.log(
+    `[dblclick-jitter-probe] ${JSON.stringify({
+      narrowForClick1,
+      afterClick1,
+      narrowForClick2,
+      afterClick2,
+      narrowForSubPx,
+      afterSubPx,
+      subPxDeltas,
+      selectionsDuringDrag,
+      selectionAfterUp,
+      dragDelta: afterDragWidth - edge3.width,
+    })}`,
+  );
+
+  expect(
+    afterClick1,
+    `click-1 1 px jitter double-click did not auto-fit (${narrowForClick1} -> ${afterClick1})`,
+  ).toBeGreaterThan(narrowForClick1 + 10);
+  expect(
+    afterClick2,
+    `click-2 1 px jitter double-click did not auto-fit (${narrowForClick2} -> ${afterClick2})`,
+  ).toBeGreaterThan(narrowForClick2 + 10);
+  expect(
+    subPxDeltas.some((d) => !Number.isInteger(d) && Math.abs(d) > 0 && Math.abs(d) < 1),
+    `expected a fractional sub-pixel pointermove delta, got ${JSON.stringify(subPxDeltas)}`,
+  ).toBe(true);
+  expect(
+    afterSubPx,
+    `click-2 sub-pixel jitter double-click did not auto-fit (${narrowForSubPx} -> ${afterSubPx}, deltas=${JSON.stringify(subPxDeltas)})`,
+  ).toBeGreaterThan(narrowForSubPx + 10);
+  expect(selectionsDuringDrag.every((s) => s.text === "")).toBe(true);
+  expect(selectionAfterUp).toBe("");
+  expect(
+    Math.abs(afterDragWidth - edge3.width - 48),
+    `expected +48 px drag to widen column 0 by about 48 px, got ${afterDragWidth - edge3.width}`,
+  ).toBeLessThan(3);
+
+  await app.close();
+});

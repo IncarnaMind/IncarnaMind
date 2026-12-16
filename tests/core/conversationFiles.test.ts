@@ -815,8 +815,8 @@ describe("conversationFiles end-to-end (#4392)", () => {
       await sealed.core.close();
     }
 
-    // Non-file-event client (codex) reports `kind: "unknown"` on command/write turns and `null` on greetings.
-    const codex = await setupCoreWithFiles(
+    // Non-file-event client (gemini-cli) reports `kind: "unknown"` on command/write turns and `null` on greetings.
+    const nonFileClient = await setupCoreWithFiles(
       async (_agent, request) => {
         if (request.prompt.includes("shell")) {
           request.progress?.({
@@ -828,35 +828,35 @@ describe("conversationFiles end-to-end (#4392)", () => {
         }
         return { kind: "finished", reply: "Hello there." };
       },
-      { client: "codex" },
+      { client: "gemini-cli" },
     );
     try {
-      const f = await codex.core.createLibraryGroup({ name: "Docs", description: "" });
+      const f = await nonFileClient.core.createLibraryGroup({ name: "Docs", description: "" });
       const src = await createSourceFolder();
       await addDocToFolder(
-        codex.core,
+        nonFileClient.core,
         await writeSourceFile(src, "Note.md", "Revenue was $10M."),
         f.id,
       );
-      const mind = await codex.core.createMind({ title: "Codex Note", folderId: f.id });
+      const mind = await nonFileClient.core.createMind({ title: "Gemini Note", folderId: f.id });
 
-      const greet = await codex.core.askInNote({
+      const greet = await nonFileClient.core.askInNote({
         mindId: mind.id,
-        pairingId: codex.pairing.id,
+        pairingId: nonFileClient.pairing.id,
         words: "Hi",
       });
-      const greetEnd = await waitTurnEnded(codex.core, greet, codex.events);
+      const greetEnd = await waitTurnEnded(nonFileClient.core, greet, nonFileClient.events);
       expect(greetEnd.reading).toBeNull();
 
-      const cmd = await codex.core.askInNote({
+      const cmd = await nonFileClient.core.askInNote({
         mindId: mind.id,
-        pairingId: codex.pairing.id,
+        pairingId: nonFileClient.pairing.id,
         words: "Run shell to inspect library.",
       });
-      const cmdEnd = await waitTurnEnded(codex.core, cmd, codex.events);
+      const cmdEnd = await waitTurnEnded(nonFileClient.core, cmd, nonFileClient.events);
       expect(cmdEnd.reading?.kind).toBe("unknown");
     } finally {
-      await codex.core.close();
+      await nonFileClient.core.close();
     }
 
     // Switch off keeps all 6 reading Tools, creates no library/, and allows hand_over_file from library/ (Item 1).
@@ -1260,8 +1260,11 @@ describe("conversationFiles end-to-end (#4392)", () => {
       const manifestPath = join(convFolder, MANIFEST_FILE);
       const corpusDir = join(convFolder, CONVERSATION_LIBRARY_DIR, "Corpus");
       const indexText = await readFile(indexPath, "utf8");
-      expect(indexText).toContain("Documents (2000):");
-      const mirrored = (await readdir(corpusDir)).sort();
+      expect(indexText).toContain("Documents (2000), listed in each Folder's own INDEX.txt:");
+      expect(indexText).toContain("- library/Corpus/INDEX.txt | Folder: Corpus | 2000 Documents");
+      const corpusIndex = await readFile(join(corpusDir, "INDEX.txt"), "utf8");
+      expect(corpusIndex).toContain("Documents (2000):");
+      const mirrored = (await readdir(corpusDir)).filter((name) => name !== "INDEX.txt").sort();
       expect(mirrored).toHaveLength(2000);
 
       const snapBeforeUnchanged = await snapshotDir(corpusDir, mirrored);

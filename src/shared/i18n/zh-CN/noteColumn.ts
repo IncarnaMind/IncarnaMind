@@ -1,6 +1,7 @@
 import type { messages as english } from "../en/noteColumn";
 
 export const messages = {
+  "noteColumn.analysis.stillStarting": "Python 仍在启动中",
   "noteColumn.changed.one": "修改了 1 个段落",
   "noteColumn.changed.other": "修改了 {count} 个段落",
   "noteColumn.citation": "引用 {number}",
@@ -26,7 +27,10 @@ export const messages = {
   "noteColumn.discard": "舍弃",
   "noteColumn.discarded": "已舍弃这条消息。",
   "noteColumn.discarded.alreadyBack": "这条消息已经恢复了。",
+  "noteColumn.discarded.couldNotBringBack": "无法恢复这条消息：{reason}",
   "noteColumn.discarded.gone": "该对话已删除，无法恢复这条消息。",
+  "noteColumn.discarded.tooLong": "这条消息超过 {max} 个字符上限，无法恢复。",
+  "noteColumn.discarded.tooMuchForProgram": "内容太多，{agent} 一次请求放不下，无法恢复这条消息。",
   "noteColumn.done.helper": "让一个子智能体做了其中一部分",
   "noteColumn.done.ownTool": "用了它自己的一个工具",
   "noteColumn.done.toolSearch": "查找了要用的工具",

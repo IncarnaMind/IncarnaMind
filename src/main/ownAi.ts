@@ -62,6 +62,7 @@ import {
   actionOf,
   allowed,
   CLAUDE_CODE_CONVERSATION_ONLY_TOOLS,
+  CLAUDE_CODE_SEARCH_TOOLS,
   oursIn,
   type Places,
   questionOf,
@@ -534,39 +535,45 @@ export function createOwnAi({
       console.warn("Could not move the conversations kept in the data folder:", errorCode(error)),
     );
   type Ready = { kind: "ready"; folder: string } | { kind: "failed"; reason: "folder" | "unmoved" };
+  /** Whether the data folder keeps nothing of a conversation, after moving out what it kept. */
+  const movedOut = async (key: string): Promise<boolean> => {
+    // A persisted key such as "../x" would move a folder that isn't a conversation (#4392 review).
+    if (!CONVERSATION_KEY.test(key)) return false;
+    const from = await former;
+    if (!from) return true;
+    const deadline = Date.now() + moveMs;
+    const left = () => Math.max(0, deadline - Date.now());
+    let moved =
+      (await within(
+        left(),
+        recordsMoved.then(() => true),
+      )) && (await within(left(), moveOf(key)));
+    if (moved) {
+      for (const store of SESSION_RECORD_DIRS) {
+        if ((await gone(join(from, store, `${key}.json`))) !== true) {
+          moved = await within(
+            left(),
+            moveOf(store).then(() => true),
+          );
+          if (!moved) break;
+        }
+      }
+    }
+    const places = [
+      join(from, key),
+      ...SESSION_RECORD_DIRS.map((store) => join(from, store, `${key}.json`)),
+    ];
+    // Working with some of its files left behind would leave them out of the conversation.
+    if (!moved || !(await Promise.all(places.map(gone))).every((each) => each === true)) {
+      console.warn("A conversation's files are still in the data folder, so it doesn't run.");
+      return false;
+    }
+    return true;
+  };
   /** A conversation's folder, made, with what the data folder still kept of it moved out first. */
   const prepared = async (key: string): Promise<Ready> => {
     const folder = folderOf(key);
-    const from = await former;
-    if (from) {
-      const deadline = Date.now() + moveMs;
-      const left = () => Math.max(0, deadline - Date.now());
-      let moved =
-        (await within(
-          left(),
-          recordsMoved.then(() => true),
-        )) && (await within(left(), moveOf(key)));
-      if (moved) {
-        for (const store of SESSION_RECORD_DIRS) {
-          if ((await gone(join(from, store, `${key}.json`))) !== true) {
-            moved = await within(
-              left(),
-              moveOf(store).then(() => true),
-            );
-            if (!moved) break;
-          }
-        }
-      }
-      const places = [
-        join(from, key),
-        ...SESSION_RECORD_DIRS.map((store) => join(from, store, `${key}.json`)),
-      ];
-      // Working with some of its files left behind would leave them out of the conversation.
-      if (!moved || !(await Promise.all(places.map(gone))).every((each) => each === true)) {
-        console.warn("A conversation's files are still in the data folder, so it doesn't run.");
-        return { kind: "failed", reason: "unmoved" };
-      }
-    }
+    if (!(await movedOut(key))) return { kind: "failed", reason: "unmoved" };
     if (!keptIn) return { kind: "failed", reason: "folder" };
     await mkdir(keptIn, { recursive: true, mode: 0o700 });
     if (process.platform !== "win32") await chmod(keptIn, 0o700);
@@ -1575,8 +1582,12 @@ export function createOwnAi({
 
     async folder(key) {
       if (!keptIn) return null;
+      const folder = folderOf(key);
+      // Nothing is put in it before the data folder's copy has moved out, as a run's own folder
+      // step requires: files put there first turn that move into a merge, file by file (#4392).
+      if (!(await movedOut(key))) return null;
       // The folder itself is made as its first run starts.
-      return join(realFolder(keptIn), basename(folderOf(key)));
+      return join(realFolder(keptIn), basename(folder));
     },
 
     async purge(key) {
@@ -1901,6 +1912,7 @@ export function createOwnAi({
       const ownCalls = new Map<string, NonNullable<ReturnType<typeof actionOf>>>();
       const ourTools = new Map<string, string>();
       const conversationOnlyCalls = new Set<string>();
+      const searchCalls = new Set<string>();
       const commands = new Map<string, { wait: number; until: number }>();
       const mode = (value: unknown) => {
         if (own && typeof value === "string" && value !== "") {
@@ -1921,6 +1933,8 @@ export function createOwnAi({
         if (!question) {
           reply(REFUSED);
           const step = typeof asked.tool_use_id === "string" ? asked.tool_use_id : id;
+          const search =
+            searchCalls.has(step) || CLAUDE_CODE_SEARCH_TOOLS.has(String(asked.tool_name ?? ""));
           progress?.({
             kind: "own",
             id: step,
@@ -1929,6 +1943,7 @@ export function createOwnAi({
               value: typeof asked.tool_name === "string" ? asked.tool_name : "",
             },
             state: "refused",
+            ...(search && { search: true as const }),
           });
           return;
         }
@@ -2372,6 +2387,7 @@ export function createOwnAi({
                 if (action) {
                   ownCalls.delete(id);
                   const conversationOnly = conversationOnlyCalls.delete(id);
+                  const search = searchCalls.delete(id);
                   const output = ourTool === undefined ? toolOutput(part.content) : "";
                   progress?.({
                     kind: "own",
@@ -2380,6 +2396,7 @@ export function createOwnAi({
                     state: part.is_error === true ? "failed" : "done",
                     ...(output && { output }),
                     ...(conversationOnly && { conversationOnly: true as const }),
+                    ...(search && { search: true as const }),
                   });
                 }
               }
@@ -2504,14 +2521,17 @@ export function createOwnAi({
               if (action) {
                 const callId = String(part.id);
                 const conversationOnly = CLAUDE_CODE_CONVERSATION_ONLY_TOOLS.has(toolName);
+                const search = CLAUDE_CODE_SEARCH_TOOLS.has(toolName);
                 ownCalls.set(callId, action);
                 if (conversationOnly) conversationOnlyCalls.add(callId);
+                if (search) searchCalls.add(callId);
                 progress?.({
                   kind: "own",
                   id: callId,
                   action,
                   state: "going",
                   ...(conversationOnly && { conversationOnly: true as const }),
+                  ...(search && { search: true as const }),
                 });
               } else {
                 progress?.({ kind: "outside" });

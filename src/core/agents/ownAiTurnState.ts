@@ -20,6 +20,7 @@ export interface ActiveCall {
   summary: string;
   readBatch?: NoteReadBatch;
   documentIds?: readonly string[];
+  startingPython?: true;
 }
 
 /** A request of a run as its AI works on it, the first or one sent meanwhile and taken (#3765). */
@@ -63,6 +64,8 @@ export interface Taken extends NoteChangesState {
   }[];
   calledSince: boolean;
   filesPrepareFailed?: boolean;
+  /** Whether the turn ran with at least one Document laid out in the conversation's files (#4392). */
+  documentsReadable?: boolean;
   /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
   calls: number;
   activeCalls: ActiveCall[];

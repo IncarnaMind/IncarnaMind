@@ -7608,7 +7608,11 @@ export function createCore(adapters: CoreAdapters): Core {
       libraryVersion: userLibraryVersion,
       citing,
       citeFile: (path, quote, agent, reaches) => fileCiting.cite(path, quote, agent, reaches),
-      citedOutside: (documentId) => (documents.getMany([documentId])[0]?.citedBy ?? null) !== null,
+      citedOutside: (documentId) =>
+        db.get(
+          "SELECT 1 FROM documents WHERE id = ? AND deleted_at IS NULL AND cited_by IS NOT NULL",
+          [documentId],
+        ) !== undefined,
       citedFiles: () => documents.citedFiles(),
       notCited: (passageId) => documents.citationSource(passageId)?.notCited ?? false,
       recheck: (input) => recheckCitation(documents, input),
@@ -7658,6 +7662,10 @@ export function createCore(adapters: CoreAdapters): Core {
       searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds),
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
+      mindReadOnly: (mindId) =>
+        checkTargets.peek(mindId, (blocks) =>
+          Boolean(blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION),
+        ),
       editMind: (mindId, change) => content.edit(mindId, change),
       editOwnMind: (mindId, change) => agentChanges.write(mindId, change),
       checkpoint: (mindId) => {
@@ -8327,19 +8335,21 @@ export function createCore(adapters: CoreAdapters): Core {
     folderDocuments: (pairingId, folderIds, mindId) =>
       agents.folderDocuments(pairingId, folderIds, mindId, { hosted: true }),
   });
-  const { conversationFiles, conversationFilesClear, nowMs } = createCoreConversationFiles({
-    adapters,
-    db,
-    agents,
-    mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
-    askScope: resolveAskScope,
-    library,
-    documents,
-    minds,
-    mindMarkdown: agentMarkdown,
-    activeConversationIds: () => ownAiConversations.activeConversationIds(),
-    lifetime: lifetime.signal,
-  });
+  const { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs } =
+    createCoreConversationFiles({
+      adapters,
+      db,
+      agents,
+      mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+      askScope: resolveAskScope,
+      library,
+      documents,
+      minds,
+      mindMarkdown: agentMarkdown,
+      activeConversationIds: () => ownAiConversations.activeConversationIds(),
+      onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
+      lifetime: lifetime.signal,
+    });
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     ...(conversationFiles && { conversationFiles }),
@@ -8537,7 +8547,8 @@ export function createCore(adapters: CoreAdapters): Core {
     serviceOf,
     store: adapters.conversationFilesStore,
     nowMs,
-    forgetPlan: (id) => conversationFiles?.forgetPlan(id),
+    conversationFiles,
+    onClearLeftBehind: reportClearLeftBehind,
     lifetime: lifetime.signal,
     log: adapters.log,
   });
@@ -11297,37 +11308,44 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       await ownAiConversations.remove(conversationId);
     },
-    noteModels: async (mindId, conversationId) => {
+    noteModels: async (mindId, conversationId, pairingId) => {
       if (
         typeof mindId !== "string" ||
         (conversationId !== undefined &&
           conversationId !== null &&
-          typeof conversationId !== "string")
+          typeof conversationId !== "string") ||
+        (pairingId !== undefined && pairingId !== null && typeof pairingId !== "string")
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      const { models, ...rest } = await ownAiConversations.models(mindId, conversationId);
+      const { models, ...rest } = await ownAiConversations.models(
+        mindId,
+        conversationId,
+        pairingId,
+      );
       return { models: [...models], ...rest };
     },
-    chooseNoteModel: async (mindId, conversationId, model) => {
+    chooseNoteModel: async (mindId, conversationId, model, pairingId) => {
       if (
         typeof mindId !== "string" ||
         (conversationId !== null && typeof conversationId !== "string") ||
-        (model !== null && typeof model !== "string")
+        (model !== null && typeof model !== "string") ||
+        (pairingId !== undefined && pairingId !== null && typeof pairingId !== "string")
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      await ownAiConversations.chooseModel(mindId, conversationId, model);
+      await ownAiConversations.chooseModel(mindId, conversationId, model, pairingId);
     },
-    chooseNoteMode: async (mindId, conversationId, mode) => {
+    chooseNoteMode: async (mindId, conversationId, mode, pairingId) => {
       if (
         typeof mindId !== "string" ||
         (conversationId !== null && typeof conversationId !== "string") ||
-        (mode !== null && !(NOTE_MODES as readonly string[]).includes(mode))
+        (mode !== null && !(NOTE_MODES as readonly string[]).includes(mode)) ||
+        (pairingId !== undefined && pairingId !== null && typeof pairingId !== "string")
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      await ownAiConversations.chooseMode(mindId, conversationId, mode);
+      await ownAiConversations.chooseMode(mindId, conversationId, mode, pairingId);
     },
     ownAiRunsHere: () =>
       probeOwnAiRunsHere(adapters.ownAi, NOTE_CONVERSATION_CLIENTS, everInstalledOwnAi),

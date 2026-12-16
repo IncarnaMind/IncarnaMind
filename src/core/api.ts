@@ -11019,6 +11019,8 @@ export const aiUseKinds = [
   "answer",
   /** A Document search completed by the User's own AI for this Note (#4303). */
   "search-documents",
+  /** A Note conversation request that ran with the User's Documents laid out as files (#4392). */
+  "documents-readable",
   /** A web search completed by the User's own AI for this Note (#4303). */
   "search-web",
 ] as const;
@@ -13770,6 +13772,42 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
+/**
+ * App-composed Note conversation requests carried as structured data so the core builds the words
+ * whole instead of measuring app-written framing against the User's typed-text limit (#822).
+ */
+export type NoteComposedRequest =
+  | {
+      kind: "web-search";
+      sentence: string;
+      language: Language;
+    }
+  | {
+      kind: "update-citation";
+      sentence: string;
+      documentName: string;
+      newQuote: string | null;
+      language: Language;
+    }
+  | {
+      kind: "meeting-notes";
+      memo: boolean;
+      templateTitle?: string;
+      language: Language;
+    }
+  | {
+      kind: "card-followup";
+      change: string;
+      request: string;
+      language: Language;
+    }
+  | {
+      kind: "selection";
+      action: "explain" | "improve" | "shorten" | "translate";
+      language?: string;
+      interfaceLanguage: Language;
+    };
+
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./agents/noteAskPurpose";
 
 export type { NoteRequestPurpose, UpdateCitationTarget };
@@ -13810,6 +13848,8 @@ export interface NoteRequestInput {
   fixAsk?: boolean;
   /** Structured fix sentences gated against the resolved pairing's reach and Folder walls (#4059). */
   fix?: NoteFixRequest;
+  /** Structured app-composed request built whole in the core instead of measured against the typed limit (#822). */
+  composed?: NoteComposedRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
 }
@@ -17344,28 +17384,36 @@ export interface CoreApi extends VersionsApi {
   /** Permanently deletes a conversation from IncarnaMind and purges the agent's transcript (#3731). */
   deleteNoteConversation(conversationId: string): Promise<void>;
   /**
-   * The models the User's own command-line AI offers for a request from this Note (#3677, #3731),
-   * and the model and mode of `conversationId` (or the agent's default for a blank conversation).
+   * The models the User's own command-line AI offers for a request from this Note (#3677, #3731,
+   * #4442), and the model and mode of `conversationId` (or the connection's last saved list/choice
+   * before any run in this start). Passing `pairingId` selects that connection for a blank Note.
    */
-  noteModels(mindId: string, conversationId?: string | null): Promise<NoteModels>;
+  noteModels(
+    mindId: string,
+    conversationId?: string | null,
+    pairingId?: string | null,
+  ): Promise<NoteModels>;
   /**
    * Chooses the model for this conversation or blank Note, scoped to its current pairing; null
-   * clears the override back to the program's default. Kept in core memory across window reloads.
+   * clears the override back to the program's default. Kept across restarts per connection (#4442).
    */
   chooseNoteModel(
     mindId: string,
     conversationId: string | null,
     model: string | null,
+    pairingId?: string | null,
   ): Promise<void>;
   /**
-   * Chooses the AI's permission mode for the conversation by the input (#3765, #3731): for this
-   * conversation only, taken by a request running now from its next step where the AI can; null
-   * goes back to the User's own settings for the AI. Writes nothing to the AI's own settings.
+   * Chooses the AI's permission mode for the conversation by the input (#3765, #3731, #4442): for
+   * this conversation (and kept per connection across restarts), taken by a request running now
+   * from its next step where the AI can; null goes back to the User's own settings for the AI.
+   * Writes nothing to the AI's own settings.
    */
   chooseNoteMode(
     mindId: string,
     conversationId: string | null,
     mode: NoteMode | null,
+    pairingId?: string | null,
   ): Promise<void>;
   /**
    * The command-line AIs a request at a Note's foot can run on here, by their pairing's client: each
@@ -17746,6 +17794,12 @@ export interface CoreEvents {
   "claudeCodeInstall.changed": ClaudeCodeInstallState;
   /** An outside agent made a call (see `listAgentActivity`). */
   "agents.activity": AgentActivity;
+  /**
+   * A User-requested clear couldn't verify an old mirrored copy folder (e.g. a file was added or
+   * its index changed): emitted once per folder per run so the window can show one plain line
+   * where the clear was asked for (#4392).
+   */
+  "agents.filesClearLeftBehind": { path: string };
   /** A request to the User's own AI was made or read (see `listAgentRequests`). */
   "agents.request": AgentRequest;
   /** A built-in Check on a Note started or finished (#3937). */

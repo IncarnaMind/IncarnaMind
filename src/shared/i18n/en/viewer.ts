@@ -8,6 +8,9 @@ export const messages = {
   "viewer.area.select": "Select area",
   "viewer.area.selectTip": "Select area (or hold {key} while dragging)",
   "viewer.area.selected": "Stop selecting an area",
+  "viewer.area.timedOut": "Taking the picture took too long. Try again.",
+  "viewer.area.windowHidden":
+    "The picture couldn’t be taken while the window is hidden or minimized. Show it and try again.",
   "viewer.cited.asCited": "As cited, {date}",
   "viewer.cited.openCurrent": "Open the current version",
   "viewer.cited.picture": "The cited place as it was: {name}",
