@@ -44,6 +44,7 @@ import {
   questionOf,
   refusalOf,
 } from "./codexAsks";
+import { codexCommandActionsOf } from "./codexCommandActions";
 import { createCodexDeliveryTracker } from "./codexDelivery";
 import { createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
@@ -240,7 +241,10 @@ export async function runCodexConversation(
     return true;
   };
   // Codex's own steps going, by their item's id, and its file changes, which its question names.
-  const ownSteps = new Map<string, NoteAction>();
+  const ownSteps = new Map<
+    string,
+    { entries: readonly { id: string; action: NoteAction }[]; mapped: boolean }
+  >();
   const startedItems = new Set<string>();
   const fileItems = new Map<string, Record<string, unknown>>();
   // When each began: one whose end never comes stops keeping the run from stalling (STEP_MS).
@@ -479,15 +483,22 @@ export async function runCodexConversation(
           ourTools.delete(step);
           progress?.({ kind: "tool", name: refusedOurTool, id: step, done: true, failed: true });
         } else {
-          progress?.({
-            kind: "own",
-            id: step,
-            action: ownSteps.get(step) ?? {
-              kind: "other",
-              value: text(meta.tool_name) || text(params.reason) || method,
-            },
-            state: "refused",
-          });
+          const existing = ownSteps.get(step);
+          if (existing && existing.entries.length > 0) {
+            for (const entry of existing.entries) {
+              progress?.({ kind: "own", id: entry.id, action: entry.action, state: "refused" });
+            }
+          } else {
+            progress?.({
+              kind: "own",
+              id: step,
+              action: {
+                kind: "other",
+                value: text(meta.tool_name) || text(params.reason) || method,
+              },
+              state: "refused",
+            });
+          }
         }
       }
       return;
@@ -495,20 +506,33 @@ export async function runCodexConversation(
     const waiting = new AbortController();
     questions.set(id, waiting);
     const { answer, ...asked } = question;
-    const finishRefusedOurTool = () => {
+    const finishRefusedStep = () => {
       const step = text(params.itemId);
       if (step === "") return;
+      if (ownSteps.get(step)?.mapped) ownSteps.delete(step);
       const toolName = ourTools.get(step);
       if (toolName === undefined) return;
       ourTools.delete(step);
       progress?.({ kind: "tool", name: toolName, id: step, done: true, failed: true });
     };
+    const provisional = asked.step !== null ? ownSteps.get(asked.step) : undefined;
+    if (provisional?.mapped) {
+      for (const entry of provisional.entries) {
+        progress?.({
+          kind: "own",
+          id: entry.id,
+          action: entry.action,
+          state: "dropped",
+          preview: true,
+        });
+      }
+    }
     own
       .ask(asked, waiting.signal)
       .then(
         (given) => {
           if (questions.get(id) === waiting && !waiting.signal.aborted) {
-            if (given === "deny") finishRefusedOurTool();
+            if (given === "deny") finishRefusedStep();
             const answered = answer(given);
             if (answered.decision === "cancel") cancelled = true;
             writer.respond(id, answered);
@@ -521,7 +545,7 @@ export async function runCodexConversation(
             "A question of Codex's couldn't wait on the User, so it was refused:",
             error instanceof Error ? error.name : "unknown",
           );
-          finishRefusedOurTool();
+          finishRefusedStep();
           const refused = answer("deny");
           if (refused.decision === "cancel") cancelled = true;
           writer.respond(id, refused);
@@ -540,6 +564,19 @@ export async function runCodexConversation(
       ? `${type}\u0000${text(item.server)}\u0000${id}`
       : `${type}\u0000${id}`;
   };
+
+  const actionsForItem = (
+    item: Record<string, unknown>,
+  ): { actions: NoteAction[]; mapped: boolean } => {
+    if (run.filesMode === true && item.type === "commandExecution") {
+      const mapped = codexCommandActionsOf(item, places);
+      if (mapped) return { actions: mapped, mapped: true };
+    }
+    const single = itemActionOf(item, places, asking.steering, SERVER);
+    return { actions: single ? [single] : [], mapped: false };
+  };
+  const entriesForItem = (id: string, actions: readonly NoteAction[]) =>
+    actions.map((action, index) => ({ id: index === 0 ? id : `${id}:${index}`, action }));
 
   const itemStarted = (item: Record<string, unknown>) => {
     const id = text(item.id);
@@ -593,17 +630,20 @@ export async function runCodexConversation(
       openCommands.add(id);
     }
     if (item.type === "fileChange") fileItems.set(id, item);
-    const action = itemActionOf(item, places, asking.steering, SERVER);
-    if (!action || id === "") {
+    const { actions, mapped } = id === "" ? { actions: [], mapped: false } : actionsForItem(item);
+    if (actions.length === 0) {
       if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
         progress?.({ kind: "outside" });
       }
       return;
     }
     previews.finishThinking();
-    ownSteps.set(id, action);
+    const entries = entriesForItem(id, actions);
+    ownSteps.set(id, { entries, mapped });
     going.set(id, performance.now());
-    progress?.({ kind: "own", id, action, state: "going" });
+    for (const entry of entries) {
+      progress?.({ kind: "own", id: entry.id, action: entry.action, state: "going" });
+    }
   };
 
   const itemCompleted = (item: Record<string, unknown>) => {
@@ -671,25 +711,30 @@ export async function runCodexConversation(
     const existing = ownSteps.get(id);
     if (existing) {
       ownSteps.delete(id);
-      progress?.({
-        kind: "own",
-        id,
-        action: existing,
-        state: failed ? "failed" : "done",
-        ...(output && { output }),
-      });
+      for (const entry of existing.entries) {
+        progress?.({
+          kind: "own",
+          id: entry.id,
+          action: entry.action,
+          state: failed ? "failed" : "done",
+          ...(output && { output }),
+        });
+      }
       return;
     }
     if (wasStarted) return;
-    const action = itemActionOf(item, places, asking.steering, SERVER);
-    if (action && id !== "") {
-      progress?.({
-        kind: "own",
-        id,
-        action,
-        state: failed ? "failed" : "done",
-        ...(output && { output }),
-      });
+    const { actions, mapped } = id === "" ? { actions: [], mapped: false } : actionsForItem(item);
+    if (mapped && item.status === "declined") return;
+    if (actions.length > 0) {
+      for (const entry of entriesForItem(id, actions)) {
+        progress?.({
+          kind: "own",
+          id: entry.id,
+          action: entry.action,
+          state: failed ? "failed" : "done",
+          ...(output && { output }),
+        });
+      }
     } else if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
       progress?.({ kind: "outside" });
     }

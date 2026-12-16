@@ -1,0 +1,918 @@
+import { spawn as spawnNode } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Core } from "../../src/core";
+import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
+import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { createOwnAi } from "../../src/main/ownAi";
+import { agentsAdapter, buildAgentShim } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { scriptedModels } from "../helpers/models";
+
+const launch = vi.hoisted(() => vi.fn());
+const shell = vi.hoisted(() => ({ PATH: "", HOME: "", CODEX_HOME: "" }));
+vi.mock("../../src/main/processes", () => ({
+  createLoginShellProcesses: () => ({ spawn: launch, environment: async () => shell }),
+}));
+
+/** Minimal Codex app-server stand-in driven by a per-turn JSON script file. */
+const SCRIPTED_CODEX = `
+import { readFileSync, rmSync, symlinkSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const scriptFile = process.env.SCRIPTED_CODEX_PLAN;
+const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args[0] === "login" && args[1] === "status") { console.log("Logged in"); process.exit(0); }
+if (args[0] !== "app-server") { process.exit(0); }
+
+const say = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const notify = (method, params) => say({ method, params });
+const waiting = new Map();
+let nextReq = 1;
+const ask = (method, params) => new Promise((resolve) => {
+  const id = nextReq++;
+  waiting.set(id, resolve);
+  say({ id, method, params });
+});
+
+let threadId = "th-1";
+let cwd = process.cwd();
+let turnSeq = 0;
+
+const lines = createInterface({ input: process.stdin });
+lines.on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === undefined) {
+    const resolve = waiting.get(msg.id);
+    waiting.delete(msg.id);
+    resolve?.(msg.result ?? {});
+    return;
+  }
+  const answer = (result) => say({ id: msg.id, result });
+  const { params = {} } = msg;
+  if (msg.method === "initialize") {
+    answer({ userAgent: "fake/0.170.0", codexHome: process.env.CODEX_HOME ?? "" });
+    return;
+  }
+  if (msg.method === "initialized") return;
+  if (msg.method === "thread/start" || msg.method === "thread/resume") {
+    threadId = params.threadId ?? "th-1";
+    cwd = params.cwd ?? cwd;
+    answer({
+      thread: { id: threadId },
+      model: "gpt-6.2-sol",
+      approvalPolicy: "on-request",
+      approvalsReviewer: "user",
+      sandbox: { type: "readOnly", networkAccess: false },
+      instructionSources: [],
+    });
+    return;
+  }
+  if (msg.method === "thread/memoryMode/set") { answer({}); return; }
+  if (msg.method === "thread/read") { answer({ thread: { id: params.threadId, cwd } }); return; }
+  if (msg.method === "thread/delete") { answer({}); return; }
+  if (msg.method === "turn/start") {
+    const turnId = "turn-" + (++turnSeq);
+    answer({ turn: { id: turnId, status: "inProgress", items: [] } });
+    notify("turn/started", { threadId, turn: { id: turnId, status: "inProgress", items: [] } });
+    const plan = JSON.parse(readFileSync(scriptFile, "utf8"));
+    for (const link of plan.symlinks ?? []) {
+      rmSync(link.at, { force: true });
+      symlinkSync(link.target, link.at);
+    }
+    for (const step of plan.items ?? []) {
+      const item = {
+        type: "commandExecution",
+        id: step.id,
+        command: step.command,
+        cwd: step.cwd ?? cwd,
+        status: "inProgress",
+        ...(step.commandActions !== undefined && { commandActions: step.commandActions }),
+      };
+      notify("item/started", { threadId, turnId, item });
+      let status = step.status ?? "completed";
+      let exitCode = step.exitCode ?? 0;
+      if (step.approval) {
+        const res = await ask("item/commandExecution/requestApproval", {
+          threadId,
+          turnId,
+          itemId: step.id,
+          command: step.command,
+          cwd: step.cwd ?? cwd,
+          availableDecisions: ["accept", "decline"],
+        });
+        if (res.decision !== "accept") {
+          status = "declined";
+          exitCode = 1;
+        }
+      }
+      notify("item/completed", {
+        threadId,
+        turnId,
+        item: {
+          ...item,
+          status,
+          exitCode,
+          aggregatedOutput: step.output ?? "",
+        },
+      });
+    }
+    const reply = plan.reply ?? "Done.";
+    notify("item/started", { threadId, turnId, item: { type: "agentMessage", id: "msg-" + turnSeq, text: "" } });
+    notify("item/completed", { threadId, turnId, item: { type: "agentMessage", id: "msg-" + turnSeq, text: reply } });
+    notify("turn/completed", { threadId, turn: { id: turnId, status: "completed", items: [] } });
+    return;
+  }
+  answer({});
+});
+`;
+
+interface CodexPlanItem {
+  id: string;
+  command: string;
+  cwd?: string;
+  commandActions?: Record<string, unknown>[];
+  output?: string;
+  approval?: boolean;
+  status?: string;
+  exitCode?: number;
+}
+
+const workSteps = (event: NoteTurnEvent) =>
+  (event.steps ?? []).filter((step) => step.kind !== "said");
+
+async function waitTurnEnded(
+  core: Core,
+  start: NoteRequestStart,
+  events: NoteTurnEvent[],
+): Promise<NoteTurnEvent> {
+  expect(start.kind === "started" || start.kind === "sent").toBe(true);
+  if (start.kind !== "started" && start.kind !== "sent") {
+    throw new Error("Expected started or sent turn");
+  }
+  const { turnId } = start;
+  const done = () =>
+    events.find(
+      (each) =>
+        each.turnId === turnId &&
+        (each.state === "landed" || each.state === "failed" || each.state === "stopped"),
+    );
+  const existing = done();
+  if (existing) return existing;
+  return new Promise<NoteTurnEvent>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      off();
+      reject(new Error(`Turn ${turnId} did not end in time`));
+    }, 20_000);
+    const off = core.on("agents.noteTurn", (event) => {
+      if (
+        event.turnId === turnId &&
+        (event.state === "landed" || event.state === "failed" || event.state === "stopped")
+      ) {
+        clearTimeout(timer);
+        off();
+        resolve(event);
+      }
+    });
+  });
+}
+
+describe("Codex commandActions file reads, searches, listings, and safety on the files path (#4392)", () => {
+  let tmp: string;
+  let scriptPath: string;
+  let planFile: string;
+  let bin: string;
+
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  beforeEach(async () => {
+    tmp = await realpath(await mkdtemp(join(tmpdir(), "codex-files-")));
+    bin = join(tmp, "bin");
+    scriptPath = join(tmp, "scriptedCodex.mjs");
+    planFile = join(tmp, "plan.json");
+    await mkdir(bin, { recursive: true });
+    await mkdir(join(tmp, "home"), { recursive: true });
+    await writeFile(scriptPath, SCRIPTED_CODEX);
+    await writeFile(join(bin, "codex"), "#!/bin/sh\nexit 0\n");
+    await chmod(join(bin, "codex"), 0o755);
+    if (process.platform === "win32") await writeFile(join(bin, "codex.cmd"), "@exit /b 0\r\n");
+    shell.PATH = bin;
+    shell.HOME = join(tmp, "home");
+    shell.CODEX_HOME = join(tmp, "codex-home");
+    launch.mockImplementation(
+      async (
+        _command: string,
+        args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [scriptPath, ...args], {
+          cwd: options.cwd,
+          env: {
+            ...process.env,
+            ...options.env,
+            SCRIPTED_CODEX_PLAN: planFile,
+          },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+  });
+
+  afterEach(async () => {
+    launch.mockReset();
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  async function startCodexCore(conversationFiles: boolean) {
+    const dataDir = await createTempDataFolder();
+    const conversationsDir = join(dataDir, "conversations");
+    const ownAi = createOwnAi({
+      command: null,
+      codexCommand: "codex",
+      opencodeCommand: null,
+      conversations: conversationsDir,
+      acpScratchRoot: dataDir,
+    });
+    const folderFor = (key: string) =>
+      ownAi.folder ? ownAi.folder(key) : Promise.resolve(join(conversationsDir, key));
+    const store = createConversationFilesStore({
+      folderOf: folderFor,
+      conversationsRoot: () => conversationsDir,
+      stateFile: join(dataDir, "conversation-files-dirs.json"),
+    });
+    const core = startCore(dataDir, {
+      agents: await agentsAdapter(dataDir),
+      createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
+      ownAi,
+      conversationFiles,
+      ...(conversationFiles && { conversationFilesStore: store }),
+    });
+    core.on("consent.requested", (req) => {
+      void core.respondToConsent(req.requestId, true);
+    });
+    const events: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => events.push(event));
+    await core.setAgentsEnabled(true);
+    const { pairing } = await core.connectAgent({
+      name: "Codex",
+      client: "codex",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    const sources = await createSourceFolder();
+    const [alpha, beta] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Alpha.md", "Alpha berth depth is 11.4 metres.\nLine two.\n"),
+      await writeSourceFile(sources, "Beta.md", "Beta quay crane capacity is 45 tonnes.\n"),
+    ]);
+    if (!alpha || !beta) throw new Error("Expected Alpha and Beta Documents");
+    const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    await core.assignDocumentGroup(alpha.id, folder.id);
+    await core.assignDocumentGroup(beta.id, folder.id);
+    const mind = await core.createMind({ title: "Harbour Note", folderId: folder.id });
+    const setPlan = (
+      items: CodexPlanItem[],
+      reply = "Done.",
+      symlinks?: { target: string; at: string }[],
+    ) => writeFile(planFile, JSON.stringify({ items, reply, ...(symlinks && { symlinks }) }));
+    return { core, events, pairing, alpha, beta, folder, mind, conversationsDir, setPlan };
+  }
+
+  it("maps single read, two reads in one command, ranged read, search, and directory listing identically to Claude Code and OpenCode", async () => {
+    const env = await startCodexCore(true);
+    try {
+      // 1. Single read of a laid-out Document.
+      await env.setPlan([
+        {
+          id: "exec-1",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+          output: "Alpha berth depth is 11.4 metres.",
+        },
+      ]);
+      const s1 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        words: "Read Alpha",
+      });
+      const e1 = await waitTurnEnded(env.core, s1, env.events);
+      expect(e1.state).toBe("landed");
+      expect(workSteps(e1)).toEqual([
+        expect.objectContaining({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Alpha",
+          documentId: env.alpha.id,
+        }),
+      ]);
+      expect(e1.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 1,
+        partial: 0,
+        untouched: 1,
+      });
+      expect(e1.reading?.documents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "Alpha", state: "read" }),
+          expect.objectContaining({ name: "Beta", state: "untouched" }),
+        ]),
+      );
+      const act1 = await env.core.listAgentActivity(env.pairing.id);
+      expect(act1.some((row) => row.documentIds?.includes(env.alpha.id))).toBe(true);
+
+      // 2. Two reads in one command become two Document read steps, both recorded as read.
+      await env.setPlan([
+        {
+          id: "exec-2",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt library/Harbour/Beta.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt library/Harbour/Beta.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt library/Harbour/Beta.txt",
+              name: "Beta.txt",
+              path: "library/Harbour/Beta.txt",
+            },
+          ],
+        },
+      ]);
+      const s2 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Read both Alpha and Beta",
+      });
+      const e2 = await waitTurnEnded(env.core, s2, env.events);
+      expect(e2.state).toBe("landed");
+      expect(workSteps(e2)).toEqual([
+        expect.objectContaining({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Alpha",
+          documentId: env.alpha.id,
+        }),
+        expect.objectContaining({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Beta",
+          documentId: env.beta.id,
+        }),
+      ]);
+      expect(e2.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 2,
+        partial: 0,
+        untouched: 0,
+      });
+
+      // 3. Read with a line range: Codex's CommandAction has no range field (only { type, command,
+      // name, path }), so it maps to the Document read step and records as read by the same rule as
+      // Claude Code and OpenCode.
+      await env.setPlan([
+        {
+          id: "exec-3",
+          command: "/bin/zsh -lc \"sed -n '1,1p' library/Harbour/Alpha.txt\"",
+          commandActions: [
+            {
+              type: "read",
+              command: "sed -n '1,1p' library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+      ]);
+      const s3 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Read line 1 of Alpha",
+      });
+      const e3 = await waitTurnEnded(env.core, s3, env.events);
+      expect(e3.state).toBe("landed");
+      expect(workSteps(e3)).toEqual([
+        expect.objectContaining({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Alpha",
+          documentId: env.alpha.id,
+        }),
+      ]);
+      expect(e3.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 1,
+        partial: 0,
+        untouched: 1,
+      });
+
+      // 4. Search and directory listing in the laid-out folder match Claude Code / OpenCode steps
+      // and keep reading coverage known (not "unknown").
+      await env.setPlan([
+        {
+          id: "exec-4a",
+          command: "/bin/zsh -lc 'ls library/Harbour'",
+          commandActions: [
+            { type: "listFiles", command: "ls library/Harbour", path: "library/Harbour" },
+          ],
+        },
+        {
+          id: "exec-4b",
+          command: "/bin/zsh -lc 'rg berth library/Harbour'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg berth library/Harbour",
+              query: "berth",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-4c",
+          command: "/bin/zsh -lc 'cat library/INDEX.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/INDEX.txt",
+              name: "INDEX.txt",
+              path: CONVERSATION_INDEX_REL,
+            },
+          ],
+        },
+        {
+          id: "exec-4d",
+          command: "/bin/zsh -lc 'cat library/Harbour/Beta.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Beta.txt",
+              name: "Beta.txt",
+              path: "library/Harbour/Beta.txt",
+            },
+          ],
+        },
+      ]);
+      const s4 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Search and list then read Beta",
+      });
+      const e4 = await waitTurnEnded(env.core, s4, env.events);
+      expect(e4.state).toBe("landed");
+      expect(workSteps(e4)).toEqual([
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "read", value: "library/Harbour", inFolder: true },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "read", value: "library/Harbour berth", inFolder: true },
+        }),
+        expect.objectContaining({ kind: "libraryIndex" }),
+        expect.objectContaining({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Beta",
+          documentId: env.beta.id,
+        }),
+      ]);
+      expect(e4.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 1,
+        partial: 0,
+        untouched: 1,
+      });
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("keeps mixed commands, unknown actions, pipelines, redirections, file-target ls, outside/symlink/traversal paths, and ask cards safe", async () => {
+    const env = await startCodexCore(true);
+    try {
+      const outsideDir = await createSourceFolder();
+      const outsideFile = await writeSourceFile(outsideDir, "outside.txt", "Private user file.");
+
+      // Seed a conversation so we know its real folder and can place symlinks + a sibling conversation.
+      await env.setPlan([]);
+      const seed = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        words: "Seed",
+      });
+      const seedEnd = await waitTurnEnded(env.core, seed, env.events);
+      const convId = seedEnd.conversationId;
+      const convFolder = join(env.conversationsDir, convId);
+      const indexText = await readFile(join(convFolder, CONVERSATION_INDEX_REL), "utf8");
+      expect(indexText).toContain("library/Harbour/Alpha.txt");
+
+      // Non-library file in this conversation folder plus a sibling conversation's copy.
+      await writeFile(join(convFolder, "scratch.txt"), "Not a Library copy.");
+      const otherConvDir = join(env.conversationsDir, "other-conv", "library", "Harbour");
+      await mkdir(otherConvDir, { recursive: true });
+      await writeFile(join(otherConvDir, "Alpha.txt"), "Other conversation copy.");
+
+      // 1. Mixed actions stay a command step (never count Alpha as read).
+      await env.setPlan([
+        {
+          id: "exec-mix",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt && rg berth library/Harbour'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+            {
+              type: "search",
+              command: "rg berth library/Harbour",
+              query: "berth",
+              path: "library/Harbour",
+            },
+          ],
+        },
+      ]);
+      const mixStart = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: convId,
+        words: "Mixed command",
+      });
+      const mixEnd = await waitTurnEnded(env.core, mixStart, env.events);
+      expect(workSteps(mixEnd)).toEqual([
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({
+            kind: "command",
+            value: "cat library/Harbour/Alpha.txt && rg berth library/Harbour",
+          }),
+        }),
+      ]);
+      expect(mixEnd.reading?.kind).toBe("unknown");
+
+      // 2. Unparsed unknown action, pipeline whose output is not the file, output redirection, and
+      // ls on a single file all stay command steps and never count Alpha as read.
+      await env.setPlan([
+        {
+          id: "exec-unk",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt && echo ok'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+            { type: "unknown", command: "echo ok" },
+          ],
+        },
+        {
+          id: "exec-pipe",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt | wc -l'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+        {
+          id: "exec-redir",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt > out.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+        {
+          id: "exec-ls-file",
+          command: "/bin/zsh -lc 'ls library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "listFiles",
+              command: "ls library/Harbour/Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+      ]);
+      const pipeStart = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: convId,
+        words: "Pipelines and unknown",
+      });
+      const pipeEnd = await waitTurnEnded(env.core, pipeStart, env.events);
+      expect(workSteps(pipeEnd).every((s) => s.kind === "own" && s.action.kind === "command")).toBe(
+        true,
+      );
+      expect(pipeEnd.reading?.kind).toBe("unknown");
+
+      // 3. Outside path, symlinks created mid-turn (escaping folder, pointing to non-library file,
+      // and replacing a laid-out Document path), and .. traversal to another conversation never
+      // map to a Document step or record a Document read.
+      await env.setPlan(
+        [
+          {
+            id: "exec-out",
+            command: `/bin/zsh -lc 'cat "${outsideFile}"'`,
+            commandActions: [
+              {
+                type: "read",
+                command: `cat "${outsideFile}"`,
+                name: "outside.txt",
+                path: outsideFile,
+              },
+            ],
+          },
+          {
+            id: "exec-sym-out",
+            command: "/bin/zsh -lc 'cat library/Harbour/LinkOut.txt'",
+            commandActions: [
+              {
+                type: "read",
+                command: "cat library/Harbour/LinkOut.txt",
+                name: "LinkOut.txt",
+                path: "library/Harbour/LinkOut.txt",
+              },
+            ],
+          },
+          {
+            id: "exec-sym-scratch",
+            command: "/bin/zsh -lc 'cat library/Harbour/LinkScratch.txt'",
+            commandActions: [
+              {
+                type: "read",
+                command: "cat library/Harbour/LinkScratch.txt",
+                name: "LinkScratch.txt",
+                path: "library/Harbour/LinkScratch.txt",
+              },
+            ],
+          },
+          {
+            id: "exec-sym-beta",
+            command: "/bin/zsh -lc 'cat library/Harbour/Beta.txt'",
+            commandActions: [
+              {
+                type: "read",
+                command: "cat library/Harbour/Beta.txt",
+                name: "Beta.txt",
+                path: "library/Harbour/Beta.txt",
+              },
+            ],
+          },
+          {
+            id: "exec-dotdot",
+            command: "/bin/zsh -lc 'cat ../other-conv/library/Harbour/Alpha.txt'",
+            commandActions: [
+              {
+                type: "read",
+                command: "cat ../other-conv/library/Harbour/Alpha.txt",
+                name: "Alpha.txt",
+                path: "../other-conv/library/Harbour/Alpha.txt",
+              },
+            ],
+          },
+          {
+            id: "exec-search-outside-cwd",
+            command: "/bin/zsh -lc 'rg secret'",
+            cwd: outsideDir,
+            commandActions: [
+              {
+                type: "search",
+                command: "rg secret",
+                query: "secret",
+                path: null,
+              },
+            ],
+          },
+          {
+            id: "exec-ls-outside-cwd",
+            command: "/bin/zsh -lc 'ls'",
+            cwd: outsideDir,
+            commandActions: [
+              {
+                type: "listFiles",
+                command: "ls",
+                path: null,
+              },
+            ],
+          },
+        ],
+        "Done.",
+        [
+          { target: outsideFile, at: join(convFolder, "library", "Harbour", "LinkOut.txt") },
+          {
+            target: join(convFolder, "scratch.txt"),
+            at: join(convFolder, "library", "Harbour", "LinkScratch.txt"),
+          },
+          { target: outsideFile, at: join(convFolder, "library", "Harbour", "Beta.txt") },
+        ],
+      );
+      const outStart = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: convId,
+        words: "Outside and symlinks",
+      });
+      const outEnd = await waitTurnEnded(env.core, outStart, env.events);
+      expect(workSteps(outEnd).some((s) => s.kind === "call")).toBe(false);
+      expect(workSteps(outEnd)).toEqual([
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({ kind: "read", inFolder: false }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({ kind: "read", inFolder: false }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "read", value: "scratch.txt", inFolder: true },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({ kind: "read", inFolder: false }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({ kind: "read", inFolder: false }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({ kind: "read", inFolder: false }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({ kind: "read", inFolder: false }),
+        }),
+      ]);
+      expect(outEnd.reading?.kind).toBe("unknown");
+      const act = await env.core.listAgentActivity(env.pairing.id);
+      expect(
+        act.some(
+          (row) =>
+            row.documentIds?.includes(env.alpha.id) || row.documentIds?.includes(env.beta.id),
+        ),
+      ).toBe(false);
+
+      // 4. Ask card stays untouched: a command needing approval still shows the whole command;
+      // declining it records one denied command step with no Document read, and allowing it settles
+      // into one Document read step with no duplicate command step.
+      const askedActions: unknown[] = [];
+      let answerWith: "deny" | "once" = "deny";
+      const offAsk = env.core.on("agents.noteTurn", (event) => {
+        for (const q of event.questions ?? []) {
+          askedActions.push(q.action);
+          void env.core.answerInNote(event.conversationId, q.id, answerWith);
+        }
+      });
+      try {
+        const approvalItem: CodexPlanItem = {
+          id: "exec-ask-deny",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+          approval: true,
+        };
+        await env.setPlan([approvalItem]);
+        const askStart = await env.core.askInNote({
+          mindId: env.mind.id,
+          pairingId: env.pairing.id,
+          conversationId: convId,
+          words: "Ask approval for read (deny)",
+        });
+        const askEnd = await waitTurnEnded(env.core, askStart, env.events);
+        expect(askedActions).toEqual([
+          expect.objectContaining({
+            kind: "command",
+            value: "cat library/Harbour/Alpha.txt",
+          }),
+        ]);
+        expect(workSteps(askEnd)).toEqual([
+          expect.objectContaining({
+            kind: "own",
+            by: "deny",
+            action: expect.objectContaining({
+              kind: "command",
+              value: "cat library/Harbour/Alpha.txt",
+            }),
+          }),
+        ]);
+        const actAfterDeny = await env.core.listAgentActivity(env.pairing.id);
+        expect(actAfterDeny.some((row) => row.documentIds?.includes(env.alpha.id))).toBe(false);
+
+        askedActions.length = 0;
+        answerWith = "once";
+        await env.setPlan([{ ...approvalItem, id: "exec-ask-allow" }]);
+        const allowStart = await env.core.askInNote({
+          mindId: env.mind.id,
+          pairingId: env.pairing.id,
+          conversationId: convId,
+          words: "Ask approval for read (allow)",
+        });
+        const allowEnd = await waitTurnEnded(env.core, allowStart, env.events);
+        expect(askedActions).toEqual([
+          expect.objectContaining({
+            kind: "command",
+            value: "cat library/Harbour/Alpha.txt",
+          }),
+        ]);
+        expect(workSteps(allowEnd)).toEqual([
+          expect.objectContaining({
+            kind: "call",
+            tool: "read_passages",
+            summary: "Alpha",
+            documentId: env.alpha.id,
+          }),
+        ]);
+        expect(allowEnd.reading).toMatchObject({ total: 2, read: 1, untouched: 1 });
+      } finally {
+        offAsk();
+      }
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("leaves the old path unchanged when conversationFiles is off", async () => {
+    const env = await startCodexCore(false);
+    try {
+      await env.setPlan([
+        {
+          id: "exec-off",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+      ]);
+      const start = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        words: "Switch off check",
+      });
+      const ended = await waitTurnEnded(env.core, start, env.events);
+      expect(ended.state).toBe("landed");
+      expect(workSteps(ended)).toEqual([
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({
+            kind: "command",
+            value: "cat library/Harbour/Alpha.txt",
+          }),
+        }),
+      ]);
+    } finally {
+      await env.core.close();
+    }
+  });
+});
