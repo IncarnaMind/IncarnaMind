@@ -517,8 +517,8 @@ describe("Note composer model and mode sync with core decisions", () => {
     );
   });
 
-  // protects=sending from a blank Note after removing Codex before candidate refresh falls back to Claude Code on Claude Code's own default, even when both programs list the same model alias; fails_when=Send passes stale Codex pairingId/model and returns missing or carries a shared alias onto Claude Code
-  it("falls back to Claude Code's default on blank-Note Send before candidate refresh, even for a shared model alias", async () => {
+  // protects=sending from a blank Note after removing Codex before candidate refresh refuses once with Codex's name, keeps the typed words in the box, refreshes to Claude Code without carrying over Codex's model (even a shared alias), and runs Claude Code on its own default on the next Send while clearing the refusal (#4442); fails_when=the first Send silently runs Claude Code, drops the words, carries over Codex's model/alias, or leaves the refusal behind
+  it("refuses once with the gone program's name on blank-Note Send before candidate refresh, refreshes to Claude Code without carrying over its model (even a shared alias), and runs Claude Code on the next Send", async () => {
     const { core, note, run, waitForTurns, preloadAgentsToAsk, openMenuFor } =
       await setupComposer();
     run.setOnRun(async (request) => {
@@ -589,9 +589,10 @@ describe("Note composer model and mode sync with core decisions", () => {
     const { NoteAsk } = (await import(noteAskPath)) as {
       NoteAsk: ComponentType<{ mindId: string; editor: unknown }>;
     };
-    const { setNoteDraft, startNewConversation } = await import(
+    const { setNoteDraft, startNewConversation, useNoteColumns } = await import(
       "../../src/renderer/src/ownAiInNote"
     );
+    const { useNotices } = await import("../../src/renderer/src/notices");
     const fakeEditor = {
       state: {
         selection: { empty: true, from: 1, to: 1, $from: { depth: 0 } },
@@ -637,14 +638,42 @@ describe("Note composer model and mode sync with core decisions", () => {
       sendBtn.click();
     });
     await waitForTurns(3);
+    await flush(6);
+    // First Send refuses Codex without running Claude Code, keeps the typed words, shows the
+    // missing-program pill in the box naming Codex (no toast), and refreshes the box to Claude
+    // Code with no Codex model carried over.
+    expect(run.runs).toHaveLength(2);
+    expect(useNoteColumns.getState().draftByMind[note.id]).toBe("Ask before candidate refresh");
+    expect(useNotices.getState().errors).toHaveLength(0);
+    const failedPill = container.querySelector(
+      '[data-testid="note-ask-pill"][data-state="failed"]',
+    );
+    expect(failedPill?.textContent).toContain("Codex isn’t installed on this computer.");
+    expect(container.querySelector('[data-testid="note-ask-agent-only"]')?.textContent).toBe(
+      "Claude Code",
+    );
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).not.toContain(
+      "Codex Alt",
+    );
+
+    const retryBtn = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    await act(async () => {
+      retryBtn.click();
+    });
+    await waitForTurns(4);
+    await flush(4);
     expect(run.runs[2]?.client).toBe("claude-code");
     expect(run.runs[2]?.model).toBeUndefined();
+    expect(
+      container.querySelector('[data-testid="note-ask-pill"][data-state="failed"]'),
+    ).toBeNull();
+    expect(useNotices.getState().errors).toHaveLength(0);
 
     run.setInstalled("codex", true);
     run.setFresh("codex", true);
     const note2 = await core.createMind({ title: "Shared alias note" });
-    await core.askInNote({ mindId: note2.id, words: "Re-warm Codex" });
-    await waitForTurns(4);
+    await core.askInNote({ mindId: note2.id, pairingId: codexId, words: "Re-warm Codex" });
+    await waitForTurns(5);
     await preloadAgentsToAsk(note2.id);
     await act(async () => {
       startNewConversation(codexId);
@@ -674,9 +703,37 @@ describe("Note composer model and mode sync with core decisions", () => {
     await act(async () => {
       sendBtn2.click();
     });
-    await waitForTurns(5);
+    await waitForTurns(6);
+    await flush(6);
+    // Refuses Codex once, keeps the words, shows the failed pill naming Codex in the box (no
+    // toast), refreshes to Claude Code without carrying over "shared-alias", and runs Claude Code
+    // on its default on the next Send.
+    expect(run.runs).toHaveLength(4);
+    expect(useNoteColumns.getState().draftByMind[note2.id]).toBe("Shared alias ask");
+    expect(useNotices.getState().errors).toHaveLength(0);
+    const failedPill2 = container.querySelector(
+      '[data-testid="note-ask-pill"][data-state="failed"]',
+    );
+    expect(failedPill2?.textContent).toContain("Codex isn’t installed on this computer.");
+    expect(container.querySelector('[data-testid="note-ask-agent-only"]')?.textContent).toBe(
+      "Claude Code",
+    );
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).not.toContain(
+      "Shared Alias",
+    );
+
+    const retryBtn2 = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    await act(async () => {
+      retryBtn2.click();
+    });
+    await waitForTurns(7);
+    await flush(4);
     expect(run.runs[4]?.client).toBe("claude-code");
     expect(run.runs[4]?.model).toBeUndefined();
+    expect(
+      container.querySelector('[data-testid="note-ask-pill"][data-state="failed"]'),
+    ).toBeNull();
+    expect(useNotices.getState().errors).toHaveLength(0);
   });
 
   // protects=an empty model list before a restored program re-lists never erases its stored choice, Claude options appear while Codex is absent, and Send after restoring Codex uses codex-alt; fails_when=empty models clears codex-alt or Claude options fail to appear

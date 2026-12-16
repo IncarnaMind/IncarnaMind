@@ -1,11 +1,13 @@
 import { isListedMind } from "../../shared/listedMinds";
 import { targetHash } from "../../shared/proposals";
+import type { UnitText } from "../../shared/units";
 import type { Mind } from "../api";
-import { unreadyReasonOf } from "./conversationFilesLayout";
-import type {
-  ConversationFileDocMeta,
-  ConversationFileNoteMeta,
-  ConversationFileUnreadyMeta,
+import { collectSyncDocuments } from "./conversationFilesLayout";
+import {
+  type ConversationFileDocMeta,
+  type ConversationFileNoteMeta,
+  type ConversationFileUnreadyMeta,
+  formatDocumentUnitsText,
 } from "./conversationFilesPlan";
 import type { ConversationFileSourceDoc, ConversationReachSnapshot } from "./conversationFilesSync";
 
@@ -28,37 +30,15 @@ export async function gatherConversationFiles(input: {
   readonly notes: ConversationFileNoteMeta[];
   readonly noteTexts: Map<string, string>;
 } | null> {
-  const documents: ConversationFileDocMeta[] = [];
-  const unreadyDocuments: ConversationFileUnreadyMeta[] = [];
-  for (let i = 0; i < input.documents.length; i += 1) {
-    if (i > 0 && i % 500 === 0) {
-      await input.maybeYield();
-      if (input.abandoned()) return null;
-    }
-    const doc = input.documents[i];
-    if (!doc || !input.reach.documentIds.has(doc.id)) continue;
-    const folderId = input.folderByDocument?.get(doc.id) ?? doc.folderId;
-    const reason = unreadyReasonOf(doc);
-    if (reason !== null) {
-      unreadyDocuments.push({
-        id: doc.id,
-        name: doc.name,
-        kind: doc.kind,
-        folderId,
-        reason,
-      });
-      continue;
-    }
-    documents.push({
-      id: doc.id,
-      name: doc.name,
-      kind: doc.kind,
-      folderId,
-      contentHash: doc.contentHash,
-      contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}`,
-      size: 0,
-    });
-  }
+  const collected = await collectSyncDocuments({
+    allDocs: input.documents,
+    documentIds: input.reach.documentIds,
+    folderMap: input.folderByDocument,
+    maybeYield: input.maybeYield,
+    abandoned: input.abandoned,
+  });
+  if (!collected) return null;
+  const { documents, unreadyDocuments } = collected;
 
   const notes: ConversationFileNoteMeta[] = [];
   const noteTexts = new Map<string, string>();
@@ -87,4 +67,24 @@ export async function gatherConversationFiles(input: {
     });
   }
   return { documents, unreadyDocuments, notes, noteTexts };
+}
+
+/** A Document's text as its copy holds it: its units, else its Passages page by page. */
+export function documentTextOf(
+  source: {
+    readUnits(documentId: string): readonly UnitText[];
+    readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
+  },
+  documentId: string,
+): string {
+  const units = source.readUnits(documentId);
+  if (units.length > 0) return formatDocumentUnitsText(units);
+  const fallback = source.readFallbackPassages?.(documentId) ?? [];
+  return fallback
+    .map((each) =>
+      each.page !== null && each.page !== undefined
+        ? `[Page ${each.page}]\n${each.text}`
+        : each.text,
+    )
+    .join("\n\n");
 }

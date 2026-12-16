@@ -2,9 +2,9 @@ import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger, OwnAiRunner } from "../core/adapters";
 import {
+  type ConversationFilePathBinding,
   type ConversationFileSyncItem,
   type ConversationFilesAdapter,
-  type ConversationFilesBounds,
   type ConversationFilesEvictOptions,
   type ConversationFilesTarget,
   UnverifiedConversationFolderError,
@@ -18,6 +18,7 @@ import {
   readManifestStatus,
   removeMirroredFolder,
   syncFilesSliced,
+  targetBindingsOf,
   verifySyncConversationDir,
 } from "./conversationFilesDirs";
 import {
@@ -35,25 +36,11 @@ import {
   markConversationPendingClear,
 } from "./conversationFilesRootSweep";
 import { createConversationFilesState } from "./conversationFilesState";
+import type { ConversationFilesStoreOptions } from "./conversationFilesStoreOptions";
 import { finalizeSyncManifest } from "./conversationFilesSyncDir";
 import { canonicalFolderKey, createKeyedQueue } from "./conversationFilesVerify";
 
 export { isConversationFilesEnabled };
-
-export interface ConversationFilesStoreOptions {
-  /** Resolves the conversation's working folder path on disk, or null if unavailable. */
-  folderOf(conversationKey: string): Promise<string | null> | string | null;
-  /** Optional conversations root directory so `clearAll` cleans conversations from prior sessions too. */
-  conversationsRoot?(): Promise<string | null> | string | null;
-  /** File in the app's own data folder storing each conversation's owned subfolder name (#4392). */
-  stateFile?: string;
-  /** Optional retention overrides (defaults: 1 h idle, 15 min sweep, 2 GiB); tests shorten them. */
-  bounds?: ConversationFilesBounds;
-  /** When false (switch off), do not log ambiguous unverified folders on sweep (#4392). */
-  logAmbiguousOrphans?: boolean;
-  /** Optional structured logger for unsafe-folder skips and corrupt state recovery. */
-  log?: Logger;
-}
 
 /**
  * Node filesystem adapter for mirrored per-conversation Library files (#4392): writes under an
@@ -116,7 +103,12 @@ export function createConversationFilesStore(
             ? recorded.libraryDir
             : await chooseLibraryDir(folder, null);
       const realConversationDir = verified ?? (await realpath(folder).catch(() => folder));
-      return { libraryDir, conversationDir: folder, realConversationDir };
+      return {
+        libraryDir,
+        conversationDir: folder,
+        realConversationDir,
+        ...(read.kind === "ok" && targetBindingsOf(read.manifest)),
+      };
     },
 
     sync(
@@ -125,6 +117,7 @@ export function createConversationFilesStore(
       renderIndex: string | ((sizes: ReadonlyMap<string, number>) => string),
       requestedDir?: string,
       nowMs?: number,
+      bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
     ) {
       knownKeys.add(conversationKey);
       const genAtCall = generations.get(conversationKey) ?? 0;
@@ -226,6 +219,7 @@ export function createConversationFilesStore(
             prevManifest,
             renderIndex,
             dirty,
+            ...(bindings && { bindings }),
             abortIfStale,
             maybeYield,
           });
@@ -236,7 +230,7 @@ export function createConversationFilesStore(
             {
               folder,
               libraryDir,
-              fileCount: Object.keys(nextFiles).length,
+              fileCount: finalized.fileCount,
               totalBytes: finalized.totalBytes,
               lastUsedAt: usedAt,
             },

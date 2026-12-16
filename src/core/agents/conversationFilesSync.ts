@@ -3,16 +3,21 @@ import type { Logger } from "../adapters";
 import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
 import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
 import { syncItemsOf } from "./conversationFilesAssemble";
+import { createKeptBindings } from "./conversationFilesBindingsKept";
 import { clearManySettled } from "./conversationFilesClearMany";
 import { relPathBudgetFor } from "./conversationFilesFormat";
-import { gatherConversationFiles } from "./conversationFilesGather";
+import { documentTextOf, gatherConversationFiles } from "./conversationFilesGather";
 import { createCoreSliceYielder } from "./conversationFilesLayout";
+import {
+  bindingsToRecord,
+  type ConversationBindingsMap,
+  lookupHistoricalBinding,
+} from "./conversationFilesPaths";
 import {
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileFolderMeta,
   type ConversationFileLookup,
   type ConversationFilePlan,
-  formatDocumentUnitsText,
   lookupConversationFile,
   planConversationFiles,
 } from "./conversationFilesPlan";
@@ -32,6 +37,7 @@ export interface SavedConversationPlan {
   readonly mindId: string;
   readonly scope: SearchScope | undefined;
   readonly usedAt: number | undefined;
+  readonly bindings: ConversationBindingsMap;
 }
 
 export interface ConversationFileSourceDoc {
@@ -69,6 +75,7 @@ export interface ConversationFilesSyncDeps {
  */
 export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const plans = new Map<string, SavedConversationPlan>();
+  const kept = createKeptBindings();
   const generations = new Map<string, number>();
   const inFlight = new Set<string>();
   const preparing = new Map<string, Promise<unknown>>();
@@ -77,22 +84,12 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     generations.set(id, (generations.get(id) ?? 0) + 1);
   };
 
-  const readDocumentText = (documentId: string): string => {
-    const units = deps.readUnits(documentId);
-    if (units.length > 0) return formatDocumentUnitsText(units);
-    const fallback = deps.readFallbackPassages?.(documentId) ?? [];
-    return fallback
-      .map((each) =>
-        each.page !== null && each.page !== undefined
-          ? `[Page ${each.page}]\n${each.text}`
-          : each.text,
-      )
-      .join("\n\n");
-  };
+  const readDocumentText = (documentId: string): string => documentTextOf(deps, documentId);
 
   const clearAfterFailure = async (conversationId: string): Promise<void> => {
     bump(conversationId);
     plans.delete(conversationId);
+    kept.forget(conversationId);
     try {
       await deps.store.clear(conversationId);
     } catch (error) {
@@ -164,6 +161,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       if (!gathered) return null;
       const { documents, unreadyDocuments, notes, noteTexts } = gathered;
 
+      const bindings = kept.before(conversationId, target);
+
       let plannedDir = libraryDir;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         await maybeYield();
@@ -183,9 +182,12 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           notes,
           notSharedCount: reach.notSharedCount,
           nothingShared: reach.nothingShared,
+          previousBindings: bindingsToRecord(bindings.merged),
+          ...(bindings.reservedPaths && { reservedPaths: bindings.reservedPaths }),
         });
         await maybeYield();
         if (abandoned()) return null;
+        const nextBindingsMap = bindings.next(plan.entries);
         const items = syncItemsOf(plan, (entry) =>
           entry.kind === "document"
             ? readDocumentText(entry.documentId)
@@ -197,6 +199,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           (sizes) => plan.renderIndex(sizes),
           plannedDir,
           usedAt,
+          bindingsToRecord(nextBindingsMap),
         );
         if (isStale()) {
           plans.delete(conversationId);
@@ -212,6 +215,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
             `Mirrored library layout landed in ${actualDir}, expected ${plannedDir}.`,
           );
         }
+        kept.keep(conversationId, nextBindingsMap, bindings.reserved);
         plans.set(conversationId, {
           plan,
           libraryDir: actualDir,
@@ -220,6 +224,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           mindId,
           scope,
           usedAt,
+          bindings: nextBindingsMap,
         });
         await deps.afterLayout?.(conversationId);
         return stillAllowed?.() === false ? null : { libraryDir: actualDir };
@@ -244,18 +249,24 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     lookup(
       conversationId: string,
       rawPath: string,
-      options?: { readonly allowRelative?: boolean },
+      options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
     ): ConversationFileLookup | null {
       const saved = plans.get(conversationId);
       if (!saved) return null;
-      return lookupConversationFile(saved.plan, rawPath, {
+      const live = lookupConversationFile(saved.plan, rawPath, {
         roots: saved.roots,
         allowRelative: options?.allowRelative,
+      });
+      if (live || !options?.includeHistorical) return live;
+      return lookupHistoricalBinding(saved.bindings, saved.libraryDir, rawPath, {
+        roots: saved.roots,
+        allowRelative: options.allowRelative,
       });
     },
 
     forgetPlan(conversationId: string): void {
       plans.delete(conversationId);
+      kept.forget(conversationId);
     },
 
     saved: (conversationId: string): SavedConversationPlan | undefined => plans.get(conversationId),
@@ -284,6 +295,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     clear(conversationId: string): Promise<void> {
       bump(conversationId);
       plans.delete(conversationId);
+      kept.forget(conversationId);
       return deps.store.clear(conversationId);
     },
 
@@ -291,6 +303,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       for (const id of conversationIds) {
         bump(id);
         plans.delete(id);
+        kept.forget(id);
       }
       return clearManySettled(conversationIds, (id) => deps.store.clear(id));
     },
@@ -298,6 +311,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     clearAll(): Promise<void> {
       for (const id of [...plans.keys(), ...generations.keys()]) bump(id);
       plans.clear();
+      kept.forgetAll();
       return deps.store.clearAll();
     },
   };
