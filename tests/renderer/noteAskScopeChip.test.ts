@@ -207,7 +207,7 @@ function BoxHarness({
     mindId,
     conversationId: null,
     noteTitle: "Note",
-    quote: null,
+    quote: "",
     onWholeNote: () => undefined,
     words: "",
     onWords: () => undefined,

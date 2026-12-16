@@ -49,6 +49,8 @@ export const messages = {
     "Not attached: sentence {index} is out of range for “{document}” ({location}), which has only 1 sentence. Read that paragraph again with cited: true to get the right sentence handle.",
   "agents.propose.citationTooManyFiles":
     "Not attached: at most {max} file citations are checked in one call. Cite the rest in a follow-up call.",
+  "agents.propose.citationUnknownFilesPath":
+    "Not attached: quote the Document’s own words in plain Markdown; Citations come from a Check.",
   "agents.propose.citationUnknownHandle":
     "Not attached: unknown or expired sentence handle. Read the passage again with cited: true.",
   "agents.propose.citationUnknownPassage":

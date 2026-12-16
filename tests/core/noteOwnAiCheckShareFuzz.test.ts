@@ -4,6 +4,7 @@ import type { AgentLaunch, NoteTurnEvent } from "../../src/core/api";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { drawPastRuleParts } from "../helpers/checkRuleParts";
 import { checkingModel } from "../helpers/checks";
+import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, note, readMind, writeMind } from "../helpers/minds";
@@ -90,7 +91,7 @@ async function reportPage(
   agent: Agent,
   mindId: string,
   task: string,
-  items: { n: number; verdict: Verdict; cites?: string[] }[],
+  items: { n: number; verdict: Verdict; cites?: (string | { file: string; quote: string })[] }[],
 ) {
   const result = await agent.callTool({
     name: "report_check",
@@ -109,6 +110,7 @@ async function reportPage(
 async function setupFuzz(
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
   paragraphs: readonly string[],
+  conversationFiles = false,
 ) {
   const adapter: OwnAiRunner = {
     installed: async () => true,
@@ -124,7 +126,7 @@ async function setupFuzz(
   };
   const { core } = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi: adapter },
+    await ownAiWithFiles(adapter, conversationFiles),
     { modelSetUp: false },
   );
   const sources = await createSourceFolder();
@@ -251,203 +253,229 @@ const FUZZ_SEEDS = [0, 1, 2, 3, 4, 5] as const;
 
 describe("Note preloaded check offer and CheckShare fuzz", () => {
   for (const seed of FUZZ_SEEDS) {
-    // protects=interleaved preloaded offer reports, Check button runs and live Note edits never double-mark, mis-mark, mark stale text or leak CheckShare leases (#4213); fails_when=a sentence is marked twice, holds the wrong verdict, keeps a mark for deleted/edited text, or remains unmarked after cleanup presses
-    it(`preserves check invariants under interleaved offer, button and edit traffic (seed ${seed})`, async () => {
-      const rnd = mulberry(seed + 1000);
-      const initialCount = 18 + Math.floor(rnd() * 12);
-      const aiPermit = new Permit();
-      const btnPermits: Permit[] = [];
-      let aiAlive = true;
-      let btnAlive = 0;
-      const handles = new Map<Agent, string | undefined>();
+    // protects=interleaved preloaded offer reports, Check button runs and live Note edits never double-mark, mis-mark, mark stale text or leak CheckShare leases (#4213, #4392); fails_when=a sentence is marked twice, holds the wrong verdict, keeps a mark for deleted/edited text, or remains unmarked after cleanup presses
+    it.each([false, true])(
+      `preserves check invariants under interleaved offer, button and edit traffic (seed ${seed}, conversation files %s)`,
+      async (files) => {
+        const rnd = mulberry(seed + 1000);
+        const initialCount = 18 + Math.floor(rnd() * 12);
+        const aiPermit = new Permit();
+        const btnPermits: Permit[] = [];
+        let aiAlive = true;
+        let btnAlive = 0;
+        const cites = new Map<Agent, string | { file: string; quote: string } | undefined>();
 
-      const handleOf = async (agent: Agent, folderId: string) => {
-        if (!handles.has(agent)) {
-          const readRes = await agent.callTool({
-            name: "read_passages",
-            arguments: { folderId, part: 1, cited: true },
-          });
-          handles.set(agent, JSON.stringify(readRes).match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0]);
-        }
-        return handles.get(agent);
-      };
-
-      const itemsOf = async (
-        agent: Agent,
-        folderId: string,
-        sentences: { n: number; text: string }[],
-        drop: (index: number) => boolean,
-      ) => {
-        const handle = await handleOf(agent, folderId);
-        return sentences.flatMap((sentence, index) => {
-          if (drop(index)) return [];
-          return expectedStateOf(sentence.text) === "supported" && handle
-            ? [{ n: sentence.n, verdict: "supported" as Verdict, cites: [handle] }]
-            : [{ n: sentence.n, verdict: "not found" as Verdict }];
-        });
-      };
-
-      const harness = await setupFuzz(async (agent, request) => {
-        if (request.client === "claude-code") {
-          const permit = new Permit();
-          btnPermits.push(permit);
-          btnAlive += 1;
-          try {
-            let page = await drawPage(agent, harness.mindId);
-            let rounds = 0;
-            while (page.sentences.length > 0 && rounds < 40) {
-              await permit.wait();
-              const reported = await reportPage(
+        const citeOf = async (agent: Agent, folderId: string, request: RunRequest) => {
+          if (!cites.has(agent)) {
+            const folder = filesFolderOf(request);
+            if (folder) {
+              cites.set(
                 agent,
-                harness.mindId,
-                page.task,
-                await itemsOf(agent, harness.folderId, page.sentences, () => false),
+                (await fileCitation(
+                  folder,
+                  "Northwind Logistics reported Q3 2026 revenue of $48.2 million",
+                )) ?? undefined,
               );
-              rounds += 1;
-              if (reported.isError) {
-                page = await drawPage(agent, harness.mindId);
-              } else {
-                page = { task: reported.task ?? "", sentences: reported.sentences };
-              }
-            }
-          } finally {
-            btnAlive -= 1;
-          }
-          return { kind: "finished", reply: "" };
-        }
-
-        try {
-          const offer = preloadOf(request.prompt);
-          let page: CheckPage = offer ?? (await drawPage(agent, harness.mindId));
-          let rounds = 0;
-          while (page.sentences.length > 0 && rounds < 30) {
-            await aiPermit.wait();
-            const partial = rnd() < 0.3;
-            const reported = await reportPage(
-              agent,
-              harness.mindId,
-              page.task,
-              await itemsOf(agent, harness.folderId, page.sentences, (i) => partial && i % 3 === 1),
-            );
-            rounds += 1;
-            if (reported.isError) {
-              page = await drawPage(agent, harness.mindId);
             } else {
-              page = { task: reported.task ?? "", sentences: reported.sentences };
+              const readRes = await agent.callTool({
+                name: "read_passages",
+                arguments: { folderId, part: 1, cited: true },
+              });
+              cites.set(agent, JSON.stringify(readRes).match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0]);
             }
           }
-        } finally {
-          aiAlive = false;
-        }
-        return { kind: "finished", reply: "ok" };
-      }, many(initialCount));
+          return cites.get(agent);
+        };
 
-      const currentTexts = (): string[] => currentTextsOf(harness.mindClient);
+        const itemsOf = async (
+          agent: Agent,
+          folderId: string,
+          request: RunRequest,
+          sentences: { n: number; text: string }[],
+          drop: (index: number) => boolean,
+        ) => {
+          const cite = await citeOf(agent, folderId, request);
+          return sentences.flatMap((sentence, index) => {
+            if (drop(index)) return [];
+            return expectedStateOf(sentence.text) === "supported" && cite
+              ? [{ n: sentence.n, verdict: "supported" as Verdict, cites: [cite] }]
+              : [{ n: sentence.n, verdict: "not found" as Verdict }];
+          });
+        };
 
-      await harness.core.askInNote({
-        mindId: harness.mindId,
-        pairingId: harness.antigravityPairingId,
-        conversationId: null,
-        words: "Check this note against the documents.",
-      });
-      await sleep(250);
+        const harness = await setupFuzz(
+          async (agent, request) => {
+            if (request.client === "claude-code") {
+              const permit = new Permit();
+              btnPermits.push(permit);
+              btnAlive += 1;
+              try {
+                let page = await drawPage(agent, harness.mindId);
+                let rounds = 0;
+                while (page.sentences.length > 0 && rounds < 40) {
+                  await permit.wait();
+                  const reported = await reportPage(
+                    agent,
+                    harness.mindId,
+                    page.task,
+                    await itemsOf(agent, harness.folderId, request, page.sentences, () => false),
+                  );
+                  rounds += 1;
+                  if (reported.isError) {
+                    page = await drawPage(agent, harness.mindId);
+                  } else {
+                    page = { task: reported.task ?? "", sentences: reported.sentences };
+                  }
+                }
+              } finally {
+                btnAlive -= 1;
+              }
+              return { kind: "finished", reply: "" };
+            }
 
-      let presses = 0;
-      let edits = 0;
-      if (rnd() < 0.75) {
-        await harness.core.checkWithOwnAi(harness.mindId);
-        presses += 1;
-        await sleep(300 + Math.floor(rnd() * 300));
-      }
+            try {
+              const offer = preloadOf(request.prompt);
+              let page: CheckPage = offer ?? (await drawPage(agent, harness.mindId));
+              let rounds = 0;
+              while (page.sentences.length > 0 && rounds < 30) {
+                await aiPermit.wait();
+                const partial = rnd() < 0.3;
+                const reported = await reportPage(
+                  agent,
+                  harness.mindId,
+                  page.task,
+                  await itemsOf(
+                    agent,
+                    harness.folderId,
+                    request,
+                    page.sentences,
+                    (i) => partial && i % 3 === 1,
+                  ),
+                );
+                rounds += 1;
+                if (reported.isError) {
+                  page = await drawPage(agent, harness.mindId);
+                } else {
+                  page = { task: reported.task ?? "", sentences: reported.sentences };
+                }
+              }
+            } finally {
+              aiAlive = false;
+            }
+            return { kind: "finished", reply: "ok" };
+          },
+          many(initialCount),
+          files,
+        );
 
-      for (let step = 0; step < 80 && (aiAlive || btnAlive > 0 || presses === 0); step += 1) {
-        const roll = rnd();
-        if (presses === 0 && roll < 0.2) {
+        const currentTexts = (): string[] => currentTextsOf(harness.mindClient);
+
+        await harness.core.askInNote({
+          mindId: harness.mindId,
+          pairingId: harness.antigravityPairingId,
+          conversationId: null,
+          words: "Check this note against the documents.",
+        });
+        await sleep(250);
+
+        let presses = 0;
+        let edits = 0;
+        if (rnd() < 0.75) {
           await harness.core.checkWithOwnAi(harness.mindId);
           presses += 1;
-        } else if (roll < 0.38 && aiPermit.waiting) {
-          aiPermit.permit();
-        } else if (roll < 0.8) {
-          const waiting = btnPermits.filter((permit) => permit.waiting);
-          const chosen = waiting[Math.floor(rnd() * waiting.length)];
-          chosen?.permit();
-        } else if (roll < 0.9 && edits < 3) {
-          const texts = currentTexts();
-          const index = Math.floor(rnd() * Math.max(1, texts.length));
-          const kind = Math.floor(rnd() * 4);
-          editMind(harness.mindClient, (blocks) => {
-            if (kind === 0) {
-              return blocks.map((block, i) =>
-                i === index ? note(`Edited sentence ${seed}-${step} about Northwind.`) : block,
-              );
-            }
-            if (kind === 1) return blocks.filter((_, i) => i !== index);
-            if (kind === 2) {
-              return [
-                ...blocks.slice(0, index),
-                note(`Inserted sentence ${seed}-${step} about Northwind.`),
-                ...blocks.slice(index),
-              ];
-            }
-            return [...blocks, note(`Appended sentence ${seed}-${step} about Northwind.`)];
-          });
-          await harness.mindClient.settled();
-          edits += 1;
+          await sleep(300 + Math.floor(rnd() * 300));
         }
-        await sleep(25);
-      }
 
-      for (let i = 0; i < 400 && (aiAlive || btnAlive > 0); i += 1) {
-        if (aiPermit.waiting) aiPermit.permit();
-        for (const permit of btnPermits) {
-          if (permit.waiting) permit.permit();
-        }
-        await sleep(25);
-      }
-      await harness.waitEnd(1);
-
-      if (presses > 0) {
-        const start = Date.now();
-        while (harness.checkEnds.length < 1 && Date.now() - start < 30_000) {
-          for (const permit of btnPermits) {
-            if (permit.waiting) permit.permit();
+        for (let step = 0; step < 80 && (aiAlive || btnAlive > 0 || presses === 0); step += 1) {
+          const roll = rnd();
+          if (presses === 0 && roll < 0.2) {
+            await harness.core.checkWithOwnAi(harness.mindId);
+            presses += 1;
+          } else if (roll < 0.38 && aiPermit.waiting) {
+            aiPermit.permit();
+          } else if (roll < 0.8) {
+            const waiting = btnPermits.filter((permit) => permit.waiting);
+            const chosen = waiting[Math.floor(rnd() * waiting.length)];
+            chosen?.permit();
+          } else if (roll < 0.9 && edits < 3) {
+            const texts = currentTexts();
+            const index = Math.floor(rnd() * Math.max(1, texts.length));
+            const kind = Math.floor(rnd() * 4);
+            editMind(harness.mindClient, (blocks) => {
+              if (kind === 0) {
+                return blocks.map((block, i) =>
+                  i === index ? note(`Edited sentence ${seed}-${step} about Northwind.`) : block,
+                );
+              }
+              if (kind === 1) return blocks.filter((_, i) => i !== index);
+              if (kind === 2) {
+                return [
+                  ...blocks.slice(0, index),
+                  note(`Inserted sentence ${seed}-${step} about Northwind.`),
+                  ...blocks.slice(index),
+                ];
+              }
+              return [...blocks, note(`Appended sentence ${seed}-${step} about Northwind.`)];
+            });
+            await harness.mindClient.settled();
+            edits += 1;
           }
+          await sleep(25);
+        }
+
+        for (let i = 0; i < 400 && (aiAlive || btnAlive > 0); i += 1) {
           if (aiPermit.waiting) aiPermit.permit();
-          await sleep(40);
-        }
-        expect(harness.checkEnds.length).toBeGreaterThanOrEqual(1);
-      }
-
-      const mid = await inspectMarks(harness.mindClient, currentTexts());
-      expect(mid.twice).toEqual([]);
-      expect(mid.wrongState).toEqual([]);
-      expect(mid.marksNotInTexts).toEqual([]);
-
-      let cleanupTimedOut = false;
-      for (let pass = 0; pass < 3; pass += 1) {
-        const before = harness.checkEnds.length;
-        const snapshot = await noteNow(harness.mindClient);
-        const marked = new Set(snapshot.marks.map((mark) => String(mark.check.text)));
-        if (currentTexts().every((text) => marked.has(text))) break;
-        const started = await harness.core.checkWithOwnAi(harness.mindId);
-        if (started.kind !== "started") break;
-        const start = Date.now();
-        while (harness.checkEnds.length < before + 1 && Date.now() - start < 30_000) {
           for (const permit of btnPermits) {
             if (permit.waiting) permit.permit();
           }
-          await sleep(40);
+          await sleep(25);
         }
-        if (harness.checkEnds.length < before + 1) cleanupTimedOut = true;
-      }
+        await harness.waitEnd(1);
 
-      expect(cleanupTimedOut).toBe(false);
-      const after = await inspectMarks(harness.mindClient, currentTexts());
-      expect(after.twice).toEqual([]);
-      expect(after.wrongState).toEqual([]);
-      expect(after.marksNotInTexts).toEqual([]);
-      expect(after.unmarked).toEqual([]);
-    }, 60_000);
+        if (presses > 0) {
+          const start = Date.now();
+          while (harness.checkEnds.length < 1 && Date.now() - start < 30_000) {
+            for (const permit of btnPermits) {
+              if (permit.waiting) permit.permit();
+            }
+            if (aiPermit.waiting) aiPermit.permit();
+            await sleep(40);
+          }
+          expect(harness.checkEnds.length).toBeGreaterThanOrEqual(1);
+        }
+
+        const mid = await inspectMarks(harness.mindClient, currentTexts());
+        expect(mid.twice).toEqual([]);
+        expect(mid.wrongState).toEqual([]);
+        expect(mid.marksNotInTexts).toEqual([]);
+
+        let cleanupTimedOut = false;
+        for (let pass = 0; pass < 3; pass += 1) {
+          const before = harness.checkEnds.length;
+          const snapshot = await noteNow(harness.mindClient);
+          const marked = new Set(snapshot.marks.map((mark) => String(mark.check.text)));
+          if (currentTexts().every((text) => marked.has(text))) break;
+          const started = await harness.core.checkWithOwnAi(harness.mindId);
+          if (started.kind !== "started") break;
+          const start = Date.now();
+          while (harness.checkEnds.length < before + 1 && Date.now() - start < 30_000) {
+            for (const permit of btnPermits) {
+              if (permit.waiting) permit.permit();
+            }
+            await sleep(40);
+          }
+          if (harness.checkEnds.length < before + 1) cleanupTimedOut = true;
+        }
+
+        expect(cleanupTimedOut).toBe(false);
+        const after = await inspectMarks(harness.mindClient, currentTexts());
+        expect(after.twice).toEqual([]);
+        expect(after.wrongState).toEqual([]);
+        expect(after.marksNotInTexts).toEqual([]);
+        expect(after.unmarked).toEqual([]);
+      },
+      60_000,
+    );
   }
 });
 

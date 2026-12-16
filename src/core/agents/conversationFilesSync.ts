@@ -123,7 +123,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     scope?: SearchScope,
     stillAllowed?: () => boolean,
     allDocuments?: boolean,
-  ): Promise<{ libraryDir: string } | null> => {
+  ): Promise<{ libraryDir: string; documentCount: number } | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
     const abandoned = () => isStale() || stillAllowed?.() === false;
@@ -249,7 +249,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           bindings: nextBindingsMap,
         });
         await deps.afterLayout?.(conversationId);
-        return stillAllowed?.() === false ? null : { libraryDir: actualDir };
+        return stillAllowed?.() === false
+          ? null
+          : { libraryDir: actualDir, documentCount: documents.length };
       }
       throw new Error("Mirrored library layout did not settle on a folder.");
     } catch (error) {
@@ -287,7 +289,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     },
 
     forgetPlan: dropState,
-    inFlightIds: (): ReadonlySet<string> => inFlight,
+    inFlightIds(): ReadonlySet<string> {
+      return inFlight;
+    },
     clear(conversationId: string): Promise<void> {
       bump(conversationId);
       dropState(conversationId);

@@ -1,5 +1,6 @@
 import { type RefObject, useLayoutEffect } from "react";
 import {
+  computedStyleOf,
   isHidden,
   measureAgent,
   measureModel,
@@ -39,11 +40,11 @@ export function computeNoteAskUnderFit(row: HTMLElement): {
   ) {
     return { fit: null, trim: null, noteMinPx: null, scopeMinPx: null, modelMinPx: null };
   }
-  const cs = getComputedStyle(row);
+  const cs = computedStyleOf(row);
   const avail =
     row.clientWidth -
-    (Number.parseFloat(cs.paddingLeft) || 0) -
-    (Number.parseFloat(cs.paddingRight) || 0);
+    (Number.parseFloat(cs?.paddingLeft ?? "") || 0) -
+    (Number.parseFloat(cs?.paddingRight ?? "") || 0);
   if (avail <= 0) {
     return { fit: "full", trim: null, noteMinPx: null, scopeMinPx: null, modelMinPx: null };
   }
@@ -60,11 +61,10 @@ export function computeNoteAskUnderFit(row: HTMLElement): {
   );
   const modeEl = row.querySelector<HTMLElement>('[data-testid="note-ask-mode-choice"]');
 
-  const outerGap = Number.parseFloat(cs.columnGap) || Number.parseFloat(cs.gap) || 4;
-  const innerGap = aboutEl
-    ? Number.parseFloat(getComputedStyle(aboutEl).columnGap) ||
-      Number.parseFloat(getComputedStyle(aboutEl).gap) ||
-      6
+  const outerGap = Number.parseFloat(cs?.columnGap ?? "") || Number.parseFloat(cs?.gap ?? "") || 4;
+  const aboutStyle = aboutEl ? computedStyleOf(aboutEl) : null;
+  const innerGap = aboutStyle
+    ? Number.parseFloat(aboutStyle.columnGap) || Number.parseFloat(aboutStyle.gap) || 6
     : 6;
 
   const visibleOuter = [aboutEl, agentEl, modelEl, modeEl].filter((el) => !isHidden(el)).length;

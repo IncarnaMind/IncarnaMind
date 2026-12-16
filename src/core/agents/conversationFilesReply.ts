@@ -41,7 +41,7 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     scope?: SearchScope,
     stillAllowed?: () => boolean,
     allDocuments?: boolean,
-  ): Promise<{ libraryDir: string } | null>;
+  ): Promise<{ libraryDir: string; documentCount?: number } | null>;
   libraryDir(conversationId: string): string | null;
   lookup(
     conversationId: string,

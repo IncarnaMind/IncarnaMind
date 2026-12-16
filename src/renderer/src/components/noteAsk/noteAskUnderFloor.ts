@@ -56,6 +56,13 @@ export function modelFloorPrefix(text: string): string | null {
     : prefixWithLetters(firstWord, MODEL_FLOOR_LETTERS);
 }
 
+export const computedStyleOf = (el: HTMLElement): CSSStyleDeclaration | null => {
+  const view = el.ownerDocument?.defaultView;
+  if (typeof view?.getComputedStyle === "function") return view.getComputedStyle(el);
+  if (typeof globalThis.getComputedStyle === "function") return globalThis.getComputedStyle(el);
+  return null;
+};
+
 /** Measures `text` in `el`'s font; falls back to proportional width in headless DOM unit tests. */
 export function measureTextPx(
   el: HTMLElement,
@@ -66,8 +73,8 @@ export function measureTextPx(
   if (text.length === 0) return 0;
   const ctx = textMeasureContext();
   if (ctx) {
-    const cs = getComputedStyle(el);
-    if (cs.fontSize) {
+    const cs = computedStyleOf(el);
+    if (cs?.fontSize) {
       ctx.font = `${cs.fontStyle || "normal"} ${cs.fontWeight || "400"} ${cs.fontSize} ${cs.fontFamily || "sans-serif"}`;
       const measured = ctx.measureText(text).width;
       if (measured > 0) return Math.ceil(measured) + 2;
@@ -78,12 +85,13 @@ export function measureTextPx(
 }
 
 const outerMarginPad = (el: HTMLElement): number => {
-  const cs = getComputedStyle(el);
+  const cs = computedStyleOf(el);
+  if (!cs) return 0;
   return (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0);
 };
 
 export const isHidden = (el: HTMLElement | null): boolean =>
-  !el || getComputedStyle(el).display === "none";
+  !el || computedStyleOf(el)?.display === "none";
 
 export function measureNote(noteEl: HTMLElement | null, inIconMode: boolean) {
   if (!noteEl || isHidden(noteEl)) {
