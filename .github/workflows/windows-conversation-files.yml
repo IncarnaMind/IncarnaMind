@@ -12,6 +12,8 @@ on:
       - tests/main/conversationFilesWindowsPath.test.ts
       - tests/core/conversationFilesNames.test.ts
       - tests/core/conversationFilesModel.test.ts
+      - tests/core/conversationFilesTakenAway.test.ts
+      - tests/main/conversationFilesNarrow.test.ts
       - tests/helpers/conversationFiles*.ts
       - tests/core/conversationFilesScale.test.ts
       - tests/helpers/conversationFilesScale.ts
@@ -64,7 +66,9 @@ jobs:
           npx --no-install vitest run --reporter verbose \
             tests/main/conversationFilesWindowsPath.test.ts \
             tests/core/conversationFilesNames.test.ts \
-            tests/core/conversationFilesModel.test.ts
+            tests/core/conversationFilesModel.test.ts \
+            tests/core/conversationFilesTakenAway.test.ts \
+            tests/main/conversationFilesNarrow.test.ts
 
   # A copy-on-write clone exists on macOS (APFS) and not on the runners' ext4 or NTFS, so the
   # shared text store's clone and its fallback are each proven on the system that has it (#4392).
