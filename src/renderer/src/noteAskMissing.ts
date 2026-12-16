@@ -135,7 +135,7 @@ export function resolveActiveConversationTarget(
 ): {
   pairing: AgentPairing | null;
   conversationId: string | null;
-  sendConversationId: string | null;
+  sendId: string | null;
   seeded: boolean;
   ask: NoteAsk | undefined;
 } {
@@ -143,7 +143,7 @@ export function resolveActiveConversationTarget(
   return {
     pairing: live ?? missing?.pairing ?? null,
     conversationId: showingMissing ? (missing.conversationId ?? pairingConvId) : pairingConvId,
-    sendConversationId: live ? pairingConvId : (missing?.conversationId ?? null),
+    sendId: live ? pairingConvId : (missing?.conversationId ?? null),
     seeded: live ? pairingSeeded : true,
     ask: showingMissing ? (missing.ask ?? undefined) : activeAsk,
   };

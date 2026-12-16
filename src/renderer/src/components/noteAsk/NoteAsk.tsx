@@ -120,8 +120,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const noteTitle = (currentMind && mindName(currentMind)) || t("mind.untitled");
   const noteScope = useNoteScopeControl(doc, currentMind?.folderId);
 
-  const { pairing, conversationId, sendConversationId, seeded, ask } =
-    useActiveConversation(mindId);
+  const { pairing, conversationId, sendId, seeded, ask } = useActiveConversation(mindId);
   const pairingId = pairing?.id ?? "";
   const runsOn = useNoteAgentName(mindId);
   const words = useNoteColumns((state) => state.draftByMind[mindId] ?? "");
@@ -163,7 +162,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const thisNoteRunningAsk = useNoteAsks((state) =>
     findThisNoteRunningAsk(state, mindId, pairingId, ask),
   );
-  const { canStop, stopKey, footAsk, footConversationId, otherRunningAsk } =
+  const { canStop, stopKey, stopping, footAsk, footConversationId, otherRunningAsk } =
     resolveNoteAskFootState({
       inColumn: followsColumn,
       mindId,
@@ -173,7 +172,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     });
   const working = footAsk?.state === "working";
   const going = isGoing(footAsk);
-  const inputConversationId = going ? footConversationId : sendConversationId;
+  const inputConversationId = going ? footConversationId : sendId;
   // Read again as a conversation changes in ways no request's state shows.
   const changed = useNoteColumns((state) => state.changed);
   const turnsCache = useNoteColumns((state) => state.turnsCache);
@@ -559,6 +558,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       {...noteScope}
       working={going}
       canStop={canStop}
+      stopping={stopping}
       onSend={() => void send()}
       onStop={() => {
         if (stopKey !== null) void stopInNote(stopKey);

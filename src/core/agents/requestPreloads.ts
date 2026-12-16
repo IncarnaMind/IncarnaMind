@@ -14,10 +14,10 @@ const utf8 = new TextEncoder();
 
 /**
  * What of a request's prepared Transcript and check offer goes to `client`: all of it, unless the
- * request as the program is first sent it, its instructions wrapped in, would reach what the
- * program takes whole (`requestBytesFor`). Then the Transcript stays out, and then the offer, each
- * read through its Tool as without them: nothing goes in part, and no request goes that the
- * program would cut (#4341). `requestWith` only builds the request.
+ * request as the program is first sent it, its instructions wrapped in, would reach or exceed
+ * `requestBytesFor` (it must stay strictly under that limit). Then the Transcript stays out, and
+ * then the offer, each read through its Tool as without them: nothing goes in part, and no request
+ * goes that the program would cut (#4341). `requestWith` only builds the request.
  */
 export function preloadsThatFit(
   client: string,

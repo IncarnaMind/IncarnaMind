@@ -63,6 +63,7 @@ export function NoteAskInput({
   walledFolderId = null,
   working,
   canStop = working,
+  stopping = false,
   onSend,
   onStop,
   onKeyDown,
@@ -87,6 +88,7 @@ export function NoteAskInput({
   walledFolderId?: string | null;
   working: boolean;
   canStop?: boolean;
+  stopping?: boolean;
   onSend(): void;
   onStop(): void;
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void;
@@ -231,8 +233,11 @@ export function NoteAskInput({
           <button
             type="button"
             data-testid="note-ask-stop"
-            aria-label={t("noteAsk.stop")}
-            title={t("noteAsk.stop")}
+            data-stopping={stopping ? "" : undefined}
+            aria-busy={stopping || undefined}
+            aria-label={t(stopping ? "noteAsk.stopping" : "noteAsk.stop")}
+            title={t(stopping ? "noteAsk.stopping" : "noteAsk.stop")}
+            disabled={stopping}
             onMouseDown={(event) => event.preventDefault()}
             onClick={onStop}
             className="note-ask-round"
