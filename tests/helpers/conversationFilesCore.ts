@@ -26,9 +26,12 @@ import { connectToMind } from "./mindClient";
  */
 export interface ConversationFilesHooks {
   installed?: () => Promise<void>;
-  beforeSync?: (key: string) => Promise<void>;
+  beforeSync?: (key: string, indexText: string) => Promise<void>;
+  afterSync?: (key: string) => void;
   inSync?: () => Promise<void>;
   onRun?: (request: Parameters<OwnAiRunner["run"]>[0]) => void;
+  /** As the program is about to answer: a test holds the run there, or looks at the folder. */
+  beforeRunEnds?: (request: Parameters<OwnAiRunner["run"]>[0]) => Promise<void>;
   onClearAll?: () => void;
   beforeClear?: (key: string) => Promise<void>;
   beforeTouch?: (key: string) => Promise<void>;
@@ -78,6 +81,7 @@ export async function startConversationFilesCore(
       timing.readyMs = performance.now() - timing.startedAt;
       timing.blockedMs = probe.stopMs();
       request.started?.();
+      await hooks.beforeRunEnds?.(request);
       return { kind: "finished", reply: "Ready." };
     },
   };
@@ -91,7 +95,10 @@ export async function startConversationFilesCore(
     ...base,
     async sync(key, items, renderIndex, dir, nowMs) {
       counts.syncs += 1;
-      await hooks.beforeSync?.(key);
+      await hooks.beforeSync?.(
+        key,
+        typeof renderIndex === "string" ? renderIndex : renderIndex(new Map()),
+      );
       const counted = items.map((item) => ({
         ...item,
         readContent: () => {
@@ -99,7 +106,9 @@ export async function startConversationFilesCore(
           return item.readContent();
         },
       }));
-      return base.sync(key, counted, renderIndex, dir, nowMs);
+      const written = await base.sync(key, counted, renderIndex, dir, nowMs);
+      hooks.afterSync?.(key);
+      return written;
     },
     clearAll() {
       hooks.onClearAll?.();

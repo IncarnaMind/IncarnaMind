@@ -13,7 +13,8 @@ export async function touchRecorded(
 ): Promise<boolean> {
   const entry = await state.get(conversationKey);
   if (!entry || entry.pendingClear) return false;
-  if ((entry.lastUsedAt ?? 0) < nowMs) await state.set(conversationKey, { ...entry, lastUsedAt: nowMs });
+  if ((entry.lastUsedAt ?? 0) < nowMs)
+    await state.set(conversationKey, { ...entry, lastUsedAt: nowMs });
   return true;
 }
 

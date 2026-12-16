@@ -11,7 +11,7 @@ export interface CoreConversationFilesSweepOptions {
   readonly store?: ConversationFilesAdapter;
   readonly nowMs?: () => number;
   readonly onEvicted?: (conversationId: string) => void;
-  /** Conversations with a layout or a clear queued or running: the sweep leaves them alone. */
+  /** Conversations with a layout queued or running: the sweep leaves them alone. */
   readonly inFlightIds?: () => ReadonlySet<string>;
   readonly isPairingConsented?: (pairingId: string) => boolean;
   readonly clearOnDataFlows?: boolean;

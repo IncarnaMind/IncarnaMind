@@ -56,6 +56,17 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     return registry.generation(conversationId);
   };
 
+  /** Layouts queued or running per conversation; a queued clear is not one, so a sweep still clears it. */
+  const layouts = new Map<string, number>();
+  const queueLayout = <T>(conversationId: string, run: () => Promise<T>): Promise<T> => {
+    layouts.set(conversationId, (layouts.get(conversationId) ?? 0) + 1);
+    return registry.queue(conversationId, run).finally(() => {
+      const left = (layouts.get(conversationId) ?? 1) - 1;
+      if (left > 0) layouts.set(conversationId, left);
+      else layouts.delete(conversationId);
+    });
+  };
+
   return {
     /** Lays out for a Send, after every layout already asked for this conversation has finished. */
     prepare(
@@ -66,7 +77,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       stillAllowed?: () => boolean,
     ): Promise<{ libraryDir: string } | null> {
       const generation = asked(conversationId, pairingId, mindId);
-      return registry.queue(conversationId, () =>
+      return queueLayout(conversationId, () =>
         layOut({
           conversationId,
           pairingId,
@@ -91,19 +102,18 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       const token = {};
       newestWarm.set(conversationId, token);
       const superseded = () => newestWarm.get(conversationId) !== token;
-      return registry
-        .queue(conversationId, () =>
-          layOut({
-            conversationId,
-            pairingId,
-            mindId,
-            scope,
-            generation,
-            warm: true,
-            superseded,
-            allowed,
-          }),
-        )
+      return queueLayout(conversationId, () =>
+        layOut({
+          conversationId,
+          pairingId,
+          mindId,
+          scope,
+          generation,
+          warm: true,
+          superseded,
+          allowed,
+        }),
+      )
         .catch((error: unknown) => {
           deps.log?.warn("agents.conversationFiles.typedLayoutFailed", {
             error: error instanceof Error ? error.name : "unknown",
@@ -136,7 +146,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     },
 
     inFlightIds(): ReadonlySet<string> {
-      return new Set([...inFlight, ...registry.queuedIds()]);
+      return new Set([...inFlight, ...layouts.keys()]);
     },
 
     owned: registry.owned,

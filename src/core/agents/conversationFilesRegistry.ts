@@ -58,10 +58,6 @@ export function createConversationFilesRegistry() {
       });
       return result;
     },
-
-    queuedIds(): string[] {
-      return [...lanes.keys()];
-    },
   };
 }
 

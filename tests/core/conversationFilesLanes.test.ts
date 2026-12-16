@@ -24,6 +24,7 @@ async function holds(world: LaneWorld) {
 }
 
 const settled = (world: LaneWorld) => world.settle();
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const ticks = (n: number) =>
   Array.from({ length: n }).reduce<Promise<void>>(
     (chain) => chain.then(() => new Promise<void>((resolve) => setImmediate(resolve))),
@@ -33,67 +34,95 @@ const ticks = (n: number) =>
 describe("every operation on a conversation's files runs in its lane (#4392)", () => {
   it("a conversation typed into again while a clear of many still runs keeps its owner", async () => {
     const world = await startLaneWorld();
+    const typed = world.laidOut([0, 1]);
     await world.run({ kind: "type", note: 0 });
     await world.run({ kind: "type", note: 1 });
+    await typed;
     await settled(world);
-    const second = world.reached("clear");
+    const second = world.hold("clear", 1);
     await world.run({ kind: "consentOff" });
     await second;
-    await world.run({ kind: "consentOn" });
-    await world.run({ kind: "type", note: 0 });
-    await ticks(50);
-    await world.run({ kind: "release" });
+    await sleep(100);
+    await world.run({ kind: "consentOn" }, true);
+    const again = world.laidOut([0], 2_000);
+    await world.run({ kind: "type", note: 0 }, true);
+    await again;
+    world.release("clear");
     await settled(world);
-    await world.run({ kind: "deleteNote", note: 0 });
-    await world.run({ kind: "disconnect" });
+    await world.run({ kind: "deleteNote", note: 0 }, true);
+    await world.run({ kind: "disconnect" }, true);
     await holds(world);
     await world.close();
   }, 120_000);
 
-  it("a conversation typed into right after a restart keeps its files", async () => {
+  it("the removal at start leaves a conversation typed into, and then sent, after start", async () => {
     const world = await startLaneWorld();
-    for (let note = 0; note < 3; note += 1) await world.run({ kind: "type", note });
+    const orphans = [0, 1, 2, 3, 4, 5, 6, 7];
+    const typed = world.laidOut(orphans);
+    for (const note of orphans) await world.run({ kind: "type", note });
+    await typed;
     await settled(world);
-    const listing = world.reached("recorded");
+    const listing = world.hold("recorded");
     await world.run({ kind: "restart" });
     await listing;
-    await world.run({ kind: "send", note: 3 });
-    await world.run({ kind: "type", note: 4 });
-    await ticks(200);
-    await world.run({ kind: "release" });
-    await settled(world);
-    await world.run({ kind: "send", note: 4 });
+    const fresh = world.laidOut([8]);
+    await world.run({ kind: "type", note: 8 }, true);
+    await fresh;
+    for (const _ of orphans) await world.run({ kind: "hold", at: "clear" });
+    world.release("recorded");
+    await sleep(200);
+    const running = world.hold("run", 8);
+    await world.run({ kind: "send", note: 8 });
+    await Promise.race([running, sleep(2_000)]);
+    world.release("clear");
+    await running;
+    await sleep(200);
+    world.release("run");
     await holds(world);
     await world.close();
   }, 120_000);
 
-  it("the ninth conversation of a clear of many is cleared before a newer layout, not after", async () => {
+  it("a clear of many clears each conversation before a newer layout, not after", async () => {
     const world = await startLaneWorld();
+    const all = Array.from({ length: NOTES }, (_, note) => note);
+    const typed = world.laidOut(all);
     await world.run({ kind: "typeAll" });
+    await typed;
     await settled(world);
     for (let n = 0; n < 8; n += 1) await world.run({ kind: "hold", at: "clear" });
     await world.run({ kind: "consentOff" });
-    await ticks(50);
-    await world.run({ kind: "consentOn" });
-    await ticks(10);
-    for (let note = 0; note < NOTES; note += 1) await world.run({ kind: "type", note });
-    await ticks(200);
-    await world.run({ kind: "release" });
+    await sleep(100);
+    await world.run({ kind: "consentOn" }, true);
+    const again = world.laidOut(all, 2_000);
+    for (const note of all) await world.run({ kind: "type", note });
+    await again;
+    world.release("clear");
     await settled(world);
-    for (let note = 0; note < NOTES; note += 1) await world.run({ kind: "send", note });
+    for (const note of all) await world.run({ kind: "send", note });
     await holds(world);
     await world.close();
   }, 120_000);
 
   it("a Send that reuses a layout looks again after marking it used", async () => {
-    const world = await startLaneWorld({ idleMs: 300, sweepMs: 50 });
-    await world.run({ kind: "type", note: 0 });
+    const world = await startLaneWorld();
+    const all = Array.from({ length: NOTES }, (_, note) => note);
+    const typed = world.laidOut(all);
+    await world.run({ kind: "typeAll" });
+    await typed;
     await settled(world);
-    const touching = world.reached("touch");
-    await world.run({ kind: "send", note: 0 });
-    await touching;
-    await world.run({ kind: "idle" });
-    await world.run({ kind: "release" });
+    for (let n = 0; n < 8; n += 1) await world.run({ kind: "hold", at: "clear" });
+    await world.run({ kind: "consentOff" });
+    await sleep(100);
+    await world.run({ kind: "consentOn" }, true);
+    const again = world.laidOut(all, 2_000);
+    for (const note of all) await world.run({ kind: "type", note });
+    await again;
+    for (const _ of all) await world.run({ kind: "hold", at: "touch" });
+    for (const note of all) await world.run({ kind: "send", note });
+    await sleep(300);
+    world.release("clear");
+    await sleep(300);
+    world.release("touch");
     await holds(world);
     await world.close();
   }, 120_000);

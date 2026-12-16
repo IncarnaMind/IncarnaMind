@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID } from "../../src/core/api";
@@ -15,10 +15,13 @@ import { createTempDataFolder } from "./core";
 export const NOTES = 10;
 const HOUR = 60 * 60 * 1000;
 
-type Hold = "layout" | "clear" | "touch" | "recorded";
+type Hold = "layout" | "clear" | "touch" | "recorded" | "run";
 
 export type LaneStep =
-  | { readonly kind: "type" | "send" | "sendWhileTyping" | "deleteConversation"; readonly note: number }
+  | {
+      readonly kind: "type" | "send" | "sendWhileTyping" | "deleteConversation";
+      readonly note: number;
+    }
   | { readonly kind: "deleteNote"; readonly note: number }
   | { readonly kind: "hold"; readonly at: Hold }
   | {
@@ -60,14 +63,18 @@ export interface LaneWorld {
   readonly outcomes: Map<string, number>;
   readonly conversationsDir: string;
   sendsChecked: number;
-  run(step: LaneStep): Promise<void>;
+  /** Takes a step; with `wait`, until what it started has ended. */
+  run(step: LaneStep, wait?: boolean): Promise<void>;
   /** Releases every hold and waits for every step to end. */
   settle(): Promise<void>;
   /** Folders that hold laid-out text no conversation may have now. */
   leftovers(): Promise<string[]>;
   close(): Promise<void>;
-  /** For fixed sequences: waits until a hold is reached. */
-  reached(at: Hold): Promise<void>;
+  /** For fixed sequences: holds the next `at` step, of `note`'s conversation if given. */
+  hold(at: Hold, note?: number): Promise<void>;
+  release(at?: Hold): void;
+  /** Starts waiting, up to `ms`, for one more layout of each of `notes` to be written. */
+  laidOut(notes: readonly number[], ms?: number): Promise<void>;
   env(): Awaited<ReturnType<typeof startConversationFilesCore>>;
   noteId(note: number): string;
 }
@@ -120,46 +127,111 @@ export async function startLaneWorld(
   const outcomes = new Map<string, number>();
   const count = (what: string) => outcomes.set(what, (outcomes.get(what) ?? 0) + 1);
   const pending = new Set<Promise<unknown>>();
-  const holding = new Map<Hold, number>();
-  const arrived = new Map<Hold, () => void>();
-  let gate = Promise.withResolvers<void>();
+  const holds: { at: Hold; note?: number; arrived: () => void }[] = [];
+  const gates = new Map<Hold, PromiseWithResolvers<void>>();
 
-  const hold = (at: Hold) => holding.set(at, (holding.get(at) ?? 0) + 1);
-  const holdAt = async (at: Hold): Promise<void> => {
-    const left = holding.get(at) ?? 0;
-    if (left === 0) return;
-    holding.set(at, left - 1);
-    arrived.get(at)?.();
-    arrived.delete(at);
+  /** Its index lists every other Note: the one left out, apart from deleted ones, is its own. */
+  const noteOfIndex = (index: string): number | null => {
+    const listed = new Set([...index.matchAll(/mindId: ([0-9a-f-]+)/g)].map((each) => each[1]));
+    const missing = notes.flatMap((id, k) => (listed.has(id) ? [] : [k]));
+    const live = missing.filter((k) => !allowed.deletedNotes.has(k));
+    if (live.length === 1) return live[0] ?? null;
+    return live.length === 0 ? (missing[0] ?? null) : null;
+  };
+  const indexOf = (key: string): string => {
+    try {
+      return readFileSync(join(env.conversationsDir, key, CONVERSATION_INDEX_REL), "utf8");
+    } catch {
+      return "";
+    }
+  };
+
+  const hold = (at: Hold, note?: number) =>
+    new Promise<void>((arrived, missed) => {
+      holds.push({ at, note, arrived });
+      setTimeout(() => missed(new Error(`Nothing reached the ${at} hold`)), 15_000);
+    });
+  const holdAny = (at: Hold) => holds.push({ at, arrived: () => undefined });
+  const noteOfKey = new Map<string, number | null>();
+  const holdAt = async (at: Hold, key?: string): Promise<void> => {
+    const note = key === undefined ? null : (noteOfKey.get(key) ?? noteOfIndex(indexOf(key)));
+    const i = holds.findIndex(
+      (each) => each.at === at && (each.note === undefined || each.note === note),
+    );
+    const entry = holds[i];
+    if (!entry) return;
+    holds.splice(i, 1);
+    let gate = gates.get(at);
+    if (!gate) {
+      gate = Promise.withResolvers<void>();
+      gates.set(at, gate);
+    }
+    entry.arrived();
     await gate.promise;
+  };
+  const release = (at?: Hold) => {
+    for (const kind of at ? [at] : [...gates.keys()]) {
+      gates.get(kind)?.resolve();
+      gates.delete(kind);
+    }
+    for (let i = holds.length - 1; i >= 0; i -= 1) {
+      if (!at || holds[i]?.at === at) holds.splice(i, 1);
+    }
+  };
+
+  const libraryOf = (request: Parameters<NonNullable<ConversationFilesHooks["onRun"]>>[0]) => {
+    const rel = request.conversationFiles ? readsLibrary(request.instructions) : null;
+    const key = request.conversation?.key;
+    return rel && key
+      ? { key, rel, there: existsSync(join(env.conversationsDir, key, rel)) }
+      : null;
   };
 
   const wire = () => {
-    hooks.beforeSync = async (key) => {
+    hooks.beforeSync = async (key, indexText) => {
       allowed.syncedIn.set(key, allowed.seq);
-      await holdAt("layout");
+      noteOfKey.set(key, noteOfIndex(indexText));
+      await holdAt("layout", key);
     };
-    hooks.beforeClear = () => holdAt("clear");
-    hooks.beforeTouch = () => holdAt("touch");
+    hooks.afterSync = (key) => {
+      const note = noteOfKey.get(key);
+      if (note !== undefined && note !== null) layoutsOf.set(note, (layoutsOf.get(note) ?? 0) + 1);
+    };
+    hooks.beforeClear = (key) => holdAt("clear", key);
+    hooks.beforeTouch = (key) => holdAt("touch", key);
     hooks.beforeRecorded = () => holdAt("recorded");
     hooks.onRun = (request) => {
-      const rel = request.conversationFiles ? readsLibrary(request.instructions) : null;
-      const key = request.conversation?.key;
-      if (!rel || !key) return;
+      const told = libraryOf(request);
+      if (!told) return;
       world.sendsChecked += 1;
-      if (!existsSync(join(env.conversationsDir, key, rel))) {
-        violations.push(`a Send in ${key} was told to read ${rel}, which was not on disk`);
+      if (!told.there) {
+        violations.push(
+          `a Send in ${told.key} was told to read ${told.rel}, which was not on disk`,
+        );
+      }
+    };
+    hooks.beforeRunEnds = async (request) => {
+      await holdAt("run", request.conversation?.key);
+      const told = libraryOf(request);
+      if (told && !told.there) {
+        violations.push(`${told.rel} went from ${told.key} while its program was reading it`);
       }
     };
   };
 
-  const fire = (what: string, work: () => Promise<unknown>) => {
+  let fired: Promise<void>[] = [];
+  const fire = (what: string, work: () => Promise<unknown>): void => {
     const running = work().then(
-      () => count(what),
-      (error: unknown) => count(`${what} refused: ${error instanceof Error ? error.name : "?"}`),
+      () => {
+        count(what);
+      },
+      (error: unknown) => {
+        count(`${what} refused: ${error instanceof Error ? error.name : "?"}`);
+      },
     );
     pending.add(running);
     void running.finally(() => pending.delete(running));
+    fired.push(running);
   };
 
   const send = async (note: number) => {
@@ -175,12 +247,11 @@ export async function startLaneWorld(
     env.core.typedInNote({ mindId: notes[note] ?? "", pairingId: allowed.pairingId });
 
   const settle = async () => {
-    for (let round = 0; round < 50 && (pending.size > 0 || holding.size > 0); round += 1) {
-      holding.clear();
-      gate.resolve();
-      gate = Promise.withResolvers<void>();
+    for (let round = 0; round < 50 && pending.size > 0; round += 1) {
+      release();
       await Promise.race([Promise.all([...pending]), sleep(60_000)]);
     }
+    release();
     if (pending.size > 0) violations.push(`${pending.size} steps never ended`);
     // A typed layout or a sweep may still be finishing behind the steps that started it.
     await sleep(Math.min(BOUNDS.sweepMs * 2, 200));
@@ -267,9 +338,9 @@ export async function startLaneWorld(
       await sleep(Math.min(BOUNDS.idleMs + BOUNDS.sweepMs * 2, 1_000));
     },
     restart: async () => {
-      const listing = holding.get("recorded") ?? 0;
+      const kept = [...holds];
       await settle();
-      if (listing > 0) hold("recorded");
+      holds.push(...kept);
       await env.core.close();
       env = await startConversationFilesCore({
         dataDir: env.dataDir,
@@ -287,23 +358,18 @@ export async function startLaneWorld(
       count("restart");
     },
     hold: (step) => {
-      if ("at" in step) hold(step.at);
+      if ("at" in step) holdAny(step.at);
     },
-    release: () => {
-      holding.clear();
-      gate.resolve();
-      gate = Promise.withResolvers<void>();
-    },
+    release: () => release(),
   };
 
-  /** Its index lists every other Note: the one left out, apart from deleted ones, is its own. */
-  const noteOf = async (folder: string): Promise<number | null> => {
-    const index = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8").catch(() => "");
-    const listed = new Set([...index.matchAll(/mindId: ([0-9a-f-]+)/g)].map((each) => each[1]));
-    const missing = notes.flatMap((id, k) => (listed.has(id) ? [] : [k]));
-    const live = missing.filter((k) => !allowed.deletedNotes.has(k));
-    if (live.length === 1) return live[0] ?? null;
-    return live.length === 0 ? (missing[0] ?? null) : null;
+  const layoutsOf = new Map<number, number>();
+  const laidOut = async (of: readonly number[], ms = 15_000) => {
+    const before = of.map((note) => layoutsOf.get(note) ?? 0);
+    for (let waited = 0; waited < ms; waited += 20) {
+      if (of.every((note, i) => (layoutsOf.get(note) ?? 0) > (before[i] ?? 0))) return;
+      await sleep(20);
+    }
   };
 
   const world: LaneWorld = {
@@ -311,9 +377,11 @@ export async function startLaneWorld(
     outcomes,
     conversationsDir: env.conversationsDir,
     sendsChecked: 0,
-    async run(step) {
+    async run(step, wait = false) {
       allowed.seq += 1;
+      fired = [];
       await steps[step.kind](step);
+      if (wait) await Promise.all(fired);
     },
     settle,
     async leftovers() {
@@ -321,7 +389,7 @@ export async function startLaneWorld(
       for (const id of await readdir(env.conversationsDir)) {
         const folder = join(env.conversationsDir, id);
         if (!existsSync(join(folder, CONVERSATION_INDEX_REL))) continue;
-        const note = await noteOf(folder);
+        const note = noteOfIndex(indexOf(id));
         const sentBy = allowed.sentBy.get(id);
         const written = allowed.syncedIn.get(id) ?? -1;
         const since = (step: number | undefined) => step !== undefined && written <= step;
@@ -338,10 +406,7 @@ export async function startLaneWorld(
             since(allowed.restarted) &&
             "it was only typed into before a restart",
         ].filter(Boolean);
-        if (why.length > 0) {
-          const index = note === null ? await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8") : "";
-          left.push(`${id} (Note ${note}): ${why.join(", ")}${index && `\n${index.slice(0, 800)}`}`);
-        }
+        if (why.length > 0) left.push(`${id} (Note ${note}): ${why.join(", ")}`);
       }
       return left;
     },
@@ -349,13 +414,9 @@ export async function startLaneWorld(
       await settle();
       await env.core.close();
     },
-    reached(at) {
-      hold(at);
-      return new Promise<void>((resolve, reject) => {
-        arrived.set(at, resolve);
-        setTimeout(() => reject(new Error(`Nothing reached the ${at} hold`)), 15_000);
-      });
-    },
+    hold,
+    release,
+    laidOut,
     env: () => env,
     noteId: (note) => notes[note] ?? "",
   };
