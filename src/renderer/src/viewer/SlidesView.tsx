@@ -26,13 +26,12 @@ import { findQuoteInPieces, type TextRange } from "../../../shared/quoteMatch";
 import { useViewerHandle, ViewerTabContext } from "../commands/handles";
 import { ChatLineIcon } from "../components/icons";
 import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/OutlinePanel";
-import { core, files } from "../core";
+import { core } from "../core";
 import { translateNow, useT } from "../i18n";
 import { useNoAiConnected } from "../ownAiPanel";
-import { preparePicture } from "../pictureFile";
 import { openDocumentPicture, pictureClickHandlers } from "../pictureViewer";
 import { useAppStore, type ViewerTarget } from "../store";
-import { afterOverlayHidden, visiblePartOf } from "./captureRect";
+import { captureVisiblePicture, visiblePartOf } from "./captureRect";
 import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileStates } from "./FileStates";
@@ -357,12 +356,16 @@ function Slides({
     return number;
   }, [slides]);
 
+  const askingSlide = useRef(false);
+
   /**
    * Asks about a whole slide (#118): its own text as the quote, cited to the slide; a slide with
    * no text is its picture, cited to the slide, and that Citation can't be checked.
    */
   const askSlide = useCallback(
     async (number: number) => {
+      if (askingSlide.current) return;
+      askingSlide.current = true;
       const unit = loaded.deck.units.find((each) => each.page === number);
       const text = unit?.text ?? "";
       try {
@@ -389,23 +392,8 @@ function Slides({
           const was = ask?.style.visibility ?? "";
           if (ask) ask.style.visibility = "hidden";
           try {
-            // Let the hidden button finish painting and presenting before the picture is taken (#1741).
-            await afterOverlayHidden();
-            const bytes = await files.captureArea({
-              x: visible.left,
-              y: visible.top,
-              width: visible.width,
-              height: visible.height,
-            });
-            const buffer = new ArrayBuffer(bytes.byteLength);
-            new Uint8Array(buffer).set(bytes);
-            const prepared = await preparePicture(new Blob([buffer], { type: "image/png" }));
-            if ("problem" in prepared) throw new Error(translateNow("viewer.area.failed"));
-            picture = {
-              src: prepared.picture.src,
-              width: prepared.picture.width,
-              height: prepared.picture.height,
-            };
+            // Main-side capture waits for Chromium to redraw and present this hidden state (#1741).
+            picture = await captureVisiblePicture(visible);
           } catch (error) {
             throw new Error(translateNow("viewer.area.failed"), { cause: error });
           } finally {
@@ -432,6 +420,8 @@ function Slides({
         });
       } catch (error) {
         useAppStore.getState().reportError(error);
+      } finally {
+        askingSlide.current = false;
       }
     },
     [document, loaded.deck.units],

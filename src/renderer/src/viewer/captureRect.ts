@@ -1,41 +1,29 @@
-/**
- * Timed wait after two animation frames before `webContents.capturePage()` copies the surface
- * (#1741). This is a wait, not a presentation signal: the renderer has no event for "the frame
- * was presented" to Viz, and two `requestAnimationFrame` callbacks can fire 1–8 ms apart before
- * Viz swaps the hidden-overlay frame in. A compositor slower than this wait can still capture the
- * prior frame with the overlay in it.
- */
-export const CAPTURE_PRESENT_SETTLE_MS = 100;
-
-const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+import { files } from "../core";
+import { translateNow } from "../i18n";
+import { type KeptPicture, preparePicture } from "../pictureFile";
 
 /**
- * Waits two animation frames, a timed settle (`CAPTURE_PRESENT_SETTLE_MS`), and a final animation
- * frame after an overlay is hidden before `capturePage()` reads the surface. Because the renderer
- * has no event for a frame being presented to Viz, this is a bounded wait rather than a signal.
+ * Captures `rect` from the next presented frame of the window and prepares it as a Note picture
+ * (#118, #1741). Calls `onCaptured` right after the PNG arrives, before preparing the picture.
  */
-export async function afterOverlayHidden(settleMs = CAPTURE_PRESENT_SETTLE_MS): Promise<void> {
-  await nextFrame();
-  await nextFrame();
-  await new Promise<void>((done) => setTimeout(done, settleMs));
-  await nextFrame();
-}
-
-/**
- * Hides `selector` inside `container` synchronously, waits until the hidden frame is presented,
- * and calls `run` if `container` is still in the document.
- */
-export function afterHiddenIn(
-  container: HTMLElement | null,
-  selector: string,
-  run: () => void,
-  settleMs = CAPTURE_PRESENT_SETTLE_MS,
-): void {
-  const overlay = container?.querySelector<HTMLElement>(selector);
-  if (overlay) overlay.style.visibility = "hidden";
-  void afterOverlayHidden(settleMs).then(() => {
-    if (container?.isConnected) run();
+export async function captureVisiblePicture(
+  rect: DOMRect,
+  onCaptured?: () => void,
+): Promise<KeptPicture> {
+  const bytes = await files.captureArea({
+    x: rect.left,
+    y: rect.top,
+    width: rect.width,
+    height: rect.height,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
   });
+  onCaptured?.();
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  const prepared = await preparePicture(new Blob([buffer], { type: "image/png" }));
+  if ("problem" in prepared) throw new Error(translateNow("viewer.area.failed"));
+  return prepared.picture;
 }
 
 /** The part of an element the viewer actually shows: what a capture may take of it (#118). */

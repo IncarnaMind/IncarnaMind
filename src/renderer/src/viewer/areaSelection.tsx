@@ -16,12 +16,11 @@ import {
 import type { AskedPictureData, CitedArea, Document, SelectedPart } from "../../../core/api";
 import { type AreaSelection, highlightArea } from "../annotationActions";
 import { useAnnotations } from "../annotations";
-import { core, files } from "../core";
+import { core } from "../core";
 import { translateNow, useT } from "../i18n";
 import { useNoAiConnected } from "../ownAiPanel";
-import { preparePicture } from "../pictureFile";
 import { useAppStore } from "../store";
-import { afterHiddenIn, visiblePartOf } from "./captureRect";
+import { captureVisiblePicture, visiblePartOf } from "./captureRect";
 import { piecesOf, textNodes } from "./domQuote";
 import { putQuoteInComposer } from "./selectionActions";
 
@@ -314,19 +313,8 @@ export function AreaOverlay({
         // The picture is taken first: the Citation may take a moment, and the window mustn't move under it.
         let picture: AskedPictureData | undefined;
         try {
-          const bytes = await files.captureArea({
-            x: rect.left,
-            y: rect.top,
-            width: rect.width,
-            height: rect.height,
-          });
           // After the capture, so the line is never in the picture it tells the User about.
-          setReading(picked);
-          const buffer = new ArrayBuffer(bytes.byteLength);
-          new Uint8Array(buffer).set(bytes);
-          const prepared = await preparePicture(new Blob([buffer], { type: "image/png" }));
-          if ("problem" in prepared) throw new Error(translateNow("viewer.area.failed"));
-          picture = prepared.picture;
+          picture = await captureVisiblePicture(rect, () => setReading(picked));
         } catch (error) {
           throw new Error(translateNow("viewer.area.failed"), { cause: error });
         }
@@ -373,11 +361,14 @@ export function AreaOverlay({
         void highlight(picked);
         return;
       }
-      if (noAi) return;
+      if (noAi || busy.current) return;
       // The pick shows it is being read at once: a cursor is never in the picture, so it can start
-      // before the capture (#118).
+      // before the capture (#118). Hide the drawing rectangle synchronously so main's forced redraw
+      // never captures it even before React unmounts the node (#1741).
       setTaking(true);
-      afterHiddenIn(section, '[data-testid="viewer-area-drawing"]', () => void take(picked));
+      const overlay = section?.querySelector<HTMLElement>('[data-testid="viewer-area-drawing"]');
+      if (overlay) overlay.style.visibility = "hidden";
+      void take(picked);
     },
     [section, take, highlight, mode?.purpose, noAi],
   );
