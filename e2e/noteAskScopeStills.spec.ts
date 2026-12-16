@@ -1214,7 +1214,7 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
       const column = window.getByTestId("note-column");
       // Full-width box at 1440 (conversation back in foot when open in column).
       if ((await column.count()) > 0 && (await column.isVisible())) {
-        await fromConversationMenu(window, column, "conversation-move-foot");
+        await fromConversationMenu(window, column, "conversation-move-down");
       }
       await expect(footAsk).toBeVisible();
       for (const language of ["en", "zh-CN"] as const) {
@@ -1228,7 +1228,9 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
       }
 
       // Open conversation in the left column and check 328 px and 360 px.
-      await pointAndClick(window, footAsk.getByTestId("note-ask-open-conversation"));
+      if ((await group.getByTestId("note-ask-panel").count()) === 0) {
+        await pointAndClick(window, group.getByTestId("note-ask-pill-open"));
+      }
       await expect(column.or(group.getByTestId("note-ask-panel"))).toBeVisible();
       if ((await group.getByTestId("note-ask-panel").count()) > 0) {
         await fromConversationMenu(
