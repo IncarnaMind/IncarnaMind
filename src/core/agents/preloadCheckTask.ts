@@ -201,61 +201,7 @@ export async function runSilentPreload<
   return bounded;
 }
 
-export function applyCallLandedUpdate(
-  state: {
-    landedOnNote: "written" | "checked" | null;
-    doing: import("../noteDoingTypes").NoteDoing | null;
-    activeCalls: readonly unknown[];
-    turnChecks: {
-      advance(mindId: string): boolean;
-      current(): { done: number; total: number } | null;
-    };
-  },
-  call: {
-    outcome: string;
-    tool: string;
-    changeCounts?: unknown;
-    checkReport?: { finished: boolean };
-  },
-  targetMindId: string | null,
-  frontMindId: string,
-): boolean {
-  let immediate = false;
-  if (
-    call.outcome === "done" &&
-    call.tool === "propose_changes" &&
-    targetMindId === frontMindId &&
-    call.changeCounts !== undefined
-  ) {
-    state.landedOnNote = "written";
-    if (state.activeCalls.length <= 1) {
-      state.doing = { kind: "landed", what: "written" };
-      immediate = true;
-    }
-  }
-  if (
-    call.outcome === "done" &&
-    (call.tool === "check_mind_yourself" || call.tool === "report_check") &&
-    targetMindId !== null
-  ) {
-    if (state.turnChecks.advance(targetMindId)) immediate = true;
-    const progress = state.turnChecks.current();
-    if (progress) {
-      state.doing = { kind: "checking", ...progress };
-    } else if (
-      call.tool === "report_check" &&
-      targetMindId === frontMindId &&
-      call.checkReport?.finished === true
-    ) {
-      state.landedOnNote = "checked";
-      if (state.activeCalls.length <= 1) {
-        state.doing = { kind: "landed", what: "checked" };
-        immediate = true;
-      }
-    }
-  }
-  return immediate;
-}
+export { applyCallLandedUpdate } from "./callLandedUpdate";
 
 export const silentPreloadHears = (
   preload: ReturnType<NonNullable<ConversationHears["preloadChecks"]>> | undefined,

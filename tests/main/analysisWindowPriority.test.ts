@@ -32,6 +32,7 @@ interface FakeWebContents {
   once: (event: string, listener: (...args: unknown[]) => void) => void;
   loadURL: ReturnType<typeof vi.fn>;
   isDestroyed: () => boolean;
+  close: () => void;
   getOSProcessId: () => number;
   send: (channel: string, payload: unknown) => void;
 }
@@ -109,6 +110,9 @@ const mockElectron = vi.hoisted(() => {
         once: (event, listener) => emitter.once(event, listener),
         loadURL: vi.fn(async () => undefined),
         isDestroyed: () => contents.destroyed,
+        close: () => {
+          contents.destroyed = true;
+        },
         getOSProcessId: () => 20_000 + id,
         send: (channel, payload) => {
           contents.sent.push({ channel, payload });
@@ -259,23 +263,27 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
     // After the job finishes, storage IS cleared.
     expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(1);
 
-    // Reopening a second window after close clears storage before loading the page.
-    runtime.close();
-    const run2 = runtime.run(job, new AbortController().signal);
+    // Reopening a second window after a mid-job crash clears storage before loading the page.
+    const crashedRun = runtime.run(job, new AbortController().signal);
+    await flush();
+    win1.webContents.emitter.emit("render-process-gone", {}, { reason: "crashed" });
+    expect((await crashedRun).end).toEqual({ kind: "crashed" });
     await flush();
     expect(mockElectron.windows).toHaveLength(2);
-    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(2);
+    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(3);
     const win2 = mockElectron.windows[1];
     if (!win2) throw new Error("Expected second analysis BrowserWindow");
     expect(win2.webContents.loadURL).toHaveBeenCalledTimes(1);
     expect(isAnalysisWindow(win2 as unknown as BrowserWindow)).toBe(true);
     mockElectron.emitReady(win2.webContents, { ok: true });
     await flush();
+    const run2 = runtime.run(job, new AbortController().signal);
+    await flush();
     const req2 = win2.webContents.sent[0]?.payload as AnalysisRequest;
     mockElectron.emitStarted(win2.webContents, req2.id);
     mockElectron.emitDone(win2.webContents, { id: req2.id, result: DONE_JSON });
     expect((await run2).end).toEqual({ kind: "done" });
-    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(3);
+    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(4);
 
     runtime.close();
 
@@ -287,13 +295,9 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
     });
     const run3 = runtime2.run(job, new AbortController().signal);
     await flush();
-    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(4);
+    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(5);
     runtime2.close();
-    expect((await run3).end).toEqual({
-      kind: "unavailable",
-      reason: "start",
-      detail: "The analysis window went (closed).",
-    });
+    expect((await run3).end).toEqual({ kind: "stopped" });
   });
 
   // protects=closing the analysis window while pre-load clearStorageData is still pending skips loadURL and logs no pageFailed error; fails_when=loadURL runs on a destroyed webContents after close
@@ -306,13 +310,13 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
         errors.push({ event, fields });
       },
     };
-    const runtime = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const runtime1 = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
     const job = { language: "python" as const, code: 'result("n", 1)', inputs: [] };
 
     // Mark the partition as used via a first open + close.
-    const first = runtime.run(job, new AbortController().signal);
+    const first = runtime1.run(job, new AbortController().signal);
     await Promise.resolve();
-    runtime.close();
+    runtime1.close();
     await first;
 
     let releaseClear: () => void = () => undefined;
@@ -323,11 +327,12 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
         }),
     );
 
-    const second = runtime.run(job, new AbortController().signal);
+    const runtime2 = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const second = runtime2.run(job, new AbortController().signal);
     await Promise.resolve();
     const win2 = mockElectron.windows[1];
     if (!win2) throw new Error("Expected second analysis BrowserWindow");
-    runtime.close();
+    runtime2.close();
     releaseClear();
     await Promise.resolve();
     await Promise.resolve();
