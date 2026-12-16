@@ -34,21 +34,26 @@ export function applyCallLandedUpdate(
     }
   }
   if (
+    (call.outcome === "done" || call.outcome === "failed") &&
+    (call.tool === "check_mind_yourself" || call.tool === "report_check") &&
+    call.checkReport?.stopped === true &&
+    targetMindId !== null
+  ) {
+    state.turnChecks.end?.(targetMindId);
+    const progress = state.turnChecks.current();
+    if (progress) {
+      state.doing = { kind: "checking", ...progress };
+    } else if (state.doing?.kind === "checking") {
+      state.doing = null;
+      immediate = true;
+    }
+    return immediate;
+  }
+  if (
     call.outcome === "done" &&
     (call.tool === "check_mind_yourself" || call.tool === "report_check") &&
     targetMindId !== null
   ) {
-    if (call.tool === "report_check" && call.checkReport?.stopped === true) {
-      state.turnChecks.end?.(targetMindId);
-      const progress = state.turnChecks.current();
-      if (progress) {
-        state.doing = { kind: "checking", ...progress };
-      } else if (state.doing?.kind === "checking") {
-        state.doing = null;
-        immediate = true;
-      }
-      return immediate;
-    }
     if (state.turnChecks.advance(targetMindId)) immediate = true;
     const progress = state.turnChecks.current();
     if (progress) {

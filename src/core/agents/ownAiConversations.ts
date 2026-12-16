@@ -122,6 +122,7 @@ import {
 import { handedTitleOf } from "./handedFiles";
 import { editHeldMessage } from "./heldEdit";
 import { extractCitationTokens } from "./inlineCitations";
+import { isNewerVersionCheckEnd, recordConversationCheckReport } from "./newerVersionCheck";
 import * as activeNoteConversation from "./noteActiveConversation";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import * as noteAskPurpose from "./noteAskPurpose";
@@ -3436,6 +3437,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         unwatch();
         signal.removeEventListener("abort", onAbort);
         if (current === of && of.wholeCheck === watched) {
+          if (isNewerVersionCheckEnd(outcome)) of.newerVersion = true;
           if (outcome.kind === "complete" && outcome.end.outcome === "landed") {
             of.landedOnNote = "checked";
             if (of.activeCalls.length === 0) {
@@ -4573,40 +4575,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
-      if (
-        call.outcome === "done" &&
-        call.tool === "report_check" &&
-        call.checkReport &&
-        of.usageTracked &&
-        (options.usageEnabled?.() ?? true)
-      ) {
-        const { mindId: checkedId, verdicts, finished, stopped, unkept } = call.checkReport;
-        let entry = of.checks.get(checkedId);
-        if (!entry) {
-          entry = {
-            startedAt: Date.parse(of.startedAt),
-            verdicts: createCheckVerdictTracker(),
-            hadReport: false,
-          };
-          of.checks.set(checkedId, entry);
-        }
-        entry.hadReport = true;
-        entry.verdicts.record(verdicts);
-        if (finished || stopped) {
-          if (unkept > 0) entry.verdicts.addUnkept(unkept);
-          of.checks.delete(checkedId);
+      if (of.usageTracked && (options.usageEnabled?.() ?? true)) {
+        recordConversationCheckReport(of.checks, call, Date.parse(of.startedAt), (settled) => {
           if (!options.lifetime.aborted) {
             options.onCheckRun?.(
               checkRunFields({
                 startedBy: "conversation",
                 program: aiProgramOf(pairing.client),
-                outcome: finished ? "done" : "stopped",
-                durationMs: Date.parse(options.now()) - entry.startedAt,
-                verdicts: entry.verdicts.summary(),
+                outcome: settled.outcome,
+                durationMs: Date.parse(options.now()) - settled.startedAt,
+                verdicts: settled.verdicts,
               }),
             );
           }
-        }
+        });
       }
       if (
         call.outcome === "done" &&
