@@ -12,7 +12,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildAcceptProposalsUpdate } from "../../eval/ownAiLive/noteInspect";
-import { ALL_SHARED_ID } from "../../src/core";
+import { ALL_SHARED_ID, CITATION_NODE } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { translate } from "../../src/shared/i18n";
@@ -37,7 +37,7 @@ const structured = <T>(result: unknown): T => {
   return structuredContent as T;
 };
 
-/** 12 ordinary-text shapes that must stay byte-identical to main on the files path. */
+/** 13 ordinary-text shapes that must stay byte-identical to main on the files path. */
 const ORDINARY_SHAPES: readonly [string, string][] = [
   ["attached-rows-limit", "Take rows[:limit] from the list."],
   ["attached-s-end", "Use s[:end] for the prefix."],
@@ -51,6 +51,7 @@ const ORDINARY_SHAPES: readonly [string, string][] = [
   ["table-cell", "| Expr | Meaning |\n| --- | --- |\n| rows[:limit] | s[:end] |"],
   ["cjk-prose", "从列表里取出 rows[:limit]，或取数组[:end]。"],
   ["indented-code-block", "Example:\n\n    x = s[:end]\n    y = [:tada]"],
+  ["tab-indented-code-slice", "Example:\n\n\tx = s[:end]\n\ty = [:tada]"],
 ];
 
 /** 21 already-safe shapes that must keep landing byte-identical to main on both paths. */
@@ -78,7 +79,70 @@ const SAFE_SHAPES: readonly [string, string][] = [
   ["escaped-short-token", "Escaped \\[:missing-handle-999] stays literal."],
 ];
 
+/**
+ * Indented lines, loose nested lists, ordered continuations, and indented blockquotes carrying
+ * real handles or `[cite:…]` tags: indentation must never skip what `main` handles (#4392).
+ */
+const INDENTED_CITATION_SHAPES: readonly [string, string, readonly string[]][] = [
+  [
+    "indented-4space-handle",
+    "Text:\n\n    The ferry carried 212,000 passengers [:1.1ab].",
+    ["[:1.1ab]"],
+  ],
+  ["indented-4space-cite", "Text:\n\n    Fact [cite:missing999].", ["[cite:missing999]"]],
+  [
+    "indented-tab-handle",
+    "Text:\n\n\tThe ferry carried 212,000 passengers [:1.1ab].",
+    ["[:1.1ab]"],
+  ],
+  ["indented-tab-cite", "Text:\n\n\tFact [cite:missing999].", ["[cite:missing999]"]],
+  [
+    "ordered-continuation-cite",
+    "1. Decision\n\n    Para one.\n\n    Continuation [cite:missing999].",
+    ["[cite:missing999]"],
+  ],
+  [
+    "blockquote-indented-handle",
+    "> Quote:\n>\n>     The ferry carried 212,000 passengers [:1.1ab].",
+    ["[:1.1ab]"],
+  ],
+  ["blockquote-indented-cite", "> Quote:\n>\n>     Fact [cite:missing999].", ["[cite:missing999]"]],
+  [
+    "loose-nested-unordered-en",
+    "- Decision A [:1.1ab]\n    - detail [:1.2ab]\n\n    - detail2 [:1.3ab]",
+    ["[:1.1ab]", "[:1.2ab]", "[:1.3ab]"],
+  ],
+  [
+    "loose-nested-ordered-en",
+    "1. Decision A [:1.1ab]\n    1. detail [:1.2ab]\n\n    2. detail2 [:1.3ab]",
+    ["[:1.1ab]", "[:1.2ab]", "[:1.3ab]"],
+  ],
+  [
+    "loose-nested-zh",
+    "- 决定甲 [:1.1ab]\n    - 细节一 [:1.2ab]\n\n    - 细节二 [:1.3ab]",
+    ["[:1.1ab]", "[:1.2ab]", "[:1.3ab]"],
+  ],
+  [
+    "list-second-para-en",
+    "1. Decision\n\n    Para [:1.1ab].\n\n    Para [:1.2cd].",
+    ["[:1.1ab]", "[:1.2cd]"],
+  ],
+  [
+    "list-second-para-zh",
+    "1. 决定\n\n    第一段 [:1.1ab]。\n\n    第二段 [:1.2cd]。",
+    ["[:1.1ab]", "[:1.2cd]"],
+  ],
+];
+
 const ALL_GUARDED_SHAPES = [...ORDINARY_SHAPES, ...SAFE_SHAPES];
+
+function countCitationNodes(doc: ReturnType<typeof readMind>): number {
+  let count = 0;
+  doc.descendants((node) => {
+    if (node.type.name === CITATION_NODE) count++;
+  });
+  return count;
+}
 
 async function runWithFilesMode<T>(
   files: boolean,
@@ -221,7 +285,7 @@ beforeAll(() => buildAgentShim(), 60_000);
 
 describe("Conversation-files short-token guard (#4392)", () => {
   // protects=ordinary slices/indices (after letter/digit/underscore/]/), in prose/blockquote/heading/table/CJK/indented code) and all 21 already-safe shapes land byte-for-byte identically to main through propose_changes and create_mind on the files path (#4392); fails_when=FILES_SHORT_TOKEN eats rows[:limit], s[:end], indented code, or any of the 33 guarded shapes
-  it("lands all 12 ordinary-text shapes and 21 already-safe shapes byte-for-byte as on main in propose_changes and create_mind", async () => {
+  it("lands all 13 ordinary-text shapes and 21 already-safe shapes byte-for-byte as on main in propose_changes and create_mind", async () => {
     const collect = (files: boolean) =>
       runWithFilesMode(files, "en", async (agent, { core, folderId, mindId }) => {
         // Group into 6 create_mind Notes (staying under MAX_NOTES_AN_HOUR = 20) while testing
@@ -280,7 +344,7 @@ describe("Conversation-files short-token guard (#4392)", () => {
     const onMain = await collect(false);
     const onFiles = await collect(true);
 
-    expect(ALL_GUARDED_SHAPES).toHaveLength(33);
+    expect(ALL_GUARDED_SHAPES).toHaveLength(34);
     for (const groupKey of Object.keys(onMain.createdMarkdown)) {
       expect(onFiles.createdMarkdown[groupKey], `create_mind mismatch for ${groupKey}`).toBe(
         onMain.createdMarkdown[groupKey],
@@ -501,4 +565,295 @@ describe("Conversation-files short-token guard (#4392)", () => {
     },
     60_000,
   );
+
+  // protects=4-space/tab indented lines, ordered continuations, indented blockquotes, and loose 4-space nested lists handle [:N.Mxx] and [cite:...] identically to main in propose_changes and create_mind without leaving literal handles or "[quote not found]" (#4392); fails_when=indented-code detection skips whole lines instead of only the loose files-path token catch
+  it("handles real handles and [cite:...] tags on indented lines, loose lists, and blockquotes identically to main in propose_changes and create_mind", async () => {
+    interface ShapeSnapshot {
+      markdown: string;
+      text: string;
+      cites: { check: string; cite?: string }[];
+      done?: string;
+    }
+
+    const collect = (files: boolean) =>
+      runWithFilesMode(files, "en", async (agent, { core, folderId, mindId }) => {
+        const created: Record<string, ShapeSnapshot> = {};
+        const proposed: Record<string, ShapeSnapshot> = {};
+
+        for (const [label, body] of INDENTED_CITATION_SHAPES) {
+          const made = structured<{
+            mindId: string;
+            citations: { check: string; cite?: string }[];
+          }>(
+            await agent.callTool({
+              name: "create_mind",
+              arguments: { title: `Indent ${label}`, folderId, markdown: body },
+            }),
+          );
+          const readCreated = structured<{ markdown: string }>(
+            await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId } }),
+          );
+          created[label] = {
+            markdown: readCreated.markdown,
+            text: withoutInertBrackets(
+              readMind(await connectToMind(core, made.mindId)).textContent,
+            ),
+            cites: made.citations.map(({ check, cite }) => ({ check, cite })),
+          };
+
+          const snapBefore = structured<{ version: string }>(
+            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+          );
+          const prop = structured<{
+            status: string;
+            citations: { check: string; cite?: string }[];
+            done?: string;
+          }>(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId,
+                version: snapBefore.version,
+                changes: [{ paragraph: "¶end+", text: body }],
+              },
+            }),
+          );
+          expect(prop.status, `propose_changes(${label}) files=${files}`).toBe("applied");
+          const snap = (await core.readMindContents([mindId]))[0];
+          if (snap) {
+            const update = buildAcceptProposalsUpdate(snap);
+            if (update) await core.applyMindUpdate(mindId, update);
+          }
+          const readProp = structured<{ markdown: string }>(
+            await agent.callTool({ name: "read_mind", arguments: { mindId } }),
+          );
+          proposed[label] = {
+            markdown: readProp.markdown,
+            text: withoutInertBrackets(readMind(await connectToMind(core, mindId)).textContent),
+            cites: prop.citations.map(({ check, cite }) => ({ check, cite })),
+            done: prop.done,
+          };
+        }
+        return { created, proposed };
+      });
+
+    const onMain = await collect(false);
+    const onFiles = await collect(true);
+
+    for (const [label, , expectedTokens] of INDENTED_CITATION_SHAPES) {
+      for (const [kind, filesSnap, mainSnap] of [
+        ["create_mind", onFiles.created[label], onMain.created[label]],
+        ["propose_changes", onFiles.proposed[label], onMain.proposed[label]],
+      ] as const) {
+        expect(filesSnap, `${kind}(${label})`).toBeDefined();
+        expect(mainSnap, `${kind}(${label}) main`).toBeDefined();
+        if (!filesSnap || !mainSnap) continue;
+        expect(filesSnap.markdown, `${kind}(${label}) markdown`).toBe(mainSnap.markdown);
+        expect(filesSnap.text, `${kind}(${label}) text`).toBe(mainSnap.text);
+        expect(filesSnap.cites, `${kind}(${label}) citations`).toEqual(mainSnap.cites);
+        expect(
+          filesSnap.cites.map((c) => c.cite),
+          `${kind}(${label}) tokens`,
+        ).toEqual(expectedTokens);
+        expect(filesSnap.text, `${kind}(${label}) no quote-not-found`).not.toContain(
+          "[quote not found]",
+        );
+        expect(filesSnap.markdown, `${kind}(${label}) no quote-not-found md`).not.toContain(
+          "[quote not found]",
+        );
+        for (const token of expectedTokens) {
+          expect(filesSnap.text, `${kind}(${label}) stripped ${token}`).not.toContain(token);
+        }
+        if (kind === "propose_changes") {
+          expect(filesSnap.done, `${kind}(${label}) done held`).toBeUndefined();
+          expect(mainSnap.done, `${kind}(${label}) main done held`).toBeUndefined();
+        }
+      }
+    }
+  }, 90_000);
+
+  // protects=a real [cite:<passageId>: quote] tag (on both paths) and a real minted short handle [:1.1xx] on indented lines and loose 4-space nested lists land as real Citations (never literal handles or "[quote not found]") while an indented code slice x = s[:end] stays untouched (#4392); fails_when=indented-code detection skips real handles or [cite:...] tags
+  it("lands real [cite:...] quote tags and real minted handles on indented lines as Citations while keeping x = s[:end] literal", async () => {
+    const collectInlineQuote = (files: boolean) =>
+      runWithFilesMode(files, "en", async (agent, { core, folderId, mindId }) => {
+        const passages = await core.findPassages({
+          mindId,
+          text: "212,000 passengers",
+          scope: null,
+        });
+        const passageId = passages[0]?.passageId ?? "";
+        expect(passageId).toBeTruthy();
+        const quote = "In 2025, the municipal ferry carried 212,000 passengers.";
+        const tag = `[cite:${passageId}: ${quote}]`;
+        const body = [
+          "Summary:",
+          "",
+          `    Ridership reached 212,000 ${tag}.`,
+          "",
+          `\tTab ridership reached 212,000 ${tag}.`,
+          "",
+          `- Decision A ${tag}`,
+          `    - detail ${tag}`,
+          "",
+          `    - detail2 ${tag}`,
+          "",
+          "Example:",
+          "",
+          "    x = s[:end]",
+        ].join("\n");
+
+        const made = structured<{
+          mindId: string;
+          citations: { check: string; cite?: string }[];
+        }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: { title: "Real Quote Indent", folderId, markdown: body },
+          }),
+        );
+        const createdDoc = readMind(await connectToMind(core, made.mindId));
+        const createdRead = structured<{ markdown: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId } }),
+        );
+
+        const snapBefore = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        const prop = structured<{
+          status: string;
+          citations: { check: string; cite?: string }[];
+        }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId,
+              version: snapBefore.version,
+              changes: [{ paragraph: "¶end+", text: body }],
+            },
+          }),
+        );
+        expect(prop.status).toBe("applied");
+        const snap = (await core.readMindContents([mindId]))[0];
+        if (snap) {
+          const update = buildAcceptProposalsUpdate(snap);
+          if (update) await core.applyMindUpdate(mindId, update);
+        }
+        const proposedDoc = readMind(await connectToMind(core, mindId));
+        const proposedRead = structured<{ markdown: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId } }),
+        );
+
+        return {
+          createdCount: countCitationNodes(createdDoc),
+          createdText: withoutInertBrackets(createdDoc.textContent),
+          createdMarkdown: createdRead.markdown,
+          proposedCount: countCitationNodes(proposedDoc),
+          proposedText: withoutInertBrackets(proposedDoc.textContent),
+          proposedMarkdown: proposedRead.markdown,
+        };
+      });
+
+    const quoteMain = await collectInlineQuote(false);
+    const quoteFiles = await collectInlineQuote(true);
+    expect(quoteFiles.createdCount).toBe(5);
+    expect(quoteFiles.proposedCount).toBe(5);
+    expect(quoteFiles.createdCount).toBe(quoteMain.createdCount);
+    expect(quoteFiles.proposedCount).toBe(quoteMain.proposedCount);
+    expect(quoteFiles.createdText).toBe(quoteMain.createdText);
+    expect(quoteFiles.proposedText).toBe(quoteMain.proposedText);
+    expect(quoteFiles.createdText).toContain("x = s[:end]");
+    expect(quoteFiles.proposedText).toContain("x = s[:end]");
+    expect(quoteFiles.createdText).not.toContain("[cite:");
+    expect(quoteFiles.createdText).not.toContain("[quote not found]");
+    expect(quoteFiles.proposedText).not.toContain("[cite:");
+    expect(quoteFiles.proposedText).not.toContain("[quote not found]");
+
+    // Real minted short handle [:1.1xx] from read_passages(cited: true) on indented lines and loose nested lists.
+    const realHandleResult = await runWithFilesMode(
+      false,
+      "en",
+      async (agent, { core, folderId, mindId }) => {
+        const docs = await core.listDocuments();
+        const ferryDocId = docs[0]?.id ?? "";
+        expect(ferryDocId).toBeTruthy();
+        const read = structured<{ passages: { text: string }[] }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { documentId: ferryDocId, cited: true },
+          }),
+        );
+        const handleMatch = /\[:\d+\.\d+[a-z]{2}\]/.exec(
+          read.passages.map((p) => p.text).join("\n"),
+        );
+        const realHandle = handleMatch?.[0] ?? "";
+        expect(realHandle).toBeTruthy();
+
+        const body = [
+          "Summary:",
+          "",
+          `    Ridership reached 212,000 ${realHandle}.`,
+          "",
+          `\tTab ridership reached 212,000 ${realHandle}.`,
+          "",
+          `- Decision A ${realHandle}`,
+          `    - detail ${realHandle}`,
+          "",
+          `    - detail2 ${realHandle}`,
+          "",
+          "Example:",
+          "",
+          "    x = s[:end]",
+        ].join("\n");
+
+        const made = structured<{ mindId: string; citations: { check: string }[] }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: { title: "Real Handle Indent", folderId, markdown: body },
+          }),
+        );
+        const createdDoc = readMind(await connectToMind(core, made.mindId));
+
+        const snapBefore = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        const prop = structured<{ status: string; citations: { check: string }[] }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId,
+              version: snapBefore.version,
+              changes: [{ paragraph: "¶end+", text: body }],
+            },
+          }),
+        );
+        expect(prop.status).toBe("applied");
+        const snap = (await core.readMindContents([mindId]))[0];
+        if (snap) {
+          const update = buildAcceptProposalsUpdate(snap);
+          if (update) await core.applyMindUpdate(mindId, update);
+        }
+        const proposedDoc = readMind(await connectToMind(core, mindId));
+        return {
+          realHandle,
+          createdCount: countCitationNodes(createdDoc),
+          createdText: withoutInertBrackets(createdDoc.textContent),
+          createdUnknown: made.citations.filter((c) => c.check !== "found").length,
+          proposedCount: countCitationNodes(proposedDoc),
+          proposedText: withoutInertBrackets(proposedDoc.textContent),
+          proposedUnknown: prop.citations.filter((c) => c.check !== "found").length,
+        };
+      },
+    );
+
+    expect(realHandleResult.createdUnknown).toBe(0);
+    expect(realHandleResult.proposedUnknown).toBe(0);
+    expect(realHandleResult.createdCount).toBe(5);
+    expect(realHandleResult.proposedCount).toBe(5);
+    expect(realHandleResult.createdText).toContain("x = s[:end]");
+    expect(realHandleResult.proposedText).toContain("x = s[:end]");
+    expect(realHandleResult.createdText).not.toContain(realHandleResult.realHandle);
+    expect(realHandleResult.proposedText).not.toContain(realHandleResult.realHandle);
+    expect(realHandleResult.createdText).not.toContain("[quote not found]");
+    expect(realHandleResult.proposedText).not.toContain("[quote not found]");
+  }, 90_000);
 });

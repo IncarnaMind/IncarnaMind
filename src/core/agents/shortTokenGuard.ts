@@ -8,8 +8,9 @@ export const isAttachedShortIndex = (source: string, at: number, afterTagEnd: nu
   at > 0 && at !== afterTagEnd && ATTACHED_INDEX_BEFORE.test(source[at - 1] ?? "");
 
 /**
- * Tracks blank lines, list items, and 4-space/tab indented code blocks while scanning Markdown
- * on the conversation-files path so code blocks never have `[:…]` tokens stripped (#4392).
+ * Tracks blank lines, list items, and 4-space/tab indented code lines while scanning Markdown
+ * on the conversation-files path so only the loose files-path `[:…]` catch turns off on indented
+ * lines, leaving real handles and `[cite:…]` tags to behave identically to `main` (#4392).
  */
 export function createIndentedCodeGuard(enabled: boolean) {
   let prevLineBlank = true;
@@ -17,30 +18,29 @@ export function createIndentedCodeGuard(enabled: boolean) {
   let inIndentedCode = false;
 
   return {
-    skipBlank(source: string, at: number): number {
-      if (!enabled) return 0;
-      const len = BLANK_LINE.exec(source.slice(at))?.[0].length ?? 0;
-      if (len > 0) prevLineBlank = true;
-      return len;
-    },
     onFence(): void {
       prevLineBlank = true;
       prevNonBlankWasList = false;
       inIndentedCode = false;
     },
-    skipIndentedCode(source: string, at: number): number {
-      if (!enabled) return -1;
+    enterLine(source: string, at: number): boolean {
+      if (!enabled) return false;
+      const lineEnd = source.indexOf("\n", at);
+      const line = lineEnd === -1 ? source.slice(at) : source.slice(at, lineEnd + 1);
+      if (BLANK_LINE.test(line)) {
+        prevLineBlank = true;
+        return false;
+      }
       const allowed = inIndentedCode || (prevLineBlank && !prevNonBlankWasList);
-      if (allowed && INDENTED_CODE_LINE.test(source.slice(at, at + 28))) {
+      if (allowed && INDENTED_CODE_LINE.test(line.slice(0, 28))) {
         inIndentedCode = true;
         prevLineBlank = false;
-        const nl = source.indexOf("\n", at);
-        return nl === -1 ? source.length : nl + 1;
+        return true;
       }
       inIndentedCode = false;
       prevLineBlank = false;
-      prevNonBlankWasList = LIST_ITEM_LINE.test(source.slice(at, at + 28));
-      return -1;
+      prevNonBlankWasList = LIST_ITEM_LINE.test(line.slice(0, 28));
+      return false;
     },
   };
 }
