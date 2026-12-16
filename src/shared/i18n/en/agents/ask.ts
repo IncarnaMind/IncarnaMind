@@ -10,6 +10,8 @@ export const messages = {
   "agents.ask.copied": "Copied. Paste it into {agent}.",
   "agents.ask.copiedDefaultTemplate":
     "Copied. Paste it into {agent}. The chosen template couldn’t be used, so the notes will use the default shape.",
+  "agents.ask.copiedPartialFix":
+    "Copied the first {sent} of {total} sentences. Paste it into {agent}, then ask again for the rest once you have accepted its changes or kept those sentences as written.",
   "agents.ask.deckEdit.currentText": "Current text: {text}",
   "agents.ask.deckEdit.deck": "Deck: {name} (documentId: {id})",
   "agents.ask.deckEdit.request": "Request: {instruction}",
@@ -82,6 +84,8 @@ export const messages = {
   "agents.ask.opened": "Opened {agent} with your request typed. Send it there.",
   "agents.ask.openedDefaultTemplate":
     "Opened {agent} with your request typed. The chosen template couldn’t be used, so the notes will use the default shape.",
+  "agents.ask.openedPartialFix":
+    "Opened {agent} with the first {sent} of {total} sentences. Send it there, then ask again for the rest once you have accepted its changes or kept those sentences as written.",
   "agents.ask.organize.folder":
     "Only organize Documents directly in Folder {folder}. Suggest moves only into these subfolders: {folders}, or into a new one by name, which is made inside it. Otherwise leave the Document in place.",
   "agents.ask.organize.loose":

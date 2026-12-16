@@ -630,6 +630,66 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
     }
   });
 
+  // protects=RECONCILE_SETTLE_MS stays pinned at 3,000 ms (above Electron's 2 s cancel settle, never stretched to 30 s); fails_when=RECONCILE_SETTLE_MS is changed from 3,000 (e.g. to 30,000)
+  it("pins the core editor reconcile limit at a literal 3,000 ms", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const turn: ReplyWritingTurn = {
+        written: "",
+        doing: null,
+        activeCalls: [],
+        readOnly: false,
+        keptYours: false,
+        newerVersion: false,
+      };
+      const state = emptyReplyWritingState();
+      const segment: ReplySegment = { kind: "writing", text: "Pinned text." };
+      state.segments.push(segment);
+      const record: InFlightLanding<ReplyWritingTurn> = {
+        of: turn,
+        mindId: "mind-pin",
+        callId: "call-pin",
+        segment,
+        trimmed: "Pinned text.",
+        endedTurn: true,
+        cancel: new AbortController(),
+        handedToEditor: true,
+        landed: false,
+        settled: false,
+        reconciled: false,
+        timedOut: false,
+        promise: new Promise<void>(() => undefined),
+        waitDone: Promise.resolve(),
+        wakeWaiters: () => undefined,
+      };
+      const allInFlight = new Set([record]);
+      const reconciling = new Set<InFlightLanding<ReplyWritingTurn>>();
+
+      let settled = false;
+      const pending = reconcileAndClearLandings(
+        allInFlight,
+        reconciling,
+        () => state,
+        () => undefined,
+        () => "timeout",
+        () => "Not placed.",
+      ).then((allLanded) => {
+        settled = true;
+        return allLanded;
+      });
+
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(settled).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
+      expect(await pending).toBe(false);
+      expect(record.timedOut).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // protects=Item 3b: deleting the Note being written to during an editor hand-over and then pressing Stop keeps the writing in the stopped reply without a "not placed" notice; fails_when=deleting the target Note during hand-over then pressing Stop loses the writing from both Note and reply
   it("Item 3b: deleting the Note being written to during hand-over and then pressing Stop keeps the writing in the reply", async () => {
     const enteredAccept = gate();

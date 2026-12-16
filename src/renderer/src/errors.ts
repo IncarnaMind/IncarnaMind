@@ -1,7 +1,7 @@
 import type { ProviderError } from "../../core/api";
-import { type ErrorWording, TranslatableError } from "../../core/errors";
+import { type ErrorWording, InvalidInputError, TranslatableError } from "../../core/errors";
 import { takeWording } from "../../shared/errorWording";
-import type { MessageKey, MessageParams } from "../../shared/i18n";
+import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { systemReason } from "../../shared/systemReasons";
 
 /**
@@ -33,6 +33,8 @@ export interface ErrorDescription {
   programError: boolean;
   /** A call to a method the core doesn't have: a restart loads the window and the main process together. */
   stale: boolean;
+  /** Direct, causeless `InvalidInputError` with a wording (not wrapped, no cause) (#822). */
+  directInvalidInput: boolean;
 }
 
 /** The failures this window's own code raises, whose sentences name code rather than what happened. */
@@ -76,10 +78,21 @@ export function describeError(error: unknown): ErrorDescription {
     error instanceof Error &&
     PROGRAM_FAILURE.test(error.name);
   const stale = programError && error instanceof TypeError && MISSING_METHOD.test(message);
-  const cause =
-    error instanceof Error && error.cause !== undefined
-      ? `\nCaused by: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
-      : "";
+  const hasCause = error instanceof Error && error.cause !== undefined;
+  const cause = hasCause
+    ? `\nCaused by: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
+    : "";
+  const directInvalidInput =
+    !hasCause &&
+    ((wrapped !== null &&
+      call !== null &&
+      error instanceof Error &&
+      error.name === "Error" &&
+      named?.[1] === "InvalidInputError" &&
+      taken.wording !== null &&
+      !STACK_FROM.test(taken.sentence) &&
+      message === translate("en", taken.wording.key, taken.wording.values)) ||
+      (error instanceof InvalidInputError && error.wording !== null));
   const stack = programError && error instanceof Error && error.stack ? `\n${error.stack}` : "";
   return {
     message,
@@ -89,6 +102,7 @@ export function describeError(error: unknown): ErrorDescription {
     log: (wrapped?.[1] ? `${wrapped[1]}\n${said}` : said) + stack + cause,
     programError,
     stale,
+    directInvalidInput,
   };
 }
 

@@ -19,6 +19,7 @@ import { citedLocation } from "../../shared/citations";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import { parseLocation } from "../../shared/locations";
 import { mindName, quotedName, quoteOf as shortQuote } from "../../shared/naming";
+import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import type { Logger } from "../adapters";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import {
@@ -596,8 +597,8 @@ function selectionTask(
   }
 }
 
-/** The most of a selection one request carries, in characters: a long section, not a whole report. */
-const MAX_ASKED_SELECTION = 20_000;
+/** The most of a selection one request carries, shared with the Note input limit (#822). */
+const MAX_ASKED_SELECTION = MAX_NOTE_ASK_CHARS;
 
 const said = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== ""

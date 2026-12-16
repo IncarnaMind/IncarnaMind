@@ -39,11 +39,11 @@ type Language = (typeof LANGUAGES)[number];
 const EXPECTED = {
   en: {
     tooLong: (count: number) =>
-      `${new Intl.NumberFormat("en").format(count)} of 4,000 characters — shorten to send.`,
+      `${new Intl.NumberFormat("en").format(count)} of ${new Intl.NumberFormat("en").format(MAX_NOTE_ASK_CHARS)} characters — shorten to send.`,
   },
   "zh-CN": {
     tooLong: (count: number) =>
-      `已输入 ${new Intl.NumberFormat("zh-CN").format(count)} 个字符，最多 4,000 个，缩短后再发送。`,
+      `已输入 ${new Intl.NumberFormat("zh-CN").format(count)} 个字符，最多 ${new Intl.NumberFormat("zh-CN").format(MAX_NOTE_ASK_CHARS)} 个，缩短后再发送。`,
   },
 } as const;
 
@@ -193,7 +193,7 @@ for (const lang of LANGUAGES) {
       await expect(group.getByTestId("note-ask-too-long")).toHaveCount(0);
       await expect(send).toBeEnabled();
 
-      const overText = "Please read every interview and compare each depot. ".repeat(92).trim();
+      const overText = "Please read every interview and compare each depot. ".repeat(400).trim();
       const overLength = overText.length;
       expect(overLength).toBeGreaterThan(MAX_NOTE_ASK_CHARS);
       await input.fill(overText);

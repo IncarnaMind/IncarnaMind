@@ -33,6 +33,7 @@ import {
   scriptedModel,
   scriptedModels,
 } from "../helpers/models";
+import { WAIT_LIMIT_MS } from "../setup/waits";
 
 const LINES = {
   verdict: {
@@ -979,7 +980,9 @@ describe("Check this Note with a decision model chosen (#3118)", { timeout: 30_0
 
     const running = core.checkMind(run());
     await expect
-      .poll(async () => Object.values(await marks(client)).filter((mark) => mark.firstReading))
+      .poll(async () => Object.values(await marks(client)).filter((mark) => mark.firstReading), {
+        timeout: WAIT_LIMIT_MS,
+      })
       .toHaveLength(MOONS.length);
     expect(Object.values(await marks(client)).map((mark) => mark.state)).toEqual(
       MOONS.map(() => "checking"),
@@ -1133,7 +1136,9 @@ describe("Check this Note with a decision model chosen (#3118)", { timeout: 30_0
     holdAiModel();
 
     const running = core.checkMind(run("stopped"));
-    await expect.poll(async () => (await marks(client))[MOON]?.firstReading).toBe("supported");
+    await expect
+      .poll(async () => (await marks(client))[MOON]?.firstReading, { timeout: WAIT_LIMIT_MS })
+      .toBe("supported");
     await core.cancelCheck("stopped");
     await running;
 

@@ -1,10 +1,12 @@
 import type { AgentPairing, SearchScope } from "../../../core/api";
+import { MAX_NOTE_ASK_CHARS } from "../../../shared/noteAsk";
 import { useAnswers } from "../answers";
 import { sendInNote } from "../askAboutNote";
 import { askAgent } from "../askYourAi";
 import { AskAgentLine } from "../components/AskAgentLine";
+import { ProblemMark } from "../components/ProblemLine";
 import { composerKey, useComposer } from "../composer";
-import { useT } from "../i18n";
+import { useLanguage, useT } from "../i18n";
 import { focusNoteAsk, noteAskShownNow, useNoteAskShown } from "../ownAiInNote";
 
 /**
@@ -25,7 +27,27 @@ export function ComposerAskAgent({
   scope: SearchScope;
 }) {
   const t = useT();
+  const language = useLanguage();
   const inNote = useNoteAskShown(mindId ?? "");
+  const draft = useComposer((state) => state.draft(draftKey));
+  const trimmedLength = draft.text.trim().length;
+  const tooLong =
+    mindId !== null && inNote && draft.scope === null && trimmedLength > MAX_NOTE_ASK_CHARS;
+  if (tooLong) {
+    return (
+      <p
+        role="alert"
+        data-testid="composer-ask-too-long"
+        className="note-ask-limit composer-problem"
+      >
+        <ProblemMark />
+        {t("noteAsk.tooLong", {
+          count: new Intl.NumberFormat(language).format(trimmedLength),
+          max: new Intl.NumberFormat(language).format(MAX_NOTE_ASK_CHARS),
+        })}
+      </p>
+    );
+  }
   const ask = (agent: AgentPairing, openChat = false) =>
     void askFromComposer(agent, { draftKey, mindId, scope, openChat });
   return (
@@ -74,6 +96,7 @@ export async function askFromComposer(
     done();
     return;
   }
+  if (note !== null && text.length > MAX_NOTE_ASK_CHARS) return;
   const went =
     note !== null
       ? await sendInNote(note, { words: text, quote: "", selection: null }, byLink)

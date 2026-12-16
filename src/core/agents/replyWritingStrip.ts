@@ -241,13 +241,26 @@ export function stripWrittenSegments(
     const seg = nonEmpty[i];
     if (!seg) continue;
     if (seg.kind === "prose") {
+      let nextPos = -1;
       if (stats) {
         const lcp = zMatch(seg.text, raw, pos, stats);
         const found = lcp.indexOf(seg.text.length);
-        if (found !== -1) pos = pos + found + seg.text.length;
+        if (found !== -1) nextPos = pos + found + seg.text.length;
       } else {
         const idx = raw.indexOf(seg.text, pos);
-        if (idx !== -1) pos = idx + seg.text.length;
+        if (idx !== -1) nextPos = idx + seg.text.length;
+      }
+      if (nextPos !== -1) {
+        // In a last-part-only final reply whose writing starts with the same sentence just said,
+        // advancing past the prose match would skip the only copy of the writing (#4392).
+        const nextWriting = nonEmpty.slice(i + 1).find((each) => each.kind === "writing");
+        if (
+          !nextWriting ||
+          raw.indexOf(nextWriting.text, pos) === -1 ||
+          raw.indexOf(nextWriting.text, nextPos) !== -1
+        ) {
+          pos = nextPos;
+        }
       }
       continue;
     }
