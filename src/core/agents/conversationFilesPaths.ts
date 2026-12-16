@@ -3,7 +3,13 @@ import { isInside, pathIn } from "../documents/files";
 import type { ConversationFilePathBinding } from "./conversationFilesAdapter";
 import { AgentRefusedError } from "./refusals";
 
-export const foldFileKey = (value: string): string => value.normalize("NFC").toLowerCase();
+/**
+ * Two names a case-insensitive disk takes for one file get one key. Lowercasing alone keeps "ß"
+ * and "ss", "ς" and "σ", "ſ" and "s" apart, which APFS folds together, so a second copy overwrote
+ * the first (#4392); the round trip through uppercase folds them, at worst over-folding a name.
+ */
+export const foldFileKey = (value: string): string =>
+  value.normalize("NFC").toLowerCase().toUpperCase().toLowerCase();
 
 function isLibraryCopyPath(
   target: string,

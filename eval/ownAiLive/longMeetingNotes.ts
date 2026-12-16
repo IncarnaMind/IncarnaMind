@@ -30,6 +30,7 @@ import {
 } from "./meetingNotesTurn";
 import { inspectTemplateNote } from "./meetingTemplates";
 import { buildAcceptProposalsUpdate } from "./noteInspect";
+import { groundedFacts } from "./plantedFacts";
 import {
   buildRequestProfile,
   type RequestProfile,
@@ -48,7 +49,7 @@ export interface LongMeetingFact {
   third: number;
   /** The notes say it, in its own words. */
   mentioned: boolean;
-  /** A Citation in the notes quotes its line. */
+  /** A Citation in the notes quotes its line; on the conversation-files path, the notes do. */
   cited: boolean;
 }
 
@@ -70,7 +71,7 @@ export interface LongMeetingRun {
   toolResultsSeen: number;
   toolResultsCut: number;
   citations: number;
-  /** Citations of the Transcript by the third of it their quote is from. */
+  /** Citations of the Transcript (planted facts stated, on the conversation-files path) by third. */
   citationsByThird: [number, number, number];
   /** Citations whose quote matches no single third. */
   unplacedCitations: number;
@@ -89,6 +90,12 @@ export interface LongMeetingNotesReport {
   startedAt: string;
   finishedAt: string;
   runs: LongMeetingRun[];
+}
+
+/** On the conversation-files path, the planted facts the Note states, each as its line (#4392). */
+function statedFacts(blocks: readonly string[], transcript: LongMeetingTranscript): number[][] {
+  const stated = groundedFacts(blocks, transcript.facts);
+  return transcript.facts.filter((_, index) => stated.includes(index)).map((f) => [f.lineIndex]);
 }
 
 const normalized = (text: string) =>
@@ -147,6 +154,7 @@ export async function runLongMeetingNotes(options: {
   model?: string;
   mode?: LiveConversationMode;
   timeoutMs: number;
+  conversationFiles?: boolean;
 }): Promise<LongMeetingNotesReport> {
   const { programId } = options;
   const startedAt = new Date().toISOString();
@@ -184,6 +192,7 @@ async function runOneLength(options: {
   model?: string;
   mode?: LiveConversationMode;
   timeoutMs: number;
+  conversationFiles?: boolean;
 }): Promise<{ run: LongMeetingRun; model: string | null }> {
   const { host, runDataDir, minutes, programId, wireOut, timeoutMs } = options;
   if (!host.seedStoppedMeeting) {
@@ -238,8 +247,13 @@ async function runOneLength(options: {
     await host.applyMindUpdate(seeded.mindId, accept);
     snapshot = await host.readMindSnapshot(seeded.mindId);
   }
-  const noteText = snapshot ? inspectTemplateNote(snapshot).allText.toLowerCase() : "";
-  const placed = snapshot ? citedLines(snapshot, seeded.transcriptDocumentId, transcript) : [];
+  const inspected = snapshot ? inspectTemplateNote(snapshot) : null;
+  const noteText = inspected ? inspected.allText.toLowerCase() : "";
+  const placed = !snapshot
+    ? []
+    : options.conversationFiles
+      ? statedFacts(inspected?.nonHeadingBlocks ?? [], transcript)
+      : citedLines(snapshot, seeded.transcriptDocumentId, transcript);
   const thirdOf = (index: number) => Math.min(2, Math.floor((index * 3) / transcript.lines.length));
   const citationsByThird: [number, number, number] = [0, 0, 0];
   let unplacedCitations = 0;
@@ -249,7 +263,13 @@ async function runOneLength(options: {
     if (thirds.size === 1 && only !== undefined) citationsByThird[only as 0 | 1 | 2] += 1;
     else unplacedCitations += 1;
   }
-  if (placed.length === 0) errors.push("No Citations of the Transcript written into the Note.");
+  if (placed.length === 0) {
+    errors.push(
+      options.conversationFiles
+        ? "No fact of the Transcript written into the Note."
+        : "No Citations of the Transcript written into the Note.",
+    );
+  }
 
   const allWire = await readJsonl<RawWireEntry>(wireOut);
   const turnWire = allWire.slice(wireStartIdx);

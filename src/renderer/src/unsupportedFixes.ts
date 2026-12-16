@@ -19,7 +19,6 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCalculation,
   type ClaimCheckPart,
-  MAX_ASKED_SENTENCES,
 } from "../../core/api";
 import { checkedScope, saysNotFound } from "../../shared/claimChecks";
 import { keepCheckAsView } from "../../shared/claimParts";
@@ -278,18 +277,16 @@ export function askedSentenceOf(editor: Editor, claim: ShownClaim): AskedSentenc
 
 /**
  * Every sentence of the Note that needs a look, in order, each once, for one request to fix them
- * all (#3419); at most as many as one request names.
+ * all (#3419, #822).
  */
 export function askedSentences(editor: Editor): AskedSentence[] {
   const seen = new Set<string>();
-  return shownClaims(editor.state)
-    .flatMap((claim) => {
-      const asked = askedSentenceOf(editor, claim);
-      if (!asked || seen.has(asked.sentence)) return [];
-      seen.add(asked.sentence);
-      return [asked];
-    })
-    .slice(0, MAX_ASKED_SENTENCES);
+  return shownClaims(editor.state).flatMap((claim) => {
+    const asked = askedSentenceOf(editor, claim);
+    if (!asked || seen.has(asked.sentence)) return [];
+    seen.add(asked.sentence);
+    return [asked];
+  });
 }
 
 /** The contradicted sentence the selection is in, for ⌘K; null for none. */

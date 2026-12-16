@@ -1,0 +1,83 @@
+/**
+ * Model-based test of the conversation-files rule (#4392), with the switch on: long random
+ * sequences of Library, Note, sharing, consent, Local mode, connection and restart changes, with
+ * the folder on disk compared to what the core's public reads say the program may read, at the
+ * start of every request and after every change settles. A failure prints its seed and the
+ * shortest sequence that still fails.
+ *
+ * Short fixed run here; the hunt sets CONVERSATION_FILES_MODEL_SEQUENCES (and _LENGTH, _SEED).
+ */
+import { describe, expect, it } from "vitest";
+import { buildAgentShim } from "../helpers/agents";
+import { generate, type Op, runSequence, shrink } from "../helpers/conversationFilesModel";
+
+/** Enough Documents for the index to be split by Folder, then changes to them (#4392). */
+const SPLIT: Op[] = [
+  { k: "bulk", folder: 0 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "addDoc", folder: 0, name: 6 },
+  { k: "share", how: 1 },
+  { k: "bulk", folder: 1 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "deleteDoc", doc: 3 },
+  { k: "moveDoc", doc: 5, folder: 2 },
+  { k: "rename", doc: 7, name: 6 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "restart" },
+  { k: "ask", note: 1, prog: 0, fresh: true },
+];
+
+const count = Number(process.env.CONVERSATION_FILES_MODEL_SEQUENCES ?? 2);
+const length = Number(process.env.CONVERSATION_FILES_MODEL_LENGTH ?? 24);
+const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4392);
+const hunting = process.env.CONVERSATION_FILES_MODEL_SEQUENCES !== undefined;
+
+describe("conversation files keep exactly what the program may read (#4392)", () => {
+  it("keeps each Folder's own INDEX.txt true once the index is split", async () => {
+    await buildAgentShim();
+    const result = await runSequence(SPLIT);
+    expect(result.error).toBeNull();
+    expect(result.violations).toEqual([]);
+    expect(result.outcomes.get("split index")).toBe(4);
+  }, 120_000);
+
+  it(
+    `holds over ${count} seeded sequences of ${length} steps`,
+    async () => {
+      await buildAgentShim();
+      const started = Date.now();
+      let runs = 0;
+      let steps = 0;
+      const lagged = new Set<string>();
+      const outcomes = new Map<string, number>();
+      for (let n = 0; n < count; n += 1) {
+        const seed = firstSeed + n;
+        const ops = generate(seed, length);
+        const result = await runSequence(ops);
+        runs += result.runsChecked;
+        steps += ops.length;
+        for (const lag of result.lags) lagged.add(`${seed}:${lag.what}`);
+        for (const [what, n] of result.outcomes) outcomes.set(what, (outcomes.get(what) ?? 0) + n);
+        if (result.violations.length > 0 || result.error !== null) {
+          const shortest = await shrink(ops);
+          const again = await runSequence(shortest);
+          const lines = [
+            `seed ${seed} failed: ${result.error ?? result.violations.map((v) => `step ${v.step}: ${v.what}`).join("; ")}`,
+            `shortest sequence (${shortest.length} steps):`,
+            ...shortest.map((op, i) => `  ${i}: ${JSON.stringify(op)}`),
+            `it fails with: ${again.error ?? again.violations.map((v) => `step ${v.step}: ${v.what}`).join("; ")}`,
+          ];
+          expect.fail(lines.join("\n"));
+        }
+      }
+      if (hunting) {
+        console.info(
+          `conversation files model: ${count} sequences, ${steps} steps, ${runs} requests checked, ${lagged.size} copies kept until the next request, ${Math.round((Date.now() - started) / 1000)} s`,
+          Object.fromEntries(outcomes),
+        );
+      }
+      expect(runs).toBeGreaterThan(0);
+    },
+    hunting ? 6 * 60 * 60 * 1000 : 120_000,
+  );
+});

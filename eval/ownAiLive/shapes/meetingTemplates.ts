@@ -1,12 +1,80 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DryRunExtractedHandle, LiveShape } from "../shapeRegistry";
 
 const RECORDED_MEETING_RE = /This note is for a recorded meeting\./;
+
+/** A Transcript's lines as the files path gives them (#4392): no sentence handles, so no token. */
+function plainLines(text: string): DryRunExtractedHandle[] {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/^\[[^\]]*\]\s*/, "").trim())
+    .filter((line) => line !== "" && !line.startsWith("#"))
+    .map((line) => ({ token: "", text: line, document: "", documentId: "", passageText: line }));
+}
+
+const LIBRARY_DIR = "library|incarnamind-library(?:-\\d+)?";
+const LIBRARY_DIR_RE = new RegExp(`^(?:${LIBRARY_DIR})$`);
+const NAMED_INDEX_RE = new RegExp(`\\b(${LIBRARY_DIR})/INDEX\\.txt`);
+
+/**
+ * The conversation's files folder: the one the request names, else `library/` or the fallback the
+ * app takes when the folder already holds a `library/` of the User's (#4392).
+ */
+function libraryDirOf(cwd: string, promptText: string): string | null {
+  const named = promptText.match(NAMED_INDEX_RE)?.[1];
+  const dirs = named
+    ? [named]
+    : readdirSync(cwd)
+        .filter((name) => LIBRARY_DIR_RE.test(name))
+        .sort((a, b) => Number(a !== "library") - Number(b !== "library") || a.localeCompare(b));
+  return dirs.find((dir) => existsSync(join(cwd, dir, "INDEX.txt"))) ?? null;
+}
+
+/** The meeting's Transcript file in the conversation's files folder, found by its name in the request. */
+function laidOutTranscript(cwd: string, promptText: string): string | null {
+  const name = promptText.match(/Its Transcript is “([^”]+)”/)?.[1];
+  const dir = libraryDirOf(cwd, promptText);
+  if (!name || !dir) return null;
+  const index = join(cwd, dir, "INDEX.txt");
+  const listed = readFileSync(index, "utf8")
+    .split("\n")
+    .find((line) => line.includes(` | ${name} | `));
+  const rel = listed?.match(/^- ([^|]+?) \| /)?.[1];
+  if (!rel) return null;
+  const path = join(cwd, rel.startsWith(`${dir}/`) ? rel : join(dir, rel));
+  return existsSync(path) ? readFileSync(path, "utf8") : null;
+}
 /** The most sentences the stand-in writes into notes, taken evenly from the whole Transcript. */
 const MOST_NOTE_LINES = 24;
 
+/**
+ * The lines notes keep where the Transcript comes as files and no handle marks a line (#4392): first
+ * those naming something said only once (a place, a person), as notes keep news and decisions,
+ * then lines spread over the whole Transcript, in the order said.
+ */
+function keptLines(lines: readonly DryRunExtractedHandle[], most: number): DryRunExtractedHandle[] {
+  const namesOf = (text: string) => text.match(/(?<=\s)\p{Lu}[\p{L}-]+/gu) ?? [];
+  const said = new Map<string, number>();
+  for (const line of lines) {
+    for (const name of namesOf(line.text)) said.set(name, (said.get(name) ?? 0) + 1);
+  }
+  const once = new Set(
+    lines.filter((line) => namesOf(line.text).some((name) => said.get(name) === 1)),
+  );
+  const first = evenly([...once], most);
+  const rest = evenly(
+    lines.filter((line) => !once.has(line)),
+    most - first.length,
+  );
+  const keep = new Set([...first, ...rest]);
+  return lines.filter((line) => keep.has(line));
+}
+
 function evenly<T>(items: readonly T[], most: number): T[] {
+  if (most <= 0) return [];
   if (items.length <= most) return [...items];
+  if (most === 1) return items.slice(0, 1);
   return Array.from(
     { length: most },
     (_, index) => items[Math.floor((index * (items.length - 1)) / (most - 1))] as T,
@@ -50,6 +118,7 @@ export const shape: LiveShape = {
         ...(ctx.mode && { mode: ctx.mode }),
         ...(ctx.model && { model: ctx.model }),
         timeoutMs: ctx.timeoutMs,
+        ...(ctx.conversationFiles && { conversationFiles: true }),
       });
       return {
         markdown: renderMeetingTemplatesMarkdown(report),
@@ -82,6 +151,8 @@ export const shape: LiveShape = {
           // fall through to read_passages
         }
       }
+      const laidOut = passages ? null : laidOutTranscript(session.cwd, promptText);
+      if (laidOut !== null) passages = [{ text: laidOut }];
       if (!passages && documentId) {
         passages = [];
         let from: unknown = null;
@@ -98,7 +169,12 @@ export const shape: LiveShape = {
       if (passages) {
         const seenQuotes = new Set<string>();
         const found: DryRunExtractedHandle[] = [];
-        for (const h of helpers.extractHandles(passages)) {
+        const withHandles = helpers.extractHandles(passages);
+        const given =
+          withHandles.length > 0
+            ? withHandles
+            : plainLines(passages.map((each) => String(each.text ?? "")).join("\n"));
+        for (const h of given) {
           const key = String(h.text ?? "")
             .replace(/\s+/g, " ")
             .replace(/[.!?。！？]+$/u, "")
@@ -108,7 +184,11 @@ export const shape: LiveShape = {
           seenQuotes.add(key);
           found.push(h);
         }
-        handles.push(...evenly(found, MOST_NOTE_LINES));
+        handles.push(
+          ...(withHandles.length > 0
+            ? evenly(found, MOST_NOTE_LINES)
+            : keptLines(found, MOST_NOTE_LINES)),
+        );
       }
       const sectionMatch = promptText.match(
         /Organize the meeting notes under these exact level-2 Markdown headings \(## Heading\), in this order, omitting any section not supported by the Transcript:\s*(\[[^\n]+\])\./,
@@ -139,18 +219,18 @@ export const shape: LiveShape = {
           lines.push(`## ${active[s]}`, "");
           for (const h of buckets[s] ?? []) {
             const clean = h.text.replace(/[.!?。！？]+$/u, "").trim();
-            lines.push(`- ${clean} ${h.token}.`);
+            lines.push(`- ${clean}${h.token ? ` ${h.token}` : ""}.`);
           }
         }
       } else {
         lines.push("## Meeting notes", "");
         for (const h of handles) {
           const clean = h.text.replace(/[.!?。！？]+$/u, "").trim();
-          lines.push(`- ${clean} ${h.token}.`);
+          lines.push(`- ${clean}${h.token ? ` ${h.token}` : ""}.`);
         }
       }
       const noteEmpty =
-        /^This note is empty(?: except for its title)? \(if writing into it, call propose_changes with ¶0\+ directly/m.test(
+        /^This note is empty(?: except for its title)? \(if writing into it, call (?:start_writing or )?propose_changes with ¶0\+ directly/m.test(
           promptText,
         );
       const readNote = noteEmpty

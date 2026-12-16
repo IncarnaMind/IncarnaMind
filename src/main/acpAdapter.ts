@@ -39,8 +39,9 @@ import {
   parseAcpModeSelector,
   reportableAcpOwnMode,
 } from "./acpPermissionMode";
-import { acpToolOutput, createAcpTitlePreviews } from "./acpStepPreviews";
+import { acpToolOutput, createAcpOwnSteps, createAcpTitlePreviews } from "./acpStepPreviews";
 import { waitBounded, waitSettle } from "./acpTiming";
+import { isAcpFileSearchTool } from "./acpToolNames";
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -550,13 +551,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     // A call's record goes once it ends, as nothing reads it after; a late update to it is ignored.
     // Its id stays to the request's end, and counts (#3955).
     const finished = new Set<string>();
-    const ownSteps = new Map<string, NoteAction>();
-    const conversationOnlySteps = new Set<string>();
+    const ownSteps = createAcpOwnSteps(progress);
     const isConversationOnly = (toolCall: Record<string, unknown>, isChild: boolean): boolean => {
       if (isChild || !program.conversationOnlyTools) return false;
       const name = asks.toolNameOf ? asks.toolNameOf(toolCall) : text(toolCall.name);
       return program.conversationOnlyTools.has(name);
     };
+    const isSearch = (toolCall: Record<string, unknown>) =>
+      isAcpFileSearchTool(toolCall, asks.toolNameOf?.(toolCall));
     const going = new Map<string, number>();
     const childCalls = new Map<string, Set<string>>();
     const toldDirectStart = new Set<string>();
@@ -644,7 +646,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       finished.clear();
       kept.reset();
       ownSteps.clear();
-      conversationOnlySteps.clear();
       going.clear();
       childCalls.clear();
       toldDirectStart.clear();
@@ -1112,6 +1113,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       });
       if (run.listModels && parsed.models.length > 0) {
         progress?.({ kind: "models", models: parsed.models });
+        if (run.signal.aborted) return undefined;
       }
       const needsSwitch = Boolean(run.model && run.model !== parsed.currentModel);
       finishSetupAndPrompt(
@@ -1183,24 +1185,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const closedDirect = onDenied();
         const step = callId || String(id);
         if (!closedDirect || ownSteps.has(step)) {
-          progress?.({
-            kind: "own",
-            id: step,
-            action: ownSteps.get(step) ?? {
-              kind: "other",
-              value: text(merged.name) || text(merged.title) || "tool",
-            },
-            state: "refused",
-          });
+          ownSteps.refuse(
+            step,
+            { kind: "other", value: text(merged.name) || text(merged.title) || "tool" },
+            isSearch(merged),
+          );
         }
         return;
       }
 
-      if (callId !== "") {
-        const seen = ownSteps.has(callId);
-        ownSteps.set(callId, question.action);
-        if (!seen) progress?.({ kind: "own", id: callId, action: question.action, state: "going" });
-      }
+      if (callId !== "") ownSteps.recordAsk(callId, question.action, isSearch(merged));
       const waiting = new AbortController();
       questions.set(id, waiting);
       asking(id, params);
@@ -1273,18 +1267,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const bg = !isChild && status === "completed" ? helpers.onToolCompleted(merged) : null;
         const withBg = (action: NoteAction): NoteAction =>
           bg === "shell" && action.kind === "command" ? { ...action, background: true } : action;
-        const existing = ownSteps.get(callId);
-        if (existing) {
-          ownSteps.delete(callId);
-          const conversationOnly = conversationOnlySteps.delete(callId);
-          progress?.({
-            kind: "own",
-            id: callId,
-            action: withBg(existing),
-            state: status === "completed" ? "done" : "failed",
-            ...(output && { output }),
-            ...(conversationOnly && { conversationOnly: true as const }),
-          });
+        const finalState = status === "completed" ? "done" : "failed";
+        if (ownSteps.finishExisting(callId, withBg, finalState, output, isSearch(merged))) {
           if (!isChild && startedDirect !== null) reportDone(startedDirect);
         } else if (onlyOurServer) {
           preview.drop();
@@ -1296,17 +1280,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         } else {
           const action = asks.actionOfTool(merged, places, steering, serverName);
           if (action) {
-            const conversationOnly = isConversationOnly(merged, isChild);
-            progress?.({
-              kind: "own",
-              id: callId,
-              action: withBg(action),
-              state: status === "completed" ? "done" : "failed",
-              ...(output && { output }),
-              ...(conversationOnly && { conversationOnly: true as const }),
+            ownSteps.finishOne(callId, withBg(action), finalState, output, {
+              conversationOnly: isConversationOnly(merged, isChild),
+              search: isSearch(merged),
             });
           } else {
-            preview.finish(status === "completed" ? "done" : "failed", output);
+            preview.finish(finalState, output);
             progress?.({ kind: "outside" });
           }
         }
@@ -1358,15 +1337,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         return;
       }
       if (!isChild) finishThought();
-      const conversationOnly = isConversationOnly(merged, isChild);
-      ownSteps.set(callId, action);
-      if (conversationOnly) conversationOnlySteps.add(callId);
-      progress?.({
-        kind: "own",
-        id: callId,
-        action,
-        state: "going",
-        ...(conversationOnly && { conversationOnly: true as const }),
+      ownSteps.start(callId, action, {
+        conversationOnly: isConversationOnly(merged, isChild),
+        search: isSearch(merged),
       });
     };
 
@@ -1473,16 +1446,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           for (const key of [...toolCalls.keys()]) {
             if (belongs(key)) dropCall(key);
           }
-          for (const [key, action] of [...ownSteps.entries()]) {
-            if (!belongs(key)) continue;
-            ownSteps.delete(key);
-            progress?.({
-              kind: "own",
-              id: key,
-              action,
-              state: status === "completed" ? "done" : "failed",
-            });
-          }
+          ownSteps.finishMatching(belongs, status === "completed" ? "done" : "failed");
           childCalls.delete(childId);
           if (helpers.isLive()) {
             helpers.armSettle();
@@ -1540,6 +1504,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }
         if (run.listModels && alreadyLoaded.models.length > 0) {
           progress?.({ kind: "models", models: [...alreadyLoaded.models] });
+          if (run.signal.aborted) return;
         }
         const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
         const waitCachedToolsReady = async (): Promise<boolean> => {

@@ -35,6 +35,8 @@ export interface ErrorNotice {
   programError: boolean;
   /** A method the core doesn't have, which a restart puts right. */
   stale: boolean;
+  /** Direct, causeless `InvalidInputError` with a wording (#822). */
+  directInvalidInput: boolean;
   /** The one thing that puts it right, as a button beside Dismiss. */
   action: NoticeAction | null;
 }
@@ -72,7 +74,8 @@ export function createNotices(clock: Clock = systemClock) {
     errors: [],
     confirmation: null,
     showError(error, action) {
-      const { message, wording, reason, call, log, programError, stale } = describeError(error);
+      const { message, wording, reason, call, log, programError, stale, directInvalidInput } =
+        describeError(error);
       // The same failure twice is one notice: it says it once.
       if (
         get().errors.some(
@@ -93,6 +96,7 @@ export function createNotices(clock: Clock = systemClock) {
             log,
             programError,
             stale,
+            directInvalidInput,
             action: action ?? null,
           },
         ],

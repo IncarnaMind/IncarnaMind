@@ -570,7 +570,7 @@ describe("a check of a reply in the Note's conversation, written in another lang
   }, 60_000);
 
   // protects=a reply's check asks for explanations in the language of the reply its marks are on; fails_when=the conversation's Note decides it, so a Chinese reply in an English Note keeps English explanations, or its Chinese ones are asked for in English
-  it("asks for explanations in the reply's own language, not its Note's", async () => {
+  it("asks for explanations in the reply's own language, not its Note's (conversation files switch off)", async () => {
     const reports: Reported[] = [];
     const ownAi: OwnAiRunner = {
       installed: async () => true,
@@ -617,7 +617,7 @@ describe("a check of a reply in the Note's conversation, written in another lang
         return { kind: "finished", reply: "Checked." };
       },
     };
-    const { core, mindId } = await written({ ownAi }, [SPRING, NEAP]);
+    const { core, mindId } = await written({ ownAi, conversationFiles: false }, [SPRING, NEAP]);
     const turns: NoteTurnEvent[] = [];
     core.on("agents.noteTurn", (event) => turns.push(event));
     const ends: ReplyCheckEnd[] = [];

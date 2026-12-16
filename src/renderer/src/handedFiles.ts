@@ -15,6 +15,10 @@ const useHanded = create<{ byMind: Readonly<Record<string, HandedFileOfMind | nu
 export const checksHandedFile = (mindId: string): boolean =>
   (useHanded.getState().byMind[mindId] ?? null) !== null;
 
+/** Reactive `checksHandedFile`: whether `mindId` checks a handed-over file (#822). */
+export const useChecksHandedFile = (mindId: string): boolean =>
+  useHanded((state) => (state.byMind[mindId] ?? null) !== null);
+
 /** The version each Note's handed-over file was read at: one read for every part of its page. */
 const readAt = new Map<string, string>();
 

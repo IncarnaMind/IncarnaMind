@@ -22,6 +22,7 @@ export type { TableResizeGuide };
 
 export interface TableResizeStorage {
   onGuide: ((guide: TableResizeGuide | null) => void) | null;
+  onDragging: ((active: boolean) => void) | null;
   startCornerDrag: ((tableEl: HTMLTableElement, event: PointerEvent) => void) | null;
   openSizePopover: (() => void) | null;
 }
@@ -44,6 +45,7 @@ export const TableResize = Extension.create<Record<string, never>, TableResizeSt
   addStorage() {
     return {
       onGuide: null,
+      onDragging: null,
       startCornerDrag: null,
       openSizePopover: null,
     };
@@ -58,6 +60,7 @@ export const TableResize = Extension.create<Record<string, never>, TableResizeSt
     const cb: DragCallbacks = {
       setDragging: (active) => {
         dragging = active;
+        storage.onDragging?.(active);
       },
       setCursor: (kind) => {
         if (editor.isDestroyed) return;
@@ -74,7 +77,14 @@ export const TableResize = Extension.create<Record<string, never>, TableResizeSt
     };
 
     const startCorner = (tableEl: HTMLTableElement, event: PointerEvent) => {
-      if (!editor.isEditable || event.button !== 0) return;
+      if (!editor.isEditable) return;
+      if (dragging) {
+        event.preventDefault();
+        event.stopPropagation();
+        activeCleanup?.();
+        return;
+      }
+      if (event.button !== 0) return;
       const found = findTableForDom(editor, tableEl);
       if (!found) return;
       event.preventDefault();
@@ -124,7 +134,14 @@ export const TableResize = Extension.create<Record<string, never>, TableResizeSt
               return false;
             },
             pointerdown(_view, event) {
-              if (event.button !== 0 || !editor.isEditable) return false;
+              if (!editor.isEditable) return false;
+              if (dragging) {
+                event.preventDefault();
+                event.stopPropagation();
+                activeCleanup?.();
+                return true;
+              }
+              if (event.button !== 0) return false;
               const hit = hitTableEdge(editor, event);
               if (!hit) return false;
               event.preventDefault();

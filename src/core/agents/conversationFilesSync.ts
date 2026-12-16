@@ -117,7 +117,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     mindId: string,
     scope?: SearchScope,
     stillAllowed?: () => boolean,
-  ): Promise<{ libraryDir: string } | null> => {
+  ): Promise<{ libraryDir: string; documentCount: number } | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
     const abandoned = () => isStale() || stillAllowed?.() === false;
@@ -170,7 +170,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           id: mind.id,
           title: mind.title || mind.autoTitle || "Untitled",
           folderId: mind.folderId,
-          contentKey: `note:${mind.title}:${mind.autoTitle}:${text.length}:${targetHash(text)}`,
+          contentKey: `note:${targetHash(`${mind.title}\n${mind.autoTitle}`)}:${text.length}:${targetHash(text)}`,
           size: 0,
         });
       }
@@ -241,7 +241,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           bindings: nextBindingsMap,
         });
         await deps.afterLayout?.(conversationId);
-        return stillAllowed?.() === false ? null : { libraryDir: actualDir };
+        return stillAllowed?.() === false
+          ? null
+          : { libraryDir: actualDir, documentCount: documents.length };
       }
       throw new Error("Mirrored library layout did not settle on a folder.");
     } catch (error) {
@@ -251,6 +253,12 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     } finally {
       inFlight.delete(conversationId);
     }
+  };
+
+  const dropState = (conversationId: string): void => {
+    plans.delete(conversationId);
+    bindingsByConv.delete(conversationId);
+    reservedByConv.delete(conversationId);
   };
 
   return {
@@ -278,11 +286,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       });
     },
 
-    forgetPlan(conversationId: string): void {
-      plans.delete(conversationId);
-      bindingsByConv.delete(conversationId);
-      reservedByConv.delete(conversationId);
-    },
+    forgetPlan: dropState,
 
     inFlightIds(): ReadonlySet<string> {
       return inFlight;
@@ -290,18 +294,14 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     clear(conversationId: string): Promise<void> {
       bump(conversationId);
-      plans.delete(conversationId);
-      bindingsByConv.delete(conversationId);
-      reservedByConv.delete(conversationId);
+      dropState(conversationId);
       return deps.store.clear(conversationId);
     },
 
     clearMany(conversationIds: readonly string[]): Promise<void> {
       for (const id of conversationIds) {
         bump(id);
-        plans.delete(id);
-        bindingsByConv.delete(id);
-        reservedByConv.delete(id);
+        dropState(id);
       }
       return clearManySettled(conversationIds, (id) => deps.store.clear(id));
     },

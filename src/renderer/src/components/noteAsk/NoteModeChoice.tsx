@@ -8,6 +8,7 @@ import { useAppStore } from "../../store";
 import { CheckLineIcon, ChevronRightLineIcon } from "../icons";
 import { menuClass, menuTitleClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
+import { pairingRunnerName } from "./turnAgent";
 
 /** The modes Claude Code names, each with its own word on the pill. */
 const NAMED = new Set(["default", "auto", "plan", "acceptEdits", "bypassPermissions", "dontAsk"]);
@@ -43,7 +44,7 @@ export function NoteModeChoice({
         : (Object.values(state.pendingByPairing).find((each) => each.mindId === mindId)?.agent ??
           state.pendingByPairing[mindId]?.agent),
     ) ||
-    activePairing?.name ||
+    (activePairing ? pairingRunnerName(activePairing) : "") ||
     "Claude Code";
   const menu = usePopoverMenu({ align: "end", side: "above" });
   const [seen, setSeen] = useState<{
@@ -71,15 +72,43 @@ export function NoteModeChoice({
   useEffect(
     () =>
       core.on("agents.noteMode", (changed) => {
-        if (changed.conversationId === conversationId) setReads((count) => count + 1);
+        if (
+          changed.conversationId === conversationId ||
+          (changed.conversationId === null && changed.mindId === "")
+        ) {
+          setReads((count) => count + 1);
+        }
       }),
     [conversationId],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as a run names its mode, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
+    if (activePairingId === null) {
+      setSeen({
+        pairingId: null,
+        client: null,
+        mode: null,
+        chosen: false,
+        refused: null,
+        offeredModes: NOTE_MODES,
+      });
+      return;
+    }
+    setSeen((prev) =>
+      prev.pairingId === activePairingId
+        ? prev
+        : {
+            pairingId: activePairingId,
+            client: null,
+            mode: null,
+            chosen: false,
+            refused: null,
+            offeredModes: NOTE_MODES,
+          },
+    );
     let current = true;
     core
-      .noteModels(mindId, conversationId)
+      .noteModels(mindId, conversationId, activePairingId)
       .then(({ pairingId, client, mode, chosen, refused, offeredModes }) => {
         if (current) {
           setSeen({
@@ -116,7 +145,7 @@ export function NoteModeChoice({
   const choose = (next: NoteMode | null) => {
     menu.close();
     core
-      .chooseNoteMode(mindId, conversationId, next)
+      .chooseNoteMode(mindId, conversationId, next, activePairingId)
       .then(() => setReads((count) => count + 1))
       .catch(useAppStore.getState().reportError);
   };

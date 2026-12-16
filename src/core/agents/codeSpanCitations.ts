@@ -106,6 +106,8 @@ export interface InlineScanOptions {
    * remove their escaping backslash along with the tag while leaving code untouched (#4392).
    */
   stripEscaped?: boolean;
+  /** On the conversation-files path, also catch invented `[:…]` tokens so none land as text (#4392). */
+  catchAnyShortToken?: boolean;
 }
 
 export function isEscaped(source: string, at: number): boolean {
