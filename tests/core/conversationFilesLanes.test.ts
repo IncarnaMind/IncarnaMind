@@ -11,7 +11,7 @@
  * (and _LENGTH, _SEED).
  */
 
-import { writeFile } from "node:fs/promises";
+import { appendFile, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { generate, type LaneWorld, NOTES, startLaneWorld } from "../helpers/conversationFilesLanes";
 
@@ -158,6 +158,21 @@ describe("every operation on a conversation's files runs in its lane (#4392)", (
     await world.close();
   }, 120_000);
 
+  it("a slow layout that read a Document before it was deleted never writes it back after a newer one", async () => {
+    const world = await startLaneWorld();
+    const slow = world.hold("write", 0);
+    await world.run({ kind: "type", note: 0 });
+    await slow;
+    await world.run({ kind: "deleteDocument", doc: 0 }, true);
+    await world.run({ kind: "send", note: 0 });
+    await sleep(1_500);
+    world.release("write");
+    await world.settle();
+    expect(await world.copiesOf(0)).toEqual([]);
+    await holds(world);
+    await world.close();
+  }, 120_000);
+
   it(
     `holds over ${count} seeded sequences of ${length} steps`,
     async () => {
@@ -167,6 +182,7 @@ describe("every operation on a conversation's files runs in its lane (#4392)", (
       const outcomes = new Map<string, number>();
       for (let n = 0; n < count; n += 1) {
         const seed = firstSeed + n;
+        const begun = Date.now();
         const world = await startLaneWorld({ idleMs: 400, sweepMs: 100 });
         const plan = generate(seed, length);
         for (const { step, waitTicks } of plan) {
@@ -181,7 +197,15 @@ describe("every operation on a conversation's files runs in its lane (#4392)", (
           outcomes.set(what, (outcomes.get(what) ?? 0) + times);
         }
         await world.close();
-        if (world.violations.length > 0 || left.length > 0) {
+        const failed = world.violations.length > 0 || left.length > 0;
+        if (report) {
+          const seconds = Math.round((Date.now() - begun) / 1000);
+          await appendFile(
+            `${report}.progress`,
+            `seed ${seed}: ${failed ? "FAILED" : "held"}, ${seconds} s\n`,
+          );
+        }
+        if (failed) {
           expect.fail(
             [
               `seed ${seed} failed:`,

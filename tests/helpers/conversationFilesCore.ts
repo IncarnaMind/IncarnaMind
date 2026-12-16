@@ -30,6 +30,8 @@ export interface ConversationFilesHooks {
   /** As a layout's files and its path bindings are written. */
   afterSync?: (key: string, bindings: Readonly<Record<string, { documentId: string }>>) => void;
   onEvicted?: (key: string) => void;
+  /** Set, a layout reads every Document's text first and then waits here before it writes. */
+  beforeWrite?: (key: string) => Promise<void>;
   inSync?: () => Promise<void>;
   onRun?: (request: Parameters<OwnAiRunner["run"]>[0]) => void;
   /** As the program is about to answer: a test holds the run there, or looks at the folder. */
@@ -101,13 +103,20 @@ export async function startConversationFilesCore(
         key,
         typeof renderIndex === "string" ? renderIndex : renderIndex(new Map()),
       );
-      const counted = items.map((item) => ({
+      let counted = items.map((item) => ({
         ...item,
         readContent: () => {
           counts.reads += 1;
           return item.readContent();
         },
       }));
+      if (hooks.beforeWrite) {
+        counted = counted.map((item) => {
+          const text = item.listing ? null : item.readContent();
+          return text === null ? item : { ...item, readContent: () => text };
+        });
+        await hooks.beforeWrite(key);
+      }
       const written = await base.sync(key, counted, renderIndex, dir, nowMs, bindings);
       if (written) hooks.afterSync?.(key, bindings ?? {});
       return written;

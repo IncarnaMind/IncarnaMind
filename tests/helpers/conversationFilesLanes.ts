@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID } from "../../src/core/api";
+import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import {
   type ConversationFilesHooks,
   ended,
@@ -15,7 +16,7 @@ import { createTempDataFolder } from "./core";
 export const NOTES = 10;
 const HOUR = 60 * 60 * 1000;
 
-type Hold = "layout" | "clear" | "touch" | "recorded" | "run";
+type Hold = "layout" | "write" | "clear" | "touch" | "recorded" | "run";
 
 export type LaneStep =
   | {
@@ -26,6 +27,7 @@ export type LaneStep =
   | { readonly kind: "hold"; readonly at: Hold }
   | { readonly kind: "renameDocument"; readonly doc: number; readonly name: number }
   | { readonly kind: "moveDocument"; readonly doc: number; readonly folder: number }
+  | { readonly kind: "deleteDocument"; readonly doc: number }
   | {
       readonly kind:
         | "typeAll"
@@ -71,6 +73,8 @@ export interface LaneWorld {
   settle(): Promise<void>;
   /** Folders that hold laid-out text no conversation may have now. */
   leftovers(): Promise<string[]>;
+  /** Files under the conversations folder that name Document `doc` or hold its text, the manifest aside. */
+  copiesOf(doc: number): Promise<string[]>;
   close(): Promise<void>;
   /** For fixed sequences: holds the next `at` step, of `note`'s conversation if given. */
   hold(at: Hold, note?: number): Promise<void>;
@@ -200,6 +204,7 @@ export async function startLaneWorld(
       const note = noteOfKey.get(key);
       if (note !== undefined && note !== null) layoutsOf.set(note, (layoutsOf.get(note) ?? 0) + 1);
     };
+    hooks.beforeWrite = (key) => holdAt("write", key);
     hooks.beforeClear = async (key) => {
       await holdAt("clear", key);
       bound.delete(key);
@@ -370,6 +375,11 @@ export async function startLaneWorld(
       const id = library.documentIds[step.doc] ?? "";
       fire("Document renamed", () => env.core.renameDocument(id, `Shared ${step.name}`));
     },
+    deleteDocument: (step) => {
+      if (!("doc" in step)) return;
+      const id = library.documentIds[step.doc] ?? "";
+      fire("Document deleted", () => env.core.deleteDocument(id));
+    },
     moveDocument: (step) => {
       if (!("folder" in step)) return;
       const id = library.documentIds[step.doc] ?? "";
@@ -417,6 +427,20 @@ export async function startLaneWorld(
       if (wait) await Promise.all(fired);
     },
     settle,
+    async copiesOf(doc) {
+      const name = doc % 2 === 1 ? `报告-${doc}` : `Report-${doc}`;
+      const text = doc % 2 === 1 ? `文档${doc}第1行` : `Document ${doc}, line 1:`;
+      const found: string[] = [];
+      if (!existsSync(env.conversationsDir)) return found;
+      for (const rel of await readdir(env.conversationsDir, { recursive: true })) {
+        if (basename(rel) === MANIFEST_FILE) continue;
+        const path = join(env.conversationsDir, rel);
+        if (!(await stat(path)).isFile()) continue;
+        const content = await readFile(path, "utf8");
+        if (rel.includes(name) || content.includes(name) || content.includes(text)) found.push(rel);
+      }
+      return found;
+    },
     async leftovers() {
       const left: string[] = [];
       for (const id of await readdir(env.conversationsDir)) {
@@ -487,6 +511,7 @@ const WEIGHTS: readonly [number, (note: number, at: Hold, other: number) => Lane
   [10, (_note, at) => ({ kind: "hold", at })],
   [4, (doc, _at, other) => ({ kind: "renameDocument", doc, name: other % 3 })],
   [3, (doc, _at, other) => ({ kind: "moveDocument", doc, folder: other })],
+  [1, (doc) => ({ kind: "deleteDocument", doc })],
   [6, () => ({ kind: "release" })],
 ];
 
@@ -494,7 +519,7 @@ const WEIGHTS: readonly [number, (note: number, at: Hold, other: number) => Lane
 export function generate(seed: number, length: number): { step: LaneStep; waitTicks: number }[] {
   const random = seeded(seed);
   const total = WEIGHTS.reduce((sum, [weight]) => sum + weight, 0);
-  const holds: Hold[] = ["layout", "clear", "touch"];
+  const holds: Hold[] = ["layout", "write", "clear", "touch"];
   const out: { step: LaneStep; waitTicks: number }[] = [];
   for (let i = 0; i < length; i += 1) {
     let pick = random() * total;
