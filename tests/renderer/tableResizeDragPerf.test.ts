@@ -420,8 +420,8 @@ describe("tableResizeDrag performance and geometry (#1741)", () => {
     expect(css).toContain('body[data-table-resizing="corner"]::after');
   });
 
-  // protects=bare clicks and double-clicks on column or row borders never mount body[data-table-resizing]::after on pointerdown, so mousedown/mouseup/dblclick still land on the table cell (#1741); fails_when=pointerdown mounts the viewport shield before pointermove and swallows dblclick auto-fit
-  test("pointerdown without drag movement never mounts body[data-table-resizing] on column or row borders", () => {
+  // protects=bare clicks and jittered double-clicks (< 4 px movement) on column or row borders never mount body[data-table-resizing]::after or commit a stray 1 px resize, so dblclick auto-fit still lands on the table edge (#1741); fails_when=sub-threshold movement mounts the viewport shield or commits a resize
+  test("pointerdown and sub-threshold jitter (< 4 px) never mount body[data-table-resizing] or commit a resize", () => {
     const { editor, tableEl } = createEditorInFrame([makeTable(3, [40, 140, 160])]);
     Object.defineProperty(tableEl, "rows", {
       configurable: true,
@@ -441,8 +441,8 @@ describe("tableResizeDrag performance and geometry (#1741)", () => {
       setCleanup: () => undefined,
     };
 
-    // Two clicks (double-click gesture) on column 0 edge, including a 0-px jitter pointermove.
-    for (let click = 0; click < 2; click++) {
+    // Double-click gestures with 0 px, 0.5 px, 1 px, and 3 px jitter never mount the shield or alter widths.
+    for (const jitter of [0, 0.5, 1, -1, 3, -3]) {
       startColumnOrCornerDrag(
         editor,
         "col",
@@ -453,25 +453,41 @@ describe("tableResizeDrag performance and geometry (#1741)", () => {
         noopCb,
       );
       expect(document.body.dataset.tableResizing).toBeUndefined();
-      dispatchWindowEvent("pointermove", { clientX: 140 });
+      dispatchWindowEvent("pointermove", { clientX: 140 + jitter });
       expect(document.body.dataset.tableResizing).toBeUndefined();
       dispatchWindowEvent("pointerup");
       expect(document.body.dataset.tableResizing).toBeUndefined();
+      const node = editor.state.doc.nodeAt(0);
+      expect(node && tableNodeColumnWidths(node)).toEqual([40, 140, 160]);
     }
 
-    // Two clicks (double-click gesture) on row 0 lower edge.
-    for (let click = 0; click < 2; click++) {
+    // Row border double-click gestures with < 4 px vertical jitter never mount the shield.
+    for (const jitter of [0, 0.5, 1, -3]) {
       startRowDrag(editor, tableEl, 0, 0, { clientX: 120, clientY: 120 } as PointerEvent, noopCb);
       expect(document.body.dataset.tableResizing).toBeUndefined();
-      dispatchWindowEvent("pointermove", { clientY: 120 });
+      dispatchWindowEvent("pointermove", { clientY: 120 + jitter });
       expect(document.body.dataset.tableResizing).toBeUndefined();
       dispatchWindowEvent("pointerup");
       expect(document.body.dataset.tableResizing).toBeUndefined();
     }
 
-    // Actual drag movement does mount body[data-table-resizing] and clears it on pointerup.
+    // Movement >= 4 px mounts body[data-table-resizing] and clears it on pointerup.
+    startColumnOrCornerDrag(
+      editor,
+      "col",
+      tableEl,
+      0,
+      0,
+      { clientX: 140, clientY: 100 } as PointerEvent,
+      noopCb,
+    );
+    dispatchWindowEvent("pointermove", { clientX: 144 });
+    expect(document.body.dataset.tableResizing).toBe("col");
+    dispatchWindowEvent("pointercancel");
+    expect(document.body.dataset.tableResizing).toBeUndefined();
+
     startRowDrag(editor, tableEl, 0, 0, { clientX: 120, clientY: 120 } as PointerEvent, noopCb);
-    dispatchWindowEvent("pointermove", { clientY: 150 });
+    dispatchWindowEvent("pointermove", { clientY: 124 });
     expect(document.body.dataset.tableResizing).toBe("row");
     dispatchWindowEvent("pointerup");
     expect(document.body.dataset.tableResizing).toBeUndefined();

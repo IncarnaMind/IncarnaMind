@@ -15,6 +15,9 @@ import { applyTableWidthsToDom, tableNodeColumnWidths } from "./tableView";
 
 export { type EdgeHit, findTableForDom, hitTableEdge } from "./tableResizeHit";
 
+/** Movement before a press on a border counts as a drag rather than a click or double-click. */
+const MOVE_DRAG_PX = 4;
+
 export interface TableResizeGuide {
   kind: "col" | "row" | "corner";
   dragging: boolean;
@@ -104,10 +107,10 @@ export function startColumnOrCornerDrag(
 
   const onMove = (move: PointerEvent) => {
     if (!dragStarted) {
-      if (move.clientX === startX) return;
+      if (Math.abs(move.clientX - startX) < MOVE_DRAG_PX) return;
       dragStarted = true;
-      // Mount the fixed cursor shield only once a real drag moves so bare clicks and double-clicks
-      // still deliver mousedown/mouseup/dblclick to the table cell instead of body::after (#1741).
+      // Mount the fixed cursor shield only past the drag threshold so clicks and jittered
+      // double-clicks still deliver mousedown/mouseup/dblclick to the table edge (#1741).
       document.body.dataset.tableResizing = mode;
     }
     lastClientX = move.clientX;
@@ -209,7 +212,7 @@ export function startRowDrag(
   };
   const onMove = (move: PointerEvent) => {
     if (!dragStarted) {
-      if (move.clientY === startY) return;
+      if (Math.abs(move.clientY - startY) < MOVE_DRAG_PX) return;
       dragStarted = true;
       document.body.dataset.tableResizing = "row";
     }
