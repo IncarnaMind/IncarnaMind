@@ -11,12 +11,15 @@
  * (and _LENGTH, _SEED).
  */
 
+import { writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { generate, type LaneWorld, NOTES, startLaneWorld } from "../helpers/conversationFilesLanes";
 
 const count = Number(process.env.CONVERSATION_FILES_LANES_SEQUENCES ?? 3);
 const length = Number(process.env.CONVERSATION_FILES_LANES_LENGTH ?? 30);
 const firstSeed = Number(process.env.CONVERSATION_FILES_LANES_SEED ?? 4467);
+/** Where a hunt writes its counts: the test runner keeps a passing test's console to itself. */
+const report = process.env.CONVERSATION_FILES_LANES_OUT;
 const hunting = process.env.CONVERSATION_FILES_LANES_SEQUENCES !== undefined;
 
 async function holds(world: LaneWorld) {
@@ -190,10 +193,12 @@ describe("every operation on a conversation's files runs in its lane (#4392)", (
           );
         }
       }
-      if (hunting) {
-        console.info(
-          `conversation files lanes: ${count} sequences from seed ${firstSeed}, ${steps} steps, ${sends} Sends checked, ${Math.round((Date.now() - started) / 1000)} s`,
-          Object.fromEntries(outcomes),
+      if (report) {
+        const seconds = Math.round((Date.now() - started) / 1000);
+        const summary = `${count} sequences of ${length} steps from seed ${firstSeed}: ${steps} steps, ${sends} Sends checked, ${seconds} s`;
+        await writeFile(
+          report,
+          `${summary}\n${JSON.stringify(Object.fromEntries(outcomes), null, 1)}\n`,
         );
       }
       expect(steps).toBe(count * length);
