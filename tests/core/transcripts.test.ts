@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import type { Core } from "../../src/core";
+import type { AudioCapture, AudioSink, Core } from "../../src/core";
+import { MEETING_SAMPLE_RATE } from "../../src/core/adapters";
 import { readVtt } from "../../src/core/documents/formats/vtt";
 import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
 import {
@@ -16,6 +17,8 @@ import { heldClock } from "../helpers/heldClock";
 import { recordingLog } from "../helpers/log";
 import { connectToMind } from "../helpers/mindClient";
 import {
+  fakeSeparator,
+  NO_SPEAKER_FILES,
   NO_TRANSCRIPTION_FILES,
   transcribingCore,
   transcriptFileLines,
@@ -1076,5 +1079,118 @@ describe("Pausing my microphone, in the Transcript", { timeout: 60_000 }, () => 
     expect(vtt.gaps.some((gap) => gap.reason === "interrupted" && gap.fromMs === gap.toMs)).toBe(
       true,
     );
+  });
+
+  test("the speech engine and speaker models wait until capture opens, then transcribe cleanly (#1741)", async () => {
+    const delayedCapture = () => {
+      let sink: AudioSink | null = null;
+      const capture: AudioCapture = {
+        systemAudio: true,
+        start(_request, given) {
+          sink = given;
+          return {
+            setMicrophone: () => {},
+            stop: async () => {
+              if (sink === given) sink = null;
+            },
+          };
+        },
+        openSettings: async () => {},
+      };
+      return {
+        capture,
+        sink: () => {
+          if (!sink) throw new Error("Capture has not started.");
+          return sink;
+        },
+      };
+    };
+    const tone = (ms: number): Int16Array => {
+      const samples = new Int16Array(Math.round((ms * MEETING_SAMPLE_RATE) / 1000));
+      for (let i = 0; i < samples.length; i++) {
+        samples[i] = Math.round(6000 * Math.sin((2 * Math.PI * 440 * i) / MEETING_SAMPLE_RATE));
+      }
+      return samples;
+    };
+
+    // 1. Microphone-only start: neither engine nor speaker models start while capture is still opening.
+    const speakers = await startModelServer({ "seg.onnx": 64 });
+    const micOnly = delayedCapture();
+    let engineLoads = 0;
+    const first = await transcribingCore(await createTempDataFolder(), {
+      audioCapture: micOnly.capture,
+      speakerSeparator: fakeSeparator().separator,
+      speakerModelSource: { ...NO_SPEAKER_FILES, segmentation: speakers.source },
+      engineFactory: async () => {
+        engineLoads++;
+        return createFakeSpeechEngine();
+      },
+    });
+    const meeting = await first.core.createMeeting();
+    await first.core.startMeeting({ meetingId: meeting.id, systemAudio: false });
+    await nextTurn();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(engineLoads).toBe(0);
+    expect(speakers.requests).toHaveLength(0);
+    expect((await transcriptOf(first.core, meeting.id)).state).toBe("preparing");
+
+    micOnly.sink().state("microphone", "recording");
+    await vi.waitFor(() => {
+      expect(engineLoads).toBe(1);
+      expect(speakers.requests.length).toBeGreaterThan(0);
+    });
+    for (let i = 0; i < 6; i++) {
+      first.clock.advance(500);
+      micOnly.sink().audio("microphone", tone(500), first.clock.now().getTime());
+    }
+    const live = await until(first.core, meeting.id, (transcript) => transcript.lines >= 1);
+    expect(live.state).toBe("live");
+    await first.core.stopMeeting(meeting.id);
+
+    // 2. With system audio, engine waits for both sources unless audio arrives first.
+    const both = delayedCapture();
+    let bothLoads = 0;
+    const second = await transcribingCore(await createTempDataFolder(), {
+      audioCapture: both.capture,
+      engineFactory: async () => {
+        bothLoads++;
+        return createFakeSpeechEngine();
+      },
+    });
+    const call = await second.core.createMeeting();
+    await second.core.startMeeting({ meetingId: call.id, systemAudio: true });
+    both.sink().state("microphone", "recording");
+    await nextTurn();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(bothLoads).toBe(0);
+
+    // First audio arriving while system audio is still starting starts the engine and keeps held audio.
+    for (let i = 0; i < 6; i++) {
+      second.clock.advance(500);
+      both.sink().audio("microphone", tone(500), second.clock.now().getTime());
+    }
+    await vi.waitFor(() => expect(bothLoads).toBe(1));
+    await until(second.core, call.id, (transcript) => transcript.lines >= 1);
+    await second.core.stopMeeting(call.id);
+
+    // 3. Resume with microphone paused: system audio opening starts the engine without waiting on mic.
+    const pausedMic = delayedCapture();
+    let pausedLoads = 0;
+    const third = await transcribingCore(await createTempDataFolder(), {
+      audioCapture: pausedMic.capture,
+      engineFactory: async () => {
+        pausedLoads++;
+        return createFakeSpeechEngine();
+      },
+    });
+    const pausedCall = await third.core.createMeeting();
+    await third.core.startMeeting({ meetingId: pausedCall.id, systemAudio: true });
+    await third.core.setMeetingMicrophone({ meetingId: pausedCall.id, paused: true });
+    await third.core.pauseMeeting(pausedCall.id);
+    expect(pausedLoads).toBe(0);
+    await third.core.resumeMeeting(pausedCall.id);
+    pausedMic.sink().state("system", "recording");
+    await vi.waitFor(() => expect(pausedLoads).toBe(1));
+    await third.core.stopMeeting(pausedCall.id);
   });
 });

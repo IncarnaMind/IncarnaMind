@@ -35,9 +35,32 @@ const shortFirstWords = join(root, "tests/fixtures/speech/short-first-words-zh.w
 const closeVoices = join(root, "tests/fixtures/speech/close-voices.wav");
 /** Each of the handoff test's two waits before Stop: for the Transcript's first line, then the shared one. */
 const HANDOFF_WAIT_MS = 2 * 60_000;
-// macOS runners sometimes stall microphone capture for 1.2–1.4 s at recording start (#1741);
-// 2.2 s of extra silence on top of the fixture's 0.8 s keeps the stall out of Speaker 1's words.
-const LEAD_SILENCE_MS = 2200;
+/**
+ * Extra lead silence prepended to every fixture whose opening words matter (#1741): absorbs
+ * microphone startup delays (including a planted 4 s stall) without eating into speech, while
+ * staying below the 15 s microphone-silent mark.
+ */
+const START_STALL_GUARD_MS = 7_000;
+
+/**
+ * Writes `samples` to a WAV in `folder` with `START_STALL_GUARD_MS` of lead silence (and optional
+ * trailing silence), returning its path and total duration in ms.
+ */
+async function withStartGuard(
+  folder: string,
+  name: string,
+  samples: Float32Array,
+  trailingMs = 0,
+): Promise<{ file: string; durationMs: number }> {
+  const samplesPerMs = MEETING_SAMPLE_RATE / 1000;
+  const lead = START_STALL_GUARD_MS * samplesPerMs;
+  const trail = trailingMs * samplesPerMs;
+  const padded = new Float32Array(lead + samples.length + trail);
+  padded.set(samples, lead);
+  const file = join(folder, name);
+  await writeFile(file, encodeWav(toPcm16(padded)));
+  return { file, durationMs: msOf(padded.length) };
+}
 
 /**
  * The two close voices, the second starting as the first stops or, with `overlap`, 400 ms before,
@@ -47,20 +70,50 @@ const LEAD_SILENCE_MS = 2200;
  */
 async function oneHandoff(home: string, overlap: boolean): Promise<string> {
   const samplesPerMs = MEETING_SAMPLE_RATE / 1000;
-  const leadSilence = LEAD_SILENCE_MS * samplesPerMs;
   const handoff = 7170 * samplesPerMs;
   const shift = overlap ? 400 * samplesPerMs : 0;
   const samples = monoSamples(await readFile(closeVoices), closeVoices);
-  const voices = samples.length - shift;
-  const mixed = new Float32Array(leadSilence + voices + 2 * HANDOFF_WAIT_MS * samplesPerMs);
-  mixed.set(samples.subarray(0, handoff), leadSilence);
+  const mixed = new Float32Array(samples.length - shift);
+  mixed.set(samples.subarray(0, handoff), 0);
   for (const [at, sample] of samples.subarray(handoff).entries()) {
-    const offset = leadSilence + handoff - shift + at;
+    const offset = handoff - shift + at;
     mixed[offset] = (mixed[offset] ?? 0) + sample;
   }
-  const file = join(home, overlap ? "overlapping-voices.wav" : "close-voices.wav");
-  await writeFile(file, encodeWav(toPcm16(mixed)));
+  const { file } = await withStartGuard(
+    home,
+    overlap ? "overlapping-voices.wav" : "close-voices.wav",
+    mixed,
+    2 * HANDOFF_WAIT_MS,
+  );
   return file;
+}
+
+async function audioLossNote(window: Page): Promise<string> {
+  try {
+    const lost = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const [meeting] = await core.listMeetings();
+      return (meeting?.health.events ?? []).filter((event) => event.kind === "audioLost");
+    });
+    const totalMs = lost.reduce((sum, event) => sum + event.durationMs, 0);
+    return `audioLost=${totalMs}ms ${JSON.stringify(lost)}`;
+  } catch (error) {
+    return `audioLost=unavailable (${String(error)})`;
+  }
+}
+
+/**
+ * Runs transcript assertions without failing on lost audio alone, appending any recorded audio loss
+ * to the failure message when the words or speakers do not match (#1741).
+ */
+async function withAudioLossDetail<T>(window: Page, check: () => Promise<T>): Promise<T> {
+  try {
+    return await check();
+  } catch (error) {
+    const note = await audioLossNote(window);
+    if (error instanceof Error) error.message = `${error.message}\n[${note}]`;
+    throw error;
+  }
 }
 
 /**
@@ -204,7 +257,7 @@ test.afterEach(async () => {
   // The packaged app's own log says why its engine stopped; CI keeps no data folder. Its capture
   // and transcript lines give the decoding speed and where live text fell behind (#1700).
   if (testInfo.status !== testInfo.expectedStatus && dataDir) {
-    const lines = await packagedLogLines(dataDir, /ERROR|WARN|\b(capture|transcript)\./);
+    const lines = await packagedLogLines(dataDir, /ERROR|WARN|\b(meeting|capture|transcript)\./);
     await testInfo.attach("app log", { body: lines.join("\n"), contentType: "text/plain" });
     console.log(lines.slice(-40).join("\n"));
     await attachMeetingArtifacts(dataDir, testInfo);
@@ -221,7 +274,12 @@ test("the packaged app transcribes a meeting from the microphone on this compute
   dataDir = await mkdtemp(join(tmpdir(), "incarnamind-data-"));
   folders.push(home, dataDir);
   await copyModelsIn(dataDir);
-  app = await launchPackaged(home, dataDir, { speech });
+  const { file: guardedSpeech } = await withStartGuard(
+    home,
+    "two-voices.wav",
+    monoSamples(await readFile(speech), speech),
+  );
+  app = await launchPackaged(home, dataDir, { speech: guardedSpeech });
   const window = await app.firstWindow();
   const output = join(home, "Output");
   await mkdir(output);
@@ -246,15 +304,17 @@ test("the packaged app transcribes a meeting from the microphone on this compute
     .getByTestId("meeting-transcript-line")
     .filter({ hasText: /Transcription stopped|couldn’t/ });
   const lines = window.getByTestId("transcript-lines");
-  for (const word of [/fathers/i, /nation/i, /liberty/i, /equal/i, /Thursday/i]) {
-    await expect(lines).toContainText(word, { timeout: 2 * 60_000 });
-  }
-  await expect(lines).not.toContainText(/Lindqvist|Harbor Logistics|星河科技/);
-  // The file plays again from its start, so a second line means it went on past the first.
-  await expect
-    .poll(() => lines.getByTestId("transcript-line").count(), { timeout: 2 * 60_000 })
-    .toBeGreaterThan(1);
-  await expect(stopped).toHaveCount(0);
+  await withAudioLossDetail(window, async () => {
+    for (const word of [/fathers/i, /nation/i, /liberty/i, /equal/i, /Thursday/i]) {
+      await expect(lines).toContainText(word, { timeout: 2 * 60_000 });
+    }
+    await expect(lines).not.toContainText(/Lindqvist|Harbor Logistics|星河科技/);
+    // The file plays again from its start, so a second line means it went on past the first.
+    await expect
+      .poll(() => lines.getByTestId("transcript-line").count(), { timeout: 2 * 60_000 })
+      .toBeGreaterThan(1);
+    await expect(stopped).toHaveCount(0);
+  });
   if (process.platform === "win32") await expectSpeechEngineOnTheAppsRuntime(app);
   // The capture opens no audio output: one that is slow to open held the microphone back, and
   // one that failed left the whole Meeting with nothing captured (#3248).
@@ -271,18 +331,20 @@ test("the packaged app transcribes a meeting from the microphone on this compute
   const failed = window
     .getByTestId("meeting-transcript-line")
     .filter({ hasText: "speakers couldn’t be told apart" });
-  await expect
-    .poll(
-      async () => {
-        if ((await failed.count()) > 0) return "failed";
-        const labels = await speakers.allTextContents();
-        return labels.length > 0 && labels.every((label) => /^Speaker \d+$/.test(label))
-          ? [...new Set(labels)].sort().join(", ")
-          : "waiting";
-      },
-      { timeout: 10 * 60_000 },
-    )
-    .toBe("Speaker 1, Speaker 2");
+  await withAudioLossDetail(window, async () => {
+    await expect
+      .poll(
+        async () => {
+          if ((await failed.count()) > 0) return "failed";
+          const labels = await speakers.allTextContents();
+          return labels.length > 0 && labels.every((label) => /^Speaker \d+$/.test(label))
+            ? [...new Set(labels)].sort().join(", ")
+            : "waiting";
+        },
+        { timeout: 10 * 60_000 },
+      )
+      .toBe("Speaker 1, Speaker 2");
+  });
 
   await app.close();
   app = undefined;
@@ -314,24 +376,20 @@ for (const { kind, overlap } of [
 
     const lines = window.getByTestId("transcript-line");
     const shared = lines.filter({ hasText: /created equal.*thank you/i });
-    await expect(shared.first()).toBeVisible({ timeout: HANDOFF_WAIT_MS });
-    const wordsBefore = (await shared.first().innerText()).trim();
+    const wordsBefore = await withAudioLossDetail(window, async () => {
+      await expect(shared.first()).toBeVisible({ timeout: HANDOFF_WAIT_MS });
+      return (await shared.first().innerText()).trim();
+    });
     await stopMeeting(window);
     await savedWithSpeakers(window);
-    const first = lines.filter({ hasText: /created equal/i }).first();
-    const second = lines.filter({ hasText: /Thursday morning/i }).first();
-    await expect(turnOf(first).getByTestId("transcript-speaker")).toHaveText("Speaker 1");
-    await expect(turnOf(second).getByTestId("transcript-speaker")).toHaveText("Speaker 2");
-    await expect(shared).toHaveCount(0);
-    expect([await first.innerText(), await second.innerText()].join(" ")).toBe(wordsBefore);
-    // Catch a capture startup slower than the extra silence prepended above (#1741).
-    const lostEvents = await window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const [meeting] = await core.listMeetings();
-      return (meeting?.health.events ?? []).filter((event) => event.kind === "audioLost");
+    await withAudioLossDetail(window, async () => {
+      const first = lines.filter({ hasText: /created equal/i }).first();
+      const second = lines.filter({ hasText: /Thursday morning/i }).first();
+      await expect(turnOf(first).getByTestId("transcript-speaker")).toHaveText("Speaker 1");
+      await expect(turnOf(second).getByTestId("transcript-speaker")).toHaveText("Speaker 2");
+      await expect(shared).toHaveCount(0);
+      expect([await first.innerText(), await second.innerText()].join(" ")).toBe(wordsBefore);
     });
-    const audioLostMs = lostEvents.reduce((total, event) => total + event.durationMs, 0);
-    expect(audioLostMs, JSON.stringify(lostEvents)).toBeLessThan(LEAD_SILENCE_MS);
     await copyModelsOut(dataDir);
   });
 }
@@ -346,8 +404,12 @@ test("the packaged app keeps the short first word of each Chinese line", async (
   dataDir = await mkdtemp(join(tmpdir(), "incarnamind-data-"));
   folders.push(home, dataDir);
   await copyModelsIn(dataDir);
-  const durationMs = msOf(monoSamples(await readFile(shortFirstWords), shortFirstWords).length);
-  app = await launchPackaged(home, dataDir, { speech: `${shortFirstWords}%noloop` });
+  const { file: guardedShortFirstWords, durationMs } = await withStartGuard(
+    home,
+    "short-first-words-zh.wav",
+    monoSamples(await readFile(shortFirstWords), shortFirstWords),
+  );
+  app = await launchPackaged(home, dataDir, { speech: `${guardedShortFirstWords}%noloop` });
   const window = await app.firstWindow();
 
   const sheet = await recordMicrophone(window);
@@ -374,35 +436,37 @@ test("the packaged app keeps the short first word of each Chinese line", async (
   await savedWithSpeakers(window);
 
   // A breath can put the first word in its own cue in the same speaker's paragraph (#2305).
-  await expect(async () => {
-    const paragraphs = await window
-      .getByTestId("transcript-turn")
-      .locator("p.transcript-text")
-      .evaluateAll((elements) =>
-        elements.map((paragraph) =>
-          Array.from(
-            paragraph.querySelectorAll<HTMLElement>('[data-testid="transcript-line"]'),
-            (cue) => ({
-              text: (cue.textContent ?? "").replace(/[，。,.\s]/gu, ""),
-              start: Number(cue.dataset.start),
-              end: Number(cue.dataset.end),
-            }),
+  await withAudioLossDetail(window, async () => {
+    await expect(async () => {
+      const paragraphs = await window
+        .getByTestId("transcript-turn")
+        .locator("p.transcript-text")
+        .evaluateAll((elements) =>
+          elements.map((paragraph) =>
+            Array.from(
+              paragraph.querySelectorAll<HTMLElement>('[data-testid="transcript-line"]'),
+              (cue) => ({
+                text: (cue.textContent ?? "").replace(/[，。,.\s]/gu, ""),
+                start: Number(cue.dataset.start),
+                end: Number(cue.dataset.end),
+              }),
+            ),
           ),
-        ),
+        );
+      const openings = paragraphs.flatMap((cues) =>
+        cues.flatMap((cue, index) => {
+          const before = cues[index - 1];
+          // The recorded pause is 400 ms. Allow for the detector's cue boundaries, within one breath.
+          const joined =
+            before && /^[对行是]$/u.test(before.text) && cue.start - before.end <= 800
+              ? before.text + cue.text
+              : cue.text;
+          return joined.match(/^[对行是]?(?:总价|周五|合同)/u) ?? [];
+        }),
       );
-    const openings = paragraphs.flatMap((cues) =>
-      cues.flatMap((cue, index) => {
-        const before = cues[index - 1];
-        // The recorded pause is 400 ms. Allow for the detector's cue boundaries, within one breath.
-        const joined =
-          before && /^[对行是]$/u.test(before.text) && cue.start - before.end <= 800
-            ? before.text + cue.text
-            : cue.text;
-        return joined.match(/^[对行是]?(?:总价|周五|合同)/u) ?? [];
-      }),
-    );
-    expect(openings, JSON.stringify(paragraphs)).toEqual(["对总价", "行周五", "是合同"]);
-  }).toPass({ timeout: 5000 });
+      expect(openings, JSON.stringify(paragraphs)).toEqual(["对总价", "行周五", "是合同"]);
+    }).toPass({ timeout: 5000 });
+  });
 
   await app.close();
   app = undefined;

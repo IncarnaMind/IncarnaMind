@@ -41,15 +41,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  isTheirs,
-  numberedVoice,
-  SPEAKER_ME,
-  SPEAKER_THEM,
-  SPEAKER_UNKNOWN,
-} from "../../shared/speakers";
+import { isTheirs, numberedVoice, SPEAKER_ME, SPEAKER_THEM } from "../../shared/speakers";
 import { alignWords } from "../../shared/wordTimes";
 import type {
   CloudLoss,
@@ -91,6 +84,22 @@ import { addRange, type Range } from "./ranges";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio, type Tracks } from "./tracks";
+import {
+  EngineError,
+  type Finishing,
+  type Heard,
+  type LiveStream,
+  messageOf,
+  msOf,
+  NO_WORDS,
+  type Reading,
+  SAMPLE_RATE_MS,
+  type Saved,
+  SOURCES,
+  samplesOf,
+  speakerOf,
+  streamName,
+} from "./transcriptHelpers";
 import type { MeetingWords } from "./words";
 
 /** Live text this far behind the audio has fallen behind. */
@@ -122,50 +131,6 @@ const PARTIAL_EVERY_MS = 250;
 /** Cloud audio is counted against the cap this much ahead of what is sent, so the cap is never passed. */
 const COUNTED_AHEAD_MS = 10_000;
 
-const SAMPLE_RATE_MS = 16;
-const WAV_HEADER_BYTES = 44;
-
-/** What is kept in "<meeting>.json". */
-interface Saved {
-  documentId: string | null;
-  /** How far live text got, in the Meeting's time: everything before has its final text. */
-  doneMs: number;
-  /** Stretches to transcribe once the Meeting stops. */
-  pending: Range[];
-  savedPath: string | null;
-  /** Stopped with nothing transcribed. */
-  empty?: boolean;
-  /** The number each speaker a cloud service told apart has, by stream and its own label. */
-  voices?: Record<string, number>;
-  /** The speaker pass (#138): it runs after the save, again after a quit cut it short. */
-  speakers?: "due" | "done" | "failed";
-  /**
-   * The computer's sound has had sound in it: it is being recorded, so the microphone is the
-   * User's alone. Until then a macOS that isn't allowing it can't be told from a quiet call.
-   */
-  callHeard?: boolean;
-}
-
-interface LiveStream {
-  stream: string;
-  baseMs: number;
-  doneMs: number;
-  heardMs: number;
-  /** A cloud stream's audio held in the core until its connection opens; absent once it has. */
-  waiting?: Int16Array[];
-  replay?: SonioxReplay;
-  separateAfterStop?: boolean;
-  retryTimeout?: ReturnType<typeof setTimeout>;
-}
-
-interface Finishing {
-  stream: string;
-  reading: Reading;
-  /** Settles once its last lines are in, or it is dropped. */
-  done: Promise<void>;
-  drop(): void;
-}
-
 interface Live {
   stream: string;
   engine: "local" | CloudTranscriptionRoute;
@@ -173,6 +138,8 @@ interface Live {
   cloud: { stream: CloudStream; meter: CloudAudioMeter; aheadMs: number; openMs: number } | null;
   /** Where to transcribe is being worked out: the audio waits meanwhile. */
   choosing: boolean;
+  /** Capture is still opening: the engine waits to load until it is open (#1741). */
+  waitingForCapture: boolean;
   tracks: Tracks;
   /** The streams opened, each with its source's first audio: the computer's sound may come later, or never. */
   streams: Partial<Record<AudioSource, LiveStream>>;
@@ -203,24 +170,6 @@ interface Live {
    */
   backlogEnd: number;
   callSound(): boolean;
-}
-
-interface Reading {
-  baseMs: number;
-  source: AudioSource;
-  speaker(): string | null;
-  separateAfterStop?: boolean;
-  doneMs?: number;
-  /** A cloud stream lost before its last lines came. */
-  lost?: boolean;
-}
-
-interface Heard {
-  startMs: number;
-  endMs: number;
-  text: string;
-  id: number | null;
-  speaker: string | null;
 }
 
 interface State extends Saved {
@@ -344,36 +293,8 @@ export interface TranscriptsOptions {
   log: Logger;
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-const NO_WORDS: MeetingWords = { sent: [], here: [], parts: [] };
-
-const SOURCES: readonly AudioSource[] = ["microphone", "system"];
-
-const streamName = (prefix: string, source: AudioSource, generation = 0) =>
-  generation === 0 ? `${prefix}:${source}` : `${prefix}:${source}:${generation}`;
-
-/** Who a line is said by, as it comes: in a voice memo, no one is named. */
-const speakerOf = (source: AudioSource, callSound: boolean, memo: boolean): string | null =>
-  memo ? null : source === "system" ? SPEAKER_THEM : callSound ? SPEAKER_ME : SPEAKER_UNKNOWN;
-
-const msOf = (chunks: readonly Int16Array[]) =>
-  chunks.reduce((sum, samples) => sum + samples.length / SAMPLE_RATE_MS, 0);
-
 /** Why live audio leaves a cloud service: as `CloudLoss`, or a gate, or "renew", to open again on a new key. */
 type Leaving = "dropped" | "refused" | "credit" | "cap" | "user" | "local-mode" | "moved" | "renew";
-
-/** The engine couldn't start, or stopped, while what was left was being transcribed. */
-class EngineError extends Error {}
-
-/** A part's samples, from our own WAV files. */
-async function samplesOf(part: AudioPart): Promise<Int16Array> {
-  const bytes = await readFile(part.path);
-  const body = bytes.subarray(WAV_HEADER_BYTES);
-  const copy = new Uint8Array(body.byteLength - (body.byteLength % 2));
-  copy.set(body.subarray(0, copy.byteLength));
-  return new Int16Array(copy.buffer);
-}
 
 export function createTranscripts(options: TranscriptsOptions) {
   const { transcriber, model, documents, health, log, timers } = options;
@@ -1149,7 +1070,14 @@ export function createTranscripts(options: TranscriptsOptions) {
   /** Starts the engine for the live stream, once the model is downloaded; the audio waits meanwhile. */
   function startEngine(state: State): void {
     const live = state.live;
-    if (!live || live.started || live.choosing || live.pendingFrom !== null) return;
+    if (
+      !live ||
+      live.started ||
+      live.choosing ||
+      live.waitingForCapture ||
+      live.pendingFrom !== null
+    )
+      return;
     if (live.engine !== "local") {
       startCloud(state, live);
       return;
@@ -1995,7 +1923,8 @@ export function createTranscripts(options: TranscriptsOptions) {
 
     /**
      * Audio starts being captured, at `offsetMs` in the Meeting's time. `callSound` says,
-     * whenever asked, whether the computer's sound is being recorded.
+     * whenever asked, whether the computer's sound is being recorded. The engine waits for
+     * `captureReady` so loading its models never competes with opening capture (#1741).
      */
     begin(meetingId: string, offsetMs: number, callSound: () => boolean): void {
       const state = load(meetingId);
@@ -2004,7 +1933,8 @@ export function createTranscripts(options: TranscriptsOptions) {
         stream: `${meetingId}:${++streams}`,
         engine: "local",
         cloud: null,
-        choosing: options.cloud !== undefined,
+        choosing: false,
+        waitingForCapture: true,
         tracks: createTracks(offsetMs),
         streams: {},
         microphoneStreams: 0,
@@ -2024,9 +1954,21 @@ export function createTranscripts(options: TranscriptsOptions) {
       state.fellBack = null;
       state.problem = state.problem?.kind === "engine" ? state.problem : null;
       state.state = "preparing";
+    },
+
+    /** Capture is open: start the speech engine and speaker model preparation now (#1741). */
+    captureReady(meetingId: string): void {
+      const state = states.get(meetingId);
+      const live = state?.live;
+      if (!state || !live?.waitingForCapture) return;
+      live.waitingForCapture = false;
       options.speakers?.prepare();
-      if (options.cloud) choose(state, live, options.cloud);
-      else startEngine(state);
+      if (options.cloud) {
+        live.choosing = true;
+        choose(state, live, options.cloud);
+      } else {
+        startEngine(state);
+      }
       options.changed();
     },
 

@@ -45,13 +45,11 @@ function samplesOf(value: unknown): Int16Array | null {
   return new Int16Array(bytes.buffer);
 }
 
-/** On macOS, asks for the microphone if the User hasn't been asked: true if it may be used. */
-async function microphoneAllowed(): Promise<boolean> {
-  if (process.platform !== "darwin") return true;
+/** On macOS, whether the microphone is already allowed, needs a prompt, or is denied. */
+function microphoneAccessStatus(): "granted" | "not-determined" | "denied" {
+  if (process.platform !== "darwin") return "granted";
   const status = systemPreferences.getMediaAccessStatus("microphone");
-  if (status === "granted") return true;
-  if (status === "not-determined") return systemPreferences.askForMediaAccess("microphone");
-  return false;
+  return status === "granted" || status === "not-determined" ? status : "denied";
 }
 
 export function createElectronAudioCapture(windows: CaptureWindows, log: Logger): AudioCapture {
@@ -109,14 +107,15 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
       });
 
       const begin = async () => {
+        const status = microphoneAccessStatus();
         // While the system's prompt is open nothing is captured, so the Meeting says it waits.
-        if (
-          process.platform === "darwin" &&
-          systemPreferences.getMediaAccessStatus("microphone") === "not-determined"
-        ) {
-          sink.state("microphone", "waiting");
-        }
-        const microphone = await microphoneAllowed();
+        if (status === "not-determined") sink.state("microphone", "waiting");
+        const microphone =
+          status === "granted"
+            ? true
+            : status === "not-determined"
+              ? await systemPreferences.askForMediaAccess("microphone")
+              : false;
         if (!microphone) sink.state("microphone", "denied");
         await use.loaded;
         if (contents.isDestroyed()) return;

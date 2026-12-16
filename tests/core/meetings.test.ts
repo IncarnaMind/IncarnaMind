@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { Core, Embedder, Meeting } from "../../src/core";
+import { type Core, DATABASE_FILE, type Embedder, type Meeting } from "../../src/core";
 import { MEETING_AUDIO_KEPT_MS, type Settings } from "../../src/core/api";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
@@ -1151,6 +1152,59 @@ describe("What a Meeting needs", () => {
     });
     expect((await core.startMeeting({ meetingId: id })).status).toBe("recording");
     core.close();
+  });
+
+  test("first recording launches capture before committing meeting and notice together, rolling both back on failure (#1741)", async () => {
+    const dataDir = await createTempDataFolder();
+    const working = createFakeCapture();
+    let refusals = 1;
+    let statusDuringCaptureStart: string | undefined;
+    let settingsEventsDuringCaptureStart = -1;
+    const told: Settings[] = [];
+    let reader: DatabaseSync | null = null;
+    const core = startCore(dataDir, {
+      audioCapture: {
+        systemAudio: working.systemAudio,
+        openSettings: (source) => working.openSettings(source),
+        start: (request, sink) => {
+          const row = reader?.prepare("SELECT status FROM meetings WHERE id = ?").get(id) as
+            | { status: string }
+            | undefined;
+          statusDuringCaptureStart = row?.status;
+          settingsEventsDuringCaptureStart = told.length;
+          if (refusals-- > 0) throw new Error("The audio device went away.");
+          return working.start(request, sink);
+        },
+      },
+    });
+    reader = new DatabaseSync(join(dataDir, DATABASE_FILE), { readOnly: true });
+    core.on("settings.changed", (settings) => told.push(settings));
+    const { id } = await core.createMeeting();
+    expect((await core.getSettings()).device.meetingNoticeAccepted).toBe(false);
+
+    try {
+      await expect(core.startMeeting({ meetingId: id })).rejects.toThrow(
+        "The audio device went away.",
+      );
+      expect(statusDuringCaptureStart).toBe("ready");
+      expect((await meetingOf(core, id)).status).toBe("ready");
+      expect((await core.getSettings()).device.meetingNoticeAccepted).toBe(false);
+      expect(told).toEqual([]);
+
+      await core.startMeeting({ meetingId: id });
+      expect(statusDuringCaptureStart).toBe("ready");
+      expect(settingsEventsDuringCaptureStart).toBe(0);
+      expect((await core.getSettings()).device.meetingNoticeAccepted).toBe(true);
+      expect(told).toHaveLength(1);
+      expect(told[0]?.device.meetingNoticeAccepted).toBe(true);
+      const committed = reader.prepare("SELECT status FROM meetings WHERE id = ?").get(id) as
+        | { status: string }
+        | undefined;
+      expect(committed?.status).toBe("recording");
+    } finally {
+      reader.close();
+      core.close();
+    }
   });
 
   test("one Meeting records at a time", async () => {

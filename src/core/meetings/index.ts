@@ -90,6 +90,13 @@ import {
 import { type CandidateReviewScope, candidateReviewUnavailable } from "./candidateReviewLifecycle";
 import type { CaptureHealthRecords } from "./health";
 import type { StoredMeetingSummary } from "./liveSummary";
+import {
+  captureSettled,
+  saveProblemOf,
+  storedFillOf,
+  storedSummaryOf,
+  summaryGoingOn,
+} from "./meetingHelpers";
 import type { StoredMeetingFill } from "./ownAiTemplate";
 import type { SharedScreens } from "./screens";
 import {
@@ -175,27 +182,6 @@ const COLUMNS =
 /** A Meeting's fill as stored: as the API has it, and the ids of the Blocks it added, for Undo. */
 export type StoredFill = StoredMeetingFill;
 
-function storedSummaryOf(row: Pick<MeetingRow, "summary">): StoredSummaryWithReview | null {
-  return row.summary ? (JSON.parse(row.summary) as StoredSummaryWithReview) : null;
-}
-
-/** A summary finished at Stop goes on with the lines that come when the Meeting records again. */
-function summaryGoingOn(row: Pick<MeetingRow, "summary">): Pick<MeetingRow, "summary"> | null {
-  const stored = storedSummaryOf(row);
-  if (stored?.summary.state !== "ready") return null;
-  const state = stored.summary.text ? "updating" : "preparing";
-  return { summary: JSON.stringify({ ...stored, summary: { ...stored.summary, state } }) };
-}
-
-function storedFillOf(row: Pick<MeetingRow, "fill">): StoredFill | null {
-  if (row.fill === null) return null;
-  try {
-    return JSON.parse(row.fill) as StoredFill;
-  } catch {
-    return null;
-  }
-}
-
 /** One source's samples since its run began: what is saved, and what waits to fill a part. */
 interface Run {
   /** Where the run starts, in the Meeting's time. */
@@ -230,6 +216,8 @@ interface Live {
   /** Some sound has come from the computer's sound: without it, a macOS that isn't allowing it can't be told from a quiet call. */
   systemSignal: boolean;
   saveError: MeetingSaveProblem | null;
+  /** True while `begin` runs inside the start transaction: defer broadcasts and engine load until commit. */
+  starting: boolean;
   /** The loudest each source has been since the level was last told, and when that was. */
   levels: Record<AudioSource, number>;
   levelAt: number;
@@ -247,7 +235,7 @@ export interface MeetingsOptions {
    * A recording started: Meetings are in use on this device, which the offers to take notes wait
    * for (`offerAllowed`). It turns nothing on.
    */
-  recorded(): void;
+  recorded(): (() => void) | undefined;
   /** The "What is recorded" choice in Settings. */
   systemAudioByDefault(): boolean;
   /** "Keep a meeting's audio" in Settings (#687): a Meeting that starts then keeps its audio. */
@@ -276,13 +264,6 @@ export type Meetings = ReturnType<typeof createMeetings>;
 export interface RestoredMeeting {
   meetingId: string;
   deletedAt: string;
-}
-
-/** Why a part couldn't be saved, from the error's code. */
-function saveProblemOf(code: string): MeetingSaveProblem {
-  if (code === "ENOSPC" || code === "EDQUOT") return "full";
-  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "denied";
-  return "error";
 }
 
 export const isMemo = (db: Database, meetingId: string): boolean =>
@@ -702,6 +683,7 @@ export function createMeetings(options: MeetingsOptions) {
         ? "silent"
         : "recording",
     );
+    if (!current.starting) transcripts?.captureReady(current.meetingId);
   }
 
   /** Where a source's audio has been due since, when what comes at `atMs` is late for it. */
@@ -774,7 +756,15 @@ export function createMeetings(options: MeetingsOptions) {
     if (current.sources[source] === state) return;
     current.sources[source] = state;
     log.info("meeting.source", { meetingId: current.meetingId, source, state });
-    changed();
+    if (!current.starting) changed();
+  }
+
+  function finishStart(meetingId: string): void {
+    if (live?.meetingId !== meetingId) return;
+    live.starting = false;
+    if (captureSettled(live.sources, microphonePausedAt.has(meetingId)) || live.runs.size > 0) {
+      transcripts?.captureReady(meetingId);
+    }
   }
 
   function heardState(current: Live, source: AudioSource, state: CaptureState): void {
@@ -803,6 +793,12 @@ export function createMeetings(options: MeetingsOptions) {
       }
     }
     setSource(current, source, state);
+    if (
+      !current.starting &&
+      captureSettled(current.sources, microphonePausedAt.has(current.meetingId))
+    ) {
+      transcripts?.captureReady(current.meetingId);
+    }
   }
 
   /** Starts capturing a Meeting's audio, in a stretch that begins now. */
@@ -826,6 +822,7 @@ export function createMeetings(options: MeetingsOptions) {
       micSilent: 0,
       systemSignal: false,
       saveError: null,
+      starting: true,
       levels: { microphone: 0, system: 0 },
       levelAt: 0,
     };
@@ -1184,31 +1181,30 @@ export function createMeetings(options: MeetingsOptions) {
   }
 
   function record(row: MeetingRow, system: boolean): Meeting {
+    let notifyRecorded: (() => void) | undefined;
     const at = now();
     const period: Period = { start: at, offsetMs: 0, durationMs: null, endedBy: null };
-    save(row.id, {
-      status: "recording",
-      system_audio: system ? 1 : 0,
-      periods: JSON.stringify([period]),
-      started_at: at,
-      // As the setting is when it starts: Settings › Meetings said so before it started.
-      ...(options.keepAudioByDefault() && { audio_kept_at: at }),
-    });
     try {
-      begin(rowOf(row.id), period);
-    } catch (error) {
-      // Not started: it waits to start again, as it was.
-      save(row.id, {
-        status: row.status,
-        system_audio: row.system_audio,
-        periods: row.periods,
-        started_at: row.started_at,
-        audio_kept_at: row.audio_kept_at,
+      // One transaction keeps start and notice persistence to a single sync and lets capture launch in parallel (#1741).
+      db.transaction(() => {
+        save(row.id, {
+          status: "recording",
+          system_audio: system ? 1 : 0,
+          periods: JSON.stringify([period]),
+          started_at: at,
+          // As the setting is when it starts: Settings › Meetings said so before it started.
+          ...(options.keepAudioByDefault() && { audio_kept_at: at }),
+        });
+        notifyRecorded = options.recorded() ?? undefined;
+        begin(rowOf(row.id), period);
       });
+    } catch (error) {
+      if (live?.meetingId === row.id) end(live);
       changed();
       throw error;
     }
-    options.recorded();
+    notifyRecorded?.();
+    finishStart(row.id);
     log.info("meeting.started", { meetingId: row.id, kind: row.kind, systemAudio: system });
     changed();
     return toMeeting(rowOf(row.id));
@@ -1350,32 +1346,28 @@ export function createMeetings(options: MeetingsOptions) {
         endedBy: null,
       };
       const before = rowOf(row.id);
-      save(row.id, {
-        status: "recording",
-        paused_by: null,
-        periods: JSON.stringify([...periods, period]),
-        audio_expires_at: null,
-        ...(stopped && { stopped_at: null, ...summaryGoingOn(row) }),
-      });
       try {
-        begin(rowOf(row.id), period);
+        db.transaction(() => {
+          save(row.id, {
+            status: "recording",
+            paused_by: null,
+            periods: JSON.stringify([...periods, period]),
+            audio_expires_at: null,
+            ...(stopped && { stopped_at: null, ...summaryGoingOn(row) }),
+          });
+          begin(rowOf(row.id), period);
+        });
       } catch (error) {
+        if (live?.meetingId === row.id) end(live);
         // The capture couldn't start: the Meeting is as it was, its audio and lines kept, and a
         // stopped one's Transcript, opened again for the lines that didn't come, is saved as Stop
         // saves it.
-        save(row.id, {
-          status: before.status,
-          paused_by: before.paused_by,
-          periods: before.periods,
-          audio_expires_at: before.audio_expires_at,
-          stopped_at: before.stopped_at,
-          summary: before.summary,
-        });
         if (stopped) transcripts?.stop(row.id);
         log.error("meeting.resumeFailed", { meetingId: row.id, code: errorCodeOf(error) });
         changed();
         throw error;
       }
+      finishStart(row.id);
       if (before.paused_by === "interrupted")
         transcripts?.markInterruption(row.id, period.offsetMs, "interrupted");
       log.info("meeting.resumed", { meetingId: row.id, afterStop: stopped });
