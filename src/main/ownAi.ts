@@ -123,7 +123,6 @@ import {
   LOWEST_CLAUDE_CODE,
   prewarmOpenCodeStatus,
   readValidPersistedCheck,
-  writePersistedCheck,
 } from "./ownAiPersistedPreflight";
 import {
   createCustomAcpController,
@@ -1339,6 +1338,10 @@ export function createOwnAi({
   const openCodeVersionCheck = createDeduplicatedOpenCodeVersion();
   const keptPasses = createKeptPassRegistry({
     persistedStore: () => persistedStore,
+    appVersion: () => currentAppVersion,
+    binaryStatId: (p) => binaryStatId(p),
+    launchEnvKey: (c) => launchEnvKey(c),
+    preflight,
     onVerified: (client, pending, verifiedVersion) => {
       if (client === "opencode" && pending.binaryStatId !== undefined) {
         opencodeVersionId = pending.binaryStatId;
@@ -1764,18 +1767,7 @@ export function createOwnAi({
         });
         if (prewarmedStatus !== null) return prewarmedStatus;
       } else if (keptCheck !== null && snap.kind === "found") {
-        // Never publish ready into `preflight` until one `initialize` verifies the live version in
-        // this app session (#4213).
-        const { path, fingerprint } = snap;
-        const statId = client === "opencode" ? await binaryStatId(path) : undefined;
-        keptPasses.set(client, {
-          version: keptCheck.version,
-          fingerprint,
-          path,
-          ...(statId !== undefined && { binaryStatId: statId }),
-        });
-        await preflight.resolvePath(client, async () => path);
-        return { kind: "ready", fromKeptPreflight: true };
+        return keptPasses.stageKept(client, keptCheck.version, snap);
       }
       const resolvedPath = snap.kind === "found" ? snap.path : null;
       let watchedKeyAdded = false;
@@ -1832,26 +1824,12 @@ export function createOwnAi({
         result.kind === "ready" &&
         (client !== "custom-acp" || customAcp.gen() === snap.customGen)
       ) {
-        const snapPath = snap.path;
-        let fingerprint = snap.fingerprint;
-        if (watchedKeyAdded) {
-          const [envKey, statId] = await Promise.all([
-            launchEnvKey(client),
-            binaryStatId(snapPath),
-          ]);
-          if (statId !== null) fingerprint = `${envKey}\u0000${snapPath}\u0000${statId}`;
-        }
-        preflight.rememberFingerprint(client, fingerprint);
-        await preflight.resolvePath(client, async () => snapPath);
-        if (client !== "codex" || !codexCustomProvider) {
-          writePersistedCheck(
-            persistedStore,
-            client,
-            fingerprint,
-            currentAppVersion,
-            preflight.versionOf(client) ?? "",
-          );
-        }
+        await keptPasses.commitChecked(
+          client,
+          snap,
+          watchedKeyAdded,
+          client === "codex" && codexCustomProvider,
+        );
       }
       return result;
     },

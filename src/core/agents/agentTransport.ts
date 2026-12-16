@@ -181,3 +181,39 @@ export function observeAgentTransport(
     },
   };
 }
+
+/** Builds a `ServedConnection` handle closing the wire first so nothing writes back to a dead socket. */
+export function buildServedConnection(
+  transport: { close(): Promise<void> },
+  socket: { destroy(): unknown },
+  handle: { close(): Promise<void> },
+  onModelChanged: (ready: boolean) => void,
+): { close(): Promise<void>; modelChanged(ready: boolean): void } {
+  return {
+    close: async () => {
+      await transport.close();
+      socket.destroy();
+      await handle.close().catch(() => undefined);
+    },
+    modelChanged: onModelChanged,
+  };
+}
+
+/** Wraps `raw` with `observeAgentTransport` when `grant` is present, forwarding the bound connection. */
+export function transportForGrant(
+  raw: StdioServerTransport,
+  grant: string | undefined,
+  toolsListed:
+    | ((
+        grant: string,
+        outcome: AgentToolsListOutcome,
+        connection?: { close(): Promise<void>; modelChanged(ready: boolean): void },
+      ) => void)
+    | undefined,
+  connectionOf: () => { close(): Promise<void>; modelChanged(ready: boolean): void } | undefined,
+  trace: (() => RequestTrace | undefined) | undefined,
+) {
+  return grant !== undefined
+    ? observeAgentTransport(raw, (outcome) => toolsListed?.(grant, outcome, connectionOf()), trace)
+    : raw;
+}

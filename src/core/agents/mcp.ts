@@ -44,7 +44,11 @@ import {
   MAX_CHANGE_CHARS,
   MAX_DRAFT_CHARS,
 } from "./access";
-import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
+import {
+  type AgentToolsListOutcome,
+  buildServedConnection,
+  transportForGrant,
+} from "./agentTransport";
 import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import {
   installWithheldToolDispatch,
@@ -1528,7 +1532,11 @@ export function serveConnection(
       hostedStandingRefused?: boolean,
     ): void;
     /** Called after a grant connection finishes answering `tools/list` or `server/discover` (#3966, #4049). */
-    toolsListed?(grant: string, outcome: AgentToolsListOutcome, connection?: ServedConnection): void;
+    toolsListed?(
+      grant: string,
+      outcome: AgentToolsListOutcome,
+      connection?: ServedConnection,
+    ): void;
     reportError(error: unknown): void;
     oversized?: OversizedResult;
     handshakeTimeoutMs?: number;
@@ -1567,17 +1575,14 @@ export function serveConnection(
         let modelNow = ready;
         let heard = false;
         let current: AgentServer | null = null;
-        const rawTransport = new StdioServerTransport(input, socket);
-        const grantKey = opened.grant;
         let served: ServedConnection | undefined;
-        const transport =
-          grantKey !== undefined
-            ? observeAgentTransport(
-                rawTransport,
-                (outcome) => options.toolsListed?.(grantKey, outcome, served),
-                opened.access.requestTrace,
-              )
-            : rawTransport;
+        const transport = transportForGrant(
+          new StdioServerTransport(input, socket),
+          opened.grant,
+          options.toolsListed,
+          () => served,
+          opened.access.requestTrace,
+        );
         const handle = serveStdio(
           () => {
             current = createAgentServer(
@@ -1595,21 +1600,11 @@ export function serveConnection(
               options.reportError(new Error(`An agent's connection failed (${error.name}).`)),
           },
         );
-        served = {
-          close: async () => {
-            // The wire first, as when the agent goes away: nothing more reaches the core, and
-            // the SDK writes nothing back, such as the end of a Tool-list subscription, which a
-            // destroyed socket would never settle.
-            await transport.close();
-            socket.destroy();
-            await handle.close().catch(() => undefined);
-          },
-          modelChanged: (now) => {
-            heard = true;
-            modelNow = now;
-            current?.modelChanged(now);
-          },
-        };
+        served = buildServedConnection(transport, socket, handle, (now) => {
+          heard = true;
+          modelNow = now;
+          current?.modelChanged(now);
+        });
         socket.resume();
         options.paired(
           opened.pairingId,
