@@ -1,7 +1,8 @@
 /**
  * Starting a new Note conversation and reopening the app must reopen that newest conversation
  * rather than an earlier one (#1741): core keeps the newest turn order deterministic even on tied
- * timestamps, and persists the active conversation per pairing in SQLite atomically with each turn.
+ * timestamps, and persists the active conversation per pairing in SQLite only when a window
+ * selects or starts a conversation (never overwriting it when another turn is stored).
  */
 import { describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
@@ -124,15 +125,38 @@ describe("Note conversation reopen ordering (#1741)", () => {
     expect((await reopened.noteConversations()).map((each) => each.id)).toEqual([...ids].reverse());
   });
 
-  // protects=core commits the active Note conversation per pairing in SQLite atomically with each turn, keeps explicit History picks and blank New conversation across close/reopen, clears on active delete, and drops on disconnect (#1741); fails_when=active conversation is lost on restart, overwritten by deleting a non-active conversation, or left dangling after delete/disconnect
-  it("persists active conversation per pairing in SQLite across restart, switch, blank, delete, and disconnect", async () => {
+  // protects=core persists the active Note conversation per pairing only via selectNoteConversation (never overwriting it when turns are stored into another conversation), keeps explicit picks and blank New conversation across close/reopen, clears on active delete, and drops on disconnect (#1741); fails_when=insertTurn overwrites the saved pointer, or active selection is lost on restart or left dangling after delete/disconnect
+  it("persists active conversation per pairing only on explicit selection and never overwrites it on stored turns (#1741)", async () => {
     const dataDir = await createTempDataFolder();
     let tick = Date.parse("2026-12-15T14:49:35.000Z");
     const now = () => {
       tick += 1_000;
       return new Date(tick);
     };
-    const runner = instantRunner();
+    let holdNextRun = false;
+    let enteredRun: () => void = () => undefined;
+    let releaseRun: () => void = () => undefined;
+    let runEntered = new Promise<void>((resolve) => {
+      enteredRun = resolve;
+    });
+    let runGate = new Promise<void>((resolve) => {
+      releaseRun = resolve;
+    });
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: (client: string) => client === "claude-code",
+      purge: async () => true,
+      async run(request) {
+        request.started?.();
+        if (holdNextRun) {
+          holdNextRun = false;
+          enteredRun();
+          await runGate;
+        }
+        return { kind: "finished", reply: `Reply to: ${request.prompt.slice(-40)}` };
+      },
+    };
 
     const core1 = startCore(dataDir, { ownAi: runner, now, agents: testAgents(dataDir) });
     const folder = await core1.createLibraryGroup({ name: "Harbour", description: "" });
@@ -147,7 +171,7 @@ describe("Note conversation reopen ordering (#1741)", () => {
     await core1.allowDataFlow("agents", `agent:${pairing.id}`);
     await core1.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
 
-    // First conversation with two turns.
+    // Storing turns alone does not write a saved active pointer.
     const first = await askAndLand(core1, {
       mindId: mind.id,
       words: "What does the harbour plan add?",
@@ -159,7 +183,7 @@ describe("Note conversation reopen ordering (#1741)", () => {
       pairingId: pairing.id,
       conversationId: first.conversationId,
     });
-    expect((await core1.noteActiveConversations())[pairing.id]).toBe(first.conversationId);
+    expect(await core1.noteActiveConversations()).toEqual({});
 
     // Explicit New conversation persists null across restart before any request is sent.
     await core1.selectNoteConversation(pairing.id, null);
@@ -168,8 +192,7 @@ describe("Note conversation reopen ordering (#1741)", () => {
     const core2 = startCore(dataDir, { ownAi: runner, now, agents: testAgents(dataDir) });
     expect(await core2.noteActiveConversations()).toEqual({ [pairing.id]: null });
 
-    // Sending in a new conversation commits Conv 2 as active atomically with the turn, with no
-    // separate selectNoteConversation call required before exit.
+    // Starting a new conversation and selecting it from the window persists Conv 2 across restart.
     const second = await askAndLand(core2, {
       mindId: mind.id,
       words: "And when does it open?",
@@ -177,7 +200,35 @@ describe("Note conversation reopen ordering (#1741)", () => {
       conversationId: null,
     });
     expect(second.conversationId).not.toBe(first.conversationId);
+    await core2.selectNoteConversation(pairing.id, second.conversationId);
+
+    // While Conv 2 (B) is selected, starting a request in Conv 1 (A) and queuing a follow-up turn
+    // into running Conv 1 (A) must NOT overwrite the saved pointer to B.
+    runEntered = new Promise<void>((resolve) => {
+      enteredRun = resolve;
+    });
+    runGate = new Promise<void>((resolve) => {
+      releaseRun = resolve;
+    });
+    holdNextRun = true;
+    const runningInA = await core2.askInNote({
+      mindId: mind.id,
+      words: "Run in A while window shows B",
+      pairingId: pairing.id,
+      conversationId: first.conversationId,
+    });
+    expect(runningInA.kind).toBe("started");
+    await runEntered;
+    const queuedInA = await core2.askInNote({
+      mindId: mind.id,
+      words: "Follow-up stored into running A",
+      pairingId: pairing.id,
+      conversationId: first.conversationId,
+    });
+    expect(queuedInA.kind).toBe("sent");
+    expect((await core2.noteActiveConversations())[pairing.id]).toBe(second.conversationId);
     core2.close();
+    releaseRun();
 
     const core3 = startCore(dataDir, { ownAi: runner, now, agents: testAgents(dataDir) });
     expect((await core3.noteActiveConversations())[pairing.id]).toBe(second.conversationId);
@@ -204,5 +255,6 @@ describe("Note conversation reopen ordering (#1741)", () => {
 
     const core6 = startCore(dataDir, { ownAi: runner, now, agents: testAgents(dataDir) });
     expect(await core6.noteActiveConversations()).toEqual({});
+    core6.close();
   });
 });

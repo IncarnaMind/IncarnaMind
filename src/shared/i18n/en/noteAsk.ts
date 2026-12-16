@@ -250,6 +250,7 @@ export const messages = {
   "noteAsk.showInNotes": "Show in notes",
   "noteAsk.signIn": "Sign in",
   "noteAsk.stop": "Stop",
+  "noteAsk.stopping": "Stopping…",
   "noteAsk.stopped": "Stopped.",
   "noteAsk.switchAi": "Change in Settings › AI",
   "noteAsk.tooLong": "{count} of {max} characters — shorten to send.",

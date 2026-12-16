@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { StatementSync } from "node:sqlite";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test, vi } from "vitest";
-import { DATABASE_FILE } from "../../src/core";
+import { type Core, DATABASE_FILE } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 import { LIBRARY_FACTS } from "../../src/shared/libraryFacts";
 import { answerEnded } from "../helpers/citations";
@@ -34,6 +34,13 @@ const paragraph = (id: string, ...content: JSONContent[]): JSONContent => ({
   attrs: { id },
   content,
 });
+
+// Flush the Mind index's start-up walk and 500 ms quiet-time read before counting SQL statements,
+// so background indexing never lands inside a counted window (#1741).
+async function settleMindIndex(core: Pick<Core, "searchMinds">): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await core.searchMinds("Harbour");
+}
 
 async function countStatements<T>(
   run: () => Promise<T>,
@@ -250,6 +257,7 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
 
       // Counted statements: listDocuments runs the same SQL count at 6, 56, 501, and 2,000 Documents
       // (both below and above the 500-Document switch to whole-table side-table scans).
+      await settleMindIndex(core);
       const at6 = await countStatements(() => core.listDocuments());
       insertBulkDocuments(dataDir, 50, null, "ready", 0);
       const at56 = await countStatements(() => core.listDocuments());
@@ -368,6 +376,7 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
       ];
       writeMind(client, paragraphs);
       await client.settled();
+      await settleMindIndex(core);
 
       await core.setOutputLocation(out1);
       const before = await countStatements(() => core.saveCheckRecord(mind.id));
@@ -486,6 +495,7 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
         if (queuedDocs > 0) insertBulkDocuments(dataDir, queuedDocs, null, "queued");
 
         record(1_000, ["system", "microphone"]);
+        await settleMindIndex(core);
         return await countStatements(async () => {
           const r = await core.askMeetingHelp({ meetingId: meeting.id, kind: "answer" });
           expect(r.asked).toBe(true);

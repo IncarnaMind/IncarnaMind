@@ -11,6 +11,16 @@ export interface ReplyWritingLandResult {
   readonly settled: string;
 }
 
+export interface ReplyWritingLandControl {
+  readonly signal: AbortSignal;
+  /**
+   * Marks that this landing was handed to an open editor whose final outcome must reconcile after
+   * abort. `onReconcileTimeout` resolves a silent editor wait as `"timeout"` so core rolls back
+   * staged proposals (or confirms an already-applied write) before deciding copy text (#4392).
+   */
+  markHandover(onReconcileTimeout?: () => void): void;
+}
+
 /** Registration handed from `start_writing` to the active Note conversation turn (#4392). */
 export interface ReplyWritingStart {
   readonly callId: string;
@@ -18,7 +28,7 @@ export interface ReplyWritingStart {
   readonly paragraph: string;
   readonly version: string;
   readonly inputVersion: string;
-  land(text: string, isCancelled?: () => boolean): Promise<ReplyWritingLandResult | null>;
+  land(text: string, control?: ReplyWritingLandControl): Promise<ReplyWritingLandResult | null>;
 }
 
 /** Hooks wired on `ConversationHears` when conversation-files mode is active (#4392). */
@@ -42,13 +52,21 @@ export interface ReplyWritingTurn {
   newerVersion: boolean;
 }
 
+export interface ReplyWritingPart {
+  text: string;
+  /** Earlier lengths recorded as this part grew across streamed `said` items (#4392). */
+  prefixLengths?: number[];
+}
+
 export interface ReplySegment {
   readonly kind: "prose" | "writing";
   text: string;
   /** Distinct streamed said parts accumulated into this writing, in order (#4392). */
-  parts?: string[];
+  parts?: ReplyWritingPart[];
   /** Notice and copy text kept in the reply when this writing could not be placed in the Note (#4392). */
   fallback?: string;
+  /** Already-said text kept without a notice when Stop cancels a held landing (#4392). */
+  stoppedText?: string;
 }
 
 export interface InFlightLanding<TTurn extends ReplyWritingTurn = ReplyWritingTurn> {
@@ -58,6 +76,12 @@ export interface InFlightLanding<TTurn extends ReplyWritingTurn = ReplyWritingTu
   readonly segment: ReplySegment;
   readonly trimmed: string;
   readonly endedTurn: boolean;
+  readonly cancel: AbortController;
+  handedToEditor: boolean;
+  onReconcileTimeout?: (() => void) | undefined;
+  landed: boolean;
+  settled: boolean;
+  reconciled: boolean;
   timedOut: boolean;
   promise: Promise<void>;
   readonly waitDone: Promise<void>;
@@ -73,7 +97,7 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   readonly inputVersion: string;
   readonly land: (
     text: string,
-    isCancelled?: () => boolean,
+    control?: ReplyWritingLandControl,
   ) => Promise<ReplyWritingLandResult | null>;
   readonly replyBeforeStart: string;
   readonly seenToolIdsAtStart: ReadonlySet<string>;
@@ -209,12 +233,17 @@ export function recordLandingFailure(opts: {
   trimmed: string;
   endedTurn: boolean;
   stopped: boolean;
+  keepStoppedText?: boolean;
   error: unknown;
   t(key: MessageKey, params?: MessageParams): string;
   onLandError(error: unknown): void;
 }): void {
-  if (!opts.stopped) opts.state.pendingAiFailure = replyLandingFailureReason(opts.error, opts.t);
-  const notice = !opts.stopped ? replyFallbackNotice(opts.error, opts.t) : null;
+  if (opts.stopped) {
+    if (opts.keepStoppedText && opts.trimmed !== "") opts.segment.stoppedText = opts.trimmed;
+    return;
+  }
+  opts.state.pendingAiFailure = replyLandingFailureReason(opts.error, opts.t);
+  const notice = replyFallbackNotice(opts.error, opts.t);
   if (notice !== null) {
     const fallback = `${notice}\n\n${opts.trimmed}`;
     opts.segment.fallback = fallback;
