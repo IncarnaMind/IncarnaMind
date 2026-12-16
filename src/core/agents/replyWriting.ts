@@ -59,6 +59,8 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
   drafts: StreamedDrafts;
   resolveTarget(mindId: string, version?: string): DraftTargetResolver | null;
   isStopped(): boolean;
+  /** Whether the run stopped because its Note is no longer shared, not by the User's Stop. */
+  unshared(): boolean;
   isLost?(): boolean;
   signal?: AbortSignal;
   hasLanded(of: TTurn): boolean;
@@ -179,6 +181,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     awaitLandingsBeforeToolCall({
       allInFlight,
       isStopped: deps.isStopped,
+      unshared: deps.unshared,
       ...(deps.isLost && { isLost: deps.isLost }),
       signal: deps.signal,
       startActive: () => startActiveFor(of),
