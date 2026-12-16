@@ -63,6 +63,8 @@ export interface Taken extends NoteChangesState {
   }[];
   calledSince: boolean;
   filesPrepareFailed?: boolean;
+  /** Whether the turn ran with at least one Document laid out in the conversation's files (#4392). */
+  documentsReadable?: boolean;
   /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
   calls: number;
   activeCalls: ActiveCall[];

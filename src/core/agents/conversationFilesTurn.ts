@@ -21,6 +21,7 @@ export {
   safeFinalizeTurnReading,
 } from "./conversationFilesReply";
 export {
+  applySentFiles,
   createTurnFilesSession,
   filesTurnHears,
   prepareTurnFiles,
@@ -171,7 +172,8 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
         }
       } else if (step.state === "done" || step.state === "failed" || step.state === "refused") {
         delete entry.step.going;
-        if (step.state === "failed" || step.state === "refused") entry.step.done = false;
+        if (step.state === "done") entry.step.done = true;
+        else entry.step.done = false;
         if (step.state === "done") {
           const st = stateOf(entry.of);
           if (target.kind === "document") {

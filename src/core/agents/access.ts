@@ -13846,6 +13846,7 @@ export function createAgentAccess(
           nextToCheck,
           unreadDocuments,
           hasNeedsLookCitation: citations.some(needsLook),
+          omitUncited: conversationFiles,
           written,
           maxUncited: MAX_UNCITED,
           clipFn: clip,
@@ -14081,10 +14082,9 @@ export function createAgentAccess(
         } catch (error) {
           reportHookError("checkTask", mind.id, pairing, error);
         }
-        const { listed: uncited, more: uncitedMore } = uncitedIn(
-          [proseOf(written)],
-          (token) => tokens.get(token)?.cited?.citable === true,
-        );
+        const { listed: uncited, more: uncitedMore } = conversationFiles
+          ? { listed: [] as string[], more: 0 }
+          : uncitedIn([proseOf(written)], (token) => tokens.get(token)?.cited?.citable === true);
         const uncitedLeft =
           uncitedMore > 0
             ? t(

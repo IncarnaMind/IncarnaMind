@@ -8,7 +8,7 @@
  * accepted-change model path (Follow-up 3).
  */
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import {
@@ -20,10 +20,12 @@ import {
 } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { replyTargetId } from "../../src/core/agents/askedChecks";
+import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ownAiTurnUses, recordOwnAiTurnUses } from "../../src/core/aiUseStatement/ownAiTurns";
 import { recordOutsideCheckUse } from "../../src/core/answers/checks/outsideMark";
 import { markSentence } from "../../src/core/answers/checks/sentences";
 import { openDatabase } from "../../src/core/storage";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { checkedWith, inheritJudgeIdentity } from "../../src/shared/claimCheckJudges";
 import { checkWithParts } from "../../src/shared/claimParts";
 import { translate } from "../../src/shared/i18n";
@@ -39,6 +41,45 @@ import { note, readMind, writeMind } from "../helpers/minds";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
+
+async function withFilesStore(
+  runner: OwnAiRunner,
+  files: boolean,
+  options?: { failSync?: boolean },
+) {
+  if (!files) return { ownAi: runner, folderFor: undefined };
+  const conversationsDir = await createTempDataFolder();
+  const folderFor = async (key: string) => {
+    const dir = join(conversationsDir, key);
+    await mkdir(dir, { recursive: true });
+    return dir;
+  };
+  const baseStore = createConversationFilesStore({
+    folderOf: folderFor,
+    conversationsRoot: () => conversationsDir,
+  });
+  const store = options?.failSync
+    ? {
+        ...baseStore,
+        sync: async () => {
+          throw new Error("Simulated layout failure");
+        },
+      }
+    : baseStore;
+  return {
+    ownAi: { ...runner, folder: folderFor } as OwnAiRunner,
+    conversationFiles: true as const,
+    conversationFilesStore: store,
+    folderFor,
+  };
+}
+
+async function firstMirroredDoc(folder: string): Promise<string> {
+  const indexText = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+  const match = indexText.match(/^- (library\/[^\s|]+\.txt)\b/m);
+  if (!match?.[1]) throw new Error(`No mirrored document found in INDEX.txt:\n${indexText}`);
+  return match[1];
+}
 
 const structured = <T>(result: unknown): T => {
   const { isError, structuredContent, content } = result as {
@@ -120,13 +161,634 @@ beforeAll(() => buildAgentShim(), 60_000);
 
 describe("Exports with the User's own AI (#4303)", () => {
   for (const language of ["en", "zh-CN"] as const) {
-    test(`AI-use statement, Check record, and Figure schedule name the own AI program and model (${language})`, async () => {
-      const exportsDir = await createTempDataFolder();
-      let mode: "ask" | "ask-haiku" | "ask-nomodel" | "ask-edit" | "check" | "check-nomodel" =
-        "ask";
-      let lastPdfHtml = "";
-      let activeMindId = "";
+    for (const files of [false, true] as const) {
+      test(`AI-use statement, Check record, and Figure schedule name the own AI program and model (${language}, conversation files ${files})`, async () => {
+        const exportsDir = await createTempDataFolder();
+        let mode: "ask" | "ask-haiku" | "ask-nomodel" | "ask-edit" | "check" | "check-nomodel" =
+          "ask";
+        let lastPdfHtml = "";
+        let activeMindId = "";
+        let folderLookup: ((key: string) => Promise<string>) | undefined;
 
+        const makeRunner = (): OwnAiRunner => ({
+          installed: async () => true,
+          purge: async () => true,
+          choosesModes: (c) => c === "claude-code",
+          status: async () => ({ kind: "ready" }),
+          async run(request: RunRequest): Promise<RunEnd> {
+            request.started?.();
+            if (files && request.conversation) {
+              expect(request.instructions).not.toContain("could not lay out");
+              expect(request.prompt).not.toContain("could not lay out");
+            }
+            if (mode === "ask" || mode === "ask-edit" || mode === "check") {
+              request.progress?.({ kind: "model", model: "claude-sonnet-5-5[1m]" });
+            } else if (mode === "ask-haiku") {
+              request.progress?.({ kind: "model", model: "claude-haiku-5-5" });
+            }
+            const agent = await connectLegacyAgent(request.server);
+            try {
+              if (mode === "ask" || mode === "ask-haiku" || mode === "ask-nomodel") {
+                if (files && request.conversation && folderLookup) {
+                  const dir = await folderLookup(request.conversation.key);
+                  const docRel = await firstMirroredDoc(dir);
+                  request.progress?.({
+                    kind: "own",
+                    id: `read-${mode}`,
+                    state: "going",
+                    action: { kind: "read", value: docRel, inFolder: true },
+                  });
+                  request.progress?.({
+                    kind: "own",
+                    id: `read-${mode}`,
+                    state: "done",
+                    action: { kind: "read", value: docRel, inFolder: true },
+                  });
+                } else {
+                  await agent.callTool({ name: "search", arguments: { query: "212,000" } });
+                }
+                if (mode === "ask") {
+                  request.progress?.({
+                    kind: "own",
+                    id: "ws-done",
+                    state: "going",
+                    action: { kind: "search", value: "ferry 2025" },
+                  });
+                  request.progress?.({
+                    kind: "own",
+                    id: "ws-done",
+                    state: "done",
+                    action: { kind: "search", value: "ferry 2025" },
+                  });
+                  request.progress?.({
+                    kind: "own",
+                    id: "ws-failed",
+                    state: "going",
+                    action: { kind: "search", value: "failed query" },
+                  });
+                  request.progress?.({
+                    kind: "own",
+                    id: "ws-failed",
+                    state: "failed",
+                    action: { kind: "search", value: "failed query" },
+                  });
+                  request.progress?.({
+                    kind: "own",
+                    id: "ws-denied",
+                    state: "refused",
+                    action: { kind: "search", value: "denied query" },
+                  });
+                }
+                return {
+                  kind: "finished",
+                  reply: "The ferry carried 212,000 passengers in 2025.",
+                };
+              }
+              if (mode === "ask-edit") {
+                const read = structured<{ version: string }>(
+                  await agent.callTool({
+                    name: "read_mind",
+                    arguments: { mindId: activeMindId, named: true },
+                  }),
+                );
+                structured(
+                  await agent.callTool({
+                    name: "propose_changes",
+                    arguments: {
+                      mindId: activeMindId,
+                      version: read.version,
+                      changes: [
+                        { paragraph: "¶1+", text: "Summer crossings were busiest in July." },
+                      ],
+                    },
+                  }),
+                );
+                return {
+                  kind: "finished",
+                  reply: "I added a sentence about summer crossings.",
+                };
+              }
+              const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+              const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+                await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+              );
+              const { passages } = structured<{ passages: { passageId: string }[] }>(
+                await agent.callTool({ name: "search", arguments: { query: "212,000" } }),
+              );
+              const { citations } = structured<{ citations: { cite: string | null }[] }>(
+                await agent.callTool({
+                  name: "cite",
+                  arguments: {
+                    citations: passages.map(({ passageId }) => ({
+                      passageId,
+                      quote: "the municipal ferry carried 212,000 passengers",
+                    })),
+                  },
+                }),
+              );
+              const cite = citations.find((c) => c.cite !== null)?.cite ?? "";
+              structured(
+                await agent.callTool({
+                  name: "report_check",
+                  arguments: {
+                    mindId,
+                    task: given.task,
+                    results: given.sentences.map((s) => ({
+                      n: s.n,
+                      verdict: "supported",
+                      cites: [cite],
+                    })),
+                  },
+                }),
+              );
+              return { kind: "finished", reply: "" };
+            } finally {
+              await agent.close();
+            }
+          },
+        });
+
+        const wired = await withFilesStore(makeRunner(), files);
+        folderLookup = wired.folderFor;
+        const started = await startAgentsCore(
+          checkingModel({}, []),
+          {
+            ownAi: wired.ownAi,
+            ...(wired.conversationFiles && {
+              conversationFiles: true,
+              conversationFilesStore: wired.conversationFilesStore,
+            }),
+            paths: { documents: exportsDir },
+            printer: {
+              print: async (doc) => {
+                lastPdfHtml = doc.body;
+                return new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+              },
+            },
+          },
+          { modelSetUp: false },
+        );
+        const { core, dataDir } = started;
+        let closed = false;
+        try {
+          await core.updateSettings({ user: { language } });
+          const sources = await createSourceFolder();
+          const [doc] = await addAndProcess(core, [
+            await writeSourceFile(
+              sources,
+              "FerryReport.md",
+              "# Ferry Report\n\nIn 2025, the municipal ferry carried 212,000 passengers across the bay.\n",
+            ),
+          ]);
+          expect(doc).toBeTruthy();
+
+          await core.setAgentsEnabled(true);
+          const claude = await core.connectAgent({
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [ALL_SHARED_ID],
+            propose: true,
+          });
+          core.on("consent.requested", (req) => {
+            void core.respondToConsent(req.requestId, true);
+          });
+
+          const mind = await core.createMind({ title: "Ferry Note" });
+          activeMindId = mind.id;
+          const client = await connectToMind(core, mind.id);
+          writeMind(client, [note("The ferry carried 212,000 passengers in 2025.")]);
+          await client.settled();
+
+          const waitTurn = (targetMindId: string) =>
+            new Promise<string>((resolve) => {
+              const off = core.on("agents.noteTurn", (ev) => {
+                if (ev.mindId === targetMindId && ev.state !== "working") {
+                  off();
+                  resolve(ev.state);
+                }
+              });
+            });
+
+          // Turn 1: Sonnet 5.5 + MCP search + 1 completed web search + 1 failed + 1 denied
+          mode = "ask";
+          const t1 = waitTurn(mind.id);
+          const ask1 = await core.askInNote({
+            mindId: mind.id,
+            words: "How many passengers in 2025?",
+            pairingId: claude.pairing.id,
+          });
+          expect(ask1.kind).toBe("started");
+          await t1;
+          const convId = ask1.kind === "started" ? ask1.conversationId : null;
+
+          // Turn 2 in the SAME conversation switches to Haiku 5.5: Turn 1's stored model must stay Sonnet.
+          mode = "ask-haiku";
+          const t2 = waitTurn(mind.id);
+          expect(
+            (
+              await core.askInNote({
+                mindId: mind.id,
+                words: "Summarize that.",
+                pairingId: claude.pairing.id,
+                conversationId: convId,
+              })
+            ).kind,
+          ).toBe("started");
+          await t2;
+
+          // Turn 3 in the SAME conversation reports NO model: must NOT inherit Haiku from Turn 2.
+          mode = "ask-nomodel";
+          const t3 = waitTurn(mind.id);
+          expect(
+            (
+              await core.askInNote({
+                mindId: mind.id,
+                words: "One more line?",
+                pairingId: claude.pairing.id,
+                conversationId: convId,
+              })
+            ).kind,
+          ).toBe("started");
+          await t3;
+
+          // Turn 4: edits THIS Note via propose_changes + writes a reply.
+          // Core auto-accepts the proposal (carrying Sonnet via grant.setModel -> outsideAgentMade
+          // -> proposalRequestOf -> aiUseOfAccepted), and records it ONCE under accepted changes
+          // (NOT again under Answers written).
+          mode = "ask-edit";
+          const t4 = waitTurn(mind.id);
+          expect(
+            (
+              await core.askInNote({
+                mindId: mind.id,
+                words: "Add a sentence about summer crossings.",
+                pairingId: claude.pairing.id,
+                conversationId: convId,
+              })
+            ).kind,
+          ).toBe("started");
+          expect(await t4).toBe("landed");
+          await client.settled();
+
+          // Accept Turn 4's waiting proposal through the shared proposal-resolution path (pins M2h, M7, M7b, M7c, M7e).
+          let acceptedInputs: RecordAiUseInput[] = [];
+          client.doc.transact(() => {
+            const accepted = resolveProposals(client.blocks, () => true, "accept");
+            expect(accepted.length).toBeGreaterThan(0);
+            acceptedInputs = aiUseOfAccepted(
+              client.doc,
+              mind.id,
+              accepted,
+              "2026-11-04T14:20:00.000Z",
+            );
+          });
+          await client.settled();
+          expect(acceptedInputs).toEqual([
+            expect.objectContaining({
+              kind: "outside-agent-change-accepted",
+              agent: "Claude Code",
+              modelId: "claude-sonnet-5-5[1m]",
+            }),
+          ]);
+          await core.recordAiUse(acceptedInputs);
+
+          // Verify SQLite own_ai_turns.model persisted independently per turn (null stays null, never inherited).
+          const db = openDatabase(join(dataDir, DATABASE_FILE));
+          const storedModels = db
+            .all<{ model: string | null }>(
+              "SELECT model FROM own_ai_turns ORDER BY created_at, rowid",
+            )
+            .map((row) => row.model);
+          db.close();
+          expect(storedModels).toEqual([
+            "claude-sonnet-5-5[1m]",
+            "claude-haiku-5-5",
+            null,
+            "claude-sonnet-5-5[1m]",
+          ]);
+
+          // Put reply in Note with agent + modelId
+          await core.recordAiUse([
+            {
+              mindId: mind.id,
+              kind: "answer-added",
+              providerId: null,
+              modelId: "claude-sonnet-5-5[1m]",
+              agent: "Claude Code",
+              characters: 45,
+              blockIds: [],
+            },
+          ]);
+
+          // Own-AI check with reported model (checks both sentences in the Note)
+          mode = "check";
+          const checkDone = new Promise<void>((resolve) => {
+            const off = core.on("agents.ownCheck", (ev) => {
+              if (ev.mindId === mind.id) {
+                off();
+                resolve();
+              }
+            });
+          });
+          expect((await core.checkWithOwnAi(mind.id, claude.pairing.id)).kind).toBe("started");
+          await checkDone;
+
+          const sonnetLabel = ownLabel(language, "Claude Sonnet 5.5", "Claude Code");
+          const haikuLabel = ownLabel(language, "Claude Haiku 5.5", "Claude Code");
+
+          // Whole Uses table assertion (no extra, missing, or mislabelled rows; edit turn NOT double-counted as answer).
+          const tables = await statementTables(core, mind.id);
+          const uses = tables[0];
+          const checkedRows = tables.at(-1);
+          const docUseKey = files
+            ? "aiStatement.use.documents-readable"
+            : "aiStatement.use.search-documents";
+          const expectedUses = [
+            usesHeader(language),
+            [translate(language, "aiStatement.use.answer"), "Claude Code", "1"],
+            [translate(language, "aiStatement.use.answer"), haikuLabel, "1"],
+            [translate(language, "aiStatement.use.answer"), sonnetLabel, "1"],
+            [translate(language, "aiStatement.use.answer-added"), sonnetLabel, "1"],
+            [
+              translate(language, "aiStatement.use.outside-agent-change-accepted"),
+              sonnetLabel,
+              "1",
+            ],
+            [translate(language, docUseKey), "Claude Code", "1"],
+            [translate(language, docUseKey), haikuLabel, "1"],
+            [translate(language, docUseKey), sonnetLabel, files ? "2" : "1"],
+            [translate(language, "aiStatement.use.search-web"), sonnetLabel, "1"],
+            [translate(language, "aiStatement.use.sentence-checked"), sonnetLabel, "2"],
+          ];
+          expect(uses).toEqual(expectedUses);
+          expect(checkedRows?.[1]?.[2]).toBe(sonnetLabel);
+
+          // Mixed Note: add an older built-in sentence-checked entry; BOTH appear in Uses (built-in keeps half-width).
+          const builtIn = await core.saveChatProvider({
+            kind: "anthropic",
+            apiKey: "sk-ant-test",
+            modelId: "claude-haiku-5-5",
+          });
+          await core.recordAiUse([
+            {
+              mindId: mind.id,
+              kind: "sentence-checked",
+              providerId: builtIn.id,
+              modelId: "claude-haiku-5-5",
+              characters: 0,
+              blockIds: [],
+            },
+          ]);
+          const [mixedUses] = await statementTables(core, mind.id);
+          expect(mixedUses).toEqual([
+            ...expectedUses.slice(0, -1),
+            [
+              translate(language, "aiStatement.use.sentence-checked"),
+              "Claude Haiku 5.5 (Anthropic)",
+              "1",
+            ],
+            [translate(language, "aiStatement.use.sentence-checked"), sonnetLabel, "2"],
+          ]);
+
+          // Check record (PDF HTML + CSV) with reported model
+          const savedRecord = await core.saveCheckRecord(mind.id);
+          expect(savedRecord.status).toBe("saved");
+          if (savedRecord.status !== "saved") return;
+          const csvPath = savedRecord.file.path.replace(/\.pdf$/i, ".csv");
+          const csv = await readFile(csvPath, "utf8");
+          expect(csv).toContain(sonnetLabel);
+          expect(csv).toContain(",Claude Sonnet 5.5,Claude Code,");
+          expect(csv).not.toContain(translate(language, "checkRecord.notRecorded"));
+          expect(lastPdfHtml).toContain(sonnetLabel);
+          expect(lastPdfHtml).not.toContain(translate(language, "checkRecord.notRecorded"));
+
+          // Figure schedule (read + Excel)
+          const fig = await core.getFigureSchedule(mind.id);
+          expect(fig.model).toEqual({
+            providerId: null,
+            modelId: "claude-sonnet-5-5[1m]",
+            agent: "Claude Code",
+          });
+          const savedFig = await core.saveFigureScheduleExport(mind.id);
+          expect(savedFig.status).toBe("saved");
+          if (savedFig.status !== "saved") return;
+          const figStrings = sheetInlineStrings(await readFile(savedFig.file.path));
+          expect(figStrings).toContain(sonnetLabel);
+          expect(figStrings).not.toContain(translate(language, "checkRecord.notRecorded"));
+
+          // Unreported model: prints program name alone ("Claude Code") in statement, CSV, PDF HTML (B3), and schedule.
+          const mindNoModel = await core.createMind({ title: "No Model Note" });
+          const clientNoModel = await connectToMind(core, mindNoModel.id);
+          writeMind(clientNoModel, [note("The ferry carried 212,000 passengers in 2025.")]);
+          await clientNoModel.settled();
+
+          mode = "ask-nomodel";
+          const tNoModel = waitTurn(mindNoModel.id);
+          expect(
+            (
+              await core.askInNote({
+                mindId: mindNoModel.id,
+                words: "Passengers?",
+                pairingId: claude.pairing.id,
+                conversationId: null,
+              })
+            ).kind,
+          ).toBe("started");
+          await tNoModel;
+
+          mode = "check-nomodel";
+          const checkNoModelDone = new Promise<void>((resolve) => {
+            const off = core.on("agents.ownCheck", (ev) => {
+              if (ev.mindId === mindNoModel.id) {
+                off();
+                resolve();
+              }
+            });
+          });
+          expect((await core.checkWithOwnAi(mindNoModel.id, claude.pairing.id)).kind).toBe(
+            "started",
+          );
+          await checkNoModelDone;
+
+          const [noModelUses] = await statementTables(core, mindNoModel.id);
+          expect(noModelUses).toEqual([
+            usesHeader(language),
+            [translate(language, "aiStatement.use.answer"), "Claude Code", "1"],
+            [translate(language, docUseKey), "Claude Code", "1"],
+            [translate(language, "aiStatement.use.sentence-checked"), "Claude Code", "1"],
+          ]);
+          lastPdfHtml = "";
+          const savedNoModelRec = await core.saveCheckRecord(mindNoModel.id);
+          expect(savedNoModelRec.status).toBe("saved");
+          if (savedNoModelRec.status === "saved") {
+            const noModelCsv = await readFile(
+              savedNoModelRec.file.path.replace(/\.pdf$/i, ".csv"),
+              "utf8",
+            );
+            expect(noModelCsv).toContain(",Claude Code,Claude Code,");
+            expect(noModelCsv).not.toContain("Claude Code (Claude Code)");
+            expect(noModelCsv).not.toContain("Claude Code（Claude Code）");
+            expect(noModelCsv).not.toContain(translate(language, "checkRecord.notRecorded"));
+            // B3: PDF HTML prints "Claude Code" without duplicating the program name in brackets.
+            expect(lastPdfHtml).toContain("Claude Code");
+            expect(lastPdfHtml).not.toContain("Claude Code (Claude Code)");
+            expect(lastPdfHtml).not.toContain("Claude Code（Claude Code）");
+            expect(lastPdfHtml).not.toContain(translate(language, "checkRecord.notRecorded"));
+          }
+          const savedNoModelFig = await core.saveFigureScheduleExport(mindNoModel.id);
+          expect(savedNoModelFig.status).toBe("saved");
+          if (savedNoModelFig.status === "saved") {
+            const strings = sheetInlineStrings(await readFile(savedNoModelFig.file.path));
+            expect(strings).toContain("Claude Code");
+            expect(strings).not.toContain("Claude Code (Claude Code)");
+            expect(strings).not.toContain("Claude Code（Claude Code）");
+            expect(strings).not.toContain(translate(language, "checkRecord.notRecorded"));
+          }
+
+          // B3 + M4a4/M4a5: multi-part sentence in PDF HTML checked by Codex (no model) and Claude Code (Sonnet).
+          const partsMind = await core.createMind({ title: "Multi-part Check Note" });
+          const partsClient = await connectToMind(core, partsMind.id);
+          const partSentence = "The ferry ran twice and tickets cost five dollars.";
+          writeMind(partsClient, [note(partSentence)]);
+          await partsClient.settled();
+          const partMark = checkWithParts(
+            legacyCheckMark(randomUUID(), "part-req", partSentence, {
+              modelId: null,
+              agent: "Codex",
+              state: "unsupported",
+            }),
+            [
+              {
+                span: { start: 0, end: 20 },
+                kind: "fact",
+                verdict: "supported",
+                providerId: null,
+                modelId: null,
+                agent: "Codex",
+                checkedAt: "2026-10-14T09:00:00.000Z",
+                evidence: [],
+                says: null,
+                unsupported: null,
+                calculation: null,
+                citedCaseUnchecked: false,
+                citedCaseFound: false,
+                versions: [],
+                excluded: [],
+                reason: null,
+                detail: null,
+              },
+              {
+                span: { start: 25, end: partSentence.length },
+                kind: "fact",
+                verdict: "unsupported",
+                providerId: null,
+                modelId: "claude-sonnet-5-5[1m]",
+                agent: "Claude Code",
+                checkedAt: "2026-10-14T09:05:00.000Z",
+                evidence: [],
+                says: null,
+                unsupported: null,
+                calculation: null,
+                citedCaseUnchecked: false,
+                citedCaseFound: false,
+                versions: [],
+                excluded: [],
+                reason: null,
+                detail: null,
+              },
+            ],
+          );
+          partsClient.doc.transact(() => {
+            const firstBlock = partsClient.blocks.get(0);
+            if (firstBlock && "get" in firstBlock) {
+              markSentence(
+                firstBlock as Parameters<typeof markSentence>[0],
+                0,
+                partSentence.length,
+                partMark,
+              );
+            }
+          });
+          await partsClient.settled();
+          lastPdfHtml = "";
+          const savedPartsRec = await core.saveCheckRecord(partsMind.id);
+          expect(savedPartsRec.status).toBe("saved");
+          expect(lastPdfHtml).toContain("Codex");
+          expect(lastPdfHtml).not.toContain("Codex (Codex)");
+          expect(lastPdfHtml).not.toContain("Codex（Codex）");
+          expect(lastPdfHtml).toContain(sonnetLabel);
+          expect(lastPdfHtml).not.toContain(translate(language, "checkRecord.notRecorded"));
+
+          // Legacy pre-#4303 check mark (providerId: null, agent absent, modelId: "Claude Code"):
+          // keeps "Not recorded" with no backfill (Ruling #2).
+          const legacyMind = await core.createMind({ title: "Legacy Note" });
+          const legacyClient = await connectToMind(core, legacyMind.id);
+          writeMind(legacyClient, [note("The ferry carried 212,000 passengers in 2025.")]);
+          await legacyClient.settled();
+          const legacyMark = legacyCheckMark(
+            randomUUID(),
+            "legacy-req",
+            "The ferry carried 212,000 passengers in 2025.",
+          );
+          legacyClient.doc.transact(() => {
+            const firstBlock = legacyClient.blocks.get(0);
+            if (firstBlock && "get" in firstBlock) {
+              markSentence(
+                firstBlock as Parameters<typeof markSentence>[0],
+                0,
+                legacyMark.text.length,
+                legacyMark,
+              );
+            }
+          });
+          await legacyClient.settled();
+          const savedLegacyRec = await core.saveCheckRecord(legacyMind.id);
+          expect(savedLegacyRec.status).toBe("saved");
+          if (savedLegacyRec.status === "saved") {
+            const legacyCsv = await readFile(
+              savedLegacyRec.file.path.replace(/\.pdf$/i, ".csv"),
+              "utf8",
+            );
+            expect(legacyCsv).toContain(
+              `,Claude Code,${translate(language, "checkRecord.notRecorded")},`,
+            );
+          }
+          const savedLegacyFig = await core.saveFigureScheduleExport(legacyMind.id);
+          expect(savedLegacyFig.status).toBe("saved");
+          if (savedLegacyFig.status === "saved") {
+            const strings = sheetInlineStrings(await readFile(savedLegacyFig.file.path));
+            expect(strings).toContain(translate(language, "checkRecord.notRecorded"));
+          }
+
+          // After restarting the core, persisted own_ai_turns.model and durable ai_use rows survive.
+          closed = true;
+          core.close();
+          const reopened = startCore(dataDir, { paths: { documents: exportsDir } });
+          try {
+            const turnsAfter = await reopened.noteTurnsForMind(mind.id);
+            expect(turnsAfter.map((each) => each.model ?? null)).toEqual([
+              "claude-sonnet-5-5[1m]",
+              "claude-haiku-5-5",
+              null,
+              "claude-sonnet-5-5[1m]",
+            ]);
+            const [afterRestartUses] = await statementTables(reopened, mind.id);
+            expect(afterRestartUses).toEqual(mixedUses);
+          } finally {
+            reopened.close();
+          }
+        } finally {
+          if (!closed) core.close();
+        }
+      }, 60_000);
+    }
+  }
+
+  // protects=deleting a conversation, disconnecting the AI, or revoking hosted-agents consent keeps the durable own-AI reply and search/documents-readable counts in the AI-use statement (#4303 B2, #4392); fails_when=statement reads from own_ai_turns or forget() wipes ai_use rows
+  test.each([false, true])(
+    "deleting the conversation, disconnecting the AI, or revoking consent keeps AI-use counts intact (B2, conversation files %s)",
+    async (files) => {
+      let folderLookup: ((key: string) => Promise<string>) | undefined;
       const makeRunner = (): OwnAiRunner => ({
         installed: async () => true,
         purge: async () => true,
@@ -134,686 +796,146 @@ describe("Exports with the User's own AI (#4303)", () => {
         status: async () => ({ kind: "ready" }),
         async run(request: RunRequest): Promise<RunEnd> {
           request.started?.();
-          if (mode === "ask" || mode === "ask-edit" || mode === "check") {
-            request.progress?.({ kind: "model", model: "claude-sonnet-5-5[1m]" });
-          } else if (mode === "ask-haiku") {
-            request.progress?.({ kind: "model", model: "claude-haiku-5-5" });
+          if (files && request.conversation) {
+            expect(request.instructions).not.toContain("could not lay out");
+            expect(request.prompt).not.toContain("could not lay out");
           }
+          request.progress?.({ kind: "model", model: "claude-sonnet-5-5[1m]" });
           const agent = await connectLegacyAgent(request.server);
           try {
-            if (mode === "ask" || mode === "ask-haiku" || mode === "ask-nomodel") {
+            if (files && request.conversation && folderLookup) {
+              const dir = await folderLookup(request.conversation.key);
+              const docRel = await firstMirroredDoc(dir);
+              request.progress?.({
+                kind: "own",
+                id: "read-doc",
+                state: "going",
+                action: { kind: "read", value: docRel, inFolder: true },
+              });
+              request.progress?.({
+                kind: "own",
+                id: "read-doc",
+                state: "done",
+                action: { kind: "read", value: docRel, inFolder: true },
+              });
+            } else {
               await agent.callTool({ name: "search", arguments: { query: "212,000" } });
-              if (mode === "ask") {
-                request.progress?.({
-                  kind: "own",
-                  id: "ws-done",
-                  state: "going",
-                  action: { kind: "search", value: "ferry 2025" },
-                });
-                request.progress?.({
-                  kind: "own",
-                  id: "ws-done",
-                  state: "done",
-                  action: { kind: "search", value: "ferry 2025" },
-                });
-                request.progress?.({
-                  kind: "own",
-                  id: "ws-failed",
-                  state: "going",
-                  action: { kind: "search", value: "failed query" },
-                });
-                request.progress?.({
-                  kind: "own",
-                  id: "ws-failed",
-                  state: "failed",
-                  action: { kind: "search", value: "failed query" },
-                });
-                request.progress?.({
-                  kind: "own",
-                  id: "ws-denied",
-                  state: "refused",
-                  action: { kind: "search", value: "denied query" },
-                });
-              }
-              return {
-                kind: "finished",
-                reply: "The ferry carried 212,000 passengers in 2025.",
-              };
             }
-            if (mode === "ask-edit") {
-              const read = structured<{ version: string }>(
-                await agent.callTool({
-                  name: "read_mind",
-                  arguments: { mindId: activeMindId, named: true },
-                }),
-              );
-              structured(
-                await agent.callTool({
-                  name: "propose_changes",
-                  arguments: {
-                    mindId: activeMindId,
-                    version: read.version,
-                    changes: [{ paragraph: "¶1+", text: "Summer crossings were busiest in July." }],
-                  },
-                }),
-              );
-              return {
-                kind: "finished",
-                reply: "I added a sentence about summer crossings.",
-              };
-            }
-            const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-            const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-              await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
-            );
-            const { passages } = structured<{ passages: { passageId: string }[] }>(
-              await agent.callTool({ name: "search", arguments: { query: "212,000" } }),
-            );
-            const { citations } = structured<{ citations: { cite: string | null }[] }>(
-              await agent.callTool({
-                name: "cite",
-                arguments: {
-                  citations: passages.map(({ passageId }) => ({
-                    passageId,
-                    quote: "the municipal ferry carried 212,000 passengers",
-                  })),
-                },
-              }),
-            );
-            const cite = citations.find((c) => c.cite !== null)?.cite ?? "";
-            structured(
-              await agent.callTool({
-                name: "report_check",
-                arguments: {
-                  mindId,
-                  task: given.task,
-                  results: given.sentences.map((s) => ({
-                    n: s.n,
-                    verdict: "supported",
-                    cites: [cite],
-                  })),
-                },
-              }),
-            );
-            return { kind: "finished", reply: "" };
+            request.progress?.({
+              kind: "own",
+              id: "ws-1",
+              state: "done",
+              action: { kind: "search", value: "ferry 2025" },
+            });
+            return { kind: "finished", reply: "The ferry carried 212,000 passengers." };
           } finally {
             await agent.close();
           }
         },
       });
 
-      const started = await startAgentsCore(
+      const wired = await withFilesStore(makeRunner(), files);
+      folderLookup = wired.folderFor;
+      const { core } = await startAgentsCore(
         checkingModel({}, []),
         {
-          ownAi: makeRunner(),
-          paths: { documents: exportsDir },
-          printer: {
-            print: async (doc) => {
-              lastPdfHtml = doc.body;
-              return new Uint8Array([0x25, 0x50, 0x44, 0x46]);
-            },
-          },
+          ownAi: wired.ownAi,
+          ...(wired.conversationFiles && {
+            conversationFiles: true,
+            conversationFilesStore: wired.conversationFilesStore,
+          }),
         },
         { modelSetUp: false },
       );
-      const { core, dataDir } = started;
-      let closed = false;
       try {
-        await core.updateSettings({ user: { language } });
         const sources = await createSourceFolder();
-        const [doc] = await addAndProcess(core, [
+        await addAndProcess(core, [
           await writeSourceFile(
             sources,
-            "FerryReport.md",
-            "# Ferry Report\n\nIn 2025, the municipal ferry carried 212,000 passengers across the bay.\n",
+            "Ferry.md",
+            "# Ferry\n\nIn 2025, the ferry carried 212,000 passengers.\n",
           ),
         ]);
-        expect(doc).toBeTruthy();
-
         await core.setAgentsEnabled(true);
-        const claude = await core.connectAgent({
-          name: "Claude Code",
-          client: "claude-code",
-          folderIds: [ALL_SHARED_ID],
-          propose: true,
-        });
         core.on("consent.requested", (req) => {
           void core.respondToConsent(req.requestId, true);
         });
 
-        const mind = await core.createMind({ title: "Ferry Note" });
-        activeMindId = mind.id;
-        const client = await connectToMind(core, mind.id);
-        writeMind(client, [note("The ferry carried 212,000 passengers in 2025.")]);
-        await client.settled();
-
-        const waitTurn = (targetMindId: string) =>
-          new Promise<string>((resolve) => {
+        const runOneAsk = async (title: string) => {
+          const claude = await core.connectAgent({
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [ALL_SHARED_ID],
+            propose: true,
+          });
+          const mind = await core.createMind({ title });
+          const done = new Promise<void>((resolve) => {
             const off = core.on("agents.noteTurn", (ev) => {
-              if (ev.mindId === targetMindId && ev.state !== "working") {
+              if (ev.mindId === mind.id && ev.state !== "working") {
                 off();
-                resolve(ev.state);
+                resolve();
               }
             });
           });
-
-        // Turn 1: Sonnet 5.5 + MCP search + 1 completed web search + 1 failed + 1 denied
-        mode = "ask";
-        const t1 = waitTurn(mind.id);
-        const ask1 = await core.askInNote({
-          mindId: mind.id,
-          words: "How many passengers in 2025?",
-          pairingId: claude.pairing.id,
-        });
-        expect(ask1.kind).toBe("started");
-        await t1;
-        const convId = ask1.kind === "started" ? ask1.conversationId : null;
-
-        // Turn 2 in the SAME conversation switches to Haiku 5.5: Turn 1's stored model must stay Sonnet.
-        mode = "ask-haiku";
-        const t2 = waitTurn(mind.id);
-        expect(
-          (
-            await core.askInNote({
-              mindId: mind.id,
-              words: "Summarize that.",
-              pairingId: claude.pairing.id,
-              conversationId: convId,
-            })
-          ).kind,
-        ).toBe("started");
-        await t2;
-
-        // Turn 3 in the SAME conversation reports NO model: must NOT inherit Haiku from Turn 2.
-        mode = "ask-nomodel";
-        const t3 = waitTurn(mind.id);
-        expect(
-          (
-            await core.askInNote({
-              mindId: mind.id,
-              words: "One more line?",
-              pairingId: claude.pairing.id,
-              conversationId: convId,
-            })
-          ).kind,
-        ).toBe("started");
-        await t3;
-
-        // Turn 4: edits THIS Note via propose_changes + writes a reply.
-        // Core auto-accepts the proposal (carrying Sonnet via grant.setModel -> outsideAgentMade
-        // -> proposalRequestOf -> aiUseOfAccepted), and records it ONCE under accepted changes
-        // (NOT again under Answers written).
-        mode = "ask-edit";
-        const t4 = waitTurn(mind.id);
-        expect(
-          (
-            await core.askInNote({
-              mindId: mind.id,
-              words: "Add a sentence about summer crossings.",
-              pairingId: claude.pairing.id,
-              conversationId: convId,
-            })
-          ).kind,
-        ).toBe("started");
-        expect(await t4).toBe("landed");
-        await client.settled();
-
-        // Accept Turn 4's waiting proposal through the shared proposal-resolution path (pins M2h, M7, M7b, M7c, M7e).
-        let acceptedInputs: RecordAiUseInput[] = [];
-        client.doc.transact(() => {
-          const accepted = resolveProposals(client.blocks, () => true, "accept");
-          expect(accepted.length).toBeGreaterThan(0);
-          acceptedInputs = aiUseOfAccepted(
-            client.doc,
-            mind.id,
-            accepted,
-            "2026-11-04T14:20:00.000Z",
-          );
-        });
-        await client.settled();
-        expect(acceptedInputs).toEqual([
-          expect.objectContaining({
-            kind: "outside-agent-change-accepted",
-            agent: "Claude Code",
-            modelId: "claude-sonnet-5-5[1m]",
-          }),
-        ]);
-        await core.recordAiUse(acceptedInputs);
-
-        // Verify SQLite own_ai_turns.model persisted independently per turn (null stays null, never inherited).
-        const db = openDatabase(join(dataDir, DATABASE_FILE));
-        const storedModels = db
-          .all<{ model: string | null }>(
-            "SELECT model FROM own_ai_turns ORDER BY created_at, rowid",
-          )
-          .map((row) => row.model);
-        db.close();
-        expect(storedModels).toEqual([
-          "claude-sonnet-5-5[1m]",
-          "claude-haiku-5-5",
-          null,
-          "claude-sonnet-5-5[1m]",
-        ]);
-
-        // Put reply in Note with agent + modelId
-        await core.recordAiUse([
-          {
+          const started = await core.askInNote({
             mindId: mind.id,
-            kind: "answer-added",
-            providerId: null,
-            modelId: "claude-sonnet-5-5[1m]",
-            agent: "Claude Code",
-            characters: 45,
-            blockIds: [],
-          },
-        ]);
-
-        // Own-AI check with reported model (checks both sentences in the Note)
-        mode = "check";
-        const checkDone = new Promise<void>((resolve) => {
-          const off = core.on("agents.ownCheck", (ev) => {
-            if (ev.mindId === mind.id) {
-              off();
-              resolve();
-            }
+            words: "How many passengers?",
+            pairingId: claude.pairing.id,
           });
-        });
-        expect((await core.checkWithOwnAi(mind.id, claude.pairing.id)).kind).toBe("started");
-        await checkDone;
-
-        const sonnetLabel = ownLabel(language, "Claude Sonnet 5.5", "Claude Code");
-        const haikuLabel = ownLabel(language, "Claude Haiku 5.5", "Claude Code");
-
-        // Whole Uses table assertion (no extra, missing, or mislabelled rows; edit turn NOT double-counted as answer).
-        const tables = await statementTables(core, mind.id);
-        const uses = tables[0];
-        const checkedRows = tables.at(-1);
-        const expectedUses = [
-          usesHeader(language),
-          [translate(language, "aiStatement.use.answer"), "Claude Code", "1"],
-          [translate(language, "aiStatement.use.answer"), haikuLabel, "1"],
-          [translate(language, "aiStatement.use.answer"), sonnetLabel, "1"],
-          [translate(language, "aiStatement.use.answer-added"), sonnetLabel, "1"],
-          [translate(language, "aiStatement.use.outside-agent-change-accepted"), sonnetLabel, "1"],
-          [translate(language, "aiStatement.use.search-documents"), "Claude Code", "1"],
-          [translate(language, "aiStatement.use.search-documents"), haikuLabel, "1"],
-          [translate(language, "aiStatement.use.search-documents"), sonnetLabel, "1"],
-          [translate(language, "aiStatement.use.search-web"), sonnetLabel, "1"],
-          [translate(language, "aiStatement.use.sentence-checked"), sonnetLabel, "2"],
-        ];
-        expect(uses).toEqual(expectedUses);
-        expect(checkedRows?.[1]?.[2]).toBe(sonnetLabel);
-
-        // Mixed Note: add an older built-in sentence-checked entry; BOTH appear in Uses (built-in keeps half-width).
-        const builtIn = await core.saveChatProvider({
-          kind: "anthropic",
-          apiKey: "sk-ant-test",
-          modelId: "claude-haiku-5-5",
-        });
-        await core.recordAiUse([
-          {
-            mindId: mind.id,
-            kind: "sentence-checked",
-            providerId: builtIn.id,
-            modelId: "claude-haiku-5-5",
-            characters: 0,
-            blockIds: [],
-          },
-        ]);
-        const [mixedUses] = await statementTables(core, mind.id);
-        expect(mixedUses).toEqual([
-          ...expectedUses.slice(0, -1),
-          [
-            translate(language, "aiStatement.use.sentence-checked"),
-            "Claude Haiku 5.5 (Anthropic)",
-            "1",
-          ],
-          [translate(language, "aiStatement.use.sentence-checked"), sonnetLabel, "2"],
-        ]);
-
-        // Check record (PDF HTML + CSV) with reported model
-        const savedRecord = await core.saveCheckRecord(mind.id);
-        expect(savedRecord.status).toBe("saved");
-        if (savedRecord.status !== "saved") return;
-        const csvPath = savedRecord.file.path.replace(/\.pdf$/i, ".csv");
-        const csv = await readFile(csvPath, "utf8");
-        expect(csv).toContain(sonnetLabel);
-        expect(csv).toContain(",Claude Sonnet 5.5,Claude Code,");
-        expect(csv).not.toContain(translate(language, "checkRecord.notRecorded"));
-        expect(lastPdfHtml).toContain(sonnetLabel);
-        expect(lastPdfHtml).not.toContain(translate(language, "checkRecord.notRecorded"));
-
-        // Figure schedule (read + Excel)
-        const fig = await core.getFigureSchedule(mind.id);
-        expect(fig.model).toEqual({
-          providerId: null,
-          modelId: "claude-sonnet-5-5[1m]",
-          agent: "Claude Code",
-        });
-        const savedFig = await core.saveFigureScheduleExport(mind.id);
-        expect(savedFig.status).toBe("saved");
-        if (savedFig.status !== "saved") return;
-        const figStrings = sheetInlineStrings(await readFile(savedFig.file.path));
-        expect(figStrings).toContain(sonnetLabel);
-        expect(figStrings).not.toContain(translate(language, "checkRecord.notRecorded"));
-
-        // Unreported model: prints program name alone ("Claude Code") in statement, CSV, PDF HTML (B3), and schedule.
-        const mindNoModel = await core.createMind({ title: "No Model Note" });
-        const clientNoModel = await connectToMind(core, mindNoModel.id);
-        writeMind(clientNoModel, [note("The ferry carried 212,000 passengers in 2025.")]);
-        await clientNoModel.settled();
-
-        mode = "ask-nomodel";
-        const tNoModel = waitTurn(mindNoModel.id);
-        expect(
-          (
-            await core.askInNote({
-              mindId: mindNoModel.id,
-              words: "Passengers?",
-              pairingId: claude.pairing.id,
-              conversationId: null,
-            })
-          ).kind,
-        ).toBe("started");
-        await tNoModel;
-
-        mode = "check-nomodel";
-        const checkNoModelDone = new Promise<void>((resolve) => {
-          const off = core.on("agents.ownCheck", (ev) => {
-            if (ev.mindId === mindNoModel.id) {
-              off();
-              resolve();
-            }
-          });
-        });
-        expect((await core.checkWithOwnAi(mindNoModel.id, claude.pairing.id)).kind).toBe("started");
-        await checkNoModelDone;
-
-        const [noModelUses] = await statementTables(core, mindNoModel.id);
-        expect(noModelUses).toEqual([
-          usesHeader(language),
-          [translate(language, "aiStatement.use.answer"), "Claude Code", "1"],
-          [translate(language, "aiStatement.use.search-documents"), "Claude Code", "1"],
-          [translate(language, "aiStatement.use.sentence-checked"), "Claude Code", "1"],
-        ]);
-        lastPdfHtml = "";
-        const savedNoModelRec = await core.saveCheckRecord(mindNoModel.id);
-        expect(savedNoModelRec.status).toBe("saved");
-        if (savedNoModelRec.status === "saved") {
-          const noModelCsv = await readFile(
-            savedNoModelRec.file.path.replace(/\.pdf$/i, ".csv"),
-            "utf8",
-          );
-          expect(noModelCsv).toContain(",Claude Code,Claude Code,");
-          expect(noModelCsv).not.toContain("Claude Code (Claude Code)");
-          expect(noModelCsv).not.toContain("Claude Code（Claude Code）");
-          expect(noModelCsv).not.toContain(translate(language, "checkRecord.notRecorded"));
-          // B3: PDF HTML prints "Claude Code" without duplicating the program name in brackets.
-          expect(lastPdfHtml).toContain("Claude Code");
-          expect(lastPdfHtml).not.toContain("Claude Code (Claude Code)");
-          expect(lastPdfHtml).not.toContain("Claude Code（Claude Code）");
-          expect(lastPdfHtml).not.toContain(translate(language, "checkRecord.notRecorded"));
-        }
-        const savedNoModelFig = await core.saveFigureScheduleExport(mindNoModel.id);
-        expect(savedNoModelFig.status).toBe("saved");
-        if (savedNoModelFig.status === "saved") {
-          const strings = sheetInlineStrings(await readFile(savedNoModelFig.file.path));
-          expect(strings).toContain("Claude Code");
-          expect(strings).not.toContain("Claude Code (Claude Code)");
-          expect(strings).not.toContain("Claude Code（Claude Code）");
-          expect(strings).not.toContain(translate(language, "checkRecord.notRecorded"));
-        }
-
-        // B3 + M4a4/M4a5: multi-part sentence in PDF HTML checked by Codex (no model) and Claude Code (Sonnet).
-        const partsMind = await core.createMind({ title: "Multi-part Check Note" });
-        const partsClient = await connectToMind(core, partsMind.id);
-        const partSentence = "The ferry ran twice and tickets cost five dollars.";
-        writeMind(partsClient, [note(partSentence)]);
-        await partsClient.settled();
-        const partMark = checkWithParts(
-          legacyCheckMark(randomUUID(), "part-req", partSentence, {
-            modelId: null,
-            agent: "Codex",
-            state: "unsupported",
-          }),
-          [
-            {
-              span: { start: 0, end: 20 },
-              kind: "fact",
-              verdict: "supported",
-              providerId: null,
-              modelId: null,
-              agent: "Codex",
-              checkedAt: "2026-10-14T09:00:00.000Z",
-              evidence: [],
-              says: null,
-              unsupported: null,
-              calculation: null,
-              citedCaseUnchecked: false,
-              citedCaseFound: false,
-              versions: [],
-              excluded: [],
-              reason: null,
-              detail: null,
-            },
-            {
-              span: { start: 25, end: partSentence.length },
-              kind: "fact",
-              verdict: "unsupported",
-              providerId: null,
-              modelId: "claude-sonnet-5-5[1m]",
-              agent: "Claude Code",
-              checkedAt: "2026-10-14T09:05:00.000Z",
-              evidence: [],
-              says: null,
-              unsupported: null,
-              calculation: null,
-              citedCaseUnchecked: false,
-              citedCaseFound: false,
-              versions: [],
-              excluded: [],
-              reason: null,
-              detail: null,
-            },
-          ],
-        );
-        partsClient.doc.transact(() => {
-          const firstBlock = partsClient.blocks.get(0);
-          if (firstBlock && "get" in firstBlock) {
-            markSentence(
-              firstBlock as Parameters<typeof markSentence>[0],
-              0,
-              partSentence.length,
-              partMark,
-            );
-          }
-        });
-        await partsClient.settled();
-        lastPdfHtml = "";
-        const savedPartsRec = await core.saveCheckRecord(partsMind.id);
-        expect(savedPartsRec.status).toBe("saved");
-        expect(lastPdfHtml).toContain("Codex");
-        expect(lastPdfHtml).not.toContain("Codex (Codex)");
-        expect(lastPdfHtml).not.toContain("Codex（Codex）");
-        expect(lastPdfHtml).toContain(sonnetLabel);
-        expect(lastPdfHtml).not.toContain(translate(language, "checkRecord.notRecorded"));
-
-        // Legacy pre-#4303 check mark (providerId: null, agent absent, modelId: "Claude Code"):
-        // keeps "Not recorded" with no backfill (Ruling #2).
-        const legacyMind = await core.createMind({ title: "Legacy Note" });
-        const legacyClient = await connectToMind(core, legacyMind.id);
-        writeMind(legacyClient, [note("The ferry carried 212,000 passengers in 2025.")]);
-        await legacyClient.settled();
-        const legacyMark = legacyCheckMark(
-          randomUUID(),
-          "legacy-req",
-          "The ferry carried 212,000 passengers in 2025.",
-        );
-        legacyClient.doc.transact(() => {
-          const firstBlock = legacyClient.blocks.get(0);
-          if (firstBlock && "get" in firstBlock) {
-            markSentence(
-              firstBlock as Parameters<typeof markSentence>[0],
-              0,
-              legacyMark.text.length,
-              legacyMark,
-            );
-          }
-        });
-        await legacyClient.settled();
-        const savedLegacyRec = await core.saveCheckRecord(legacyMind.id);
-        expect(savedLegacyRec.status).toBe("saved");
-        if (savedLegacyRec.status === "saved") {
-          const legacyCsv = await readFile(
-            savedLegacyRec.file.path.replace(/\.pdf$/i, ".csv"),
-            "utf8",
-          );
-          expect(legacyCsv).toContain(
-            `,Claude Code,${translate(language, "checkRecord.notRecorded")},`,
-          );
-        }
-        const savedLegacyFig = await core.saveFigureScheduleExport(legacyMind.id);
-        expect(savedLegacyFig.status).toBe("saved");
-        if (savedLegacyFig.status === "saved") {
-          const strings = sheetInlineStrings(await readFile(savedLegacyFig.file.path));
-          expect(strings).toContain(translate(language, "checkRecord.notRecorded"));
-        }
-
-        // After restarting the core, persisted own_ai_turns.model and durable ai_use rows survive.
-        closed = true;
-        core.close();
-        const reopened = startCore(dataDir, { paths: { documents: exportsDir } });
-        try {
-          const turnsAfter = await reopened.noteTurnsForMind(mind.id);
-          expect(turnsAfter.map((each) => each.model ?? null)).toEqual([
-            "claude-sonnet-5-5[1m]",
-            "claude-haiku-5-5",
-            null,
-            "claude-sonnet-5-5[1m]",
+          expect(started.kind).toBe("started");
+          await done;
+          const [before] = await statementTables(core, mind.id);
+          expect(before).toEqual([
+            usesHeader("en"),
+            ["Answers written", "Claude Sonnet 5.5 (Claude Code)", "1"],
+            [
+              files
+                ? "Requests where the AI could read the author’s own Documents"
+                : "Searches of the author’s own Documents",
+              "Claude Sonnet 5.5 (Claude Code)",
+              "1",
+            ],
+            ["Web searches", "Claude Sonnet 5.5 (Claude Code)", "1"],
           ]);
-          const [afterRestartUses] = await statementTables(reopened, mind.id);
-          expect(afterRestartUses).toEqual(mixedUses);
-        } finally {
-          reopened.close();
-        }
-      } finally {
-        if (!closed) core.close();
-      }
-    }, 60_000);
-  }
-
-  // protects=deleting a conversation, disconnecting the AI, or revoking hosted-agents consent keeps the durable own-AI reply and search counts in the AI-use statement (#4303 B2); fails_when=statement reads from own_ai_turns or forget() wipes ai_use rows
-  test("deleting the conversation, disconnecting the AI, or revoking consent keeps AI-use counts intact (B2)", async () => {
-    const makeRunner = (): OwnAiRunner => ({
-      installed: async () => true,
-      purge: async () => true,
-      choosesModes: (c) => c === "claude-code",
-      status: async () => ({ kind: "ready" }),
-      async run(request: RunRequest): Promise<RunEnd> {
-        request.started?.();
-        request.progress?.({ kind: "model", model: "claude-sonnet-5-5[1m]" });
-        const agent = await connectLegacyAgent(request.server);
-        try {
-          await agent.callTool({ name: "search", arguments: { query: "212,000" } });
-          request.progress?.({
-            kind: "own",
-            id: "ws-1",
-            state: "done",
-            action: { kind: "search", value: "ferry 2025" },
-          });
-          return { kind: "finished", reply: "The ferry carried 212,000 passengers." };
-        } finally {
-          await agent.close();
-        }
-      },
-    });
-
-    const { core } = await startAgentsCore(
-      checkingModel({}, []),
-      { ownAi: makeRunner() },
-      { modelSetUp: false },
-    );
-    try {
-      const sources = await createSourceFolder();
-      await addAndProcess(core, [
-        await writeSourceFile(
-          sources,
-          "Ferry.md",
-          "# Ferry\n\nIn 2025, the ferry carried 212,000 passengers.\n",
-        ),
-      ]);
-      await core.setAgentsEnabled(true);
-      core.on("consent.requested", (req) => {
-        void core.respondToConsent(req.requestId, true);
-      });
-
-      const runOneAsk = async (title: string) => {
-        const claude = await core.connectAgent({
-          name: "Claude Code",
-          client: "claude-code",
-          folderIds: [ALL_SHARED_ID],
-          propose: true,
-        });
-        const mind = await core.createMind({ title });
-        const done = new Promise<void>((resolve) => {
-          const off = core.on("agents.noteTurn", (ev) => {
-            if (ev.mindId === mind.id && ev.state !== "working") {
-              off();
-              resolve();
-            }
-          });
-        });
-        const started = await core.askInNote({
-          mindId: mind.id,
-          words: "How many passengers?",
-          pairingId: claude.pairing.id,
-        });
-        expect(started.kind).toBe("started");
-        await done;
-        const [before] = await statementTables(core, mind.id);
-        expect(before).toEqual([
-          usesHeader("en"),
-          ["Answers written", "Claude Sonnet 5.5 (Claude Code)", "1"],
-          ["Searches of the author’s own Documents", "Claude Sonnet 5.5 (Claude Code)", "1"],
-          ["Web searches", "Claude Sonnet 5.5 (Claude Code)", "1"],
-        ]);
-        return {
-          mind,
-          pairing: claude.pairing,
-          conversationId: started.kind === "started" ? started.conversationId : "",
-          before,
+          return {
+            mind,
+            pairing: claude.pairing,
+            conversationId: started.kind === "started" ? started.conversationId : "",
+            before,
+          };
         };
-      };
 
-      // 1. Delete the conversation
-      const a = await runOneAsk("Delete Conv Note");
-      await core.deleteNoteConversation(a.conversationId);
-      expect((await core.listNoteConversations()).filter((e) => e.mindId === a.mind.id)).toEqual(
-        [],
-      );
-      expect((await statementTables(core, a.mind.id))[0]).toEqual(a.before);
-      await core.disconnectAgent(a.pairing.id);
+        // 1. Delete the conversation
+        const a = await runOneAsk("Delete Conv Note");
+        await core.deleteNoteConversation(a.conversationId);
+        expect((await core.listNoteConversations()).filter((e) => e.mindId === a.mind.id)).toEqual(
+          [],
+        );
+        expect((await statementTables(core, a.mind.id))[0]).toEqual(a.before);
+        await core.disconnectAgent(a.pairing.id);
 
-      // 2. Disconnect the AI
-      const b = await runOneAsk("Disconnect Note");
-      await core.disconnectAgent(b.pairing.id);
-      expect((await core.listNoteConversations()).filter((e) => e.mindId === b.mind.id)).toEqual(
-        [],
-      );
-      expect((await statementTables(core, b.mind.id))[0]).toEqual(b.before);
+        // 2. Disconnect the AI
+        const b = await runOneAsk("Disconnect Note");
+        await core.disconnectAgent(b.pairing.id);
+        expect((await core.listNoteConversations()).filter((e) => e.mindId === b.mind.id)).toEqual(
+          [],
+        );
+        expect((await statementTables(core, b.mind.id))[0]).toEqual(b.before);
 
-      // 3. Take consent back and Disconnect (Disconnect actually forgets the conversation)
-      const c = await runOneAsk("Revoke And Disconnect Note");
-      await core.revokeConsent("hosted-agents", `agent:${c.pairing.id}`);
-      await core.disconnectAgent(c.pairing.id);
-      expect((await core.listNoteConversations()).filter((e) => e.mindId === c.mind.id)).toEqual(
-        [],
-      );
-      expect((await statementTables(core, c.mind.id))[0]).toEqual(c.before);
-    } finally {
-      core.close();
-    }
-  }, 60_000);
+        // 3. Take consent back and Disconnect (Disconnect actually forgets the conversation)
+        const c = await runOneAsk("Revoke And Disconnect Note");
+        await core.revokeConsent("hosted-agents", `agent:${c.pairing.id}`);
+        await core.disconnectAgent(c.pairing.id);
+        expect((await core.listNoteConversations()).filter((e) => e.mindId === c.mind.id)).toEqual(
+          [],
+        );
+        expect((await statementTables(core, c.mind.id))[0]).toEqual(c.before);
+      } finally {
+        core.close();
+      }
+    },
+    60_000,
+  );
 
   // protects=countUnrecordedChecks matches by checkRequest id rather than label string, so legacy own-AI checks are never hidden by a newer no-model check, altered marks never double-count, and mixed built-in + legacy own-AI checks count both (#4303 B4/M3); fails_when=matching falls back to model label string or all-or-nothing recorded check
   test("matches checks by check_request id: keeps legacy own-AI checks alongside new checks and never double-counts (B4/M3)", async () => {
@@ -1298,96 +1420,387 @@ describe("Exports with the User's own AI (#4303)", () => {
     }
   });
 
-  // protects=a Check asked for in the Note's conversation counts as checks and searches, never also as an Answer, and a failing ai_use write never fails report_check (#4303); fails_when=conversation check emits an extra Answer row or ai_use write failure breaks report_check
-  test("a Check in the conversation counts as checks and searches without an Answer row, and report_check survives an ai_use write failure", async () => {
-    let checkRun = 0;
-    let targetMindId = "";
-    const makeRunner = (): OwnAiRunner => ({
-      installed: async () => true,
-      purge: async () => true,
-      choosesModes: (c) => c === "claude-code",
-      status: async () => ({ kind: "ready" }),
-      async run(request: RunRequest): Promise<RunEnd> {
-        request.started?.();
-        request.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
-        const agent = await connectLegacyAgent(request.server);
+  // protects=a Check asked for in the Note's conversation counts as checks and searches/documents-readable, never also as an Answer, and a failing ai_use write never fails report_check (#4303, #4392); fails_when=conversation check emits an extra Answer row or ai_use write failure breaks report_check
+  test.each([false, true])(
+    "a Check in the conversation counts as checks and searches without an Answer row, and report_check survives an ai_use write failure (conversation files %s)",
+    async (files) => {
+      let checkRun = 0;
+      let targetMindId = "";
+      let folderLookup: ((key: string) => Promise<string>) | undefined;
+      const makeRunner = (): OwnAiRunner => ({
+        installed: async () => true,
+        purge: async () => true,
+        choosesModes: (c) => c === "claude-code",
+        status: async () => ({ kind: "ready" }),
+        async run(request: RunRequest): Promise<RunEnd> {
+          request.started?.();
+          if (files && request.conversation) {
+            expect(request.instructions).not.toContain("could not lay out");
+            expect(request.prompt).not.toContain("could not lay out");
+          }
+          request.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
+          const agent = await connectLegacyAgent(request.server);
+          try {
+            checkRun += 1;
+            let citeArg: unknown;
+            if (files && request.conversation && folderLookup) {
+              const dir = await folderLookup(request.conversation.key);
+              const docRel = await firstMirroredDoc(dir);
+              request.progress?.({
+                kind: "own",
+                id: `read-check-${checkRun}`,
+                state: "going",
+                action: { kind: "read", value: docRel, inFolder: true },
+              });
+              request.progress?.({
+                kind: "own",
+                id: `read-check-${checkRun}`,
+                state: "done",
+                action: { kind: "read", value: docRel, inFolder: true },
+              });
+              citeArg = { file: docRel, quote: "the ferry carried 212,000 passengers" };
+            } else {
+              const { passages } = structured<{ passages: { passageId: string }[] }>(
+                await agent.callTool({ name: "search", arguments: { query: "212,000" } }),
+              );
+              const { citations } = structured<{ citations: { cite: string | null }[] }>(
+                await agent.callTool({
+                  name: "cite",
+                  arguments: {
+                    citations: passages.map(({ passageId }) => ({
+                      passageId,
+                      quote: "the ferry carried 212,000 passengers",
+                    })),
+                  },
+                }),
+              );
+              const cite = citations.find((c) => c.cite !== null)?.cite ?? "";
+              expect(cite).not.toBe("");
+              citeArg = cite;
+            }
+            const task = structured<{ task: string; sentences: { n: number }[] }>(
+              await agent.callTool({
+                name: "check_mind_yourself",
+                arguments: { mindId: targetMindId, again: checkRun > 1 },
+              }),
+            );
+            structured(
+              await agent.callTool({
+                name: "report_check",
+                arguments: {
+                  mindId: targetMindId,
+                  task: task.task,
+                  results: task.sentences.map((s) => ({
+                    n: s.n,
+                    verdict: "supported",
+                    cites: [citeArg],
+                  })),
+                },
+              }),
+            );
+            return { kind: "finished", reply: "Checked the sentence: supported." };
+          } finally {
+            await agent.close();
+          }
+        },
+      });
+
+      const wired = await withFilesStore(makeRunner(), files);
+      folderLookup = wired.folderFor;
+      const { core, dataDir } = await startAgentsCore(
+        checkingModel({}, []),
+        {
+          ownAi: wired.ownAi,
+          ...(wired.conversationFiles && {
+            conversationFiles: true,
+            conversationFilesStore: wired.conversationFilesStore,
+          }),
+        },
+        { modelSetUp: false },
+      );
+      try {
+        const sources = await createSourceFolder();
+        await addAndProcess(core, [
+          await writeSourceFile(
+            sources,
+            "Ferry.md",
+            "# Ferry\n\nIn 2025, the ferry carried 212,000 passengers.\n",
+          ),
+        ]);
+        await core.setAgentsEnabled(true);
+        core.on("consent.requested", (req) => {
+          void core.respondToConsent(req.requestId, true);
+        });
+        const claude = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        const mind = await core.createMind({ title: "Conversation Check" });
+        targetMindId = mind.id;
+        const client = await connectToMind(core, mind.id);
+        writeMind(client, [note("In 2025, the ferry carried 212,000 passengers.")]);
+        await client.settled();
+
+        const waitTurn = () =>
+          new Promise<string>((resolve) => {
+            const off = core.on("agents.noteTurn", (ev) => {
+              if (ev.mindId === mind.id && ev.state !== "working") {
+                off();
+                resolve(ev.state);
+              }
+            });
+          });
+
+        const firstDone = waitTurn();
+        const started = await core.askInNote({
+          mindId: mind.id,
+          words: "Check this note.",
+          pairingId: claude.pairing.id,
+        });
+        expect(started.kind).toBe("started");
+        expect(await firstDone).toBe("landed");
+
+        const [uses] = await statementTables(core, mind.id);
+        expect(uses).toEqual([
+          usesHeader("en"),
+          [
+            files
+              ? "Requests where the AI could read the author’s own Documents"
+              : "Searches of the author’s own Documents",
+            "Claude Sonnet 5.5 (Claude Code)",
+            "1",
+          ],
+          ["Sentences checked against the Documents", "Claude Sonnet 5.5 (Claude Code)", "1"],
+        ]);
+
+        // Block inserts into ai_use via a trigger: report_check still lands cleanly without failing.
+        const db = openDatabase(join(dataDir, DATABASE_FILE));
         try {
-          checkRun += 1;
-          const { passages } = structured<{ passages: { passageId: string }[] }>(
-            await agent.callTool({ name: "search", arguments: { query: "212,000" } }),
+          db.run(
+            "CREATE TRIGGER block_ai_use BEFORE INSERT ON ai_use BEGIN SELECT RAISE(ABORT, 'ai_use_blocked'); END;",
           );
-          const { citations } = structured<{ citations: { cite: string | null }[] }>(
-            await agent.callTool({
-              name: "cite",
-              arguments: {
-                citations: passages.map(({ passageId }) => ({
-                  passageId,
-                  quote: "the ferry carried 212,000 passengers",
-                })),
-              },
-            }),
-          );
-          const cite = citations.find((c) => c.cite !== null)?.cite ?? "";
-          expect(cite).not.toBe("");
-          const task = structured<{ task: string; sentences: { n: number }[] }>(
-            await agent.callTool({
-              name: "check_mind_yourself",
-              arguments: { mindId: targetMindId, again: checkRun > 1 },
-            }),
-          );
-          structured(
-            await agent.callTool({
-              name: "report_check",
-              arguments: {
-                mindId: targetMindId,
-                task: task.task,
-                results: task.sentences.map((s) => ({
-                  n: s.n,
-                  verdict: "supported",
-                  cites: [cite],
-                })),
-              },
-            }),
-          );
-          return { kind: "finished", reply: "Checked the sentence: supported." };
         } finally {
-          await agent.close();
+          db.close();
         }
-      },
-    });
+        const secondDone = waitTurn();
+        const second = await core.askInNote({
+          mindId: mind.id,
+          words: "Check this note again.",
+          pairingId: claude.pairing.id,
+        });
+        expect(second.kind).toBe("started");
+        expect(await secondDone).toBe("landed");
+        expect(checkRun).toBe(2);
+      } finally {
+        core.close();
+      }
+    },
+    60_000,
+  );
 
-    const { core, dataDir } = await startAgentsCore(
-      checkingModel({}, []),
-      { ownAi: makeRunner() },
-      { modelSetUp: false },
-    );
-    try {
-      const sources = await createSourceFolder();
-      await addAndProcess(core, [
-        await writeSourceFile(
-          sources,
-          "Ferry.md",
-          "# Ferry\n\nIn 2025, the ferry carried 212,000 passengers.\n",
-        ),
-      ]);
-      await core.setAgentsEnabled(true);
-      core.on("consent.requested", (req) => {
-        void core.respondToConsent(req.requestId, true);
-      });
-      const claude = await core.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
-        folderIds: [ALL_SHARED_ID],
-        propose: true,
-      });
-      const mind = await core.createMind({ title: "Conversation Check" });
-      targetMindId = mind.id;
-      const client = await connectToMind(core, mind.id);
-      writeMind(client, [note("In 2025, the ferry carried 212,000 passengers.")]);
-      await client.settled();
+  // protects=on the conversation-files path, documents-readable is recorded for any program (even without file-read events) only when >= 1 Document was laid out and the turn ran and ended answered/changed/checked (never for 0 Documents, layout failure, refusal before run, or bare failure), stays separate from search-documents, and mirrored read steps persist done: true/false (#4392); fails_when=documents-readable leaks on empty/failed/refused runs, conflates with search-documents, or drops step.done
+  test("documents-readable rules across empty layout, layout failure, refusal, non-file-event program, and mirrored step done (#4392)", async () => {
+    // 1. Non-file-event client (Antigravity) with 1 Document laid out, plus existing search-documents row kept separate.
+    {
+      let outcomeMode: "landed" | "failed" = "landed";
+      const runner: OwnAiRunner = {
+        installed: async () => true,
+        purge: async () => true,
+        choosesModes: () => false,
+        status: async () => ({ kind: "ready" }),
+        async run(request) {
+          request.started?.();
+          expect(request.instructions).not.toContain("could not lay out");
+          if (outcomeMode === "failed") return { kind: "failed", reason: "other" };
+          return { kind: "finished", reply: "Answer from files." };
+        },
+      };
+      const wired = await withFilesStore(runner, true);
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        {
+          ownAi: wired.ownAi,
+          conversationFiles: true,
+          conversationFilesStore: wired.conversationFilesStore,
+        },
+        { modelSetUp: false },
+      );
+      try {
+        const sources = await createSourceFolder();
+        const [doc] = await addAndProcess(core, [
+          await writeSourceFile(sources, "Harbour.md", "# Harbour\n\nBerth 4 holds 12 ships.\n"),
+        ]);
+        if (!doc) throw new Error("Missing doc");
+        const shared = await core.createLibraryGroup({ name: "Shared", description: "" });
+        const emptyFolder = await core.createLibraryGroup({ name: "Empty", description: "" });
+        await core.assignDocumentGroup(doc.id, shared.id);
+        await core.setAgentsEnabled(true);
+        core.on("consent.requested", (req) => {
+          void core.respondToConsent(req.requestId, true);
+        });
+        const agy = await core.connectAgent({
+          name: "Antigravity",
+          client: "antigravity",
+          folderIds: [shared.id, emptyFolder.id],
+          propose: true,
+        });
+        const mindWithDoc = await core.createMind({ title: "With Doc", folderId: shared.id });
+        const waitEnd = (mindId: string) =>
+          new Promise<string>((resolve) => {
+            const off = core.on("agents.noteTurn", (ev) => {
+              if (ev.mindId === mindId && ev.state !== "working") {
+                off();
+                resolve(ev.state);
+              }
+            });
+          });
 
-      const waitTurn = () =>
-        new Promise<string>((resolve) => {
+        // Answered turn on Antigravity (emits zero file-read events): records documents-readable = 1.
+        const done1 = waitEnd(mindWithDoc.id);
+        expect(
+          (
+            await core.askInNote({
+              mindId: mindWithDoc.id,
+              words: "How many ships?",
+              pairingId: agy.pairing.id,
+            })
+          ).kind,
+        ).toBe("started");
+        expect(await done1).toBe("landed");
+
+        // Bare failed turn (no answer, no change, no check): must NOT increment documents-readable.
+        outcomeMode = "failed";
+        const doneFail = waitEnd(mindWithDoc.id);
+        expect(
+          (
+            await core.askInNote({
+              mindId: mindWithDoc.id,
+              words: "Fail this turn.",
+              pairingId: agy.pairing.id,
+            })
+          ).kind,
+        ).toBe("started");
+        expect(await doneFail).toBe("failed");
+
+        // Refused before run (Local mode): must NOT increment documents-readable.
+        outcomeMode = "landed";
+        await core.setLocalOnly(true);
+        const refusedLocal = await core.askInNote({
+          mindId: mindWithDoc.id,
+          words: "Blocked by local mode.",
+          pairingId: agy.pairing.id,
+        });
+        expect(refusedLocal.kind).toBe("link");
+        await core.setLocalOnly(false);
+
+        // Refused before run (no access to Note's Folder): must NOT increment documents-readable.
+        const privateFolder = await core.createLibraryGroup({ name: "Private", description: "" });
+        const privateMind = await core.createMind({
+          title: "Private Mind",
+          folderId: privateFolder.id,
+        });
+        const refusedAccess = await core.askInNote({
+          mindId: privateMind.id,
+          words: "Outside reach.",
+          pairingId: agy.pairing.id,
+        });
+        expect(refusedAccess.kind).toBe("link");
+        expect((await statementTables(core, privateMind.id))[0]).toBeUndefined();
+
+        // Pre-existing search-documents row stays separate from documents-readable.
+        await core.recordAiUse([
+          {
+            mindId: mindWithDoc.id,
+            kind: "search-documents",
+            providerId: null,
+            modelId: null,
+            agent: "Antigravity",
+            characters: 0,
+            blockIds: [],
+          },
+        ]);
+
+        const [usesWithDoc] = await statementTables(core, mindWithDoc.id);
+        expect(usesWithDoc).toEqual([
+          usesHeader("en"),
+          ["Answers written", "Antigravity", "1"],
+          ["Searches of the author’s own Documents", "Antigravity", "1"],
+          ["Requests where the AI could read the author’s own Documents", "Antigravity", "1"],
+        ]);
+
+        // 2. Folder with 0 Documents (even with another Note in reach): must NOT record documents-readable.
+        const agyEmpty = await core.connectAgent({
+          name: "Antigravity Empty",
+          client: "antigravity",
+          folderIds: [emptyFolder.id],
+          propose: true,
+        });
+        await core.createMind({ title: "Other Note Only", folderId: emptyFolder.id });
+        const mindEmpty = await core.createMind({ title: "No Docs", folderId: emptyFolder.id });
+        const doneEmpty = waitEnd(mindEmpty.id);
+        expect(
+          (
+            await core.askInNote({
+              mindId: mindEmpty.id,
+              words: "Anything in this folder?",
+              pairingId: agyEmpty.pairing.id,
+            })
+          ).kind,
+        ).toBe("started");
+        expect(await doneEmpty).toBe("landed");
+        const [usesEmpty] = await statementTables(core, mindEmpty.id);
+        expect(usesEmpty).toEqual([
+          usesHeader("en"),
+          ["Answers written", "Antigravity Empty", "1"],
+        ]);
+      } finally {
+        core.close();
+      }
+    }
+
+    // 3. Layout failure (filesUnavailable): must NOT record documents-readable.
+    {
+      const runner: OwnAiRunner = {
+        installed: async () => true,
+        purge: async () => true,
+        choosesModes: () => false,
+        status: async () => ({ kind: "ready" }),
+        async run(request) {
+          request.started?.();
+          expect(request.instructions).toContain("could not lay out");
+          return { kind: "finished", reply: "I could not read the files right now." };
+        },
+      };
+      const wired = await withFilesStore(runner, true, { failSync: true });
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        {
+          ownAi: wired.ownAi,
+          conversationFiles: true,
+          conversationFilesStore: wired.conversationFilesStore,
+        },
+        { modelSetUp: false },
+      );
+      try {
+        const sources = await createSourceFolder();
+        const [doc] = await addAndProcess(core, [
+          await writeSourceFile(sources, "Harbour.md", "# Harbour\n\nBerth 4 holds 12 ships.\n"),
+        ]);
+        if (!doc) throw new Error("Missing doc");
+        await core.setAgentsEnabled(true);
+        core.on("consent.requested", (req) => {
+          void core.respondToConsent(req.requestId, true);
+        });
+        const agy = await core.connectAgent({
+          name: "Antigravity",
+          client: "antigravity",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        const mind = await core.createMind({ title: "Unavailable Layout" });
+        const done = new Promise<string>((resolve) => {
           const off = core.on("agents.noteTurn", (ev) => {
             if (ev.mindId === mind.id && ev.state !== "working") {
               off();
@@ -1395,43 +1808,114 @@ describe("Exports with the User's own AI (#4303)", () => {
             }
           });
         });
-
-      const firstDone = waitTurn();
-      const started = await core.askInNote({
-        mindId: mind.id,
-        words: "Check this note.",
-        pairingId: claude.pairing.id,
-      });
-      expect(started.kind).toBe("started");
-      expect(await firstDone).toBe("landed");
-
-      const [uses] = await statementTables(core, mind.id);
-      expect(uses).toEqual([
-        usesHeader("en"),
-        ["Searches of the author’s own Documents", "Claude Sonnet 5.5 (Claude Code)", "1"],
-        ["Sentences checked against the Documents", "Claude Sonnet 5.5 (Claude Code)", "1"],
-      ]);
-
-      // Block inserts into ai_use via a trigger: report_check still lands cleanly without failing.
-      const db = openDatabase(join(dataDir, DATABASE_FILE));
-      try {
-        db.run(
-          "CREATE TRIGGER block_ai_use BEFORE INSERT ON ai_use BEGIN SELECT RAISE(ABORT, 'ai_use_blocked'); END;",
-        );
+        await core.askInNote({
+          mindId: mind.id,
+          words: "Read Harbour.",
+          pairingId: agy.pairing.id,
+        });
+        expect(await done).toBe("landed");
+        const [uses] = await statementTables(core, mind.id);
+        expect(uses).toEqual([usesHeader("en"), ["Answers written", "Antigravity", "1"]]);
       } finally {
-        db.close();
+        core.close();
       }
-      const secondDone = waitTurn();
-      const second = await core.askInNote({
-        mindId: mind.id,
-        words: "Check this note again.",
-        pairingId: claude.pairing.id,
-      });
-      expect(second.kind).toBe("started");
-      expect(await secondDone).toBe("landed");
-      expect(checkRun).toBe(2);
-    } finally {
-      core.close();
+    }
+
+    // 4. Mirrored file-read steps set done: true on finished read and done: false on failed read.
+    {
+      let folderLookup: ((key: string) => Promise<string>) | undefined;
+      const runner: OwnAiRunner = {
+        installed: async () => true,
+        purge: async () => true,
+        choosesModes: (c) => c === "claude-code",
+        status: async () => ({ kind: "ready" }),
+        async run(request) {
+          request.started?.();
+          const dir =
+            request.conversation && folderLookup
+              ? await folderLookup(request.conversation.key)
+              : "";
+          const docRel = await firstMirroredDoc(dir);
+          request.progress?.({
+            kind: "own",
+            id: "step-ok",
+            state: "going",
+            action: { kind: "read", value: docRel, inFolder: true },
+          });
+          request.progress?.({
+            kind: "own",
+            id: "step-ok",
+            state: "done",
+            action: { kind: "read", value: docRel, inFolder: true },
+          });
+          request.progress?.({
+            kind: "own",
+            id: "step-fail",
+            state: "going",
+            action: { kind: "read", value: docRel, inFolder: true },
+          });
+          request.progress?.({
+            kind: "own",
+            id: "step-fail",
+            state: "failed",
+            action: { kind: "read", value: docRel, inFolder: true },
+          });
+          return { kind: "finished", reply: "Read done." };
+        },
+      };
+      const wired = await withFilesStore(runner, true);
+      folderLookup = wired.folderFor;
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        {
+          ownAi: wired.ownAi,
+          conversationFiles: true,
+          conversationFilesStore: wired.conversationFilesStore,
+        },
+        { modelSetUp: false },
+      );
+      try {
+        const sources = await createSourceFolder();
+        await addAndProcess(core, [
+          await writeSourceFile(sources, "Harbour.md", "# Harbour\n\nBerth 4 holds 12 ships.\n"),
+        ]);
+        await core.setAgentsEnabled(true);
+        core.on("consent.requested", (req) => {
+          void core.respondToConsent(req.requestId, true);
+        });
+        const claude = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        const mind = await core.createMind({ title: "Mirrored Step Done" });
+        const done = new Promise<string>((resolve) => {
+          const off = core.on("agents.noteTurn", (ev) => {
+            if (ev.mindId === mind.id && ev.state !== "working") {
+              off();
+              resolve(ev.state);
+            }
+          });
+        });
+        const started = await core.askInNote({
+          mindId: mind.id,
+          words: "Read Harbour.",
+          pairingId: claude.pairing.id,
+        });
+        expect(started.kind).toBe("started");
+        expect(await done).toBe("landed");
+        const turns =
+          started.kind === "started" ? await core.noteConversation(started.conversationId) : [];
+        const readSteps = (turns[0]?.steps ?? []).filter(
+          (step) => step.kind === "call" && step.tool === "read_passages",
+        );
+        expect(readSteps).toHaveLength(2);
+        expect(readSteps[0]).toMatchObject({ kind: "call", tool: "read_passages", done: true });
+        expect(readSteps[1]).toMatchObject({ kind: "call", tool: "read_passages", done: false });
+      } finally {
+        core.close();
+      }
     }
   }, 60_000);
 });
