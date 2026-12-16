@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
 import { generate, type Op, runSequence, shrink } from "../helpers/conversationFilesModel";
 
-/** Every step that takes text away, idle and during a running request, and both ways of quitting. */
+/** Every step that takes text away, idle and during a running request, and every way of quitting. */
 const TAKING_AWAY: Op[] = [
   { k: "addDoc", folder: 0, name: 0 },
   { k: "addDoc", folder: 1, name: 1 },
@@ -45,6 +45,9 @@ const TAKING_AWAY: Op[] = [
   { k: "quitSoon", doc: 0 },
   { k: "quitLayout", note: 0, prog: 0 },
   { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "ask", note: 2, prog: 0, fresh: false },
+  { k: "quitClear", what: 1, note: 2, prog: 0 },
+  { k: "quitClear", what: 0, note: 0, prog: 0 },
 ];
 
 /** Enough Documents for the index to be split by Folder, then changes to them (#4392). */
@@ -77,6 +80,7 @@ describe("conversation files keep exactly what the program may read (#4392)", ()
     expect([...result.outcomes.keys()].filter((what) => what.startsWith("during "))).toHaveLength(
       6,
     );
+    expect(result.outcomes.get("quit during a clear")).toBe(2);
   }, 120_000);
 
   it("keeps each Folder's own INDEX.txt true once the index is split", async () => {

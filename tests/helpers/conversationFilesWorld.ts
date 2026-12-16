@@ -48,6 +48,21 @@ export interface World {
   gateNext(): RunGate;
   /** Picks which mirrored file a run reports reading, from the files it found. */
   pickRead: (files: readonly string[]) => string | null;
+  /** Store faults, kept across a restart until the test turns them off. */
+  readonly faults: {
+    /** Clears wait here, never run, and fail when the app quits. */
+    holdClears: boolean;
+    /** A clear asked for is lost, as a removal running meanwhile could overwrite it. */
+    dropMarks: boolean;
+    /** The next layout waits at its write until `releaseSync`. */
+    holdNextSync: boolean;
+  };
+  /** How many clears are waiting under `holdClears`. */
+  heldClears(): number;
+  /** Whether a layout waits under `holdNextSync`. */
+  syncHeld(): boolean;
+  /** Lets the layout held by `holdNextSync` write. */
+  releaseSync(): void;
   /** Closes the core, waits for its store, runs `between`, then starts the core again. */
   restart(between?: () => Promise<void>): Promise<void>;
   close(): Promise<void>;
@@ -99,6 +114,8 @@ export async function startWorld(
     error: (event) => logged.push({ level: "error", event }),
   };
   const gates: { entered: (seen: RunSeen) => void; released: Promise<void> }[] = [];
+  const held: ((error: Error) => void)[] = [];
+  let heldSync: (() => void) | null = null;
   const folderOf = async (key: string) => {
     const dir = join(conversationsDir, key);
     await mkdir(dir, { recursive: true });
@@ -135,7 +152,16 @@ export async function startWorld(
         },
       };
     },
+    faults: { holdClears: false, dropMarks: false, holdNextSync: false },
+    heldClears: () => held.length,
+    syncHeld: () => heldSync !== null,
+    releaseSync() {
+      const release = heldSync;
+      heldSync = null;
+      release?.();
+    },
     async restart(between) {
+      for (const fail of held.splice(0)) fail(new Error("The app quit before the clear ran."));
       await world.core.close();
       await settled();
       await between?.();
@@ -206,8 +232,25 @@ export async function startWorld(
     });
     const store: typeof real = {
       ...real,
-      sync: (...args) => tracked(real.sync(...args)),
-      clear: (key) => tracked(real.clear(key)),
+      sync: async (...args) => {
+        if (world.faults.holdNextSync) {
+          world.faults.holdNextSync = false;
+          await new Promise<void>((resolve) => {
+            heldSync = resolve;
+          });
+        }
+        return tracked(real.sync(...args));
+      },
+      clear: (key) =>
+        world.faults.holdClears
+          ? new Promise<void>((_, reject) => held.push(reject))
+          : tracked(real.clear(key)),
+      ...(real.markPendingClear && {
+        markPendingClear: (key: string) =>
+          world.faults.dropMarks
+            ? Promise.resolve()
+            : (real.markPendingClear?.(key) ?? Promise.resolve()),
+      }),
       clearAll: () => tracked(real.clearAll()),
       ...(real.remove && {
         remove: (...args: Parameters<NonNullable<typeof real.remove>>) =>

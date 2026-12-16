@@ -116,8 +116,8 @@ export interface ConversationFilesAdapter {
  */
 export class UnverifiedConversationFolderError extends Error {
   readonly folderPath: string;
-  constructor(folderPath: string) {
-    super("Mirrored Library folder could not be verified or cleared.");
+  constructor(folderPath: string, options?: { readonly cause?: unknown }) {
+    super("Mirrored Library folder could not be verified or cleared.", options);
     this.name = "UnverifiedConversationFolderError";
     this.folderPath = folderPath;
   }

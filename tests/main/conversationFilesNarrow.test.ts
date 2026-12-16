@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -143,4 +143,55 @@ describe("removing a conversation's copies that left reach (#4392)", () => {
     ).rejects.toThrow();
     expect(existsSync(join(folder, "library", "Gamma", "Walled.txt"))).toBe(true);
   });
+
+  it("keeps a clear asked for while a removal runs, for the next start", async () => {
+    const { store, folder } = await laidOut();
+    let marked: Promise<void> | undefined;
+
+    await store.remove?.(
+      "c1",
+      ["Gamma/Walled.txt"],
+      [],
+      () => {
+        marked = store.markPendingClear?.("c1");
+        return "index after";
+      },
+      "library",
+    );
+    await marked;
+
+    const next = createConversationFilesStore({
+      folderOf: () => folder,
+      conversationsRoot: () => join(folder, ".."),
+      stateFile: join(folder, "..", "state.json"),
+    });
+    expect((await next.laidOut?.())?.find((each) => each.key === "c1")?.pendingClear).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "tries every copy before it gives up, so the clear after it races none",
+    async () => {
+      const many = Array.from({ length: 200 }, (_, n) => ({
+        relPath: `Beta/Copy ${n}.txt`,
+        contentKey: `copy ${n}`,
+        readContent: () => `copy ${n}`,
+      }));
+      const { store, library } = await laidOut(many);
+      await chmod(join(library, "Gamma"), 0o500);
+      try {
+        await expect(
+          store.remove?.(
+            "c1",
+            ["Gamma/Walled.txt", ...many.map((each) => each.relPath)],
+            [],
+            () => "index after",
+            "library",
+          ),
+        ).rejects.toThrow();
+        expect(await readdir(join(library, "Beta")).catch(() => [])).toEqual([]);
+      } finally {
+        await chmod(join(library, "Gamma"), 0o700);
+      }
+    },
+  );
 });

@@ -57,7 +57,8 @@ export type Op =
   | { k: "wall"; on: boolean }
   | { k: "during"; what: number; pick: number; note: number; prog: number }
   | { k: "quitSoon"; doc: number }
-  | { k: "quitLayout"; note: number; prog: number };
+  | { k: "quitLayout"; note: number; prog: number }
+  | { k: "quitClear"; what: number; note: number; prog: number };
 
 const NAMES = ["Report", "report", "Résumé 简历", "Résumé 简历", "Minutes", "季度报告", "Index"];
 /** Enough Documents at once for the index to be split by Folder (CONVERSATION_INDEX_SPLIT_BYTES). */
@@ -155,6 +156,7 @@ const WEIGHTS: [Op["k"], number][] = [
   ["during", 4],
   ["quitSoon", 1],
   ["quitLayout", 1],
+  ["quitClear", 1],
 ];
 
 /** Text the User took away is gone from every copy this long after the change (#4392). */
@@ -227,6 +229,9 @@ export function generate(seed: number, length: number): Op[] {
       case "disconnect":
       case "reconnect":
         ops.push({ k: kind, prog: int(2) });
+        break;
+      case "quitClear":
+        ops.push({ k: kind, what: int(2), note: int(3), prog: int(2) });
         break;
       case "deleteConversation":
         ops.push({ k: kind, conv: r });
@@ -976,7 +981,53 @@ async function apply(state: State, op: Op): Promise<void> {
     case "quitLayout":
       await quitDuringLayout(state, op.note, op.prog);
       return;
+    case "quitClear":
+      await quitDuringClear(state, op);
+      return;
   }
+}
+
+/**
+ * Disconnects a program, its clear's mark lost as a removal running meanwhile could lose it, or
+ * deletes a Note; the app quits while the clear waits. Its conversations hold nothing at the next
+ * start, before any request (#4392).
+ */
+async function quitDuringClear(state: State, op: Extract<Op, { k: "quitClear" }>): Promise<void> {
+  const { world } = state;
+  const prog = state.progs[op.prog];
+  const note = state.notes[op.note];
+  let acting: Promise<unknown>;
+  if (op.what === 0 && prog?.id) {
+    world.faults.dropMarks = true;
+    world.faults.holdClears = true;
+    acting = world.core.disconnectAgent(prog.id);
+    prog.id = null;
+  } else if (op.what === 1 && note && !note.deleted && note.key !== "A") {
+    world.faults.holdClears = true;
+    acting = world.core.deleteMind(note.id);
+    note.deleted = true;
+  } else {
+    return;
+  }
+  let done = false;
+  const settled = acting.then(
+    () => {
+      done = true;
+    },
+    () => {
+      done = true;
+    },
+  );
+  const deadline = Date.now() + 5_000;
+  while (!done && world.heldClears() === 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  count(state, world.heldClears() > 0 ? "quit during a clear" : "nothing to clear at a quit");
+  await world.restart(async () => {
+    world.faults.holdClears = false;
+    world.faults.dropMarks = false;
+  });
+  await settled;
 }
 
 async function purge(state: State, doc: DocM | undefined): Promise<void> {
@@ -1030,7 +1081,7 @@ async function changeDuringRequest(state: State, op: Extract<Op, { k: "during" }
   if (!own || own.deleted || !prog?.id) return;
   const { conversationId } = await conversationFor(state, op.note, op.prog, false);
   const gate = state.world.gateNext();
-  const start = await state.world.core.askInNote({
+  const start = await askOrRefused(state.world, {
     mindId: own.id,
     pairingId: prog.id,
     words: "Hold on.",
@@ -1064,7 +1115,7 @@ async function quitDuringLayout(state: State, noteAt: number, progAt: number): P
     consoleErrors.push(args.map((a) => (a instanceof Error ? a.name : String(a))).join(" "));
   };
   try {
-    const start = await state.world.core.askInNote({
+    const start = await askOrRefused(state.world, {
       mindId: own.id,
       pairingId: prog.id,
       words: "Quit while you write.",

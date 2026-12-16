@@ -1,0 +1,224 @@
+/**
+ * Copies taken away when a clear goes wrong (#4392): a clear cut short by a quit is finished at the
+ * next start before any request, and one the disk refuses is told to the User and tried again. Each
+ * case reads every file under the conversations folder for the Document's name and text.
+ */
+import { chmod, mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
+import {
+  type ConversationFileSourceDoc,
+  createConversationFilesSync,
+} from "../../src/core/agents/conversationFilesSync";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { buildAgentShim } from "../helpers/agents";
+import {
+  connectProgram,
+  filesUnder,
+  startWorld,
+  turnEnd,
+  type World,
+} from "../helpers/conversationFilesWorld";
+import { createTempDataFolder } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+
+const HARBOUR = { name: "Harbour", text: "qd0v1q" };
+const LEDGER = { name: "Ledger", text: "qd0v3q" };
+
+/** Every place under the conversations folder that still names or holds one of these Documents. */
+async function traces(world: World, docs: readonly { name: string; text: string }[]) {
+  const files = await filesUnder(world.conversationsDir, world.conversationsDir);
+  const found: string[] = [];
+  for (const [path, text] of files) {
+    for (const doc of docs) {
+      if (path.includes(doc.name) || text.includes(doc.name) || text.includes(doc.text)) {
+        found.push(`${path}: ${doc.name}`);
+      }
+    }
+  }
+  return found;
+}
+
+async function setUp() {
+  await buildAgentShim();
+  const world = await startWorld();
+  const alpha = await world.core.createLibraryGroup({ name: "Alpha", description: "" });
+  const src = await createSourceFolder();
+  const paths = [
+    await writeSourceFile(src, "Harbour.md", `# Harbour\n\nThe fact ${HARBOUR.text} holds.\n`),
+    await writeSourceFile(src, "Ledger.md", `# Ledger\n\nThe fact ${LEDGER.text} holds.\n`),
+  ];
+  const [harbour, ledger] = await addAndProcess(world.core, paths);
+  if (!harbour || !ledger) throw new Error("Could not add the Documents");
+  for (const doc of [harbour, ledger]) await world.core.assignDocumentGroup(doc.id, alpha.id);
+  const pairingId = await connectProgram(world, "claude-code", [alpha.id]);
+  const mind = await world.core.createMind({ title: "Brief", folderId: alpha.id });
+  const start = await world.core.askInNote({ mindId: mind.id, pairingId, words: "Summarise." });
+  if (start.kind !== "started") throw new Error(`Not started: ${start.kind}`);
+  await turnEnd(world, start);
+  await expect.poll(() => traces(world, [HARBOUR])).not.toEqual([]);
+  return {
+    world,
+    harbour,
+    ledger,
+    pairingId,
+    mindId: mind.id,
+    conversationId: start.conversationId,
+  };
+}
+
+/** Quits while the clear `act` started waits, and starts the app again. */
+async function quitDuringClear(world: World, act: () => Promise<unknown>) {
+  world.faults.holdClears = true;
+  const acting = act().catch(() => undefined);
+  await expect.poll(() => world.heldClears()).toBeGreaterThan(0);
+  await world.restart(async () => {
+    world.faults.holdClears = false;
+    world.faults.dropMarks = false;
+  });
+  await acting;
+}
+
+describe("copies taken away when a clear goes wrong (#4392)", () => {
+  it("a disconnected program's copies whose clear mark was lost go at the next start", async () => {
+    const { world, pairingId } = await setUp();
+    try {
+      world.faults.dropMarks = true;
+      await quitDuringClear(world, () => world.core.disconnectAgent(pairingId));
+      const asked = world.seen.length;
+      await expect.poll(() => traces(world, [HARBOUR, LEDGER]), { timeout: 5_000 }).toEqual([]);
+      expect(world.seen.length).toBe(asked);
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("a deleted Note's copies whose clear a quit cut short go at the next start", async () => {
+    const { world, mindId } = await setUp();
+    try {
+      await quitDuringClear(world, () => world.core.deleteMind(mindId));
+      const asked = world.seen.length;
+      await expect.poll(() => traces(world, [HARBOUR, LEDGER]), { timeout: 5_000 }).toEqual([]);
+      expect(world.seen.length).toBe(asked);
+    } finally {
+      await world.close();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "a clear the disk refuses is told to the User, kept for the next start, and tried again",
+    async () => {
+      const { world, harbour, ledger, pairingId, conversationId } = await setUp();
+      const told: string[] = [];
+      world.core.on("agents.filesClearLeftBehind", ({ path }) => told.push(path));
+      const alphaDir = join(world.conversationsDir, conversationId, "library", "Alpha");
+      await chmod(alphaDir, 0o500);
+      try {
+        await world.core.deleteDocument(harbour.id);
+        await expect.poll(() => told, { timeout: 10_000 }).toHaveLength(1);
+        expect(told[0]).toContain(conversationId);
+        const activity = await world.core.listAgentActivity(pairingId);
+        expect(activity.some((entry) => entry.problem === "files-clear-failed")).toBe(true);
+        const record = JSON.parse(await readFile(world.stateFile, "utf8")) as {
+          conversations: Record<string, { pendingClear?: boolean }>;
+        };
+        expect(record.conversations[conversationId]?.pendingClear).toBe(true);
+      } finally {
+        await chmod(alphaDir, 0o700);
+      }
+      try {
+        await world.core.deleteDocument(ledger.id);
+        await expect.poll(() => traces(world, [HARBOUR, LEDGER]), { timeout: 10_000 }).toEqual([]);
+      } finally {
+        await world.close();
+      }
+    },
+  );
+});
+
+// The reach watch removes a deleted Document once no layout of the conversation runs. Two layouts
+// of one conversation at once are not reached through the core's interface on this head (a Send,
+// a Stop and a message sent meanwhile each wait for the layout before), so this drives the module.
+describe("two layouts of one conversation at once (#4392)", () => {
+  it("waits for both, and the older one never writes a deleted Document back", async () => {
+    const base = await createTempDataFolder();
+    const root = join(base, "conversations");
+    const real = createConversationFilesStore({
+      folderOf: async (key) => {
+        const dir = join(root, key);
+        await mkdir(dir, { recursive: true });
+        return dir;
+      },
+      conversationsRoot: () => root,
+      stateFile: join(base, "state.json"),
+    });
+    let letFirstOn: () => void = () => undefined;
+    const firstHeld = new Promise<void>((resolve) => {
+      letFirstOn = resolve;
+    });
+    let targets = 0;
+    const store: ConversationFilesAdapter = {
+      ...real,
+      resolveTarget: async (key) => {
+        targets += 1;
+        if (targets === 1) await firstHeld;
+        return (await real.resolveTarget?.(key)) ?? null;
+      },
+    };
+    const doc = (id: string, name: string): ConversationFileSourceDoc => ({
+      id,
+      name,
+      kind: "pdf",
+      folderId: "f1",
+      contentHash: `hash-${id}`,
+      updatedAt: "2026-12-16T00:00:00.000Z",
+      status: "ready",
+      fileStatus: "available",
+      failureReason: null,
+    });
+    const before = [doc("doc-stale", "StaleDoc"), doc("doc-kept", "Kept")];
+    const after = [doc("doc-kept", "Kept")];
+    // The older layout reads the Library as it was before the Document was deleted.
+    let seen = before;
+    const sync = createConversationFilesSync({
+      store,
+      reach: () => ({
+        nothingShared: false,
+        documentIds: new Set(seen.map((each) => each.id)),
+        mindIds: new Set<string>(),
+        notSharedCount: 0,
+      }),
+      folders: () => [{ id: "f1", name: "Alpha", parentId: null }],
+      documents: () => seen,
+      minds: () => [],
+      readUnits: (id) => [
+        { page: 1, kind: "page", text: `${id} text qd0v9q`, label: null, anchors: null },
+      ],
+      readNoteText: () => "",
+    });
+
+    const older = sync.prepare("c1", "p1", "m1");
+    seen = after;
+    await sync.prepare("c1", "p1", "m1");
+    let settled = false;
+    const waiting = sync.whenPrepared("c1").then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(settled).toBe(false);
+    expect(sync.inFlightIds().has("c1")).toBe(true);
+
+    seen = before;
+    letFirstOn();
+    await older;
+    await waiting;
+    seen = after;
+    const files = await filesUnder(root, root);
+    const stale = [...files].filter(
+      ([path, text]) => path.includes("StaleDoc") || text.includes("doc-stale"),
+    );
+    expect(stale.map(([path]) => path)).toEqual([]);
+    expect([...files.keys()].some((path) => path.endsWith("Alpha/Kept.txt"))).toBe(true);
+  });
+});

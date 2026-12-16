@@ -16,6 +16,9 @@ import type {
 /** How long changes are gathered before one pass per conversation (#4392). */
 export const REACH_SETTLE_MS = 100;
 
+/** How long a failed clear waits before it is tried once more and, failing, reported. */
+export const CLEAR_RETRY_MS = 1_000;
+
 /** A conversation laid out in an earlier run, as the next start finds it (#4392). */
 export interface LaidOutConversation {
   readonly conversationId: string;
@@ -47,6 +50,11 @@ export function createConversationFilesReachWatch(deps: {
   };
   /** Whether a program may hold copies now: consent given and Local mode off. */
   readonly mayHoldFiles?: (pairingId: string) => boolean;
+  /**
+   * Copies taken away stayed after a clear and its retry: the User is told. The pairing is
+   * unknown for a conversation whose Note or program is gone.
+   */
+  readonly onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
   readonly lifetime?: AbortSignal;
   readonly settleMs?: number;
   readonly adapters?: { readonly log?: Logger };
@@ -61,6 +69,8 @@ export function createConversationFilesReachWatch(deps: {
   const atStart = new Map<string, Promise<void>>();
   let started: Promise<void> = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /** Conversations whose copies a clear failed to remove, by pairing, cleared again each pass. */
+  const failing = new Map<string, string | undefined>();
 
   const narrow = async (conversationId: string, pending: Pending): Promise<void> => {
     await sync.whenPrepared(conversationId);
@@ -121,19 +131,46 @@ export function createConversationFilesReachWatch(deps: {
     sync.replacePlan(conversationId, saved.plan, next);
   };
 
+  /**
+   * Clears what could not be narrowed. The clear is marked first so a quit or a failure leaves it
+   * for the next start and the sweep; a failure is tried once more, then told to the User, and
+   * the conversation is kept to be cleared again at each later pass (#4392).
+   */
+  const clearOrKeep = async (conversationId: string, pairingId: string | undefined) => {
+    await source.store.markPendingClear?.(conversationId).catch((error: unknown) => {
+      log?.warn("agents.conversationFiles.markPendingClearFailed", { error: nameOf(error) });
+    });
+    let error: unknown = null;
+    for (let attempt = 0; attempt < 2 && !lifetime.aborted; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, CLEAR_RETRY_MS));
+      try {
+        await sync.clear(conversationId);
+        failing.delete(conversationId);
+        return;
+      } catch (caught) {
+        error = caught;
+      }
+    }
+    if (lifetime.aborted) return;
+    log?.warn("agents.conversationFiles.clearAfterNarrowFailed", { error: nameOf(error) });
+    const known = failing.has(conversationId);
+    failing.set(conversationId, pairingId ?? failing.get(conversationId));
+    if (!known) deps.onClearFailed?.(pairingId, error);
+  };
+
   const narrowOrClear = async (conversationId: string, pending: Pending): Promise<void> => {
+    if (failing.has(conversationId) && !sync.saved(conversationId)) {
+      await clearOrKeep(conversationId, failing.get(conversationId));
+      return;
+    }
+    failing.delete(conversationId);
+    const pairingId = sync.saved(conversationId)?.pairingId;
     try {
       await narrow(conversationId, pending);
     } catch (error) {
-      log?.warn("agents.conversationFiles.narrowFailed", {
-        error: error instanceof Error ? error.name : "unknown",
-      });
+      log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
       // Copies we could not narrow are removed whole; the next request lays them out again.
-      await sync.clear(conversationId).catch((clearError: unknown) => {
-        log?.warn("agents.conversationFiles.clearAfterNarrowFailed", {
-          error: clearError instanceof Error ? clearError.name : "unknown",
-        });
-      });
+      await clearOrKeep(conversationId, pairingId);
     }
   };
 
@@ -160,8 +197,12 @@ export function createConversationFilesReachWatch(deps: {
     const { conversationId, owner } = laidOut;
     const idleMs = source.store.bounds?.idleMs ?? CONVERSATION_FILES_IDLE_MS;
     const idle = (source.nowMs?.() ?? Date.now()) - (laidOut.lastUsedAt ?? 0) >= idleMs;
-    // Gone conversations and idle copies are the start-up sweep's, which checks folders first.
-    if (!owner || idle) return;
+    // Idle copies are the sweep's; a conversation whose Note or program is gone keeps nothing.
+    if (idle) return;
+    if (!owner) {
+      await clearOrKeep(conversationId, undefined);
+      return;
+    }
     try {
       if (deps.mayHoldFiles?.(owner.pairingId) ?? true) {
         await sync.prepare(
@@ -173,7 +214,7 @@ export function createConversationFilesReachWatch(deps: {
           laidOut.lastUsedAt,
         );
       } else {
-        await sync.clear(conversationId);
+        await clearOrKeep(conversationId, owner.pairingId);
       }
     } catch (error) {
       log?.warn("agents.conversationFiles.startPassFailed", {
@@ -198,7 +239,8 @@ export function createConversationFilesReachWatch(deps: {
         gathering = null;
         if (lifetime.aborted || !pass) return;
         // A first layout still running has no plan yet; its pass waits for it.
-        for (const id of new Set([...sync.plannedIds(), ...sync.inFlightIds()])) {
+        const ids = [...sync.plannedIds(), ...sync.inFlightIds(), ...failing.keys()];
+        for (const id of new Set(ids)) {
           void schedule(id, pass);
         }
       }, deps.settleMs ?? REACH_SETTLE_MS);
@@ -268,10 +310,20 @@ export async function laidOutConversations(
 ): Promise<LaidOutConversation[]> {
   const records = (await store?.laidOut?.()) ?? [];
   return records.map((record) => {
+    // Its Note, and every other Note it was asked from, must still be there: a deletion whose
+    // clear was cut short leaves the conversation's row live (#4392).
     const row = record.pendingClear
       ? undefined
       : db.get<{ pairing_id: string; mind_id: string }>(
-          "SELECT pairing_id, mind_id FROM own_ai_conversations WHERE id = ? AND deleted_at IS NULL",
+          `SELECT c.pairing_id, c.mind_id FROM own_ai_conversations c
+           JOIN minds m ON m.id = c.mind_id AND m.deleted_at IS NULL
+           WHERE c.id = ? AND c.deleted_at IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM own_ai_conversation_notes n
+               LEFT JOIN minds o ON o.id = n.mind_id
+               WHERE n.conversation_id = c.id AND n.deleted_at IS NULL
+                 AND (o.id IS NULL OR o.deleted_at IS NOT NULL)
+             )`,
           [record.key],
         );
     return {
@@ -294,3 +346,5 @@ export function wireReachWatch(
   lifetime.addEventListener("abort", () => watch.close(), { once: true });
   watch.start(load);
 }
+
+const nameOf = (error: unknown) => (error instanceof Error ? error.name : "unknown");

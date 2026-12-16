@@ -48,6 +48,8 @@ export async function removeConversationCopies(params: {
   readonly renderIndex: (sizes: ReadonlyMap<string, number>) => string;
   readonly usedAt: number | undefined;
   readonly state: ConversationFilesState;
+  /** True once a later write or a clear of this conversation was asked for. */
+  readonly isStale?: () => boolean;
 }): Promise<void> {
   const realFolder = await verifySyncConversationDir(params.folder, params.root);
   if (!realFolder) return;
@@ -84,8 +86,10 @@ export async function removeConversationCopies(params: {
     return known;
   };
   const ours = params.relPaths.filter((rel) => manifest.files[rel]);
+  let failed: unknown = null;
   for (let at = 0; at < ours.length; at += UNLINK_BATCH) {
-    await Promise.all(
+    // Every copy is tried before a failure is thrown, so the clear that follows never races one.
+    const settled = await Promise.allSettled(
       ours.slice(at, at + UNLINK_BATCH).map(async (rel) => {
         const full = join(libraryPath, ...toSafeSegments(rel));
         const parent = dirname(full);
@@ -105,7 +109,9 @@ export async function removeConversationCopies(params: {
         }
       }),
     );
+    failed ??= settled.find((each) => each.status === "rejected")?.reason ?? null;
   }
+  if (failed !== null) throw failed;
   for (const rel of ours) {
     delete raw.files[rel];
     delete manifest.files[rel];
@@ -134,15 +140,21 @@ export async function removeConversationCopies(params: {
   );
   totalBytes += (raw.index as { size: number }).size;
   await writeOwnerFileAtomic(manifestPath, JSON.stringify(raw));
-  await params.state.set(params.key, {
-    folder: params.folder,
-    libraryDir: params.libraryDir,
-    fileCount: Object.keys(manifest.files).length,
-    totalBytes,
-    ...((params.usedAt ?? recorded?.lastUsedAt) !== undefined && {
-      lastUsedAt: params.usedAt ?? recorded?.lastUsedAt,
-    }),
-  });
+  // A clear marked while this ran must outlive it, or the next start lays the copies out again.
+  await params.state.set(
+    params.key,
+    {
+      folder: params.folder,
+      libraryDir: params.libraryDir,
+      fileCount: Object.keys(manifest.files).length,
+      totalBytes,
+      ...((params.usedAt ?? recorded?.lastUsedAt) !== undefined && {
+        lastUsedAt: params.usedAt ?? recorded?.lastUsedAt,
+      }),
+      ...(recorded?.pendingClear === true && { pendingClear: true }),
+    },
+    { shouldSkip: () => params.isStale?.() === true },
+  );
 }
 
 type KeyedQueue = <T>(key: string, task: () => Promise<T>) => Promise<T>;
@@ -176,6 +188,7 @@ export function createCopiesRemover(deps: {
           renderIndex,
           usedAt,
           state: deps.state,
+          isStale,
         });
       });
     });

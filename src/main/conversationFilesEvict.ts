@@ -1,5 +1,8 @@
 import type { Logger } from "../core/adapters";
-import type { ConversationFilesEvictOptions } from "../core/agents/conversationFilesAdapter";
+import {
+  type ConversationFilesEvictOptions,
+  UnverifiedConversationFolderError,
+} from "../core/agents/conversationFilesAdapter";
 import {
   canSafelyClearDir,
   type MirrorRemovalResult,
@@ -203,6 +206,10 @@ export async function clearOneConversationFolder(
           return read?.kind === "ok" ? read.manifest.libraryDir : undefined;
         },
       );
+      // The folder goes with the failure so the User is told where the copies stay (#4392).
+      throw new UnverifiedConversationFolderError(await noticeFolderPath(ownFolder), {
+        cause: error,
+      });
     }
     throw error;
   }

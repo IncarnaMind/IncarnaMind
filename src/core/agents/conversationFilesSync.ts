@@ -77,8 +77,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const plans = new Map<string, SavedConversationPlan>();
   const kept = createKeptBindings();
   const generations = new Map<string, number>();
-  const inFlight = new Set<string>();
-  const preparing = new Map<string, Promise<unknown>>();
+  const inFlight = new Map<string, number>();
+  const running = new Map<string, Set<Promise<unknown>>>();
+  const newest = new Map<string, Promise<{ libraryDir: string } | null>>();
 
   const bump = (id: string) => {
     generations.set(id, (generations.get(id) ?? 0) + 1);
@@ -107,10 +108,16 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     stillAllowed?: () => boolean,
     usedAt = deps.nowMs?.(),
   ): Promise<{ libraryDir: string } | null> => {
-    const run = layOut(conversationId, pairingId, mindId, scope, stillAllowed, usedAt);
-    preparing.set(conversationId, run);
+    const runs = running.get(conversationId) ?? new Set<Promise<unknown>>();
+    running.set(conversationId, runs);
+    let run: Promise<{ libraryDir: string } | null> | undefined;
+    const overtaken = () => newest.get(conversationId) !== run;
+    run = layOut(conversationId, pairingId, mindId, scope, stillAllowed, usedAt, overtaken);
+    newest.set(conversationId, run);
+    runs.add(run);
     const forget = () => {
-      if (preparing.get(conversationId) === run) preparing.delete(conversationId);
+      runs.delete(run);
+      if (runs.size === 0 && running.get(conversationId) === runs) running.delete(conversationId);
     };
     run.then(forget, forget);
     return run;
@@ -123,11 +130,12 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     scope: SearchScope | undefined,
     stillAllowed: (() => boolean) | undefined,
     usedAt: number | undefined,
+    overtaken: () => boolean,
   ): Promise<{ libraryDir: string } | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
     const abandoned = () => isStale() || stillAllowed?.() === false;
-    inFlight.add(conversationId);
+    inFlight.set(conversationId, (inFlight.get(conversationId) ?? 0) + 1);
     try {
       const target = await deps.store.resolveTarget?.(conversationId);
       if (abandoned()) return null;
@@ -193,6 +201,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
             ? readDocumentText(entry.documentId)
             : (noteTexts.get(entry.mindId) ?? ""),
         );
+        // An overtaken layout writes nothing: its reach may be older than a removal made since
+        // (#4392).
+        if (overtaken()) return (await newest.get(conversationId)) ?? null;
         const synced = await deps.store.sync(
           conversationId,
           items,
@@ -235,7 +246,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       await clearAfterFailure(conversationId);
       throw error;
     } finally {
-      inFlight.delete(conversationId);
+      const left = (inFlight.get(conversationId) ?? 1) - 1;
+      if (left > 0) inFlight.set(conversationId, left);
+      else inFlight.delete(conversationId);
     }
   };
 
@@ -281,15 +294,15 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     /** Settles when no layout of this conversation is running, whatever it came to. */
     async whenPrepared(conversationId: string): Promise<void> {
-      for (let run = preparing.get(conversationId); run; run = preparing.get(conversationId)) {
-        await run.catch(() => undefined);
+      for (let runs = running.get(conversationId); runs; runs = running.get(conversationId)) {
+        await Promise.allSettled([...runs]);
       }
     },
 
     readDocumentText,
 
     inFlightIds(): ReadonlySet<string> {
-      return inFlight;
+      return new Set(inFlight.keys());
     },
 
     clear(conversationId: string): Promise<void> {
