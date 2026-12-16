@@ -32,8 +32,10 @@ const bridge = {
   },
   restored: [] as [string, string, string][],
   restoreResult: "restored" as RestoreDiscardedResult,
+  restoreError: null as Error | null,
   restoreDiscardedInNote: async (conversationId: string, turnId: string, request: string) => {
     bridge.restored.push([conversationId, turnId, request]);
+    if (bridge.restoreError) throw bridge.restoreError;
     return bridge.restoreResult;
   },
   conversations: [] as NoteConversationSummary[],
@@ -71,6 +73,7 @@ beforeEach(() => {
   bridge.discardResult = true;
   bridge.restored = [];
   bridge.restoreResult = "restored";
+  bridge.restoreError = null;
   bridge.conversations = [];
   useUndo.setState({ done: [], undone: [], line: null, running: null, making: 0, places: [] });
   useNoteColumns.setState({
@@ -170,5 +173,26 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     await discardUnsentInNote("conv-1", { id: "turn-promoted-2", request: "Still running" });
     expect(useNoteAsks.getState().endedByTurn["turn-promoted-2"]).toBeUndefined();
     expect(useUndo.getState().done).toHaveLength(0);
+  });
+
+  // protects=a refused restoreDiscardedInNote keeps the Undo step and its full stored request (e.g. a 56,837-character Fix all) on the stack so retrying Undo brings it back whole (#822); fails_when=a refused restore drops the Undo step and loses the discarded request
+  test("keeps the Undo step and full 56,837-character Fix all request when restoreDiscardedInNote refuses, then restores on retry (#822)", async () => {
+    const longFixAll = `FIX-START ${"Sentence with audited revenue quote. ".repeat(1536)}FIX-END`;
+    expect(longFixAll.length).toBeGreaterThan(56_000);
+
+    await discardUnsentInNote("conv-1", { id: "turn-fix-all", request: longFixAll });
+    expect(useUndo.getState().done).toHaveLength(1);
+
+    bridge.restoreError = new Error("Restore temporarily refused");
+    await useUndo.getState().undo();
+    expect(useUndo.getState().done).toHaveLength(1);
+    expect(useUndo.getState().line?.problem?.reason(en)).toBe("Restore temporarily refused");
+
+    bridge.restoreError = null;
+    bridge.restored = [];
+    await useUndo.getState().undo();
+    expect(bridge.restored).toEqual([["conv-1", "turn-fix-all", longFixAll]]);
+    expect(useUndo.getState().done).toHaveLength(0);
+    expect(useUndo.getState().undone).toHaveLength(1);
   });
 });

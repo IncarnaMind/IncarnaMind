@@ -247,12 +247,15 @@ export function askToFix(
       ],
     },
   }));
-  return sendInNote(mindId, asked, () =>
-    askAgent(agent, mindId, {
-      kind: "fix",
-      sentences: fixAllSentencesFor(gateFixQuotes(mindId, state, sentences, agent), "link"),
-    }),
-  );
+  return sendInNote(mindId, asked, () => {
+    const linkGated = gateFixQuotes(mindId, state, sentences, agent);
+    const capped = fixAllSentencesFor(linkGated, "link");
+    return linkGated.length > capped.length
+      ? askAgent(agent, mindId, { kind: "fix", sentences: capped }, undefined, {
+          fixTotal: linkGated.length,
+        })
+      : askAgent(agent, mindId, { kind: "fix", sentences: capped });
+  });
 }
 
 /**

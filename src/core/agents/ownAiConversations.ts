@@ -116,9 +116,9 @@ import { handedTitleOf } from "./handedFiles";
 import { editHeldMessage } from "./heldEdit";
 import { extractCitationTokens } from "./inlineCitations";
 import * as activeNoteConversation from "./noteActiveConversation";
-import { createNoteRequestSizing } from "./noteAskComposed";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import * as noteAskPurpose from "./noteAskPurpose";
+import { createNoteRequestSizing } from "./noteAskSizing";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import {
   looksLikeWholeNoteCheck,
@@ -1899,13 +1899,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   }
 
-  const { fixWordsFor, syncFixRequest, parseIncoming } = createNoteRequestSizing({
-    ...options,
-    db,
-    words,
-    maxWords: MAX_WORDS,
-    maxQuote: MAX_QUOTE,
-  });
+  const { checkRestoredBound, fixWordsFor, syncFixRequest, parseIncoming } =
+    createNoteRequestSizing({
+      ...options,
+      db,
+      words,
+      maxWords: MAX_WORDS,
+      maxQuote: MAX_QUOTE,
+    });
 
   async function askNow(
     input: NoteRequestInput,
@@ -5755,9 +5756,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       turnId: string,
       request: string,
     ): RestoreDiscardedResult {
-      const text = words(request, MAX_WORDS);
+      const text = typeof request === "string" ? request.trim() : "";
       if (text === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
-      if (!conversationById(conversationId)) return "gone";
+      const conv = conversationById(conversationId);
+      if (!conv) return "gone";
       const row = db.get<{ mind_id: string; outcome: string; deleted_at: string | null }>(
         `SELECT mind_id, outcome, deleted_at FROM own_ai_turns
          WHERE id = ? AND conversation_id = ?`,
@@ -5766,6 +5768,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!row) return "gone";
       if (row.deleted_at === null) return "already-restored";
       if (row.outcome !== "unsent") return "gone";
+      checkRestoredBound(conv.pairing_id, row.mind_id, conversationId, text);
       const at = options.now();
       const mindTitle = options.titleOf(row.mind_id);
       try {

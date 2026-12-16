@@ -51,7 +51,9 @@ const bridge = {
       turnId: "turn-1",
     };
   }),
-  askAgent: vi.fn(async () => ({ kind: "opened" as const })),
+  askAgent: vi.fn(
+    async (): Promise<{ kind: "opened" } | { kind: "copy"; text: string }> => ({ kind: "opened" }),
+  ),
   handedFileOf: vi.fn(async () => null as unknown),
   createMind: vi.fn(async () => {
     bridge.createdMinds += 1;
@@ -69,6 +71,7 @@ const bridge = {
   getAgents: vi.fn(async () => ({ enabled: true, pairings: [claude] })),
   noteTurnNow: vi.fn(async () => null),
   noteRunningTurns: vi.fn(async () => []),
+  noteUnseenTurns: vi.fn(async () => []),
   noteConversations: vi.fn(async () => []),
   noteTurns: vi.fn(async () => []),
   noteModels: vi.fn(async () => ({
@@ -140,6 +143,13 @@ const { meetingWriteNotesRequest } = await import("../../src/renderer/src/writeM
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { ClaimChecks } = await import("../../src/renderer/src/editor/claimChecks");
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
+
+const noteAskPath = "../../src/renderer/src/components/noteAsk/NoteAsk.tsx";
+const {
+  NoteAsk,
+}: {
+  NoteAsk: ComponentType<{ mindId: string; editor: Editor; doc?: Y.Doc }>;
+} = await import(noteAskPath);
 
 const noteAskInputPath = "../../src/renderer/src/components/noteAsk/NoteAskInput.tsx";
 const {
@@ -313,6 +323,7 @@ beforeEach(async () => {
     pendingByPairing: {},
     endedByTurn: {},
     lastByMind: {},
+    unseenTurns: [],
   });
   useNoteColumns.setState({
     activeByPairing: {},
@@ -1004,6 +1015,87 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
       editor.destroy();
     }
   });
+
+  // protects=when Fix all falls back to link after askInNote answers "link", the button count (132) is followed by a 30-sentence link hand-off and a plain-words confirmation naming 30 of 132 in English and Chinese for both opened and copied hand-offs (#822); fails_when=the fallback silently drops 102 sentences without telling the User how many were sent
+  test.each([
+    [
+      "en",
+      "opened",
+      "Ask Claude Code to fix 132",
+      "Opened Claude Code with the first 30 of 132 sentences.",
+    ],
+    ["en", "copy", "Ask Claude Code to fix 132", "Copied the first 30 of 132 sentences."],
+    [
+      "zh-CN",
+      "opened",
+      "交给 Claude Code 修改这 132 句",
+      "已打开 Claude Code，先填入 132 句里的前 30 句。",
+    ],
+    ["zh-CN", "copy", "交给 Claude Code 修改这 132 句", "已复制 132 句里的前 30 句。"],
+  ] as const)(
+    "tells the User 30 of 132 were sent when askInNote falls back to link (%s, %s)",
+    async (lang, linkKind, expectedButton, expectedNoticeStart) => {
+      setLanguage(lang);
+      const editor = editorWithFlaggedSentences(132);
+      bridge.askInNote.mockImplementation(async (input: NoteRequestInput) => {
+        bridge.asked.push(input);
+        return { kind: "link" };
+      });
+      bridge.askAgent.mockResolvedValue(
+        linkKind === "opened"
+          ? { kind: "opened" as const }
+          : { kind: "copy" as const, text: "Fix the 30 sentences." },
+      );
+      const clipboardWrite = vi.fn(async () => undefined);
+      vi.stubGlobal("navigator", {
+        languages: [lang],
+        platform: "MacIntel",
+        userAgent: "node",
+        clipboard: { writeText: clipboardWrite },
+      });
+
+      const Harness = () => {
+        const ask = useAskAll(editor, "mind-1", true);
+        if (!ask) return null;
+        return createElement(AskAgentAllButton, {
+          editor,
+          mindId: "mind-1",
+          ask,
+          primary: true,
+          disabled: false,
+          onAsked: () => undefined,
+        });
+      };
+      const mounted = await mount(createElement(Harness));
+      try {
+        const btn = mounted.container.querySelector('[data-testid="badge-ask-agent-all"]');
+        expect(btn?.textContent).toBe(expectedButton);
+        await act(async () => {
+          (btn as HTMLElement).click();
+        });
+        expect(bridge.askInNote).toHaveBeenCalledTimes(1);
+        expect(bridge.asked[0]?.fix?.sentences).toHaveLength(132);
+        expect(bridge.askAgent).toHaveBeenCalledTimes(1);
+        const sentArg = (
+          bridge.askAgent.mock.calls[0] as unknown as [
+            { ask: { kind: string; sentences: unknown[] } },
+          ]
+        )[0];
+        expect(sentArg.ask.kind).toBe("fix");
+        expect(sentArg.ask.sentences).toHaveLength(30);
+
+        const confirmation = useNotices.getState().confirmation;
+        expect(confirmation).not.toBeNull();
+        const text = confirmation ? translate(lang, confirmation.message, confirmation.params) : "";
+        expect(text).toContain(expectedNoticeStart);
+        expect(text).toContain("30");
+        expect(text).toContain("132");
+      } finally {
+        await mounted.unmount();
+        editor.destroy();
+      }
+    },
+  );
 });
 
 describe("Selection over 20,000 characters is never sliced across all five entry points (#822)", () => {
@@ -1164,6 +1256,97 @@ describe("Selection over 20,000 characters is never sliced across all five entry
         expect(emojiEditor.state.selection.from).toBe(1);
         expect(emojiEditor.state.selection.to).toBe(1 + overEmoji.length);
         expect(logError).not.toHaveBeenCalled();
+      } finally {
+        ydoc.destroy();
+      }
+    },
+  );
+
+  // protects=NoteAsk's Enter send handler refuses a selection over 20,000 characters without calling askInNote, keeps the typed draft and selection, and sends a 20,000-character selection whole (#822); fails_when=NoteAsk.tsx's send guard on selected.quote.length is removed so Enter sends 20,001
+  test("NoteAsk Enter send guard blocks a 20,001-character selection with draft and selection kept, and sends 20,000", async () => {
+    const over = "s".repeat(20_001);
+    const overEditor = editorWithSelection(over);
+    const overMount = await mount(createElement(NoteAsk, { mindId: "mind-1", editor: overEditor }));
+    try {
+      const input = overMount.container.querySelector('[data-testid="note-ask-input"]');
+      expect(input).not.toBeNull();
+      if (!input) return;
+      await act(async () => {
+        setControlValue(input, "Check this");
+      });
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect(bridge.askInNote).not.toHaveBeenCalled();
+      expect((input as HTMLTextAreaElement).value).toBe("Check this");
+      expect(overEditor.state.selection.from).toBe(1);
+      expect(overEditor.state.selection.to).toBe(1 + over.length);
+    } finally {
+      await overMount.unmount();
+    }
+
+    const exact = "s".repeat(20_000);
+    const exactEditor = editorWithSelection(exact);
+    const exactMount = await mount(
+      createElement(NoteAsk, { mindId: "mind-1", editor: exactEditor }),
+    );
+    try {
+      const input = exactMount.container.querySelector('[data-testid="note-ask-input"]');
+      expect(input).not.toBeNull();
+      if (!input) return;
+      await act(async () => {
+        setControlValue(input, "Check this");
+      });
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect(bridge.askInNote).toHaveBeenCalledTimes(1);
+      expect(bridge.asked[0]?.quote).toBe(exact);
+    } finally {
+      await exactMount.unmount();
+    }
+  });
+
+  // protects=Explain and handOver (Improve, Shorten, Translate) on the link path send 20,000-code-point selections whole and refuse 20,001 before calling askAgent while keeping the selection selected (#822); fails_when=the link-path refuseLongSelection check in explainSelection.ts or editWithAi.ts is bypassed
+  test.each([
+    ["explain", (ed: Editor, _ydoc: Y.Doc) => explainSelection(ed, "mind-link-sel")],
+    ["improve", (ed: Editor, ydoc: Y.Doc) => requestEdit(ed, "mind-link-sel", ydoc, "improve")],
+    ["shorten", (ed: Editor, ydoc: Y.Doc) => requestEdit(ed, "mind-link-sel", ydoc, "shorten")],
+    [
+      "translate",
+      (ed: Editor, ydoc: Y.Doc) => requestEdit(ed, "mind-link-sel", ydoc, "translate", "French"),
+    ],
+  ] as const)(
+    "%s on link path: sends 20,000 and refuses 20,001 before askAgent with selection kept",
+    async (_name, run) => {
+      bridge.listNoteAgents.mockResolvedValue([]);
+      bridge.listAgentsToAsk.mockResolvedValue([claude]);
+      await preloadAgentsToAsk("mind-link-sel");
+      useAppStore.setState({
+        chatReadiness: {
+          ready: false,
+          reason: "no-provider",
+          ownAi: { connected: 1, readable: 1 },
+        } as never,
+      });
+      const ydoc = new Y.Doc();
+      try {
+        const over = "l".repeat(20_001);
+        const overEditor = editorWithSelection(over);
+        await run(overEditor, ydoc);
+        expect(bridge.askInNote).not.toHaveBeenCalled();
+        expect(bridge.askAgent).not.toHaveBeenCalled();
+        expect(useNotices.getState().errors[0]?.wording?.key).toBe("error.agent.selectionTooLong");
+        expect(overEditor.state.selection.from).toBe(1);
+        expect(overEditor.state.selection.to).toBe(1 + over.length);
+        expect(logError).not.toHaveBeenCalled();
+
+        useNotices.setState({ errors: [], confirmation: null });
+        const exact = "l".repeat(20_000);
+        const exactEditor = editorWithSelection(exact);
+        await run(exactEditor, ydoc);
+        expect(bridge.askInNote).not.toHaveBeenCalled();
+        expect(bridge.askAgent).toHaveBeenCalledTimes(1);
       } finally {
         ydoc.destroy();
       }

@@ -11,11 +11,12 @@ import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
 import { formatAcpFirstPrompt } from "../../src/core/agents/acpFirstPrompt";
-import type { AskedSentence, NoteTurnEvent } from "../../src/core/api";
+import { ALL_SHARED_ID, type AskedSentence, type NoteTurnEvent } from "../../src/core/api";
 import { InvalidInputError } from "../../src/core/errors";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { transcribingCore, until } from "../helpers/transcription";
 
 function instantRunner(prompts: string[], fullBytes?: number[]): OwnAiRunner {
   return {
@@ -438,6 +439,232 @@ describe("Note conversation request length limits (#822)", () => {
         values: { agent: "Antigravity" },
       });
       expect(prompts).toHaveLength(beforeCount);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=host request bound measures folder parts on an unscoped Folder Note so omitting folderParts from sizing fails (#822); fails_when=folderParts are omitted from checkHostBound and an accepted request crosses 160,000 bytes
+  it("measures folder parts on an unscoped Folder Note against Antigravity's 160,000-byte bound", async () => {
+    const { core, dataDir, folder, pairing, prompts, fullBytes } = await setupCore("antigravity");
+    try {
+      const added = await addAndProcess(core, [
+        await writeSourceFile(
+          dataDir,
+          "Consolidated-Operating-Statement-FY2025-With-Regional-Schedules.txt",
+          "Regional consolidated revenue was $125.4 million.",
+        ),
+        await writeSourceFile(
+          dataDir,
+          "Quarterly-Liquidity-And-Covenant-Compliance-Report-FY2025.txt",
+          "Liquidity coverage remained above covenant thresholds.",
+        ),
+      ]);
+      await core.moveToFolder({
+        documentIds: added.map((each) => each.id),
+        mindIds: [],
+        folderId: folder.id,
+      });
+      const folderMind = await core.createMind({
+        title: "Unscoped Folder Audit Note",
+        folderId: folder.id,
+      });
+
+      await askAndLand(core, {
+        mindId: folderMind.id,
+        pairingId: pairing.id,
+        words: "",
+        composed: { kind: "web-search", sentence: "x", language: "en" },
+      });
+      expect(prompts[0]).toContain("holds 2 Documents");
+      const baseBytes = fullBytes[0] ?? 0;
+      const maxFittingLen = 160_000 - baseBytes;
+      await askAndLand(core, {
+        mindId: folderMind.id,
+        pairingId: pairing.id,
+        words: "",
+        composed: { kind: "web-search", sentence: "x".repeat(maxFittingLen), language: "en" },
+      });
+      expect(fullBytes[1]).toBe(159_999);
+
+      const beforeCount = prompts.length;
+      await expect(
+        core.askInNote({
+          mindId: folderMind.id,
+          pairingId: pairing.id,
+          words: "",
+          composed: { kind: "web-search", sentence: "x".repeat(maxFittingLen + 1), language: "en" },
+        }),
+      ).rejects.toThrow(InvalidInputError);
+      expect(prompts).toHaveLength(beforeCount);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=host request bound measures the live meeting part on a Meeting Note so omitting meeting from sizing fails (#822); fails_when=live meeting context is omitted from checkHostBound and an accepted request crosses 160,000 bytes
+  it("measures the live meeting part against Antigravity's 160,000-byte bound", async () => {
+    const dataDir = await createTempDataFolder();
+    const prompts: string[] = [];
+    const fullBytes: number[] = [];
+    const { core, record } = await transcribingCore(dataDir, {
+      adapters: {
+        ownAi: instantRunner(prompts, fullBytes),
+        agents: {
+          socketPath: agentSocketPath(dataDir),
+          launcher: { command: process.execPath, args: [] },
+          version: "0.0.0-test",
+        },
+      },
+    });
+    try {
+      await core.setAgentsEnabled(true);
+      const { pairing } = await core.connectAgent({
+        name: "Antigravity",
+        client: "antigravity",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      await core.allowDataFlow("agents", `agent:${pairing.id}`);
+      await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+
+      const meeting = await core.createMeeting();
+      await core.startMeeting({ meetingId: meeting.id, systemAudio: false });
+      record(6_000, ["microphone"]);
+      await until(core, meeting.id, (transcript) => transcript.lines >= 2);
+
+      await askAndLand(core, {
+        mindId: meeting.mindId,
+        pairingId: pairing.id,
+        words: "",
+        composed: { kind: "web-search", sentence: "x", language: "en" },
+      });
+      expect(prompts[0]).toContain("This note is a meeting being recorded now.");
+      const baseBytes = fullBytes[0] ?? 0;
+      const maxFittingLen = 160_000 - baseBytes;
+      await askAndLand(core, {
+        mindId: meeting.mindId,
+        pairingId: pairing.id,
+        words: "",
+        composed: { kind: "web-search", sentence: "x".repeat(maxFittingLen), language: "en" },
+      });
+      expect(fullBytes[1]).toBe(159_999);
+
+      const beforeCount = prompts.length;
+      await expect(
+        core.askInNote({
+          mindId: meeting.mindId,
+          pairingId: pairing.id,
+          words: "",
+          composed: { kind: "web-search", sentence: "x".repeat(maxFittingLen + 1), language: "en" },
+        }),
+      ).rejects.toThrow(InvalidInputError);
+      expect(prompts).toHaveLength(beforeCount);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=restoreDiscardedInNote restores a 132-sentence Not-sent Fix all (>50,000 chars) whole on Claude Code and checks Antigravity restores against the 160,000-byte host bound instead of the 20,000 typed limit (#822); fails_when=restoreDiscardedInNote refuses stored Fix all requests with error.noteAsk.tooLong or drops the discarded row on a host-bound refusal
+  it("restores a discarded 132-sentence Not-sent Fix all whole and checks against host bound, never 20,000", async () => {
+    const signedOutRunner: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "signed-out" }),
+      choosesModes: (client: string) => client === "claude-code",
+      purge: async () => true,
+      async run() {
+        return { kind: "failed", reason: "signed-out" };
+      },
+    };
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, {
+      ownAi: signedOutRunner,
+      agents: {
+        socketPath: agentSocketPath(dataDir),
+        launcher: { command: process.execPath, args: [] },
+        version: "0.0.0-test",
+      },
+    });
+    try {
+      const folder = await core.createLibraryGroup({ name: "Audit", description: "" });
+      const mind = await core.createMind({ title: "Audit Note", folderId: folder.id });
+      await core.setAgentsEnabled(true);
+      const { pairing: claude } = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      await core.allowDataFlow("agents", `agent:${claude.id}`);
+      await core.allowDataFlow("hosted-agents", `agent:${claude.id}`);
+
+      const sentences = makeFlaggedSentences(132, "en");
+      const start = await core.askInNote({
+        mindId: mind.id,
+        pairingId: claude.id,
+        words: "",
+        fixAsk: true,
+        fix: { sentences, language: "en" },
+      });
+      if (start.kind !== "problem" || !start.conversationId || !start.turnId) {
+        throw new Error(`Expected problem with turn ids, got ${start.kind}`);
+      }
+      expect(start.problem).toBe("signed-out");
+      const turnsBefore = await core.noteConversation(start.conversationId);
+      expect(turnsBefore).toHaveLength(1);
+      const unsent = turnsBefore[0];
+      expect(unsent?.outcome).toBe("unsent");
+      expect(unsent?.request.length ?? 0).toBeGreaterThan(50_000);
+      const savedRequest = unsent?.request ?? "";
+
+      expect(await core.discardInNote(start.conversationId, start.turnId)).toBe(true);
+      expect(await core.noteConversation(start.conversationId)).toHaveLength(0);
+
+      expect(
+        await core.restoreDiscardedInNote(start.conversationId, start.turnId, savedRequest),
+      ).toBe("restored");
+      const turnsAfter = await core.noteConversation(start.conversationId);
+      expect(turnsAfter).toHaveLength(1);
+      expect(turnsAfter[0]?.request).toBe(savedRequest);
+      for (const each of sentences) {
+        expect(turnsAfter[0]?.request).toContain(each.sentence);
+        expect(turnsAfter[0]?.request).toContain(each.quote ?? "");
+      }
+
+      // On Antigravity, restore accepts a >20,000 stored Fix all within 160,000 bytes and refuses
+      // a request over Antigravity's 160,000-byte bound without losing the discarded row.
+      const { pairing: agy } = await core.connectAgent({
+        name: "Antigravity",
+        client: "antigravity",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      await core.allowDataFlow("agents", `agent:${agy.id}`);
+      await core.allowDataFlow("hosted-agents", `agent:${agy.id}`);
+      const agyStart = await core.askInNote({
+        mindId: mind.id,
+        pairingId: agy.id,
+        words: "",
+        fixAsk: true,
+        fix: { sentences: makeFlaggedSentences(60, "en"), language: "en" },
+      });
+      if (agyStart.kind !== "problem" || !agyStart.conversationId || !agyStart.turnId) {
+        throw new Error(`Expected problem with turn ids, got ${agyStart.kind}`);
+      }
+      expect(agyStart.problem).toBe("signed-out");
+      const agyUnsent = (await core.noteConversation(agyStart.conversationId))[0];
+      expect(agyUnsent?.outcome).toBe("unsent");
+      const agySaved = agyUnsent?.request ?? "";
+      expect(agySaved.length).toBeGreaterThan(25_000);
+      expect(await core.discardInNote(agyStart.conversationId, agyStart.turnId)).toBe(true);
+
+      await expect(
+        core.restoreDiscardedInNote(agyStart.conversationId, agyStart.turnId, "z".repeat(160_000)),
+      ).rejects.toThrow(InvalidInputError);
+      expect(
+        await core.restoreDiscardedInNote(agyStart.conversationId, agyStart.turnId, agySaved),
+      ).toBe("restored");
+      expect((await core.noteConversation(agyStart.conversationId))[0]?.request).toBe(agySaved);
     } finally {
       core.close();
     }

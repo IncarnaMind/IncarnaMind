@@ -45,6 +45,7 @@ import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk
 import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
+import { describeError } from "./errors";
 import { refuseLongSelection, selectedForRequest } from "./noteAskSelection";
 import {
   connectNoteAskState,
@@ -1167,7 +1168,17 @@ export async function discardUnsentInNote(
       said: (t) => t("noteColumn.discarded"),
       name: (t) => t("undo.name.discardMessage"),
       undo: async () => {
-        const result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+        let result: Awaited<ReturnType<typeof core.restoreDiscardedInNote>>;
+        try {
+          result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+        } catch (error) {
+          const { message, wording } = describeError(error);
+          throw new UndoRefused(
+            (t) => (wording ? t(wording.key, wording.values) : message),
+            null,
+            true,
+          );
+        }
         if (result === "already-restored") {
           readAgain();
           throw new UndoRefused((t) => t("noteColumn.discarded.alreadyBack"), null);
