@@ -6568,7 +6568,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(shownWithChanges(client)).toEqual([FERRY, FARES]);
   });
 
-  // protects=looking for the models starts nothing of the User's agent, with or without the consent; the list comes from a request's own run, which asks for it, and shows only while a request from the Note could run; the model a Note's last run named is held for that Note alone, so any window shows it and another Note shows none; fails_when=the list starts the agent, shows before a run answered it, or outlives the consent or the connection, or the box names the list's first model for a Note that ran on another
+  // protects=looking for the models starts nothing of the User's agent, with or without the consent; the list comes from a request's own run, which asks for it, and shows only while a request from the Note could run; the model last used with that connection is shown on another Note before its first request (#4442); fails_when=the list starts the agent, shows before a run answered it, or outlives the consent or the connection
   it("lists the models a request's run heard, and starts nothing to look", async () => {
     let calls = 0;
     const run = runner(async (_agent, request) => {
@@ -6629,7 +6629,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       pairingId: given.claude.pairing.id,
       models: MODELS,
       chosenModel: null,
-      ran: null,
+      ran: "claude-haiku-5-5",
       mode: null,
       chosen: false,
       refused: null,
@@ -6696,7 +6696,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(run.runs[3]?.modes?.start).toBeUndefined();
   });
 
-  // protects=what the input shows is what the next request starts in, for a User whose own setting acts without asking: a refused switch leaves the choice before it, a mode chosen on a blank new conversation holds for its first turn, and a restart shows no mode until a run names one (#3765, #3731); fails_when=the pill says Asks first and the next request starts with no mode, on the User's own setting
+  // protects=what the input shows is what the next request starts in, for a User whose own setting acts without asking: a refused switch leaves the choice before it, a mode chosen on a blank new conversation holds for its first turn, and a restart keeps a conversation's own chosen mode without spreading it to another Note (#3765, #3731, #4442); fails_when=the pill says Asks first and the next request starts with no mode, or a mode chosen in one conversation spreads to another Note after restart
   it("starts the next request in the mode the input shows, after a refusal, New conversation and a restart", async () => {
     const heard: string[] = [];
     let hearing = false;
@@ -6743,11 +6743,27 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     try {
       const turns: NoteTurnEvent[] = [];
       again.on("agents.noteTurn", (turn) => turns.push(turn));
-      expect(await again.noteModels(mindId, convId)).toMatchObject({ mode: null, chosen: false });
+      expect(await again.noteModels(mindId, convId)).toMatchObject({
+        mode: "default",
+        chosen: true,
+      });
+      expect(await again.noteModels(otherId, null)).toMatchObject({
+        mode: "acceptEdits",
+        chosen: false,
+      });
       await again.askInNote({ mindId: otherId, words: "in another Note", conversationId: null });
       await expect.poll(() => turns.filter((turn) => turn.state !== "working").length).toBe(1);
-      await again.askInNote({ mindId, words: "after a restart", conversationId: convId });
+      expect(run.runs.at(-1)?.modes?.start).toBeUndefined();
+      await again.askInNote({ mindId, words: "kept on convId", conversationId: convId });
       await expect.poll(() => turns.filter((turn) => turn.state !== "working").length).toBe(2);
+      expect(run.runs.at(-1)?.modes?.start).toBe("default");
+      await again.chooseNoteMode(mindId, convId, null);
+      expect(await again.noteModels(mindId, convId)).toMatchObject({
+        mode: "acceptEdits",
+        chosen: false,
+      });
+      await again.askInNote({ mindId, words: "after a restart", conversationId: convId });
+      await expect.poll(() => turns.filter((turn) => turn.state !== "working").length).toBe(3);
       expect(run.runs.at(-1)?.modes?.start).toBeUndefined();
       expect(await again.noteModels(mindId, convId)).toMatchObject({
         mode: "acceptEdits",

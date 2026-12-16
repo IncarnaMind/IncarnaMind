@@ -1118,6 +1118,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       });
       if (run.listModels && parsed.models.length > 0) {
         progress?.({ kind: "models", models: parsed.models });
+        if (run.signal.aborted) return undefined;
       }
       const needsSwitch = Boolean(run.model && run.model !== parsed.currentModel);
       finishSetupAndPrompt(
@@ -1546,6 +1547,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }
         if (run.listModels && alreadyLoaded.models.length > 0) {
           progress?.({ kind: "models", models: [...alreadyLoaded.models] });
+          if (run.signal.aborted) return;
         }
         const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
         const waitCachedToolsReady = async (): Promise<boolean> => {

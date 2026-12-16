@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Logger } from "../core/adapters";
+import type { ConversationFilePathBinding } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
+import { resolveSerializedBindings } from "../core/agents/conversationFilesPaths";
 import {
   claimNewLibraryDir,
   readManifestStatus,
@@ -141,9 +143,13 @@ export async function finalizeSyncManifest(params: {
   readonly prevManifest: ManifestData | null;
   readonly renderIndex: string | ((sizes: ReadonlyMap<string, number>) => string);
   readonly dirty: boolean;
+  readonly bindings?: Readonly<Record<string, ConversationFilePathBinding>>;
   readonly abortIfStale: () => Promise<boolean>;
   readonly maybeYield: () => Promise<void>;
-}): Promise<{ readonly kind: "aborted" } | { readonly kind: "ok"; readonly totalBytes: number }> {
+}): Promise<
+  | { readonly kind: "aborted" }
+  | { readonly kind: "ok"; readonly totalBytes: number; readonly fileCount: number }
+> {
   const sizes = new Map<string, number>();
   let totalBytes = 0;
   for (const [rel, entry] of Object.entries(params.nextFiles)) {
@@ -165,6 +171,12 @@ export async function finalizeSyncManifest(params: {
   if (await params.abortIfStale()) return { kind: "aborted" };
   await params.maybeYield();
 
+  const prevSerialized = resolveSerializedBindings(params.prevManifest, undefined);
+  const nextSerialized = resolveSerializedBindings(params.prevManifest, params.bindings);
+  if (JSON.stringify(nextSerialized ?? null) !== JSON.stringify(prevSerialized ?? null)) {
+    dirty = true;
+  }
+
   if (dirty) {
     await writeManifest(
       params.folder,
@@ -174,9 +186,14 @@ export async function finalizeSyncManifest(params: {
         conversationKey: params.conversationKey,
         ...(nextIndex && { index: nextIndex }),
         files: params.nextFiles,
+        ...(params.bindings !== undefined && { bindings: { ...params.bindings } }),
       },
       params.prevManifest,
     );
   }
-  return { kind: "ok", totalBytes };
+  const fileCount = Math.max(
+    Object.keys(params.nextFiles).length,
+    params.bindings ? Object.keys(params.bindings).length : 0,
+  );
+  return { kind: "ok", totalBytes, fileCount };
 }
