@@ -232,7 +232,7 @@ export function createCheckRulesTracker(deps: {
         (!need.sheets || last.sheets) &&
         (!need.notRead || last.notRead) &&
         (!need.rows || last.rows);
-      const sent =
+      const textRules =
         same && last
           ? {
               ...need,
@@ -242,7 +242,10 @@ export function createCheckRulesTracker(deps: {
               rows: need.rows || last.rows,
             }
           : need;
-      const how = deps.withNarrowRules(rulesText(sent));
+      // A handed plain fallback keeps the Note's delivered `given` state so later pages still try
+      // Passages when they fit (#4036), while printing plain rules for this page.
+      const sent = same && last ? { ...textRules, given: need.given || last.given } : textRules;
+      const how = deps.withNarrowRules(rulesText(textRules));
       // A call asking for the rules gets them: only a page after them, or one a report hands on,
       // points back to them.
       if (

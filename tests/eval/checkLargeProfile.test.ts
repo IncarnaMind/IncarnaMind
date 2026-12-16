@@ -8,7 +8,7 @@
  *   prints which path ran in the report header.
  */
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -354,6 +354,56 @@ describe("eval:live:profile --shapes check-large (#4036)", () => {
       expect(run.right + run.wrong).toBe(CHECK_LARGE_SENTENCES);
     }
   }, 180_000);
+
+  // protects=--first-draw-first-session-only is refused on the Note-conversation check-large path with a one-line explanation so sweeps do not measure the same thing twice (#4036); fails_when=antigravity accepts the flag and runs a redundant conversation sweep
+  it("refuses --first-draw-first-session-only on check-large for a Note-conversation program with one line saying why", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "im-cl-fso-"));
+    const outMd = join(temp, "report.md");
+    try {
+      let ok = true;
+      let output = "";
+      try {
+        const res = await execFileAsync(
+          process.execPath,
+          [
+            "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+            "--import",
+            "./eval/ownAiLive/tsLoader.mjs",
+            "eval/ownAiLive/profile.ts",
+            "--program",
+            "antigravity",
+            "--mode",
+            "acts",
+            "--shapes",
+            "check-large",
+            "--langs",
+            "en",
+            "--first-draw",
+            "3",
+            "--first-draw-first-session-only",
+            "--dry-run",
+            "--data-dir",
+            temp,
+            "--out",
+            outMd,
+          ],
+          { cwd: REPO_ROOT, timeout: 60_000, maxBuffer: 10 * 1024 * 1024 },
+        );
+        output = res.stdout;
+      } catch (err) {
+        ok = false;
+        output =
+          String((err as { stdout?: string; stderr?: string }).stdout ?? "") +
+          String((err as { stderr?: string; stderrBuf?: string }).stderr ?? "");
+      }
+      expect(ok).toBe(false);
+      expect(output).toContain("--first-draw-first-session-only has no effect on antigravity");
+      expect(output).toContain("Note's conversation");
+      await expect(access(outMd)).rejects.toThrow();
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   // protects=the sealed background-Check path of check-large stays intact alongside the new conversation path; fails_when=claude-code breaks, drops firstDraw=3, or stops reporting the background Check path in the header
   it("keeps check-large working on claude-code through the background Check", async () => {

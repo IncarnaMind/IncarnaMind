@@ -3776,6 +3776,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       resolveTarget: (targetMindId, version) =>
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
       isStopped: () => signal.aborted || over || lost !== null,
+      unshared: () => lost === "access",
       isLost: () => lost !== null,
       signal,
       hasLanded: landedIn,
@@ -4469,7 +4470,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         of.usageTracked &&
         (options.usageEnabled?.() ?? true)
       ) {
-        const { mindId: checkedId, verdicts, finished, unkept } = call.checkReport;
+        const { mindId: checkedId, verdicts, finished, stopped, unkept } = call.checkReport;
         let entry = of.checks.get(checkedId);
         if (!entry) {
           entry = {
@@ -4481,7 +4482,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
         entry.hadReport = true;
         entry.verdicts.record(verdicts);
-        if (finished) {
+        if (finished || stopped) {
           if (unkept > 0) entry.verdicts.addUnkept(unkept);
           of.checks.delete(checkedId);
           if (!options.lifetime.aborted) {
@@ -4489,7 +4490,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               checkRunFields({
                 startedBy: "conversation",
                 program: aiProgramOf(pairing.client),
-                outcome: "done",
+                outcome: finished ? "done" : "stopped",
                 durationMs: Date.parse(options.now()) - entry.startedAt,
                 verdicts: entry.verdicts.summary(),
               }),

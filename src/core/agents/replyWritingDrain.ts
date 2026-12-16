@@ -1,5 +1,5 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
-import { AgentRefusedError, StoppedCall } from "./refusals";
+import { AgentRefusedError, StoppedCall, stoppedRunKey } from "./refusals";
 import { recordLandedVersion } from "./replyWritingReply";
 import {
   type ActiveReplyWriting,
@@ -271,6 +271,8 @@ export async function reconcileAndClearLandings<TTurn extends ReplyWritingTurn>(
 export async function awaitLandingsBeforeToolCall<TTurn extends ReplyWritingTurn>(opts: {
   allInFlight: Set<InFlightLanding<TTurn>>;
   isStopped(): boolean;
+  /** Whether the run stopped because its Note is no longer shared, not by the User's Stop. */
+  unshared(): boolean;
   isLost?(): boolean;
   signal?: AbortSignal;
   startActive(): void;
@@ -284,7 +286,7 @@ export async function awaitLandingsBeforeToolCall<TTurn extends ReplyWritingTurn
   if (opts.isStopped() || opts.signal?.aborted) {
     opts.discardAll();
     await opts.reconcileAndClear(stopMode);
-    throw new StoppedCall(opts.t("agents.problem.stopped"));
+    throw new StoppedCall(opts.t(stoppedRunKey(opts.unshared())));
   }
   opts.startActive();
   const records = [...opts.allInFlight];
@@ -296,14 +298,14 @@ export async function awaitLandingsBeforeToolCall<TTurn extends ReplyWritingTurn
   await raceWithDeadline(allDone, opts.signal, opts.limitMs ?? LANDING_DRAIN_MS);
   if (opts.isStopped() || opts.signal?.aborted) {
     await opts.reconcileAndClear(stopMode);
-    throw new StoppedCall(opts.t("agents.problem.stopped"));
+    throw new StoppedCall(opts.t(stoppedRunKey(opts.unshared())));
   }
   if (!done || records.some((each) => each.timedOut)) {
     await opts.reconcileAndClear(() =>
       opts.isStopped() || opts.signal?.aborted ? stopMode() : "timeout",
     );
     if (opts.isStopped() || opts.signal?.aborted) {
-      throw new StoppedCall(opts.t("agents.problem.stopped"));
+      throw new StoppedCall(opts.t(stoppedRunKey(opts.unshared())));
     }
     if (records.some((each) => each.timedOut)) {
       throw new AgentRefusedError(

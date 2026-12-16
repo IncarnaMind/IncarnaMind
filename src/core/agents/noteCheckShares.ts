@@ -213,6 +213,20 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       if (prev?.mindId === mindId) progress = null;
       return false;
     },
+    /** Ends one Note's check share immediately without finalizing unkept evidence (e.g. read-only Note). */
+    end(mindId: string): void {
+      const lease = leases.get(mindId);
+      if (lease) {
+        try {
+          lease.releaseOwn();
+        } finally {
+          lease.end();
+          leases.delete(mindId);
+        }
+      }
+      floorByMind.delete(mindId);
+      if (progress?.mindId === mindId) progress = null;
+    },
     /**
      * Finalizes unkept evidence (when `finalize` is true), releases every held share lease, and
      * returns each checked Note's unkept count and whether unchecked sentences remain. Idempotent.

@@ -162,6 +162,14 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
     expect(looksLikeWholeNoteCheck("Check this note and rewrite paragraph 2")).toBe(false);
     expect(looksLikeWholeNoteCheck("核对并修改这篇笔记")).toBe(false);
     expect(looksLikeWholeNoteCheck("Write a 3-point summary into this note")).toBe(false);
+    expect(looksLikeWholeNoteCheck("Check this Note again.")).toBe(false);
+    expect(looksLikeWholeNoteCheck("Check this Note again.", { allowRecheck: true })).toBe(true);
+    expect(looksLikeWholeNoteCheck("重新核对这篇笔记")).toBe(false);
+    expect(looksLikeWholeNoteCheck("重新核对这篇笔记", { allowRecheck: true })).toBe(true);
+    expect(looksLikeWholeNoteCheck("Carry on checking.", { allowRecheck: true })).toBe(false);
+    expect(
+      looksLikeWholeNoteCheck("Check this note and rewrite it again", { allowRecheck: true }),
+    ).toBe(false);
   });
 
   it("preloads check_mind_yourself for non-sealed clients, omits check_this_note, and lands verdicts on turn 1", async () => {
