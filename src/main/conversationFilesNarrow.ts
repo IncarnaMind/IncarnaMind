@@ -21,7 +21,7 @@ import {
   manifestReadLimit,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
-import { canonicalFolderKey } from "./conversationFilesVerify";
+import { canonicalFolderKey, type StoreWork } from "./conversationFilesVerify";
 
 const UNLINK_BATCH = 64;
 
@@ -167,16 +167,20 @@ export function createCopiesRemover(deps: {
   readonly resolveFolder: (key: string) => Promise<string | null>;
   readonly currentRoot: () => Promise<string | null>;
   readonly state: ConversationFilesState;
+  readonly work: StoreWork;
 }): NonNullable<ConversationFilesAdapter["remove"]> {
   return (key, relPaths, listings, renderIndex, libraryDir, usedAt) => {
+    if (deps.work.isClosed()) return Promise.resolve();
     const genAtCall = deps.generations.get(key) ?? 0;
     const isStale = () => (deps.generations.get(key) ?? 0) !== genAtCall;
-    return deps.enqueue(key, async () => {
-      if (isStale()) return;
+    // Checked only before the first write: once begun, the copies and their record go together.
+    const unwanted = () => deps.work.isClosed() || isStale();
+    const removed = deps.enqueue(key, async () => {
+      if (unwanted()) return;
       const folder = await deps.resolveFolder(key);
-      if (!folder || isStale()) return;
+      if (!folder || unwanted()) return;
       await deps.enqueueFolder(await canonicalFolderKey(folder), async () => {
-        if (isStale()) return;
+        if (unwanted()) return;
         const root = await deps.currentRoot();
         await removeConversationCopies({
           key,
@@ -192,6 +196,7 @@ export function createCopiesRemover(deps: {
         });
       });
     });
+    return deps.work.track(removed);
   };
 }
 

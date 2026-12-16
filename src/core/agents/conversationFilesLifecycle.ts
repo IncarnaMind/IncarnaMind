@@ -1,5 +1,6 @@
 import type { Logger } from "../adapters";
 import {
+  CONVERSATION_FILES_CLOSE_MS,
   CONVERSATION_FILES_IDLE_MS,
   CONVERSATION_FILES_SWEEP_INTERVAL_MS,
   type ConversationFilesAdapter,
@@ -260,4 +261,24 @@ export function wireCoreConversationFilesLifecycle<
       },
     },
   );
+}
+
+/**
+ * Closes the store and waits for what it had started, `closeMs` at most: past that the wait is
+ * logged and given up, so a write that never settles can't hold up quitting (#1741).
+ */
+export async function closeConversationFiles(
+  store?: ConversationFilesAdapter,
+  log?: Logger,
+): Promise<void> {
+  const closing = store?.close?.();
+  if (!closing) return;
+  const limitMs = store?.bounds?.closeMs ?? CONVERSATION_FILES_CLOSE_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<"timedOut">((resolve) => {
+    timer = setTimeout(() => resolve("timedOut"), limitMs);
+  });
+  const outcome = await Promise.race([closing.then(() => "closed" as const), limit]);
+  clearTimeout(timer);
+  if (outcome === "timedOut") log?.warn("agents.conversationFiles.closeTimedOut", { limitMs });
 }

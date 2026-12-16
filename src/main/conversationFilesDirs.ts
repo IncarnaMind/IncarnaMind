@@ -38,6 +38,7 @@ import {
 import {
   manifestReadLimit,
   type RecordedConversationDir,
+  removeLeftoverTemps,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
 import {
@@ -91,7 +92,7 @@ export async function writeManifest(
   );
 }
 
-export function removeMirroredFolder(
+export async function removeMirroredFolder(
   folder: string,
   recorded?: RecordedConversationDir | null,
   options?: {
@@ -104,7 +105,7 @@ export function removeMirroredFolder(
     readonly log?: Logger;
   },
 ): Promise<MirrorRemovalResult> {
-  return removeMirroredFolderSafe(
+  const outcome = await removeMirroredFolderSafe(
     folder,
     recorded,
     async (dir): Promise<ManifestLookupResult> => {
@@ -129,6 +130,8 @@ export function removeMirroredFolder(
     },
     options,
   );
+  if (outcome === "removed") await removeLeftoverTemps(join(folder, MANIFEST_FILE), options?.log);
+  return outcome;
 }
 
 export async function runBatched<T>(
@@ -205,8 +208,8 @@ export async function syncFilesSliced(params: {
       readonly text: string;
     }> = [];
     for (const entry of batch) {
-      if (params.isStale()) return { nextFiles, dirty };
       await params.maybeYield();
+      if (params.isStale()) return { nextFiles, dirty };
       prepared.push({
         normRel: entry.normRel,
         absPath: entry.absPath,

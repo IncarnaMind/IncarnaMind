@@ -102,7 +102,10 @@ import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
 import { createCoreConversationFiles } from "./agents/conversationFilesHooks";
-import { wireCoreConversationFilesLifecycle } from "./agents/conversationFilesLifecycle";
+import {
+  closeConversationFiles,
+  wireCoreConversationFilesLifecycle,
+} from "./agents/conversationFilesLifecycle";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
@@ -754,8 +757,11 @@ export interface Core extends CoreApi, CoreEventSource {
    * can be asked and the User has accepted its data flow. Throws otherwise.
    */
   prepareChatModel(choice?: ChatModelChoice): Promise<PreparedChatModel>;
-  /** Closes the database and drops all listeners. The core can't be used afterwards. Safe to call twice. */
-  close(): void;
+  /**
+   * Closes the database and drops all listeners. The core can't be used afterwards. Safe to call
+   * twice. Resolves once the files the core was still writing are written, 5 seconds at most.
+   */
+  close(): Promise<void>;
 }
 
 /** How long a Question asked during a call waits for the live transcript's newest lines to be indexed (#144). */
@@ -1320,6 +1326,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const consent = createConsent(db, events, now);
   /** Aborts work still running (model downloads, a ChatGPT sign-in, provider requests) when the core closes. */
   const lifetime = new AbortController();
+  let closed: Promise<void> = Promise.resolve();
   const downloads = adapters.modelDownloads;
   const modelCopies = downloads?.copies ?? MODEL_COPIES;
   const modelSources = createModelSources({
@@ -11481,8 +11488,10 @@ export function createCore(adapters: CoreAdapters): Core {
     startTask: (kind, mindId, input) => tasks.start(kind, mindId, input),
     prepareChatModel: (choice) => chat.prepareModel(choice),
     close: () => {
-      if (lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted) return closed;
       lifetime.abort();
+      // First, so no layout reads a Document after the database below has closed.
+      const filesClosed = closeConversationFiles(adapters.conversationFilesStore, adapters.log);
       checkItems.close();
       candidateReviews.close();
       // What a Meeting has captured is saved before anything else stops, a line left unsent too.
@@ -11544,11 +11553,13 @@ export function createCore(adapters: CoreAdapters): Core {
       content.closeAll();
       unsaved.quit();
       // The Word import screen's temporary .docx copies go with the app.
-      for (const folder of wordConversions.values()) {
-        void rm(folder, { recursive: true, force: true }).catch(() => undefined);
-      }
+      const copiesRemoved = [...wordConversions.values()].map((folder) =>
+        rm(folder, { recursive: true, force: true }).catch(() => undefined),
+      );
       wordConversions.clear();
       db.close();
+      closed = Promise.all([filesClosed, ...copiesRemoved]).then(() => undefined);
+      return closed;
     },
   };
   return api;

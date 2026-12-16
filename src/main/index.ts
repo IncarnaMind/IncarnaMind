@@ -1075,6 +1075,7 @@ app.on("window-all-closed", () => {
 });
 
 let deckWritesWaited = false;
+let coreClosing: Promise<void> | null = null;
 app.on("will-quit", (event) => {
   // Words a window's open slide text box handed over as it closed may still be being written; a
   // write that never settles holds the quit 10 seconds at most.
@@ -1088,5 +1089,8 @@ app.on("will-quit", (event) => {
     return;
   }
   globalShortcut.unregisterAll();
-  core?.close();
+  if (!core || coreClosing) return;
+  // Electron would exit with the conversation files still being written (#1741).
+  event.preventDefault();
+  coreClosing = core.close().finally(() => app.quit());
 });
