@@ -1381,7 +1381,7 @@ export interface AgentAccess extends AgentPreloadAccess {
   /** Returns a one-line refusal pointing to the mirrored folder if `name` is withheld (#4392). */
   readonly withheldToolRefusal?: (name: string) => string | null;
   /** Flushes any active reply-stream writing before MCP tool dispatch, even for unoffered tools (#4392). */
-  readonly beforeMcpToolCall?: () => Promise<void>;
+  readonly beforeMcpToolCall?: (tool?: string) => Promise<void>;
   /**
    * The Folder a Note is in as the request from its conversation names it, with the parts its
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
@@ -3554,7 +3554,7 @@ export function createAgentAccess(
     if (grant?.kind === "conversation") grant.markReadsUnknown?.();
   };
   const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
-  const internalProposeInputs = new WeakSet<AgentProposeInput>();
+  const internalProposeInputs = new WeakMap<AgentProposeInput, () => boolean>();
   const rulesTracker = createCheckRulesTracker({
     bound,
     fits: resultFits,
@@ -3643,7 +3643,7 @@ export function createAgentAccess(
       grant?.kind === "conversation" &&
       grant.beforeToolCall
     ) {
-      await grant.beforeToolCall();
+      await grant.beforeToolCall(tool);
       const writingFailure = grant.takeReplyWritingFailure?.() ?? null;
       if (writingFailure !== null) {
         throw new AgentRefusedError(
@@ -13184,7 +13184,11 @@ export function createAgentAccess(
       const named = known ? mindName(known) : "";
       let draftLanded = false;
       const runPropose = async (admitted: AdmittedPairing, hears: CallHears | null) => {
-        if (internalProposeInputs.has(input)) notStopped(hears);
+        const cancelled = internalProposeInputs.get(input);
+        if (cancelled) {
+          if (cancelled()) throw stoppedCall(hears);
+          notStopped(hears);
+        }
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
@@ -13223,6 +13227,7 @@ export function createAgentAccess(
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
         const readmit = () => {
+          if (cancelled?.()) throw stoppedCall(hears);
           notStopped(hears);
           const next =
             inlineFiles.read.length > 0
@@ -13944,13 +13949,13 @@ export function createAgentAccess(
           paragraph: validated.paragraph,
           version: validated.version,
           inputVersion: version,
-          land: async (writtenText) => {
+          land: async (writtenText, isCancelled) => {
             const nextInput: AgentProposeInput = {
               mindId: mind.id,
               ...(validated.version !== "" ? { version: validated.version } : {}),
               changes: [{ paragraph: validated.paragraph, text: writtenText }],
             };
-            internalProposeInputs.add(nextInput);
+            internalProposeInputs.set(nextInput, isCancelled ?? (() => false));
             const proposed = await this.proposeChanges(nextInput, callId);
             const settled = deps.versions.get(key)?.told.at(-1)?.settled ?? "";
             return { version: proposed.version, settled };

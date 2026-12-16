@@ -8,6 +8,7 @@ import {
   statFile,
 } from "./files";
 import { IDENTITY_COLUMNS, identityValues } from "./library";
+import type { ProcessingJob, ProcessingResult } from "./processing";
 
 export type SnapshotRead =
   | {
@@ -38,9 +39,91 @@ export interface SnapshotRefreshDeps {
   stat: StatIdentity;
   find: (id: string) => SnapshotRow | undefined;
   hasJob: (id: string) => boolean;
-  queuedHash: Map<string, string>;
-  process: (id: string, priority?: boolean) => void;
+  scheduleObserved: (id: string, contentHash: string, priority: boolean) => void;
+  noteInFlight: (id: string, contentHash: string, priority: boolean) => void;
+  noteHashed?: (id: string, atMs: number) => void;
   announce: (id: string) => void;
+}
+
+export interface ObservedVersionDeps {
+  stateOf: (id: string) => "idle" | "queued" | "running";
+  prioritize: (id: string) => boolean;
+  markQueuedIfNeeded: (id: string) => void;
+  process: (id: string, priority: boolean, keepObserved?: boolean) => void;
+}
+
+/**
+ * Coordinates observed file versions across `library.checkKnown`, `refreshSnapshot`, and worker
+ * completions (#462): merges duplicate queued reads into one, cancels a running read at once when
+ * a different version arrives (keeping a running read of the same version), and prevents stale
+ * versions from settling ready.
+ */
+export function createObservedVersionTracker(deps: ObservedVersionDeps) {
+  const observed = new Map<string, { hash: string; priority: boolean; seq: number }>();
+  const started = new Map<string, { seq: number; hash: string | null }>();
+  let nextSeq = 0;
+
+  return {
+    noteStart(documentId: string, initialHash?: string | null): void {
+      const current = observed.get(documentId);
+      started.set(documentId, {
+        seq: current?.seq ?? 0,
+        hash: current?.hash ?? initialHash ?? null,
+      });
+    },
+    forget(documentId: string): void {
+      observed.delete(documentId);
+      started.delete(documentId);
+    },
+    schedule(documentId: string, contentHash: string, priority: boolean): void {
+      const prev = observed.get(documentId);
+      const nextPriority = priority || prev?.priority === true;
+      observed.set(documentId, { hash: contentHash, priority: nextPriority, seq: ++nextSeq });
+      const state = deps.stateOf(documentId);
+      if (state === "queued") {
+        if (nextPriority) deps.prioritize(documentId);
+        deps.markQueuedIfNeeded(documentId);
+        return;
+      }
+      if (state === "running" && started.get(documentId)?.hash === contentHash) return;
+      deps.process(documentId, nextPriority, true);
+    },
+    noteInFlight(documentId: string, contentHash: string, priority: boolean): void {
+      const state = deps.stateOf(documentId);
+      if (state === "idle") return;
+      const prev = observed.get(documentId);
+      const nextPriority = priority || prev?.priority === true;
+      observed.set(documentId, { hash: contentHash, priority: nextPriority, seq: ++nextSeq });
+      if (state === "running" && started.get(documentId)?.hash !== contentHash) {
+        deps.process(documentId, nextPriority, true);
+      }
+    },
+    rereadPriority(
+      job: ProcessingJob,
+      result: ProcessingResult,
+      timedByWriter = false,
+    ): boolean | null {
+      const startSeq = started.get(job.documentId)?.seq ?? 0;
+      started.delete(job.documentId);
+      if (result.outcome === "stopped") return null;
+      if (result.outcome === "file-unreadable") {
+        observed.delete(job.documentId);
+        return null;
+      }
+      const expected = observed.get(job.documentId);
+      const changedDuring =
+        !timedByWriter && result.outcome !== "crashed" && result.changedWhileReading === true;
+      const hashBehind =
+        expected !== undefined &&
+        expected.seq > startSeq &&
+        (result.outcome === "crashed" || expected.hash !== result.contentHash);
+      if (changedDuring || hashBehind) {
+        return expected?.priority ?? job.priority ?? false;
+      }
+      observed.delete(job.documentId);
+      return null;
+    },
+  };
 }
 
 /**
@@ -100,6 +183,7 @@ export async function refreshDocumentSnapshot(
 ): Promise<string | null> {
   const row = deps.find(id);
   if (!row || row.path !== path) return null;
+  const hashStartMs = Date.now();
   const read = await readSnapshotFile(path, deps.stat);
   const current = deps.find(id);
   if (!current || current.path !== path) return null;
@@ -114,6 +198,7 @@ export async function refreshDocumentSnapshot(
     }
     return null;
   }
+  deps.noteHashed?.(id, hashStartMs);
   const stored = deps.db.get<{
     file_device: string | null;
     file_number: string | null;
@@ -136,22 +221,17 @@ export async function refreshDocumentSnapshot(
     );
   }
   const sameVersion = read.contentHash === current.content_hash;
-  const inFlight =
-    (current.status === "queued" || current.status === "extracting") && deps.hasJob(id);
   const willAnnounce = current.status !== "queued" || current.failure_reason !== null;
   if (!sameVersion) {
-    if (!inFlight || deps.queuedHash.get(id) !== read.contentHash) {
-      deps.queuedHash.set(id, read.contentHash);
-      deps.process(id, true);
-      if (fileStatusChanged && !willAnnounce) deps.announce(id);
-    } else if (fileStatusChanged) {
-      deps.announce(id);
-    }
+    deps.scheduleObserved(id, read.contentHash, true);
+    if (fileStatusChanged && !willAnnounce) deps.announce(id);
     return current.content_hash;
   }
-  if (current.status === "queued" && !deps.hasJob(id)) {
-    deps.queuedHash.set(id, read.contentHash);
-    deps.process(id, true);
+  if (current.status === "extracting") {
+    deps.noteInFlight(id, read.contentHash, true);
+    if (fileStatusChanged) deps.announce(id);
+  } else if (current.status === "queued" && !deps.hasJob(id)) {
+    deps.scheduleObserved(id, read.contentHash, true);
     if (fileStatusChanged && !willAnnounce) deps.announce(id);
   } else if (fileStatusChanged) {
     deps.announce(id);

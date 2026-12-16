@@ -8532,6 +8532,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   const convFilesLifecycle = wireCoreConversationFilesLifecycle({
     enabled: conversationFilesClear !== undefined,
+    clearOnDataFlows: conversationFiles !== undefined,
     ownAiConversations,
     agents,
     consent,
@@ -11277,6 +11278,17 @@ export function createCore(adapters: CoreAdapters): Core {
       if (typeof mindId !== "string" || (pairingId !== undefined && typeof pairingId !== "string"))
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       return ownAiConversations.latestFor(mindId, pairingId);
+    },
+    noteActiveConversations: async () => ownAiConversations.activeByPairing(),
+    selectNoteConversation: async (pairingId, conversationId) => {
+      if (
+        typeof pairingId !== "string" ||
+        pairingId === "" ||
+        (conversationId !== null && typeof conversationId !== "string")
+      ) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      ownAiConversations.selectActive(pairingId, conversationId);
     },
     renameNoteConversation: async (conversationId, title) => {
       if (typeof conversationId !== "string" || typeof title !== "string")

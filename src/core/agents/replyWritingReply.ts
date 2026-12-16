@@ -39,6 +39,35 @@ function spliceRemovedRanges(
   return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 
+function findWrittenRange(
+  raw: string,
+  target: string,
+  pos: number,
+  nextProse: string | null,
+): { start: number; end: number } | null {
+  let searchFrom = pos;
+  while (searchFrom <= raw.length) {
+    const idx = raw.indexOf(target, searchFrom);
+    if (idx === -1) break;
+    const endIdx = idx + target.length;
+    const immediatelyAfterAnchor = raw.slice(pos, idx).trim() === "";
+    const lineOrEndBefore = idx === 0 || raw[idx - 1] === "\n";
+    const lineOrEndAfter = endIdx === raw.length || raw[endIdx] === "\n";
+    const followedByNextProse =
+      nextProse !== null && raw.slice(endIdx).trimStart().startsWith(nextProse);
+    const beforeOk =
+      lineOrEndBefore ||
+      immediatelyAfterAnchor ||
+      (followedByNextProse && (pos > 0 || GLUE_PUNCT.test(raw[idx - 1] ?? "")));
+    const afterOk =
+      lineOrEndAfter ||
+      (followedByNextProse && !(nextProse !== null && raw.slice(idx).startsWith(nextProse)));
+    if (beforeOk && afterOk) return { start: idx, end: endIdx };
+    searchFrom = idx + 1;
+  }
+  return null;
+}
+
 /**
  * Removes each written segment at its recorded position in the reply stream (at most once per
  * writing), leaving earlier and later prose — including closing sentences that repeat words from
@@ -48,7 +77,11 @@ export function stripWrittenSegments(reply: string, segments: readonly ReplySegm
   const raw = reply.trim();
   if (raw === "") return "";
   const nonEmpty = segments
-    .map((seg) => ({ kind: seg.kind, text: seg.text.trim() }))
+    .map((seg) => ({
+      kind: seg.kind,
+      text: seg.text.trim(),
+      parts: (seg.parts ?? []).map((each) => each.trim()).filter((each) => each !== ""),
+    }))
     .filter((seg) => seg.text !== "");
   const lastWriteIdx = nonEmpty.findLastIndex((seg) => seg.kind === "writing");
   if (lastWriteIdx === -1) return raw;
@@ -82,29 +115,20 @@ export function stripWrittenSegments(reply: string, segments: readonly ReplySegm
       continue;
     }
     const nextProse = nonEmpty.slice(i + 1).find((each) => each.kind === "prose")?.text ?? null;
-    let searchFrom = pos;
-    while (searchFrom <= raw.length) {
-      const idx = raw.indexOf(seg.text, searchFrom);
-      if (idx === -1) break;
-      const endIdx = idx + seg.text.length;
-      const immediatelyAfterAnchor = raw.slice(pos, idx).trim() === "";
-      const lineOrEndBefore = idx === 0 || raw[idx - 1] === "\n";
-      const lineOrEndAfter = endIdx === raw.length || raw[endIdx] === "\n";
-      const followedByNextProse =
-        nextProse !== null && raw.slice(endIdx).trimStart().startsWith(nextProse);
-      const beforeOk =
-        lineOrEndBefore ||
-        immediatelyAfterAnchor ||
-        (followedByNextProse && (pos > 0 || GLUE_PUNCT.test(raw[idx - 1] ?? "")));
-      const afterOk =
-        lineOrEndAfter ||
-        (followedByNextProse && !(nextProse !== null && raw.slice(idx).startsWith(nextProse)));
-      if (beforeOk && afterOk) {
-        removals.push({ start: idx, end: endIdx });
-        pos = endIdx;
-        break;
+    const whole = findWrittenRange(raw, seg.text, pos, nextProse);
+    if (whole) {
+      removals.push(whole);
+      pos = whole.end;
+      continue;
+    }
+    if (seg.parts.length > 1) {
+      for (const part of seg.parts) {
+        const range = findWrittenRange(raw, part, pos, nextProse);
+        if (range) {
+          removals.push(range);
+          pos = range.end;
+        }
       }
-      searchFrom = idx + 1;
     }
   }
   return removals.length === 0 ? raw : spliceRemovedRanges(raw, removals);
