@@ -131,6 +131,7 @@ import {
   type CitationLocation,
   type CitationRecheck,
   type ClaimChange,
+  CONTENT_SCHEMA_VERSION,
   type DocumentStatus,
   type Effect,
   GENERATED_MARK,
@@ -159,6 +160,7 @@ import type { Language } from "../language";
 import { type LibraryLists, libraryVersion } from "../library/lists";
 import type { NoteTranscript } from "../meetings/oneItem";
 import { isKnownKind } from "../mindAccess";
+import { contentVersionOf } from "../mindContent";
 import type { Footnote } from "../mindText";
 import { insertBlocks } from "../noteAdding";
 import type { CheckReportUsage, CheckVerdictEntry, OutsideCallInfo } from "../ownAiUsage";
@@ -252,7 +254,7 @@ import {
   type ToldVersionsState,
 } from "./namedNotePlaces";
 import {
-  endCheckForNewerVersion,
+  createNewerVersionCheckStopper,
   newerVersionStopReport,
   stoppedCheckMindId,
 } from "./newerVersionCheck";
@@ -3881,20 +3883,7 @@ export function createAgentAccess(
       if (error instanceof MindReadOnlyError) {
         const refused = new AgentRefusedError("failed", readOnlyMessage(error));
         const stopMindId = stoppedCheckMindId(tool, effects);
-        if (stopMindId !== null) {
-          const stopKey = directKey(pairingId, stopMindId);
-          endCheckForNewerVersion({
-            pairingId,
-            mindId: stopMindId,
-            checkRuns,
-            heldTasks,
-            directCheck: deps.checkRuns.direct.get(stopKey),
-            endRules: () => rulesTracker.commit({ mindId: stopMindId, ended: true }),
-            askedChecks: deps.askedChecks,
-            rememberedStops: deps.checkRuns.newerVersionStops,
-            stopKey,
-          });
-        }
+        if (stopMindId !== null) stopNewerVersionCheck(pairingId, stopMindId, { withRules: true });
         record(
           "failed",
           {
@@ -9337,6 +9326,15 @@ export function createAgentAccess(
    * report left it going.
    */
   const checkRuns = new Map<string, { scope: string; going: boolean }>();
+  const stopNewerVersionCheck = createNewerVersionCheckStopper({
+    checkRuns,
+    heldTasks,
+    directChecks: deps.checkRuns.direct,
+    askedChecks: deps.askedChecks,
+    rememberedStops: deps.checkRuns.newerVersionStops,
+    keyOf: directKey,
+    endRules: (mindId) => rulesTracker.commit({ mindId, ended: true }),
+  });
   /**
    * The run a `check_mind_yourself` call hands its part out in (#3961). A check the User asked for
    * is one run for as long as the ask holds; a check nobody asked for goes on in its run after a
@@ -15742,17 +15740,7 @@ export function createAgentAccess(
           const checkStopsReadOnly = drawReadOnly;
           let finalizedUnkept = 0;
           if (checkStopsReadOnly) {
-            const stopKey = directKey(pairing.id, mind.id);
-            endCheckForNewerVersion({
-              pairingId: pairing.id,
-              mindId: mind.id,
-              checkRuns,
-              heldTasks,
-              directCheck: held,
-              askedChecks: deps.askedChecks,
-              rememberedStops: deps.checkRuns.newerVersionStops,
-              stopKey,
-            });
+            stopNewerVersionCheck(pairing.id, mind.id, { directCheck: held });
           } else if (checkEnds) {
             const unkept =
               grant?.kind === "check"

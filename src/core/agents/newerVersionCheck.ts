@@ -61,6 +61,35 @@ export function endCheckForNewerVersion(state: NewerVersionCheckEndState): void 
   }
 }
 
+export function createNewerVersionCheckStopper(deps: {
+  checkRuns: Map<string, unknown>;
+  heldTasks: Map<string, string>;
+  directChecks: Map<string, { ended: boolean; again?: { done: boolean } }>;
+  askedChecks: Pick<AskedChecks, "end">;
+  rememberedStops?: Set<string>;
+  keyOf(pairingId: string, mindId: string): string;
+  endRules(mindId: string): void;
+}) {
+  return (
+    pairingId: string,
+    mindId: string,
+    options?: { directCheck?: { ended: boolean; again?: { done: boolean } }; withRules?: boolean },
+  ): void => {
+    const stopKey = deps.keyOf(pairingId, mindId);
+    endCheckForNewerVersion({
+      pairingId,
+      mindId,
+      checkRuns: deps.checkRuns,
+      heldTasks: deps.heldTasks,
+      directCheck: options?.directCheck ?? deps.directChecks.get(stopKey),
+      ...(options?.withRules && { endRules: () => deps.endRules(mindId) }),
+      askedChecks: deps.askedChecks,
+      rememberedStops: deps.rememberedStops,
+      stopKey,
+    });
+  };
+}
+
 export function stoppedCheckMindId(
   tool: AgentToolName,
   effects: readonly { scope: { kind: string; mindId?: string } }[],
