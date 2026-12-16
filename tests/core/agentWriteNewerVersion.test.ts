@@ -12,21 +12,25 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import * as Y from "yjs";
 import type { Core } from "../../src/core";
-import type { OwnAiRunner } from "../../src/core/adapters";
+import type { OwnAiRunner, UsageDataSender, UsageEventMessage } from "../../src/core/adapters";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import {
   ALL_SHARED_ID,
+  type AskedCheckEnd,
   CONTENT_SCHEMA_VERSION,
   CONTENT_SCHEMA_VERSION_KEY,
   MIND_SETTINGS_FIELD,
+  type Mind,
   type NoteRequestStart,
   type NoteTurnEvent,
 } from "../../src/core/api";
+import { libraryLists } from "../../src/core/library/lists";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import { accessAnswering } from "../helpers/fakeAgentAccess";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
@@ -81,7 +85,7 @@ async function buildNewerVersionUpdate(core: Core, mindId: string): Promise<Uint
 
 async function setupEnv(
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
-  options: { conversationFiles?: boolean; language?: "en" | "zh-CN" } = {},
+  options: { conversationFiles?: boolean; language?: "en" | "zh-CN"; captureUsage?: boolean } = {},
 ) {
   await buildAgentShim();
   const conversationsDir = await createSourceFolder();
@@ -107,6 +111,17 @@ async function setupEnv(
     },
   };
   const filesOn = options.conversationFiles ?? false;
+  const usageEvents: UsageEventMessage[] = [];
+  const usageData: UsageDataSender = {
+    service: { id: "https://analytics.example.com", name: "Analytics" },
+    testerBuild: false,
+    appVersion: "1.2.3",
+    setEnabled: () => undefined,
+    capture: (message) => {
+      usageEvents.push(message);
+    },
+    captureOnce: () => undefined,
+  };
   const store = createConversationFilesStore({
     folderOf: folderFor,
     conversationsRoot: () => conversationsDir,
@@ -116,6 +131,7 @@ async function setupEnv(
     {
       ownAi: adapter,
       ...(filesOn && { conversationFiles: true, conversationFilesStore: store }),
+      ...(options.captureUsage && { usageData }),
     },
     { modelSetUp: true },
   );
@@ -123,6 +139,9 @@ async function setupEnv(
     await core.close();
   });
 
+  if (options.captureUsage) {
+    await core.updatePrivacySettings({ usageData: true });
+  }
   if (options.language) {
     await core.updateSettings({ user: { language: options.language } });
   }
@@ -179,7 +198,16 @@ async function setupEnv(
     );
   };
 
-  return { core, folder, pairing: connected.pairing, waitEnd, addReadyDoc };
+  return {
+    core,
+    folder,
+    pairing: connected.pairing,
+    launch: connected.launch,
+    turns,
+    usageEvents,
+    waitEnd,
+    addReadyDoc,
+  };
 }
 
 describe("Note write Tools on a Note from a newer IncarnaMind (#4392)", { timeout: 60_000 }, () => {
@@ -482,63 +510,78 @@ describe("Note write Tools on a Note from a newer IncarnaMind (#4392)", { timeou
   });
 
   // protects=when a Note becomes newer-version after page 1's marks have already landed in report_check, the report succeeds with its landed marks kept and gives the AI error.mind.newerVersionEdit as the next-page draw error instead of turning the report into a refusal or returning nextDrawFailed; fails_when=next-page draw rethrows MindReadOnlyError or falls through to nextDrawFailed
-  it("report_check keeps landed marks and returns newerVersionEdit as the next-page draw error when upgraded between landing and next draw", async () => {
+  // protects=when a Note becomes newer-version after page 1's marks have already landed in report_check during a conversation, the report succeeds with its landed marks kept, gives error.mind.newerVersionEdit as the next-page draw error, ends the Check immediately (clearing checking progress, recording check_run outcome "stopped", and emitting askedCheckEnded if an ask stood), and lands the turn; fails_when=next-page draw rethrows MindReadOnlyError, leaves checking progress live, or records the Check as done/failed
+  it("conversation check: report_check keeps landed marks, returns newerVersionEdit, ends the Check as stopped, and lands the turn", async () => {
     const expectedRefusal = translate("en", "error.mind.newerVersionEdit");
     const nextDrawFailed = translate("en", "agents.check.nextDrawFailed");
     const reported: { value: { marked?: number; next?: string | null } | null } = { value: null };
     let firstPageCount = 0;
     let coreRef: Core | null = null;
     let newerUpdate: Uint8Array | null = null;
+    let doingAfterReport: NoteTurnEvent["doing"] | undefined;
+    let checkRunCountAfterReport = 0;
+    let turnsRef: NoteTurnEvent[] = [];
+    let usageRef: UsageEventMessage[] = [];
 
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
-      const drawn = structured<{ task?: string; sentences?: { n: number }[]; left?: number }>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
-      );
-      if (!drawn.task || !drawn.sentences?.length || !drawn.left) {
-        throw new Error(
-          `Expected multi-page check task (got sentences=${drawn.sentences?.length ?? 0}, left=${drawn.left ?? 0}).`,
+    const env = await setupEnv(
+      async (agent, request) => {
+        const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+        const drawn = structured<{ task?: string; sentences?: { n: number }[]; left?: number }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
-      }
-      firstPageCount = drawn.sentences.length;
-      // Upgrade the Note right after landJudged commits both its marks (1st update) and check settings (2nd update), before drawShared runs for page 2.
-      let mindUpdates = 0;
-      const off = coreRef?.on("mind.update", (event) => {
-        if (event.mindId === mindId && newerUpdate) {
-          mindUpdates += 1;
-          if (mindUpdates === 2) {
-            off?.();
-            void coreRef?.applyMindUpdate(mindId, newerUpdate);
-          }
+        if (!drawn.task || !drawn.sentences?.length || !drawn.left) {
+          throw new Error(
+            `Expected multi-page check task (got sentences=${drawn.sentences?.length ?? 0}, left=${drawn.left ?? 0}).`,
+          );
         }
-      });
-      reported.value = structured<{ marked?: number; next?: string | null }>(
-        await agent.callTool({
-          name: "report_check",
-          arguments: {
-            mindId,
-            task: drawn.task,
-            results: drawn.sentences.map((each) => ({
-              n: each.n,
-              verdict: "not found",
-              reason: "No source.",
-            })),
-          },
-        }),
-      );
-      return { kind: "finished", reply: "Reported first page." };
-    });
+        firstPageCount = drawn.sentences.length;
+        // Upgrade the Note right after landJudged commits both its marks (1st update) and check settings (2nd update), before drawShared runs for page 2.
+        let mindUpdates = 0;
+        const off = coreRef?.on("mind.update", (event) => {
+          if (event.mindId === mindId && newerUpdate) {
+            mindUpdates += 1;
+            if (mindUpdates === 2) {
+              off?.();
+              void coreRef?.applyMindUpdate(mindId, newerUpdate);
+            }
+          }
+        });
+        reported.value = structured<{ marked?: number; next?: string | null }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: drawn.task,
+              results: drawn.sentences.map((each) => ({
+                n: each.n,
+                verdict: "not found",
+                reason: "No source.",
+              })),
+            },
+          }),
+        );
+        doingAfterReport = turnsRef.at(-1)?.doing;
+        checkRunCountAfterReport = usageRef.filter((each) => each.event === "check_run").length;
+        return { kind: "finished", reply: "Reported first page." };
+      },
+      { captureUsage: true },
+    );
     coreRef = env.core;
+    turnsRef = env.turns;
+    usageRef = env.usageEvents;
     await env.addReadyDoc();
     const mind = await env.core.createMind({ title: "Two-Page Check", folderId: env.folder.id });
     const client = await connectToMind(env.core, mind.id);
-    const filler = "Cargo tonnage verified at berth seven during the winter ledger audit. ".repeat(
-      7,
-    );
     await writeMind(
       client,
-      Array.from({ length: 30 }, (_, index) =>
-        note(`Entry ${index + 1}: The harbour opened in ${1920 + index}. ${filler}`),
+      Array.from({ length: 80 }, (_, index) =>
+        note(
+          Array.from(
+            { length: 4 },
+            (__, part) =>
+              `Entry ${index + 1}.${part + 1}: Vessel ${index * 10 + part} cleared harbour berth ${((index + part) % 9) + 1} with manifest #${1000 + index * 10 + part} in ${1920 + (index % 80)}.`,
+          ).join(" "),
+        ),
       ),
     );
     await client.settled();
@@ -554,9 +597,21 @@ describe("Note write Tools on a Note from a newer IncarnaMind (#4392)", { timeou
     );
 
     expect(end.state).toBe("landed");
+    expect(end.problem).toBeNull();
     expect(reported.value?.marked).toBe(firstPageCount);
     expect(reported.value?.next).toContain(expectedRefusal);
     expect(reported.value?.next).not.toContain(nextDrawFailed);
+    // Check ended immediately on report_check (not left in "checking" state while the AI writes its reply).
+    expect(doingAfterReport?.kind).not.toBe("checking");
+    expect(checkRunCountAfterReport).toBe(1);
+    const checkRuns = env.usageEvents
+      .filter((each) => each.event === "check_run")
+      .map((each) => each.properties);
+    expect(checkRuns).toEqual([expect.objectContaining({ outcome: "stopped" })]);
+    expect(await env.core.listRunningChecks()).toEqual({ builtIn: [], ownAi: [] });
+    expect(await env.core.checkStates([{ kind: "note", mindId: mind.id }])).toEqual([
+      expect.objectContaining({ kind: "checked", done: firstPageCount, total: firstPageCount }),
+    ]);
     // Page 1's marks actually stayed persisted in the Note.
     const verifyClient = await connectToMind(env.core, mind.id);
     await verifyClient.settled();
@@ -565,6 +620,204 @@ describe("Note write Tools on a Note from a newer IncarnaMind (#4392)", { timeou
     );
     verifyClient.doc.destroy();
     expect(landedMarks.length).toBe(firstPageCount);
+  });
+
+  // protects=direct Check (askAgent + direct MCP): when a Note turns newer during page 1's report, page 1's marks are kept, agents.askedCheckEnded is sent with no failure reason so the UI clears "working", check_run records "stopped", listRunningChecks is empty, and checkStates is not "checking"; fails_when=check-end bookkeeping is skipped on read-only next-page draw
+  it("direct check: ends cleanly with askedCheckEnded, empty listRunningChecks, and stopped outcome when the Note turns newer during page 1's report", async () => {
+    const expectedRefusal = translate("en", "error.mind.newerVersionEdit");
+    const env = await setupEnv(async () => ({ kind: "finished", reply: "" }), {
+      captureUsage: true,
+    });
+    await env.addReadyDoc();
+    const mind = await env.core.createMind({
+      title: "Direct Two-Page Check",
+      folderId: env.folder.id,
+    });
+    const client = await connectToMind(env.core, mind.id);
+    await writeMind(
+      client,
+      Array.from({ length: 80 }, (_, index) =>
+        note(
+          Array.from(
+            { length: 4 },
+            (__, part) =>
+              `Entry ${index + 1}.${part + 1}: Vessel ${index * 10 + part} cleared harbour berth ${((index + part) % 9) + 1} with manifest #${1000 + index * 10 + part} in ${1920 + (index % 80)}.`,
+          ).join(" "),
+        ),
+      ),
+    );
+    await client.settled();
+    client.doc.destroy();
+    const newerUpdate = await buildNewerVersionUpdate(env.core, mind.id);
+
+    await env.core.askAgent({
+      pairingId: env.pairing.id,
+      mindId: mind.id,
+      ask: { kind: "check" },
+    });
+    const endedAsks: AskedCheckEnd[] = [];
+    env.core.on("agents.askedCheckEnded", (event) => endedAsks.push(event));
+
+    const agent = (await connectLegacyAgent(env.launch)) as unknown as Agent;
+    try {
+      const drawn = structured<{ task?: string; sentences?: { n: number }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+      );
+      if (!drawn.task || !drawn.sentences?.length || drawn.sentences.length >= 320) {
+        throw new Error(
+          `Expected multi-page direct check task (got sentences=${drawn.sentences?.length ?? 0}).`,
+        );
+      }
+      const firstPageCount = drawn.sentences.length;
+
+      let mindUpdates = 0;
+      const off = env.core.on("mind.update", (event) => {
+        if (event.mindId === mind.id) {
+          mindUpdates += 1;
+          if (mindUpdates === 2) {
+            off();
+            void env.core.applyMindUpdate(mind.id, newerUpdate);
+          }
+        }
+      });
+
+      const reported = structured<{ marked?: number; next?: string | null }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: mind.id,
+            task: drawn.task,
+            results: drawn.sentences.map((each) => ({
+              n: each.n,
+              verdict: "not found",
+              reason: "No source.",
+            })),
+          },
+        }),
+      );
+
+      expect(reported.marked).toBe(firstPageCount);
+      expect(reported.next).toContain(expectedRefusal);
+      // Bookkeeping ended cleanly: askedCheckEnded sent without a failure reason, no running checks, not "checking".
+      expect(endedAsks).toEqual([{ pairingId: env.pairing.id, mindId: mind.id }]);
+      expect(await env.core.listRunningChecks()).toEqual({ builtIn: [], ownAi: [] });
+      expect(await env.core.checkStates([{ kind: "note", mindId: mind.id }])).toEqual([
+        expect.objectContaining({ kind: "checked", done: firstPageCount, total: firstPageCount }),
+      ]);
+      const checkRuns = env.usageEvents
+        .filter((each) => each.event === "check_run")
+        .map((each) => each.properties);
+      expect(checkRuns).toEqual([expect.objectContaining({ outcome: "stopped" })]);
+
+      const verifyClient = await connectToMind(env.core, mind.id);
+      await verifyClient.settled();
+      const landedMarks = markedSentences(verifyClient.blocks).filter(
+        (each) =>
+          each.check.state === "unsupported" && each.check.unsupported?.word === "not-found",
+      );
+      verifyClient.doc.destroy();
+      expect(landedMarks.length).toBe(firstPageCount);
+    } finally {
+      await agent.close?.();
+    }
+  });
+
+  // protects=a next-page draw that fails for another reason (transient failure, not newer-version) keeps the Check open and does NOT call askedChecks.end or record stopped; fails_when=non-read-only draw errors also end the Check
+  it("control: a next-page draw failing for another reason does not end the Check", async () => {
+    const AT = "2026-11-01T09:00:00.000Z";
+    const noteMind: Mind = {
+      id: "note-transient-draw",
+      title: "Transient Draw",
+      autoTitle: "",
+      kind: "note",
+      createdAt: AT,
+      updatedAt: AT,
+      folderId: "coast",
+    };
+    const endedCalls: { pairingId: string; mindId: string; detail: unknown }[] = [];
+    const recordedReports: { finished: boolean; stopped?: boolean }[] = [];
+    let failNextDraw = false;
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        minds: () => [noteMind],
+        documentsIn: () => ["doc-1"],
+        libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
+          libraryLists({
+            source,
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
+            folderOf: new Map(),
+            tagNames: new Map(),
+            notes: mindIds.map((id) => ({ name: id, folderId: null })),
+          }),
+        checkTask: (_mindId, _reach, _every, _lib, _draw, peek) => {
+          if (failNextDraw && !peek) throw new Error("Transient next-page search failure.");
+          return {
+            ok: true,
+            value: {
+              task: "t1",
+              sentences: [
+                { n: 1, id: "s1", text: "First sentence." },
+                { n: 2, id: "s2", text: "Second sentence." },
+              ],
+              passages: [],
+              drawn: { cited: [[], []], documentIds: ["doc-1"] },
+            },
+          };
+        },
+        landJudged: () => ({
+          ok: true,
+          value: {
+            marked: 1,
+            unreported: [],
+            unknown: [],
+            unconfirmed: [],
+            changed: [],
+            changesNotKept: [],
+            explainIn: null,
+            evidenceUnkept: [],
+            morePending: true,
+            results: new Map(),
+            verdicts: [{ id: "s1", verdict: "not_found" }],
+          },
+        }),
+        askedChecks: {
+          holds: () => true,
+          runId: () => "ask-1",
+          end: (pairingId, mindId, detail) => {
+            endedCalls.push({ pairingId, mindId, detail });
+          },
+          recordReportRefusal: () => 0,
+          clearReportRefusals: () => undefined,
+        },
+        onOutsideCall: (info) => {
+          if (info.tool === "report_check" && info.checkReport) {
+            recordedReports.push({
+              finished: info.checkReport.finished,
+              stopped: info.checkReport.stopped,
+            });
+          }
+        },
+        reportError: () => undefined,
+      },
+    );
+
+    const drawn = await access.checkMindYourself({ mindId: noteMind.id });
+    expect(drawn.task).toBe("t1");
+    failNextDraw = true;
+    const reported = await access.reportCheck({
+      mindId: noteMind.id,
+      task: "t1",
+      results: [{ n: 1, verdict: "not found", explanation: "Not in source." }],
+    });
+
+    expect(reported.marked).toBe(1);
+    expect(reported.next).toContain(
+      translate("en", "agents.check.nextPageFailed", { call: "check_mind_yourself" }),
+    );
+    expect(endedCalls).toEqual([]);
+    expect(recordedReports).toEqual([{ finished: false, stopped: undefined }]);
   });
 
   // protects=current-version Notes still work normally across check_mind_yourself, report_check, check_this_note, and check_mind; fails_when=assertEditableBlocks blocks a current CONTENT_SCHEMA_VERSION Note

@@ -15463,6 +15463,7 @@ export function createAgentAccess(
           // this report into a refusal or count toward the repeat rule (#3961).
           let more: Awaited<ReturnType<typeof drawShared>> | null = null;
           let drawError: string | null = null;
+          let drawReadOnly = false;
           if (share && task === heldTasks.get(mind.id) && (!isConversation || !asksFirst)) {
             if (isConversation && (again || changedCites.length > 0 || unknownCites.length > 0)) {
               const shareEntry = share.tasks.get(task);
@@ -15525,6 +15526,7 @@ export function createAgentAccess(
               if (error instanceof StoppedCall) throw error;
               if (error instanceof MindReadOnlyError) {
                 drawError = readOnlyMessage(error);
+                drawReadOnly = true;
               } else if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
@@ -15563,6 +15565,7 @@ export function createAgentAccess(
               if (error instanceof StoppedCall) throw error;
               if (error instanceof MindReadOnlyError) {
                 drawError = readOnlyMessage(error);
+                drawReadOnly = true;
               } else if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
@@ -15603,10 +15606,11 @@ export function createAgentAccess(
           const checkEnds = isConversation
             ? !asksFirst && ended
             : !again && changed.length === 0 && explainIn === null && ended;
+          const checkStopsReadOnly = drawReadOnly;
           let finalizedUnkept = 0;
-          if (checkEnds) {
+          if (checkEnds || checkStopsReadOnly) {
             const unkept =
-              grant?.kind === "check"
+              checkStopsReadOnly || grant?.kind === "check"
                 ? 0
                 : (deps.finalizeUnkept?.(mind.id, share, reportRunKey) ?? 0);
             finalizedUnkept = unkept;
@@ -15695,7 +15699,11 @@ export function createAgentAccess(
           const reportDisclosed = [...changedDocIds, ...(next || shown ? checkNotReadIds : [])];
           return {
             result,
-            rules: { mindId: mind.id, sent: given, ...(checkEnds && { ended: true }) },
+            rules: {
+              mindId: mind.id,
+              sent: given,
+              ...((checkEnds || checkStopsReadOnly) && { ended: true }),
+            },
             count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([
@@ -15714,6 +15722,7 @@ export function createAgentAccess(
                 ...(more?.ok ? (more.value.tooLongVerdicts ?? []) : []),
               ],
               finished: grant?.kind !== "check" && checkEnds,
+              ...(grant?.kind !== "check" && checkStopsReadOnly && { stopped: true as const }),
               unkept: finalizedUnkept,
             },
             usageMeta: { mindId: mind.id, askedCheckHolds },
