@@ -15,6 +15,7 @@ import {
   MANIFEST_FILE,
   type ManifestData,
   type ManifestEntry,
+  mergeManifest,
   parseManifest,
   readOwnerFileStatus,
   SYNC_CONCURRENCY,
@@ -76,8 +77,15 @@ export async function readManifestStatus(folder: string, fileCount = 0): Promise
   return manifest ? { kind: "ok", manifest } : { kind: "invalid" };
 }
 
-export async function writeManifest(folder: string, manifest: ManifestData): Promise<void> {
-  await writeOwnerFileAtomic(join(folder, MANIFEST_FILE), JSON.stringify(manifest));
+export async function writeManifest(
+  folder: string,
+  manifest: ManifestData,
+  prev?: ManifestData | null,
+): Promise<void> {
+  await writeOwnerFileAtomic(
+    join(folder, MANIFEST_FILE),
+    JSON.stringify(mergeManifest(prev, manifest)),
+  );
 }
 
 export function removeMirroredFolder(
