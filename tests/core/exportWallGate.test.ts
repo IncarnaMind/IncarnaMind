@@ -797,6 +797,7 @@ describe.each(["en", "zh-CN"] as const)(
       async (convFiles) => {
         const prompts: string[] = [];
         const firstRun = Promise.withResolvers<void>();
+        const firstStarted = Promise.withResolvers<void>();
         const secondRun = Promise.withResolvers<void>();
         const ownAi: OwnAiRunner = {
           installed: async () => true,
@@ -808,7 +809,10 @@ describe.each(["en", "zh-CN"] as const)(
           async run(request) {
             prompts.push(request.prompt);
             request.started?.();
-            if (prompts.length === 1) await firstRun.promise;
+            if (prompts.length === 1) {
+              firstStarted.resolve();
+              await firstRun.promise;
+            }
             if (prompts.length === 2) secondRun.resolve();
             return { kind: "finished", reply: "Done." };
           },
@@ -907,6 +911,7 @@ describe.each(["en", "zh-CN"] as const)(
         });
         expect(started.kind).toBe("started");
         if (started.kind !== "started") return;
+        await firstStarted.promise;
 
         // Held turn while first turn is running gates at enqueue time, and re-gates at delivery if a
         // Document is moved inside a kept-inside Folder before the held turn starts.
@@ -920,7 +925,16 @@ describe.each(["en", "zh-CN"] as const)(
         });
         expect(held.kind).toBe("sent");
         await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
+        const turnDone = new Promise<void>((resolve) => {
+          const off = fx.core.on("agents.noteTurn", (ev) => {
+            if (ev.turnId === started.turnId && ev.state !== "working") {
+              off();
+              resolve();
+            }
+          });
+        });
         firstRun.resolve();
+        await turnDone;
         await secondRun.promise;
 
         const turns = await fx.core.noteConversation(started.conversationId);
@@ -971,9 +985,13 @@ describe.each(["en", "zh-CN"] as const)(
         };
         const fx = await setupFixture(language, true, ownAi, convFiles);
         const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+        const [siblingDoc] = await addAndProcess(fx.core, [
+          await writeSourceFile(fx.sources, "Open Sibling.txt", "Background harbour notes."),
+        ]);
+        if (!siblingDoc) throw new Error("Expected Open Sibling Document");
         await fx.core.moveToFolder({
           mindIds: [fx.mind.id],
-          documentIds: [fx.openDoc.id],
+          documentIds: [fx.openDoc.id, siblingDoc.id],
           folderId: openFolder.id,
         });
         const secretFolder = await fx.wallSecret();
@@ -1096,7 +1114,18 @@ describe.each(["en", "zh-CN"] as const)(
           typeof adapterQueue[0]?.prompt === "function"
             ? adapterQueue[0].prompt()
             : adapterQueue[0]?.prompt;
+        const turnDone = new Promise<void>((resolve) => {
+          const off = fx.core.on("agents.noteTurn", (ev) => {
+            if (ev.turnId === started.turnId && ev.state !== "working") {
+              off();
+              resolve();
+            }
+          });
+        });
+        await fx.core.stopInNote(started.conversationId);
         firstRun.resolve();
+        await turnDone;
+        await fx.core.deleteNoteConversation(started.conversationId);
 
         expect(walledAfterQueue).toContain(sOpen);
         expect(walledAfterQueue).not.toContain(fx.openQuote);
