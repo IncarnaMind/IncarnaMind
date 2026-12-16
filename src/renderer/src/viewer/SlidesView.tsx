@@ -21,7 +21,6 @@ import {
   type FailedSlide,
   type SlideDrawing,
 } from "../../../core/documents/formats/pptxDrawing";
-import { TranslatableError } from "../../../core/errors";
 import { withoutArea } from "../../../shared/locations";
 import { findQuoteInPieces, type TextRange } from "../../../shared/quoteMatch";
 import { useViewerHandle, ViewerTabContext } from "../commands/handles";
@@ -36,7 +35,7 @@ import {
   asCaptureError,
   captureVisiblePicture,
   createSerialQueue,
-  visiblePartOf,
+  visibleSlideCapture,
 } from "./captureRect";
 import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
@@ -386,22 +385,10 @@ function Slides({
           let area = { x: 0, y: 0, width: 1, height: 1 };
           if (text.trim() === "") {
             const element = slideElements.current.get(number);
-            if (!element) throw new TranslatableError({ key: "viewer.area.outOfView" });
-            const sheet = element.querySelector<HTMLElement>(".viewer-deck-sheet");
-            if (!sheet) throw new TranslatableError({ key: "viewer.area.outOfView" });
-            const visible = visiblePartOf(sheet);
-            if (visible.width < 8 || visible.height < 8) {
-              throw new TranslatableError({ key: "viewer.area.outOfView" });
-            }
-            const box = element.getBoundingClientRect();
-            area = {
-              x: (visible.left - box.left) / Math.max(1, box.width),
-              y: (visible.top - box.top) / Math.max(1, box.height),
-              width: visible.width / Math.max(1, box.width),
-              height: visible.height / Math.max(1, box.height),
-            };
+            const { visible, area: measuredArea } = visibleSlideCapture(element);
+            area = measuredArea;
             // The slide's drawing, not its frame: the number, its shadow and the hover button stay out.
-            const ask = element.querySelector<HTMLElement>('[data-testid="viewer-slide-ask"]');
+            const ask = element?.querySelector<HTMLElement>('[data-testid="viewer-slide-ask"]');
             const was = ask?.style.visibility ?? "";
             if (ask) ask.style.visibility = "hidden";
             try {

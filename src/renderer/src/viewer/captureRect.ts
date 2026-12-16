@@ -56,28 +56,45 @@ export async function captureVisiblePicture(
 }
 
 export interface RelativeRect {
-  left: number;
-  top: number;
+  x: number;
+  y: number;
   width: number;
   height: number;
 }
 
-/** Captures `rect` relative to `element` so a queued capture still finds the same region after minor scroll (#1741). */
-export function relativeRectOf(element: HTMLElement, rect: DOMRect): RelativeRect {
+/** Captures `rect` as fractions of `element`'s box so a queued capture stays on the same region after scroll, zoom or resize (#1741). */
+export function relativeRectOf(element: HTMLElement, rect: DOMRect): RelativeRect | null {
   const box = element.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return null;
   return {
-    left: rect.left - box.left,
-    top: rect.top - box.top,
-    width: rect.width,
-    height: rect.height,
+    x: (rect.left - box.left) / box.width,
+    y: (rect.top - box.top) / box.height,
+    width: rect.width / box.width,
+    height: rect.height / box.height,
   };
 }
 
-/** Resolves a `RelativeRect` back to viewport coordinates, or throws `outOfView` when `element` detached (#1741). */
-export function resolveRelativeRect(element: HTMLElement, offset: RelativeRect): DOMRect {
-  if (!element.isConnected) throw new TranslatableError({ key: "viewer.area.outOfView" });
+/** Resolves a `RelativeRect` back to viewport coordinates, or throws `outOfView` when `element` detached, collapsed, or the region no longer lies on it (#1741). */
+export function resolveRelativeRect(element: HTMLElement, fraction: RelativeRect | null): DOMRect {
+  if (!element.isConnected || !fraction) {
+    throw new TranslatableError({ key: "viewer.area.outOfView" });
+  }
   const box = element.getBoundingClientRect();
-  return new DOMRect(box.left + offset.left, box.top + offset.top, offset.width, offset.height);
+  if (box.width <= 0 || box.height <= 0 || fraction.width <= 0 || fraction.height <= 0) {
+    throw new TranslatableError({ key: "viewer.area.outOfView" });
+  }
+  const left = box.left + fraction.x * box.width;
+  const top = box.top + fraction.y * box.height;
+  const clippedLeft = Math.max(box.left, left);
+  const clippedTop = Math.max(box.top, top);
+  const clippedRight = Math.min(box.right, left + fraction.width * box.width);
+  const clippedBottom = Math.min(box.bottom, top + fraction.height * box.height);
+  const width = clippedRight - clippedLeft;
+  const height = clippedBottom - clippedTop;
+  if (width <= 0 || height <= 0) {
+    throw new TranslatableError({ key: "viewer.area.outOfView" });
+  }
+  return new DOMRect(clippedLeft, clippedTop, width, height);
 }
 
 /** Hides area overlays synchronously so main's forced redraw never captures them (#1741). */
@@ -144,4 +161,31 @@ export function visiblePartOf(element: HTMLElement): DOMRect {
     bottom = Math.min(bottom, box.bottom);
   }
   return new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+}
+
+/** Measures a queued slide's visible sheet and normalized area at its turn, or throws `outOfView` (#1741). */
+export function visibleSlideCapture(element: HTMLElement | undefined): {
+  visible: DOMRect;
+  area: { x: number; y: number; width: number; height: number };
+} {
+  if (!element?.isConnected) throw new TranslatableError({ key: "viewer.area.outOfView" });
+  const sheet = element.querySelector<HTMLElement>(".viewer-deck-sheet");
+  if (!sheet?.isConnected) throw new TranslatableError({ key: "viewer.area.outOfView" });
+  const box = element.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) {
+    throw new TranslatableError({ key: "viewer.area.outOfView" });
+  }
+  const visible = visiblePartOf(sheet);
+  if (visible.width < 8 || visible.height < 8) {
+    throw new TranslatableError({ key: "viewer.area.outOfView" });
+  }
+  return {
+    visible,
+    area: {
+      x: (visible.left - box.left) / box.width,
+      y: (visible.top - box.top) / box.height,
+      width: visible.width / box.width,
+      height: visible.height / box.height,
+    },
+  };
 }
