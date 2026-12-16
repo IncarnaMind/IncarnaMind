@@ -2,6 +2,7 @@ import type { Meeting, NoteRequestPurpose, Skill } from "../../core/api";
 import { type MessageKey, translate } from "../../shared/i18n";
 import { askAgent, askFirstAgent } from "./askYourAi";
 import { core } from "./core";
+import { languageNow } from "./i18n";
 import { letGoOfUndoneFill } from "./meetingFillSteps";
 import {
   type CallStop,
@@ -83,10 +84,30 @@ export async function writeMeetingNotes(
           : undefined;
   const purpose: NoteRequestPurpose =
     templateId !== undefined ? { kind: "meeting-notes", templateId } : { kind: "meeting-notes" };
+  const language = languageNow();
+  const skills = useAppStore.getState().skills ?? [];
+  const chosenTemplate =
+    meeting.kind !== "memo" && templateId
+      ? skills.find((skill) => skill.id === templateId && skill.meetingTemplate && skill.enabled)
+      : undefined;
+  const templateTitle = chosenTemplate
+    ? skillTitle(chosenTemplate.name, (key, params) => translate(language, key, params))
+    : undefined;
   try {
     const went = await askInNote(
       mindId,
-      { words, quote: "", selection: null, caret: "" },
+      {
+        words,
+        quote: "",
+        selection: null,
+        caret: "",
+        composed: {
+          kind: "meeting-notes",
+          memo: meeting.kind === "memo",
+          ...(templateTitle !== undefined && { templateTitle }),
+          language,
+        },
+      },
       {
         ...(agentId ? { pairingId: agentId } : {}),
         purpose,

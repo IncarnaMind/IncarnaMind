@@ -80,11 +80,12 @@ export function shortFolderHash(id: string): string {
 
 export const isWindowsReservedStem = (name: string): boolean => {
   const dot = name.indexOf(".");
-  return WINDOWS_RESERVED.test(dot === -1 ? name : name.slice(0, dot));
+  return WINDOWS_RESERVED.test((dot === -1 ? name : name.slice(0, dot)).replace(/ +$/, ""));
 };
 
 const UNSAFE_CHARS = /[<>:"/\\|?*]/g;
-const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/i;
+// Windows also takes "CON .txt", "COM¹" and "CONIN$" for devices (#4392).
+const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$/i;
 const TRAILING_DOTS_SPACES = /[. ]+$/;
 
 function stripControlChars(raw: string): string {
@@ -134,10 +135,7 @@ export function sanitizeFileSegment(raw: string, fallback = "unnamed"): string {
     .trim();
   const clipped = clipSafeSegment(cleaned, MAX_SEGMENT_CHARS, MAX_SEGMENT_UTF8_BYTES);
   if (clipped === "" || clipped === "." || clipped === "..") return fallback;
-  const dot = clipped.indexOf(".");
-  const stem = dot === -1 ? clipped : clipped.slice(0, dot);
-  if (WINDOWS_RESERVED.test(stem)) return `_${clipped}`;
-  return clipped;
+  return isWindowsReservedStem(clipped) ? `_${clipped}` : clipped;
 }
 
 export function formatByteSize(bytes: number): string {

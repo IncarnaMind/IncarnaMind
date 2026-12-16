@@ -104,6 +104,7 @@ async function setupEnv(
   options: {
     openNoteEditor: OpenNoteEditor;
     conversationFiles?: boolean;
+    onRunFinally?: () => void;
   },
 ) {
   await buildAgentShim();
@@ -130,6 +131,7 @@ async function setupEnv(
         throw error;
       } finally {
         await agent.close?.();
+        options.onRunFinally?.();
       }
     },
   };
@@ -947,6 +949,425 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
           opening,
         ]);
         expect(end.reply).toBe(writing);
+      }
+    },
+  );
+
+  // protects=when an answered progress event fires during active writing with a queued follow-up and a held editor landing times out at 8 s, the pending turn waits for reconciliation so the saved reply keeps the notice and writing as copy text; fails_when=pending turn closes before reconcileAndClearLandings records fallback text, saving an empty reply
+  it("answered during active writing with queued follow-up: pending turn waits for editor reconciliation before saving reply", async () => {
+    let clientRef: MindClient | null = null;
+    const midWrite = gate();
+    const secondQueued = gate();
+    const enteredAccept = gate();
+    const readyToReturnSecond = gate();
+    const runReturned = gate();
+    let secondTurnId = "";
+    let seenAbort = false;
+
+    const editor: OpenNoteEditor = {
+      async prepareWrite() {
+        return { open: true, busy: false, token: `tok-${randomUUID()}` };
+      },
+      async acceptInEditor(input, signal) {
+        enteredAccept.reached();
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) {
+            resolve();
+            return;
+          }
+          signal?.addEventListener(
+            "abort",
+            () => {
+              seenAbort = true;
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        if (signal?.aborted) return "changed";
+        if (clientRef) await applyStagedInEditor(clientRef, input.request);
+        return "applied";
+      },
+    };
+
+    const opening = "Opening line.";
+    const writing = "Queued-turn writing held in editor past drain timeout.";
+    let aiMindId = "";
+
+    const env = await setupEnv(
+      async (agent, request) => {
+        request.own?.meanwhile?.(
+          (id) => {
+            secondTurnId = id;
+            secondQueued.reached();
+          },
+          () => false,
+        );
+        const created = await createAiOwnedNote(
+          env.core,
+          agent,
+          env.folder.id,
+          "Answered reconcile order",
+          opening,
+        );
+        aiMindId = created.mindId;
+        clientRef = created.client;
+
+        structured(
+          await agent.callTool({
+            name: "start_writing",
+            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
+          }),
+        );
+        request.progress?.({ kind: "said", text: writing });
+        midWrite.reached();
+        await secondQueued.at;
+
+        request.progress?.({
+          kind: "answered",
+          end: { kind: "finished", reply: writing },
+        });
+        await enteredAccept.at;
+        request.progress?.({ kind: "taken", id: secondTurnId });
+        await readyToReturnSecond.shut;
+        return { kind: "finished", reply: "Follow-up answered." };
+      },
+      { openNoteEditor: editor, onRunFinally: () => runReturned.reached() },
+    );
+
+    const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+    const notice = translate("en", "agents.propose.replyFallbackOther");
+    const landedEvents = new Map<string, NoteTurnEvent>();
+    let resolveBoth!: () => void;
+    const bothDone = new Promise<void>((resolve) => {
+      resolveBoth = resolve;
+    });
+    const off = env.core.on("agents.noteTurn", (ev) => {
+      if (ev.state === "landed" || ev.state === "failed" || ev.state === "stopped") {
+        landedEvents.set(ev.turnId, ev);
+        if (landedEvents.size >= 2) resolveBoth();
+      }
+    });
+
+    try {
+      const first = await env.core.askInNote({
+        mindId: hostMind.id,
+        pairingId: env.pairing.id,
+        words: "Write the first paragraph.",
+      });
+      if (first.kind !== "started") throw new Error(`Expected started, got ${first.kind}`);
+      await midWrite.at;
+
+      const second = await env.core.askInNote({
+        mindId: hostMind.id,
+        pairingId: env.pairing.id,
+        conversationId: first.conversationId,
+        words: "Quick follow-up.",
+      });
+      if (second.kind !== "sent") throw new Error(`Expected sent, got ${second.kind}`);
+      await env.core.sendNowInNote(second.conversationId, second.turnId);
+
+      await secondQueued.at;
+      await enteredAccept.at;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      readyToReturnSecond.open();
+      await runReturned.at;
+      await nextImmediate();
+      await vi.advanceTimersByTimeAsync(LANDING_DRAIN_MS);
+      vi.useRealTimers();
+
+      await bothDone;
+      env.rethrowActError();
+
+      expect(seenAbort).toBe(true);
+      const firstEvent = landedEvents.get(first.turnId);
+      const secondEvent = landedEvents.get(second.turnId);
+      expect(firstEvent?.reply).toBe(`${notice}\n\n${writing}`);
+      expect(secondEvent?.reply).toBe("Follow-up answered.");
+
+      const saved = await env.core.noteConversation(first.conversationId);
+      const savedFirst = saved.find((each) => each.id === first.turnId);
+      const savedSecond = saved.find((each) => each.id === second.turnId);
+      expect(savedFirst?.reply).toBe(`${notice}\n\n${writing}`);
+      expect(savedSecond?.reply).toBe("Follow-up answered.");
+      expect(await readNoteTextblocks(env.core, aiMindId)).toEqual([
+        "Answered reconcile order",
+        opening,
+      ]);
+      expect(await countPendingProposals(env.core, aiMindId)).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      off();
+    }
+  });
+
+  // protects=a normal successful editor landing on an answered turn with a queued follow-up still closes immediately before the follow-up finishes, with writing only in the Note; fails_when=reconciliation gating delays normal successful landings
+  it("answered during active writing with queued follow-up: normal successful editor landing closes immediately without waiting for run end", async () => {
+    let clientRef: MindClient | null = null;
+    const midWrite = gate();
+    const secondQueued = gate();
+    const allowSecondFinish = gate();
+    let secondTurnId = "";
+
+    const editor: OpenNoteEditor = {
+      async prepareWrite() {
+        return { open: true, busy: false, token: `tok-${randomUUID()}` };
+      },
+      async acceptInEditor(input) {
+        if (clientRef) await applyStagedInEditor(clientRef, input.request);
+        return "applied";
+      },
+    };
+
+    const opening = "Opening line.";
+    const writing = "Normal landing closes right away.";
+    let aiMindId = "";
+
+    const env = await setupEnv(
+      async (agent, request) => {
+        request.own?.meanwhile?.(
+          (id) => {
+            secondTurnId = id;
+            secondQueued.reached();
+          },
+          () => false,
+        );
+        const created = await createAiOwnedNote(
+          env.core,
+          agent,
+          env.folder.id,
+          "Normal immediate close",
+          opening,
+        );
+        aiMindId = created.mindId;
+        clientRef = created.client;
+
+        structured(
+          await agent.callTool({
+            name: "start_writing",
+            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
+          }),
+        );
+        request.progress?.({ kind: "said", text: writing });
+        midWrite.reached();
+        await secondQueued.at;
+
+        request.progress?.({
+          kind: "answered",
+          end: { kind: "finished", reply: writing },
+        });
+        request.progress?.({ kind: "taken", id: secondTurnId });
+        await allowSecondFinish.shut;
+        return { kind: "finished", reply: "Second done." };
+      },
+      { openNoteEditor: editor },
+    );
+
+    const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+    const firstDone = gate();
+    const secondDone = gate();
+    const ended = new Map<string, NoteTurnEvent>();
+    let firstTurnId = "";
+    let queuedTurnId = "";
+    const off = env.core.on("agents.noteTurn", (ev) => {
+      if (ev.state === "landed" || ev.state === "failed" || ev.state === "stopped") {
+        ended.set(ev.turnId, ev);
+        if (ev.turnId === firstTurnId) firstDone.reached();
+        if (ev.turnId === queuedTurnId) secondDone.reached();
+      }
+    });
+
+    try {
+      const first = await env.core.askInNote({
+        mindId: hostMind.id,
+        pairingId: env.pairing.id,
+        words: "Write now.",
+      });
+      if (first.kind !== "started") throw new Error(`Expected started, got ${first.kind}`);
+      firstTurnId = first.turnId;
+      await midWrite.at;
+
+      const second = await env.core.askInNote({
+        mindId: hostMind.id,
+        pairingId: env.pairing.id,
+        conversationId: first.conversationId,
+        words: "Wait on me.",
+      });
+      if (second.kind !== "sent") throw new Error(`Expected sent, got ${second.kind}`);
+      queuedTurnId = second.turnId;
+      await env.core.sendNowInNote(second.conversationId, second.turnId);
+
+      // Turn 1 must finish and persist while Turn 2 is still running (before allowSecondFinish opens).
+      await firstDone.at;
+      expect(ended.get(first.turnId)?.state).toBe("landed");
+      expect(ended.get(first.turnId)?.reply).toBe("");
+      expect(ended.has(second.turnId)).toBe(false);
+
+      allowSecondFinish.open();
+      await secondDone.at;
+      env.rethrowActError();
+
+      expect(ended.get(second.turnId)?.reply).toBe("Second done.");
+      expect(await readNoteTextblocks(env.core, aiMindId)).toEqual([
+        "Normal immediate close",
+        opening,
+        writing,
+      ]);
+      expect(await countPendingProposals(env.core, aiMindId)).toBe(0);
+    } finally {
+      off();
+    }
+  });
+
+  // protects=on Stop or lost access during a held editor landing on an answered turn with a queued follow-up, Stop keeps stopped text without a notice and lost access discards cleanly; fails_when=Stop drops stopped text or lost access leaks copy text
+  it.each(["stop", "lost"] as const)(
+    "answered during active writing with queued follow-up: %s reconciles held editor landing cleanly",
+    async (kind) => {
+      let clientRef: MindClient | null = null;
+      const midWrite = gate();
+      const secondQueued = gate();
+      const enteredAccept = gate();
+      const secondTaken = gate();
+      const allowSecondReturn = gate();
+      let secondTurnId = "";
+      let seenAbort = false;
+
+      const editor: OpenNoteEditor = {
+        async prepareWrite() {
+          return { open: true, busy: false, token: `tok-${randomUUID()}` };
+        },
+        async acceptInEditor(input, signal) {
+          enteredAccept.reached();
+          await new Promise<void>((resolve) => {
+            if (signal?.aborted) {
+              resolve();
+              return;
+            }
+            signal?.addEventListener(
+              "abort",
+              () => {
+                seenAbort = true;
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          if (signal?.aborted) return "changed";
+          if (clientRef) await applyStagedInEditor(clientRef, input.request);
+          return "applied";
+        },
+      };
+
+      const opening = "Opening line.";
+      const writing = `Queued-turn writing on ${kind}.`;
+      let aiMindId = "";
+
+      const env = await setupEnv(
+        async (agent, request) => {
+          request.own?.meanwhile?.(
+            (id) => {
+              secondTurnId = id;
+              secondQueued.reached();
+            },
+            () => false,
+          );
+          const created = await createAiOwnedNote(
+            env.core,
+            agent,
+            env.folder.id,
+            `Queued ${kind}`,
+            opening,
+          );
+          aiMindId = created.mindId;
+          clientRef = created.client;
+
+          structured(
+            await agent.callTool({
+              name: "start_writing",
+              arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
+            }),
+          );
+          request.progress?.({ kind: "said", text: writing });
+          midWrite.reached();
+          await secondQueued.at;
+
+          request.progress?.({
+            kind: "answered",
+            end: { kind: "finished", reply: writing },
+          });
+          await enteredAccept.at;
+          request.progress?.({ kind: "taken", id: secondTurnId });
+          secondTaken.reached();
+          await new Promise<void>((resolve) => {
+            if (request.signal?.aborted) {
+              resolve();
+              return;
+            }
+            request.signal?.addEventListener("abort", () => resolve(), { once: true });
+            void allowSecondReturn.shut.then(resolve);
+          });
+          return { kind: "finished", reply: "" };
+        },
+        { openNoteEditor: editor },
+      );
+
+      const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+      const notice = translate("en", "agents.propose.replyFallbackOther");
+      const landedEvents = new Map<string, NoteTurnEvent>();
+      let resolveBoth!: () => void;
+      const bothDone = new Promise<void>((resolve) => {
+        resolveBoth = resolve;
+      });
+      const off = env.core.on("agents.noteTurn", (ev) => {
+        if (ev.state === "landed" || ev.state === "failed" || ev.state === "stopped") {
+          landedEvents.set(ev.turnId, ev);
+          if (landedEvents.size >= 2) resolveBoth();
+        }
+      });
+
+      try {
+        const first = await env.core.askInNote({
+          mindId: hostMind.id,
+          pairingId: env.pairing.id,
+          words: "Write first.",
+        });
+        if (first.kind !== "started") throw new Error(`Expected started, got ${first.kind}`);
+        await midWrite.at;
+
+        const second = await env.core.askInNote({
+          mindId: hostMind.id,
+          pairingId: env.pairing.id,
+          conversationId: first.conversationId,
+          words: "Follow-up.",
+        });
+        if (second.kind !== "sent") throw new Error(`Expected sent, got ${second.kind}`);
+        await env.core.sendNowInNote(second.conversationId, second.turnId);
+        await secondTaken.at;
+
+        if (kind === "stop") {
+          await env.core.stopInNote(first.conversationId);
+        } else {
+          await env.core.updateAgent(env.pairing.id, { folderIds: [] });
+        }
+        allowSecondReturn.open();
+        await bothDone;
+        env.rethrowActError();
+
+        expect(seenAbort).toBe(true);
+        const saved = await env.core.noteConversation(first.conversationId);
+        const savedFirst = saved.find((each) => each.id === first.turnId);
+        expect(savedFirst?.reply).not.toContain(notice);
+        expect(await readNoteTextblocks(env.core, aiMindId)).toEqual([`Queued ${kind}`, opening]);
+        expect(await countPendingProposals(env.core, aiMindId)).toBe(0);
+        if (kind === "stop") {
+          expect(landedEvents.get(first.turnId)?.state).toBe("stopped");
+          expect(savedFirst?.reply).toBe(writing);
+        } else {
+          expect(landedEvents.get(first.turnId)?.state).toBe("failed");
+          expect(savedFirst?.reply).toBe("");
+        }
+      } finally {
+        off();
       }
     },
   );

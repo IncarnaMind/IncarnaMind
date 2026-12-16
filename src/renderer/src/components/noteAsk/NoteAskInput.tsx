@@ -182,7 +182,9 @@ export function NoteAskInput({
   }, [words]);
   const placeholder = t("noteAsk.placeholder");
   const trimmedLength = words.trim().length;
-  const tooLong = trimmedLength > MAX_NOTE_ASK_CHARS;
+  const wordsTooLong = trimmedLength > MAX_NOTE_ASK_CHARS;
+  const selectionTooLong = quote.length > MAX_NOTE_ASK_CHARS;
+  const tooLong = wordsTooLong || selectionTooLong;
   const workingElsewhere =
     working && workingMindId !== null && workingMindId !== "" && workingMindId !== mindId;
   return (
@@ -267,10 +269,12 @@ export function NoteAskInput({
       {tooLong && (
         <p id={limitId} role="alert" data-testid="note-ask-too-long" className="note-ask-limit">
           <ProblemMark />
-          {t("noteAsk.tooLong", {
-            count: new Intl.NumberFormat(language).format(trimmedLength),
-            max: new Intl.NumberFormat(language).format(MAX_NOTE_ASK_CHARS),
-          })}
+          {wordsTooLong
+            ? t("noteAsk.tooLong", {
+                count: new Intl.NumberFormat(language).format(trimmedLength),
+                max: new Intl.NumberFormat(language).format(MAX_NOTE_ASK_CHARS),
+              })
+            : t("error.agent.selectionTooLong")}
         </p>
       )}
       <div ref={underRef} data-testid="note-ask-under" className="note-ask-under">

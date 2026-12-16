@@ -3588,7 +3588,9 @@ export function createAgentAccess(
     clipSummary: (title) => clip(title, SUMMARY_CHARS),
     checkReach: () => checkReach(deps.admit(pairingId)),
     readReach: () => new Set(scopeOf(deps.admit(pairingId), undefined)),
-    canReadPassages: () => !grant || grant.tools.includes("read_passages"),
+    // Write notes is a request the app composes, so the files path gets its Transcript too, as
+    // data with no sentence handles, since that path cites nothing by handle (#4392).
+    canReadPassages: () => !grant || conversationFiles || grant.tools.includes("read_passages"),
     readWhole: async (documentId) => {
       const pairing = deps.admit(pairingId);
       const most = deps.transcriptPreloadBytes?.(pairingId);
@@ -3596,7 +3598,7 @@ export function createAgentAccess(
         pairing,
         new Set(scopeOf(pairing, undefined)),
         documentId,
-        true,
+        !conversationFiles,
         // A read keeps room for its longest `state` line and a `next`, so under `most` itself a
         // Transcript that fits as sent could come back in part: read past it, and its bytes decide.
         most === undefined ? bound : { tokens: Number.POSITIVE_INFINITY, bytes: 2 * most },
