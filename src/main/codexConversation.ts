@@ -899,6 +899,7 @@ export async function runCodexConversation(
         }
         if (warm?.cachedModels && warm.cachedModels.length > 0) {
           progress?.({ kind: "models", models: [...warm.cachedModels] });
+          if (run.signal.aborted) return;
           openThread();
           return;
         }
@@ -906,6 +907,7 @@ export async function runCodexConversation(
           const listed = codexModelsOf(object(models.result));
           if (warm && listed.length > 0) warm.cachedModels = listed;
           if (listed.length > 0) progress?.({ kind: "models", models: listed });
+          if (run.signal.aborted) return undefined;
           openThread();
           return undefined;
         });
