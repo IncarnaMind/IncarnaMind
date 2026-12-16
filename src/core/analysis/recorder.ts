@@ -10,9 +10,9 @@ import type {
   AnalysisEnd,
   AnalysisInput,
   AnalysisOutput,
-  AnalysisUnavailableReason,
   AnalysisValue,
 } from "../../shared/analysis";
+import type { AnalysisUnavailableReason } from "../../shared/analysisUnavailable";
 import { figureText, rawColumn } from "../../shared/figures";
 import {
   FORMULA_VERSION,
@@ -171,14 +171,6 @@ export function createAnalysisRecorder(options: AnalysisRecorderOptions) {
 }
 
 export type AnalysisRecorder = ReturnType<typeof createAnalysisRecorder>;
-
-/** Whether an Analysis wait returned early because Python is still starting (not a run itself). */
-export const isStillStartingAnalysis = (end: AnalysisEnd): boolean =>
-  end.kind === "unavailable" && end.reason === "starting";
-
-/** Whether an Analysis wait ran out because Python stayed busy with other analyses (not a run itself). */
-export const isBusyAnalysis = (end: AnalysisEnd): boolean =>
-  end.kind === "unavailable" && end.reason === "busy";
 
 /** Whether an unavailable reason means the wait ended before this call's own code ran (#4213). */
 export const isUnrunAnalysisReason = (reason: AnalysisUnavailableReason | undefined): boolean =>

@@ -156,11 +156,11 @@ import type {
   AnalysisTable,
   AnalysisTableCheck,
   AnalysisTableKey,
-  AnalysisUnavailableReason,
   AnalysisValue,
   AnalysisVersions,
 } from "../shared/analysis";
 import type { AnalysisTableColumn } from "../shared/analysisTables";
+import type { AnalysisUnavailableReason } from "../shared/analysisUnavailable";
 import type { CitationForm, CitationStyleId, StyleCatalogue } from "../shared/citationStyles";
 import type { DrawnPage } from "../shared/citedPage";
 import type { ClaimCheckShown } from "../shared/claimChecks";

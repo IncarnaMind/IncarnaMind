@@ -6,6 +6,7 @@
  *
  * Pure: the core, the main process and the tests share it.
  */
+import type { AnalysisUnavailableReason } from "./analysisUnavailable";
 import { CHART_KINDS, type ChartKind, MAX_CHART_VALUES } from "./charts";
 import type { MessageKey } from "./i18n";
 
@@ -264,39 +265,6 @@ export interface AnalysisOutput {
   printed: string;
   cut: AnalysisCut;
 }
-
-/**
- * Why Analyses can't run on this computer:
- * - "missing": this copy of IncarnaMind has no runtime, or its files are missing;
- * - "start": its sandbox or interpreter couldn't start;
- * - "starting": its interpreter is still starting (the call's wait bound was reached, start keeps going);
- * - "busy": Python was busy with other analyses for the call's whole wait (no code was sent);
- * - "no-sandbox": the app runs with Chromium's sandbox off (`--no-sandbox`), so
- *   nothing would keep the code from the computer;
- * - "python": `run_code`'s Python couldn't be downloaded or start (ADR-0025), so the
- *   assistant runs the Analysis in Pyodide instead.
- */
-/** How to turn the sandbox back on, for the distributions that block it. */
-export const LINUX_SANDBOX_HELP_URL =
-  "https://github.com/IncarnaMind/IncarnaMind/blob/main/docs/linux-sandbox.md";
-
-/**
- * What the User reads where an Analysis would have been, when it couldn't
- * run, and the link that says how to fix it, where there is one.
- */
-type UnavailableLine = { text: MessageKey; fix?: { label: MessageKey; url: string } };
-export const UNAVAILABLE_LINES = {
-  missing: { text: "analysis.unavailable.missing" } as UnavailableLine,
-  start: { text: "analysis.unavailable.start" } as UnavailableLine,
-  starting: { text: "analysis.unavailable.starting" } as UnavailableLine,
-  busy: { text: "analysis.unavailable.busy" } as UnavailableLine,
-  python: { text: "analysis.unavailable.python" } as UnavailableLine,
-  "no-sandbox": {
-    text: "analysis.unavailable.noSandbox",
-    fix: { label: "analysis.unavailable.noSandbox.fix", url: LINUX_SANDBOX_HELP_URL },
-  } as UnavailableLine,
-} as const;
-export type AnalysisUnavailableReason = keyof typeof UNAVAILABLE_LINES;
 
 /** How a run ended. */
 export type AnalysisEnd =
