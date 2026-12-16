@@ -1285,6 +1285,10 @@ test("a picture of a slide at fractional page zoom crops accurately without the 
 });
 
 test("a picture of a slide with docked DevTools crops accurately to the slide", async () => {
+  test.skip(
+    process.platform === "win32",
+    "Electron opens DevTools detached on Windows when titleBarOverlay is enabled",
+  );
   const { app, window } = await setUp({ files: [{ name: "Charts.pptx", bytes: BARE_DECK }] });
   await openDocument(window, /Charts/);
   const fullWidth = await window.evaluate(() => globalThis.innerWidth);

@@ -10,7 +10,7 @@ export const messages = {
   "viewer.area.selected": "Stop selecting an area",
   "viewer.area.timedOut": "Taking the picture took too long. Try again.",
   "viewer.area.windowHidden":
-    "The picture couldn’t be taken while the window is hidden or minimised. Bring it back into view and try again.",
+    "The picture couldn’t be taken while the window is hidden. Show it and try again.",
   "viewer.cited.asCited": "As cited, {date}",
   "viewer.cited.openCurrent": "Open the current version",
   "viewer.cited.picture": "The cited place as it was: {name}",
