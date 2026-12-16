@@ -660,13 +660,17 @@ describe("conversation files after backup restore, new Mac migration, or metadat
       1_000,
     );
 
-    // Inject unknown top-level fields (e.g. bindings from another PR) and unknown entry fields
-    // on both a file entry and the index entry.
+    // Inject an unknown top-level field (never used by any version), valid bindings, and unknown
+    // entry fields on both a file entry and the index entry.
     const manifestPath = join(root, "conv-ext", MANIFEST_FILE);
     const existing = JSON.parse(await readFile(manifestPath, "utf8")) as ManifestData;
+    const validBindings = {
+      "Docs/Keep.txt": { documentId: "doc-1", name: "Keep", contentHash: "hash-keep-1" },
+    };
     const withUnknown: Record<string, unknown> = {
       ...existing,
-      bindings: { "Docs/Keep.txt": { docId: "doc-1", version: 3 } },
+      bindings: validBindings,
+      futureMeta: { "Docs/Keep.txt": { docId: "doc-1", version: 3 } },
       futureFlag: true,
       index: existing.index ? { ...existing.index, extraIndexField: "keep-index-meta" } : undefined,
       files: {
@@ -680,22 +684,23 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     );
     await writeFile(manifestPath, rawWithProto, "utf8");
 
-    // parseManifest keeps unknown fields and ignores __proto__.
+    // parseManifest keeps unknown fields and valid bindings, and ignores __proto__.
     const parsed = parseManifest(rawWithProto);
     expect(parsed).not.toBeNull();
     if (!parsed) return;
-    expect(parsed.bindings).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
+    expect(parsed.bindings).toEqual(validBindings);
+    expect(parsed.futureMeta).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
     expect(parsed.futureFlag).toBe(true);
     expect(parsed.index?.extraIndexField).toBe("keep-index-meta");
     expect(parsed.files["Docs/Keep.txt"]?.extraEntryField).toBe("preserve-me");
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
     expect(Object.hasOwn(parsed, "__proto__")).toBe(false);
 
-    // Ownership verification still succeeds when unknown fields are present.
+    // Ownership verification still succeeds when unknown fields and bindings are present.
     expect(await verifyManifestOwnsDirWithIds(join(root, "conv-ext"), parsed)).not.toBeNull();
 
     // Rewriting the manifest via store.sync (adding a second file -> dirty=true) preserves unknown
-    // top-level fields AND unknown entry fields on unchanged files and unchanged index.
+    // top-level fields, valid bindings, AND unknown entry fields on unchanged files and index.
     await store.sync(
       "conv-ext",
       [
@@ -707,7 +712,8 @@ describe("conversation files after backup restore, new Mac migration, or metadat
       2_000,
     );
     const rewritten = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
-    expect(rewritten.bindings).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
+    expect(rewritten.bindings).toEqual(validBindings);
+    expect(rewritten.futureMeta).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
     expect(rewritten.futureFlag).toBe(true);
     expect((rewritten.index as Record<string, unknown> | undefined)?.extraIndexField).toBe(
       "keep-index-meta",
@@ -716,7 +722,7 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     expect(rewrittenFiles["Docs/Keep.txt"]?.extraEntryField).toBe("preserve-me");
     expect(rewrittenFiles["Docs/Added.txt"]?.sha256).toMatch(/^[0-9a-f]{64}$/);
 
-    // A second rewrite modifying an existing file still preserves top-level unknown fields.
+    // A second rewrite modifying an existing file still preserves top-level unknown fields and valid bindings.
     await store.sync(
       "conv-ext",
       [sampleItem("Docs/Keep.txt", "Updated content\n")],
@@ -728,7 +734,8 @@ describe("conversation files after backup restore, new Mac migration, or metadat
       string,
       unknown
     >;
-    expect(rewrittenAgain.bindings).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
+    expect(rewrittenAgain.bindings).toEqual(validBindings);
+    expect(rewrittenAgain.futureMeta).toEqual({ "Docs/Keep.txt": { docId: "doc-1", version: 3 } });
     expect(rewrittenAgain.futureFlag).toBe(true);
   });
 
