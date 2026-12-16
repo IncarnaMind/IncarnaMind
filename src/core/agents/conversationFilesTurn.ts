@@ -81,7 +81,9 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
   };
 
   const lookupStep = (step: OwnAiProgress): ConversationFileLookup | null => {
-    if (!deps.files || step.kind !== "own" || step.action.kind !== "read") return null;
+    if (!deps.files || step.kind !== "own" || step.action.kind !== "read" || step.search === true) {
+      return null;
+    }
     return deps.files.lookup(deps.conversationId, step.action.value, {
       allowRelative: step.action.inFolder === true,
     });
@@ -138,6 +140,9 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
           const idx = existing.of.steps.indexOf(existing.step);
           if (idx >= 0) existing.of.steps.splice(idx, 1);
           mirrored.delete(step.id);
+          if (existing.of === now && !deps.keepsDoing(now)) {
+            now.doing = deps.remainingDoing(now);
+          }
         }
         return true;
       }
