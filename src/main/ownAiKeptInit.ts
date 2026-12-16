@@ -13,7 +13,14 @@ export interface PendingKeptPass {
   readonly version: string;
   readonly fingerprint: string;
   readonly path: string;
+  readonly gen: string;
   readonly binaryStatId?: string | null;
+}
+
+export interface KeptPassRegistry {
+  set(client: OwnAiClient, pass: Omit<PendingKeptPass, "gen">): void;
+  invalidate(client?: OwnAiClient): void;
+  buildInitArgs(client: OwnAiClient, request: Parameters<OwnAiRunner["run"]>[0]): KeptInitCallbacks;
 }
 
 export interface KeptInitCallbacks {
@@ -62,34 +69,55 @@ export function createKeptInitGuard(options: {
   };
 }
 
-/** Builds `initialize` verification callbacks for a kept-preflight run on `client` (#4213). */
-export function buildKeptInitArgs(deps: {
-  client: OwnAiClient;
-  request: Parameters<OwnAiRunner["run"]>[0];
-  keptPassPending: Map<OwnAiClient, PendingKeptPass>;
+/**
+ * Tracks unverified kept preflight passes per client keyed by an invalidation generation so one
+ * run's `initialize` check is never failed by another run replacing or completing the pending slot,
+ * while any explicit or binary-change invalidation still fences stale runs immediately (#4213).
+ */
+export function createKeptPassRegistry(deps: {
   persistedStore: () => OwnAiPreflightStore | null;
-  onVerified: (pending: PendingKeptPass, verifiedVersion: string) => void;
+  onVerified: (client: OwnAiClient, pending: PendingKeptPass, verifiedVersion: string) => void;
   onCodexCustomProvider: () => void;
-}): KeptInitCallbacks {
-  const { client, request, keptPassPending } = deps;
-  const pending = keptPassPending.get(client);
-  if (!pending && !request.onPreflightVerified) return {};
+}): KeptPassRegistry {
+  const pending = new Map<OwnAiClient, PendingKeptPass>();
+  const clientGens = new Map<OwnAiClient, number>();
+  let allGen = 0;
+  const genOf = (client: OwnAiClient): string => `${allGen}:${clientGens.get(client) ?? 0}`;
   return {
-    ...(pending && pending.version !== "" && { expectedVersion: pending.version }),
-    verifyInitializeVersion: (reported) => {
-      if (!pending || keptPassPending.get(client) !== pending) return false;
-      return matchesKeptOwnAiVersion(client, reported, pending.version);
+    set(client, pass) {
+      pending.set(client, { ...pass, gen: genOf(client) });
     },
-    onInitializeVerified: (info) => {
-      if (!pending || keptPassPending.get(client) !== pending) return;
-      keptPassPending.delete(client);
-      if (client === "codex" && info?.customProvider) {
-        deps.onCodexCustomProvider();
-        deps.persistedStore()?.delete("codex");
+    invalidate(client) {
+      if (client === undefined) {
+        allGen += 1;
+        pending.clear();
+      } else {
+        clientGens.set(client, (clientGens.get(client) ?? 0) + 1);
+        pending.delete(client);
       }
-      const verifiedVersion = info?.version && info.version !== "" ? info.version : pending.version;
-      deps.onVerified(pending, verifiedVersion);
-      request.onPreflightVerified?.();
+    },
+    buildInitArgs(client, request) {
+      const entry = pending.get(client);
+      if (!entry && !request.onPreflightVerified) return {};
+      return {
+        ...(entry && entry.version !== "" && { expectedVersion: entry.version }),
+        verifyInitializeVersion: (reported) => {
+          if (!entry || genOf(client) !== entry.gen) return false;
+          return matchesKeptOwnAiVersion(client, reported, entry.version);
+        },
+        onInitializeVerified: (info) => {
+          if (!entry || genOf(client) !== entry.gen) return;
+          if (pending.get(client)?.gen === entry.gen) pending.delete(client);
+          if (client === "codex" && info?.customProvider) {
+            deps.onCodexCustomProvider();
+            deps.persistedStore()?.delete("codex");
+          }
+          const verifiedVersion =
+            info?.version && info.version !== "" ? info.version : entry.version;
+          deps.onVerified(client, entry, verifiedVersion);
+          request.onPreflightVerified?.();
+        },
+      };
     },
   };
 }

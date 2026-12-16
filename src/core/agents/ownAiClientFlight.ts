@@ -7,6 +7,8 @@
 import type { OwnAiClient, OwnAiStatus } from "../adapters";
 import { decideOwnAiPreflight, type OwnAiAskPreflightProblem } from "./ownAiPreflight";
 
+export type AskStatusCheckResult = { kind: "aborted" } | { kind: "status"; status: OwnAiStatus };
+
 export type ClientPreflightFlightResult =
   | { kind: "verified" }
   | { kind: "failed"; installed: boolean; status?: OwnAiStatus }
@@ -56,10 +58,11 @@ export async function resolveUnverifiedClientStatus(input: {
   verifying: Map<OwnAiClient, ClientPreflightFlight>;
   isReady: () => boolean;
   stopped: AbortSignal;
-  checkStatus: () => Promise<OwnAiStatus>;
+  checkStatus: () => Promise<AskStatusCheckResult>;
   onVerified: () => void;
 }): Promise<
   | { kind: "stopped" }
+  | { kind: "aborted" }
   | { kind: "status"; status: OwnAiStatus; flight: ClientPreflightFlight | null }
   | { kind: "flight-failed"; installed: boolean; status?: OwnAiStatus }
 > {
@@ -86,9 +89,9 @@ export async function resolveUnverifiedClientStatus(input: {
       if (input.verifying.get(input.client) === flight) input.verifying.delete(input.client);
       flight.settle(outcome);
     };
-    let status: OwnAiStatus;
+    let checked: AskStatusCheckResult;
     try {
-      status = await input.checkStatus();
+      checked = await input.checkStatus();
     } catch (error) {
       release({ kind: "aborted" });
       throw error;
@@ -97,6 +100,11 @@ export async function resolveUnverifiedClientStatus(input: {
       release({ kind: "aborted" });
       return { kind: "stopped" };
     }
+    if (checked.kind === "aborted") {
+      release({ kind: "aborted" });
+      return { kind: "aborted" };
+    }
+    const { status } = checked;
     if (status.kind === "ready") {
       if (status.fromKeptPreflight !== true) {
         input.onVerified();
@@ -109,6 +117,58 @@ export async function resolveUnverifiedClientStatus(input: {
     return { kind: "status", status, flight: null };
   }
   return { kind: "status", status: { kind: "ready" }, flight: null };
+}
+
+export type HeldPreflightOutcome =
+  | { kind: "ready"; flight: ClientPreflightFlight | null; fromKeptPreflight: boolean }
+  | { kind: "stopped" }
+  | { kind: "failed"; problem: OwnAiAskPreflightProblem | "failed" };
+
+/**
+ * Coordinates an unverified held follow-up run (started after Stop during preflight) with any
+ * active single-flight verification so it never races another Note's kept-pass entry (#4213).
+ */
+export async function resolveHeldClientPreflight(input: {
+  client: OwnAiClient;
+  verifying: Map<OwnAiClient, ClientPreflightFlight>;
+  isReady: () => boolean;
+  stopped: AbortSignal;
+  wasPreviouslyKnown: () => boolean;
+  checkStatus: () => Promise<AskStatusCheckResult>;
+  onVerified: () => void;
+}): Promise<HeldPreflightOutcome> {
+  const resolved = await resolveUnverifiedClientStatus({
+    client: input.client,
+    verifying: input.verifying,
+    isReady: input.isReady,
+    stopped: input.stopped,
+    checkStatus: input.checkStatus,
+    onVerified: input.onVerified,
+  });
+  if (resolved.kind === "stopped" || resolved.kind === "aborted") return { kind: "stopped" };
+  if (resolved.kind === "flight-failed") {
+    const decision = decideOwnAiPreflight({
+      installed: resolved.installed,
+      wasPreviouslyKnown: input.wasPreviouslyKnown(),
+      ...(resolved.status && { status: resolved.status }),
+      mode: "ask",
+    });
+    return { kind: "failed", problem: decision.kind === "problem" ? decision.problem : "failed" };
+  }
+  if (resolved.status.kind === "ready") {
+    return {
+      kind: "ready",
+      flight: resolved.flight,
+      fromKeptPreflight: resolved.status.fromKeptPreflight === true,
+    };
+  }
+  const decision = decideOwnAiPreflight({
+    installed: true,
+    wasPreviouslyKnown: input.wasPreviouslyKnown(),
+    status: resolved.status,
+    mode: "ask",
+  });
+  return { kind: "failed", problem: decision.kind === "problem" ? decision.problem : "failed" };
 }
 
 /** Runs Note Ask's pre-consent, freshness, and single-flight status resolution for `client`. */
@@ -124,7 +184,7 @@ export async function runAskStatusPreflight<TResult>(input: {
   preflightFresh?: () => Promise<boolean>;
   consented: () => Promise<boolean>;
   resolveModel: () => string | undefined;
-  checkStatus: (allowKeptPreflight: boolean) => Promise<OwnAiStatus>;
+  checkStatus: (allowKeptPreflight: boolean) => Promise<AskStatusCheckResult>;
   onInstalled: () => void;
   onWarm: () => void;
   onDropReplaced: (stillInstalled: boolean) => void;
@@ -168,6 +228,47 @@ export async function runAskStatusPreflight<TResult>(input: {
     if (input.stopped.aborted) return { ok: false, result: input.onStop() };
     return { ok: true, explicitModel };
   };
+  const runFlight = async (
+    allowKept: boolean,
+    known: boolean,
+    explicitModel: string | undefined,
+  ): Promise<
+    | { kind: "done"; result: TResult }
+    | {
+        kind: "status";
+        status: OwnAiStatus;
+        flight: ClientPreflightFlight | null;
+        explicitModel: string | undefined;
+      }
+  > => {
+    const resolved = await resolveUnverifiedClientStatus({
+      client: input.client,
+      verifying: input.verifying,
+      isReady: input.isReady,
+      stopped: input.stopped,
+      checkStatus: () => input.checkStatus(allowKept),
+      onVerified: input.onVerified,
+    });
+    if (resolved.kind === "stopped") return { kind: "done", result: input.onStop() };
+    if (resolved.kind === "aborted") {
+      return { kind: "done", result: input.stopped.aborted ? input.onStop() : input.onLink() };
+    }
+    if (resolved.kind === "flight-failed") {
+      if (!resolved.installed) return finishNotInstalled(known);
+      return {
+        kind: "status",
+        status: resolved.status ?? { kind: "unknown" },
+        flight: null,
+        explicitModel,
+      };
+    }
+    return {
+      kind: "status",
+      status: resolved.status,
+      flight: resolved.flight,
+      explicitModel,
+    };
+  };
 
   if (!input.isReady()) {
     const installed =
@@ -177,30 +278,7 @@ export async function runAskStatusPreflight<TResult>(input: {
     input.onInstalled();
     const consent = await checkConsent();
     if (!consent.ok) return { kind: "done", result: consent.result };
-    const resolved = await resolveUnverifiedClientStatus({
-      client: input.client,
-      verifying: input.verifying,
-      isReady: input.isReady,
-      stopped: input.stopped,
-      checkStatus: () => input.checkStatus(true),
-      onVerified: input.onVerified,
-    });
-    if (resolved.kind === "stopped") return { kind: "done", result: input.onStop() };
-    if (resolved.kind === "flight-failed") {
-      if (!resolved.installed) return finishNotInstalled(input.wasPreviouslyKnown());
-      return {
-        kind: "status",
-        status: resolved.status ?? { kind: "unknown" },
-        flight: null,
-        explicitModel: consent.explicitModel,
-      };
-    }
-    return {
-      kind: "status",
-      status: resolved.status,
-      flight: resolved.flight,
-      explicitModel: consent.explicitModel,
-    };
+    return runFlight(true, input.wasPreviouslyKnown(), consent.explicitModel);
   }
 
   input.onWarm();
@@ -214,10 +292,7 @@ export async function runAskStatusPreflight<TResult>(input: {
       if (!stillInstalled) return finishNotInstalled(true);
       const consent = await checkConsent();
       if (!consent.ok) return { kind: "done", result: consent.result };
-      const status = await input.checkStatus(false);
-      if (input.stopped.aborted) return { kind: "done", result: input.onStop() };
-      if (status.kind === "ready" && status.fromKeptPreflight !== true) input.onVerified();
-      return { kind: "status", status, flight: null, explicitModel: consent.explicitModel };
+      return runFlight(false, true, consent.explicitModel);
     }
   }
   const consent = await checkConsent();

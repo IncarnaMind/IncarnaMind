@@ -10,9 +10,12 @@
 import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../adapters";
 
 export {
+  type AskStatusCheckResult,
   type ClientPreflightFlight,
   type ClientPreflightFlightResult,
   createClientPreflightFlight,
+  type HeldPreflightOutcome,
+  resolveHeldClientPreflight,
   resolveUnverifiedClientStatus,
   runAskStatusPreflight,
   waitForClientFlight,
@@ -23,6 +26,7 @@ export {
   createKeptPreflightGate,
   finalizeAskStatusPreflight,
   type KeptPreflightGate,
+  recheckHeldKeptPreflight,
   recheckLivePreflight,
   startOrRecheckKeptPreflight,
 } from "./ownAiKeptPreflight";

@@ -254,8 +254,13 @@ export async function prewarmOpenCodeStatus(deps: {
   startPrewarmOpenCodePermissions(path: string, cwd: string, version: string): void;
   acpScratchRoot?: string;
   noted?: string;
+  refreshOnReplaced?: () => Promise<
+    { kind: "missing" } | { kind: "found"; path: string; fingerprint: string; fresh: boolean }
+  >;
 }): Promise<OwnAiStatus | null> {
   const { path, warm, keptCheck } = deps;
+  if (warm.signal?.aborted) return { kind: "unsupported" };
+  const startStatId = await deps.binaryStatId(path);
   if (warm.signal?.aborted) return { kind: "unsupported" };
   let verifiedVersion = keptCheck?.version ?? "";
   if (verifiedVersion === "") {
@@ -288,9 +293,28 @@ export async function prewarmOpenCodeStatus(deps: {
     if (prewarmed.kind === "ready") await deps.acpPool.close("opencode", warm.conversationKey);
     return { kind: "unsupported" };
   }
+  const currentStatId = await deps.binaryStatId(path);
+  if (warm.signal?.aborted) {
+    if (prewarmed.kind === "ready") await deps.acpPool.close("opencode", warm.conversationKey);
+    return { kind: "unsupported" };
+  }
+  if (startStatId !== null && currentStatId !== startStatId) {
+    if (prewarmed.kind === "ready") await deps.acpPool.close("opencode", warm.conversationKey);
+    if (!deps.refreshOnReplaced) return null;
+    const next = await deps.refreshOnReplaced();
+    if (next.kind === "missing") return { kind: "missing" };
+    if (next.fresh) return { kind: "ready" };
+    return prewarmOpenCodeStatus({
+      ...deps,
+      path: next.path,
+      fingerprint: next.fingerprint,
+      keptCheck: null,
+      refreshOnReplaced: undefined,
+    });
+  }
   if (prewarmed.kind === "ready") {
     const readyVersion = prewarmed.version || verifiedVersion;
-    deps.setOpenCodeVersionId(await deps.binaryStatId(path));
+    deps.setOpenCodeVersionId(currentStatId);
     deps.startPrewarmOpenCodePermissions(path, prewarmCwd, readyVersion);
     await deps.preflight.checkStatus("opencode", async () => ({
       status: { kind: "ready" },

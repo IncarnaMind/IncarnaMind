@@ -1878,4 +1878,649 @@ process.exit(res.status ?? 1);
       await sSameOld.core.close();
     }
   }, 60_000);
+
+  // protects=stopping a kept-pass leader while a follow-up is queued in the same Note (with or without another Note waiting on the same verification) lands the follow-up, keeps the persisted row, and runs zero throwaway checks on the next request across antigravity, qwen-code, codex, and opencode (#4213); fails_when=the held follow-up races another Note's kept-pass slot, fails with problem "failed", drops the kept row, or runs throwaway checks
+  it("lands a queued follow-up after Stop during kept-pass verification, keeps the persisted row, and runs zero throwaway checks on the next request (with and without another Note waiting)", async () => {
+    const clients = ["antigravity", "qwen-code", "codex", "opencode"] as const;
+    const pairingIds = new Map<OwnAiClient, string>();
+    let note1Id = "";
+    let note2Id = "";
+    let note3Id = "";
+
+    const seed = await startSession();
+    try {
+      note1Id = (await seed.core.createMind({ title: "Stop Held Note 1" })).id;
+      note2Id = (await seed.core.createMind({ title: "Stop Held Note 2" })).id;
+      note3Id = (await seed.core.createMind({ title: "Stop Held Note 3" })).id;
+      for (const client of clients) {
+        const pid = await enableProgram(seed.core, client);
+        pairingIds.set(client, pid);
+        const s = await seed.core.askInNote({
+          mindId: note1Id,
+          pairingId: pid,
+          words: `Seed ${client}`,
+        });
+        expect((await waitTurnEnded(seed.core, s, seed.events, `seed:${client}`)).state).toBe(
+          "landed",
+        );
+      }
+    } finally {
+      await seed.core.close();
+    }
+
+    const waitInitInFlight = async (
+      client: OwnAiClient,
+      events: NoteTurnEvent[],
+      mindId: string,
+    ) => {
+      let convId = "";
+      await expect
+        .poll(
+          async () => {
+            convId = events.find((e) => e.mindId === mindId)?.conversationId ?? "";
+            const inits = (await readRpcs()).filter(
+              (r) => r.program === client && r.method === "initialize",
+            );
+            return convId !== "" && inits.length >= 1;
+          },
+          { timeout: 10_000, interval: 10 },
+        )
+        .toBe(true);
+      return convId;
+    };
+
+    for (const client of clients) {
+      const pairingId = pairingIds.get(client) ?? "";
+      for (const withWaitingNote of [true, false] as const) {
+        const tag = `${client}:${withWaitingNote ? "with-waiter" : "alone"}`;
+        await setProgramState(client, { mode: "ok", initDelayMs: 250 });
+        await clearSpawns();
+
+        const session = await startSession();
+        try {
+          const p1 = session.core.askInNote({
+            mindId: note1Id,
+            pairingId,
+            words: `First ${tag}`,
+          });
+          const conv1 = await waitInitInFlight(client, session.events, note1Id);
+          const pFollow = session.core.askInNote({
+            mindId: note1Id,
+            pairingId,
+            words: `Follow-up ${tag}`,
+          });
+          const p2 = withWaitingNote
+            ? session.core.askInNote({
+                mindId: note2Id,
+                pairingId,
+                words: `Waiter ${tag}`,
+              })
+            : null;
+          // Ensure the follow-up is queued and Note 2 (when present) has joined the shared flight.
+          const rFollow = await pFollow;
+          expect(rFollow.kind, `${tag} follow-up start`).toBe("sent");
+          await new Promise<void>((r) => setTimeout(r, 25));
+
+          await session.core.stopInNote(conv1);
+          const r1 = await p1;
+          expect(r1.kind, `${tag} first start`).toBe("started");
+          const e1 = await waitTurnEnded(session.core, r1, session.events, `${tag}:first`);
+          expect(e1.state, `${tag} first end`).toBe("stopped");
+
+          const eFollow = await waitTurnEnded(
+            session.core,
+            rFollow,
+            session.events,
+            `${tag}:follow`,
+          );
+          expect(eFollow.state, `${tag} follow-up end (${eFollow.problem})`).toBe("landed");
+
+          if (p2) {
+            const r2 = await p2;
+            expect(r2.kind, `${tag} waiter start`).toBe("started");
+            const e2 = await waitTurnEnded(session.core, r2, session.events, `${tag}:waiter`);
+            expect(e2.state, `${tag} waiter end (${e2.problem})`).toBe("landed");
+          }
+
+          // Kept row must remain intact and zero throwaway checks must have run.
+          expect(readPersistedDevicePreflight(dataDir)?.[client], `${tag} kept row`).toBeDefined();
+          const checksDuring = (await readSpawns()).filter(
+            (sp) => sp.program === client && isThrowawayCheckSpawn(sp, home),
+          );
+          expect(checksDuring, `${tag} throwaway checks during stop+follow-up`).toEqual([]);
+        } finally {
+          await session.core.close();
+        }
+
+        // Next request after restart uses the intact kept row with zero throwaway checks.
+        await setProgramState(client, { mode: "ok", initDelayMs: 20 });
+        await clearSpawns();
+        const nextSession = await startSession();
+        try {
+          const rNext = await nextSession.core.askInNote({
+            mindId: note3Id,
+            pairingId,
+            words: `Next after restart ${tag}`,
+          });
+          expect(rNext.kind, `${tag} next start`).toBe("started");
+          const eNext = await waitTurnEnded(
+            nextSession.core,
+            rNext,
+            nextSession.events,
+            `${tag}:next`,
+          );
+          expect(eNext.state, `${tag} next end`).toBe("landed");
+          const checksNext = (await readSpawns()).filter(
+            (sp) => sp.program === client && isThrowawayCheckSpawn(sp, home),
+          );
+          expect(checksNext, `${tag} throwaway checks on next request`).toEqual([]);
+        } finally {
+          await nextSession.core.close();
+        }
+      }
+    }
+  }, 120_000);
+
+  // protects=an aborted OpenCode prewarm (leader Note deleted, closed, conversation removed, stopped, or program replaced) releases the shared flight as aborted so waiting Notes take over and land, and below-floor programs still receive only initialize (#4213); fails_when=an aborted prewarm broadcasts unsupported/link to waiting Notes or lets a below-floor binary past initialize
+  it("releases an aborted OpenCode prewarm as aborted across Note deleted, Note closed, Stop, and program replaced so waiting Notes land and below-floor gets only initialize", async () => {
+    let opencodePairingId = "";
+    let agyPairingId = "";
+    let note2Id = "";
+    let note3Id = "";
+
+    const seed = await startSession();
+    try {
+      const seedNote = await seed.core.createMind({ title: "Prewarm Seed" });
+      note2Id = (await seed.core.createMind({ title: "Prewarm Waiter 1" })).id;
+      note3Id = (await seed.core.createMind({ title: "Prewarm Waiter 2" })).id;
+      opencodePairingId = await enableProgram(seed.core, "opencode");
+      agyPairingId = await enableProgram(seed.core, "antigravity");
+      for (const [client, pid] of [
+        ["opencode", opencodePairingId],
+        ["antigravity", agyPairingId],
+      ] as const) {
+        const s = await seed.core.askInNote({
+          mindId: seedNote.id,
+          pairingId: pid,
+          words: `Seed ${client}`,
+        });
+        expect((await waitTurnEnded(seed.core, s, seed.events, `seed:${client}`)).state).toBe(
+          "landed",
+        );
+      }
+    } finally {
+      await seed.core.close();
+    }
+    const seededRows = readPersistedDevicePreflight(dataDir);
+    expect(seededRows).not.toBeNull();
+
+    const waitInit = async (client: OwnAiClient, events: NoteTurnEvent[], mindId: string) => {
+      let convId = "";
+      await expect
+        .poll(
+          async () => {
+            convId = events.find((e) => e.mindId === mindId)?.conversationId ?? "";
+            const inits = (await readRpcs()).filter(
+              (r) => r.program === client && r.method === "initialize",
+            );
+            return convId !== "" && inits.length >= 1;
+          },
+          { timeout: 10_000, interval: 10 },
+        )
+        .toBe(true);
+      return convId;
+    };
+
+    // 1. Leader Note deleted while OpenCode prewarm is in flight: all waiting Notes land (valid)
+    //    and below-floor still gets only initialize.
+    writePersistedDevicePreflight(dataDir, seededRows);
+    await setProgramState("opencode", { mode: "ok", initDelayMs: 250 });
+    await clearSpawns();
+    const sDelOk = await startSession();
+    try {
+      const leader = await sDelOk.core.createMind({ title: "Delete Leader OK" });
+      const p1 = sDelOk.core.askInNote({
+        mindId: leader.id,
+        pairingId: opencodePairingId,
+        words: "Leader deleted",
+      });
+      await waitInit("opencode", sDelOk.events, leader.id);
+      const p2 = sDelOk.core.askInNote({
+        mindId: note2Id,
+        pairingId: opencodePairingId,
+        words: "Waiter 1 after delete",
+      });
+      const p3 = sDelOk.core.askInNote({
+        mindId: note3Id,
+        pairingId: opencodePairingId,
+        words: "Waiter 2 after delete",
+      });
+      await new Promise<void>((r) => setTimeout(r, 25));
+      await sDelOk.core.deleteMind(leader.id);
+      const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+      expect(r1.kind, "deleted leader").toBe("link");
+      expect(r2.kind, "waiter 1 after leader delete").toBe("started");
+      expect(r3.kind, "waiter 2 after leader delete").toBe("started");
+      const [e2, e3] = await Promise.all([
+        waitTurnEnded(sDelOk.core, r2, sDelOk.events, "del-ok:w1"),
+        waitTurnEnded(sDelOk.core, r3, sDelOk.events, "del-ok:w2"),
+      ]);
+      expect(e2.state).toBe("landed");
+      expect(e3.state).toBe("landed");
+      const checks = (await readSpawns()).filter(
+        (sp) => sp.program === "opencode" && isThrowawayCheckSpawn(sp, home),
+      );
+      expect(checks).toEqual([]);
+    } finally {
+      await sDelOk.core.close();
+    }
+
+    // Leader Note deleted on Antigravity mid-kept-pass initialize: kept row stays and waiter lands with 0 checks.
+    writePersistedDevicePreflight(dataDir, seededRows);
+    await setProgramState("antigravity", { mode: "ok", initDelayMs: 250 });
+    await clearSpawns();
+    const sDelAgy = await startSession();
+    try {
+      const leader = await sDelAgy.core.createMind({ title: "Delete Leader Agy" });
+      const p1 = sDelAgy.core.askInNote({
+        mindId: leader.id,
+        pairingId: agyPairingId,
+        words: "Agy leader deleted",
+      });
+      await waitInit("antigravity", sDelAgy.events, leader.id);
+      const p2 = sDelAgy.core.askInNote({
+        mindId: note2Id,
+        pairingId: agyPairingId,
+        words: "Agy waiter after delete",
+      });
+      await new Promise<void>((r) => setTimeout(r, 25));
+      await sDelAgy.core.deleteMind(leader.id);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.kind).toBe("link");
+      expect(r2.kind).toBe("started");
+      expect((await waitTurnEnded(sDelAgy.core, r2, sDelAgy.events, "del-agy:w1")).state).toBe(
+        "landed",
+      );
+      expect(readPersistedDevicePreflight(dataDir)?.antigravity).toBeDefined();
+      const checks = (await readSpawns()).filter(
+        (sp) => sp.program === "antigravity" && isThrowawayCheckSpawn(sp, home),
+      );
+      expect(checks).toEqual([]);
+    } finally {
+      await sDelAgy.core.close();
+    }
+
+    // Below-floor OpenCode with leader Note deleted mid-prewarm: waiters get link, ONLY initialize RPC sent.
+    writePersistedDevicePreflight(dataDir, seededRows);
+    await setProgramState("opencode", {
+      mode: "ok",
+      version: "2.4.1",
+      versionDelayMs: 20,
+      initDelayMs: 250,
+    });
+    await clearSpawns();
+    const sDelOld = await startSession();
+    try {
+      const leader = await sDelOld.core.createMind({ title: "Delete Leader Old" });
+      const p1 = sDelOld.core.askInNote({
+        mindId: leader.id,
+        pairingId: opencodePairingId,
+        words: "Old leader deleted",
+      });
+      await waitInit("opencode", sDelOld.events, leader.id);
+      const p2 = sDelOld.core.askInNote({
+        mindId: note2Id,
+        pairingId: opencodePairingId,
+        words: "Old waiter after delete",
+      });
+      await new Promise<void>((r) => setTimeout(r, 25));
+      await sDelOld.core.deleteMind(leader.id);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.kind).toBe("link");
+      expect(r2.kind).toBe("link");
+      expect(readPersistedDevicePreflight(dataDir)?.opencode).toBeUndefined();
+      const forbidden = (await readRpcs()).filter(
+        (r) => r.program === "opencode" && r.method !== "initialize",
+      );
+      expect(forbidden).toEqual([]);
+    } finally {
+      await sDelOld.core.close();
+    }
+
+    // 2. Leader Note closed (closeMind) and leader conversation removed (deleteNoteConversation) mid-prewarm.
+    writePersistedDevicePreflight(dataDir, seededRows);
+    await setProgramState("opencode", { mode: "ok", initDelayMs: 250 });
+    await clearSpawns();
+    const sClose = await startSession();
+    try {
+      const leader = await sClose.core.createMind({ title: "Close Leader" });
+      await sClose.core.openMind(leader.id);
+      const p1 = sClose.core.askInNote({
+        mindId: leader.id,
+        pairingId: opencodePairingId,
+        words: "Close mind mid-prewarm",
+      });
+      await waitInit("opencode", sClose.events, leader.id);
+      const p2 = sClose.core.askInNote({
+        mindId: note2Id,
+        pairingId: opencodePairingId,
+        words: "Waiter after closeMind",
+      });
+      await new Promise<void>((r) => setTimeout(r, 25));
+      await sClose.core.closeMind(leader.id);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.kind).toBe("started");
+      expect(r2.kind).toBe("started");
+      const [e1, e2] = await Promise.all([
+        waitTurnEnded(sClose.core, r1, sClose.events, "close-mind:leader"),
+        waitTurnEnded(sClose.core, r2, sClose.events, "close-mind:waiter"),
+      ]);
+      expect(e1.state).toBe("landed");
+      expect(e2.state).toBe("landed");
+    } finally {
+      await sClose.core.close();
+    }
+
+    writePersistedDevicePreflight(dataDir, seededRows);
+    await setProgramState("opencode", { mode: "ok", initDelayMs: 250 });
+    await clearSpawns();
+    const sRemoveConv = await startSession();
+    try {
+      const leader = await sRemoveConv.core.createMind({ title: "Remove Conv Leader" });
+      const p1 = sRemoveConv.core.askInNote({
+        mindId: leader.id,
+        pairingId: opencodePairingId,
+        words: "Remove conv mid-prewarm",
+      });
+      const conv1 = await waitInit("opencode", sRemoveConv.events, leader.id);
+      const p2 = sRemoveConv.core.askInNote({
+        mindId: note2Id,
+        pairingId: opencodePairingId,
+        words: "Waiter after remove conv",
+      });
+      await new Promise<void>((r) => setTimeout(r, 25));
+      const deleting = sRemoveConv.core.deleteNoteConversation(conv1);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      await deleting;
+      expect(r1.kind).toBe("started");
+      expect(r2.kind).toBe("started");
+      expect(
+        (await waitTurnEnded(sRemoveConv.core, r2, sRemoveConv.events, "rm-conv:w")).state,
+      ).toBe("landed");
+    } finally {
+      await sRemoveConv.core.close();
+    }
+
+    // 3. Leader Stopped mid-prewarm (valid and below-floor).
+    writePersistedDevicePreflight(dataDir, seededRows);
+    await setProgramState("opencode", { mode: "ok", initDelayMs: 250 });
+    await clearSpawns();
+    const sStopOk = await startSession();
+    try {
+      const leader = await sStopOk.core.createMind({ title: "Stop Leader OK" });
+      const p1 = sStopOk.core.askInNote({
+        mindId: leader.id,
+        pairingId: opencodePairingId,
+        words: "Stop leader mid-prewarm",
+      });
+      const conv1 = await waitInit("opencode", sStopOk.events, leader.id);
+      const p2 = sStopOk.core.askInNote({
+        mindId: note2Id,
+        pairingId: opencodePairingId,
+        words: "Waiter after stop",
+      });
+      await new Promise<void>((r) => setTimeout(r, 25));
+      await sStopOk.core.stopInNote(conv1);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.kind).toBe("started");
+      expect(r2.kind).toBe("started");
+      expect((await waitTurnEnded(sStopOk.core, r1, sStopOk.events, "stop-ok:leader")).state).toBe(
+        "stopped",
+      );
+      expect((await waitTurnEnded(sStopOk.core, r2, sStopOk.events, "stop-ok:waiter")).state).toBe(
+        "landed",
+      );
+    } finally {
+      await sStopOk.core.close();
+    }
+
+    writePersistedDevicePreflight(dataDir, seededRows);
+    await setProgramState("opencode", {
+      mode: "ok",
+      version: "2.4.1",
+      versionDelayMs: 20,
+      initDelayMs: 250,
+    });
+    await clearSpawns();
+    const sStopOld = await startSession();
+    try {
+      const leader = await sStopOld.core.createMind({ title: "Stop Leader Old" });
+      const p1 = sStopOld.core.askInNote({
+        mindId: leader.id,
+        pairingId: opencodePairingId,
+        words: "Stop old leader",
+      });
+      const conv1 = await waitInit("opencode", sStopOld.events, leader.id);
+      const p2 = sStopOld.core.askInNote({
+        mindId: note2Id,
+        pairingId: opencodePairingId,
+        words: "Old waiter after stop",
+      });
+      await new Promise<void>((r) => setTimeout(r, 25));
+      await sStopOld.core.stopInNote(conv1);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.kind).toBe("started");
+      expect(r2.kind).toBe("link");
+      const forbidden = (await readRpcs()).filter(
+        (r) => r.program === "opencode" && r.method !== "initialize",
+      );
+      expect(forbidden).toEqual([]);
+    } finally {
+      await sStopOld.core.close();
+    }
+
+    // 4. Program binary replaced on disk mid-prewarm: upgraded binary lands both Notes; below-floor
+    //    replacement returns link and sends zero post-initialize RPCs.
+    writePersistedDevicePreflight(dataDir, seededRows);
+    await setProgramState("opencode", { mode: "ok", initDelayMs: 250 });
+    await clearSpawns();
+    const sRepOk = await startSession();
+    try {
+      const leader = await sRepOk.core.createMind({ title: "Replace Leader OK" });
+      const p1 = sRepOk.core.askInNote({
+        mindId: leader.id,
+        pairingId: opencodePairingId,
+        words: "Leader during replace ok",
+      });
+      await waitInit("opencode", sRepOk.events, leader.id);
+      const p2 = sRepOk.core.askInNote({
+        mindId: note2Id,
+        pairingId: opencodePairingId,
+        words: "Waiter during replace ok",
+      });
+      await new Promise<void>((r) => setTimeout(r, 25));
+      await setProgramState("opencode", { mode: "ok", version: "2.5.0", initDelayMs: 20 });
+      await writeExecutableStub(
+        BINARY_NAMES.opencode,
+        scriptFiles.opencode,
+        "opencode",
+        "replaced-upgrade-padding",
+      );
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.kind).toBe("started");
+      expect(r2.kind).toBe("started");
+      const [e1, e2] = await Promise.all([
+        waitTurnEnded(sRepOk.core, r1, sRepOk.events, "rep-ok:leader"),
+        waitTurnEnded(sRepOk.core, r2, sRepOk.events, "rep-ok:waiter"),
+      ]);
+      expect(e1.state).toBe("landed");
+      expect(e2.state).toBe("landed");
+      expect(
+        (readPersistedDevicePreflight(dataDir)?.opencode as { version?: string } | undefined)
+          ?.version,
+      ).toBe("2.5.0");
+    } finally {
+      await sRepOk.core.close();
+    }
+
+    // Replace mid-prewarm with a below-floor binary: waiting Note gets link, zero session/new.
+    const upgradedRows = readPersistedDevicePreflight(dataDir);
+    writePersistedDevicePreflight(dataDir, upgradedRows);
+    await setProgramState("opencode", { mode: "ok", version: "2.5.0", initDelayMs: 250 });
+    await clearSpawns();
+    const sRepOld = await startSession();
+    try {
+      const leader = await sRepOld.core.createMind({ title: "Replace Leader Old" });
+      const p1 = sRepOld.core.askInNote({
+        mindId: leader.id,
+        pairingId: opencodePairingId,
+        words: "Leader during replace old",
+      });
+      await waitInit("opencode", sRepOld.events, leader.id);
+      const p2 = sRepOld.core.askInNote({
+        mindId: note2Id,
+        pairingId: opencodePairingId,
+        words: "Waiter during replace old",
+      });
+      await new Promise<void>((r) => setTimeout(r, 25));
+      await setProgramState("opencode", { mode: "ok", version: "2.4.1", initDelayMs: 20 });
+      await writeExecutableStub(
+        BINARY_NAMES.opencode,
+        scriptFiles.opencode,
+        "opencode",
+        "replaced-downgrade-padding-longer",
+      );
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.kind).toBe("link");
+      expect(r2.kind).toBe("link");
+      const forbidden = (await readRpcs()).filter(
+        (r) => r.program === "opencode" && r.method !== "initialize",
+      );
+      expect(forbidden).toEqual([]);
+    } finally {
+      await sRepOld.core.close();
+    }
+  }, 120_000);
+
+  // protects=main never marks preflight ready before initialize verifies a kept pass, so when the leader Note is stopped before initialize on a below-floor binary, waiting Notes promoting to leader still verify and receive main's exact outcome (too-old or link) instead of taking a premature ready fast path and ending failed (#4213); fails_when=main marks preflight ready on status() before initialize, causing promoted waiters to return "started" and end failed
+  it("never marks main preflight ready before initialize verifies, so promoted waiters after Stop on a below-floor binary get main's exact outcome rather than ending failed", async () => {
+    const cases: Array<{
+      client: "antigravity" | "codex";
+      belowFloorVersion: string;
+      expectedKind: "problem" | "link";
+      expectedProblem?: string;
+      expectedVersions?: { found: string; lowest: string };
+    }> = [
+      {
+        client: "antigravity",
+        belowFloorVersion: "1.5.19",
+        expectedKind: "problem",
+        expectedProblem: "too-old",
+        expectedVersions: { found: "1.5.19", lowest: "1.5.20" },
+      },
+      {
+        client: "codex",
+        belowFloorVersion: "codex-cli 0.169.0",
+        expectedKind: "link",
+      },
+    ];
+    let note1Id = "";
+    let note2Id = "";
+    let note3Id = "";
+    const pairingIds = new Map<OwnAiClient, string>();
+
+    const seed = await startSession();
+    try {
+      note1Id = (await seed.core.createMind({ title: "No-Premature-Ready 1" })).id;
+      note2Id = (await seed.core.createMind({ title: "No-Premature-Ready 2" })).id;
+      note3Id = (await seed.core.createMind({ title: "No-Premature-Ready 3" })).id;
+      for (const { client } of cases) {
+        const pid = await enableProgram(seed.core, client);
+        pairingIds.set(client, pid);
+        const s = await seed.core.askInNote({
+          mindId: note1Id,
+          pairingId: pid,
+          words: `Seed ${client}`,
+        });
+        expect((await waitTurnEnded(seed.core, s, seed.events, `seed:${client}`)).state).toBe(
+          "landed",
+        );
+      }
+    } finally {
+      await seed.core.close();
+    }
+    const seededRows = readPersistedDevicePreflight(dataDir);
+    expect(seededRows).not.toBeNull();
+
+    for (const testCase of cases) {
+      const { client, belowFloorVersion, expectedKind, expectedProblem, expectedVersions } =
+        testCase;
+      const pairingId = pairingIds.get(client) ?? "";
+      writePersistedDevicePreflight(dataDir, seededRows);
+      await setProgramState(client, {
+        mode: "ok",
+        version: belowFloorVersion,
+        versionDelayMs: 20,
+        initDelayMs: 250,
+      });
+      await clearSpawns();
+
+      const session = await startSession();
+      try {
+        const p1 = session.core.askInNote({
+          mindId: note1Id,
+          pairingId,
+          words: `Leader stopped before init (${client})`,
+        });
+        let conv1 = "";
+        await expect
+          .poll(
+            async () => {
+              conv1 = session.events.find((e) => e.mindId === note1Id)?.conversationId ?? "";
+              const inits = (await readRpcs()).filter(
+                (r) => r.program === client && r.method === "initialize",
+              );
+              return conv1 !== "" && inits.length >= 1;
+            },
+            { timeout: 10_000, interval: 10 },
+          )
+          .toBe(true);
+        const p2 = session.core.askInNote({
+          mindId: note2Id,
+          pairingId,
+          words: `Waiter A (${client})`,
+        });
+        const p3 = session.core.askInNote({
+          mindId: note3Id,
+          pairingId,
+          words: `Waiter B (${client})`,
+        });
+        await new Promise<void>((r) => setTimeout(r, 25));
+
+        await session.core.stopInNote(conv1);
+        const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+        expect(r1.kind, `${client} leader`).toBe("started");
+        expect(
+          (await waitTurnEnded(session.core, r1, session.events, `${client}:leader`)).state,
+        ).toBe("stopped");
+        for (const [label, result] of [
+          [`${client}:waiter-A`, r2],
+          [`${client}:waiter-B`, r3],
+        ] as const) {
+          expect(result.kind, `${label} got ${JSON.stringify(result)}`).toBe(expectedKind);
+          if (result.kind === "problem") {
+            expect(result.problem, `${label} problem`).toBe(expectedProblem);
+            expect(result.versions, `${label} versions`).toEqual(expectedVersions);
+          }
+        }
+        expect(readPersistedDevicePreflight(dataDir)?.[client]).toBeUndefined();
+        const forbidden = (await readRpcs()).filter(
+          (r) => r.program === client && r.method !== "initialize",
+        );
+        expect(forbidden, `${client} sent non-initialize RPCs`).toEqual([]);
+      } finally {
+        await session.core.close();
+      }
+    }
+  }, 60_000);
 });

@@ -142,9 +142,11 @@ import { activeCallDoing, analysisPhaseHandler, createNoteRunSteps } from "./not
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { landedSnapshotOf, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import {
+  createConversationPreflightToolkit,
+  type HeldRunPreflightController,
+} from "./ownAiHeldPreflight";
+import {
   type ClientPreflightFlight,
-  type ClientPreflightFlightResult,
-  checkAskStatusWithWarm,
   finalizeAskStatusPreflight,
   type KeptPreflightGate,
   recheckLivePreflight,
@@ -1940,6 +1942,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   }
 
+  const preflightToolkit = createConversationPreflightToolkit({
+    lifetime: options.lifetime,
+    verifying: verifyingClient,
+    preflightReady,
+    everInstalled,
+    everWarm,
+    warmLeases,
+    isRunning: (id) => running.has(id),
+    isPrewarmable: (c) => isPrewarmableAcpClient(c) && Boolean(options.conversationLease),
+    ...(options.isTickedOnly && { isTickedOnly: options.isTickedOnly }),
+    heldBack: options.heldBack,
+    onReachChange: options.onReachChange,
+    ...(options.ensureReachable && { ensureReachable: options.ensureReachable }),
+    createPrewarm: getOrCreatePrewarmLease,
+    closeLeaseEntry,
+    invalidate: invalidatePreflight,
+  });
+
   async function ask(input: NoteRequestInput): Promise<NoteRequestStart> {
     if (!isRecord(input)) throw new InvalidInputError({ key: "error.agent.askRequest" });
     const mindId = words(input.mindId, 200);
@@ -2514,7 +2534,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return hadQueued;
     };
 
+    const flight = preflightToolkit.createFlight(client);
+
     const stopPreflight = (): NoteRequestStart => {
+      flight.release({ kind: "aborted" });
       if (options.lifetime.aborted) {
         failPreflight(null);
         return { kind: "link" };
@@ -2567,34 +2590,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       return reachable;
     };
-    const checkStatusWithOptionalWarm = (
-      activeRunner: OwnAiRunner,
-      resolvedPairing: AgentPairing,
-      resolvedClient: OwnAiClient,
-      allowKeptPreflight = true,
-    ): Promise<OwnAiStatus> =>
-      checkAskStatusWithWarm({
-        runner: activeRunner,
-        client: resolvedClient,
+    const checkStatus = (allowKeptPreflight = true) =>
+      preflightToolkit.checkStatus({
+        runner,
+        pairing,
+        client,
         conversationId: conversation.id,
-        allowKeptPreflight,
-        stopped: stopped.signal,
-        lifetime: options.lifetime,
-        onReachChange: options.onReachChange,
-        isHeldBack: () => options.heldBack(resolvedPairing, mindId) !== null,
-        canPrewarm: isPrewarmableAcpClient(resolvedClient) && Boolean(options.conversationLease),
+        mindId,
+        stopSignal: stopped.signal,
         ensureSocket,
-        createPrewarm: () =>
-          getOrCreatePrewarmLease(resolvedPairing.id, resolvedClient, conversation.id, mindId),
-        closeUnusedPrewarm: async (entry) => {
-          await closeLeaseEntry(entry);
-          const hasOtherLive =
-            running.has(conversation.id) ||
-            [...warmLeases.values()].some((e) => e.conversationId === conversation.id);
-          if (!hasOtherLive) {
-            await activeRunner.closeWarm?.(resolvedClient, conversation.id)?.catch(() => undefined);
-          }
-        },
+        allowKeptPreflight,
       });
     const problemPreflight = (
       problem: NoteTurnProblem,
@@ -2616,14 +2621,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       everWarm.has(client) ||
       wasWarm ||
       options.isTickedOnly?.(pairing) === true;
-    let flight: ClientPreflightFlight | null = null;
-    const releaseFlight = (outcome: ClientPreflightFlightResult) => {
-      if (!flight) return;
-      const owned = flight;
-      flight = null;
-      if (verifyingClient.get(client) === owned) verifyingClient.delete(client);
-      owned.settle(outcome);
-    };
     try {
       const linkPreflight = (): NoteRequestStart => {
         failPreflight(null);
@@ -2644,7 +2641,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }),
         consented: () => options.consented(pairing),
         resolveModel: () => resolveExplicitModel(pairing.id, client, model),
-        checkStatus: (allowKept) => checkStatusWithOptionalWarm(runner, pairing, client, allowKept),
+        checkStatus,
         onInstalled: () => {
           everInstalled.add(client);
         },
@@ -2663,23 +2660,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
       if (preflightStep.kind === "done") return preflightStep.result;
       status = preflightStep.status;
-      flight = preflightStep.flight;
+      flight.set(preflightStep.flight);
       explicitModel = preflightStep.explicitModel;
       const livePreflightDeps = {
         stopped: stopped.signal,
-        lifetimeAborted: options.lifetime.aborted,
+        lifetime: options.lifetime,
         reachable: () => reachable,
         heldBack: () => options.heldBack(pairing, mindId) !== null,
         wasPreviouslyKnown,
         installed: () => runner.installed(client),
-        status: () => checkStatusWithOptionalWarm(runner, pairing, client, false),
+        status: () => checkStatus(false),
         ensureSocket,
         onReady: () => {
           preflightReady.add(client);
           everWarm.add(client);
-          releaseFlight({ kind: "verified" });
+          flight.release({ kind: "verified" });
         },
-        onFlightOutcome: releaseFlight,
+        onFlightOutcome: flight.release,
         onStop: stopPreflight,
         onLink: linkPreflight,
         onProblem: problemPreflight,
@@ -2714,10 +2711,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return await startOrRecheckKeptPreflight({
         fromKeptPreflight: status.kind === "ready" && status.fromKeptPreflight === true,
         stopped: stopped.signal,
+        lifetime: options.lifetime,
+        heldBack: () => options.heldBack(pairing, mindId) !== null,
         invalidate: () => invalidatePreflight(client),
         recheck: () => recheckLivePreflight(livePreflightDeps),
-        onVerified: () => releaseFlight({ kind: "verified" }),
+        onVerified: () => flight.release({ kind: "verified" }),
         onStop: stopPreflight,
+        onLink: linkPreflight,
         start: (keptGate) =>
           begin({
             mindId,
@@ -2755,7 +2755,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       failPreflight("failed");
       throw error;
     } finally {
-      releaseFlight({ kind: "aborted" });
+      flight.release({ kind: "aborted" });
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
       releaseCheckKeys();
       done.resolve();
@@ -4429,18 +4429,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         error: error instanceof Error ? error.name : "unknown",
       });
     }
-    // Local mode, a Stop or access taken back can come while the folder is looked up: then no
-    // grant is made and nothing starts. From the grant to the run nothing waits.
-    if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
-    if (lost || signal.aborted) {
+    const abortEarly = (problem: NoteTurnProblem | null) => {
       over = true;
       callStop.abort();
       if (running.get(conversation.id)?.live === turn.live) running.delete(conversation.id);
-      const next = carried(lost === null);
+      const next = carried(problem === null && lost === null);
       unsent();
       endTurn(
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId },
-        lost ? { state: "failed", problem: lost } : { state: "stopped", problem: null },
+        problem ? { state: "failed", problem } : { state: "stopped", problem: null },
         {},
         latest.usageTracked && (options.usageEnabled?.() ?? true)
           ? {
@@ -4453,7 +4450,34 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           : undefined,
       );
       handOn(next);
+    };
+    // Local mode, a Stop or access taken back can come while the folder is looked up: then no
+    // grant is made and nothing starts. From the grant to the run nothing waits.
+    if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
+    if (lost || signal.aborted) {
+      abortEarly(lost);
       return;
+    }
+    let heldPreflight: HeldRunPreflightController | null = null;
+    if (!turn.keptGate && !preflightReady.has(client) && options.runner) {
+      heldPreflight = preflightToolkit.createHeldRun({
+        runner: options.runner,
+        pairing,
+        client,
+        conversationId: conversation.id,
+        mindId,
+        signal,
+        onReachCheck: () => {
+          if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
+          if (lost) stop.abort();
+          return lost !== null;
+        },
+      });
+      const prepared = await heldPreflight.prepare();
+      if (prepared.kind !== "ready") {
+        abortEarly(prepared.kind === "failed" ? prepared.problem : lost);
+        return;
+      }
     }
     front.folder = folder;
     // What a call did goes to the request the run was on as the call started: the AI may take one
@@ -5162,15 +5186,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 modes: modesFor(chosenModes.get(conversation.id)),
               }),
               ...(wantModels && { listModels: true }),
-              ...(turn.keptGate &&
-                !turn.keptGate.verified && {
-                  onPreflightVerified: () => {
-                    preflightReady.add(client);
-                    everWarm.add(client);
-                    turn.keptGate?.verify();
+              ...(((turn.keptGate && !turn.keptGate.verified) || heldPreflight?.needsVerify()) && {
+                onPreflightVerified: () => {
+                  preflightReady.add(client);
+                  everWarm.add(client);
+                  if (turn.keptGate) {
+                    turn.keptGate.verify();
                     if (current) tell(event(current, { state: "working" }));
-                  },
-                }),
+                  }
+                  heldPreflight?.markVerified();
+                },
+              }),
               progress,
               signal: runSignal,
             })
@@ -5220,6 +5246,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (retiringWarm && !signal.aborted) await waitOrAbort(retiringWarm, signal);
       if (!signal.aborted) {
         end = await runOnce(willResume, sessionId);
+        if (
+          heldPreflight?.needsVerify() &&
+          !signal.aborted &&
+          !lost &&
+          (await heldPreflight.recheck()) &&
+          !signal.aborted &&
+          !lost
+        ) {
+          end = await runOnce(willResume, sessionId);
+        }
         // Saved model from a previous start no longer offered: drop it and run the default (#4442).
         if (staleModelDetected && !signal.aborted) {
           staleModelDetected = false;
@@ -5336,6 +5372,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
+      heldPreflight?.releaseAborted();
       if (running.get(conversation.id)?.live === turn.live) running.delete(conversation.id);
       // A call that never ended keeps no request from its end.
       for (const of of closingLater) closeLater(of);

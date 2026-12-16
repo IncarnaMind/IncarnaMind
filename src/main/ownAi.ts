@@ -113,7 +113,7 @@ import {
   runOpenCodeSealedCheck,
   sweepOpenCodeRuns,
 } from "./opencodeAcp";
-import { buildKeptInitArgs, claudeCodeStatus, type PendingKeptPass } from "./ownAiKeptInit";
+import { claudeCodeStatus, createKeptPassRegistry } from "./ownAiKeptInit";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
 import {
@@ -839,7 +839,7 @@ export function createOwnAi({
         ...(request.onOutputTruncated && { onOutputTruncated: request.onOutputTruncated }),
         resetTime: resetTimeFor,
         ...(request.started && { started: request.started }),
-        ...keptInitArgs("codex", request),
+        ...keptPasses.buildInitArgs("codex", request),
         signal,
         stopSignal: request.signal,
         maxBytes: maxRunBytes,
@@ -1030,7 +1030,7 @@ export function createOwnAi({
   ): ReturnType<OwnAiRunner["run"]> {
     // Always verify `>= 2.4.2` before ever invoking `opencode acp`, so an older binary can never
     // contact port 49374 even when `run` is called directly without `status` or the file changes.
-    const keptInit = keptInitArgs("opencode", request);
+    const keptInit = keptPasses.buildInitArgs("opencode", request);
     const currentId = await binaryStatId(path);
     let version =
       currentId !== null && currentId === opencodeVersionId
@@ -1270,7 +1270,7 @@ export function createOwnAi({
         versionOf: (c) => preflight.versionOf(c),
         rememberVersion: (c, v) => preflight.rememberVersion(c, v),
         runConversation,
-        initGuard: keptInitArgs(client, request),
+        initGuard: keptPasses.buildInitArgs(client, request),
       },
       request,
     );
@@ -1336,7 +1336,18 @@ export function createOwnAi({
   let persistedStore: OwnAiPreflightStore | null = preflightStore ?? null;
   let currentAppVersion = appVersion;
   const openCodeVersionCheck = createDeduplicatedOpenCodeVersion();
-  const keptPassPending = new Map<OwnAiClient, PendingKeptPass>();
+  const keptPasses = createKeptPassRegistry({
+    persistedStore: () => persistedStore,
+    onVerified: (client, pending, verifiedVersion) => {
+      if (client === "opencode" && pending.binaryStatId !== undefined) {
+        opencodeVersionId = pending.binaryStatId;
+      }
+      preflight.markReady(client, verifiedVersion, pending.fingerprint);
+    },
+    onCodexCustomProvider: () => {
+      codexCustomProvider = true;
+    },
+  });
   const everFoundOnDisk = new Set<OwnAiClient>();
   let opencodeVersionId: string | null = null;
   const binaryStatId = async (filePath: string): Promise<string | null> => {
@@ -1474,13 +1485,9 @@ export function createOwnAi({
   };
   const invalidateClient = (client?: OwnAiClient) => {
     preflight.invalidate(client);
-    if (client === undefined) {
-      persistedStore?.clear();
-      keptPassPending.clear();
-    } else {
-      persistedStore?.delete(client);
-      keptPassPending.delete(client);
-    }
+    if (client === undefined) persistedStore?.clear();
+    else persistedStore?.delete(client);
+    keptPasses.invalidate(client);
     if (client === undefined || client === "codex") {
       codexWatchedEnvKeys.clear();
       codexCustomProvider = false;
@@ -1524,22 +1531,6 @@ export function createOwnAi({
     preflight.rememberFingerprint(client, snap.fingerprint);
     return preflight.resolvePath(client, async () => snap.path);
   };
-  const keptInitArgs = (client: OwnAiClient, request: Parameters<OwnAiRunner["run"]>[0]) =>
-    buildKeptInitArgs({
-      client,
-      request,
-      keptPassPending,
-      persistedStore: () => persistedStore,
-      onVerified: (pending, verifiedVersion) => {
-        if (client === "opencode" && pending.binaryStatId !== undefined) {
-          opencodeVersionId = pending.binaryStatId;
-        }
-        preflight.markReady(client, verifiedVersion, pending.fingerprint);
-      },
-      onCodexCustomProvider: () => {
-        codexCustomProvider = true;
-      },
-    });
   const claude = () => resolveClientPath("claude-code");
   const codex = () => resolveClientPath("codex");
   const opencode = () => resolveClientPath("opencode");
@@ -1726,13 +1717,12 @@ export function createOwnAi({
     },
 
     async status(client, warm, options): Promise<OwnAiStatus> {
-      const snap = await syncClientSnapshot(client);
+      let snap = await syncClientSnapshot(client);
       if (snap.kind === "missing") {
         if (client !== "claude-code" || command === null || snap.wasKnown) {
           return { kind: "missing" };
         }
       }
-      const resolvedPath = snap.kind === "found" ? snap.path : null;
       const keptCheck =
         options?.allowKeptPreflight === true && snap.kind === "found" && !snap.fresh
           ? readValidPersistedCheck(persistedStore, client, snap.fingerprint, currentAppVersion)
@@ -1745,7 +1735,7 @@ export function createOwnAi({
       // Keep per-Note abortable OpenCode prewarm outside the shared `preflight.checkStatus` slot
       // so stopping one Note cannot return `unsupported` to another Note joining the same probe.
       if (client === "opencode" && warm !== undefined && !(snap.kind === "found" && snap.fresh)) {
-        const path = resolvedPath ?? (await opencode());
+        const path = snap.kind === "found" ? snap.path : await opencode();
         if (path === null) return { kind: "missing" };
         const prewarmedStatus = await prewarmOpenCodeStatus({
           path,
@@ -1763,6 +1753,11 @@ export function createOwnAi({
             opencodeVersionId = id;
           },
           startPrewarmOpenCodePermissions,
+          refreshOnReplaced: async () => {
+            invalidateClient("opencode");
+            snap = await syncClientSnapshot("opencode");
+            return snap;
+          },
           ...(acpScratchRoot !== undefined && { acpScratchRoot }),
           ...(noted !== undefined && { noted }),
         });
@@ -1770,16 +1765,18 @@ export function createOwnAi({
       } else if (keptCheck !== null && snap.kind === "found") {
         // Never publish ready into `preflight` until one `initialize` verifies the live version in
         // this app session (#4213).
-        const statId = client === "opencode" ? await binaryStatId(snap.path) : undefined;
-        keptPassPending.set(client, {
+        const { path, fingerprint } = snap;
+        const statId = client === "opencode" ? await binaryStatId(path) : undefined;
+        keptPasses.set(client, {
           version: keptCheck.version,
-          fingerprint: snap.fingerprint,
-          path: snap.path,
+          fingerprint,
+          path,
           ...(statId !== undefined && { binaryStatId: statId }),
         });
-        await preflight.resolvePath(client, async () => snap.path);
+        await preflight.resolvePath(client, async () => path);
         return { kind: "ready", fromKeptPreflight: true };
       }
+      const resolvedPath = snap.kind === "found" ? snap.path : null;
       let watchedKeyAdded = false;
       const result = await preflight.checkStatus(client, async () => {
         if (client === "codex") {
@@ -1834,16 +1831,17 @@ export function createOwnAi({
         result.kind === "ready" &&
         (client !== "custom-acp" || customAcp.gen() === snap.customGen)
       ) {
+        const snapPath = snap.path;
         let fingerprint = snap.fingerprint;
         if (watchedKeyAdded) {
           const [envKey, statId] = await Promise.all([
             launchEnvKey(client),
-            binaryStatId(snap.path),
+            binaryStatId(snapPath),
           ]);
-          if (statId !== null) fingerprint = `${envKey}\u0000${snap.path}\u0000${statId}`;
+          if (statId !== null) fingerprint = `${envKey}\u0000${snapPath}\u0000${statId}`;
         }
         preflight.rememberFingerprint(client, fingerprint);
-        await preflight.resolvePath(client, async () => snap.path);
+        await preflight.resolvePath(client, async () => snapPath);
         if (client !== "codex" || !codexCustomProvider) {
           writePersistedCheck(
             persistedStore,

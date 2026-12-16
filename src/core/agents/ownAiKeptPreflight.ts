@@ -4,7 +4,7 @@
  * check on any pre-verification failure, and manages abortable prewarm leases around `status()`.
  */
 import type { OwnAiClient, OwnAiRunner, OwnAiStatus } from "../adapters";
-import type { ClientPreflightFlightResult } from "./ownAiClientFlight";
+import type { AskStatusCheckResult, ClientPreflightFlightResult } from "./ownAiClientFlight";
 import { decideOwnAiPreflight, type OwnAiAskPreflightProblem } from "./ownAiPreflight";
 
 export type KeptPreflightVerdict = "verified" | "recheck";
@@ -60,12 +60,12 @@ export async function awaitKeptPreflightGate(
 
 export interface AskPreflightLiveDeps<TResult> {
   stopped: AbortSignal;
-  lifetimeAborted: boolean;
+  lifetime: AbortSignal;
   reachable: () => boolean;
   heldBack: () => boolean;
   wasPreviouslyKnown: () => boolean;
   installed: () => Promise<boolean>;
-  status: () => Promise<OwnAiStatus>;
+  status: () => Promise<AskStatusCheckResult>;
   ensureSocket: () => Promise<unknown>;
   onReady: () => void;
   onFlightOutcome?: (outcome: ClientPreflightFlightResult) => void;
@@ -96,7 +96,12 @@ export async function finalizeAskStatusPreflight<TResult>(
     mode: "ask",
   });
   if (decision.kind === "problem") return input.onProblem(decision.problem, decision.versions);
-  if (decision.kind === "link" || input.lifetimeAborted || !input.reachable() || input.heldBack()) {
+  if (
+    decision.kind === "link" ||
+    input.lifetime.aborted ||
+    !input.reachable() ||
+    input.heldBack()
+  ) {
     return input.onLink();
   }
   return "ready";
@@ -107,7 +112,14 @@ export async function recheckLivePreflight<TResult>(
   input: AskPreflightLiveDeps<TResult>,
 ): Promise<"ready" | TResult> {
   const installed = await input.installed();
-  if (input.stopped.aborted) return input.onStop();
+  if (input.stopped.aborted) {
+    input.onFlightOutcome?.({ kind: "aborted" });
+    return input.onStop();
+  }
+  if (input.lifetime.aborted || input.heldBack()) {
+    input.onFlightOutcome?.({ kind: "aborted" });
+    return input.onLink();
+  }
   const installDecision = decideOwnAiPreflight({
     installed,
     wasPreviouslyKnown: input.wasPreviouslyKnown(),
@@ -121,14 +133,43 @@ export async function recheckLivePreflight<TResult>(
     input.onFlightOutcome?.({ kind: "failed", installed: false });
     return input.onLink();
   }
-  const status = await input.status();
-  if (input.stopped.aborted) return input.onStop();
+  const checked = await input.status();
+  if (input.stopped.aborted) {
+    input.onFlightOutcome?.({ kind: "aborted" });
+    return input.onStop();
+  }
+  if (checked.kind === "aborted") {
+    input.onFlightOutcome?.({ kind: "aborted" });
+    return input.onLink();
+  }
+  const { status } = checked;
   if (status.kind === "ready") {
     input.onReady();
   } else {
     input.onFlightOutcome?.({ kind: "failed", installed: true, status });
   }
   return finalizeAskStatusPreflight(status, input);
+}
+
+/** Rechecks live status when a held follow-up leading a kept-pass `initialize` fails before verify. */
+export async function recheckHeldKeptPreflight(input: {
+  invalidate: () => void;
+  checkLiveStatus: () => Promise<AskStatusCheckResult>;
+  onVerified: () => void;
+  onFlightOutcome: (outcome: ClientPreflightFlightResult) => void;
+}): Promise<boolean> {
+  input.invalidate();
+  const checked = await input.checkLiveStatus();
+  if (checked.kind === "aborted") {
+    input.onFlightOutcome({ kind: "aborted" });
+    return false;
+  }
+  if (checked.status.kind === "ready") {
+    input.onVerified();
+    return true;
+  }
+  input.onFlightOutcome({ kind: "failed", installed: true, status: checked.status });
+  return false;
 }
 
 /**
@@ -139,11 +180,14 @@ export async function startOrRecheckKeptPreflight<TResult>(input: {
   fromKeptPreflight: boolean;
   start: (keptGate?: KeptPreflightGate) => { stop: AbortController; ended: Promise<unknown> };
   stopped: AbortSignal;
+  lifetime: AbortSignal;
+  heldBack: () => boolean;
   invalidate: () => void;
   recheck: () => Promise<"ready" | TResult>;
   onVerified?: () => void;
   onStarted: () => TResult;
   onStop: () => TResult;
+  onLink: () => TResult;
 }): Promise<TResult> {
   if (!input.fromKeptPreflight) {
     const run = input.start();
@@ -161,6 +205,7 @@ export async function startOrRecheckKeptPreflight<TResult>(input: {
   if (verdict === "verified") input.onVerified?.();
   if (input.stopped.aborted) return input.onStop();
   if (verdict === "verified") return input.onStarted();
+  if (input.lifetime.aborted || input.heldBack()) return input.onLink();
   input.invalidate();
   const live = await input.recheck();
   if (live !== "ready") return live;
@@ -186,7 +231,7 @@ export async function checkAskStatusWithWarm<TEntry extends { inUse: boolean }>(
     warm: NonNullable<Parameters<OwnAiRunner["status"]>[1]>;
   } | null;
   closeUnusedPrewarm: (entry: TEntry) => Promise<void>;
-}): Promise<OwnAiStatus> {
+}): Promise<AskStatusCheckResult> {
   let prewarm: {
     entry: TEntry;
     warm: NonNullable<Parameters<OwnAiRunner["status"]>[1]>;
@@ -198,13 +243,23 @@ export async function checkAskStatusWithWarm<TEntry extends { inUse: boolean }>(
   const offReach = input.onReachChange(() => {
     if (input.isHeldBack()) prewarmAbort.abort();
   });
+  const isAborted = () =>
+    input.stopped.aborted ||
+    input.lifetime.aborted ||
+    prewarmAbort.signal.aborted ||
+    input.isHeldBack();
   try {
-    if (input.stopped.aborted || input.lifetime.aborted || input.isHeldBack()) {
+    if (isAborted()) {
       prewarmAbort.abort();
+      return { kind: "aborted" };
     }
-    if (!prewarmAbort.signal.aborted && input.canPrewarm && (await input.ensureSocket())) {
-      if (input.stopped.aborted || prewarmAbort.signal.aborted) return { kind: "ready" };
+    if (input.canPrewarm && (await input.ensureSocket())) {
+      if (isAborted()) return { kind: "aborted" };
       prewarm = input.createPrewarm();
+    }
+    if (isAborted()) {
+      if (prewarm !== null && !prewarm.entry.inUse) await input.closeUnusedPrewarm(prewarm.entry);
+      return { kind: "aborted" };
     }
     const warmArg =
       prewarm !== null
@@ -213,17 +268,12 @@ export async function checkAskStatusWithWarm<TEntry extends { inUse: boolean }>(
     const checked = await input.runner.status(input.client, warmArg, {
       allowKeptPreflight: input.allowKeptPreflight,
     });
-    if (
-      (checked.kind !== "ready" ||
-        input.stopped.aborted ||
-        prewarmAbort.signal.aborted ||
-        input.isHeldBack()) &&
-      prewarm !== null &&
-      !prewarm.entry.inUse
-    ) {
+    const aborted = isAborted();
+    if ((checked.kind !== "ready" || aborted) && prewarm !== null && !prewarm.entry.inUse) {
       await input.closeUnusedPrewarm(prewarm.entry);
     }
-    return checked;
+    if (aborted) return { kind: "aborted" };
+    return { kind: "status", status: checked };
   } finally {
     offReach();
     input.stopped.removeEventListener("abort", abortPrewarm);
