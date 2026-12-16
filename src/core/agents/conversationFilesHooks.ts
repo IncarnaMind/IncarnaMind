@@ -1,6 +1,14 @@
+import { holdsText } from "../../shared/searchScope";
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
-import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
+import type {
+  Document,
+  DocumentFileStatus,
+  DocumentKind,
+  DocumentStatus,
+  Mind,
+  SearchScope,
+} from "../api";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
 import {
@@ -8,8 +16,15 @@ import {
   type ConversationFilesAdapter,
   unverifiedFolderPathsOf,
 } from "./conversationFilesAdapter";
-import { clearManySettled } from "./conversationFilesClearMany";
+import {
+  CLEAR_CONCURRENCY,
+  clearManyCollectingFailures,
+  clearManySettled,
+  createConversationFilesCleaner,
+} from "./conversationFilesCleaner";
+import { readConversationSourceDocs, readFolderByDocument } from "./conversationFilesGather";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
+import type { ConversationReachOptions } from "./conversationFilesReach";
 import {
   type ConversationFilesReachWatch,
   createConversationFilesReachWatch,
@@ -17,47 +32,22 @@ import {
   type ReachEvents,
   wireReachWatch,
 } from "./conversationFilesReachWatch";
-import type {
-  ConversationFilesCleaner,
-  ConversationFilesTurnHooks,
-} from "./conversationFilesReply";
+import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
 import {
   type ConversationFilesSyncDeps,
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
 
+export {
+  CLEAR_CONCURRENCY,
+  clearManyCollectingFailures,
+  clearManySettled,
+  createConversationFilesCleaner,
+};
+
 const canonicalScopeKey = (scope: SearchScope): string =>
   `${[...scope.folderIds].sort().join(",")}|${[...scope.documentIds].sort().join(",")}|${[...scope.tagIds].sort().join(",")}`;
-
-/** Builds a cleaner wired even when the switch is off so earlier mirrored files are still removed (#4392). */
-export function createConversationFilesCleaner(
-  store: ConversationFilesAdapter | undefined,
-  active: ConversationFilesTurnHooks | undefined,
-  onClearFailed?: (pairingId: string, folderPaths?: readonly string[]) => void,
-  onClearLeftBehind?: (folderPaths: readonly string[]) => void,
-): ConversationFilesCleaner | undefined {
-  if (active) {
-    return onClearFailed || onClearLeftBehind
-      ? {
-          ...active,
-          ...(onClearFailed && { onClearFailed }),
-          ...(onClearLeftBehind && { onClearLeftBehind }),
-        }
-      : active;
-  }
-  if (!store) return undefined;
-  return {
-    clear: (id) => store.clear(id),
-    clearMany: (ids) => clearManySettled(ids, (id) => store.clear(id)),
-    clearAll: () => store.clearAll(),
-    ...(store.markPendingClear && {
-      markPendingClear: (id: string) => store.markPendingClear?.(id) ?? Promise.resolve(),
-    }),
-    ...(onClearFailed && { onClearFailed }),
-    ...(onClearLeftBehind && { onClearLeftBehind }),
-  };
-}
 
 /** Builds the `ConversationFilesTurnHooks` wired from `core.ts` into `createOwnAiConversations` (#4392). */
 export function createCoreConversationFilesHooks(deps: {
@@ -71,12 +61,13 @@ export function createCoreConversationFilesHooks(deps: {
     conversationReach(
       pairingId: string,
       mindId: string,
-      chosenScope?: SearchScope | null,
-      explicitScopeDocs?: readonly string[] | null,
+      options?: ConversationReachOptions,
     ): ConversationReachSnapshot;
     recordFileRead(pairingId: string, documentId: string, name: string): void;
   };
   mindScope(mindId: string): SearchScope | null;
+  resolveScope(scope: SearchScope, mindId: string): readonly string[] | null;
+  documentWalls?(): Readonly<Record<string, { wallId: string; byUser: boolean }>>;
   askScope(
     pairingId: string,
     mindId: string,
@@ -84,6 +75,7 @@ export function createCoreConversationFilesHooks(deps: {
   ): { documentIds: readonly string[]; explicit: boolean } | null;
   library: { folders(): readonly ConversationFileFolderMeta[] };
   documents: {
+    list(): readonly Pick<Document, "id" | "status" | "fileStatus" | "failure" | "pageCount">[];
     rows(): readonly {
       readonly id: string;
       readonly name: string;
@@ -117,18 +109,14 @@ export function createCoreConversationFilesHooks(deps: {
   if (deps.adapters.conversationFiles !== true) return undefined;
   const hasScope = (s: SearchScope) =>
     s.folderIds.length > 0 || s.documentIds.length > 0 || s.tagIds.length > 0;
-  const folderByDocument = (): ReadonlyMap<string, string> => {
-    const rows = deps.db.all<{ document_id: string; group_id: string }>(
-      `SELECT a.document_id, a.group_id
-         FROM document_groups a
-         JOIN library_groups g ON g.id = a.group_id
-        WHERE g.deleted_at IS NULL AND a.deleted_at IS NULL AND a.group_id IS NOT NULL`,
-    );
-    const out = new Map<string, string>();
-    for (const row of rows) out.set(row.document_id, row.group_id);
-    return out;
-  };
-  const scopeKey = (pairingId: string, mindId: string, explicitScope?: SearchScope): string => {
+  const folderByDocument = () => readFolderByDocument(deps.db);
+  const scopeKey = (
+    pairingId: string,
+    mindId: string,
+    explicitScope?: SearchScope,
+    allDocuments?: boolean,
+  ): string => {
+    if (allDocuments === true) return "widened:all";
     if (explicitScope && hasScope(explicitScope)) {
       return `explicit:${canonicalScopeKey(explicitScope)}`;
     }
@@ -153,45 +141,31 @@ export function createCoreConversationFilesHooks(deps: {
   const syncDeps: ConversationFilesSyncDeps | null = store
     ? {
         store,
-        reach: (pairingId, mindId, scope) => {
-          const effective = deps.askScope(pairingId, mindId, scope);
-          return deps.agents.conversationReach(
-            pairingId,
-            mindId,
-            scope ?? deps.mindScope(mindId),
-            effective ? effective.documentIds : null,
-          );
+        reach: (pairingId, mindId, scope, allDocuments) => {
+          const docWalls = deps.documentWalls?.();
+          return deps.agents.conversationReach(pairingId, mindId, {
+            chosenScope: deps.mindScope(mindId),
+            explicitScope: scope ?? null,
+            ...(allDocuments && { allDocuments: true }),
+            resolveScopeDocs: deps.resolveScope,
+            ...(docWalls && { documentWallOf: (id) => docWalls[id] ?? null }),
+            folderHoldsDocument: (folderId) => {
+              const ids = new Set(
+                deps.resolveScope({ folderIds: [folderId], tagIds: [], documentIds: [] }, mindId) ??
+                  [],
+              );
+              return deps.documents.list().some((doc) => ids.has(doc.id) && holdsText(doc));
+            },
+            tagName: (id) =>
+              deps.db.get<{ name: string }>(
+                "SELECT name FROM tags WHERE id = ? AND deleted_at IS NULL",
+                [id],
+              )?.name ?? null,
+          });
         },
         folders: () => deps.library.folders(),
         folderByDocument,
-        documents: () => {
-          const metaById = new Map(
-            deps.db
-              .all<{
-                id: string;
-                folder_id: string | null;
-                updated_at: string;
-                failure_reason: string | null;
-              }>(
-                "SELECT id, folder_id, updated_at, failure_reason FROM documents WHERE deleted_at IS NULL",
-              )
-              .map((row) => [row.id, row]),
-          );
-          return deps.documents.rows().map((row) => {
-            const meta = metaById.get(row.id);
-            return {
-              id: row.id,
-              name: row.name,
-              kind: row.kind,
-              folderId: meta?.folder_id ?? null,
-              contentHash: row.contentHash,
-              updatedAt: meta?.updated_at ?? "",
-              status: row.status,
-              fileStatus: row.fileStatus,
-              failureReason: meta?.failure_reason ?? null,
-            };
-          });
-        },
+        documents: () => readConversationSourceDocs(deps.db, deps.documents.rows()),
         minds: () => deps.minds.list(),
         readUnits: (documentId) => deps.documents.readUnits(documentId).units,
         readFallbackPassages: (documentId) =>
@@ -226,10 +200,10 @@ export function createCoreConversationFilesHooks(deps: {
     sync && syncDeps && createConversationFilesReachWatch({ ...deps, sync, source: syncDeps });
   return {
     reachWatch,
-    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) => {
+    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed, allDocuments) => {
       if (!sync) return null;
       await reachWatch?.ready(conversationId);
-      return sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed);
+      return sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed, { allDocuments });
     },
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>

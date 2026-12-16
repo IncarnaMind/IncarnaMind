@@ -555,6 +555,7 @@ export function createAgents(options: AgentsOptions) {
       ...(listenProblem !== null && { listenerUnavailable: true as const }),
       ...(disconnectedNames && { disconnectedNames }),
       customAcpCommand,
+      ...(options.conversationFiles && { conversationFiles: true as const }),
     };
   };
 
@@ -1995,6 +1996,11 @@ export function createAgents(options: AgentsOptions) {
         if (!(error instanceof AgentRefusedError)) throw error;
         return null;
       }
+    },
+
+    /** As `AgentAccess.examplesNotShared`, for a request asked in `mindId` (#4392). */
+    examplesNotShared(pairingId: string, mindId: string): string | null {
+      return createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId).examplesNotShared();
     },
 
     draftTarget(

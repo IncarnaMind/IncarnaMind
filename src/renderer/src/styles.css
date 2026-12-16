@@ -3567,6 +3567,9 @@
     min-height: 28px;
     max-width: max-content;
     margin-right: auto;
+    &:has(.note-ask-scope-chip) {
+      flex-basis: auto;
+    }
     &:has(+ .note-ask-agent) {
       margin-right: 0;
     }
@@ -3612,7 +3615,8 @@
     max-width: min(200px, 100%);
     gap: 5px;
     color: var(--color-ink);
-    &[data-walled] {
+    &[data-walled],
+    &[data-scope-kind="all"] {
       padding-right: 10px;
     }
   }
@@ -3621,18 +3625,36 @@
     max-width: min(176px, 100%);
   }
   .note-ask-scope-chip {
-    flex: 0 1 auto;
+    flex: 0 3 auto;
     min-width: 0;
-    max-width: min(180px, 100%);
+    max-width: 100%;
+    overflow: hidden;
     gap: 5px;
     color: var(--color-ink);
-    &[data-walled] {
+    &[data-walled],
+    &[data-scope-kind="all"] {
       padding-right: 10px;
     }
-    &[data-deleted],
-    &[data-has-deleted] {
-      max-width: min(220px, 55%);
-    }
+  }
+  .note-ask-scope-text {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: baseline;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .note-ask-scope-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+  .note-ask-scope-suffix,
+  .note-ask-scope-noun,
+  .note-ask-scope-tail {
+    flex: none;
+    white-space: pre;
   }
   .ask-scope-chip--deleted {
     color: var(--color-ink-meta);
@@ -3754,27 +3776,300 @@
       cursor: default;
     }
   }
+  /*
+   * Strict give-way order with readable character floors for `.note-ask-under` (#4392, #4442),
+   * driven by `useNoteAskUnderFit`:
+   * - One row while the five floors fit: 1) AI program to mark alone, 2) Note name to 8-letter
+   *   floor, 3) Folder/Document name in its middle to 6-letter+ending floor (<=12 letters and
+   *   fixed words stay whole), 4) model name to first-word/6-letter floor, 5) Note chip to icon.
+   * - No scope chip stays on one row (`model-arrow` only when 2 programs + longest mode overflow).
+   * - With a scope chip (or "Working in" when its minimum overflows), splits into two 28px rows
+   *   (`data-rows="2"`): Row 1 (Note/selection + scope, last step drops left-out noun), Row 2
+   *   (program + model + mode, last step collapses model button to its arrow alone).
+   */
+  .note-ask-under[data-fit] {
+    .note-ask-input-about {
+      min-width: 0;
+    }
+    .note-ask-agent {
+      flex: none;
+    }
+    .note-ask-scope-chip[data-scope-fixed] {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="full"],
+  .note-ask-under[data-fit="agent-mark"] {
+    .note-ask-input-about,
+    .note-ask-input-quote,
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="agent-mark"],
+  .note-ask-under[data-fit="cut-note"],
+  .note-ask-under[data-fit="cut-scope"],
+  .note-ask-under[data-fit="cut-model"],
+  .note-ask-under[data-fit="note-icon"],
+  .note-ask-under[data-fit="model-arrow"],
+  .note-ask-under[data-rows="2"][data-fit-r2="agent-mark"],
+  .note-ask-under[data-rows="2"][data-fit-r2="cut-model"],
+  .note-ask-under[data-rows="2"][data-fit-r2="model-arrow"] {
+    .note-ask-agent {
+      gap: 0;
+      min-width: 0;
+      .note-ask-model-name {
+        display: inline-block;
+        max-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .note-ask-agent-chevron--hidden {
+        display: none;
+      }
+      .note-ask-agent-chevron:not(.note-ask-agent-chevron--hidden) {
+        margin-left: 2px;
+      }
+    }
+  }
+  .note-ask-under[data-fit="cut-note"] {
+    .note-ask-input-about {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: max-content;
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip) {
+      flex: 0 1 auto;
+      min-width: var(--note-ask-note-min, 0px);
+    }
+    .note-ask-scope-chip,
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="cut-scope"] {
+    .note-ask-input-about {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: max-content;
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip) {
+      flex: none;
+      max-width: var(--note-ask-note-min, 100%);
+    }
+    .note-ask-scope-chip:not([data-scope-fixed]) {
+      flex: 0 1 auto;
+      min-width: var(--note-ask-scope-min, 0px);
+    }
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="cut-model"] {
+    .note-ask-input-about {
+      flex: none;
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip) {
+      flex: none;
+      max-width: var(--note-ask-note-min, 100%);
+    }
+    .note-ask-scope-chip:not([data-scope-fixed]) {
+      flex: none;
+      max-width: var(--note-ask-scope-min, 100%);
+    }
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: 0 1 auto;
+      min-width: var(--note-ask-model-min, 34px);
+    }
+  }
+  .note-ask-under[data-fit="note-icon"],
+  .note-ask-under[data-fit="model-arrow"],
+  .note-ask-under[data-rows="2"][data-fit-r1="note-icon"],
+  .note-ask-under[data-rows="2"][data-fit-r1="scope-short"] {
+    .note-ask-input-chip {
+      flex: none;
+      width: 24px;
+      padding: 0;
+      justify-content: center;
+      gap: 0;
+      .truncate {
+        display: inline-block;
+        max-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+    }
+  }
+  .note-ask-under[data-fit="note-icon"] {
+    &:not([data-fit-trim]) {
+      .note-ask-input-about,
+      .note-ask-scope-chip,
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: none;
+      }
+    }
+    &[data-fit-trim="scope"] {
+      .note-ask-input-about {
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: max-content;
+      }
+      .note-ask-scope-chip:not([data-scope-fixed]) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-scope-min, 0px);
+      }
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: none;
+      }
+    }
+    &[data-fit-trim="model"] {
+      .note-ask-input-about {
+        flex: none;
+      }
+      .note-ask-scope-chip:not([data-scope-fixed]) {
+        flex: none;
+        max-width: var(--note-ask-scope-min, 100%);
+      }
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-model-min, 34px);
+      }
+    }
+  }
+  .note-ask-under[data-fit="model-arrow"],
+  .note-ask-under[data-rows="2"][data-fit-r2="model-arrow"] {
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+      gap: 0;
+      min-width: 0;
+      .note-ask-model-name {
+        display: inline-block;
+        max-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+    }
+  }
+  .note-ask-under[data-fit="model-arrow"] {
+    .note-ask-input-about {
+      flex: none;
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip):not(.note-ask-input-chip) {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+  }
+  .note-ask-under[data-rows="2"] {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    .note-ask-input-about {
+      flex: 0 0 100%;
+      min-width: 0;
+      max-width: 100%;
+      height: 28px;
+      margin-right: 0;
+    }
+    .note-ask-input-about + .note-ask-model:not(.note-ask-agent) {
+      margin-left: auto;
+    }
+    .note-ask-agent {
+      flex: none;
+    }
+    .note-ask-scope-chip[data-scope-fixed] {
+      flex: none;
+    }
+    &[data-fit-r1="full"] {
+      .note-ask-input-quote:not(.note-ask-input-chip--working),
+      .note-ask-scope-chip {
+        flex: none;
+      }
+      .note-ask-input-chip--working {
+        flex: 0 1 auto;
+        min-width: 0;
+      }
+    }
+    &[data-fit-r1="cut-note"] {
+      .note-ask-input-quote:not(.note-ask-scope-chip) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-note-min, 0px);
+      }
+      .note-ask-scope-chip {
+        flex: none;
+      }
+    }
+    &[data-fit-r1="cut-scope"] {
+      .note-ask-input-quote:not(.note-ask-scope-chip) {
+        flex: none;
+        max-width: var(--note-ask-note-min, 100%);
+      }
+      .note-ask-scope-chip:not([data-scope-fixed]) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-scope-min, 0px);
+      }
+    }
+    &[data-fit-r1="note-icon"],
+    &[data-fit-r1="scope-short"] {
+      &:not([data-fit-r1-trim]) .note-ask-scope-chip {
+        flex: none;
+      }
+      &[data-fit-r1-trim="scope"] .note-ask-scope-chip:not([data-scope-fixed]) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-scope-min, 0px);
+      }
+      &[data-fit-r1-trim="quote"] .note-ask-input-quote:not(.note-ask-scope-chip) {
+        flex: 0 1 auto;
+        min-width: 0;
+      }
+    }
+    &[data-fit-r1="scope-short"] .note-ask-scope-noun {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+    &[data-fit-r2="full"],
+    &[data-fit-r2="agent-mark"] {
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: none;
+      }
+    }
+    &[data-fit-r2="cut-model"] {
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-model-min, 34px);
+      }
+    }
+  }
   @container note-ask-input (width < 380px) {
-    .note-ask-input-about--working ~ .note-ask-agent {
+    .note-ask-under:not([data-fit]):not([data-rows])
+      .note-ask-input-about--working
+      ~ .note-ask-agent {
       display: none;
     }
   }
   /* Where the model's name would leave the Note's chip no room, the chevron alone; its label names
      the model. The width is the box's, its rows' padding included. */
   @container note-ask-input (width < 300px) {
-    .note-ask-model-name {
-      display: none;
-    }
-    .note-ask-agent--plain {
-      min-width: 26px;
-      & .note-ask-model-name {
-        display: inline-block;
-        width: 0;
-        overflow: hidden;
+    .note-ask-under:not([data-fit]):not([data-rows]) {
+      .note-ask-model-name {
+        display: none;
       }
-    }
-    .note-ask-agent-chevron--hidden {
-      display: none;
+      .note-ask-agent--plain {
+        min-width: 26px;
+        & .note-ask-model-name {
+          display: inline-block;
+          width: 0;
+          overflow: hidden;
+        }
+      }
+      .note-ask-agent-chevron--hidden {
+        display: none;
+      }
     }
   }
   .note-ask-round {

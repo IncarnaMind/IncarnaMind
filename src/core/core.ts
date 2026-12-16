@@ -8237,13 +8237,8 @@ export function createCore(adapters: CoreAdapters): Core {
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
       check: (targetId, pairingId, again) => ownAiChecks.check(targetId, pairingId, again),
-      checkReply: async (turnId, pairingId) => {
-        const turn = ownAiConversations.turnForCheck(turnId);
-        if (!turn || turn.citations.length === 0) {
-          throw new InvalidInputError({ key: "error.agent.askRequest" });
-        }
-        return ownAiChecks.checkReply(turn, pairingId);
-      },
+      checkReply: async (turnId, pairingId) =>
+        ownAiChecks.checkReply(replyToCheck(turnId), pairingId),
       stop: (targetId) => ownAiChecks.stop(targetId),
       stopReply: (turnId) => ownAiChecks.stopReply(turnId),
       running: () => ownAiChecks.runningChecks(),
@@ -8348,6 +8343,8 @@ export function createCore(adapters: CoreAdapters): Core {
       db,
       agents,
       mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+      resolveScope,
+      documentWalls: () => wall.walledByDocument(),
       askScope: resolveAskScope,
       library,
       documents,
@@ -8413,6 +8410,7 @@ export function createCore(adapters: CoreAdapters): Core {
     }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
       agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
+    examplesNotShared: (pairingId, mindId) => agents.examplesNotShared(pairingId, mindId),
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
@@ -8489,6 +8487,15 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
+  const replyToCheck = (turnId: string) => {
+    const turn = ownAiConversations.turnForCheck(turnId);
+    // No reply carries a Citation where the Library comes as files: its sentences are checked as a
+    // Note's are (#4392).
+    if (!turn || (turn.citations.length === 0 && !conversationFiles)) {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    return turn;
+  };
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
   acpNarrowChecks = createAcpNarrowChecks({
     runner: adapters.ownAi,
@@ -11207,11 +11214,7 @@ export function createCore(adapters: CoreAdapters): Core {
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      const turn = ownAiConversations.turnForCheck(turnId);
-      if (!turn || turn.citations.length === 0) {
-        throw new InvalidInputError({ key: "error.agent.askRequest" });
-      }
-      return ownAiChecks.checkReply(turn, pairingId);
+      return ownAiChecks.checkReply(replyToCheck(turnId), pairingId);
     },
     stopReplyCheck: async (turnId) => {
       if (typeof turnId !== "string" || turnId === "") {
