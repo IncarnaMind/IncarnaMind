@@ -78,6 +78,7 @@ const MAX_RANGE_SPAN = 20;
 const MAX_LIST_REFS = 40;
 const MAX_SHORT_TAG_LENGTH = 600;
 const QUOTE_SEPARATORS = new Set([":", "：", "|", "｜"]);
+const CLOSING_PUNCT = /[.,;:!?)\]。，、；：！？）》】」』]/;
 
 /** Extracts the inner token from a bracketed `[cite:…]` or `[:P.Sxx]` tag, or returns `raw` trimmed. */
 export function extractCitationToken(raw: string): string {
@@ -200,6 +201,7 @@ function matchInlineTag(
   at: number,
   lineUnclosedBrackets: number,
   inTableRow: boolean,
+  includeMinted = false,
 ): { tag: ParsedInlineTag; end: number } | null {
   if (!source.startsWith("[cite:", at)) return null;
   const innerStart = at + "[cite:".length;
@@ -237,7 +239,7 @@ function matchInlineTag(
   }
 
   let inner = source.slice(innerStart, end - 1);
-  if (MINTED_TOKEN_INNER.test(inner)) return null;
+  if (!includeMinted && MINTED_TOKEN_INNER.test(inner)) return null;
 
   // When a quote itself contains an unescaped bare `]` (e.g. `Step 1] open gate.`), extend to an
   // unescaped closing `]` on the same line only if nothing after `end` crosses a sentence break,
@@ -531,6 +533,32 @@ function scanOne(
     return next;
   };
 
+  const stripPreserve = (after: number): number => {
+    const atLineEnd =
+      after >= source.length ||
+      source[after] === "\n" ||
+      (source[after] === "\r" && source[after + 1] === "\n");
+    const lineStartIdx = out.lastIndexOf("\n") + 1;
+    const beforeLine = out.slice(lineStartIdx);
+    const nextChar = source[after];
+    if (/^[ \t]*$/.test(beforeLine)) {
+      const next = nextChar === " " ? after + 1 : after;
+      if (beforeLine.length <= 3 && FENCE_OPEN.test(`${beforeLine}${source.slice(next)}`)) {
+        out += "\\";
+      }
+      return next;
+    }
+    const keepHardBreak = atLineEnd && / {2,}$/.test(beforeLine);
+    if (
+      out[out.length - 1] === " " &&
+      !keepHardBreak &&
+      (atLineEnd || nextChar === " " || (nextChar !== undefined && CLOSING_PUNCT.test(nextChar)))
+    ) {
+      out = out.slice(0, -1);
+    }
+    return after;
+  };
+
   const emitMatched = (tag: ParsedInlineTag, start: number, end: number): void => {
     if (replace === null) {
       found.push(tag);
@@ -542,7 +570,7 @@ function scanOne(
         out += put;
         at = end;
       } else {
-        at = stripAt(end);
+        at = options?.preserveSpacing ? stripPreserve(end) : stripAt(end);
       }
     }
     lineStart = false;
@@ -606,7 +634,7 @@ function scanOne(
     }
     if (ch === "[" && !isEscaped(source, at)) {
       const matched = source.startsWith("[cite:", at)
-        ? matchInlineTag(source, at, lineUnclosedBrackets, inTableRow)
+        ? matchInlineTag(source, at, lineUnclosedBrackets, inTableRow, options?.includeMinted)
         : source.startsWith("[:", at)
           ? matchShortInlineTag(source, at)
           : null;

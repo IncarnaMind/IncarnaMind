@@ -158,6 +158,7 @@ export function formatConversationIndex(input: {
     readonly documentKind: string;
     readonly folderLabel: string;
     readonly size: number;
+    readonly notRead?: string;
   }[];
   readonly notes: readonly {
     readonly mindId: string;
@@ -193,8 +194,9 @@ export function formatConversationIndex(input: {
   if (input.documents.length > 0) {
     lines.push("", `Documents (${input.documents.length}):`);
     for (const doc of input.documents) {
+      const partial = doc.notRead ? ` | read in part: ${doc.notRead}` : "";
       lines.push(
-        `- ${doc.fullRelPath} | ${doc.name} | ${doc.documentKind} | Folder: ${doc.folderLabel} | ${formatByteSize(doc.size)}`,
+        `- ${doc.fullRelPath} | ${doc.name} | ${doc.documentKind} | Folder: ${doc.folderLabel} | ${formatByteSize(doc.size)}${partial}`,
       );
     }
   }

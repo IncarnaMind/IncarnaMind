@@ -120,6 +120,9 @@ export function createCoreConversationFilesHooks(deps: {
       from: number | null,
       to: number | null,
     ): readonly { page?: number | null; text: string }[];
+    unreadPartial?(
+      documentIds?: readonly string[],
+    ): readonly { readonly id: string; readonly name: string; readonly notRead: string }[];
   };
   minds: { list(): readonly Mind[] };
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
@@ -190,6 +193,9 @@ export function createCoreConversationFilesHooks(deps: {
               )
               .map((row) => [row.id, row]),
           );
+          const notReadById = new Map(
+            (deps.documents.unreadPartial?.() ?? []).map((each) => [each.id, each.notRead]),
+          );
           return deps.documents.rows().map((row) => {
             const meta = metaById.get(row.id);
             return {
@@ -202,6 +208,7 @@ export function createCoreConversationFilesHooks(deps: {
               status: row.status,
               fileStatus: row.fileStatus,
               failureReason: meta?.failure_reason ?? null,
+              notRead: notReadById.get(row.id) ?? null,
             };
           });
         },

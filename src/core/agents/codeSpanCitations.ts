@@ -25,6 +25,13 @@ export interface InlineScanOptions {
    * every other code span stays literal (#4383).
    */
   isGivenCodeSpanPassage?: (ref: string) => boolean;
+  /** When true, also match 8-char minted `[cite:xxxxxxxx]` tokens in running text (#4392). */
+  includeMinted?: boolean;
+  /**
+   * When true, removing a tag takes at most one adjacent space so code indentation, nested lists,
+   * and two-space hard line breaks stay intact byte-for-byte (#4392).
+   */
+  preserveSpacing?: boolean;
 }
 
 export function isEscaped(source: string, at: number): boolean {

@@ -40,6 +40,7 @@ export interface ConversationFileSourceDoc {
   readonly status: DocumentStatus;
   readonly fileStatus: DocumentFileStatus;
   readonly failureReason: string | null;
+  readonly notRead?: string | null;
 }
 
 export interface ConversationFilesSyncDeps {
@@ -75,17 +76,20 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     generations.set(id, (generations.get(id) ?? 0) + 1);
   };
 
-  const readDocumentText = (documentId: string): string => {
+  const readDocumentText = (documentId: string, notRead?: string): string => {
     const units = deps.readUnits(documentId);
-    if (units.length > 0) return formatDocumentUnitsText(units);
-    const fallback = deps.readFallbackPassages?.(documentId) ?? [];
-    return fallback
-      .map((each) =>
-        each.page !== null && each.page !== undefined
-          ? `[Page ${each.page}]\n${each.text}`
-          : each.text,
-      )
-      .join("\n\n");
+    const body =
+      units.length > 0
+        ? formatDocumentUnitsText(units)
+        : (deps.readFallbackPassages?.(documentId) ?? [])
+            .map((each) =>
+              each.page !== null && each.page !== undefined
+                ? `[Page ${each.page}]\n${each.text}`
+                : each.text,
+            )
+            .join("\n\n");
+    if (!notRead) return body;
+    return body !== "" ? `[Not read: ${notRead}]\n\n${body}` : `[Not read: ${notRead}]`;
   };
 
   const clearAfterFailure = async (conversationId: string): Promise<void> => {
@@ -152,14 +156,21 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           });
           continue;
         }
+        const notRead = doc.notRead || undefined;
+        const incomplete =
+          notRead !== undefined ||
+          (doc.status === "failed" &&
+            (doc.failureReason === "pages-unread" || doc.failureReason === "forms-unread"));
         documents.push({
           id: doc.id,
           name: doc.name,
           kind: doc.kind,
           folderId,
           contentHash: doc.contentHash,
-          contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}`,
+          contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}:${notRead ?? ""}`,
           size: 0,
+          ...(notRead !== undefined && { notRead }),
+          ...(incomplete && { incomplete: true }),
         });
       }
 
@@ -213,7 +224,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           contentKey: entry.contentKey,
           readContent: () =>
             entry.kind === "document"
-              ? readDocumentText(entry.documentId)
+              ? readDocumentText(entry.documentId, entry.notRead)
               : (noteTexts.get(entry.mindId) ?? ""),
         }));
         const synced = await deps.store.sync(
