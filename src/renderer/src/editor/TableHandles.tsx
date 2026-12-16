@@ -34,9 +34,8 @@ import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { focusNow } from "./footnoteSchema";
 import { type Align, formatState, setAlign } from "./formatCommands";
-import { ResizeGuideOverlay } from "./TableResizeGuide";
+import { TableResizeGuideLayer } from "./TableResizeGuide";
 import { runTableAction, TABLE_ACTIONS, type TableSpot, wholeLines } from "./tableCommands";
-import type { TableResizeGuide } from "./tableResize";
 import { withKeys } from "./withShortcut";
 import "./tableHandles.css";
 
@@ -69,9 +68,10 @@ function cursorInto(editor: Editor, cell: Element | undefined): void {
 }
 
 /** The cell the pointer is over in this editor's tables, kept while it is on a handle. */
-function useHoveredCell(editor: Editor, handles: RefObject<HTMLElement | null>) {
+function useHoveredCell(editor: Editor, handles: RefObject<HTMLElement | null>, paused: boolean) {
   const [cell, setCell] = useState<HTMLTableCellElement | null>(null);
   useEffect(() => {
+    if (paused) return;
     const track = (event: PointerEvent) => {
       const over = event.target instanceof Element ? event.target : null;
       if (over && handles.current?.contains(over)) return;
@@ -87,7 +87,7 @@ function useHoveredCell(editor: Editor, handles: RefObject<HTMLElement | null>) 
     };
     window.addEventListener("pointermove", track, { passive: true });
     return () => window.removeEventListener("pointermove", track);
-  }, [editor, handles]);
+  }, [editor, handles, paused]);
   // A cell the editor drew again is gone from the page.
   return cell?.isConnected ? cell : null;
 }
@@ -186,13 +186,13 @@ export function TableHandles({
   const addRow = useRef<HTMLButtonElement>(null);
   const cornerHandle = useRef<HTMLButtonElement>(null);
   const bar = useRef<HTMLDivElement>(null);
-  const hovered = useHoveredCell(editor, handles);
-  const [guide, setGuide] = useState<TableResizeGuide | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const hovered = useHoveredCell(editor, handles, dragging);
 
   useEffect(() => {
-    editor.storage.tableResize.onGuide = setGuide;
+    editor.storage.tableResize.onDragging = setDragging;
     return () => {
-      editor.storage.tableResize.onGuide = null;
+      editor.storage.tableResize.onDragging = null;
     };
   }, [editor]);
   const state = useEditorState({
@@ -214,6 +214,7 @@ export function TableHandles({
   const hoverShown = hovered !== null && editor.isEditable;
 
   useLayoutEffect(() => {
+    if (dragging) return;
     const container = handles.current;
     const frame = container?.parentElement;
     const [row, column, add, corner, cellBar] = [
@@ -235,7 +236,7 @@ export function TableHandles({
     return () => {
       for (const stop of stops) stop();
     };
-  }, [hovered, barCell]);
+  }, [hovered, barCell, dragging]);
 
   const ctx = (): CommandContext => ({
     selection: [],
@@ -320,7 +321,7 @@ export function TableHandles({
         ref={rowHandle}
         type="button"
         tabIndex={-1}
-        hidden={!hoverShown || Boolean(guide?.dragging)}
+        hidden={!hoverShown || dragging}
         data-testid="table-row-handle"
         aria-label={t("editor.table.rowHandle")}
         title={t("editor.table.rowHandle")}
@@ -333,7 +334,7 @@ export function TableHandles({
         ref={columnHandle}
         type="button"
         tabIndex={-1}
-        hidden={!hoverShown || Boolean(guide?.dragging)}
+        hidden={!hoverShown || dragging}
         data-testid="table-column-handle"
         aria-label={t("editor.table.columnHandle")}
         title={t("editor.table.columnHandle")}
@@ -346,7 +347,7 @@ export function TableHandles({
         ref={addRow}
         type="button"
         tabIndex={-1}
-        hidden={!hoverShown || Boolean(guide?.dragging)}
+        hidden={!hoverShown || dragging}
         data-testid="table-add-row"
         className="table-add-row"
         onClick={appendRow}
@@ -358,7 +359,7 @@ export function TableHandles({
         ref={cornerHandle}
         type="button"
         tabIndex={-1}
-        hidden={!hoverShown}
+        hidden={!hoverShown || dragging}
         data-testid="table-resize-corner"
         aria-label={t("editor.table.resizeTable")}
         title={t("editor.table.resizeTable")}
@@ -368,7 +369,7 @@ export function TableHandles({
           if (table) editor.storage.tableResize.startCornerDrag?.(table, event.nativeEvent);
         }}
       />
-      {guide && <ResizeGuideOverlay guide={guide} containerRef={handles} />}
+      <TableResizeGuideLayer editor={editor} containerRef={handles} />
       <div
         ref={bar}
         role="toolbar"

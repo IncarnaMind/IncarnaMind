@@ -29,6 +29,7 @@ import {
   unclosedWrappedTail,
 } from "./codeSpanCitations";
 import { shortSentenceTag } from "./shortCiteHandles";
+import { createIndentedCodeGuard, isAttachedShortIndex } from "./shortTokenGuard";
 
 export { type InlineScanOptions, isIncompleteCitationPrefix } from "./codeSpanCitations";
 
@@ -498,6 +499,8 @@ function scanOne(
   let lineStart = true;
   let lineUnclosedBrackets = 0;
   let inTableRow = false;
+  let afterTagEnd = -1;
+  const codeGuard = createIndentedCodeGuard(options?.catchAnyShortToken === true);
 
   const resetLine = () => {
     lineStart = true;
@@ -551,11 +554,19 @@ function scanOne(
         at = stripAt(end);
       }
     }
+    afterTagEnd = end;
     lineStart = false;
   };
 
   while (at < source.length) {
     if (lineStart) {
+      const blankLen = codeGuard.skipBlank(source, at);
+      if (blankLen > 0) {
+        out += source.slice(at, at + blankLen);
+        at += blankLen;
+        resetLine();
+        continue;
+      }
       const fence = FENCE_OPEN.exec(source.slice(at));
       if (fence?.[1]) {
         const mark = fence[1];
@@ -569,9 +580,17 @@ function scanOne(
               : endOfFence(source, bodyStart, mark[0] ?? "`", mark.length);
           out += source.slice(at, end);
           at = end;
+          codeGuard.onFence();
           resetLine();
           continue;
         }
+      }
+      const codeEnd = codeGuard.skipIndentedCode(source, at);
+      if (codeEnd !== -1) {
+        out += source.slice(at, codeEnd);
+        at = codeEnd;
+        resetLine();
+        continue;
       }
       inTableRow = /^ {0,3}\|/.test(source.slice(at, at + 4));
     }
@@ -614,7 +633,12 @@ function scanOne(
       const matched = source.startsWith("[cite:", at)
         ? matchInlineTag(source, at, lineUnclosedBrackets, inTableRow)
         : source.startsWith("[:", at)
-          ? matchShortInlineTag(source, at, options?.catchAnyShortToken === true)
+          ? matchShortInlineTag(
+              source,
+              at,
+              options?.catchAnyShortToken === true &&
+                !isAttachedShortIndex(source, at, afterTagEnd),
+            )
           : null;
       if (matched) {
         emitMatched(matched.tag, at, matched.end);

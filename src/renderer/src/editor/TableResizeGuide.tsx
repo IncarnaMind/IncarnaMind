@@ -1,5 +1,24 @@
-import type { RefObject } from "react";
+import type { Editor } from "@tiptap/react";
+import { type RefObject, useEffect, useState } from "react";
 import type { TableResizeGuide } from "./tableResize";
+
+export function TableResizeGuideLayer({
+  editor,
+  containerRef,
+}: {
+  editor: Editor;
+  containerRef: RefObject<HTMLDivElement | null>;
+}) {
+  const [guide, setGuide] = useState<TableResizeGuide | null>(null);
+  useEffect(() => {
+    editor.storage.tableResize.onGuide = setGuide;
+    return () => {
+      editor.storage.tableResize.onGuide = null;
+    };
+  }, [editor]);
+  if (!guide) return null;
+  return <ResizeGuideOverlay guide={guide} containerRef={containerRef} />;
+}
 
 export function ResizeGuideOverlay({
   guide,
@@ -10,7 +29,7 @@ export function ResizeGuideOverlay({
 }) {
   const frame = containerRef.current?.parentElement;
   if (!frame) return null;
-  const origin = frame.getBoundingClientRect();
+  const origin = guide.origin ?? frame.getBoundingClientRect();
   const isHorizontal = guide.kind === "row";
   const left = guide.x - origin.left;
   const top = guide.y - origin.top;

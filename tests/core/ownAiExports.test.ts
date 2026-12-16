@@ -1702,12 +1702,13 @@ describe("Exports with the User's own AI (#4303)", () => {
         // Refused before run (Local mode): must NOT increment documents-readable.
         outcomeMode = "landed";
         await core.setLocalOnly(true);
-        const refusedLocal = await core.askInNote({
-          mindId: mindWithDoc.id,
-          words: "Blocked by local mode.",
-          pairingId: agy.pairing.id,
-        });
-        expect(refusedLocal.kind).toBe("link");
+        await expect(
+          core.askInNote({
+            mindId: mindWithDoc.id,
+            words: "Blocked by local mode.",
+            pairingId: agy.pairing.id,
+          }),
+        ).rejects.toThrow();
         await core.setLocalOnly(false);
 
         // Refused before run (no access to Note's Folder): must NOT increment documents-readable.
@@ -1716,12 +1717,13 @@ describe("Exports with the User's own AI (#4303)", () => {
           title: "Private Mind",
           folderId: privateFolder.id,
         });
-        const refusedAccess = await core.askInNote({
-          mindId: privateMind.id,
-          words: "Outside reach.",
-          pairingId: agy.pairing.id,
-        });
-        expect(refusedAccess.kind).toBe("link");
+        await expect(
+          core.askInNote({
+            mindId: privateMind.id,
+            words: "Outside reach.",
+            pairingId: agy.pairing.id,
+          }),
+        ).rejects.toThrow();
         expect((await statementTables(core, privateMind.id))[0]).toBeUndefined();
 
         // Pre-existing search-documents row stays separate from documents-readable.
