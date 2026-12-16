@@ -438,4 +438,47 @@ describe("createElectronAnalysisRuntime bounded wait on slow job start (#4213)",
     expect((await call2).end).toEqual({ kind: "done" });
     runtime.close();
   });
+
+  // protects=stopping a sent job (e.g. an infinite loop) while a spare worker is still booting clears the aborted job and restarts the window so the next job runs cleanly instead of waiting behind it (#4213); fails_when=the aborted job remains queued and makes the next job hit still-starting
+  it("replaces the window when a sent job is aborted before started so the next job runs cleanly", async () => {
+    const { log } = makeLogger();
+    const runtime = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const fast = { language: "python" as const, code: "print(1)", inputs: [] };
+    const loop = { language: "python" as const, code: "while True:\n    pass", inputs: [] };
+    const next = { language: "python" as const, code: 'result("sum", 42)', inputs: [] };
+
+    // First job finishes quickly on window 1, triggering the spare worker to boot.
+    const run1 = runtime.run(fast, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win1, contents: contents1 } = windowContents(0);
+    mockElectron.emitReady(contents1, { ok: true });
+    await vi.advanceTimersByTimeAsync(100);
+    const req1 = contents1.sent[0]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(contents1, req1.id);
+    await vi.advanceTimersByTimeAsync(100);
+    mockElectron.emitDone(contents1, { id: req1.id, result: DONE_JSON });
+    expect((await run1).end).toEqual({ kind: "done" });
+
+    // Second job (infinite loop) is sent while spare worker is booting and aborted at 3 s before started.
+    const stopLoop = new AbortController();
+    const run2 = runtime.run(loop, stopLoop.signal);
+    await vi.advanceTimersByTimeAsync(3_000);
+    stopLoop.abort();
+    expect((await run2).end).toEqual({ kind: "stopped" });
+    expect(win1.destroyed).toBe(true);
+    expect(mockElectron.windows).toHaveLength(2);
+
+    // Next job runs cleanly on replacement window 2 without blocking behind the stopped loop.
+    const run3 = runtime.run(next, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { contents: contents2 } = windowContents(1);
+    mockElectron.emitReady(contents2, { ok: true });
+    await vi.advanceTimersByTimeAsync(100);
+    const req3 = contents2.sent[0]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(contents2, req3.id);
+    await vi.advanceTimersByTimeAsync(100);
+    mockElectron.emitDone(contents2, { id: req3.id, result: DONE_JSON });
+    expect((await run3).end).toEqual({ kind: "done" });
+    runtime.close();
+  });
 });

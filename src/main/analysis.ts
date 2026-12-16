@@ -423,7 +423,14 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       log,
     });
     if (waited.kind === "still-starting") return stillStartingAnalysisResult();
-    if (waited.kind === "stopped") return endedBefore({ kind: "stopped" });
+    if (waited.kind === "stopped") {
+      // A sent job (e.g. an infinite loop waiting on a spare worker) must not remain queued after
+      // the caller explicitly stops it: clear it and start a clean replacement window (#4213).
+      pending.abortExecution();
+      if (sandbox.pendingJob === pending) sandbox.pendingJob = null;
+      coordinator.replace(handle, true);
+      return endedBefore({ kind: "stopped" });
+    }
     if (sandbox.pendingJob === pending) sandbox.pendingJob = null;
     const { result, replace } = resolveAnalysisOutcome({
       outcome: waited.outcome,
