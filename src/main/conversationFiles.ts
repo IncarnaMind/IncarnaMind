@@ -26,6 +26,7 @@ import {
   prepareSyncLibraryDir,
 } from "./conversationFilesEvict";
 import { ensureOwnerDir, pruneUnexpected } from "./conversationFilesIo";
+import { syncListings } from "./conversationFilesListings";
 import {
   clearAllConversationFolders,
   evictOneConversationKey,
@@ -192,7 +193,7 @@ export function createConversationFilesStore(
           }
 
           const syncedFiles = await syncFilesSliced({
-            preparedItems,
+            preparedItems: preparedItems.filter((each) => !each.item.listing),
             prevFiles: prevManifest?.files,
             ensured,
             isStale,
@@ -200,6 +201,17 @@ export function createConversationFilesStore(
           });
           if (syncedFiles.dirty) dirty = true;
           const nextFiles = syncedFiles.nextFiles;
+          if (
+            await syncListings({
+              listings: preparedItems.filter((each) => each.item.listing),
+              prevFiles: prevManifest?.files,
+              nextFiles,
+              ensured,
+              isStale,
+            })
+          ) {
+            dirty = true;
+          }
 
           if (await abortIfStale()) return;
           await maybeYield();

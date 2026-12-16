@@ -21,23 +21,31 @@ import {
   ONE_TURN_NOTE_MAX_SENTENCES,
 } from "../../src/core/agents/checkFirstDraw";
 import type { NoteConversationClientId } from "../../src/core/agents/clients";
+import { ANTIGRAVITY_RESULT_BYTES } from "../../src/core/agents/hostResultLimits";
 import { workbookRowKeyOf } from "../../src/core/agents/workbookPageSize";
-import type {
-  AgentLaunch,
-  NoteRequestStart,
-  NoteTurnEvent,
-  OwnAiCheckEnd,
+import {
+  type AgentLaunch,
+  MIND_SETTINGS_FIELD,
+  type NoteRequestStart,
+  type NoteTurnEvent,
+  type OwnAiCheckEnd,
 } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
+import { mindCheckOf } from "../../src/shared/mindCheck";
+import { writeVerification } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { drawPastRuleParts } from "../helpers/checkRuleParts";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { WorkbookBuilder } from "../helpers/financeWorkbooks";
+import { connectToFileCheck } from "../helpers/fileChecks";
+import { columnLetters, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind, heading, note, writeMind } from "../helpers/minds";
+import { editMind, heading, note, readMind, writeMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
+import { xlsxPackage } from "../helpers/office";
 import { called } from "../helpers/ownRunShared";
+import { ALDRIDGE, BHATIA, COLE, reader } from "../helpers/referenceLists";
 
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -59,6 +67,11 @@ interface DrawnPassage {
   text: string;
 }
 
+interface DrawnReference {
+  b: number;
+  text: string;
+}
+
 interface DrawnTaskResult {
   task: string;
   how?: string;
@@ -67,6 +80,7 @@ interface DrawnTaskResult {
   frames?: AgentCheckFrame[];
   sheets?: string[];
   sentences: DrawnSentence[];
+  references?: DrawnReference[];
   passages?: DrawnPassage[];
 }
 
@@ -79,6 +93,7 @@ interface ReportResult {
   frames?: AgentCheckFrame[];
   sheets?: string[];
   sentences?: DrawnSentence[];
+  references?: DrawnReference[];
   passages?: DrawnPassage[];
 }
 
@@ -1757,4 +1772,752 @@ describe("Note-conversation small first draw (#4036)", () => {
       ctx.cleanup();
     }
   }, 60_000);
+
+  // Follow-up #7701785595 item 1: typed "Check this Note again." and "重新核对这篇笔记" get first page 3 on again: true while still attaching no preloaded check offer.
+  // protects=typed recheck requests in EN and ZH get the small first page (3) when calling check_mind_yourself({ again: true }) without preloading a waiting-only offer on turn 1 (#4036); fails_when=typed recheck gets 90 on page 1 or attaches a preloaded offer
+  it("hands 3 on page 1 for typed 'Check this Note again.' and '重新核对这篇笔记' with no preloaded offer", async () => {
+    for (const cfg of [
+      {
+        lang: "en" as const,
+        initialWords: "Check this Note.",
+        recheckWords: "Check this Note again.",
+        sentences: Array.from({ length: 12 }, (_, i) => sentenceEn(i + 1)),
+        title: "Harbour crossings",
+        docTitle: "Harbour-Report",
+      },
+      {
+        lang: "zh-CN" as const,
+        initialWords: "核对这篇笔记。",
+        recheckWords: "重新核对这篇笔记",
+        sentences: Array.from({ length: 12 }, (_, i) => sentenceZh(i + 1)),
+        title: "港口航线笔记",
+        docTitle: "港口航线报告",
+      },
+    ]) {
+      let turn = 0;
+      let recheckPreloaded: DrawnTaskResult | null = null;
+      const recheckPages: number[] = [];
+
+      const run = makeRunner(async (agent, request) => {
+        turn += 1;
+        const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+        const cites = new Map<string, string>();
+        const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        const offered = extractPreloadedOffer(prompt);
+        if (turn === 1) {
+          expect(offered).not.toBeNull();
+          let task = offered?.task ?? "";
+          let sentences = offered?.sentences ?? [];
+          while (sentences.length > 0) {
+            const next = await reportSupported(agent, mindId, task, sentences, cites);
+            task = next.task ?? "";
+            sentences = next.sentences ?? [];
+          }
+          return { kind: "finished", reply: "Initial check done." };
+        }
+        recheckPreloaded = offered;
+        let first = structured<DrawnTaskResult>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId, again: true },
+          }),
+        );
+        for (let guard = 0; guard < 8 && first.sentences.length === 0 && first.more; guard += 1) {
+          first = structured<DrawnTaskResult>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId, again: true, task: first.task },
+            }),
+          );
+        }
+        let task = first.task;
+        let sentences = first.sentences;
+        while (sentences.length > 0) {
+          recheckPages.push(sentences.length);
+          const next = await reportSupported(agent, mindId, task, sentences, cites);
+          task = next.task ?? "";
+          sentences = next.sentences ?? [];
+        }
+        return { kind: "finished", reply: "Recheck done." };
+      });
+
+      const ctx = await setupConversationNote(run.adapter, {
+        sentences: cfg.sentences,
+        client: "antigravity",
+        language: cfg.lang,
+        title: cfg.title,
+        docTitle: cfg.docTitle,
+      });
+      try {
+        const start = await ctx.core.askInNote({
+          mindId: ctx.mindId,
+          pairingId: ctx.pairingId,
+          words: cfg.initialWords,
+        });
+        expect((await ctx.ended(1, 60_000))?.state).toBe("landed");
+        expect((await ctx.counts()).supported).toBe(12);
+
+        await ctx.core.askInNote({
+          mindId: ctx.mindId,
+          conversationId: convOf(start),
+          pairingId: ctx.pairingId,
+          words: cfg.recheckWords,
+        });
+        expect((await ctx.ended(2, 60_000))?.state).toBe("landed");
+        expect(run.failure()).toBeNull();
+        expect(recheckPreloaded).toBeNull();
+        expect(recheckPages).toEqual([3, 9]);
+        const final = await ctx.counts();
+        expect(final.supported).toBe(12);
+        expect(final.notChecked).toBe(0);
+      } finally {
+        ctx.cleanup();
+      }
+    }
+  }, 120_000);
+
+  // Follow-up #7713668823 item 2: after page 2 falls back to plain (Passages did not fit), page 3 tries Passages again and carries them when they fit.
+  // protects=a plain fallback on one handed conversation Check page does not disable Passages on subsequent pages (#4036); fails_when=page 3 arrives without Passages after page 2 fell back to plain
+  it("tries Passages again on page 3 after page 2 falls back to plain when Passages do not fit", async () => {
+    const page1Lines = Array.from({ length: 3 }, (_, i) => sentenceEn(i + 1));
+    const page2Lines = Array.from({ length: 90 }, (_, i) => sentenceEn(i + 4));
+    const page3Lines = [
+      "Solar roof inverters delivered 420 megawatt-hours during September.",
+      "Geothermal loop pumps operated 6,840 hours across the northern plant.",
+    ];
+    const seenPages: { sentences: number; passages: number | undefined; how: string }[] = [];
+    let page3Passages: DrawnPassage[] = [];
+
+    const run = makeRunner(async (agent, request) => {
+      const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+      const preloaded = extractPreloadedOffer(prompt);
+      if (!preloaded) throw new Error("Expected preloaded check offer");
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const cites = new Map<string, string>();
+      seenPages.push({
+        sentences: preloaded.sentences.length,
+        passages: preloaded.passages?.length,
+        how: preloaded.how ?? "",
+      });
+
+      let task = preloaded.task;
+      let sentences = preloaded.sentences;
+      while (sentences.length > 0) {
+        const next = await reportSupported(agent, mindId, task, sentences, cites);
+        if (next.sentences && next.sentences.length > 0) {
+          seenPages.push({
+            sentences: next.sentences.length,
+            passages: next.passages?.length,
+            how: next.how ?? "",
+          });
+          if (seenPages.length === 3) page3Passages = next.passages ?? [];
+        }
+        task = next.task ?? "";
+        sentences = next.sentences ?? [];
+      }
+      return { kind: "finished", reply: "Checked all 95 sentences." };
+    });
+
+    const ctx = await setupConversationNote(run.adapter, {
+      sentences: [...page1Lines, ...page2Lines, ...page3Lines],
+      client: "goose",
+    });
+    try {
+      const sources = await createSourceFolder();
+      const [solarDoc] = await addAndProcess(ctx.core, [
+        await writeSourceFile(
+          sources,
+          "Solar-Plant.md",
+          `# Solar Plant\n\n${page3Lines.join("\n\n")}\n`,
+        ),
+      ]);
+      if (!solarDoc) throw new Error("Missing solarDoc");
+      await ctx.core.assignDocumentGroup(solarDoc.id, ctx.folderId);
+
+      await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        pairingId: ctx.pairingId,
+        words: "Check this Note.",
+        purpose: { kind: "check" },
+      });
+      const end = await ctx.ended(1, 90_000);
+      expect(run.failure()).toBeNull();
+      expect(end?.state).toBe("landed");
+      expect(seenPages.map((p) => p.sentences)).toEqual([3, 90, 2]);
+      expect(seenPages[0]?.passages ?? 0).toBeGreaterThan(0);
+      expect(seenPages[1]?.passages).toBeUndefined();
+      expect(seenPages[1]?.how).not.toContain("from this task's `passages`");
+      expect(seenPages[2]?.passages ?? 0).toBeGreaterThan(0);
+      expect(seenPages[2]?.how).toContain("from this task's `passages`");
+      expect(page3Passages.some((p) => p.documentId === solarDoc.id)).toBe(true);
+      const final = await ctx.counts();
+      expect(final.supported).toBe(95);
+      expect(final.notChecked).toBe(0);
+    } finally {
+      ctx.cleanup();
+    }
+  }, 120_000);
+
+  // Follow-up #7713668823 item 4: a first page with Passages also carries its reference list (both background file Check page 1 and handed conversation page with Passages + bound accounting).
+  // protects=a first page with Passages also carries its reference list and respects the result bound when references and Passages share a page (#4036); fails_when=references are dropped from a Passage-bearing page or overflow the bound
+  it("carries the reference list alongside Passages on a file Check's first Passage page and keeps bound accounting intact", async () => {
+    // Part A: background file Check page 1 carries both Passages and references.
+    {
+      let page1Passages = 0;
+      let page1Refs: string[] = [];
+      const run = makeRunner(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        const cites = new Map<string, string>();
+        const first = structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        page1Passages = first.passages?.length ?? 0;
+        page1Refs = (first.references ?? []).map((r) => r.text);
+        let task = first.task;
+        let sentences = first.sentences;
+        let refs = first.references;
+        while (sentences.length > 0) {
+          const results = [];
+          for (const s of sentences) {
+            results.push({
+              n: s.n,
+              verdict: "supported",
+              cites: [await citeFor(agent, s.text, cites)],
+            });
+          }
+          const next = structured<ReportResult>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task,
+                results,
+                ...(refs && { references: reader(refs) }),
+              },
+            }),
+          );
+          task = next.task ?? "";
+          sentences = next.sentences ?? [];
+          refs = next.references;
+        }
+        return { kind: "finished", reply: "" };
+      });
+
+      const prose = Array.from({ length: 4 }, (_, i) => sentenceEn(i + 1));
+      const ctx = await setupConversationNote(run.adapter, { sentences: prose });
+      try {
+        const sources = await createSourceFolder();
+        const fileMd = ["# Harbour report", ...prose, "# References", ALDRIDGE, BHATIA, COLE].join(
+          "\n\n",
+        );
+        const [fileDoc] = await addAndProcess(ctx.core, [
+          await writeSourceFile(sources, "Referenced-Report.md", `${fileMd}\n`),
+        ]);
+        if (!fileDoc) throw new Error("Missing fileDoc");
+        await ctx.core.assignDocumentGroup(fileDoc.id, ctx.folderId);
+
+        const done = new Promise<OwnAiCheckEnd>((resolve) => {
+          const off = ctx.core.on("agents.ownCheck", (ev) => {
+            off();
+            resolve(ev);
+          });
+        });
+        const started = await ctx.core.checkItem({
+          item: { kind: "file", documentId: fileDoc.id, contentHash: fileDoc.contentHash },
+        });
+        expect(started.kind).toBe("own-ai");
+        const end = await done;
+        expect(run.failure()).toBeNull();
+        expect(end.outcome).toBe("landed");
+        expect(page1Passages).toBeGreaterThan(0);
+        expect(page1Refs).toEqual([ALDRIDGE, BHATIA, COLE]);
+        const fileClient = await connectToFileCheck(ctx.core, fileDoc.id);
+        try {
+          await fileClient.settled();
+          expect(
+            referencesLeftOutOf(readMind(fileClient), mindCheckOf(fileClient.doc)?.skipped ?? []),
+          ).toBe(3);
+        } finally {
+          fileClient.doc.destroy();
+        }
+      } finally {
+        ctx.cleanup();
+      }
+    }
+
+    // Part B: handed-over file Note in conversation on Antigravity carries both Passages and
+    // references on the first live-share page, within ANTIGRAVITY_RESULT_BYTES.
+    {
+      let page2Passages = 0;
+      let page2Refs: string[] = [];
+      let page2Bytes = 0;
+
+      const run = makeRunner(async (agent, request) => {
+        const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        const preloaded = extractPreloadedOffer(prompt);
+        if (!preloaded) throw new Error("Expected preloaded check offer");
+        const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+        const cites = new Map<string, string>();
+        expect(preloaded.passages?.length ?? 0).toBeGreaterThan(0);
+
+        const page1Results = [];
+        for (const s of preloaded.sentences) {
+          page1Results.push(
+            s.text === "References"
+              ? { n: s.n, verdict: "nothing to check" }
+              : { n: s.n, verdict: "supported", cites: [await citeFor(agent, s.text, cites)] },
+          );
+        }
+        const page2 = structured<ReportResult>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: { mindId, task: preloaded.task, results: page1Results },
+          }),
+        );
+        page2Bytes = Buffer.byteLength(JSON.stringify(page2), "utf8");
+        page2Passages = page2.passages?.length ?? 0;
+        page2Refs = (page2.references ?? []).map((r) => r.text);
+
+        let task = page2.task ?? "";
+        let sentences = page2.sentences ?? [];
+        let refs = page2.references;
+        while (sentences.length > 0) {
+          const results = [];
+          for (const s of sentences) {
+            results.push(
+              s.text === "References"
+                ? { n: s.n, verdict: "nothing to check" }
+                : { n: s.n, verdict: "supported", cites: [await citeFor(agent, s.text, cites)] },
+            );
+          }
+          const next = structured<ReportResult>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task,
+                results,
+                ...(refs && { references: reader(refs) }),
+              },
+            }),
+          );
+          task = next.task ?? "";
+          sentences = next.sentences ?? [];
+          refs = next.references;
+        }
+        return { kind: "finished", reply: "Checked handed-over file with references." };
+      });
+
+      const prose = Array.from({ length: 4 }, (_, i) => sentenceEn(i + 1));
+      const ctx = await setupConversationNote(run.adapter, {
+        sentences: prose,
+        client: "antigravity",
+      });
+      try {
+        const blocks = [
+          ...prose.map((text) => note(text)),
+          heading(1, "References"),
+          note(ALDRIDGE),
+          note(BHATIA),
+          note(COLE),
+        ];
+        writeMind(ctx.mindClient, blocks);
+        ctx.mindClient.doc.transact(() => {
+          writeVerification(ctx.mindClient.doc.getMap(MIND_SETTINGS_FIELD), {
+            documentId: "harbour-ref-file",
+            documentName: "Harbour-Ref-File.docx",
+            pages: Object.fromEntries(blocks.map((b) => [String(b.attrs?.id), 1])),
+            claims: null,
+            comments: false,
+          });
+        });
+        await ctx.mindClient.settled();
+
+        await ctx.core.askInNote({
+          mindId: ctx.mindId,
+          pairingId: ctx.pairingId,
+          words: "Check this Note.",
+          purpose: { kind: "check" },
+        });
+        const end = await ctx.ended(1, 60_000);
+        expect(run.failure()).toBeNull();
+        expect(end?.state).toBe("landed");
+        expect(page2Passages).toBeGreaterThan(0);
+        expect(page2Refs).toEqual([ALDRIDGE, BHATIA, COLE]);
+        expect(page2Bytes).toBeLessThanOrEqual(ANTIGRAVITY_RESULT_BYTES);
+        expect(
+          referencesLeftOutOf(
+            readMind(ctx.mindClient),
+            mindCheckOf(ctx.mindClient.doc)?.skipped ?? [],
+          ),
+        ).toBe(3);
+        const final = await ctx.counts();
+        expect(final.supported).toBe(4);
+        expect(final.notChecked).toBe(0);
+      } finally {
+        ctx.cleanup();
+      }
+    }
+  }, 120_000);
+
+  // Follow-up #7700983473 item 5: workbook rows wider than 30 cells stay whole on a conversation Check's first page (case table: 31, 90, >90, two long rows, merged cell).
+  // protects=workbook rows wider than 30 cells stay whole on a conversation Check's first page (ending before the row or holding all of it, never splitting at 3) across rows of 31, 90, >90, two long rows in a line, and merged cells (#4036); fails_when=a 31- or 90-cell row splits at 3, two long rows split across pages, or a merged-cell row splits or loses a cell
+  it("keeps workbook rows wider than 30 cells whole on conversation Check first page across the full case table", async () => {
+    const makeCells = (row: number, count: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        cell: `Schedule!${columnLetters(idx + 1)}${row}`,
+      }));
+
+    // Boundary unit checks on conversationCheckPageCap (with and without leading sheet heading).
+    expect(conversationCheckPageCap([...makeCells(2, 31), ...makeCells(3, 4)], true, {})).toEqual({
+      pageCap: 31,
+      isWorkbookPage: true,
+    });
+    expect(
+      conversationCheckPageCap([{}, ...makeCells(2, 31), ...makeCells(3, 4)], true, {}),
+    ).toEqual({
+      pageCap: 32,
+      isWorkbookPage: true,
+    });
+    expect(conversationCheckPageCap([...makeCells(2, 2), ...makeCells(3, 31)], true, {})).toEqual({
+      pageCap: 2,
+      isWorkbookPage: true,
+    });
+    expect(conversationCheckPageCap([...makeCells(2, 90), ...makeCells(3, 4)], true, {})).toEqual({
+      pageCap: 90,
+      isWorkbookPage: true,
+    });
+    // With a leading sheet heading, heading + 90 cells = 91 > 90, so page 1 ends before Row 2 (cap 1) and page 2 holds all 90 cells whole.
+    expect(
+      conversationCheckPageCap([{}, ...makeCells(2, 90), ...makeCells(3, 4)], true, {}),
+    ).toEqual({
+      pageCap: 1,
+      isWorkbookPage: true,
+    });
+    // Row wider than a whole page (95 > 90): starting at index 0 takes 90; after a heading ends before Row 2 (cap 1) so page 2 takes a full 90.
+    expect(conversationCheckPageCap([...makeCells(2, 95), ...makeCells(3, 4)], true, {})).toEqual({
+      pageCap: 90,
+      isWorkbookPage: true,
+    });
+    expect(
+      conversationCheckPageCap([{}, ...makeCells(2, 95), ...makeCells(3, 4)], true, {}),
+    ).toEqual({
+      pageCap: 1,
+      isWorkbookPage: true,
+    });
+    // Two long rows in a line (35 + 35, and 50 + 50): page 1 holds Row 2 whole without touching Row 3.
+    expect(conversationCheckPageCap([...makeCells(2, 35), ...makeCells(3, 35)], true, {})).toEqual({
+      pageCap: 35,
+      isWorkbookPage: true,
+    });
+    expect(
+      conversationCheckPageCap([{}, ...makeCells(2, 50), ...makeCells(3, 50)], true, {}),
+    ).toEqual({
+      pageCap: 51,
+      isWorkbookPage: true,
+    });
+
+    // End-to-end workbook helper through hand_over_file + core.askInNote.
+    const runWorkbookCase = async (wbBytes: Uint8Array, filename: string) => {
+      const sources = await createSourceFolder();
+      const [ledgerPath, wbPath] = await Promise.all([
+        writeSourceFile(sources, "Ledger.md", "# Ledger\n\nPlaceholder ledger.\n"),
+        writeSourceFile(sources, filename, wbBytes),
+      ]);
+      const pages: { cells: string[]; totalItems: number }[] = [];
+      const seenCells: string[] = [];
+      let wbMindId = "";
+
+      const run = makeRunner(async (agent) => {
+        const handed = await called(agent, "hand_over_file", { path: wbPath });
+        expect(handed.refused).toBe(false);
+        wbMindId = (handed.given as { mindId: string }).mindId;
+        const { page: first } = await drawPastRuleParts(async (task) =>
+          structured<DrawnTaskResult>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: wbMindId, ...(task && { task }) },
+            }),
+          ),
+        );
+        let task = first.task;
+        let sentences = first.sentences;
+        while (sentences.length > 0) {
+          const cells = sentences.flatMap((s) => (s.cell ? [s.cell] : []));
+          pages.push({ cells, totalItems: sentences.length });
+          seenCells.push(...cells);
+          const rep = structured<ReportResult>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: wbMindId,
+                task,
+                results: sentences.map((s) =>
+                  s.cell
+                    ? { n: s.n, verdict: "not found" }
+                    : { n: s.n, verdict: "nothing to check" },
+                ),
+              },
+            }),
+          );
+          task = rep.task ?? "";
+          sentences = rep.sentences ?? [];
+        }
+        return { kind: "finished", reply: "Workbook checked." };
+      });
+
+      const ownAi: OwnAiRunner = { ...run.adapter, folder: async () => sources };
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        { ownAi, canvasFiles: createCanvasFiles(join(sources, "canvases")) },
+        { modelSetUp: false },
+      );
+      try {
+        const [ledgerDoc] = await addAndProcess(core, [ledgerPath]);
+        if (!ledgerDoc) throw new Error("Missing ledger doc");
+        const folder = await core.createLibraryGroup({ name: "WideWB", description: "" });
+        await core.assignDocumentGroup(ledgerDoc.id, folder.id);
+        await core.setAgentsEnabled(true);
+        const connected = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [folder.id],
+          propose: true,
+        });
+        const noteMind = await core.createMind({
+          title: "Wide workbook chat",
+          folderId: folder.id,
+        });
+        const ends: string[] = [];
+        core.on("agents.noteTurn", (ev) => {
+          if (ev.state !== "working") ends.push(ev.state);
+        });
+        await core.askInNote({
+          mindId: noteMind.id,
+          pairingId: connected.pairing.id,
+          words: "Check this Note.",
+          purpose: { kind: "check" },
+        });
+        await expect.poll(() => ends.length, { timeout: 60_000 }).toBe(1);
+        expect(run.failure()).toBeNull();
+        expect(ends[0]).toBe("landed");
+        const wbView = await noteCheckView(core, wbMindId);
+        wbView.client.doc.destroy();
+        expect(wbView.health.unexamined.length + wbView.health.unchecked.length).toBe(0);
+        // No cell checked twice.
+        expect(new Set(seenCells).size).toBe(seenCells.length);
+        return { pages, seenCells };
+      } finally {
+        core.close();
+      }
+    };
+
+    const buildWideWorkbook = (rowWidths: readonly number[]): Uint8Array => {
+      const wb = new WorkbookBuilder();
+      const maxCols = Math.max(...rowWidths);
+      const sheet = wb.sheet("Wide").text("A1", "Row");
+      for (let c = 1; c <= maxCols; c += 1) {
+        sheet.text(`${columnLetters(c)}1`, `C${c}`);
+      }
+      rowWidths.forEach((width, idx) => {
+        const r = idx + 2;
+        sheet.text(`A${r}`, `Row ${idx + 1}`);
+        for (let c = 1; c <= width; c += 1) {
+          sheet.number(`${columnLetters(c)}${r}`, 100 + idx * 100 + c);
+        }
+      });
+      return wb.xlsx();
+    };
+
+    const assertNoSplitRows = (pages: readonly { cells: string[] }[]) => {
+      const seenRows = new Set<string>();
+      const summary = pages
+        .map((p) => `${p.cells.length}[${p.cells[0] ?? ""}..${p.cells.at(-1) ?? ""}]`)
+        .join(", ");
+      for (const p of pages) {
+        const rows = new Set(
+          p.cells.map((c) => workbookRowKeyOf(c)).filter((r): r is string => r !== null),
+        );
+        for (const row of rows) {
+          expect(seenRows.has(row), `row ${row} was split across pages: ${summary}`).toBe(false);
+          seenRows.add(row);
+        }
+      }
+    };
+
+    // Case 5a: row of 31 cells (followed by a 4-cell row) stays whole on page 1.
+    const case31 = await runWorkbookCase(buildWideWorkbook([31, 4]), "Row31.xlsx");
+    expect(case31.pages[0]?.cells).toHaveLength(31);
+    expect(case31.pages[1]?.cells).toHaveLength(4);
+    assertNoSplitRows(case31.pages);
+
+    // Case 5b: row of 90 cells (followed by a 4-cell row) stays whole on one page (never split at 3 or 89).
+    const case90 = await runWorkbookCase(buildWideWorkbook([90, 4]), "Row90.xlsx");
+    expect(case90.seenCells).toHaveLength(94);
+    assertNoSplitRows(case90.pages);
+    expect(case90.pages.some((p) => p.cells.length === 90)).toBe(true);
+
+    // Case 5c: row of more than a whole page (95 cells) never splits at 3; takes a full 90-cell page then remaining 5.
+    const case95 = await runWorkbookCase(buildWideWorkbook([95, 4]), "Row95.xlsx");
+    expect(case95.seenCells).toHaveLength(99);
+    const nonEmpty95 = case95.pages.filter((p) => p.cells.length > 0);
+    expect(nonEmpty95[0]?.cells.length).toBeGreaterThan(3);
+    expect(nonEmpty95[0]?.cells.length).toBeLessThanOrEqual(CONVERSATION_CHECK_PAGE_SENTENCES);
+    expect(nonEmpty95.reduce((sum, p) => sum + p.cells.length, 0)).toBe(99);
+
+    // Case 5d: two long rows in a line (50 + 50 + 50) stay whole across pages, zero split rows.
+    const caseTwoLong = await runWorkbookCase(buildWideWorkbook([50, 50, 50]), "TwoLong.xlsx");
+    expect(caseTwoLong.seenCells).toHaveLength(150);
+    assertNoSplitRows(caseTwoLong.pages);
+    expect(caseTwoLong.pages.filter((p) => p.cells.length > 0).map((p) => p.cells.length)).toEqual([
+      50, 50, 50,
+    ]);
+
+    // Case 5e: a merged cell (horizontal merge B2:D2 inside a 31-cell wide row + vertical merge B3:B4 across rows 3 and 4).
+    const inline = (ref: string, text: string) =>
+      `<c r="${ref}" t="inlineStr"><is><t>${text}</t></is></c>`;
+    const headerCells = [inline("A1", "Item")];
+    for (let c = 1; c <= 33; c += 1) headerCells.push(inline(`${columnLetters(c)}1`, `C${c}`));
+    // Row 2: B2:D2 merged (1 cell covering 3 columns) + E2..AH2 (30 more cells) = 31 checkable cells in Row 2.
+    const row2Cells = [inline("A2", "WideMerged"), `<c r="B2"><v>100</v></c>`];
+    for (let c = 4; c <= 33; c += 1) {
+      row2Cells.push(`<c r="${columnLetters(c)}2"><v>${100 + c}</v></c>`);
+    }
+    const row3Cells = [
+      inline("A3", "VertTop"),
+      `<c r="B3"><v>201</v></c>`,
+      `<c r="C3"><v>202</v></c>`,
+      `<c r="D3"><v>203</v></c>`,
+    ];
+    const row4Cells = [
+      inline("A4", "VertBottom"),
+      `<c r="C4"><v>302</v></c>`,
+      `<c r="D4"><v>303</v></c>`,
+    ];
+    const mergedBytes = xlsxPackage({
+      sheets: [
+        {
+          name: "MergedWide",
+          xml: [
+            "<sheetData>",
+            `<row r="1">${headerCells.join("")}</row>`,
+            `<row r="2">${row2Cells.join("")}</row>`,
+            `<row r="3">${row3Cells.join("")}</row>`,
+            `<row r="4">${row4Cells.join("")}</row>`,
+            "</sheetData>",
+            '<mergeCells count="2"><mergeCell ref="B2:D2"/><mergeCell ref="B3:B4"/></mergeCells>',
+          ].join(""),
+        },
+      ],
+    });
+    const caseMerged = await runWorkbookCase(mergedBytes, "MergedWide.xlsx");
+    expect(caseMerged.pages[0]?.cells).toHaveLength(31);
+    expect(caseMerged.pages[0]?.cells).toContain("MergedWide!B2");
+    expect(caseMerged.seenCells).toContain("MergedWide!B3");
+    expect(caseMerged.seenCells).toHaveLength(36);
+    assertNoSplitRows(caseMerged.pages);
+  }, 180_000);
+
+  // Follow-up #7700983473 item 6: a Check button pressed while a conversation Check is under way takes its own first page of 3; neither marks a sentence twice or loses one.
+  // protects=concurrent Check button pressed during a conversation Check takes its own first page of 3 while both runs share the Note cleanly with zero duplicate or lost sentences (#4036); fails_when=button skips its first page of 3, either run marks a sentence twice, or any sentence ends unmarked
+  it("lets a Check button pressed during a conversation Check take its own first page of 3 with every sentence marked once", async () => {
+    const convPage1Drawn = gate();
+    const buttonPage1Drawn = gate();
+    const releaseBoth = gate();
+
+    let convFirstPage = 0;
+    const buttonFirstPages: number[] = [];
+    const convReported: string[] = [];
+    const buttonReported: string[] = [];
+    let activeRuns = 0;
+
+    const run = makeRunner(async (agent, request) => {
+      activeRuns += 1;
+      try {
+        const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+        const cites = new Map<string, string>();
+        const isButton = request.prompt.includes("The User pressed Check");
+        const first = structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        if (isButton) {
+          buttonFirstPages.push(first.sentences.length);
+          buttonPage1Drawn.reached();
+          await releaseBoth.shut;
+        } else {
+          convFirstPage = first.sentences.length;
+          convPage1Drawn.reached();
+          await releaseBoth.shut;
+        }
+
+        let task = first.task;
+        let sentences = first.sentences;
+        while (sentences.length > 0) {
+          const next = await reportSupported(agent, mindId, task, sentences, cites);
+          expect(next.marked).toBe(sentences.length);
+          for (const s of sentences) {
+            if (isButton) buttonReported.push(s.text);
+            else convReported.push(s.text);
+          }
+          task = next.task ?? "";
+          sentences = next.sentences ?? [];
+        }
+        return { kind: "finished", reply: isButton ? "" : "Conversation check finished." };
+      } finally {
+        activeRuns -= 1;
+      }
+    });
+
+    const sentences = Array.from({ length: 20 }, (_, i) => sentenceEn(i + 1));
+    const ctx = await setupConversationNote(run.adapter, { sentences });
+    try {
+      await ctx.core.askInNote({
+        mindId: ctx.mindId,
+        words: "Check this Note.",
+        purpose: { kind: "check" },
+      });
+      await convPage1Drawn.at;
+
+      const btn = await ctx.core.checkWithOwnAi(ctx.mindId);
+      expect(btn.kind).toBe("started");
+      await buttonPage1Drawn.at;
+
+      releaseBoth.open();
+      const convEnd = await ctx.ended(1, 60_000);
+      await expect
+        .poll(
+          async () => {
+            const running = await ctx.core.listRunningChecks();
+            return activeRuns === 0 && running.ownAi.length === 0 && running.builtIn.length === 0;
+          },
+          { timeout: 60_000 },
+        )
+        .toBe(true);
+      await expect.poll(() => ctx.checkEnds.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+      expect(run.failure()).toBeNull();
+      expect(convEnd?.state).toBe("landed");
+      expect(ctx.checkEnds.every((ev) => ev.outcome === "landed")).toBe(true);
+
+      expect(convFirstPage).toBe(DEFAULT_CHECK_FIRST_DRAW);
+      expect(buttonFirstPages.length).toBeGreaterThan(0);
+      expect(buttonFirstPages[0]).toBe(DEFAULT_CHECK_FIRST_DRAW);
+
+      // Strictly disjoint sets: no sentence reported twice, none lost.
+      const convSet = new Set(convReported);
+      const buttonSet = new Set(buttonReported);
+      expect(convSet.size).toBe(convReported.length);
+      expect(buttonSet.size).toBe(buttonReported.length);
+      for (const s of buttonSet) {
+        expect(convSet.has(s), `sentence marked by both runs: ${s}`).toBe(false);
+      }
+      expect(convReported.length + buttonReported.length).toBe(20);
+      expect(new Set([...convReported, ...buttonReported])).toEqual(new Set(sentences));
+
+      const final = await ctx.counts();
+      expect(final.supported).toBe(20);
+      expect(final.notChecked).toBe(0);
+    } finally {
+      ctx.cleanup();
+    }
+  }, 90_000);
 });
