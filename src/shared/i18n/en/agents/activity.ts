@@ -16,6 +16,8 @@ export const messages = {
   "agents.activity.failed": "Didn’t work: {reason}",
   "agents.activity.filesClearFailed":
     "Couldn’t remove the conversation’s copies of your Documents after access was taken back",
+  "agents.activity.filesClearFailed.at":
+    "Couldn’t remove the Document copies in {path}. Check the folder and delete copies you don’t need.",
   "agents.activity.hand_over_file": "Handed over the file “{text}”",
   "agents.activity.list_minds": "Listed your notes",
   "agents.activity.list_sorting": "Read Documents waiting to be organized",
