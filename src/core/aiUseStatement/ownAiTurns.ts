@@ -49,6 +49,8 @@ export interface OwnAiTurnUseInput {
   steps: readonly NoteStep[];
   changedThisNote: boolean;
   checkedThisNote?: boolean;
+  /** Whether the request ran with at least one Document laid out as a conversation file (#4392). */
+  documentsReadable?: boolean;
 }
 
 const OWN_NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
@@ -76,7 +78,7 @@ export function ownAiTurnUses(input: OwnAiTurnUseInput): RecordAiUseInput[] {
         (step.mindId === undefined || step.mindId === mindId),
     );
   const rows: RecordAiUseInput[] = [];
-  const push = (kind: "answer" | "search-documents" | "search-web") => {
+  const push = (kind: "answer" | "search-documents" | "documents-readable" | "search-web") => {
     rows.push({
       mindId,
       kind,
@@ -87,9 +89,17 @@ export function ownAiTurnUses(input: OwnAiTurnUseInput): RecordAiUseInput[] {
       blockIds: [],
     });
   };
+  const hasReply = reply.trim().length > 0;
   const answered = outcome === "landed" || outcome === "stopped" || problem === "kept-yours";
-  if (!changedThisNote && !checkedThisNote && answered && reply.trim().length > 0) {
+  if (!changedThisNote && !checkedThisNote && answered && hasReply) {
     push("answer");
+  }
+  const countedRequest =
+    outcome === "landed" ||
+    problem === "kept-yours" ||
+    (outcome === "stopped" && (hasReply || changedThisNote || checkedThisNote));
+  if (input.documentsReadable === true && countedRequest) {
+    push("documents-readable");
   }
   for (const step of steps) {
     if (step.kind === "call") {
@@ -124,6 +134,7 @@ export function recordOwnAiTurnUses(
   noteChanges: readonly NoteTurnChange[],
   onError?: (error: unknown) => void,
   checkedThisNote = false,
+  documentsReadable = false,
 ): void {
   if (!recordAiUse) return;
   const changedThisNote =
@@ -142,6 +153,7 @@ export function recordOwnAiTurnUses(
     steps: rest.steps ?? [],
     changedThisNote,
     checkedThisNote,
+    documentsReadable,
   });
   if (rows.length === 0) return;
   try {
