@@ -11516,11 +11516,11 @@ export function createAgentAccess(
       const frontForNote = !own && front.mindId === mind.id ? front : null;
       const inScope = new Set(scopeOf(pairing, undefined));
       const reaches = reachesIn(inScope, deps.liveDocuments());
-      const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
       const key = versionKey(pairing, mind.id);
       const inspected = deps.mindBlocks(mind.id, (blocks) => {
         if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) return null;
-        const note = namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own));
+        const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
+        const note = namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own, mind.id));
         if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) return null;
         const validated =
           version !== undefined && version !== ""
