@@ -3567,16 +3567,24 @@
     min-height: 28px;
     max-width: max-content;
     margin-right: auto;
+    &:has(+ .note-ask-agent) {
+      margin-right: 0;
+    }
   }
   /*
    * Where a request runs in another Note, its chip says where and opens that Note, and the model
-   * can't be changed until it ends: the chip takes its whole width first and the model's name gives
-   * way before it, down to the chevron alone (#3900).
+   * can't be changed until it ends: the chip takes its whole width first, and the program's name
+   * then the model's name give way before it (#3900, #4442).
    */
   .note-ask-input-about--working {
     flex: 0 1 auto;
     min-width: 5rem;
-    & ~ .note-ask-model:not([data-mode]) {
+    & ~ .note-ask-agent {
+      flex: 1 100 42px;
+      min-width: 42px;
+      max-width: max-content;
+    }
+    & ~ .note-ask-model:not([data-mode]):not(.note-ask-agent) {
       flex: 1 0 34px;
       max-width: max-content;
     }
@@ -3705,6 +3713,27 @@
     white-space: nowrap;
     color: var(--color-ink-meta);
   }
+  .note-ask-agent {
+    flex: 0 100 auto;
+    min-width: 42px;
+    max-width: 14em;
+    margin-right: auto;
+    padding: 0 6px;
+  }
+  .note-ask-agent-mark {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
+  .note-ask-agent-chevron {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    transform: rotate(90deg);
+  }
+  .note-ask-agent-chevron--hidden {
+    visibility: hidden;
+  }
   .note-ask-model[data-mode] {
     flex: none;
   }
@@ -3714,20 +3743,37 @@
     text-overflow: ellipsis;
   }
   .note-ask-model--button {
-    &:hover:not(:disabled),
+    &:hover:not(:disabled, [aria-disabled="true"]),
     &[aria-expanded="true"] {
       background: var(--color-hover);
       color: var(--color-ink);
     }
-    &:disabled {
+    &:disabled,
+    &[aria-disabled="true"] {
       color: var(--color-ink-placeholder);
       cursor: default;
+    }
+  }
+  @container note-ask-input (width < 380px) {
+    .note-ask-input-about--working ~ .note-ask-agent {
+      display: none;
     }
   }
   /* Where the model's name would leave the Note's chip no room, the chevron alone; its label names
      the model. The width is the box's, its rows' padding included. */
   @container note-ask-input (width < 300px) {
     .note-ask-model-name {
+      display: none;
+    }
+    .note-ask-agent--plain {
+      min-width: 26px;
+      & .note-ask-model-name {
+        display: inline-block;
+        width: 0;
+        overflow: hidden;
+      }
+    }
+    .note-ask-agent-chevron--hidden {
       display: none;
     }
   }
