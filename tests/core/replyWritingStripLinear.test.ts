@@ -535,4 +535,110 @@ describe("stripWrittenSegments linear work bound and prefix-shape parity (#4392)
       expect(fastOut, `${tc.name} (vs reference)`).toBe(refOut);
     }
   });
+
+  // protects=removing many writings or said parts in one reply scales linearly (200 vs 2,000) in character comparisons and keeps exact splice parity with the reference implementation; fails_when=scanning or splicing grows quadratically with the number of writings or said parts
+  it("scales linearly across 200 and 2,000 writings, said parts, and alternating parts with reference splice parity", () => {
+    const buildWritings = (count: number) => {
+      const segments: ReplySegment[] = [];
+      const lines: string[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const w = `Written paragraph ${i} with enough words for the harbour brief.`;
+        segments.push({ kind: "writing", text: w, parts: [{ text: w }] });
+        lines.push(w);
+      }
+      segments.push({ kind: "prose", text: "Done." });
+      lines.push("Done.");
+      return { raw: lines.join("\n\n"), segments };
+    };
+
+    const buildSaid = (count: number) => {
+      const segments: ReplySegment[] = [];
+      const lines: string[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const p = `Said part ${i} explaining the ferry schedule.`;
+        segments.push({ kind: "prose", text: p });
+        lines.push(p);
+      }
+      const w = "Final written section.";
+      segments.push({ kind: "writing", text: w, parts: [{ text: w }] });
+      lines.push(w);
+      return { raw: lines.join("\n\n"), segments };
+    };
+
+    const buildAlternating = (count: number) => {
+      const segments: ReplySegment[] = [];
+      const lines: string[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const p = `Said ${i}.`;
+        const w = `Written ${i} paragraph text.`;
+        segments.push(
+          { kind: "prose", text: p },
+          { kind: "writing", text: w, parts: [{ text: w }] },
+        );
+        lines.push(p, w);
+      }
+      return { raw: lines.join("\n\n"), segments };
+    };
+
+    const measure = (raw: string, segments: ReplySegment[]) => {
+      const stats: StripWorkStats = { comparisons: 0 };
+      const out = stripWrittenSegments(raw, segments, stats);
+      return { out, comparisons: stats.comparisons, rawLen: raw.length };
+    };
+
+    const w200 = buildWritings(200);
+    const w2000 = buildWritings(2_000);
+    const wSmall = measure(w200.raw, w200.segments);
+    const wLarge = measure(w2000.raw, w2000.segments);
+    expect(wSmall.out).toBe("Done.");
+    expect(wLarge.out).toBe("Done.");
+    expect(wLarge.comparisons).toBeLessThanOrEqual(4 * wLarge.rawLen);
+    expect(wLarge.comparisons / Math.max(1, wSmall.comparisons)).toBeLessThanOrEqual(15);
+
+    const s200 = buildSaid(200);
+    const s2000 = buildSaid(2_000);
+    const sSmall = measure(s200.raw, s200.segments);
+    const sLarge = measure(s2000.raw, s2000.segments);
+    expect(sLarge.out).not.toContain("Final written section.");
+    expect(sLarge.out).toContain("Said part 199 explaining the ferry schedule.");
+    expect(sLarge.comparisons).toBeLessThanOrEqual(4 * sLarge.rawLen);
+    expect(sLarge.comparisons / Math.max(1, sSmall.comparisons)).toBeLessThanOrEqual(15);
+
+    const a200 = buildAlternating(200);
+    const a2000 = buildAlternating(2_000);
+    const aSmall = measure(a200.raw, a200.segments);
+    const aLarge = measure(a2000.raw, a2000.segments);
+    expect(aLarge.out).not.toContain("Written 0 paragraph text.");
+    expect(aLarge.out).toContain("Said 1999.");
+    expect(aLarge.comparisons).toBeLessThanOrEqual(4 * aLarge.rawLen);
+    expect(aLarge.comparisons / Math.max(1, aSmall.comparisons)).toBeLessThanOrEqual(15);
+
+    // Multi-removal separator parity across mixed newline/space boundaries against the reference.
+    const seps = ["", " ", "\n", "\n\n", "\n\n\n", " \n ", " \n", "\n "];
+    for (const sepA of seps) {
+      for (const sepB of seps) {
+        const reply = `Start.${sepA}WriteOne.${sepB}WriteTwo.${sepA}Middle.${sepB}WriteThree.${sepA}End.`;
+        const segments: ReplySegment[] = [
+          { kind: "prose", text: "Start." },
+          { kind: "writing", text: "WriteOne.", parts: [{ text: "WriteOne." }] },
+          { kind: "writing", text: "WriteTwo.", parts: [{ text: "WriteTwo." }] },
+          { kind: "prose", text: "Middle." },
+          { kind: "writing", text: "WriteThree.", parts: [{ text: "WriteThree." }] },
+          { kind: "prose", text: "End." },
+        ];
+        expect(stripWrittenSegments(reply, segments)).toBe(
+          referenceStripWrittenSegments(reply, segments),
+        );
+        const leadingRemoved = `${sepA}WriteOne.${sepB}WriteTwo.${sepA}End.${sepB}`;
+        const leadingSegments: ReplySegment[] = [
+          { kind: "writing", text: "WriteOne.", parts: [{ text: "WriteOne." }] },
+          { kind: "writing", text: "WriteTwo.", parts: [{ text: "WriteTwo." }] },
+          { kind: "prose", text: "End." },
+        ];
+        expect(stripWrittenSegments(leadingRemoved, leadingSegments)).toBe(
+          referenceStripWrittenSegments(leadingRemoved, leadingSegments),
+        );
+      }
+    }
+  });
 });

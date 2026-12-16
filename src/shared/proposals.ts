@@ -36,6 +36,11 @@ import {
 import { originOf, restoreOrigins } from "./blockOrigins";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
+import {
+  removeRejectedElement,
+  resolveProposalText,
+  type StagedClockRanges,
+} from "./proposalRollback";
 import { setTextOrigin } from "./textOrigins";
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
@@ -545,9 +550,10 @@ export function resolveProposals(
   picked: (proposal: ProposalRef) => boolean,
   outcome: "accept" | "reject",
   within?: ReadonlySet<string>,
+  staged?: StagedClockRanges,
 ): ResolvedProposal[] {
   return keepingTablesDecidable(blocks, () =>
-    resolveExactly(blocks, decidedWith(blocks, picked, outcome), outcome, within),
+    resolveExactly(blocks, decidedWith(blocks, picked, outcome), outcome, within, staged),
   );
 }
 
@@ -557,6 +563,7 @@ function resolveExactly(
   picked: (proposal: ProposalRef) => boolean,
   outcome: "accept" | "reject",
   within?: ReadonlySet<string>,
+  staged?: StagedClockRanges,
 ): ResolvedProposal[] {
   const stale = outcome === "accept" ? outOfDateProposals(blocks) : new Set<string>();
   const wanted = (proposal: ProposalRef) => picked(proposal) && !stale.has(proposal.id);
@@ -588,36 +595,17 @@ function resolveExactly(
   const narrowed = new Set<Y.XmlElement>();
   /** List items a decision took a Block out of, which may no longer start with their own paragraph. */
   const items = new Set<Y.XmlElement>();
-  const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) => {
-    const edits: { at: number; length: number; cleared: Record<string, null>; gone: boolean }[] =
-      [];
-    let at = 0;
-    for (const run of text.toDelta() as Run[]) {
-      const length = typeof run.insert === "string" ? run.insert.length : 1;
-      const edit = { at, length, cleared: {} as Record<string, null>, gone: false };
-      for (const [key, value] of Object.entries(run.attributes ?? {})) {
-        const mark = keyedMarkOf(key);
-        if (mark !== PROPOSAL_INSERT_MARK && mark !== PROPOSAL_DELETE_MARK) continue;
-        const ref = readProposalRef(value);
-        if (!ref || !wanted(ref)) continue;
-        const keep = (mark === PROPOSAL_INSERT_MARK) === (outcome === "accept");
-        if (keep) edit.cleared[key] = null;
-        else edit.gone = true;
-        note(ref, keep && mark === PROPOSAL_INSERT_MARK ? length : 0, owner);
-        rejected(ref.request, top);
-      }
-      if (edit.gone || Object.keys(edit.cleared).length > 0) edits.push(edit);
-      at += length;
-    }
-    if (edits.some((edit) => edit.gone) && text.parent instanceof Y.XmlElement) {
-      narrowed.add(text.parent);
-    }
-    // From the end, so each edit's place is still where it was read.
-    for (const edit of edits.reverse()) {
-      if (edit.gone) text.delete(edit.at, edit.length);
-      else text.format(edit.at, edit.length, edit.cleared);
-    }
-  };
+  const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>
+    resolveProposalText(
+      text,
+      outcome,
+      wanted,
+      readProposalRef,
+      staged,
+      (ref, chars) => note(ref, chars, owner),
+      (request) => rejected(request, top),
+      narrowed,
+    );
 
   const visit = (
     parent: Y.XmlFragment | Y.XmlElement,
@@ -644,13 +632,23 @@ function resolveExactly(
         note(attribute, written ? textLength(child) : 0, own);
         rejected(attribute.request, top);
         if (!keep) {
-          if (parent === blocks) {
-            removedAt.set(attribute.request, index);
-            removedFrom.set(attribute.request, answerOf(child));
-          }
-          parent.delete(index, 1);
-          if (parent instanceof Y.XmlElement) narrowed.add(parent);
-          if (parent instanceof Y.XmlElement && LIST_ITEMS.has(parent.nodeName)) items.add(parent);
+          removeRejectedElement({
+            parent,
+            index,
+            child,
+            blocks,
+            attribute,
+            outcome,
+            staged,
+            wanted,
+            readRef: readProposalRef,
+            revisedIds: (request) => revisedBlockIds(blocks, request),
+            answerOf,
+            removedAt,
+            removedFrom,
+            narrowed,
+            items,
+          });
           continue;
         }
         child.removeAttribute(PROPOSAL_ATTRIBUTE);
@@ -697,7 +695,6 @@ function resolveExactly(
   return order.reverse().map((id) => resolved.get(id) as ResolvedProposal);
 }
 
-const LIST_ITEMS: ReadonlySet<string> = new Set(["listItem", "taskItem"]);
 const LISTS: ReadonlySet<string> = new Set(["bulletList", "orderedList", "taskList"]);
 
 /**
