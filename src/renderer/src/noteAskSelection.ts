@@ -7,6 +7,10 @@ import { translate } from "../../shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { NODE_CHARACTER } from "../../shared/proposals";
 
+/** Whether typed words or a selected quote exceeds `MAX_NOTE_ASK_CHARS` (#822). */
+export const isNoteAskOverLimit = (typed: string, quote = ""): boolean =>
+  typed.length > MAX_NOTE_ASK_CHARS || quote.length > MAX_NOTE_ASK_CHARS;
+
 /** Reports `error.agent.selectionTooLong` and returns true when a selection exceeds `MAX_NOTE_ASK_CHARS` (#822). */
 export function refuseLongSelection(
   text: string,

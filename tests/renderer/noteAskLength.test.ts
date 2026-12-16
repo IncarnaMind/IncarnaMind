@@ -7,7 +7,9 @@
  *   uncaught window errors.
  */
 import { Editor, getSchema } from "@tiptap/core";
+import Collaboration from "@tiptap/extension-collaboration";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
 import { DOMParser } from "linkedom";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -15,14 +17,19 @@ import * as Y from "yjs";
 import {
   type AgentPairing,
   ALL_SHARED_ID,
+  MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
   type NoteRequestInput,
   type NoteRequestStart,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
 import { InvalidInputError } from "../../src/core/errors";
 import { errorForWindow } from "../../src/shared/errorWording";
 import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
+import { recordProposalRequest, targetHash } from "../../src/shared/proposals";
 import { writeVerification } from "../../src/shared/verification";
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
@@ -141,7 +148,11 @@ const { sendCardFollowUp, useCardFollowUps } = await import(
 );
 const { meetingWriteNotesRequest } = await import("../../src/renderer/src/writeMeetingNotes");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
-const { ClaimChecks } = await import("../../src/renderer/src/editor/claimChecks");
+const { ClaimChecks, shownClaims } = await import("../../src/renderer/src/editor/claimChecks");
+const { ProposalReview, resolveInEditor } = await import(
+  "../../src/renderer/src/editor/proposalReview"
+);
+const { askedSentences, keepAsView } = await import("../../src/renderer/src/unsupportedFixes");
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
 
 const noteAskPath = "../../src/renderer/src/components/noteAsk/NoteAsk.tsx";
@@ -1029,25 +1040,25 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
       "en",
       "opened",
       "Ask Claude Code to fix 132",
-      "Opened Claude Code with the first 30 of 132 sentences. Send it there, then ask again for the rest once you have accepted or dismissed its changes.",
+      "Opened Claude Code with the first 30 of 132 sentences. Send it there, then ask again for the rest once you have accepted its changes or kept those sentences as written.",
     ],
     [
       "en",
       "copy",
       "Ask Claude Code to fix 132",
-      "Copied the first 30 of 132 sentences. Paste it into Claude Code, then ask again for the rest once you have accepted or dismissed its changes.",
+      "Copied the first 30 of 132 sentences. Paste it into Claude Code, then ask again for the rest once you have accepted its changes or kept those sentences as written.",
     ],
     [
       "zh-CN",
       "opened",
       "交给 Claude Code 修改这 132 句",
-      "已打开 Claude Code，先填入 132 句里的前 30 句。在那里发送，接受或拒绝修改后，再请求处理其余句子。",
+      "已打开 Claude Code，先填入 132 句里的前 30 句。在那里发送，接受修订或保留原句后，再请求处理其余句子。",
     ],
     [
       "zh-CN",
       "copy",
       "交给 Claude Code 修改这 132 句",
-      "已复制 132 句里的前 30 句。粘贴到 Claude Code 中发送，接受或拒绝修改后，再请求处理其余句子。",
+      "已复制 132 句里的前 30 句。粘贴到 Claude Code 中发送，接受修订或保留原句后，再请求处理其余句子。",
     ],
   ] as const)(
     "tells the User 30 of 132 were sent when askInNote falls back to link (%s, %s)",
@@ -1112,10 +1123,67 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
     },
   );
 
-  // protects=partial link fallback progresses 1-30, 31-60, 61-75 (plain notice on the final batch) as each batch stops being flagged, and pins that re-asking while 1-30 are still flagged resends 1-30 so wording and behaviour stay aligned (#822); fails_when=the next batch misses 31-60, the final batch still shows the partial notice, or unresolved behaviour drifts from the notice
-  test("link fallback resends 1-30 while still flagged, then advances to 31-60 and 61-75 with plain notice once resolved", async () => {
+  // protects=real User commands (Accept change and Keep as written) settle flagged sentences so partial link fallback advances 1-30 -> 31-60 -> 61-75 (plain notice on final batch), while waiting Proposals and Reject change leave sentences flagged so re-asking resends 1-30 (#822); fails_when=Reject change clears a flag, Accept change or Keep as written fails to advance, or the final batch still shows the partial notice
+  test("link fallback resends 1-30 while waiting or rejected, then advances to 31-60 and 61-75 via Accept change and Keep as written", async () => {
     setLanguage("en");
-    const editor = editorWithFlaggedSentences(75);
+    const ydoc = new Y.Doc();
+    const schemaEditor = new Editor({
+      element: null,
+      extensions: [...noteExtensions(), ClaimChecks],
+    });
+    const makeClaimAttrs = (idx: number, sentence: string) => ({
+      id: `chk-${idx}`,
+      request: `req-${idx}`,
+      action: "check-against-documents",
+      state: "contradicted",
+      reason: null,
+      detail: null,
+      text: sentence,
+      evidence: null,
+      says: "Source differs.",
+      calculation: null,
+      scope: { folderId: null, widened: false },
+      versions: [],
+      excluded: [],
+      checkedAt: "2026-12-15T00:00:00.000Z",
+    });
+    const makeFlaggedParagraph = (idx: number) => {
+      const sentence = `Flagged sentence ${idx} with a revenue discrepancy.`;
+      return {
+        type: "paragraph",
+        attrs: { id: `p-${idx}` },
+        content: [
+          {
+            type: "text",
+            text: sentence,
+            marks: [{ type: "claimCheck", attrs: makeClaimAttrs(idx, sentence) }],
+          },
+        ],
+      };
+    };
+    const writeContent = (nodes: Record<string, unknown>[]) => {
+      const fragment = ydoc.getXmlFragment(MIND_CONTENT_FIELD);
+      ydoc.transact(() => {
+        if (fragment.length > 0) fragment.delete(0, fragment.length);
+        prosemirrorToYXmlFragment(
+          schemaEditor.schema.nodeFromJSON({ type: "doc", content: nodes }),
+          fragment,
+        );
+      });
+    };
+    writeContent(Array.from({ length: 75 }, (_, i) => makeFlaggedParagraph(i + 1)));
+
+    const editor = new Editor({
+      element: document.createElement("div"),
+      extensions: [
+        ...noteExtensions(),
+        Collaboration.configure({ document: ydoc, field: MIND_CONTENT_FIELD }),
+        ClaimChecks,
+        ProposalReview,
+      ],
+    });
+    editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+
     bridge.askInNote.mockImplementation(async (input: NoteRequestInput) => {
       bridge.asked.push(input);
       return { kind: "link" };
@@ -1133,23 +1201,6 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
         disabled: false,
         onAsked: () => undefined,
       });
-    };
-
-    const resolveRange = (firstIndex: number, lastIndex: number) => {
-      const markType = editor.state.schema.marks.claimCheck;
-      expect(markType).toBeDefined();
-      const tr = editor.state.tr;
-      editor.state.doc.descendants((node, pos) => {
-        if (!node.isText) return;
-        for (const mark of node.marks) {
-          if (mark.type !== markType) continue;
-          const num = Number(String(mark.attrs.id ?? "").replace(/^chk-/, ""));
-          if (num >= firstIndex && num <= lastIndex) {
-            tr.removeMark(pos, pos + node.nodeSize, mark);
-          }
-        }
-      });
-      editor.view.dispatch(tr);
     };
 
     const sentCheckIdsOf = (callIdx: number) => {
@@ -1178,17 +1229,98 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
       expect(sentCheckIdsOf(0)).toHaveLength(30);
       expect(useNotices.getState().confirmation?.message).toBe("agents.ask.openedPartialFix");
 
-      // 2. Second click while 1-30 remain flagged resends 1-30 with partial notice (pins current behaviour).
+      // 2. Second click while 1-30 remain flagged resends 1-30 with the partial notice.
       await clickButton();
       expect(sentCheckIdsOf(1)[0]).toBe("chk-1");
       expect(sentCheckIdsOf(1).at(-1)).toBe("chk-30");
       expect(sentCheckIdsOf(1)).toHaveLength(30);
       expect(useNotices.getState().confirmation?.message).toBe("agents.ask.openedPartialFix");
 
-      // 3. After 1-30 are accepted or dismissed, the next click sends 31-60 with partial notice (30 of 45).
+      // 3. The AI proposes fixes for sentences 1-30 (inline diff on 1, whole-block replacement on 2-30).
       await act(async () => {
-        resolveRange(1, 30);
+        const withProposals: Record<string, unknown>[] = [];
+        for (let idx = 1; idx <= 75; idx++) {
+          const sentence = `Flagged sentence ${idx} with a revenue discrepancy.`;
+          if (idx === 1) {
+            const ref = { id: "prop-1", request: "fix-req-1", target: targetHash(sentence) };
+            withProposals.push({
+              type: "paragraph",
+              attrs: { id: "p-1" },
+              content: [
+                {
+                  type: "text",
+                  text: sentence,
+                  marks: [
+                    { type: "claimCheck", attrs: makeClaimAttrs(1, sentence) },
+                    { type: PROPOSAL_DELETE_MARK, attrs: ref },
+                  ],
+                },
+                {
+                  type: "text",
+                  text: "Corrected sentence 1 matching the source.",
+                  marks: [{ type: PROPOSAL_INSERT_MARK, attrs: ref }],
+                },
+              ],
+            });
+          } else if (idx <= 30) {
+            const ref = {
+              id: `prop-${idx}`,
+              request: "fix-req-1",
+              target: targetHash(sentence),
+            };
+            withProposals.push({
+              type: "paragraph",
+              attrs: { id: `p-${idx}`, [PROPOSAL_ATTRIBUTE]: { ...ref, kind: "delete" } },
+              content: [
+                {
+                  type: "text",
+                  text: sentence,
+                  marks: [{ type: "claimCheck", attrs: makeClaimAttrs(idx, sentence) }],
+                },
+              ],
+            });
+            withProposals.push({
+              type: "paragraph",
+              attrs: { id: `p-${idx}-new`, [PROPOSAL_ATTRIBUTE]: { ...ref, kind: "insert" } },
+              content: [{ type: "text", text: `Corrected sentence ${idx} matching the source.` }],
+            });
+          } else {
+            withProposals.push(makeFlaggedParagraph(idx));
+          }
+        }
+        writeContent(withProposals);
+        recordProposalRequest(ydoc, "fix-req-1", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "pair-1",
+          createdAt: "2026-12-15T00:00:00.000Z",
+        });
       });
+
+      // Unaccepted whole-block Proposals (2-30) still stay flagged until accepted.
+      expect(askedSentences(editor)[0]?.checkId).toBe("chk-2");
+
+      // Reject change on sentence 1 leaves chk-1 flagged; Keep as written settles chk-1;
+      // Accept change on waiting Proposals 2-30 settles chk-2..chk-30.
+      await act(async () => {
+        expect(resolveInEditor(editor, new Set(["prop-1"]), "reject")).toHaveLength(1);
+      });
+      expect(askedSentences(editor)[0]?.checkId).toBe("chk-1");
+
+      await act(async () => {
+        const claim1 = shownClaims(editor.state).find((each) => each.check.id === "chk-1");
+        expect(claim1).toBeDefined();
+        if (claim1) keepAsView(editor, claim1);
+      });
+      expect(askedSentences(editor).some((each) => each.checkId === "chk-1")).toBe(false);
+
+      await act(async () => {
+        expect(resolveInEditor(editor, "all", "accept")).toHaveLength(29);
+      });
+      expect(askedSentences(editor)).toHaveLength(45);
+      expect(askedSentences(editor)[0]?.checkId).toBe("chk-31");
+
+      // 4. Next click sends 31-60 with partial notice (30 of 45).
       await clickButton();
       expect(sentCheckIdsOf(2)[0]).toBe("chk-31");
       expect(sentCheckIdsOf(2).at(-1)).toBe("chk-60");
@@ -1196,9 +1328,13 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
       expect(useNotices.getState().confirmation?.message).toBe("agents.ask.openedPartialFix");
       expect(useNotices.getState().confirmation?.params).toMatchObject({ sent: "30", total: "45" });
 
-      // 4. After 31-60 are accepted or dismissed, the final click sends 61-75 (15) with the plain notice.
+      // 5. Keep as written on 31-60 settles them; final click sends 61-75 (15) with the plain notice.
       await act(async () => {
-        resolveRange(31, 60);
+        for (let idx = 31; idx <= 60; idx++) {
+          const claim = shownClaims(editor.state).find((each) => each.check.id === `chk-${idx}`);
+          expect(claim).toBeDefined();
+          if (claim) keepAsView(editor, claim);
+        }
       });
       await clickButton();
       expect(sentCheckIdsOf(3)[0]).toBe("chk-61");
@@ -1208,6 +1344,8 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
     } finally {
       await mounted.unmount();
       editor.destroy();
+      schemaEditor.destroy();
+      ydoc.destroy();
     }
   });
 });
