@@ -6,6 +6,7 @@ import {
   type NoteEntry,
 } from "./conversationFilesAssemble";
 import {
+  CONVERSATION_INDEX_FILE,
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileLookup,
   DEFAULT_MAX_DIR_CHARS,
@@ -13,6 +14,7 @@ import {
   foldFileKey,
   sanitizeFileSegment,
 } from "./conversationFilesFormat";
+import type { ConversationFolderListing } from "./conversationFilesIndex";
 import {
   claimUniqueName,
   type FolderDirMeta,
@@ -89,6 +91,8 @@ export interface ConversationFilePlan {
   readonly entries: readonly ConversationFileEntry[];
   readonly indexText: string;
   renderIndex(sizes?: ReadonlyMap<string, number>): string;
+  /** Each Folder's own INDEX.txt when the full list is too long for one (#4392). */
+  readonly listings: readonly ConversationFolderListing[];
   readonly byPath: ReadonlyMap<string, ConversationFileLookup>;
   readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
   /**
@@ -128,7 +132,8 @@ export function planConversationFiles(input: {
     const key = foldFileKey(dir);
     let set = takenByDir.get(key);
     if (!set) {
-      set = new Set<string>();
+      // Kept free in every folder so a Folder's own INDEX.txt never takes a Document's name.
+      set = new Set<string>([foldFileKey(CONVERSATION_INDEX_FILE)]);
       takenByDir.set(key, set);
     }
     return set;
@@ -192,6 +197,7 @@ export function planConversationFiles(input: {
       size: doc.size,
       relPath,
       fullRelPath,
+      dir,
     };
     docEntries.push(entry);
   }
@@ -223,6 +229,7 @@ export function planConversationFiles(input: {
       kind: doc.kind,
       id: doc.id,
       folderLabel: labelOfFolder(doc.folderId),
+      dir: dirOfFolder(doc.folderId),
       reason: doc.reason,
     }))
     .sort(

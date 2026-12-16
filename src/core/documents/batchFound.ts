@@ -4,11 +4,11 @@
  * each batch in one SQLite transaction instead of issuing thousands of individual autocommit
  * flushes during a large Linked folder scan.
  */
-import { basename } from "node:path";
+import { basename, dirname, sep } from "node:path";
 import type { DocumentKind } from "../api";
 import type { Database } from "../storage";
 import { markArrived } from "../tags/held";
-import { type FileIdentity, isGone, isInside } from "./files";
+import { type FileIdentity, isGone } from "./files";
 
 export const FRESH_BATCH_SIZE = 25;
 const PREPARE_CONCURRENCY = 8;
@@ -32,11 +32,38 @@ export function repeatedNames(paths: Iterable<string>): Set<string> {
   return repeated;
 }
 
+const pathKey = (path: string): string => {
+  let trimmed = path;
+  while (trimmed.length > 1 && trimmed.endsWith(sep) && dirname(trimmed) !== trimmed) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return trimmed;
+};
+
 /** The paths not inside another of them. */
 export function topmost(paths: string[]): string[] {
   const sorted = [...new Set(paths)].sort((a, b) => a.length - b.length);
+  const keptKeys = new Set<string>();
   const kept: string[] = [];
-  for (const path of sorted) if (!kept.some((each) => isInside(each, path))) kept.push(path);
+  for (const path of sorted) {
+    const key = pathKey(path);
+    if (keptKeys.has(key)) continue;
+    let covered = false;
+    let cur = key;
+    for (;;) {
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      if (keptKeys.has(parent)) {
+        covered = true;
+        break;
+      }
+      cur = parent;
+    }
+    if (!covered) {
+      keptKeys.add(key);
+      kept.push(path);
+    }
+  }
   return kept;
 }
 

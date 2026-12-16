@@ -54,7 +54,9 @@ export function plan(changed, { all = false } = {}) {
   const known = durations();
   const seconds = specs.reduce((sum, spec) => sum + secondsOf(spec, known), 0);
   const count =
-    specs.length === 0 ? 0 : Math.min(MOST_SHARDS, Math.ceil(seconds / SECONDS_A_SHARD));
+    specs.length === 0
+      ? 0
+      : Math.min(MOST_SHARDS, specs.length, Math.max(1, Math.ceil(seconds / SECONDS_A_SHARD)));
   return { specs, count };
 }
 
@@ -66,7 +68,11 @@ export function shard(specs, current, total) {
     .sort((a, b) => b.seconds - a.seconds || a.spec.localeCompare(b.spec));
   const shards = Array.from({ length: total }, () => ({ seconds: 0, specs: [] }));
   for (const { spec, seconds } of timed) {
-    const lightest = shards.reduce((a, b) => (b.seconds < a.seconds ? b : a));
+    const lightest = shards.reduce((a, b) => {
+      if (a.specs.length === 0 && b.specs.length > 0) return a;
+      if (b.specs.length === 0 && a.specs.length > 0) return b;
+      return b.seconds < a.seconds ? b : a;
+    });
     lightest.seconds += seconds;
     lightest.specs.push(spec);
   }

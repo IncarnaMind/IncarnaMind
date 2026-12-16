@@ -72,7 +72,8 @@ export async function filesUnder(root: string, dir: string): Promise<Map<string,
       try {
         out.set(relative(root, path).split(sep).join("/"), await readFile(path, "utf8"));
       } catch (error) {
-        // The store writes its record through a temporary file it renames at once.
+        // The store writes its record through a temporary file it renames at once, and clears a
+        // folder whole while it is read.
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }

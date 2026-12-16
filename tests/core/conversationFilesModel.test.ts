@@ -43,6 +43,22 @@ const TAKING_AWAY: Op[] = [
   { k: "ask", note: 0, prog: 0, fresh: false },
 ];
 
+/** Enough Documents for the index to be split by Folder, then changes to them (#4392). */
+const SPLIT: Op[] = [
+  { k: "bulk", folder: 0 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "addDoc", folder: 0, name: 6 },
+  { k: "share", how: 1 },
+  { k: "bulk", folder: 1 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "deleteDoc", doc: 3 },
+  { k: "moveDoc", doc: 5, folder: 2 },
+  { k: "rename", doc: 7, name: 6 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "restart" },
+  { k: "ask", note: 1, prog: 0, fresh: true },
+];
+
 const count = Number(process.env.CONVERSATION_FILES_MODEL_SEQUENCES ?? 2);
 const length = Number(process.env.CONVERSATION_FILES_MODEL_LENGTH ?? 24);
 const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4392);
@@ -57,6 +73,14 @@ describe("conversation files keep exactly what the program may read (#4392)", ()
     expect([...result.outcomes.keys()].filter((what) => what.startsWith("during "))).toHaveLength(
       5,
     );
+  }, 120_000);
+
+  it("keeps each Folder's own INDEX.txt true once the index is split", async () => {
+    await buildAgentShim();
+    const result = await runSequence(SPLIT);
+    expect(result.error).toBeNull();
+    expect(result.violations).toEqual([]);
+    expect(result.outcomes.get("split index")).toBe(4);
   }, 120_000);
 
   it(

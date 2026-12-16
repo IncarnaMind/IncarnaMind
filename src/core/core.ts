@@ -7608,7 +7608,11 @@ export function createCore(adapters: CoreAdapters): Core {
       libraryVersion: userLibraryVersion,
       citing,
       citeFile: (path, quote, agent, reaches) => fileCiting.cite(path, quote, agent, reaches),
-      citedOutside: (documentId) => (documents.getMany([documentId])[0]?.citedBy ?? null) !== null,
+      citedOutside: (documentId) =>
+        db.get(
+          "SELECT 1 FROM documents WHERE id = ? AND deleted_at IS NULL AND cited_by IS NOT NULL",
+          [documentId],
+        ) !== undefined,
       citedFiles: () => documents.citedFiles(),
       notCited: (passageId) => documents.citationSource(passageId)?.notCited ?? false,
       recheck: (input) => recheckCitation(documents, input),
@@ -8327,25 +8331,29 @@ export function createCore(adapters: CoreAdapters): Core {
     folderDocuments: (pairingId, folderIds, mindId) =>
       agents.folderDocuments(pairingId, folderIds, mindId, { hosted: true }),
   });
-  const { conversationFiles, conversationFilesClear, nowMs } = createCoreConversationFiles({
-    adapters,
-    db,
-    agents,
-    mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
-    askScope: resolveAskScope,
-    library,
-    documents,
-    minds,
-    mindMarkdown: agentMarkdown,
-    activeConversationIds: () => ownAiConversations.activeConversationIds(),
-    mayHoldFiles: (pairingId) =>
-      !embedding.localOnly() &&
-      agents
-        .settings()
-        .pairings.some((p) => p.id === pairingId && consent.allows("hosted-agents", serviceOf(p))),
-    lifetime: lifetime.signal,
-    events,
-  });
+  const { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs } =
+    createCoreConversationFiles({
+      adapters,
+      db,
+      agents,
+      mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+      askScope: resolveAskScope,
+      library,
+      documents,
+      minds,
+      mindMarkdown: agentMarkdown,
+      activeConversationIds: () => ownAiConversations.activeConversationIds(),
+      mayHoldFiles: (pairingId) =>
+        !embedding.localOnly() &&
+        agents
+          .settings()
+          .pairings.some(
+            (p) => p.id === pairingId && consent.allows("hosted-agents", serviceOf(p)),
+          ),
+      onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
+      lifetime: lifetime.signal,
+      events,
+    });
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     ...(conversationFiles && { conversationFiles }),
@@ -8536,13 +8544,15 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   const convFilesLifecycle = wireCoreConversationFilesLifecycle({
     enabled: conversationFilesClear !== undefined,
+    clearOnDataFlows: conversationFiles !== undefined,
     ownAiConversations,
     agents,
     consent,
     serviceOf,
     store: adapters.conversationFilesStore,
     nowMs,
-    forgetPlan: (id) => conversationFiles?.forgetPlan(id),
+    conversationFiles,
+    onClearLeftBehind: reportClearLeftBehind,
     lifetime: lifetime.signal,
     log: adapters.log,
   });

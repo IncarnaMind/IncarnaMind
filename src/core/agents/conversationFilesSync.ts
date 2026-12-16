@@ -1,13 +1,11 @@
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
 import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
-import type {
-  ConversationFileSyncItem,
-  ConversationFilesAdapter,
-} from "./conversationFilesAdapter";
+import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
+import { syncItemsOf } from "./conversationFilesAssemble";
+import { clearManySettled } from "./conversationFilesClearMany";
 import { relPathBudgetFor } from "./conversationFilesFormat";
 import { gatherConversationFiles } from "./conversationFilesGather";
-import { clearManySettled } from "./conversationFilesHooks";
 import { createCoreSliceYielder } from "./conversationFilesLayout";
 import {
   CONVERSATION_LIBRARY_DIR,
@@ -188,14 +186,11 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         });
         await maybeYield();
         if (abandoned()) return null;
-        const items: ConversationFileSyncItem[] = plan.entries.map((entry) => ({
-          relPath: entry.relPath,
-          contentKey: entry.contentKey,
-          readContent: () =>
-            entry.kind === "document"
-              ? readDocumentText(entry.documentId)
-              : (noteTexts.get(entry.mindId) ?? ""),
-        }));
+        const items = syncItemsOf(plan, (entry) =>
+          entry.kind === "document"
+            ? readDocumentText(entry.documentId)
+            : (noteTexts.get(entry.mindId) ?? ""),
+        );
         const synced = await deps.store.sync(
           conversationId,
           items,

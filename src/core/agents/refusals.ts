@@ -2,6 +2,7 @@
  * How an outside agent's call is refused (#351): in plain words, in the interface language, for the
  * agent to pass on to the User, with the kind of problem its activity row keeps.
  */
+import type { MessageKey } from "../../shared/i18n";
 import type { AgentProblem } from "../api";
 
 /** Why a call was refused or failed, in the interface language, for the agent to pass on. */
@@ -22,6 +23,10 @@ export class StoppedCall extends AgentRefusedError {
     super("failed", message);
   }
 }
+
+/** What a stopped conversation run's call is told: its Note no longer shared, or the User's Stop. */
+export const stoppedRunKey = (unshared: boolean): MessageKey =>
+  unshared ? "agents.problem.noLongerShared" : "agents.problem.stopped";
 
 /**
  * A refusal of something the call named that the pairing doesn't reach, or that isn't there: the

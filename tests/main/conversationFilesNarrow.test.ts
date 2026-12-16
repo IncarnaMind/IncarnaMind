@@ -12,7 +12,16 @@ afterEach(async () => {
   for (const dir of made.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
-async function laidOut() {
+type Item = Parameters<ReturnType<typeof createConversationFilesStore>["sync"]>[1][number];
+
+const listingOf = (relPath: string, of: string): Item => ({
+  relPath,
+  contentKey: "",
+  readContent: () => "",
+  listing: (sizes) => `${of} ${sizes.get(of)}`,
+});
+
+async function laidOut(listings: Item[] = []) {
   const root = await mkdtemp(join(tmpdir(), "incarnamind-narrow-"));
   made.push(root);
   const folder = join(root, "conversation");
@@ -33,6 +42,7 @@ async function laidOut() {
       item("Alpha/Kept.txt", "kept text"),
       item("Gamma/Walled.txt", "walled text"),
       item("Gamma/Deep/Deleted.txt", "deleted text"),
+      ...listings,
     ],
     "index before",
   );
@@ -50,6 +60,7 @@ describe("removing a conversation's copies that left reach (#4392)", () => {
     await store.remove?.(
       "c1",
       ["Gamma/Walled.txt", "Gamma/Deep/Deleted.txt", "Gamma/Not ours.txt"],
+      [],
       (sizes) => {
         sizesSeen = [...sizes.keys()];
         return "index after";
@@ -83,6 +94,7 @@ describe("removing a conversation's copies that left reach (#4392)", () => {
     await store.remove?.(
       "c1",
       ["Gamma/Walled.txt", "Gamma/Deep/Deleted.txt"],
+      [],
       () => "index after",
       "library",
     );
@@ -95,12 +107,39 @@ describe("removing a conversation's copies that left reach (#4392)", () => {
     expect(await readFile(join(library, "INDEX.txt"), "utf8")).toBe("index after");
   });
 
+  it("drops a Folder's own INDEX.txt with its last copy and rewrites the others", async () => {
+    const { store, folder, library } = await laidOut([
+      listingOf("Alpha/INDEX.txt", "Alpha/Kept.txt"),
+      listingOf("Gamma/INDEX.txt", "Gamma/Walled.txt"),
+    ]);
+    expect(await readFile(join(library, "Gamma", "INDEX.txt"), "utf8")).toBe("Gamma/Walled.txt 11");
+
+    await store.remove?.(
+      "c1",
+      ["Gamma/Walled.txt", "Gamma/Deep/Deleted.txt", "Gamma/INDEX.txt"],
+      [
+        {
+          relPath: "Alpha/INDEX.txt",
+          render: (sizes) => `Alpha again ${sizes.get("Alpha/Kept.txt")}`,
+        },
+      ],
+      () => "index after",
+      "library",
+    );
+
+    expect(existsSync(join(library, "Gamma"))).toBe(false);
+    expect(await readFile(join(library, "Alpha", "INDEX.txt"), "utf8")).toBe("Alpha again 9");
+    const after = JSON.parse(await readFile(join(folder, MANIFEST), "utf8"));
+    expect(Object.keys(after.files).sort()).toEqual(["Alpha/INDEX.txt", "Alpha/Kept.txt"]);
+    expect(after.files["Alpha/INDEX.txt"].size).toBe("Alpha again 9".length);
+  });
+
   it("refuses a folder whose record names another library folder", async () => {
     const { store, folder } = await laidOut();
     const record = JSON.parse(await readFile(join(folder, MANIFEST), "utf8"));
     await writeFile(join(folder, MANIFEST), JSON.stringify({ ...record, libraryDir: "other" }));
     await expect(
-      store.remove?.("c1", ["Gamma/Walled.txt"], () => "index", "library"),
+      store.remove?.("c1", ["Gamma/Walled.txt"], [], () => "index", "library"),
     ).rejects.toThrow();
     expect(existsSync(join(folder, "library", "Gamma", "Walled.txt"))).toBe(true);
   });

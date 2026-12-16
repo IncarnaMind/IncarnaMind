@@ -4,9 +4,9 @@ import type { CoreEventListener, CoreEventName, Unsubscribe } from "../api";
 import type { Database } from "../storage";
 import {
   CONVERSATION_FILES_IDLE_MS,
-  type ConversationFileSyncItem,
   type ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
+import { syncItemsOf } from "./conversationFilesAssemble";
 import type {
   ConversationFilesSync,
   ConversationFilesSyncDeps,
@@ -95,24 +95,27 @@ export function createConversationFilesReachWatch(deps: {
     const next = reach ? saved.plan.narrowed(keep, reach) : kept;
     const renderIndex = (sizes: ReadonlyMap<string, number>) => next.renderIndex(sizes);
     if (source.store.remove) {
-      const keptPaths = new Set(next.entries.map((entry) => entry.relPath));
-      const gone = saved.plan.entries.filter((entry) => !keptPaths.has(entry.relPath));
+      const keptPaths = new Set([
+        ...next.entries.map((entry) => entry.relPath),
+        ...next.listings.map((listing) => listing.relPath),
+      ]);
+      const gone = [...saved.plan.entries, ...saved.plan.listings]
+        .map((each) => each.relPath)
+        .filter((relPath) => !keptPaths.has(relPath));
       await source.store.remove(
         conversationId,
-        gone.map((entry) => entry.relPath),
+        gone,
+        next.listings,
         renderIndex,
         saved.libraryDir,
         saved.usedAt,
       );
     } else {
-      const items: ConversationFileSyncItem[] = next.entries.map((entry) => ({
-        relPath: entry.relPath,
-        contentKey: entry.contentKey,
-        readContent: () =>
-          entry.kind === "document"
-            ? sync.readDocumentText(entry.documentId)
-            : source.readNoteText(entry.mindId, reach?.documentIds ?? new Set()),
-      }));
+      const items = syncItemsOf(next, (entry) =>
+        entry.kind === "document"
+          ? sync.readDocumentText(entry.documentId)
+          : source.readNoteText(entry.mindId, reach?.documentIds ?? new Set()),
+      );
       await source.store.sync(conversationId, items, renderIndex, saved.libraryDir, saved.usedAt);
     }
     sync.replacePlan(conversationId, saved.plan, next);

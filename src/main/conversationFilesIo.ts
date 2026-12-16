@@ -1,6 +1,11 @@
+import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { chmod, lstat, mkdir, open, rm, unlink } from "node:fs/promises";
-import { CONVERSATION_LIBRARY_DIR } from "../core/agents/conversationFilesFormat";
+import { isAbsolute, relative } from "node:path";
+import {
+  CONVERSATION_LIBRARY_DIR,
+  CONVERSATION_LIBRARY_FALLBACK_DIR,
+} from "../core/agents/conversationFilesFormat";
 
 export {
   chooseLibraryDir,
@@ -31,13 +36,43 @@ export interface ManifestEntry {
   mtimeNs: string;
   ctimeNs: string;
   ino: string;
+  sha256?: string;
+  [key: string]: unknown;
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const KNOWN_ENTRY_KEYS = new Set(["contentKey", "size", "mtimeNs", "ctimeNs", "ino", "sha256"]);
+const KNOWN_MANIFEST_KEYS = new Set(["version", "libraryDir", "conversationKey", "index", "files"]);
+const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function unknownFieldsOf(
+  source: Record<string, unknown>,
+  known: ReadonlySet<string>,
+): Record<string, unknown> {
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (known.has(key) || UNSAFE_OBJECT_KEYS.has(key) || value === undefined) continue;
+    extra[key] = value;
+  }
+  return extra;
 }
 
 export interface ManifestData {
   version: 1;
   libraryDir: string;
+  conversationKey?: string;
   index?: ManifestEntry;
   files: Record<string, ManifestEntry>;
+  [key: string]: unknown;
+}
+
+/** Preserves unknown top-level fields from `prev` (e.g. another build's fields) when rewriting a manifest. */
+export function mergeManifest(
+  prev: ManifestData | null | undefined,
+  next: ManifestData,
+): ManifestData {
+  if (!prev) return next;
+  return { ...unknownFieldsOf(prev, KNOWN_MANIFEST_KEYS), ...next };
 }
 
 export const isSafeSingleSegment = (value: string): boolean =>
@@ -47,6 +82,24 @@ export const isSafeSingleSegment = (value: string): boolean =>
   !value.includes("/") &&
   !value.includes("\\") &&
   !value.includes("\0");
+
+const FALLBACK_DIR_PATTERN = new RegExp(`^${CONVERSATION_LIBRARY_FALLBACK_DIR}-\\d+$`);
+
+export const isCandidateMirroredDir = (name: string): boolean =>
+  name === CONVERSATION_LIBRARY_DIR ||
+  name === CONVERSATION_LIBRARY_FALLBACK_DIR ||
+  FALLBACK_DIR_PATTERN.test(name);
+
+export function isStrictlyInside(realParent: string, realChild: string): boolean {
+  const rel = relative(realParent, realChild);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith("../") &&
+    !rel.startsWith("..\\") &&
+    !isAbsolute(rel)
+  );
+}
 
 export const errorCode = (error: unknown): string =>
   error instanceof Error && "code" in error ? String(error.code) : "";
@@ -63,12 +116,15 @@ function parseEntry(raw: unknown): ManifestEntry | null {
   ) {
     return null;
   }
+  const sha256 = typeof r.sha256 === "string" && SHA256_HEX.test(r.sha256) ? r.sha256 : undefined;
   return {
+    ...unknownFieldsOf(r, KNOWN_ENTRY_KEYS),
     contentKey: r.contentKey,
     size: r.size,
     mtimeNs: r.mtimeNs,
     ctimeNs: r.ctimeNs,
     ino: r.ino,
+    ...(sha256 && { sha256 }),
   };
 }
 
@@ -89,17 +145,29 @@ export function parseManifest(raw: string): ManifestData | null {
     const libraryDir =
       rawDir === undefined
         ? CONVERSATION_LIBRARY_DIR
-        : typeof rawDir === "string" && isSafeSingleSegment(rawDir)
+        : typeof rawDir === "string" && isCandidateMirroredDir(rawDir)
           ? rawDir
           : null;
     if (libraryDir === null) return null;
     const files: Record<string, ManifestEntry> = {};
     for (const [key, val] of Object.entries(obj.files as Record<string, unknown>)) {
+      if (UNSAFE_OBJECT_KEYS.has(key)) continue;
       const entry = parseEntry(val);
       if (entry) files[key] = entry;
     }
     const index = parseEntry(obj.index);
-    return { version: 1, libraryDir, ...(index && { index }), files };
+    const conversationKey =
+      typeof obj.conversationKey === "string" && obj.conversationKey !== ""
+        ? obj.conversationKey
+        : undefined;
+    return {
+      ...unknownFieldsOf(obj, KNOWN_MANIFEST_KEYS),
+      version: 1,
+      libraryDir,
+      ...(conversationKey && { conversationKey }),
+      ...(index && { index }),
+      files,
+    };
   } catch {
     return null;
   }
@@ -227,6 +295,7 @@ export async function writeOwnerFile(
       mtimeNs: stat.mtimeNs.toString(),
       ctimeNs: stat.ctimeNs.toString(),
       ino: stat.ino.toString(),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
     };
   } finally {
     await handle.close();

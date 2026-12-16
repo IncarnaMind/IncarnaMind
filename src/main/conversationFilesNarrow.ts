@@ -1,6 +1,10 @@
-import { createHash } from "node:crypto";
 import { lstat, realpath, rmdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type {
+  ConversationFilesAdapter,
+  ConversationFolderListingItem,
+  LaidOutConversationRecord,
+} from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import {
   errorCode,
@@ -10,12 +14,14 @@ import {
   toSafeSegments,
   writeOwnerFile,
 } from "./conversationFilesIo";
+import { sha256 } from "./conversationFilesListings";
 import { isStrictlyInside, verifySyncConversationDir } from "./conversationFilesSafe";
 import {
   type ConversationFilesState,
   manifestReadLimit,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
+import { canonicalFolderKey } from "./conversationFilesVerify";
 
 const UNLINK_BATCH = 64;
 
@@ -38,6 +44,7 @@ export async function removeConversationCopies(params: {
   readonly root: string | null;
   readonly libraryDir: string;
   readonly relPaths: readonly string[];
+  readonly listings: readonly ConversationFolderListingItem[];
   readonly renderIndex: (sizes: ReadonlyMap<string, number>) => string;
   readonly usedAt: number | undefined;
   readonly state: ConversationFilesState;
@@ -103,19 +110,28 @@ export async function removeConversationCopies(params: {
     delete raw.files[rel];
     delete manifest.files[rel];
   }
+  const sizes = new Map<string, number>();
+  for (const [rel, entry] of Object.entries(manifest.files)) sizes.set(rel, entry.size);
+  for (const listing of params.listings) {
+    const full = join(libraryPath, ...toSafeSegments(listing.relPath));
+    if (!(await isInside(dirname(full)))) throw new Error("Mirrored Library folder is not ours.");
+    const text = listing.render(sizes);
+    const entry = await writeOwnerFile(full, text, sha256(text));
+    raw.files[listing.relPath] = entry;
+    manifest.files[listing.relPath] = entry;
+  }
   // A Folder's name stays on disk only while a copy is filed under it.
   for (const dir of [...dirs].sort((a, b) => b.length - a.length)) {
     await rmdir(dir).catch(ignoreGone);
   }
-  const sizes = new Map<string, number>();
   let totalBytes = 0;
-  for (const [rel, entry] of Object.entries(manifest.files)) {
-    sizes.set(rel, entry.size);
-    totalBytes += entry.size;
-  }
+  for (const entry of Object.values(manifest.files)) totalBytes += entry.size;
   const indexText = params.renderIndex(sizes);
-  const indexKey = createHash("sha256").update(indexText, "utf8").digest("hex");
-  raw.index = await writeOwnerFile(join(libraryPath, CONVERSATION_INDEX_FILE), indexText, indexKey);
+  raw.index = await writeOwnerFile(
+    join(libraryPath, CONVERSATION_INDEX_FILE),
+    indexText,
+    sha256(indexText),
+  );
   totalBytes += (raw.index as { size: number }).size;
   await writeOwnerFileAtomic(manifestPath, JSON.stringify(raw));
   await params.state.set(params.key, {
@@ -127,4 +143,52 @@ export async function removeConversationCopies(params: {
       lastUsedAt: params.usedAt ?? recorded?.lastUsedAt,
     }),
   });
+}
+
+type KeyedQueue = <T>(key: string, task: () => Promise<T>) => Promise<T>;
+
+/** The store's `remove`, queued behind the conversation's and its folder's other writes (#4392). */
+export function createCopiesRemover(deps: {
+  readonly generations: ReadonlyMap<string, number>;
+  readonly enqueue: KeyedQueue;
+  readonly enqueueFolder: KeyedQueue;
+  readonly resolveFolder: (key: string) => Promise<string | null>;
+  readonly currentRoot: () => Promise<string | null>;
+  readonly state: ConversationFilesState;
+}): NonNullable<ConversationFilesAdapter["remove"]> {
+  return (key, relPaths, listings, renderIndex, libraryDir, usedAt) => {
+    const genAtCall = deps.generations.get(key) ?? 0;
+    const isStale = () => (deps.generations.get(key) ?? 0) !== genAtCall;
+    return deps.enqueue(key, async () => {
+      if (isStale()) return;
+      const folder = await deps.resolveFolder(key);
+      if (!folder || isStale()) return;
+      await deps.enqueueFolder(await canonicalFolderKey(folder), async () => {
+        if (isStale()) return;
+        const root = await deps.currentRoot();
+        await removeConversationCopies({
+          key,
+          folder,
+          root,
+          libraryDir,
+          relPaths,
+          listings,
+          renderIndex,
+          usedAt,
+          state: deps.state,
+        });
+      });
+    });
+  };
+}
+
+/** Every conversation the record lists, for the pass at the next start (#4392). */
+export async function laidOutRecords(
+  state: ConversationFilesState,
+): Promise<LaidOutConversationRecord[]> {
+  return (await state.all()).map(({ key, entry }) => ({
+    key,
+    ...(entry.lastUsedAt !== undefined && { lastUsedAt: entry.lastUsedAt }),
+    pendingClear: entry.pendingClear === true,
+  }));
 }

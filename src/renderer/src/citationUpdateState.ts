@@ -6,6 +6,23 @@ import { citationSentenceSpan } from "./editor/citationSentence";
 
 const MAX_UNCLIPPED_CONTEXT = 20_000;
 const CLIPPED_CONTEXT = 2_000;
+/** Matches `askedChanges`'s `OPEN_WAIT_MS` (`whenMindEditor` gives up after 10 s), bounding the Update apply wait (#1741). */
+export const TURN_APPLY_WAIT_MS = 10_000;
+
+/** Waits for `work` up to `limitMs` so a hung apply cannot leave a Citation's Update stuck (#1741). */
+export async function waitWithin(work: Promise<void>, limitMs = TURN_APPLY_WAIT_MS): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, limitMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 const tailWholeChars = (text: string, maxUnits: number): string => {
   if (text.length <= maxUnits) return text;

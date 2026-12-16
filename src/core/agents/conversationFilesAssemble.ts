@@ -1,9 +1,7 @@
 /** Builds a conversation's file plan from laid-out entries, and narrows it without renaming (#4392). */
-import {
-  conversationIndexRel,
-  foldFileKey,
-  formatConversationIndex,
-} from "./conversationFilesFormat";
+import type { ConversationFileSyncItem } from "./conversationFilesAdapter";
+import { conversationIndexRel, foldFileKey } from "./conversationFilesFormat";
+import { planConversationIndex } from "./conversationFilesIndex";
 import type {
   ConversationFileEntry,
   ConversationFileLookup,
@@ -16,28 +14,37 @@ export interface UnreadyLine {
   readonly kind: string;
   readonly id: string;
   readonly folderLabel: string;
+  readonly dir: string;
   readonly reason: ConversationFileUnreadyMeta["reason"];
 }
 
-export type DocEntry = Extract<ConversationFileEntry, { kind: "document" }>;
+/** A Document's entry with the folder it is laid out in, which a split index groups by. */
+export type DocEntry = Extract<ConversationFileEntry, { kind: "document" }> & {
+  readonly dir: string;
+};
 export type NoteEntry = Extract<ConversationFileEntry, { kind: "note" }>;
-type PlanLookups = Pick<ConversationFilePlan, "byPath" | "byPathLower">;
+interface PlanLookups {
+  readonly byPath: Map<string, ConversationFileLookup>;
+  readonly byPathLower: Map<string, ConversationFileLookup>;
+}
+
+const register = (lookups: PlanLookups, fullRelPath: string, target: ConversationFileLookup) => {
+  lookups.byPath.set(fullRelPath, target);
+  lookups.byPathLower.set(foldFileKey(fullRelPath), target);
+};
+
+const entryOf = ({ dir: _dir, ...entry }: DocEntry): ConversationFileEntry => entry;
 
 export function lookupsOf(
   libraryDir: string,
   docEntries: readonly DocEntry[],
   noteEntries: readonly NoteEntry[],
 ): PlanLookups {
-  const byPath = new Map<string, ConversationFileLookup>();
-  const byPathLower = new Map<string, ConversationFileLookup>();
-  const register = (fullRelPath: string, target: ConversationFileLookup) => {
-    byPath.set(fullRelPath, target);
-    byPathLower.set(foldFileKey(fullRelPath), target);
-  };
+  const lookups: PlanLookups = { byPath: new Map(), byPathLower: new Map() };
   const indexRel = conversationIndexRel(libraryDir);
-  register(indexRel, { kind: "index", fullRelPath: indexRel });
+  register(lookups, indexRel, { kind: "index", fullRelPath: indexRel });
   for (const doc of docEntries) {
-    register(doc.fullRelPath, {
+    register(lookups, doc.fullRelPath, {
       kind: "document",
       documentId: doc.documentId,
       name: doc.name,
@@ -46,14 +53,14 @@ export function lookupsOf(
     });
   }
   for (const note of noteEntries) {
-    register(note.fullRelPath, {
+    register(lookups, note.fullRelPath, {
       kind: "note",
       mindId: note.mindId,
       title: note.title,
       fullRelPath: note.fullRelPath,
     });
   }
-  return { byPath, byPathLower };
+  return lookups;
 }
 
 export function assemblePlan(input: {
@@ -66,27 +73,28 @@ export function assemblePlan(input: {
   readonly lookups: PlanLookups;
 }): ConversationFilePlan {
   const { libraryDir, docEntries, noteEntries, unready, lookups } = input;
-  const renderIndex = (sizes?: ReadonlyMap<string, number>): string =>
-    formatConversationIndex({
-      nothingShared: input.nothingShared,
-      notSharedCount: input.notSharedCount,
-      documents: sizes
-        ? docEntries.map((doc) => ({ ...doc, size: sizes.get(doc.relPath) ?? doc.size }))
-        : docEntries,
-      notes: sizes
-        ? noteEntries.map((note) => ({ ...note, size: sizes.get(note.relPath) ?? note.size }))
-        : noteEntries,
-      unready,
-    });
+  const index = planConversationIndex({
+    libraryDir,
+    nothingShared: input.nothingShared,
+    notSharedCount: input.notSharedCount,
+    notes: noteEntries,
+    documents: docEntries,
+    unready,
+  });
+  for (const listing of index.listings) {
+    register(lookups, listing.fullRelPath, { kind: "index", fullRelPath: listing.fullRelPath });
+  }
+  const renderIndex = (sizes?: ReadonlyMap<string, number>): string => index.renderIndex(sizes);
   let cachedIndexText: string | undefined;
   return {
     libraryDir,
-    entries: [...docEntries, ...noteEntries],
+    entries: [...docEntries.map(entryOf), ...noteEntries],
     get indexText(): string {
       cachedIndexText ??= renderIndex();
       return cachedIndexText;
     },
     renderIndex,
+    listings: index.listings,
     byPath: lookups.byPath,
     byPathLower: lookups.byPathLower,
     narrowed: (keep, shared) =>
@@ -101,4 +109,24 @@ export function assemblePlan(input: {
         unready: unready.filter((doc) => keep({ documentId: doc.id })),
       }),
   };
+}
+
+/** What the store lays out for a plan: every copy, then each Folder's own INDEX.txt. */
+export function syncItemsOf(
+  plan: ConversationFilePlan,
+  readEntry: (entry: ConversationFileEntry) => string,
+): ConversationFileSyncItem[] {
+  return [
+    ...plan.entries.map((entry) => ({
+      relPath: entry.relPath,
+      contentKey: entry.contentKey,
+      readContent: () => readEntry(entry),
+    })),
+    ...plan.listings.map((listing) => ({
+      relPath: listing.relPath,
+      contentKey: "",
+      readContent: () => listing.render(),
+      listing: (sizes: ReadonlyMap<string, number>) => listing.render(sizes),
+    })),
+  ];
 }

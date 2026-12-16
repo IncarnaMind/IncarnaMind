@@ -1,7 +1,6 @@
 import { isListedMind } from "../../shared/listedMinds";
 import { targetHash } from "../../shared/proposals";
 import type { Mind } from "../api";
-import { utf8BytesOf } from "./conversationFilesFormat";
 import { unreadyReasonOf } from "./conversationFilesLayout";
 import type {
   ConversationFileDocMeta,
@@ -84,7 +83,7 @@ export async function gatherConversationFiles(input: {
       title: mind.title || mind.autoTitle || "Untitled",
       folderId: mind.folderId,
       contentKey: `note:${targetHash(`${mind.title}\n${mind.autoTitle}`)}:${text.length}:${targetHash(text)}`,
-      size: utf8BytesOf(text),
+      size: 0,
     });
   }
   return { documents, unreadyDocuments, notes, noteTexts };
