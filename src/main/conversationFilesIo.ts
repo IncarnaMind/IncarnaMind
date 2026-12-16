@@ -1,7 +1,14 @@
+import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { chmod, lstat, mkdir, open, rm, unlink } from "node:fs/promises";
+import { isAbsolute, relative } from "node:path";
 import type { ConversationFilePathBinding } from "../core/agents/conversationFilesAdapter";
-import { CONVERSATION_LIBRARY_DIR } from "../core/agents/conversationFilesFormat";
+import {
+  CONVERSATION_LIBRARY_DIR,
+  CONVERSATION_LIBRARY_FALLBACK_DIR,
+} from "../core/agents/conversationFilesFormat";
+import { parseManifestBindings } from "../core/agents/conversationFilesPaths";
+import { UNSAFE_OBJECT_KEYS, unknownFieldsOf } from "./conversationFilesStateFormat";
 
 export {
   chooseLibraryDir,
@@ -32,19 +39,39 @@ export interface ManifestEntry {
   mtimeNs: string;
   ctimeNs: string;
   ino: string;
+  sha256?: string;
+  [key: string]: unknown;
 }
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const KNOWN_ENTRY_KEYS = new Set(["contentKey", "size", "mtimeNs", "ctimeNs", "ino", "sha256"]);
+const KNOWN_MANIFEST_KEYS = new Set([
+  "version",
+  "libraryDir",
+  "conversationKey",
+  "index",
+  "files",
+  "bindings",
+]);
 
 export interface ManifestData {
   version: 1;
   libraryDir: string;
+  conversationKey?: string;
   index?: ManifestEntry;
   files: Record<string, ManifestEntry>;
   bindings?: Record<string, ConversationFilePathBinding>;
-  /** Unknown top-level fields preserved across rewrites for forward compatibility (#4392, #4449). */
-  extra?: Record<string, unknown>;
+  [key: string]: unknown;
 }
 
-const KNOWN_MANIFEST_KEYS = new Set(["version", "libraryDir", "index", "files", "bindings"]);
+/** Preserves unknown top-level fields from `prev` (e.g. another build's fields) when rewriting a manifest. */
+export function mergeManifest(
+  prev: ManifestData | null | undefined,
+  next: ManifestData,
+): ManifestData {
+  if (!prev) return next;
+  return { ...unknownFieldsOf(prev, KNOWN_MANIFEST_KEYS), ...next };
+}
 
 export const isSafeSingleSegment = (value: string): boolean =>
   value !== "" &&
@@ -53,6 +80,24 @@ export const isSafeSingleSegment = (value: string): boolean =>
   !value.includes("/") &&
   !value.includes("\\") &&
   !value.includes("\0");
+
+const FALLBACK_DIR_PATTERN = new RegExp(`^${CONVERSATION_LIBRARY_FALLBACK_DIR}-\\d+$`);
+
+export const isCandidateMirroredDir = (name: string): boolean =>
+  name === CONVERSATION_LIBRARY_DIR ||
+  name === CONVERSATION_LIBRARY_FALLBACK_DIR ||
+  FALLBACK_DIR_PATTERN.test(name);
+
+export function isStrictlyInside(realParent: string, realChild: string): boolean {
+  const rel = relative(realParent, realChild);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith("../") &&
+    !rel.startsWith("..\\") &&
+    !isAbsolute(rel)
+  );
+}
 
 export const errorCode = (error: unknown): string =>
   error instanceof Error && "code" in error ? String(error.code) : "";
@@ -69,12 +114,15 @@ function parseEntry(raw: unknown): ManifestEntry | null {
   ) {
     return null;
   }
+  const sha256 = typeof r.sha256 === "string" && SHA256_HEX.test(r.sha256) ? r.sha256 : undefined;
   return {
+    ...unknownFieldsOf(r, KNOWN_ENTRY_KEYS),
     contentKey: r.contentKey,
     size: r.size,
     mtimeNs: r.mtimeNs,
     ctimeNs: r.ctimeNs,
     ino: r.ino,
+    ...(sha256 && { sha256 }),
   };
 }
 
@@ -95,55 +143,30 @@ export function parseManifest(raw: string): ManifestData | null {
     const libraryDir =
       rawDir === undefined
         ? CONVERSATION_LIBRARY_DIR
-        : typeof rawDir === "string" && isSafeSingleSegment(rawDir)
+        : typeof rawDir === "string" && isCandidateMirroredDir(rawDir)
           ? rawDir
           : null;
     if (libraryDir === null) return null;
     const files: Record<string, ManifestEntry> = {};
     for (const [key, val] of Object.entries(obj.files as Record<string, unknown>)) {
+      if (UNSAFE_OBJECT_KEYS.has(key)) continue;
       const entry = parseEntry(val);
       if (entry) files[key] = entry;
     }
     const index = parseEntry(obj.index);
-    let bindings: Record<string, ConversationFilePathBinding> | undefined;
-    if (obj.bindings && typeof obj.bindings === "object" && !Array.isArray(obj.bindings)) {
-      const parsedBindings: Record<string, ConversationFilePathBinding> = {};
-      for (const [key, val] of Object.entries(obj.bindings as Record<string, unknown>)) {
-        if (!val || typeof val !== "object" || Array.isArray(val)) continue;
-        const r = val as Record<string, unknown>;
-        if (
-          typeof r.documentId === "string" &&
-          typeof r.name === "string" &&
-          typeof r.contentHash === "string"
-        ) {
-          parsedBindings[key] = {
-            documentId: r.documentId,
-            name: r.name,
-            contentHash: r.contentHash,
-          };
-        }
-      }
-      if (Object.keys(parsedBindings).length > 0) bindings = parsedBindings;
-    }
-    const extra: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(obj)) {
-      if (
-        KNOWN_MANIFEST_KEYS.has(key) ||
-        key === "__proto__" ||
-        key === "constructor" ||
-        key === "prototype"
-      ) {
-        continue;
-      }
-      extra[key] = val;
-    }
+    const bindings = parseManifestBindings(obj.bindings);
+    const conversationKey =
+      typeof obj.conversationKey === "string" && obj.conversationKey !== ""
+        ? obj.conversationKey
+        : undefined;
     return {
+      ...unknownFieldsOf(obj, KNOWN_MANIFEST_KEYS),
       version: 1,
       libraryDir,
+      ...(conversationKey && { conversationKey }),
       ...(index && { index }),
       files,
       ...(bindings && { bindings }),
-      ...(Object.keys(extra).length > 0 && { extra }),
     };
   } catch {
     return null;
@@ -272,6 +295,7 @@ export async function writeOwnerFile(
       mtimeNs: stat.mtimeNs.toString(),
       ctimeNs: stat.ctimeNs.toString(),
       ino: stat.ino.toString(),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
     };
   } finally {
     await handle.close();

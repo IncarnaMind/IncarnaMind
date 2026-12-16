@@ -1,4 +1,5 @@
 import { isRecord } from "../../src/core/errors";
+import { notifyAnotherCopyInDev } from "../../src/main/instanceNotice";
 import { acquireInstance } from "../../src/main/singleInstance";
 
 const [mode, folder, wait = "10000", recoveryId] = process.argv.slice(2);
@@ -37,7 +38,18 @@ console.log(
       : instance,
   ),
 );
-if (instance.kind === "owner" && mode !== "take") {
+if (
+  (mode === "take-dev" || mode === "take-packaged") &&
+  (instance.kind === "forwarded" || instance.kind === "installing")
+) {
+  notifyAnotherCopyInDev(folder, mode === "take-packaged");
+}
+if (
+  instance.kind === "owner" &&
+  mode !== "take" &&
+  mode !== "take-dev" &&
+  mode !== "take-packaged"
+) {
   const ready = () => {
     instance.owner.ready((input) => {
       console.log(JSON.stringify({ kind: "received", input }));

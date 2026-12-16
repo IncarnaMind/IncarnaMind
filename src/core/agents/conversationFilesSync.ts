@@ -3,13 +3,14 @@ import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
 import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
-import type {
-  ConversationFileSyncItem,
-  ConversationFilesAdapter,
-} from "./conversationFilesAdapter";
-import { relPathBudgetFor, utf8BytesOf } from "./conversationFilesFormat";
+import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
+import { relPathBudgetFor } from "./conversationFilesFormat";
 import { clearManySettled } from "./conversationFilesHooks";
-import { collectSyncDocuments, createCoreSliceYielder } from "./conversationFilesLayout";
+import {
+  buildConversationSyncItems,
+  collectSyncDocuments,
+  createCoreSliceYielder,
+} from "./conversationFilesLayout";
 import {
   bindingsToRecord,
   type ConversationBindingsMap,
@@ -172,7 +173,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           title: mind.title || mind.autoTitle || "Untitled",
           folderId: mind.folderId,
           contentKey: `note:${mind.title}:${mind.autoTitle}:${text.length}:${targetHash(text)}`,
-          size: utf8BytesOf(text),
+          size: 0,
         });
       }
 
@@ -206,14 +207,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         await maybeYield();
         if (abandoned()) return null;
         const nextBindingsMap = updateDocumentBindings(mergedBindings, plan.entries);
-        const items: ConversationFileSyncItem[] = plan.entries.map((entry) => ({
-          relPath: entry.relPath,
-          contentKey: entry.contentKey,
-          readContent: () =>
-            entry.kind === "document"
-              ? readDocumentText(entry.documentId)
-              : (noteTexts.get(entry.mindId) ?? ""),
-        }));
+        const items = buildConversationSyncItems(plan, readDocumentText, noteTexts);
         const synced = await deps.store.sync(
           conversationId,
           items,

@@ -32,37 +32,45 @@ describe("the Note's Check in its conversation (#4343)", () => {
   }, 60_000);
 
   // protects=#4343: one press on a program with no background Check asks once in the Note's conversation, shows the translated request there, carries the Note's sentences however the words read, and ends as a Check with its marks; fails_when=the press asks by the link, the request carries no check data, or the end never reaches the window
-  it("asks once in the Note's conversation, in the interface language, and lands its marks", async () => {
-    const run = makeRunner(checkEvery);
-    const { core, mindId, ends, press, states } = await setup(run.adapter);
+  it.each([false, true])(
+    "asks once in the Note's conversation, in the interface language, and lands its marks, conversation files %s",
+    async (files) => {
+      const run = makeRunner(checkEvery);
+      const { core, mindId, ends, press, states } = await setup(run.adapter, { files });
 
-    const first = startedIn(await press());
-    expect(first.pairing.client).toBe("antigravity");
-    await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
-    expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
-    expect(await states()).toEqual(["checked 2/2"]);
-    const turns = await core.noteTurnsForMind(mindId);
-    expect(turns.map((each) => [each.id, each.request])).toEqual([
-      [first.turnId, translate("en", "checks.inConversation.request")],
-    ]);
-    expect(offerIn(run.runs[0] as RunRequest)?.sentences.map((each) => each.text)).toEqual([
-      FERRY,
-      OFFICE,
-    ]);
-  }, 90_000);
+      const first = startedIn(await press());
+      expect(first.pairing.client).toBe("antigravity");
+      await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+      expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
+      expect(await states()).toEqual(["checked 2/2"]);
+      const turns = await core.noteTurnsForMind(mindId);
+      expect(turns.map((each) => [each.id, each.request])).toEqual([
+        [first.turnId, translate("en", "checks.inConversation.request")],
+      ]);
+      expect(offerIn(run.runs[0] as RunRequest)?.sentences.map((each) => each.text)).toEqual([
+        FERRY,
+        OFFICE,
+      ]);
+    },
+    90_000,
+  );
 
   // protects=#4343: the request the person sees is the interface language's sentence, and a Chinese one takes the Check's path as the English one does; fails_when=the Chinese words lose the Note's sentences
-  it("asks in Chinese when the interface is, with the same check data", async () => {
-    const run = makeRunner(checkEvery);
-    const { core, mindId, ends, press } = await setup(run.adapter);
-    await core.updateSettings({ user: { language: "zh-CN" } });
-    const started = startedIn(await press());
-    await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
-    expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
-    const turn = (await core.noteTurnsForMind(mindId)).find((each) => each.id === started.turnId);
-    expect(turn?.request).toBe("对照我的文档核对这篇笔记。");
-    expect(offerIn(run.runs[0] as RunRequest)?.sentences).toHaveLength(2);
-  }, 90_000);
+  it.each([false, true])(
+    "asks in Chinese when the interface is, with the same check data, conversation files %s",
+    async (files) => {
+      const run = makeRunner(checkEvery);
+      const { core, mindId, ends, press } = await setup(run.adapter, { files });
+      await core.updateSettings({ user: { language: "zh-CN" } });
+      const started = startedIn(await press());
+      await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+      expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
+      const turn = (await core.noteTurnsForMind(mindId)).find((each) => each.id === started.turnId);
+      expect(turn?.request).toBe("对照我的文档核对这篇笔记。");
+      expect(offerIn(run.runs[0] as RunRequest)?.sentences).toHaveLength(2);
+    },
+    90_000,
+  );
 
   // protects=#4343: the path is chosen by what the core marks the request as, not by its words: a Check request with any words carries the check data, the same words unmarked don't; fails_when=changing the sentence or its translation drops the Note's sentences from the request
   it("takes the Check's path by its mark, whatever the request's words", async () => {
@@ -88,67 +96,86 @@ describe("the Note's Check in its conversation (#4343)", () => {
   }, 90_000);
 
   // protects=#4343: presses while the Check's request is held behind a running turn are that one request, and it runs once when the turn ends; fails_when=a second press sends a second request or the held one never runs
-  it("keeps one request for presses while it is held behind a running turn", async () => {
-    let release: () => void = () => undefined;
-    const typedEnds = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const run = makeRunner(async (agent, request) => {
-      if (offerIn(request)) return checkEvery(agent, request);
-      await typedEnds;
-      return { kind: "finished", reply: "A summary." };
-    });
-    const { core, mindId, ends, press, states } = await setup(run.adapter);
+  it.each([false, true])(
+    "keeps one request for presses while it is held behind a running turn, conversation files %s",
+    async (files) => {
+      let release: () => void = () => undefined;
+      const typedEnds = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const run = makeRunner(async (agent, request) => {
+        if (offerIn(request)) return checkEvery(agent, request);
+        await typedEnds;
+        return { kind: "finished", reply: "A summary." };
+      });
+      const { core, mindId, ends, press, states } = await setup(run.adapter, { files });
 
-    expect((await core.askInNote({ mindId, words: "Summarise this note." })).kind).toBe("started");
-    await expect.poll(() => run.runs.length, { timeout: 30_000 }).toBe(1);
-    const [one, two] = (await Promise.all([press(), press()])).map(startedIn);
-    const three = startedIn(await press());
-    expect(two?.turnId).toBe(one?.turnId);
-    expect(three.turnId).toBe(one?.turnId);
-    const waiting = await core.noteTurnsForMind(mindId);
-    expect(waiting).toHaveLength(2);
-    expect(waiting.at(-1)).toMatchObject({ id: one?.turnId });
-    expect(await states()).toEqual(["checking 0/0"]);
+      expect((await core.askInNote({ mindId, words: "Summarise this note." })).kind).toBe(
+        "started",
+      );
+      await expect.poll(() => run.runs.length, { timeout: 30_000 }).toBe(1);
+      const [one, two] = (await Promise.all([press(), press()])).map(startedIn);
+      const three = startedIn(await press());
+      expect(two?.turnId).toBe(one?.turnId);
+      expect(three.turnId).toBe(one?.turnId);
+      const waiting = await core.noteTurnsForMind(mindId);
+      expect(waiting).toHaveLength(2);
+      expect(waiting.at(-1)).toMatchObject({ id: one?.turnId });
+      expect(await states()).toEqual(["checking 0/0"]);
 
-    release();
-    await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
-    expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
-    expect(run.runs).toHaveLength(2);
-    expect(await states()).toEqual(["checked 2/2"]);
-  }, 90_000);
+      release();
+      await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+      expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
+      expect(run.runs).toHaveLength(2);
+      expect(await states()).toEqual(["checked 2/2"]);
+    },
+    90_000,
+  );
 
   // protects=#4343: a Check pressed while a typed turn runs is told to the window as queued, with its conversation, and told again once its own turn starts, so the button says Queued… and then Checking…; one pressed with nothing running is never queued; fails_when=the window hears it as checking while it waits, or never hears it start
-  it("tells the window the Check waits behind a running turn until its own starts", async () => {
-    let release: () => void = () => undefined;
-    const typedEnds = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const run = makeRunner(async (agent, request) => {
-      if (offerIn(request)) return checkEvery(agent, request);
-      await typedEnds;
-      return { kind: "finished", reply: "A summary." };
-    });
-    const { core, mindId, ends, told, press } = await setup(run.adapter);
+  it.each([false, true])(
+    "tells the window the Check waits behind a running turn until its own starts, conversation files %s",
+    async (files) => {
+      let release: () => void = () => undefined;
+      const typedEnds = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const run = makeRunner(async (agent, request) => {
+        if (offerIn(request)) return checkEvery(agent, request);
+        await typedEnds;
+        return { kind: "finished", reply: "A summary." };
+      });
+      const { core, mindId, ends, told, press } = await setup(run.adapter, { files });
 
-    expect((await core.askInNote({ mindId, words: "Summarise this note." })).kind).toBe("started");
-    await expect.poll(() => run.runs.length, { timeout: 30_000 }).toBe(1);
-    const { conversationId } = startedIn(await press());
-    expect(told).toEqual([
-      { mindId, pairing: expect.anything(), at: expect.any(String), conversationId, queued: true },
-    ]);
+      expect((await core.askInNote({ mindId, words: "Summarise this note." })).kind).toBe(
+        "started",
+      );
+      await expect.poll(() => run.runs.length, { timeout: 30_000 }).toBe(1);
+      const { conversationId } = startedIn(await press());
+      expect(told).toEqual([
+        {
+          mindId,
+          pairing: expect.anything(),
+          at: expect.any(String),
+          conversationId,
+          queued: true,
+        },
+      ]);
 
-    release();
-    await expect.poll(() => told.length, { timeout: 30_000 }).toBe(2);
-    expect(told[1]).toEqual({ ...told[0], queued: undefined });
-    expect("queued" in (told[1] ?? {})).toBe(false);
-    await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
-    expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
+      release();
+      await expect.poll(() => told.length, { timeout: 30_000 }).toBe(2);
+      expect(told[1]).toEqual({ ...told[0], queued: undefined });
+      expect("queued" in (told[1] ?? {})).toBe(false);
+      await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+      expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
 
-    startedIn(await press());
-    expect(told).toHaveLength(3);
-    expect("queued" in (told[2] ?? {})).toBe(false);
-  }, 90_000);
+      startedIn(await press());
+      expect(told).toHaveLength(3);
+      expect("queued" in (told[2] ?? {})).toBe(false);
+      await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(2);
+    },
+    90_000,
+  );
 
   // protects=#4343: Stop while the Check waits behind a typed turn takes its request out of the queue, so the button returns to Check, the request is never sent and the typed turn still finishes; fails_when=Stop stops the typed turn, leaves the button queued, or the request runs after
   it("takes the waiting request out of the queue with Stop", async () => {

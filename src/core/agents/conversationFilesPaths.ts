@@ -214,3 +214,27 @@ export function lookupHistoricalBinding(
     fullRelPath: `${libraryDir}/${hit.relPath}`,
   };
 }
+
+const UNSAFE_BINDING_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Parses the optional `bindings` map from a persisted manifest JSON object (#4392). */
+export function parseManifestBindings(
+  raw: unknown,
+): Record<string, ConversationFilePathBinding> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const parsed: Record<string, ConversationFilePathBinding> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (UNSAFE_BINDING_KEYS.has(key) || !val || typeof val !== "object" || Array.isArray(val)) {
+      continue;
+    }
+    const r = val as Record<string, unknown>;
+    if (
+      typeof r.documentId === "string" &&
+      typeof r.name === "string" &&
+      typeof r.contentHash === "string"
+    ) {
+      parsed[key] = { documentId: r.documentId, name: r.name, contentHash: r.contentHash };
+    }
+  }
+  return Object.keys(parsed).length > 0 ? parsed : undefined;
+}

@@ -18,10 +18,9 @@ interface WorkerSubscription {
   readonly root: string;
   roots: readonly string[];
   readonly recursive: boolean;
-  armed: boolean;
   onEvent(filename: string | null): void;
   onError(error: unknown): void;
-  onDropped?: () => void;
+  onDropped?: (delayMs?: number) => void;
 }
 
 const USE_WATCH_WORKER = process.platform === "darwin" || process.platform === "linux";
@@ -32,6 +31,9 @@ let sharedWorker: Worker | null = null;
 let nextWatchId = 1;
 const workerSubs = new Map<number, WorkerSubscription>();
 let recentRespawns: number[] = [];
+let workerStartedAt: number | null = null;
+let workerStartRecorded = false;
+let respawnTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function formatWatchWorkerExit(error: unknown, watchedCount: number): string {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -59,34 +61,98 @@ function matchesRoot(root: string, path: string): boolean {
   return path.startsWith(prefix);
 }
 
+function clearRespawnTimer(): void {
+  if (!respawnTimer) return;
+  clearTimeout(respawnTimer);
+  respawnTimer = undefined;
+}
+
 function retireIdleWatchWorker(): void {
-  if (workerSubs.size > 0 || !sharedWorker) return;
+  if (workerSubs.size > 0) return;
+  clearRespawnTimer();
+  if (!sharedWorker) return;
   const worker = sharedWorker;
   sharedWorker = null;
+  workerStartedAt = null;
+  workerStartRecorded = false;
   closeWorkerThread(worker);
 }
 
-function canRespawnWorker(): boolean {
-  const cutoff = Date.now() - RESPAWN_WINDOW_MS;
+function pruneRespawns(now: number): void {
+  const cutoff = now - RESPAWN_WINDOW_MS;
   recentRespawns = recentRespawns.filter((at) => at >= cutoff);
-  if (recentRespawns.length >= MAX_RESPAWNS_IN_WINDOW) return false;
-  recentRespawns.push(Date.now());
-  return true;
 }
 
-function ensureWatchWorker(): Worker {
+function respawnWaitMs(now = Date.now()): number {
+  pruneRespawns(now);
+  if (recentRespawns.length < MAX_RESPAWNS_IN_WINDOW) return 0;
+  const oldest = recentRespawns[0] ?? now;
+  return Math.max(1, oldest + RESPAWN_WINDOW_MS + 1 - now);
+}
+
+function failAllSubs(error: unknown): void {
+  const pending = [...workerSubs.values()];
+  workerSubs.clear();
+  retireIdleWatchWorker();
+  queueMicrotask(() => {
+    for (const sub of pending) sub.onError(error);
+  });
+}
+
+function scheduleDeferredWorkerStart(delayMs: number): void {
+  if (respawnTimer || sharedWorker || workerSubs.size === 0) return;
+  respawnTimer = setTimeout(() => {
+    respawnTimer = undefined;
+    if (workerSubs.size === 0 || sharedWorker) return;
+    const wait = respawnWaitMs();
+    if (wait > 0) {
+      scheduleDeferredWorkerStart(wait);
+      return;
+    }
+    try {
+      flushWorkerSubs(true);
+    } catch (error) {
+      failAllSubs(error);
+    }
+  }, delayMs);
+  respawnTimer.unref?.();
+}
+
+function flushWorkerSubs(recordRestart: boolean): void {
+  if (workerSubs.size === 0 || sharedWorker) return;
+  const worker = startSharedWorker(recordRestart);
+  for (const sub of workerSubs.values()) {
+    const message: WatchWorkerRequest = {
+      kind: "add",
+      id: sub.id,
+      root: sub.root,
+      recursive: sub.recursive,
+    };
+    worker.postMessage(message);
+  }
+}
+
+function startSharedWorker(recordRestart: boolean): Worker {
   if (sharedWorker) return sharedWorker;
+  clearRespawnTimer();
+  const now = Date.now();
+  pruneRespawns(now);
+  if (recordRestart) {
+    recentRespawns.push(now);
+    workerStartRecorded = true;
+  } else {
+    workerStartRecorded = false;
+  }
+  workerStartedAt = now;
   const worker = startWatchWorker({ name: "incarnamind-watch" });
   worker.on("message", (message: WatchWorkerMessage) => {
     const sub = workerSubs.get(message.id);
     if (!sub) return;
     if (message.kind === "armed") {
-      sub.armed = true;
       sub.roots = message.roots;
       return;
     }
     if (message.kind === "event") {
-      sub.armed = true;
       sub.onEvent(message.filename);
     } else {
       workerSubs.delete(message.id);
@@ -99,58 +165,63 @@ function ensureWatchWorker(): Worker {
   const handleWorkerEnd = (error: unknown) => {
     if (sharedWorker !== worker) return;
     sharedWorker = null;
+    if (!workerStartRecorded && workerStartedAt !== null) {
+      recentRespawns.push(workerStartedAt);
+      workerStartRecorded = true;
+    }
+    workerStartedAt = null;
     const active = [...workerSubs.values()];
     if (active.length === 0) return;
     console.warn(formatWatchWorkerExit(error, active.length));
     const faultPath = errorPathOf(error);
-    const matchedByPath =
+    const culprits =
       faultPath !== null
         ? active.filter((sub) => sub.roots.some((root) => matchesRoot(root, faultPath)))
         : [];
-    const culprits =
-      matchedByPath.length > 0
-        ? matchedByPath
-        : active.some((sub) => sub.armed)
-          ? active.filter((sub) => !sub.armed)
-          : [];
     const survivors = culprits.length > 0 ? active.filter((sub) => !culprits.includes(sub)) : [];
-    if (survivors.length > 0 && canRespawnWorker()) {
-      for (const sub of culprits) workerSubs.delete(sub.id);
-      try {
-        const fresh = ensureWatchWorker();
-        for (const sub of survivors) {
-          sub.armed = false;
-          const add: WatchWorkerRequest = {
-            kind: "add",
-            id: sub.id,
-            root: sub.root,
-            recursive: sub.recursive,
-          };
-          fresh.postMessage(add);
+    if (survivors.length > 0) {
+      const wait = respawnWaitMs();
+      if (wait === 0) {
+        for (const sub of culprits) workerSubs.delete(sub.id);
+        try {
+          const fresh = startSharedWorker(true);
+          for (const sub of survivors) {
+            const add: WatchWorkerRequest = {
+              kind: "add",
+              id: sub.id,
+              root: sub.root,
+              recursive: sub.recursive,
+            };
+            fresh.postMessage(add);
+          }
+          for (const sub of culprits) sub.onError(error);
+          for (const sub of survivors) sub.onEvent(null);
+          return;
+        } catch {
+          // Fall through to notifying every subscription.
         }
+      } else {
+        workerSubs.clear();
         for (const sub of culprits) sub.onError(error);
-        for (const sub of survivors) sub.onEvent(null);
+        for (const sub of survivors) {
+          if (sub.onDropped) sub.onDropped(wait);
+          else sub.onError(error);
+        }
         return;
-      } catch {
-        // Fall through to notifying every subscription.
       }
     }
     workerSubs.clear();
-    if (culprits.length > 0 && survivors.length > 0) {
-      for (const sub of culprits) sub.onError(error);
-      for (const sub of survivors) {
-        if (sub.onDropped) sub.onDropped();
-        else sub.onError(error);
-      }
-      return;
-    }
     for (const sub of active) sub.onError(error);
   };
   worker.on("error", handleWorkerEnd);
   worker.on("exit", (code) => {
     if (sharedWorker !== worker) return;
     if (workerSubs.size > 0) handleWorkerEnd(new Error(`exit:${code}`));
-    else sharedWorker = null;
+    else {
+      sharedWorker = null;
+      workerStartedAt = null;
+      workerStartRecorded = false;
+    }
   });
   // Unref only after every listener is registered: adding a "message" listener re-refs the port.
   worker.unref();
@@ -163,7 +234,7 @@ export function openOsWatch(
   recursive: boolean,
   onEvent: (filename: string | null) => void,
   onError: (error: unknown) => void,
-  onDropped?: () => void,
+  onDropped?: (delayMs?: number) => void,
 ): () => void {
   if (USE_WATCH_WORKER) {
     const id = nextWatchId++;
@@ -172,19 +243,21 @@ export function openOsWatch(
       root,
       roots: [resolve(root)],
       recursive,
-      armed: false,
       onEvent,
       onError,
       ...(onDropped && { onDropped }),
     });
     try {
-      const worker = ensureWatchWorker();
-      const message: WatchWorkerRequest = { kind: "add", id, root, recursive };
-      worker.postMessage(message);
+      if (sharedWorker) {
+        const message: WatchWorkerRequest = { kind: "add", id, root, recursive };
+        sharedWorker.postMessage(message);
+      } else {
+        const wait = respawnWaitMs();
+        if (wait > 0) scheduleDeferredWorkerStart(wait);
+        else flushWorkerSubs(recentRespawns.length > 0);
+      }
     } catch (error) {
-      workerSubs.delete(id);
-      retireIdleWatchWorker();
-      queueMicrotask(() => onError(error));
+      failAllSubs(error);
     }
     return () => {
       if (!workerSubs.delete(id)) return;
