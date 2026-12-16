@@ -16,6 +16,7 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
   GENERATED_MARK,
@@ -29,29 +30,38 @@ import { readProposalAttribute, readProposalRef } from "../../../shared/proposal
 /** Marks a follow-up transaction that carried `PROPOSAL_INSERT_MARK` onto moved AI text. */
 export const PROPOSAL_CARRIED_META = "proposalCarried";
 
-/** The User's own edit, not a change that came from the Mind's document or our carry step. */
+interface TextRange {
+  from: number;
+  to: number;
+}
+
+/** The User's own non-composition edit, not a Mind sync update or our carry step. */
 export const isLocalEdit = (tr: Transaction): boolean =>
   tr.docChanged &&
   !tr.getMeta(ySyncPluginKey)?.isChangeOrigin &&
-  !tr.getMeta(PROPOSAL_CARRIED_META);
+  !tr.getMeta(PROPOSAL_CARRIED_META) &&
+  tr.getMeta("composition") === undefined;
+
+function txInsertedRanges(tr: Transaction): TextRange[] {
+  const local: TextRange[] = [];
+  tr.mapping.maps.forEach((map, stepIndex) => {
+    const afterStep = tr.mapping.slice(stepIndex + 1);
+    map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+      if (newEnd <= newStart) return;
+      const from = afterStep.map(newStart, 1);
+      const to = afterStep.map(newEnd, -1);
+      if (from < to) local.push({ from, to });
+    });
+  });
+  return local;
+}
 
 /** Ranges inserted by local transactions, mapped cleanly into the final state after `transactions`. */
-export function insertedRanges(
-  transactions: readonly Transaction[],
-): { from: number; to: number }[] {
-  const ranges: { from: number; to: number }[] = [];
+export function insertedRanges(transactions: readonly Transaction[]): TextRange[] {
+  const ranges: TextRange[] = [];
   transactions.forEach((tr, txIndex) => {
     if (!isLocalEdit(tr)) return;
-    const local: { from: number; to: number }[] = [];
-    tr.mapping.maps.forEach((map, stepIndex) => {
-      const afterStep = tr.mapping.slice(stepIndex + 1);
-      map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
-        if (newEnd <= newStart) return;
-        const from = afterStep.map(newStart, 1);
-        const to = afterStep.map(newEnd, -1);
-        if (from < to) local.push({ from, to });
-      });
-    });
+    const local = txInsertedRanges(tr);
     for (const later of transactions.slice(txIndex + 1)) {
       for (const range of local) {
         range.from = later.mapping.map(range.from, 1);
@@ -63,6 +73,17 @@ export function insertedRanges(
     }
   });
   return ranges;
+}
+
+function mergeRanges(ranges: readonly TextRange[]): TextRange[] {
+  const valid = ranges.filter((r) => r.from < r.to).sort((a, b) => a.from - b.from);
+  const merged: TextRange[] = [];
+  for (const range of valid) {
+    const last = merged.at(-1);
+    if (last && range.from <= last.to) last.to = Math.max(last.to, range.to);
+    else merged.push({ from: range.from, to: range.to });
+  }
+  return merged;
 }
 
 function proposalMarkTypes(state: EditorState): MarkType[] {
@@ -88,15 +109,75 @@ function hasProposalMark(doc: ProseMirrorNode, types: readonly MarkType[]): bool
   return found;
 }
 
-/** Keeps Proposal marks off User typing, pastes, and IME compositions. */
+interface ComposedState {
+  id: unknown;
+  ranges: readonly TextRange[];
+}
+
+const EMPTY_COMPOSED: ComposedState = { id: null, ranges: [] };
+const ownProposalMarksKey = new PluginKey<ComposedState>("ownProposalMarks");
+const handledCompositionId = new WeakMap<EditorView, unknown>();
+
+function stripComposedProposalMarks(view: EditorView): void {
+  if (view.isDestroyed || view.composing) return;
+  const composed = ownProposalMarksKey.getState(view.state);
+  if (!composed || composed.ranges.length === 0) return;
+  if (composed.id !== null && handledCompositionId.get(view) === composed.id) return;
+  handledCompositionId.set(view, composed.id);
+  const types = proposalMarkTypes(view.state);
+  const generated = view.state.schema.marks[GENERATED_MARK];
+  const marksToStrip = generated ? [...types, generated] : types;
+  if (marksToStrip.length === 0) return;
+  let tr: Transaction | null = null;
+  for (const { from, to } of composed.ranges) {
+    const boundedFrom = Math.max(0, Math.min(from, view.state.doc.content.size));
+    const boundedTo = Math.max(boundedFrom, Math.min(to, view.state.doc.content.size));
+    if (boundedFrom >= boundedTo) continue;
+    for (const type of marksToStrip) {
+      if (!view.state.doc.rangeHasMark(boundedFrom, boundedTo, type)) continue;
+      tr ??= view.state.tr;
+      tr.removeMark(boundedFrom, boundedTo, type);
+    }
+  }
+  if (tr) {
+    tr.setMeta(ownProposalMarksKey, { clear: true });
+    view.dispatch(tr);
+  }
+}
+
+/** Keeps Proposal marks off User typing, pastes, and IME compositions (deferred until compositionend). */
 export function ownProposalMarksPlugin(): Plugin {
   return new Plugin({
-    key: new PluginKey("ownProposalMarks"),
+    key: ownProposalMarksKey,
+    state: {
+      init: (): ComposedState => EMPTY_COMPOSED,
+      apply(tr, prev): ComposedState {
+        if (tr.getMeta(ownProposalMarksKey)?.clear) return EMPTY_COMPOSED;
+        if (!tr.docChanged) return prev;
+        const compId: unknown = tr.getMeta("composition");
+        const mapped =
+          compId !== undefined && compId !== prev.id
+            ? []
+            : prev.ranges
+                .map((r) => ({ from: tr.mapping.map(r.from, 1), to: tr.mapping.map(r.to, -1) }))
+                .filter((r) => r.from < r.to);
+        if (compId === undefined) {
+          return mapped.length === 0 ? EMPTY_COMPOSED : { id: prev.id, ranges: mapped };
+        }
+        return { id: compId, ranges: mergeRanges([...mapped, ...txInsertedRanges(tr)]) };
+      },
+    },
     appendTransaction(transactions, before, state) {
+      const ranges = insertedRanges(transactions);
+      if (ranges.length === 0) return null;
       const types = proposalMarkTypes(state);
-      if (types.length === 0 || !hasProposalMark(before.doc, types)) return null;
+      if (types.length === 0) return null;
+      const marked = ranges.filter(({ from, to }) =>
+        types.some((type) => state.doc.rangeHasMark(from, to, type)),
+      );
+      if (marked.length === 0 || !hasProposalMark(before.doc, types)) return null;
       let tr: Transaction | null = null;
-      for (const { from, to } of insertedRanges(transactions)) {
+      for (const { from, to } of marked) {
         for (const type of types) {
           if (!state.doc.rangeHasMark(from, to, type)) continue;
           tr ??= state.tr;
@@ -120,8 +201,20 @@ export function ownProposalMarksPlugin(): Plugin {
             view.posAtDOM(focusNode, selected.focusOffset),
           );
           if (!selection.empty && holdsAny(selection.$from.marksAcross(selection.$to), types)) {
-            view.dispatch(view.state.tr.setSelection(selection).deleteSelection());
+            view.dispatch(
+              view.state.tr
+                .setSelection(selection)
+                .deleteSelection()
+                .setMeta(ownProposalMarksKey, { clear: true }),
+            );
           }
+          return false;
+        },
+        compositionend(view) {
+          // Run after ProseMirror's compositionend microtask flushes the committed text (#4392).
+          Promise.resolve().then(() =>
+            Promise.resolve().then(() => stripComposedProposalMarks(view)),
+          );
           return false;
         },
       },
