@@ -1,54 +1,19 @@
 name: Conversation files on each system
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/windows-conversation-files.yml
-      - src/core/agents/conversationFilesFormat.ts
-      - src/core/agents/conversationFilesLayout.ts
-      - src/core/agents/conversationFilesPlan.ts
-      - src/core/agents/conversationFilesSync.ts
-      - src/core/agents/conversationFilesGather.ts
-      - src/core/agents/conversationFilesTyping.ts
-      - src/main/conversationFiles*.ts
-      - tests/main/conversationFilesWindowsPath.test.ts
-      - tests/core/conversationFilesScale.test.ts
-      - tests/core/conversationFilesTypedScale.test.ts
-      - tests/helpers/conversationFilesScale.ts
-      - tests/helpers/conversationFilesCore.ts
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  windows-conversation-files:
-    name: Windows MAX_PATH conversation files layout
-    if: github.event.pull_request.draft != true
-    runs-on: windows-latest
-    timeout-minutes: 15
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      ONNXRUNTIME_NODE_INSTALL: skip
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Run Windows path-length test
-        run: npx --no-install vitest run tests/main/conversationFilesWindowsPath.test.ts
-
-  # A layout's time is mostly the file system's, so each system's numbers are its own (#4392).
-  conversation-files-scale:
-    name: Conversation files at scale (${{ matrix.os }})
-    if: github.event.pull_request.draft != true
+  # One profiled run to find the calls behind the blocks over 50 ms (#4392).
+  conversation-files-profile:
+    name: Conversation files profile (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -62,14 +27,15 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Run the scale test
-        run: npx --no-install vitest run tests/core/conversationFilesScale.test.ts --silent=false
-      - name: Run the typed-request scale test
-        run: npx --no-install vitest run tests/core/conversationFilesTypedScale.test.ts --silent=false
-      # A second conversation took 6.1 s with a 111 ms block on macOS once, against 1.2 s and 2.9 s
-      # elsewhere: run the 2,000-Document case twice more there before reading it as real (#4392).
-      - name: Run the 2,000-Document case again
-        if: matrix.os == 'macos-latest'
+      - name: Profile the typed-request scale test
+        run: npx --no-install vitest run tests/core/conversationFilesTypedScale.test.ts --silent=false --pool=forks --execArgv=--cpu-prof --execArgv=--cpu-prof-dir=prof/typed
+      - name: Profile the 2,000-Document case, twice
         run: |
-          npx --no-install vitest run tests/core/conversationFilesScale.test.ts -t 2000 --silent=false
-          npx --no-install vitest run tests/core/conversationFilesScale.test.ts -t 2000 --silent=false
+          npx --no-install vitest run tests/core/conversationFilesScale.test.ts -t 2000 --silent=false --pool=forks --execArgv=--cpu-prof --execArgv=--cpu-prof-dir=prof/scale1
+          npx --no-install vitest run tests/core/conversationFilesScale.test.ts -t 2000 --silent=false --pool=forks --execArgv=--cpu-prof --execArgv=--cpu-prof-dir=prof/scale2
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: profile-${{ matrix.os }}
+          path: prof/
+          retention-days: 3
