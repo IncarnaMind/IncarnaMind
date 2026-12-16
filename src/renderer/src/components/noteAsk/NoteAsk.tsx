@@ -162,7 +162,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const thisNoteRunningAsk = useNoteAsks((state) =>
     findThisNoteRunningAsk(state, mindId, pairingId, ask),
   );
-  const { canStop, stopKey, footAsk, footConversationId, otherRunningAsk } =
+  const { canStop, stopKey, stopping, footAsk, footConversationId, otherRunningAsk } =
     resolveNoteAskFootState({
       inColumn: followsColumn,
       mindId,
@@ -557,6 +557,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       {...noteScope}
       working={going}
       canStop={canStop}
+      stopping={stopping}
       onSend={() => void send()}
       onStop={() => {
         if (stopKey !== null) void stopInNote(stopKey);

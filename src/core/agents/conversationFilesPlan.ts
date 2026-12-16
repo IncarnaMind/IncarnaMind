@@ -1,5 +1,6 @@
 import type { DocumentKind } from "../api";
 import {
+  CONVERSATION_INDEX_FILE,
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileLookup,
   type ConversationScopeNotice,
@@ -7,9 +8,9 @@ import {
   DEFAULT_MAX_DIR_CHARS,
   DEFAULT_MAX_REL_PATH_CHARS,
   foldFileKey,
-  formatConversationIndex,
   sanitizeFileSegment,
 } from "./conversationFilesFormat";
+import { type ConversationFolderListing, planConversationIndex } from "./conversationFilesIndex";
 import {
   claimUniqueName,
   type FolderDirMeta,
@@ -86,6 +87,8 @@ export interface ConversationFilePlan {
   readonly entries: readonly ConversationFileEntry[];
   readonly indexText: string;
   renderIndex(sizes?: ReadonlyMap<string, number>): string;
+  /** Each Folder's own INDEX.txt when the full list is too long for one (#4392). */
+  readonly listings: readonly ConversationFolderListing[];
   readonly byPath: ReadonlyMap<string, ConversationFileLookup>;
   readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
 }
@@ -119,7 +122,8 @@ export function planConversationFiles(input: {
     const key = foldFileKey(dir);
     let set = takenByDir.get(key);
     if (!set) {
-      set = new Set<string>();
+      // Kept free in every folder so a Folder's own INDEX.txt never takes a Document's name.
+      set = new Set<string>([foldFileKey(CONVERSATION_INDEX_FILE)]);
       takenByDir.set(key, set);
     }
     return set;
@@ -163,7 +167,7 @@ export function planConversationFiles(input: {
     );
 
   const entries: ConversationFileEntry[] = [];
-  const docEntries: Extract<ConversationFileEntry, { kind: "document" }>[] = [];
+  const docEntries: (Extract<ConversationFileEntry, { kind: "document" }> & { dir: string })[] = [];
   const noteEntries: Extract<ConversationFileEntry, { kind: "note" }>[] = [];
   const byPath = new Map<string, ConversationFileLookup>();
   const byPathLower = new Map<string, ConversationFileLookup>();
@@ -194,7 +198,7 @@ export function planConversationFiles(input: {
       fullRelPath,
     };
     entries.push(entry);
-    docEntries.push(entry);
+    docEntries.push({ ...entry, dir });
     register(fullRelPath, {
       kind: "document",
       documentId: doc.id,
@@ -233,6 +237,7 @@ export function planConversationFiles(input: {
       kind: doc.kind,
       id: doc.id,
       folderLabel: labelOfFolder(doc.folderId),
+      dir: dirOfFolder(doc.folderId),
       reason: doc.reason,
     }))
     .sort(
@@ -241,45 +246,40 @@ export function planConversationFiles(input: {
         NAME_COLLATOR.compare(a.name, b.name) ||
         NAME_COLLATOR.compare(a.id, b.id),
     );
-  const renderIndex = (sizes?: ReadonlyMap<string, number>): string => {
-    const transcriptId = input.ownTranscriptId ?? null;
-    const readyTranscript =
-      transcriptId !== null
-        ? (docEntries.find((doc) => doc.documentId === transcriptId) ?? null)
-        : null;
-    const unreadyTranscript =
-      transcriptId !== null && !readyTranscript
-        ? (unready.find((doc) => doc.id === transcriptId) ?? null)
-        : null;
-    const ownTranscript = readyTranscript
-      ? {
-          ready: true as const,
-          ...readyTranscript,
-          size: sizes?.get(readyTranscript.relPath) ?? readyTranscript.size,
-        }
-      : unreadyTranscript
-        ? { ready: false as const, ...unreadyTranscript }
-        : null;
-    const scopeDocs = readyTranscript
-      ? docEntries.filter((doc) => doc.documentId !== readyTranscript.documentId)
-      : docEntries;
-    const scopeUnready = unreadyTranscript
-      ? unready.filter((doc) => doc.id !== unreadyTranscript.id)
-      : unready;
-    return formatConversationIndex({
-      nothingShared: input.nothingShared,
-      notSharedCount: input.notSharedCount,
-      scopeNotice: input.scopeNotice,
-      ownTranscript,
-      documents: sizes
-        ? scopeDocs.map((doc) => ({ ...doc, size: sizes.get(doc.relPath) ?? doc.size }))
-        : scopeDocs,
-      notes: sizes
-        ? noteEntries.map((note) => ({ ...note, size: sizes.get(note.relPath) ?? note.size }))
-        : noteEntries,
-      unready: scopeUnready,
-    });
-  };
+  const transcriptId = input.ownTranscriptId ?? null;
+  const readyTranscript =
+    transcriptId !== null
+      ? (docEntries.find((doc) => doc.documentId === transcriptId) ?? null)
+      : null;
+  const unreadyTranscript =
+    transcriptId !== null && !readyTranscript
+      ? (unready.find((doc) => doc.id === transcriptId) ?? null)
+      : null;
+  const ownTranscript = readyTranscript
+    ? { ready: true as const, ...readyTranscript }
+    : unreadyTranscript
+      ? { ready: false as const, ...unreadyTranscript }
+      : null;
+  const scopeDocs = readyTranscript
+    ? docEntries.filter((doc) => doc.documentId !== readyTranscript.documentId)
+    : docEntries;
+  const scopeUnready = unreadyTranscript
+    ? unready.filter((doc) => doc.id !== unreadyTranscript.id)
+    : unready;
+  const index = planConversationIndex({
+    libraryDir,
+    nothingShared: input.nothingShared,
+    notSharedCount: input.notSharedCount,
+    scopeNotice: input.scopeNotice,
+    ownTranscript,
+    notes: noteEntries,
+    documents: scopeDocs,
+    unready: scopeUnready,
+  });
+  const renderIndex = (sizes?: ReadonlyMap<string, number>): string => index.renderIndex(sizes);
+  for (const listing of index.listings) {
+    register(listing.fullRelPath, { kind: "index", fullRelPath: listing.fullRelPath });
+  }
 
   let cachedIndexText: string | undefined;
   return {
@@ -290,6 +290,7 @@ export function planConversationFiles(input: {
       return cachedIndexText;
     },
     renderIndex,
+    listings: index.listings,
     byPath,
     byPathLower,
   };

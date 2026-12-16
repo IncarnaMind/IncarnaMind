@@ -525,6 +525,10 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
                 description: "",
                 parentId: null,
                 keepInside: false,
+                countsOwnFiles: false,
+                boundFolderId: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
               },
               {
                 id: "folder-inner-wall",
@@ -532,15 +536,15 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
                 description: "",
                 parentId: "folder-outer",
                 keepInside: true,
+                countsOwnFiles: false,
+                boundFolderId: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
               },
             ],
             assignments: [
               ...prev.library.assignments,
-              {
-                documentId: "doc-in-inner-wall",
-                groupId: "folder-inner-wall",
-                source: "user" as const,
-              },
+              makeAssignment("doc-in-inner-wall", "folder-inner-wall"),
             ],
             documentWalls: {
               ...(prev.library.documentWalls ?? {}),

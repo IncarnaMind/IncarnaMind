@@ -7,11 +7,7 @@ import type {
   ConversationFileSyncItem,
   ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
-import {
-  type ConversationScopeNotice,
-  relPathBudgetFor,
-  utf8BytesOf,
-} from "./conversationFilesFormat";
+import { type ConversationScopeNotice, relPathBudgetFor } from "./conversationFilesFormat";
 import { clearManySettled } from "./conversationFilesHooks";
 import { createCoreSliceYielder, unreadyReasonOf } from "./conversationFilesLayout";
 import {
@@ -194,7 +190,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           title: mind.title || mind.autoTitle || "Untitled",
           folderId: mind.folderId,
           contentKey: `note:${mind.title}:${mind.autoTitle}:${text.length}:${targetHash(text)}`,
-          size: utf8BytesOf(text),
+          size: 0,
         });
       }
 
@@ -222,14 +218,22 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         });
         await maybeYield();
         if (abandoned()) return null;
-        const items: ConversationFileSyncItem[] = plan.entries.map((entry) => ({
-          relPath: entry.relPath,
-          contentKey: entry.contentKey,
-          readContent: () =>
-            entry.kind === "document"
-              ? readDocumentText(entry.documentId)
-              : (noteTexts.get(entry.mindId) ?? ""),
-        }));
+        const items: ConversationFileSyncItem[] = [
+          ...plan.entries.map((entry) => ({
+            relPath: entry.relPath,
+            contentKey: entry.contentKey,
+            readContent: () =>
+              entry.kind === "document"
+                ? readDocumentText(entry.documentId)
+                : (noteTexts.get(entry.mindId) ?? ""),
+          })),
+          ...plan.listings.map((listing) => ({
+            relPath: listing.relPath,
+            contentKey: "",
+            readContent: () => listing.render(),
+            listing: (sizes: ReadonlyMap<string, number>) => listing.render(sizes),
+          })),
+        ];
         const synced = await deps.store.sync(
           conversationId,
           items,

@@ -154,34 +154,39 @@ const UNREADY_REASON_TEXT = {
   missing: "unavailable (file missing)",
 } as const;
 
+/** One Folder's line in a split INDEX.txt (#4392). */
+export interface ConversationIndexFolder {
+  readonly fullRelPath: string;
+  readonly label: string;
+  readonly documents: number;
+  readonly notReady: number;
+  readonly size: number;
+}
+
+interface IndexReadyDocument {
+  readonly fullRelPath: string;
+  readonly name: string;
+  readonly documentKind: string;
+  readonly folderLabel: string;
+  readonly size: number;
+}
+
+interface IndexUnreadyDocument {
+  readonly name: string;
+  readonly kind: string;
+  readonly folderLabel: string;
+  readonly reason: keyof typeof UNREADY_REASON_TEXT;
+}
+
 export function formatConversationIndex(input: {
   readonly nothingShared: boolean;
   readonly notSharedCount: number;
   readonly scopeNotice?: ConversationScopeNotice | null;
   readonly ownTranscript?:
-    | {
-        readonly ready: true;
-        readonly fullRelPath: string;
-        readonly name: string;
-        readonly documentKind: string;
-        readonly folderLabel: string;
-        readonly size: number;
-      }
-    | {
-        readonly ready: false;
-        readonly name: string;
-        readonly kind: string;
-        readonly folderLabel: string;
-        readonly reason: keyof typeof UNREADY_REASON_TEXT;
-      }
+    | ({ readonly ready: true } & IndexReadyDocument)
+    | ({ readonly ready: false } & IndexUnreadyDocument)
     | null;
-  readonly documents: readonly {
-    readonly fullRelPath: string;
-    readonly name: string;
-    readonly documentKind: string;
-    readonly folderLabel: string;
-    readonly size: number;
-  }[];
+  readonly documents: readonly IndexReadyDocument[];
   readonly notes: readonly {
     readonly mindId: string;
     readonly fullRelPath: string;
@@ -189,12 +194,9 @@ export function formatConversationIndex(input: {
     readonly folderLabel: string;
     readonly size: number;
   }[];
-  readonly unready: readonly {
-    readonly name: string;
-    readonly kind: string;
-    readonly folderLabel: string;
-    readonly reason: keyof typeof UNREADY_REASON_TEXT;
-  }[];
+  readonly unready: readonly IndexUnreadyDocument[];
+  /** When set, Documents are listed in each Folder's own INDEX.txt and only these lines here. */
+  readonly folders?: readonly ConversationIndexFolder[];
 }): string {
   const lines: string[] = CONVERSATION_INDEX_HEADER.split("\n");
   if (!input.nothingShared && input.scopeNotice) {
@@ -229,7 +231,16 @@ export function formatConversationIndex(input: {
         : `- ${input.ownTranscript.name} | ${input.ownTranscript.kind} | Folder: ${input.ownTranscript.folderLabel} | ${UNREADY_REASON_TEXT[input.ownTranscript.reason]}`,
     );
   }
-  if (input.documents.length > 0) {
+  if (input.folders) {
+    const total = input.folders.reduce((sum, folder) => sum + folder.documents, 0);
+    lines.push("", `Documents (${total}), listed in each Folder's own INDEX.txt:`);
+    for (const folder of input.folders) {
+      const notReady = folder.notReady > 0 ? ` | ${folder.notReady} not ready yet` : "";
+      lines.push(
+        `- ${folder.fullRelPath} | Folder: ${folder.label} | ${folder.documents} ${folder.documents === 1 ? "Document" : "Documents"} | ${formatByteSize(folder.size)}${notReady}`,
+      );
+    }
+  } else if (input.documents.length > 0) {
     lines.push("", `Documents (${input.documents.length}):`);
     for (const doc of input.documents) {
       lines.push(
@@ -245,7 +256,7 @@ export function formatConversationIndex(input: {
       );
     }
   }
-  if (input.unready.length > 0) {
+  if (!input.folders && input.unready.length > 0) {
     lines.push("", `Not ready yet (${input.unready.length}):`);
     for (const doc of input.unready) {
       lines.push(

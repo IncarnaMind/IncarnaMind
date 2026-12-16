@@ -8,8 +8,8 @@
 
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { join, resolve } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
@@ -129,7 +129,7 @@ interface TurnSnapshot {
   libraryDir: string;
 }
 
-async function setupHarness(options: { conversationFiles?: boolean } = {}) {
+async function setupHarness(options: { conversationFiles?: boolean; examples?: boolean } = {}) {
   const conversationFiles = options.conversationFiles ?? true;
   const conversationsDir = await createTempDataFolder();
   const stateFile = join(await createTempDataFolder(), "conversation-files-dirs.json");
@@ -179,6 +179,9 @@ async function setupHarness(options: { conversationFiles?: boolean } = {}) {
       transcriptionModelSource: NO_TRANSCRIPTION_FILES,
       transcriptionKeyFetch: async () => new Response(null, { status: 200 }),
       ...(conversationFiles && { conversationFiles: true }),
+      ...(options.examples && {
+        paths: { examples: resolve(__dirname, "../../resources/examples") },
+      }),
       conversationFilesStore: store,
     },
     { modelSetUp: false },
@@ -996,7 +999,7 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
   });
 
   it("keeps a lent example Note scoped to its example Documents on the files path (#4392)", async () => {
-    const env = await setupHarness({ conversationFiles: true });
+    const env = await setupHarness({ conversationFiles: true, examples: true });
     try {
       const sources = await createSourceFolder();
       const unrelated = await env.core.createLibraryGroup({ name: "Unrelated", description: "" });
@@ -1010,9 +1013,19 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
       const examples = await env.core.createExamples();
       expect(examples.mindId).not.toBeNull();
       const exampleMindId = examples.mindId ?? "";
-      const allDocs = await env.core.listDocuments();
-      const exampleDocs = allDocs.filter((d) => d.linkedFolderId === examples.linkedFolderId);
-      expect(exampleDocs.length).toBeGreaterThan(0);
+      await vi.waitFor(
+        async () => {
+          const read = await env.core.listDocuments({
+            linkedFolderId: examples.linkedFolderId ?? "",
+          });
+          expect(read.length).toBeGreaterThan(0);
+          expect(read.every((each) => each.status === "ready")).toBe(true);
+        },
+        { timeout: 30_000 },
+      );
+      const exampleDocs = await env.core.listDocuments({
+        linkedFolderId: examples.linkedFolderId ?? "",
+      });
 
       // Pairing sharing only an unrelated Folder still gets the lent example's Documents alone.
       const { pairing } = await env.core.connectAgent({

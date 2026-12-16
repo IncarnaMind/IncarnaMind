@@ -15,80 +15,29 @@ import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
   type ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
+import {
+  CLEAR_CONCURRENCY,
+  clearManyCollectingFailures,
+  clearManySettled,
+  createConversationFilesCleaner,
+} from "./conversationFilesCleaner";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
 import type { ConversationReachOptions } from "./conversationFilesReach";
-import type {
-  ConversationFilesCleaner,
-  ConversationFilesTurnHooks,
-} from "./conversationFilesReply";
+import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
 import {
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
 
-export const CLEAR_CONCURRENCY = 8;
-
-/** Runs `clearOne` with bounded concurrency, never stopping on failure and reporting every failed id. */
-export async function clearManyCollectingFailures(
-  conversationIds: readonly string[],
-  clearOne: (id: string) => Promise<void>,
-  concurrency = CLEAR_CONCURRENCY,
-): Promise<{ readonly failedIds: string[]; readonly errors: unknown[] }> {
-  const failedIds: string[] = [];
-  const errors: unknown[] = [];
-  if (conversationIds.length === 0) return { failedIds, errors };
-  let cursor = 0;
-  const workerCount = Math.min(Math.max(1, concurrency), conversationIds.length);
-  const runWorker = async () => {
-    while (cursor < conversationIds.length) {
-      const id = conversationIds[cursor];
-      cursor += 1;
-      if (id === undefined) continue;
-      try {
-        await clearOne(id);
-      } catch (error) {
-        failedIds.push(id);
-        errors.push(error);
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-  return { failedIds, errors };
-}
-
-export async function clearManySettled(
-  conversationIds: readonly string[],
-  clearOne: (id: string) => Promise<void>,
-  concurrency = CLEAR_CONCURRENCY,
-): Promise<void> {
-  const { errors } = await clearManyCollectingFailures(conversationIds, clearOne, concurrency);
-  if (errors.length === 1) throw errors[0];
-  if (errors.length > 1) {
-    throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
-  }
-}
+export {
+  CLEAR_CONCURRENCY,
+  clearManyCollectingFailures,
+  clearManySettled,
+  createConversationFilesCleaner,
+};
 
 const canonicalScopeKey = (scope: SearchScope): string =>
   `${[...scope.folderIds].sort().join(",")}|${[...scope.documentIds].sort().join(",")}|${[...scope.tagIds].sort().join(",")}`;
-
-/** Builds a cleaner wired even when the switch is off so earlier mirrored files are still removed (#4392). */
-export function createConversationFilesCleaner(
-  store: ConversationFilesAdapter | undefined,
-  active: ConversationFilesTurnHooks | undefined,
-  onClearFailed?: (pairingId: string) => void,
-): ConversationFilesCleaner | undefined {
-  if (active) return onClearFailed ? { ...active, onClearFailed } : active;
-  if (!store) return undefined;
-  return {
-    clear: (id) => store.clear(id),
-    clearMany: (ids) => clearManySettled(ids, (id) => store.clear(id)),
-    clearAll: () => store.clearAll(),
-    ...(store.markPendingClear && {
-      markPendingClear: (id: string) => store.markPendingClear?.(id) ?? Promise.resolve(),
-    }),
-    ...(onClearFailed && { onClearFailed }),
-  };
-}
 
 /** Builds the `ConversationFilesTurnHooks` wired from `core.ts` into `createOwnAiConversations` (#4392). */
 export function createCoreConversationFilesHooks(deps: {
@@ -292,19 +241,36 @@ export function createCoreConversationFiles(
       now?(): Date;
     };
     agents: Parameters<typeof createCoreConversationFilesHooks>[0]["agents"] & {
-      recordFilesClearFailed(pairingId: string): void;
+      recordFilesClearFailed(pairingId: string, folderPath?: string): void;
     };
+    onClearLeftBehind?: (path: string) => void;
     lifetime: AbortSignal;
   },
 ) {
   const nowMs = () => (deps.adapters.now?.() ?? new Date()).getTime();
   const conversationFiles = createCoreConversationFilesHooks({ ...deps, nowMs });
+  const reportedLeftBehind = new Set<string>();
+  const reportClearLeftBehind = (folderPaths: readonly string[]): void => {
+    if (!conversationFiles || deps.lifetime.aborted) return;
+    for (const raw of folderPaths) {
+      const path = raw.trim();
+      if (!path || reportedLeftBehind.has(path)) continue;
+      reportedLeftBehind.add(path);
+      deps.onClearLeftBehind?.(path);
+    }
+  };
   const conversationFilesClear = createConversationFilesCleaner(
     deps.adapters.conversationFilesStore,
     conversationFiles,
-    (id) => {
-      if (!deps.lifetime.aborted) deps.agents.recordFilesClearFailed(id);
+    (id, folderPaths) => {
+      if (deps.lifetime.aborted) return;
+      if (conversationFiles && folderPaths && folderPaths.length > 0) {
+        for (const path of folderPaths) deps.agents.recordFilesClearFailed(id, path);
+        return;
+      }
+      deps.agents.recordFilesClearFailed(id);
     },
+    conversationFiles ? reportClearLeftBehind : undefined,
   );
-  return { conversationFiles, conversationFilesClear, nowMs };
+  return { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs };
 }

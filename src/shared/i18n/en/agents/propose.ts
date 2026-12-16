@@ -112,6 +112,10 @@ export const messages = {
     "Could not place this in the note because it is too long. You can copy it in from here:",
   "agents.propose.previousWritingNotPlaced":
     "Your previous writing was not placed in the note: {reason} This {tool} call did not run; call it again if you still need it.",
+  "agents.propose.previousWritingTimedOut":
+    "Your previous writing was not placed in the note in time; it was kept in the reply for the User to copy, so do not write it again. This {tool} call did not run; call it again if you still need it.",
+  "agents.propose.previousWritingTimedOutNoTool":
+    "Your previous writing was not placed in the note in time; it was kept in the reply for the User to copy, so do not write it again.",
   "agents.propose.namesFromTo": "{from} to {to}",
   "agents.propose.namesJoin": ", ",
   "agents.propose.namesMore": "{count} more",

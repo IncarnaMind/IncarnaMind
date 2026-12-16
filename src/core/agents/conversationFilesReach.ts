@@ -194,6 +194,7 @@ export function createConversationFilesAgentHelpers<
   ): Promise<string | null>;
   log: Logger;
 }) {
+  const reportedClearFailedPaths = new Set<string>();
   return {
     toolsFor(pairingId: string): readonly AgentToolName[] {
       return conversationToolsFor(deps.clientOf(pairingId), {
@@ -230,11 +231,17 @@ export function createConversationFilesAgentHelpers<
       });
     },
 
-    recordFilesClearFailed(pairingId: string): void {
+    recordFilesClearFailed(pairingId: string, folderPath?: string): void {
+      const path = folderPath?.trim() ?? "";
+      if (path) {
+        const key = `${pairingId}\0${path}`;
+        if (reportedClearFailedPaths.has(key)) return;
+        reportedClearFailedPaths.add(key);
+      }
       deps.record({
         pairingId,
         tool: null,
-        summary: "",
+        summary: path,
         outcome: "failed",
         problem: "files-clear-failed",
         count: null,
