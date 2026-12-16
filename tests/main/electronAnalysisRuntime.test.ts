@@ -49,8 +49,8 @@ interface FakeWebContents {
 interface FakeWindow {
   id: number;
   destroyed: boolean;
-  contents?: FakeWebContents;
-  contentView: { addChildView: ReturnType<typeof vi.fn> };
+  contents: FakeWebContents;
+  webContents: FakeWebContents;
   isDestroyed: () => boolean;
   destroy: () => void;
 }
@@ -90,10 +90,13 @@ const mockElectron = vi.hoisted(() => {
   let nextWinId = 1;
   let lastViewContents: FakeWebContents | null = null;
 
-  class MockWebContentsView {
+  class MockBrowserWindow {
+    id = nextWinId++;
+    destroyed = false;
+    contents: FakeWebContents;
     webContents: FakeWebContents;
     constructor() {
-      const id = nextWinId;
+      const id = this.id;
       const emitter = createEmitter();
       const contents: FakeWebContents = {
         id,
@@ -118,26 +121,15 @@ const mockElectron = vi.hoisted(() => {
           contents.sent.push({ channel, payload });
         },
       };
+      this.contents = contents;
       this.webContents = contents;
       lastViewContents = contents;
-    }
-  }
-
-  class MockBaseWindow {
-    id = nextWinId++;
-    destroyed = false;
-    contents: FakeWebContents | undefined;
-    contentView = {
-      addChildView: vi.fn((view: MockWebContentsView) => {
-        this.contents = view.webContents;
-      }),
-    };
-    constructor() {
       windows.push(this as unknown as FakeWindow);
     }
     isDestroyed = () => this.destroyed;
     destroy = () => {
       this.destroyed = true;
+      this.webContents.destroyed = true;
     };
   }
 
@@ -167,8 +159,7 @@ const mockElectron = vi.hoisted(() => {
         commandLine: { hasSwitch: () => false },
         getAppMetrics: () => [],
       },
-      BaseWindow: MockBaseWindow,
-      WebContentsView: MockWebContentsView,
+      BrowserWindow: MockBrowserWindow,
       ipcMain: {
         on: (channel: string, listener: (...args: unknown[]) => void) => {
           ipcEmitter.on(channel, listener);
