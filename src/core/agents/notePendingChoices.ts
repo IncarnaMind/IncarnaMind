@@ -141,8 +141,6 @@ export function applyModelChoice(opts: {
   cleaned: string | null;
 }): void {
   const { chosenModels, pendingModels, mindId, conversationId, pairingId, client, cleaned } = opts;
-  deleteChosenForPairing(chosenModels, pairingId, conversationId);
-  deletePendingForPairing(pendingModels, pairingId, conversationId === null ? mindId : undefined);
   if (conversationId === null) {
     setPendingByMind(
       pendingModels,
@@ -186,7 +184,7 @@ export function createNoteChoiceHelpers(deps: {
 }) {
   return {
     knownOwnMode: (conversationId: string, pairingId: string) =>
-      knownOwnModeFor(deps.db, deps.lastOwnMode, deps.ownModes, conversationId, pairingId),
+      knownOwnModeFor(deps.lastOwnMode, deps.ownModes, conversationId, pairingId),
     recordOwnMode: (conversationId: string, pairingId: string, next: string) =>
       recordOwnModeChange(
         deps.db,
@@ -228,18 +226,14 @@ export function createNoteChoiceHelpers(deps: {
 }
 
 export function knownOwnModeFor(
-  db: Database,
   lastOwnMode: ReadonlyMap<string, string>,
   ownModes: ReadonlyMap<string, string>,
   conversationId: string,
   pairingId: string,
 ): string | undefined {
-  return (
-    lastOwnMode.get(pairingId) ??
-    ownModes.get(conversationId) ??
-    notePairingModels.read(db, pairingId)?.ownMode ??
-    undefined
-  );
+  // Use only the live own mode reported in this session; a stale saved ownMode from before restart
+  // must never switch a running asking request to a mode that asks less (#4442).
+  return lastOwnMode.get(pairingId) ?? ownModes.get(conversationId);
 }
 
 export function tellRunningMode(

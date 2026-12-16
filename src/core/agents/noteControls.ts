@@ -287,13 +287,7 @@ export function createNoteControls(deps: NoteControlsDeps) {
       deps.moded(conversation.id, mindId);
       const told =
         mode ??
-        knownOwnModeFor(
-          deps.db,
-          deps.lastOwnMode,
-          deps.ownModes,
-          conversation.id,
-          conversation.pairing_id,
-        );
+        knownOwnModeFor(deps.lastOwnMode, deps.ownModes, conversation.id, conversation.pairing_id);
       const hear = deps.modeHears.get(conversation.id);
       if (!hear || (told === undefined && (mode !== null || client === "claude-code"))) return;
       deps.modeBefore.set(conversation.id, before);

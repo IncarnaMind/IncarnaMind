@@ -1215,7 +1215,8 @@ describe("Note composer model and mode sync with core decisions", () => {
       paneB().querySelector('[data-testid="note-ask-mode-choice"]')?.getAttribute("data-mode"),
     ).toBe("acceptEdits");
 
-    // Choosing Haiku in A updates B's picker, then choosing Opus in B updates A's picker.
+    // Choosing Haiku in A updates B's picker (B has no own choice), then choosing Opus in B
+    // keeps A's own Haiku intact.
     const openModelsIn = async (pane: HTMLElement) => {
       await act(async () => {
         (
@@ -1235,6 +1236,9 @@ describe("Note composer model and mode sync with core decisions", () => {
       haikuA.click();
     });
     await flush(6);
+    expect(paneA().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "Haiku 5.5",
+    );
     expect(paneB().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
       "Haiku 5.5",
     );
@@ -1248,8 +1252,11 @@ describe("Note composer model and mode sync with core decisions", () => {
       opusB.click();
     });
     await flush(6);
-    expect(paneA().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+    expect(paneB().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
       "Opus 5.5",
+    );
+    expect(paneA().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "Haiku 5.5",
     );
   });
 });
