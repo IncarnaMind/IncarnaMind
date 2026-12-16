@@ -104,14 +104,51 @@ export function applySentFiles(
 }
 
 export function sentFilesPromptOpts(
-  filesHooks: ConversationFilesTurnHooks | undefined,
+  readers: ExamplesLineReaders,
   conversationId: string,
   entry: SentFilesEntry,
+  pairingId: string,
+  mindId: string,
 ): ConversationFilesPromptOptions {
-  return {
-    libraryDir: entry.filesDir ?? filesHooks?.libraryDir(conversationId) ?? undefined,
-    filesUnavailable: entry.filesUnavailable,
-  };
+  const filesHooks = readers.conversationFiles;
+  return withExamplesLine(
+    {
+      libraryDir: entry.filesDir ?? filesHooks?.libraryDir(conversationId) ?? undefined,
+      filesUnavailable: entry.filesUnavailable,
+    },
+    readers,
+    pairingId,
+    mindId,
+  );
+}
+
+interface ExamplesLineReaders {
+  conversationFiles?: ConversationFilesTurnHooks;
+  examplesNotShared?(pairingId: string, mindId: string): string | null;
+  log: Logger;
+}
+
+/** `opts` with the line about the built-in examples, where the Library comes as files (#4392). */
+export function withExamplesLine(
+  opts: ConversationFilesPromptOptions,
+  readers: ExamplesLineReaders,
+  pairingId: string,
+  mindId: string,
+): ConversationFilesPromptOptions {
+  if (!readers.conversationFiles) return opts;
+  let line: string | null | undefined;
+  try {
+    line = readers.examplesNotShared?.(pairingId, mindId);
+  } catch (error) {
+    // The line only explains the examples; a request never fails for want of it (#4392).
+    readers.log.warn("agents.ownAiConversation.examplesLineFailed", {
+      pairingId,
+      mindId,
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return opts;
+  }
+  return line ? { ...opts, examplesNotShared: line } : opts;
 }
 
 /** Holds per-run mirrored-file options (`libraryDir`, `filesUnavailable`) and prepares before turns. */
