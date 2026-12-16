@@ -420,6 +420,10 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         expect(prompt).toContain(`(documentId: ${saved.documentId ?? ""})`);
         expect(prompt).toContain("keep offers, suggestions, plans, wishes and conditions");
         expect(prompt.includes("every transcript line it draws on")).toBe(!files);
+        expect(prompt).toContain(
+          "every figure, date, owner, speaker, condition and agreement the sentence states must appear in",
+        );
+        expect(prompt).toContain("never a bare agreement alone");
         expect(prompt).not.toContain("meeting being recorded");
         expect(prompt).not.toContain("never cite them");
 
@@ -433,6 +437,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         const handTypedPrompt = runner.runs[1]?.prompt ?? "";
         expect(handTypedPrompt).not.toContain("This note is for a recorded meeting.");
         expect(handTypedPrompt).not.toContain("every transcript line it draws on");
+        expect(handTypedPrompt).not.toContain("never a bare agreement alone");
         expect(handTypedPrompt).not.toContain(
           "keep offers, suggestions, plans, wishes and conditions",
         );
@@ -447,6 +452,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         const unrelatedPrompt = runner.runs[2]?.prompt ?? "";
         expect(unrelatedPrompt).not.toContain("This note is for a recorded meeting.");
         expect(unrelatedPrompt).not.toContain("every transcript line it draws on");
+        expect(unrelatedPrompt).not.toContain("never a bare agreement alone");
         expect(unrelatedPrompt).not.toContain(
           "keep offers, suggestions, plans, wishes and conditions",
         );

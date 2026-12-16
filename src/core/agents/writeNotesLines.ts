@@ -36,11 +36,9 @@ export function writeNotesLines(
     `This note is for a recorded meeting. ${transcript}. ${lead}`,
     "When writing notes from the Transcript: “Me” is the User, “Them” is the other side, and numbered speakers (Speaker 2, 发言人 2) are unnamed — never invent a name, currency or unit not spoken.",
     "State only what the Transcript says: keep offers, suggestions, plans, wishes and conditions (“can do”, “will”, “would like”, “if …”) as such instead of writing them as settled decisions or completed facts, and never add “no deadline” or “unanswered” unless a line says so.",
-    ...(handlesFrom === null
-      ? []
-      : [
-          `Cite every sentence and bullet with the [:…] sentence handles from ${handlesFrom} (or existing [cite:…] tokens) for every transcript line it draws on: every figure, date, owner, speaker, condition and agreement the sentence states must appear in its cited lines together. For a decision or agreement, cite both what was agreed and, when on another line, the line that agrees to it — never a bare agreement alone. In a summary or overview sentence, name only topics and outcomes shown in its cited lines.`,
-        ]),
+    handlesFrom === null
+      ? "Write every sentence and bullet only from the Transcript lines it draws on: every figure, date, owner, speaker, condition and agreement the sentence states must appear in those lines together. For a decision or agreement, draw on both what was agreed and, when on another line, the line that agrees to it — never a bare agreement alone. In a summary or overview sentence, name only topics and outcomes shown in the lines it draws on."
+      : `Cite every sentence and bullet with the [:…] sentence handles from ${handlesFrom} (or existing [cite:…] tokens) for every transcript line it draws on: every figure, date, owner, speaker, condition and agreement the sentence states must appear in its cited lines together. For a decision or agreement, cite both what was agreed and, when on another line, the line that agrees to it — never a bare agreement alone. In a summary or overview sentence, name only topics and outcomes shown in its cited lines.`,
     "If the Note already has content, call read_mind (named: true) first. Keep every block, heading, and line marked as the User's intact (you may add supported details under them); replace any earlier AI-written meeting notes with the newly organized notes in one propose_changes call so one Undo restores the earlier notes.",
     ...(meeting.template ? ownAiWriteupInstructions(meeting.template) : []),
     ...block,
