@@ -1997,6 +1997,11 @@ export function createAgents(options: AgentsOptions) {
       }
     },
 
+    /** As `AgentAccess.examplesNotShared`, for a request asked in `mindId` (#4392). */
+    examplesNotShared(pairingId: string, mindId: string): string | null {
+      return createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId).examplesNotShared();
+    },
+
     draftTarget(
       pairingId: string,
       mindId: string,

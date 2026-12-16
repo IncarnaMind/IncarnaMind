@@ -1395,6 +1395,11 @@ export interface AgentAccess extends AgentPreloadAccess {
   noteFolderParts(mindId: string): AgentNoteFolderParts | null;
   folderParts(folderId: string): AgentNoteFolderParts | null;
   /**
+   * The line search and list_minds add when the built-in examples are lent only inside the example
+   * Note and this pairing reaches no Documents of its own (#3918); else null.
+   */
+  examplesNotShared(): string | null;
+  /**
    * Resolves a streamed `propose_changes` call's target Note mode and paragraph anchors (#4046);
    * returns null when the pairing cannot write to `mindId`.
    */
@@ -11558,6 +11563,17 @@ export function createAgentAccess(
     noteFolderParts(mindId) {
       const mind = deps.minds().find((each) => each.id === mindId);
       return mind ? this.folderParts(mind.folderId ?? NOT_IN_A_FOLDER_ID) : null;
+    },
+
+    examplesNotShared() {
+      try {
+        return hasUnlentExamples(deps, deps.admit(pairingId))
+          ? t("agents.read.examplesNotShared")
+          : null;
+      } catch (error) {
+        if (error instanceof AgentRefusedError) return null;
+        throw error;
+      }
     },
 
     draftTarget(mindId, front, version) {
