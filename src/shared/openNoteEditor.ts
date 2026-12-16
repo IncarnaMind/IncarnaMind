@@ -41,7 +41,7 @@ export interface OpenNoteEditor {
    * Flushes any in-flight local edits from the mounted editor to the core before a write begins.
    * Waits briefly for active IME composition to settle before returning `{ open: true, busy: true }`.
    */
-  prepareWrite(mindId: string): Promise<OpenNotePrepareResult>;
+  prepareWrite(mindId: string, signal?: AbortSignal): Promise<OpenNotePrepareResult>;
   /**
    * Accepts `request`'s Proposals on the mounted editor's UI thread in one Undo step, saving a
    * Checkpoint first and drawing the inline applied-edit line. Returns `"changed"` with zero DOM
@@ -49,7 +49,9 @@ export interface OpenNoteEditor {
    * target is stale; returns `"held"` if concurrent User edits pushed removal over half of User
    * text so the rewrite stays pending for Apply / Discard; returns `"failed"` if persisting the
    * accepted update to the core was rejected; returns `"timeout"` when the window did not answer
-   * in time so the core can confirm the document state directly.
+   * in time so the core can confirm the document state directly. When `signal` aborts while an
+   * accept is in flight, the cancel reaches the editor before it applies; if the editor already
+   * applied first, this still resolves with `"applied"`.
    */
-  acceptInEditor(input: OpenNoteAcceptInput): Promise<OpenNoteAcceptResult>;
+  acceptInEditor(input: OpenNoteAcceptInput, signal?: AbortSignal): Promise<OpenNoteAcceptResult>;
 }

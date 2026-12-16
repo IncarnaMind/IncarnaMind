@@ -37,6 +37,7 @@ import {
   themeWindow,
   windowColour,
 } from "./appearance";
+import { watchAppFocus } from "./appFocus";
 import { showDevelopmentDockIcon, windowIcon } from "./appIcon";
 import { createAppLinkInbox } from "./appLinkInbox";
 import { closingLastWindowQuits, keptRunning, startsWithoutWindow } from "./background";
@@ -49,6 +50,7 @@ import { allowCanvases, CANVAS_SCHEME_PRIVILEGES, serveCanvases } from "./canvas
 import { DOCUMENT_SCHEME_PRIVILEGES, serveDocumentFiles } from "./documentProtocol";
 import { CHECK_ENGINES_SWITCH, engineCheckDataFolder, runEngineCheck } from "./engineCheck";
 import { serveFileActions } from "./files";
+import { notifyAnotherCopyInDev } from "./instanceNotice";
 import {
   failUpdate,
   prepareUpdate,
@@ -209,6 +211,7 @@ if (instance.kind === "update") {
   });
 } else if (!ownsDataFolder) {
   logger.info("app.anotherCopyRunning");
+  notifyAnotherCopyInDev(app.getPath("userData"), app.isPackaged, reportLock);
   // Not `quit`: its `app.quit` line in the log would read as the running copy's.
   app.exit(0);
 }
@@ -1034,22 +1037,19 @@ app.whenReady().then(async () => {
     );
   };
 
-  let appBlurred = false;
-  app.on("browser-window-blur", () => {
-    if (!BrowserWindow.getFocusedWindow()) appBlurred = true;
-  });
-  app.on("browser-window-focus", () => {
-    if (!appBlurred) return;
-    appBlurred = false;
-    refreshLoginShellEnvironments();
-  });
-  app.on("activate", () => {
-    appBlurred = false;
-    refreshLoginShellEnvironments();
-    if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
-      reopenSavedWindows();
-    }
-  });
+  watchAppFocus(
+    app,
+    () => Boolean(BrowserWindow.getFocusedWindow()),
+    () => {
+      refreshLoginShellEnvironments();
+      core?.checkWatchedFolders();
+    },
+    () => {
+      if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
+        reopenSavedWindows();
+      }
+    },
+  );
 
   // A Meeting saves what it has before the computer sleeps, and records again when it wakes.
   powerMonitor.on("suspend", () => core?.systemSleeping());

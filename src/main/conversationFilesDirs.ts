@@ -1,5 +1,4 @@
-import type { Dirent } from "node:fs";
-import { chmod, lstat, mkdir, readdir } from "node:fs/promises";
+import { chmod, lstat, mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { Logger } from "../core/adapters";
 import type { ConversationFileSyncItem } from "../core/agents/conversationFilesAdapter";
@@ -16,6 +15,7 @@ import {
   MANIFEST_FILE,
   type ManifestData,
   type ManifestEntry,
+  mergeManifest,
   parseManifest,
   readOwnerFileStatus,
   SYNC_CONCURRENCY,
@@ -37,6 +37,10 @@ import {
   type RecordedConversationDir,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
+import {
+  removeVerifiedSubfolder,
+  verifyManifestOwnsDirWithIds,
+} from "./conversationFilesVerifiedRemove";
 
 export {
   canSafelyClearDir,
@@ -73,8 +77,15 @@ export async function readManifestStatus(folder: string, fileCount = 0): Promise
   return manifest ? { kind: "ok", manifest } : { kind: "invalid" };
 }
 
-export async function writeManifest(folder: string, manifest: ManifestData): Promise<void> {
-  await writeOwnerFileAtomic(join(folder, MANIFEST_FILE), JSON.stringify(manifest));
+export async function writeManifest(
+  folder: string,
+  manifest: ManifestData,
+  prev?: ManifestData | null,
+): Promise<void> {
+  await writeOwnerFileAtomic(
+    join(folder, MANIFEST_FILE),
+    JSON.stringify(mergeManifest(prev, manifest)),
+  );
 }
 
 export function removeMirroredFolder(
@@ -85,6 +96,8 @@ export function removeMirroredFolder(
     readonly expectedFolder?: string | null;
     readonly manifestOnly?: boolean;
     readonly shouldAbort?: () => boolean;
+    readonly loggedUnverifiedFolders?: Set<string>;
+    readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
   },
 ): Promise<MirrorRemovalResult> {
@@ -93,44 +106,25 @@ export function removeMirroredFolder(
     recorded,
     async (dir): Promise<ManifestLookupResult> => {
       const read = await readManifestStatus(dir, recorded?.fileCount ?? 0);
-      if (read.kind === "ok") return { kind: "ok", libraryDir: read.manifest.libraryDir };
+      if (read.kind === "ok") {
+        if (
+          options?.expectedFolder &&
+          recorded?.folder === dir &&
+          recorded.libraryDir === read.manifest.libraryDir
+        ) {
+          return { kind: "ok", libraryDir: read.manifest.libraryDir, verifiedForUnrecorded: true };
+        }
+        const verified = await verifyManifestOwnsDirWithIds(dir, read.manifest);
+        return {
+          kind: "ok",
+          libraryDir: read.manifest.libraryDir,
+          verifiedForUnrecorded: verified !== null,
+          ...(verified && { removeVerified: () => removeVerifiedSubfolder(dir, verified) }),
+        };
+      }
       return { kind: read.kind };
     },
     options,
-  );
-}
-
-/** Walks `root` to clear any remaining owned conversation folders not already visited (#4392). */
-export async function clearRootConversations(
-  root: string,
-  attemptedFolders: ReadonlySet<string>,
-  persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }>,
-  deleteKey: (key: string) => Promise<void>,
-  log?: Logger,
-): Promise<unknown[]> {
-  let entries: Dirent[] = [];
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch (error) {
-    return errorCode(error) === "ENOENT" ? [] : [error];
-  }
-  return runBatchedAll(
-    entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink()),
-    async (entry) => {
-      const child = join(root, entry.name);
-      if (attemptedFolders.has(child)) return;
-      const found = persisted.find((each) => each.entry.folder === child);
-      if (found) {
-        if (!(await canSafelyClearDir(child, root))) {
-          throw new Error("Mirrored Library folder could not be verified or cleared.");
-        }
-        await deleteKey(found.key);
-      }
-      const outcome = await removeMirroredFolder(child, found?.entry, { root, log });
-      if (found && outcome === "skipped") {
-        throw new Error("Mirrored Library folder could not be verified or cleared.");
-      }
-    },
   );
 }
 

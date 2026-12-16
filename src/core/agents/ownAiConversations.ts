@@ -115,6 +115,7 @@ import {
 import { handedTitleOf } from "./handedFiles";
 import { editHeldMessage } from "./heldEdit";
 import { extractCitationTokens } from "./inlineCitations";
+import * as activeNoteConversation from "./noteActiveConversation";
 import {
   formatFixRequest,
   parseFixRequest as parseFixPayload,
@@ -130,7 +131,7 @@ import {
 } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
-import { noteChangesOf, recordNoteChange } from "./noteTurnChanges";
+import { landedSnapshotOf, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { discardTurn, persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
 import { type ActiveCall, changedNothing, landedIn, type Taken, taking } from "./ownAiTurnState";
@@ -1436,17 +1437,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ) ?? null;
 
   const latestConversationId = (mindId: string, pairingId?: string): string | null =>
-    db.get<{ id: string }>(
-      `SELECT c.id FROM own_ai_conversations c
-       JOIN own_ai_conversation_notes n
-         ON n.conversation_id = c.id AND n.mind_id = ? AND n.deleted_at IS NULL
-       JOIN own_ai_turns t ON t.conversation_id = c.id AND t.deleted_at IS NULL
-       WHERE c.deleted_at IS NULL ${pairingId ? "AND c.pairing_id = ?" : ""}
-       GROUP BY c.id
-       ORDER BY MAX(t.created_at) DESC, c.updated_at DESC
-       LIMIT 1`,
-      pairingId ? [mindId, pairingId] : [mindId],
-    )?.id ?? null;
+    activeNoteConversation.latestFor(db, mindId, pairingId);
 
   const touchNote = (conversationId: string, mindId: string, mindTitle: string, at: string) => {
     if (mindId === "") return;
@@ -1862,6 +1853,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           options.outputs?.deleteByConversation(id, at);
         }
         if (deletedTurnIds.length > 0) options.releaseReplyRetention?.(deletedTurnIds);
+        activeNoteConversation.clear(db, options.newId, at, targetIds);
         return targetIds;
       });
       if (deletedTurnIds.length > 0) options.stopReplyChecks?.(deletedTurnIds);
@@ -2829,6 +2821,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (running.get(conversation.id)?.live === live) running.delete(conversation.id);
       const dropped = live.unsent();
       const heldDropped = !running.has(conversation.id) && heldUnsent(conversation.id);
+      if (options.lifetime.aborted) return;
       const openId = live.turnId();
       if (openId !== null) {
         const snapshot = live.usage();
@@ -3516,6 +3509,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       trace?.finish(of.turnId, outcome.state, { ...outcome, reply });
       const checkEnds = of.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
       if (current === of) current = null;
+      if (options.lifetime.aborted) {
+        of.checks.clear();
+        options.log.info("agents.ownAiConversation.endedAfterClose", {
+          conversationId: conversation.id,
+          turnId: of.turnId,
+        });
+        return;
+      }
       if (outcome.state === "failed" || outcome.problem !== null) {
         options.log.warn("agents.ownAiConversation.ended", {
           problem: outcome.problem ?? "failed",
@@ -3711,7 +3712,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     /** Sends on what the run handed on, in a run begun with the first; with none, the oldest held. */
     const handOn = (next: typeof sent) => {
-      if (isDeleting(conversation.id)) return;
+      if (options.lifetime.aborted || isDeleting(conversation.id)) return;
       const [first, ...rest] = next;
       if (!first) {
         nextHeld(conversation.id);
@@ -3776,6 +3777,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       resolveTarget: (targetMindId, version) =>
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
       isStopped: () => signal.aborted || over || lost !== null,
+      unshared: () => lost === "access",
+      isLost: () => lost !== null,
+      signal,
       hasLanded: landedIn,
       keepsDoing,
       hasActiveOwn,
@@ -4006,11 +4010,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (step.kind === "said") {
         if (step.delta !== undefined && replyWriting.isActive(now)) {
-          if (step.delta !== "") replyWriting.onSaid(now, step.text, step.delta);
+          if (step.delta !== "") replyWriting.onSaid(now, step.text, step.delta, step.partId);
           return;
         }
         if (!hasNonWhitespace(step.text)) return;
-        if (replyWriting.onSaid(now, step.text, step.delta)) return;
+        if (replyWriting.onSaid(now, step.text, step.delta, step.partId)) return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
@@ -4326,21 +4330,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       runSteps.settle(of.steps, "failed");
       return runRecordOf(of);
     };
-    turn.live.landed = () => {
-      const of = current ?? latest;
-      const liveTitle = (id: string, fallback: string) => options.titleOf(id) || fallback;
-      return {
-        reply: of.written.trim(),
-        applied: of.applied,
-        waiting: [...of.waiting.values()].map((item) => ({
-          ...item,
-          title: liveTitle(item.mindId, item.title),
-        })),
-        made: of.made.map((item) => ({ ...item, title: liveTitle(item.mindId, item.title) })),
-        noteChanges: noteChangesOf(of, mindId, liveTitle),
-        waitingRequests: of.waitingRequests,
-      };
-    };
+    turn.live.landed = () =>
+      landedSnapshotOf(
+        current ?? latest,
+        mindId,
+        (id, fallback) => options.titleOf(id) || fallback,
+      );
     turn.live.usage = () => {
       const of = current ?? latest;
       return {
@@ -4374,7 +4369,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
     // Local mode, a Stop or access taken back can come while the folder is looked up: then no
     // grant is made and nothing starts. From the grant to the run nothing waits.
-    lost ??= options.heldBack(pairing, mindId);
+    if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
     if (lost || signal.aborted) {
       over = true;
       callStop.abort();
@@ -4480,7 +4475,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         of.usageTracked &&
         (options.usageEnabled?.() ?? true)
       ) {
-        const { mindId: checkedId, verdicts, finished, unkept } = call.checkReport;
+        const { mindId: checkedId, verdicts, finished, stopped, unkept } = call.checkReport;
         let entry = of.checks.get(checkedId);
         if (!entry) {
           entry = {
@@ -4492,7 +4487,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
         entry.hadReport = true;
         entry.verdicts.record(verdicts);
-        if (finished) {
+        if (finished || stopped) {
           if (unkept > 0) entry.verdicts.addUnkept(unkept);
           of.checks.delete(checkedId);
           if (!options.lifetime.aborted) {
@@ -4500,7 +4495,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               checkRunFields({
                 startedBy: "conversation",
                 program: aiProgramOf(pairing.client),
-                outcome: "done",
+                outcome: finished ? "done" : "stopped",
                 durationMs: Date.parse(options.now()) - entry.startedAt,
                 verdicts: entry.verdicts.summary(),
               }),
@@ -4865,7 +4860,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Every window hears it started: one that sends another meanwhile sends it into this run.
     if (current) tell(event(current, { state: "working" }));
     const offReach = options.onReachChange(() => {
-      lost ??= options.heldBack(pairing, mindId);
+      if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
       if (lost) {
         stop.abort();
         return;
@@ -5174,6 +5169,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             error: error instanceof Error ? error.name : "unknown",
           });
         }
+      } else {
+        await replyWriting.cancelInFlight();
       }
       if (!signal.aborted && !lost && current && current.lastToldReply === "") {
         try {
@@ -6029,7 +6026,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
          JOIN own_ai_turns t ON t.conversation_id = c.id AND t.deleted_at IS NULL
          WHERE c.deleted_at IS NULL
          GROUP BY c.id
-         ORDER BY last_at DESC, c.updated_at DESC`,
+         ORDER BY last_at DESC, c.updated_at DESC, MAX(t.rowid) DESC, c.rowid DESC`,
       );
       if (rows.length === 0) return [];
       const statusOf = options.noteStatus();
@@ -6071,6 +6068,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     latestFor(mindId: string, pairingId?: string): string | null {
       return latestConversationId(mindId, pairingId);
     },
+
+    activeByPairing: () => activeNoteConversation.read(db),
+
+    selectActive: (pairingId: string, conversationId: string | null) =>
+      activeNoteConversation.set(db, options.newId, options.now(), pairingId, conversationId),
 
     /** Sets the conversation's user-chosen name; a blank name changes nothing (#3731). */
     rename(conversationId: string, title: string): void {
@@ -6466,6 +6468,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           [pairingId],
         ),
       );
+      activeNoteConversation.dropPairing(db, options.newId, options.now(), pairingId);
       options.changed?.();
     },
 

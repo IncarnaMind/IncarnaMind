@@ -25,6 +25,7 @@ import {
   type NoteTurnEvent,
 } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { createStreamedPart } from "../../src/main/streamedPartText";
 import { pendingProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -868,7 +869,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     );
   });
 
-  // protects=Box 10 (#4392): streaming a 30,000-character reply writing scales linearly with length compared to four 7,500-character writings (no quadratic whole-text re-comparison per chunk) and lands intact; fails_when=per-character streaming cost grows superlinearly with text length
+  // protects=Box 10 (#4392): streaming a 30,000-character reply writing as Note-conversation producers do (createStreamedPart with delta and partId) scales linearly with length compared to four 7,500-character writings and lands intact; fails_when=per-character streaming cost grows superlinearly with text length
   it("streams a 30,000-character writing linearly compared to four 7,500-character writings", async () => {
     const unit = "Ferries carried 212,000 passengers across the harbour in May. ";
     const makeText = (length: number) =>
@@ -899,10 +900,11 @@ describe("Live Note writing from the reply stream (#4392)", () => {
                 : { mindId, paragraph: "¶end+", version: read.version },
           }),
         );
+        const part = createStreamedPart(true);
         const startAt = performance.now();
         for (let i = 0; i < target.length; i += chunkSize) {
-          const acc = target.slice(0, i + chunkSize);
-          request.progress?.({ kind: "said", text: acc });
+          const step = part.append(target.slice(i, i + chunkSize));
+          if (step) request.progress?.(step);
         }
         streamMs += performance.now() - startAt;
       }

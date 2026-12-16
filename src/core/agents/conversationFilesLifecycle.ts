@@ -3,6 +3,7 @@ import {
   CONVERSATION_FILES_IDLE_MS,
   CONVERSATION_FILES_SWEEP_INTERVAL_MS,
   type ConversationFilesAdapter,
+  unverifiedFolderPathsOf,
 } from "./conversationFilesAdapter";
 import { clearPairingFilesWithRetry } from "./conversationFilesCleanup";
 
@@ -11,6 +12,10 @@ export interface CoreConversationFilesSweepOptions {
   readonly nowMs?: () => number;
   readonly onEvicted?: (conversationId: string) => void;
   readonly isPairingConsented?: (pairingId: string) => boolean;
+  readonly clearOnDataFlows?: boolean;
+  readonly logAmbiguousOrphans?: boolean;
+  readonly includeFolderPaths?: boolean;
+  readonly onClearLeftBehind?: (folderPaths: readonly string[]) => void;
 }
 
 /**
@@ -22,6 +27,7 @@ export function createCoreConversationFilesLifecycle(
   enabled: boolean,
   ownAiConversations: {
     clearConversationFiles(): Promise<void>;
+    markPairingConversationFilesPendingClear?(pairingId: string): Promise<void>;
     clearPairingConversationFiles(pairingId: string): Promise<void>;
     clearMindConversationFiles(mindId: string): Promise<void>;
     clearMindsConversationFiles(mindIds: readonly string[]): Promise<void>;
@@ -29,7 +35,7 @@ export function createCoreConversationFilesLifecycle(
     stopPairing(pairingId: string, opts?: { skipFilesClear?: boolean }): Promise<void>;
     activeConversationIds(): ReadonlySet<string>;
   },
-  agents: { recordFilesClearFailed(pairingId: string): void },
+  agents: { recordFilesClearFailed(pairingId: string, folderPath?: string): void },
   lifetime: AbortSignal,
   log?: Logger,
   sweepOptions?: CoreConversationFilesSweepOptions,
@@ -37,7 +43,22 @@ export function createCoreConversationFilesLifecycle(
   let localClearPending = false;
   const revoking = new Set<string>();
   const pendingRevokeClear = new Set<string>();
+  const loggedRevokeSweepFailed = new Set<string>();
   const store = sweepOptions?.store;
+  const clearOnDataFlows = sweepOptions?.clearOnDataFlows ?? enabled;
+
+  const recordFailedWithPaths = (pairingIds: readonly string[], error: unknown): void => {
+    if (lifetime.aborted) return;
+    const paths = sweepOptions?.includeFolderPaths ? unverifiedFolderPathsOf(error) : [];
+    if (paths.length > 0) sweepOptions?.onClearLeftBehind?.(paths);
+    for (const pairingId of pairingIds) {
+      if (paths.length > 0) {
+        for (const path of paths) agents.recordFilesClearFailed(pairingId, path);
+      } else {
+        agents.recordFilesClearFailed(pairingId);
+      }
+    }
+  };
 
   const retryPendingRevokes = async (): Promise<void> => {
     if (!enabled || pendingRevokeClear.size === 0 || lifetime.aborted) return;
@@ -45,15 +66,20 @@ export function createCoreConversationFilesLifecycle(
       if (lifetime.aborted || revoking.has(pairingId)) continue;
       if (sweepOptions?.isPairingConsented?.(pairingId)) {
         pendingRevokeClear.delete(pairingId);
+        loggedRevokeSweepFailed.delete(pairingId);
         continue;
       }
       try {
         await ownAiConversations.clearPairingConversationFiles(pairingId);
         pendingRevokeClear.delete(pairingId);
+        loggedRevokeSweepFailed.delete(pairingId);
       } catch (error) {
-        log?.warn("agents.conversationFiles.sweepFailed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
+        if (!loggedRevokeSweepFailed.has(pairingId)) {
+          loggedRevokeSweepFailed.add(pairingId);
+          log?.warn("agents.conversationFiles.sweepFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
       }
     }
   };
@@ -80,6 +106,9 @@ export function createCoreConversationFilesLifecycle(
             protectKeys,
             isProtected: (key) => ownAiConversations.activeConversationIds().has(key),
             onEvicted,
+            ...(sweepOptions.logAmbiguousOrphans !== undefined && {
+              logAmbiguousOrphans: sweepOptions.logAmbiguousOrphans,
+            }),
           });
           await retryPendingRevokes();
         } catch (error) {
@@ -122,7 +151,7 @@ export function createCoreConversationFilesLifecycle(
           continue;
         }
         void ownAiConversations.stopPairing(pairingId, {
-          skipFilesClear: revoking.has(pairingId),
+          skipFilesClear: !clearOnDataFlows || revoking.has(pairingId),
         });
       }
     },
@@ -143,17 +172,25 @@ export function createCoreConversationFilesLifecycle(
       const pairingId = serviceId.slice("agent:".length);
       revoking.add(pairingId);
       try {
+        try {
+          await ownAiConversations.markPairingConversationFilesPendingClear?.(pairingId);
+        } catch (error) {
+          log?.warn("agents.conversationFiles.markPendingClearFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
         await runDataFlowsChanged();
       } finally {
         void clearPairingFilesWithRetry(
           () => ownAiConversations.clearPairingConversationFiles(pairingId),
-          () => {
+          (error) => {
             pendingRevokeClear.add(pairingId);
-            if (!lifetime.aborted) agents.recordFilesClearFailed(pairingId);
+            recordFailedWithPaths([pairingId], error);
           },
           log,
           () => {
             pendingRevokeClear.delete(pairingId);
+            loggedRevokeSweepFailed.delete(pairingId);
           },
         ).finally(() => {
           revoking.delete(pairingId);
@@ -176,11 +213,7 @@ export function createCoreConversationFilesLifecycle(
         log?.warn("agents.conversationFiles.clearOnLocalModeFailed", {
           error: error instanceof Error ? error.name : "unknown",
         });
-        if (!lifetime.aborted) {
-          for (const pairingId of ownAiConversations.pairingsWithConversations()) {
-            agents.recordFilesClearFailed(pairingId);
-          }
-        }
+        recordFailedWithPaths(ownAiConversations.pairingsWithConversations(), error);
       }
     },
   };
@@ -192,16 +225,18 @@ export function wireCoreConversationFilesLifecycle<
   TService,
 >(deps: {
   readonly enabled: boolean;
+  readonly clearOnDataFlows?: boolean;
   readonly ownAiConversations: Parameters<typeof createCoreConversationFilesLifecycle>[1];
   readonly agents: {
-    recordFilesClearFailed(pairingId: string): void;
+    recordFilesClearFailed(pairingId: string, folderPath?: string): void;
     settings(): { readonly pairings: readonly TPairing[] };
   };
   readonly consent: { allows(flowId: "hosted-agents", service: TService): boolean };
   readonly serviceOf: (pairing: TPairing) => TService;
   readonly store?: ConversationFilesAdapter;
   readonly nowMs: () => number;
-  readonly forgetPlan: (conversationId: string) => void;
+  readonly conversationFiles?: { forgetPlan(conversationId: string): void };
+  readonly onClearLeftBehind?: (folderPaths: readonly string[]) => void;
   readonly lifetime: AbortSignal;
   readonly log?: Logger;
 }) {
@@ -214,7 +249,11 @@ export function wireCoreConversationFilesLifecycle<
     {
       store: deps.store,
       nowMs: deps.nowMs,
-      onEvicted: deps.forgetPlan,
+      onEvicted: (id) => deps.conversationFiles?.forgetPlan(id),
+      clearOnDataFlows: deps.clearOnDataFlows,
+      logAmbiguousOrphans: deps.conversationFiles !== undefined,
+      includeFolderPaths: deps.conversationFiles !== undefined,
+      onClearLeftBehind: deps.conversationFiles !== undefined ? deps.onClearLeftBehind : undefined,
       isPairingConsented: (id) => {
         const pairing = deps.agents.settings().pairings.find((each) => each.id === id);
         return Boolean(pairing && deps.consent.allows("hosted-agents", deps.serviceOf(pairing)));

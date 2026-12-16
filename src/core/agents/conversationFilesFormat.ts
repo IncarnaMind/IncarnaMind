@@ -15,9 +15,12 @@ export const CONVERSATION_LIBRARY_FALLBACK_DIR = "incarnamind-library";
 export const CONVERSATION_INDEX_FILE = "INDEX.txt";
 export const CONVERSATION_INDEX_REL = `${CONVERSATION_LIBRARY_DIR}/${CONVERSATION_INDEX_FILE}`;
 
-/** Exact two-line header written to every mirrored `INDEX.txt`, used to identify orphaned folders (#4392). */
-export const CONVERSATION_INDEX_HEADER =
-  "IncarnaMind Library index\nFiles below are read-only copies of the Documents and other Notes in reach. Editing them does not change the Library.";
+/** Header written to every mirrored `INDEX.txt` (#4392). */
+export const CONVERSATION_INDEX_HEADER = [
+  "IncarnaMind Library index",
+  "Files below are read-only copies of the Documents and other Notes in reach. Editing them does not change the Library.",
+  "IncarnaMind replaces this folder as a whole; any files added here are removed.",
+].join("\n");
 
 export const conversationIndexRel = (libraryDir = CONVERSATION_LIBRARY_DIR): string =>
   `${libraryDir}/${CONVERSATION_INDEX_FILE}`;
@@ -146,6 +149,15 @@ const UNREADY_REASON_TEXT = {
   missing: "unavailable (file missing)",
 } as const;
 
+/** One Folder's line in a split INDEX.txt (#4392). */
+export interface ConversationIndexFolder {
+  readonly fullRelPath: string;
+  readonly label: string;
+  readonly documents: number;
+  readonly notReady: number;
+  readonly size: number;
+}
+
 export function formatConversationIndex(input: {
   readonly nothingShared: boolean;
   readonly notSharedCount: number;
@@ -169,6 +181,8 @@ export function formatConversationIndex(input: {
     readonly folderLabel: string;
     readonly reason: keyof typeof UNREADY_REASON_TEXT;
   }[];
+  /** When set, Documents are listed in each Folder's own INDEX.txt and only these lines here. */
+  readonly folders?: readonly ConversationIndexFolder[];
 }): string {
   const lines: string[] = CONVERSATION_INDEX_HEADER.split("\n");
   if (input.nothingShared) {
@@ -187,7 +201,16 @@ export function formatConversationIndex(input: {
       lines.push("No Documents or other Notes are currently in reach.");
     }
   }
-  if (input.documents.length > 0) {
+  if (input.folders) {
+    const total = input.folders.reduce((sum, folder) => sum + folder.documents, 0);
+    lines.push("", `Documents (${total}), listed in each Folder's own INDEX.txt:`);
+    for (const folder of input.folders) {
+      const notReady = folder.notReady > 0 ? ` | ${folder.notReady} not ready yet` : "";
+      lines.push(
+        `- ${folder.fullRelPath} | Folder: ${folder.label} | ${folder.documents} ${folder.documents === 1 ? "Document" : "Documents"} | ${formatByteSize(folder.size)}${notReady}`,
+      );
+    }
+  } else if (input.documents.length > 0) {
     lines.push("", `Documents (${input.documents.length}):`);
     for (const doc of input.documents) {
       lines.push(
@@ -203,7 +226,7 @@ export function formatConversationIndex(input: {
       );
     }
   }
-  if (input.unready.length > 0) {
+  if (!input.folders && input.unready.length > 0) {
     lines.push("", `Not ready yet (${input.unready.length}):`);
     for (const doc of input.unready) {
       lines.push(

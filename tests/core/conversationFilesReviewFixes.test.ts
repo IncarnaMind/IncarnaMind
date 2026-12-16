@@ -125,10 +125,10 @@ describe("conversationFiles review fixes (#4392)", () => {
       await rm(join(root, "c"), { recursive: true, force: true });
       await symlink(victim, join(root, "c"));
 
-      if (how === "clear") await store.clear("c");
-      else if (how === "clearAll") await store.clearAll();
-      else if (how === "freshClear") await mk().clear("c");
-      else if (how === "freshClearAll") await mk().clearAll();
+      if (how === "clear") await expect(store.clear("c")).rejects.toThrow();
+      else if (how === "clearAll") await expect(store.clearAll()).rejects.toThrow();
+      else if (how === "freshClear") await expect(mk().clear("c")).rejects.toThrow();
+      else if (how === "freshClearAll") await expect(mk().clearAll()).rejects.toThrow();
       else {
         await expect(
           store.sync("c", [syncItem("F/D.txt", "k2", "SECRET2")], "I\n"),
@@ -137,16 +137,16 @@ describe("conversationFiles review fixes (#4392)", () => {
 
       expectVictimIntact(victim);
       if (how !== "sync") {
-        // Skipped unsafe folder drops its record so the next clear never loops on it, and logs a warning.
         expect(warnings.length).toBeGreaterThan(0);
         const raw = JSON.parse(await readFile(stateFile, "utf8")) as {
           conversations: Record<string, unknown>;
         };
-        expect(raw.conversations.c).toBeUndefined();
+        expect(raw.conversations.c).toBeDefined();
       }
     }
 
-    // 1b. App-data record naming a folder outside conversationsRoot removes nothing, drops record, and logs.
+    // 1b. App-data record naming a folder outside conversationsRoot removes nothing outside root,
+    // keeps the record, rejects clear, logs, and still clears the verified current folder.
     {
       const root = await realpath(await createSourceFolder());
       const victim = await createVictimFolder();
@@ -169,13 +169,14 @@ describe("conversationFiles review fixes (#4392)", () => {
       if (st.conversations.c) st.conversations.c.folder = victim;
       await writeFile(stateFile, JSON.stringify(st));
 
-      await mk().clear("c");
+      await expect(mk().clear("c")).rejects.toThrow();
       expectVictimIntact(victim);
+      expect(existsSync(join(root, "c", CONVERSATION_LIBRARY_DIR))).toBe(false);
       expect(warnings.length).toBeGreaterThan(0);
       const after = JSON.parse(await readFile(stateFile, "utf8")) as {
         conversations: Record<string, unknown>;
       };
-      expect(after.conversations.c).toBeUndefined();
+      expect(after.conversations.c).toBeDefined();
     }
 
     // 1c. Owned subfolder replaced by a symlink: removes ONLY the symlink itself, never the target folder.
@@ -569,6 +570,112 @@ describe("conversationFiles review fixes (#4392)", () => {
         (a) => a.problem === "files-clear-failed",
       );
       expect(failed?.tool).toBeNull();
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=with the switch off, an unrelated dataFlows.changed event performs zero conversation-file store operations and emits zero conversationFiles log lines for pairings without consent (matching main before #4394), while explicit hosted-agents revoke and switch-on dataFlows.changed still clear; fails_when=onDataFlowsChanged calls stopPairing without skipFilesClear when conversationFiles is off
+  it("performs zero file operations or log lines for unconsented pairings on unrelated dataFlows.changed with the switch off (switch-off parity)", async () => {
+    const dataDir = await createTempDataFolder();
+    const convsDir = await createTempDataFolder();
+    const stateDir = await createTempDataFolder();
+    const stateFile = join(stateDir, "conversation-files-dirs.json");
+    const folderFor = async (key: string) => {
+      const dir = join(convsDir, key);
+      await mkdir(dir, { recursive: true });
+      return dir;
+    };
+    const baseStore = createConversationFilesStore({
+      folderOf: folderFor,
+      conversationsRoot: () => convsDir,
+      stateFile,
+    });
+    const ops: { op: string; key?: string }[] = [];
+    const logs: { level: string; event: string }[] = [];
+    const log: Logger = {
+      info: (event) => logs.push({ level: "info", event }),
+      warn: (event) => logs.push({ level: "warn", event }),
+      error: (event) => logs.push({ level: "error", event }),
+    };
+    const store: ConversationFilesAdapter = {
+      ...baseStore,
+      async markPendingClear(key) {
+        ops.push({ op: "markPendingClear", key });
+        return baseStore.markPendingClear?.(key);
+      },
+      async clear(key) {
+        ops.push({ op: "clear", key });
+        return baseStore.clear(key);
+      },
+      async clearAll() {
+        ops.push({ op: "clearAll" });
+        return baseStore.clearAll();
+      },
+    };
+    const core = startCore(dataDir, {
+      agents: await agentsAdapter(dataDir),
+      ownAi: {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        choosesModes: () => false,
+        folder: folderFor,
+        purge: async () => true,
+        run: async () => ({ kind: "finished", reply: "Done." }),
+      },
+      conversationFilesStore: store,
+      log,
+    });
+    try {
+      core.on("consent.requested", (req) => void core.respondToConsent(req.requestId, true));
+      await core.setAgentsEnabled(true);
+      const p1 = (
+        await core.connectAgent({
+          name: "UnconsentedAgent",
+          client: "claude-code",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        })
+      ).pairing;
+      const p2 = (
+        await core.connectAgent({
+          name: "OtherAgent",
+          client: "opencode",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        })
+      ).pairing;
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (e) => events.push(e));
+      const m1 = await core.createMind({ title: "Parity Note 1", folderId: null });
+      const m2 = await core.createMind({ title: "Parity Note 2", folderId: null });
+      const s1 = await core.askInNote({ mindId: m1.id, pairingId: p1.id, words: "Hi 1." });
+      await waitTurnEnded(core, s1, events);
+      const s2 = await core.askInNote({ mindId: m2.id, pairingId: p2.id, words: "Hi 2." });
+      await waitTurnEnded(core, s2, events);
+      const conv1 = s1.kind === "started" ? s1.conversationId : "";
+      expect(conv1).not.toBe("");
+
+      // Revoke p1 so it is a pairing with conversations whose consent is off; wait for settle.
+      await core.revokeConsent("hosted-agents", `agent:${p1.id}`);
+      await new Promise((r) => setTimeout(r, 150));
+
+      // Reset counters before triggering unrelated dataFlows.changed events.
+      ops.length = 0;
+      logs.length = 0;
+
+      // 1. Unrelated flow revocation emits dataFlows.changed.
+      await core.revokeConsent("embeddings", "openai");
+      await new Promise((r) => setTimeout(r, 150));
+      expect(ops).toEqual([]);
+      expect(logs.filter((l) => l.event.startsWith("agents.conversationFiles."))).toEqual([]);
+
+      // 2. Revoking another pairing p2 must not touch p1's conversation.
+      await core.revokeConsent("hosted-agents", `agent:${p2.id}`);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(ops.filter((each) => each.key === conv1)).toEqual([]);
+      expect(logs.filter((l) => l.event.startsWith("agents.conversationFiles."))).toEqual([]);
+      expect(existsSync(stateFile)).toBe(false);
     } finally {
       await core.close();
     }
