@@ -1,6 +1,34 @@
+import { TranslatableError } from "../../../core/errors";
 import { files } from "../core";
-import { translateNow } from "../i18n";
+import { describeError } from "../errors";
 import { type KeptPicture, preparePicture } from "../pictureFile";
+
+/**
+ * Keeps a localized capture failure from main intact while turning any unexpected failure into the
+ * plain area-capture error (#1741).
+ */
+export function asCaptureError(error: unknown): Error {
+  if (describeError(error).wording !== null) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+  return new TranslatableError({ key: "viewer.area.failed" }, { cause: error });
+}
+
+/**
+ * Runs viewer capture requests one after another so a second ask waits its turn instead of being
+ * silently dropped, and one failure never stalls later asks (#1741).
+ */
+export function createSerialQueue(): <T>(run: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(run: () => Promise<T>): Promise<T> => {
+    const next = tail.then(run, run);
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+}
 
 /**
  * Captures `rect` from the next presented frame of the window and prepares it as a Note picture
@@ -17,13 +45,81 @@ export async function captureVisiblePicture(
     height: rect.height,
     viewportWidth: window.innerWidth,
     viewportHeight: window.innerHeight,
+    devicePixelRatio: window.devicePixelRatio,
   });
   onCaptured?.();
   const buffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(buffer).set(bytes);
   const prepared = await preparePicture(new Blob([buffer], { type: "image/png" }));
-  if ("problem" in prepared) throw new Error(translateNow("viewer.area.failed"));
+  if ("problem" in prepared) throw new TranslatableError({ key: "viewer.area.failed" });
   return prepared.picture;
+}
+
+export interface RelativeRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Captures `rect` relative to `element` so a queued capture still finds the same region after minor scroll (#1741). */
+export function relativeRectOf(element: HTMLElement, rect: DOMRect): RelativeRect {
+  const box = element.getBoundingClientRect();
+  return {
+    left: rect.left - box.left,
+    top: rect.top - box.top,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+/** Resolves a `RelativeRect` back to viewport coordinates, or throws `outOfView` when `element` detached (#1741). */
+export function resolveRelativeRect(element: HTMLElement, offset: RelativeRect): DOMRect {
+  if (!element.isConnected) throw new TranslatableError({ key: "viewer.area.outOfView" });
+  const box = element.getBoundingClientRect();
+  return new DOMRect(box.left + offset.left, box.top + offset.top, offset.width, offset.height);
+}
+
+/** Hides area overlays synchronously so main's forced redraw never captures them (#1741). */
+export function hideCaptureOverlays(section: HTMLElement | null): void {
+  if (!section) return;
+  for (const selector of [
+    '[data-testid="viewer-area-drawing"]',
+    '[data-testid="viewer-area-reading"]',
+  ]) {
+    const node = section.querySelector<HTMLElement>(selector);
+    if (node) node.style.visibility = "hidden";
+  }
+}
+
+export interface AreaUnit {
+  element: HTMLElement;
+  /** The Unit's number, from 1; null where the view doesn't know it. */
+  number: number | null;
+}
+
+/** The Unit under a point, inside `section`: the page, slide or section the area starts on. */
+export function unitAt(section: HTMLElement, x: number, y: number): AreaUnit | null {
+  const element = window.document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-area-unit]");
+  if (!element || !section.contains(element)) return null;
+  const number = Number(element.dataset.areaUnit);
+  return { element, number: Number.isInteger(number) && number >= 1 ? number : null };
+}
+
+/** The first Unit in view, for the keyboard's "select this page". */
+export function firstUnitInView(section: HTMLElement): AreaUnit | null {
+  const top = section.getBoundingClientRect().top + 44;
+  const units = [...section.querySelectorAll<HTMLElement>("[data-area-unit]")]
+    .map((element) => ({ element, rect: element.getBoundingClientRect() }))
+    .filter(({ rect }) => rect.bottom > top && rect.height > 0)
+    .sort((a, b) => a.rect.top - b.rect.top);
+  const first = units[0];
+  if (!first) return null;
+  const number = Number(first.element.dataset.areaUnit);
+  return {
+    element: first.element,
+    number: Number.isInteger(number) && number >= 1 ? number : null,
+  };
 }
 
 /** The part of an element the viewer actually shows: what a capture may take of it (#118). */
