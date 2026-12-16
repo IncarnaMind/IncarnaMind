@@ -1,5 +1,5 @@
 import { lstat, readdir, realpath, rm, unlink } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import {
@@ -10,9 +10,13 @@ import {
   MANIFEST_FILE,
 } from "./conversationFilesIo";
 import type { RecordedConversationDir } from "./conversationFilesState";
-import { hasOurIndexHeader, isSubfolderAbsent } from "./conversationFilesVerify";
+import {
+  hasOurIndexHeader,
+  isSubfolderAbsent,
+  verifySyncConversationDir,
+} from "./conversationFilesVerify";
 
-export { isCandidateMirroredDir, isStrictlyInside };
+export { isCandidateMirroredDir, isStrictlyInside, verifySyncConversationDir };
 
 async function sameRealDir(candidate: string, realTarget: string): Promise<boolean> {
   try {
@@ -75,53 +79,6 @@ export async function canSafelyClearDir(
     return false;
   }
   return true;
-}
-
-/** Verifies a conversation folder before syncing: refuses symlinks, non-dirs, and paths outside `root`. */
-export async function verifySyncConversationDir(
-  folder: string,
-  root?: string | null,
-): Promise<string | null> {
-  try {
-    const info = await lstat(folder);
-    if (info.isSymbolicLink() || !info.isDirectory()) {
-      throw new Error("Conversation folder is not a real directory.");
-    }
-    const realFolder = await realpath(folder);
-    if (root) {
-      const realRoot = await realpath(root);
-      if (!isStrictlyInside(realRoot, realFolder)) {
-        throw new Error("Conversation folder is outside the conversations root.");
-      }
-    }
-    return realFolder;
-  } catch (error: unknown) {
-    if (errorCode(error) !== "ENOENT") throw error;
-  }
-  if (root) {
-    const realRoot = await realpath(root).catch(() => null);
-    if (realRoot) {
-      let ancestor = dirname(folder);
-      while (ancestor && ancestor !== dirname(ancestor)) {
-        try {
-          const info = await lstat(ancestor);
-          if (info.isSymbolicLink() || !info.isDirectory()) {
-            throw new Error("Conversation folder parent is not a real directory.");
-          }
-          const realAncestor = await realpath(ancestor);
-          const resolvedTarget = resolve(realAncestor, relative(ancestor, folder));
-          if (!isStrictlyInside(realRoot, resolvedTarget)) {
-            throw new Error("Conversation folder is outside the conversations root.");
-          }
-          break;
-        } catch (error: unknown) {
-          if (errorCode(error) !== "ENOENT") throw error;
-          ancestor = dirname(ancestor);
-        }
-      }
-    }
-  }
-  return null;
 }
 
 /** Removes our owned subfolder safely: unlinks a symlink itself without touching its target (#4392). */
@@ -265,6 +222,7 @@ export async function removeMirroredFolder(
   let anyRemoved = false;
   let anySkipped = false;
   let manifestRemovedByVerified = false;
+  let verifiedRemoveSkipped = false;
   for (const name of [recordedOwned, manifestOwned]) {
     if (!name || visited.has(name)) continue;
     if (options?.shouldAbort?.()) return "skipped";
@@ -279,13 +237,15 @@ export async function removeMirroredFolder(
       if (verifiedRemove) manifestRemovedByVerified = true;
     } else if (outcome === "skipped") {
       anySkipped = true;
+      if (verifiedRemove) verifiedRemoveSkipped = true;
     }
   }
   let sawUnverified = false;
   if (!options?.manifestOnly && options?.logAmbiguousOrphans !== false) {
     if (
-      !anyRemoved &&
-      (manifest.kind === "invalid" || (manifest.kind === "ok" && manifestOwned === null))
+      verifiedRemoveSkipped ||
+      (!anyRemoved &&
+        (manifest.kind === "invalid" || (manifest.kind === "ok" && manifestOwned === null)))
     ) {
       sawUnverified = true;
     }

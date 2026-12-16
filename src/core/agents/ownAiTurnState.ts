@@ -20,6 +20,7 @@ export interface ActiveCall {
   summary: string;
   readBatch?: NoteReadBatch;
   documentIds?: readonly string[];
+  startingPython?: true;
 }
 
 /** A request of a run as its AI works on it, the first or one sent meanwhile and taken (#3765). */

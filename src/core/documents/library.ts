@@ -38,7 +38,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync, type Stats } from "node:fs";
 import { lstat, open, realpath, rm } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import type {
   DocumentKind,
   LinkedFolder,
@@ -86,6 +86,7 @@ import {
   type Place,
   placeDiffers,
   placeValues,
+  queryDocumentsUnder,
   suggestLayout,
 } from "./libraryHelpers";
 import {
@@ -274,13 +275,6 @@ async function holdsAny(
   }
   return false;
 }
-
-/** Strings from `from` (inclusive) to `to` (exclusive): every path inside the folder `prefix`. */
-const insideRange = (prefix: string) => {
-  const folder = prefix.endsWith(sep) ? prefix : `${prefix}${sep}`;
-  const next = String.fromCharCode(sep.charCodeAt(0) + 1);
-  return [folder, `${folder.slice(0, -1)}${next}`] as const;
-};
 
 /** A Linked folder's id, as the API takes it. */
 function parseLinkedFolderId(idInput: unknown): string {
@@ -563,14 +557,7 @@ export function createLibrary(options: LibraryOptions) {
     options.stat(path).then(fileIdentity, () => null);
 
   /** The live Documents at `path` or inside it. */
-  const documentsUnder = (path: string) => {
-    const [from, to] = insideRange(path);
-    return db.all<FileRow>(
-      `SELECT ${FILE_COLUMNS} FROM documents
-       WHERE deleted_at IS NULL AND (path = ? OR (path >= ? AND path < ?))`,
-      [path, from, to],
-    );
-  };
+  const documentsUnder = (path: string) => queryDocumentsUnder<FileRow>(db, FILE_COLUMNS, path);
 
   /**
    * Where a file belongs: its Linked folder, its path there and its Folder;
@@ -1235,14 +1222,15 @@ export function createLibrary(options: LibraryOptions) {
       ? db.all<FileRow>(
           `SELECT ${FILE_COLUMNS} FROM documents WHERE deleted_at IS NULL AND linked_folder_id IS NULL`,
         )
-      : [...request.paths].flatMap((path) =>
+      : topmost([...request.paths]).flatMap((path) =>
           documentsUnder(path).filter((row) => row.linked_folder_id === null),
         );
+    const singlePaths = new Set(singles.map((row) => row.path));
     // Paths reported in a folder of files added on their own, with no Document there.
     const arrivals: Found[] = [];
     for (const path of request.all ? [] : request.paths) {
       const kind = kindOf(path);
-      if (!kind || ownerOf(path, linked) || documentAt(path)) continue;
+      if (!kind || ownerOf(path, linked) || singlePaths.has(path) || documentAt(path)) continue;
       const info = await statFile(path).catch(() => undefined);
       if (!info || (options.detectDataless && isDataless(info))) continue;
       arrivals.push({

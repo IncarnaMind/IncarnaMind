@@ -117,6 +117,7 @@ export const messages = {
   "noteAsk.doing.reply": "Writing reply",
   "noteAsk.doing.report_check": "Saving check results",
   "noteAsk.doing.run_analysis": "Working out figures",
+  "noteAsk.doing.startingPython": "Starting Python…",
   "noteAsk.doing.save_as_word": "Making the Word file “{summary}”",
   "noteAsk.doing.save_as_word.any": "Making a Word file",
   "noteAsk.doing.search": "Searching your Documents for “{summary}”",

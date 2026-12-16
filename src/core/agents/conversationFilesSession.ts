@@ -64,7 +64,8 @@ export function filesTurnHears(
 } {
   if (!filesHooks) return {};
   return {
-    lookupFile: (rawPath) => filesHooks.lookup(conversationId, rawPath),
+    lookupFile: (rawPath) =>
+      filesHooks.lookup(conversationId, rawPath, { includeHistorical: true }),
     libraryDir: () => filesHooks.libraryDir(conversationId),
   };
 }
