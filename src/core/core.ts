@@ -8530,6 +8530,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   const convFilesLifecycle = wireCoreConversationFilesLifecycle({
     enabled: conversationFilesClear !== undefined,
+    clearOnDataFlows: conversationFiles !== undefined,
     ownAiConversations,
     agents,
     consent,
