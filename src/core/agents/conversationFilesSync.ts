@@ -67,6 +67,8 @@ export interface ConversationFilesSyncDeps {
   log?: Logger;
 }
 
+type LaidOut = { readonly libraryDir: string; readonly documentCount: number };
+
 /**
  * Coordinates per-conversation mirrored Library files in core without Node built-ins (#4392):
  * computes live reach, plans Windows-safe unique paths and `library/INDEX.txt`, slices large
@@ -79,7 +81,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const generations = new Map<string, number>();
   const inFlight = new Map<string, number>();
   const running = new Map<string, Set<Promise<unknown>>>();
-  const newest = new Map<string, Promise<{ libraryDir: string } | null>>();
+  const newest = new Map<string, Promise<LaidOut | null>>();
 
   const bump = (id: string) => {
     generations.set(id, (generations.get(id) ?? 0) + 1);
@@ -95,13 +97,11 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const clearAfterFailure = async (conversationId: string): Promise<void> => {
     bump(conversationId);
     dropState(conversationId);
-    try {
-      await deps.store.clear(conversationId);
-    } catch (error) {
+    await deps.store.clear(conversationId).catch((error: unknown) => {
       deps.log?.warn("agents.conversationFiles.clearAfterFailureFailed", {
         error: error instanceof Error ? error.name : "unknown",
       });
-    }
+    });
   };
 
   const prepare = (
@@ -111,10 +111,10 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     scope?: SearchScope,
     stillAllowed?: () => boolean,
     usedAt = deps.nowMs?.(),
-  ): Promise<{ libraryDir: string; documentCount: number } | null> => {
+  ): Promise<LaidOut | null> => {
     const runs = running.get(conversationId) ?? new Set<Promise<unknown>>();
     running.set(conversationId, runs);
-    let run: Promise<{ libraryDir: string; documentCount: number } | null> | undefined;
+    let run: Promise<LaidOut | null> | undefined;
     const overtaken = () => newest.get(conversationId) !== run;
     run = layOut(conversationId, pairingId, mindId, scope, stillAllowed, usedAt, overtaken);
     newest.set(conversationId, run);
@@ -135,7 +135,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     stillAllowed: (() => boolean) | undefined,
     usedAt: number | undefined,
     overtaken: () => boolean,
-  ): Promise<{ libraryDir: string; documentCount: number } | null> => {
+  ): Promise<LaidOut | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
     const abandoned = () => isStale() || stillAllowed?.() === false;

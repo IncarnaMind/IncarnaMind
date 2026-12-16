@@ -12,6 +12,7 @@ import {
   createConversationFilesSync,
 } from "../../src/core/agents/conversationFilesSync";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { buildAgentShim } from "../helpers/agents";
 import {
   connectProgram,
@@ -40,9 +41,9 @@ async function traces(world: World, docs: readonly { name: string; text: string 
   return found;
 }
 
-async function setUp() {
+async function setUp(stateFile?: string) {
   await buildAgentShim();
-  const world = await startWorld();
+  const world = await startWorld({ stateFile });
   const alpha = await world.core.createLibraryGroup({ name: "Alpha", description: "" });
   const src = await createSourceFolder();
   const paths = [
@@ -136,6 +137,55 @@ describe("copies taken away when a clear goes wrong (#4392)", () => {
     },
   );
 });
+
+// The state file's parent folder is locked, as the store restores its own folder's mode before a
+// write: the app can neither read nor write the state while the conversations stay writable.
+describe.skipIf(process.platform === "win32")(
+  "copies taken away when the disk cannot write the state file (#4392)",
+  () => {
+    it.each(["the next deletion", "the next start"] as const)(
+      "the User is told the folder, and the copies go at %s",
+      async (then) => {
+        const stateDir = join(await createTempDataFolder(), "state");
+        await mkdir(join(stateDir, "nested"), { recursive: true });
+        const { world, harbour, ledger, pairingId, conversationId } = await setUp(
+          join(stateDir, "nested", "conversation-files-dirs.json"),
+        );
+        const told: string[] = [];
+        world.core.on("agents.filesClearLeftBehind", ({ path }) => told.push(path));
+        await chmod(stateDir, 0o400);
+        try {
+          await world.core.deleteDocument(harbour.id);
+          await expect.poll(() => told, { timeout: 10_000 }).toHaveLength(1);
+          expect(told[0]).toContain(conversationId);
+          const activity = await world.core.listAgentActivity(pairingId);
+          const failed = activity.filter((entry) => entry.problem === "files-clear-failed");
+          expect(failed).toHaveLength(1);
+          expect(failed[0]?.summary).toContain(conversationId);
+        } finally {
+          await chmod(stateDir, 0o700);
+        }
+        try {
+          if (then === "the next deletion") {
+            await world.core.deleteDocument(ledger.id);
+            await expect
+              .poll(() => traces(world, [HARBOUR, LEDGER]), { timeout: 10_000 })
+              .toEqual([]);
+            expect(told).toHaveLength(1);
+          } else {
+            await world.restart();
+            // Deleted names stay in the manifest's bindings on purpose, for quotes by old paths.
+            const readable = async () =>
+              (await traces(world, [HARBOUR])).filter((at) => !at.includes(MANIFEST_FILE));
+            await expect.poll(readable, { timeout: 10_000 }).toEqual([]);
+          }
+        } finally {
+          await world.close();
+        }
+      },
+    );
+  },
+);
 
 // The reach watch removes a deleted Document once no layout of the conversation runs. Two layouts
 // of one conversation at once are not reached through the core's interface on this head (a Send,

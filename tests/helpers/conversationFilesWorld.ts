@@ -99,7 +99,7 @@ export async function filesUnder(root: string, dir: string): Promise<Map<string,
 }
 
 export async function startWorld(
-  reuse?: Pick<World, "dataDir" | "conversationsDir" | "stateFile">,
+  reuse?: Partial<Pick<World, "dataDir" | "conversationsDir" | "stateFile">>,
 ): Promise<World> {
   const dataDir = reuse?.dataDir ?? (await createTempDataFolder());
   const conversationsDir = reuse?.conversationsDir ?? (await createTempDataFolder());
