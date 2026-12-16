@@ -3,6 +3,7 @@ import { useNoteAgents } from "../../askYourAi";
 import { useT } from "../../i18n";
 import { setSelectedPairingForMind } from "../../noteConversations";
 import { useBackgroundAgent } from "../../ownAiInNote";
+import { AgentInlineMark } from "../agents/AgentMark";
 import { CheckLineIcon, ChevronRightLineIcon } from "../icons";
 import { menuClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
@@ -33,7 +34,12 @@ export function NoteAgentChoice({ mindId, busy }: { mindId: string; busy: boolea
         title={named}
         className="note-ask-model note-ask-agent note-ask-agent--plain"
       >
+        <AgentInlineMark id={activePairing.client} />
         <span className="note-ask-model-name">{label}</span>
+        <ChevronRightLineIcon
+          className="note-ask-agent-chevron note-ask-agent-chevron--hidden"
+          aria-hidden="true"
+        />
       </span>
     );
   }
@@ -53,8 +59,9 @@ export function NoteAgentChoice({ mindId, busy }: { mindId: string; busy: boolea
         onMouseDown={(event) => event.preventDefault()}
         className="note-ask-model note-ask-model--button note-ask-agent"
       >
+        <AgentInlineMark id={activePairing.client} />
         <span className="note-ask-model-name">{label}</span>
-        <ChevronRightLineIcon className="flex-none rotate-90" aria-hidden="true" />
+        <ChevronRightLineIcon className="note-ask-agent-chevron" aria-hidden="true" />
       </button>
       {busy && (
         <span id={busyId} className="sr-only">

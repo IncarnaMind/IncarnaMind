@@ -155,9 +155,11 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expect(box.getByTestId("note-ask-model")).toHaveCount(0);
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveCount(0);
     await expectInputRows(box);
+    const agentBeforeRun = await box.getByTestId("note-ask-agent-only").boundingBox();
+    expect(agentBeforeRun).not.toBeNull();
     await captureState(app, window, "01-one-program-never-run");
 
-    // Run once on Claude Code: model and mode appear; choose Haiku 5.5 and On its own.
+    // Run once on Claude Code: model and mode appear on the right without moving the AI chip.
     await nextRun("explain");
     await pointAndClick(window, box.getByTestId("note-ask-input"));
     await window.keyboard.type("What does this say?");
@@ -167,6 +169,12 @@ test("the Note's box names the AI, switches between two connected programs, and 
     });
     await expect(box.getByTestId("note-ask-model")).toHaveText("Sonnet 5.5");
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("Asks first");
+    const agentAfterRun = await box.getByTestId("note-ask-agent-only").boundingBox();
+    expect(agentAfterRun).not.toBeNull();
+    if (agentBeforeRun && agentAfterRun) {
+      expect(Math.abs(agentAfterRun.x - agentBeforeRun.x)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(agentAfterRun.width - agentBeforeRun.width)).toBeLessThanOrEqual(0.5);
+    }
 
     await pointAndClick(window, box.getByTestId("note-ask-model"));
     const modelsMenu = window.getByTestId("note-ask-models");
@@ -196,10 +204,12 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expect(box.getByTestId("note-ask-model")).toHaveText("Haiku 5.5");
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("On its own");
     await expectInputRows(box);
+    const agentSingleBox = await box.getByTestId("note-ask-agent-only").boundingBox();
+    expect(agentSingleBox).not.toBeNull();
     await captureState(app, window, "02-one-program-restarted");
 
-    // Connect a second program (Codex) for the same folder: AI name becomes a switcher button.
-    // Claude Code stays selected (it ran earlier), now as a switcher button with Codex in the menu.
+    // Connect a second program (Codex) for the same folder: AI name becomes a switcher button
+    // with the exact same position and width.
     await window.evaluate(async (fid) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.connectAgent({
@@ -214,6 +224,12 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expect(box.getByTestId("note-ask-model")).toHaveText("Haiku 5.5");
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("On its own");
     await expectInputRows(box);
+    const agentChoiceBox = await box.getByTestId("note-ask-agent").boundingBox();
+    expect(agentChoiceBox).not.toBeNull();
+    if (agentSingleBox && agentChoiceBox) {
+      expect(Math.abs(agentChoiceBox.x - agentSingleBox.x)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(agentChoiceBox.width - agentSingleBox.width)).toBeLessThanOrEqual(0.5);
+    }
 
     // Switch to Codex via the shared popover menu: Codex has never run so it shows its name alone.
     await pointAndClick(window, box.getByTestId("note-ask-agent"));

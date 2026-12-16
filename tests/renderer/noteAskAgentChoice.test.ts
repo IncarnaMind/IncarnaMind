@@ -381,6 +381,8 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
     expect(plain.tagName).toBe("SPAN");
     expect(plain.textContent).toBe("Claude Code");
     expect(plain.getAttribute("title")).toBe("AI for this note’s conversation: Claude Code");
+    expect(plain.querySelector(".note-ask-agent-mark")).not.toBeNull();
+    expect(plain.querySelector(".note-ask-agent-chevron--hidden")).not.toBeNull();
     expect(container.querySelector('[data-testid="note-ask-agent"]')).toBeNull();
     expect(container.querySelector('[data-testid="note-ask-model"]')).toBeNull();
     expect(container.querySelector('[data-testid="note-ask-mode-choice"]')).toBeNull();
