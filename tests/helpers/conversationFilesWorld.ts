@@ -62,8 +62,17 @@ export async function filesUnder(root: string, dir: string): Promise<Map<string,
     }
     for (const entry of entries) {
       const path = join(at, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else out.set(relative(root, path).split(sep).join("/"), await readFile(path, "utf8"));
+      if (entry.isDirectory()) {
+        await walk(path);
+        continue;
+      }
+      try {
+        out.set(relative(root, path).split(sep).join("/"), await readFile(path, "utf8"));
+      } catch (error) {
+        // The store writes its record through a temporary file it renames at once, and clears a
+        // folder whole while it is read.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
     }
   };
   await walk(dir);

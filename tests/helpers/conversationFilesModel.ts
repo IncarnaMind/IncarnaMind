@@ -29,6 +29,7 @@ import { note, writeMind } from "./minds";
 
 export type Op =
   | { k: "addDoc"; folder: number; name: number }
+  | { k: "bulk"; folder: number }
   | { k: "changeText"; doc: number }
   | { k: "rename"; doc: number; name: number }
   | { k: "deleteDoc"; doc: number }
@@ -52,7 +53,9 @@ export type Op =
   | { k: "restoreNote"; note: number }
   | { k: "restart" };
 
-const NAMES = ["Report", "report", "Résumé 简历", "Résumé 简历", "Minutes", "季度报告"];
+const NAMES = ["Report", "report", "Résumé 简历", "Résumé 简历", "Minutes", "季度报告", "Index"];
+/** Enough Documents at once for the index to be split by Folder (CONVERSATION_INDEX_SPLIT_BYTES). */
+const BULK = 200;
 const FOLDER_NAMES = ["Alpha", "Beta", "Gamma"];
 const NOTE_KEYS = ["A", "B", "C"] as const;
 
@@ -114,6 +117,7 @@ export function seeded(seed: number): () => number {
 
 const WEIGHTS: [Op["k"], number][] = [
   ["addDoc", 8],
+  ["bulk", 1],
   ["changeText", 5],
   ["rename", 3],
   ["deleteDoc", 4],
@@ -169,6 +173,9 @@ export function generate(seed: number, length: number): Op[] {
         break;
       case "moveDoc":
         ops.push({ k: kind, doc: r, folder: int(4) });
+        break;
+      case "bulk":
+        ops.push({ k: kind, folder: int(4) });
         break;
       case "linkedAdd":
         ops.push({ k: kind, name: int(NAMES.length) });
@@ -318,6 +325,28 @@ async function addDoc(state: State, folderId: string | null, name: string, inLin
   return draft;
 }
 
+async function addMany(state: State, folderId: string | null) {
+  const drafts: DocM[] = [];
+  for (let n = 0; n < BULK; n += 1) {
+    const key = state.docs.length + n;
+    const name = `${NAMES[n % NAMES.length] ?? "Doc"}.md`;
+    const draft: DocM = { key, id: "", version: 1, path: "", deleted: false };
+    draft.path = await writeSourceFile(join(state.src, `d${key}`), name, docText(draft));
+    drafts.push(draft);
+  }
+  const docs = await addAndProcess(
+    state.world.core,
+    drafts.map((d) => d.path),
+  );
+  for (const [at, doc] of docs.entries()) {
+    const draft = drafts[at];
+    if (!draft) continue;
+    draft.id = doc.id;
+    if (folderId) await state.world.core.assignDocumentGroup(doc.id, folderId);
+  }
+  state.docs.push(...drafts);
+}
+
 const liveDoc = (state: State, at: number) =>
   pick(
     state.docs.filter((d) => !d.deleted),
@@ -410,19 +439,70 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
   return { allowed: true, docs, notes, why: "" };
 }
 
-/** Each index line's size against the bytes of its file on disk (#4392, the index's size field). */
+/** A conversation's index files: INDEX.txt and, once it is split by Folder, each Folder's own. */
+function indexFiles(files: ReadonlyMap<string, string>, lib: string): Set<string> {
+  const top = `${lib}/INDEX.txt`;
+  const found = new Set([top]);
+  for (const line of linesOf(files.get(top) ?? "")) {
+    if (line.rel.endsWith("/INDEX.txt") && line.rel.startsWith(`${lib}/`)) found.add(line.rel);
+  }
+  return found;
+}
+
+/** The "- path | ... | size" lines of one index file. */
+function linesOf(index: string): { rel: string; fields: string[] }[] {
+  return index
+    .split("\n")
+    .filter((line) => line.startsWith("- "))
+    .map((line) => line.slice(2).split(" | "))
+    .map((fields) => ({ rel: fields[0] ?? "", fields }));
+}
+
+/** Every file the index files list. */
+function listedFiles(files: ReadonlyMap<string, string>, lib: string): Set<string> {
+  const indexes = indexFiles(files, lib);
+  const listed = new Set<string>();
+  for (const index of indexes) {
+    for (const { rel } of linesOf(files.get(index) ?? "")) {
+      if (rel.startsWith(`${lib}/`) && !indexes.has(rel)) listed.add(rel);
+    }
+  }
+  return listed;
+}
+
+/**
+ * Each index line's size against the bytes of its file on disk (#4392, the index's size field),
+ * and, once the index is split, each Folder line's count and size against its own INDEX.txt.
+ */
 function indexSizeErrors(files: ReadonlyMap<string, string>, lib: string): string[] {
-  const index = files.get(`${lib}/INDEX.txt`) ?? "";
   const errors: string[] = [];
-  for (const line of index.split("\n")) {
-    if (!line.startsWith("- ") || !line.startsWith(`- ${lib}/`)) continue;
-    const fields = line.slice(2).split(" | ");
-    const rel = fields[0] ?? "";
-    const size = fields.at(-1) ?? "";
+  const bytesOf = (rel: string) => {
     const text = files.get(rel);
-    if (text === undefined) continue;
-    const bytes = formatByteSize(Buffer.byteLength(text, "utf8"));
-    if (size !== bytes) errors.push(`the index gives ${rel} as ${size}, the file is ${bytes}`);
+    return text === undefined ? undefined : Buffer.byteLength(text, "utf8");
+  };
+  const indexes = indexFiles(files, lib);
+  for (const index of indexes) {
+    for (const { rel, fields } of linesOf(files.get(index) ?? "")) {
+      if (!rel.startsWith(`${lib}/`)) continue;
+      if (!indexes.has(rel)) {
+        const bytes = bytesOf(rel);
+        const size = fields.at(-1) ?? "";
+        if (bytes !== undefined && size !== formatByteSize(bytes)) {
+          errors.push(`the index gives ${rel} as ${size}, the file is ${formatByteSize(bytes)}`);
+        }
+        continue;
+      }
+      const own = linesOf(files.get(rel) ?? "").filter((line) => line.rel.startsWith(`${lib}/`));
+      const dir = rel.slice(0, -"INDEX.txt".length);
+      const outside = own.find((line) => !line.rel.startsWith(dir));
+      if (outside) errors.push(`${rel} lists ${outside.rel}, outside its Folder`);
+      const count = `${own.length} ${own.length === 1 ? "Document" : "Documents"}`;
+      if (fields[2] !== count)
+        errors.push(`the index gives ${rel} ${fields[2]}, it lists ${count}`);
+      const total = formatByteSize(own.reduce((sum, line) => sum + (bytesOf(line.rel) ?? 0), 0));
+      if (fields[3] !== total)
+        errors.push(`the index gives ${rel} as ${fields[3]}, its files are ${total}`);
+    }
   }
   return errors;
 }
@@ -444,6 +524,7 @@ function compare(state: State, seen: RunSeen, expected: Expected, label: string)
     bad("no index file at the start of the request");
     return;
   }
+  const indexes = indexFiles(seen.files, lib);
   const docByToken = new Map<string, string>();
   for (const [id, pages] of expected.docs) {
     for (const t of tokensIn(pages.join("\n"))) docByToken.set(t, id);
@@ -456,7 +537,7 @@ function compare(state: State, seen: RunSeen, expected: Expected, label: string)
       if (tokensIn(text).length > 0) bad(`${rel} outside the copies holds Library text`);
       continue;
     }
-    if (rel === `${lib}/INDEX.txt`) continue;
+    if (indexes.has(rel)) continue;
     const tokens = tokensIn(text);
     const owners = new Set(tokens.map((t) => docByToken.get(t) ?? noteByToken.get(t) ?? `?${t}`));
     if (owners.size !== 1) {
@@ -478,14 +559,14 @@ function compare(state: State, seen: RunSeen, expected: Expected, label: string)
   for (const id of [...expected.docs.keys(), ...expected.notes.keys()]) {
     if (!found.has(id)) bad(`no file for ${id} that the program may read`);
   }
-  const index = seen.files.get(`${lib}/INDEX.txt`) ?? "";
-  const listed = new Set([...index.matchAll(/^- ([^|]+?) \|/gm)].map((m) => m[1] ?? ""));
+  const listed = listedFiles(seen.files, lib);
   const onDisk = new Set(
-    [...seen.files.keys()].filter((rel) => rel.startsWith(`${lib}/`) && rel !== `${lib}/INDEX.txt`),
+    [...seen.files.keys()].filter((rel) => rel.startsWith(`${lib}/`) && !indexes.has(rel)),
   );
   for (const rel of listed) if (!onDisk.has(rel)) bad(`the index lists ${rel} with no file`);
   for (const rel of onDisk) if (!listed.has(rel)) bad(`${rel} is not in the index`);
   for (const error of indexSizeErrors(seen.files, lib)) bad(error);
+  if (indexes.size > 1) count(state, "split index");
   state.runsChecked += 1;
 }
 
@@ -576,6 +657,9 @@ async function apply(state: State, op: Op): Promise<void> {
   switch (op.k) {
     case "addDoc":
       await addDoc(state, folderAt(op.folder), NAMES[op.name] ?? "Doc");
+      return;
+    case "bulk":
+      await addMany(state, folderAt(op.folder));
       return;
     case "changeText": {
       const doc = liveDoc(state, op.doc);
@@ -852,8 +936,9 @@ async function checkSettled(state: State, sinceMs: number): Promise<void> {
       for (const t of tokensIn(pages.join("\n"))) allowedTokens.add(t);
     }
     for (const token of expected.notes.values()) allowedTokens.add(token);
+    const indexes = indexFiles(files, lib);
     for (const [rel, text] of files) {
-      if (!rel.startsWith(`${lib}/`) || rel.endsWith("/INDEX.txt")) continue;
+      if (!rel.startsWith(`${lib}/`) || indexes.has(rel)) continue;
       for (const token of tokensIn(text)) {
         if (!allowedTokens.has(token)) {
           state.lags.push({ step: state.step, what: `${conv.id.slice(0, 8)} ${rel} ${token}` });

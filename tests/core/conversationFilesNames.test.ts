@@ -10,7 +10,7 @@
  * still fail past it. A name stays within 255 characters and 255 UTF-8 bytes, the NTFS, APFS and
  * ext4 limits.
  */
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
@@ -158,6 +158,41 @@ async function landed(core: Core, turnId: string): Promise<NoteTurnEvent> {
   });
 }
 
+/** What makes this path one the system or a common AI program cannot open, if anything. */
+function nameProblems(label: string, fullPath: string, rel: string): string[] {
+  const problems: string[] = [];
+  if (fullPath.length > MAX_FILE_PATH) {
+    problems.push(`${label} ${rel}: path of ${fullPath.length} characters`);
+  }
+  const dir = fullPath.slice(0, fullPath.lastIndexOf(sep));
+  if (dir.length > MAX_DIR_PATH) problems.push(`${label}: folder of ${dir.length} characters`);
+  for (const segment of rel.split("/")) {
+    if (segment.length > MAX_NAME || Buffer.byteLength(segment, "utf8") > MAX_NAME) {
+      problems.push(`${label}: name ${segment} too long`);
+    }
+    const stem = (segment.split(".")[0] ?? "").replace(/ +$/, "");
+    if (WINDOWS_DEVICE.test(stem) || /[. ]$/.test(segment) || /[<>:"\\|?*]/.test(segment)) {
+      problems.push(`${label}: ${segment} cannot be a file name on Windows`);
+    }
+  }
+  return problems;
+}
+
+/** A top Folder and, under it, twelve Folders down with 64-character names; returns both ids. */
+async function deepFolders(core: Core): Promise<{ top: string; deepest: string }> {
+  const top = await core.createLibraryGroup({ name: "Names", description: "" });
+  let parent: string | null = null;
+  for (let depth = 1; depth <= 12; depth += 1) {
+    const folder = await core.createLibraryGroup({
+      name: long(`Level ${String(depth).padStart(2, "0")}`, 64),
+      description: "",
+      ...(parent && { parentId: parent }),
+    });
+    parent = folder.id;
+  }
+  return { top: top.id, deepest: parent ?? top.id };
+}
+
 describe("conversation copies' file names on this operating system (#4392)", () => {
   it("gives every awkward title its own openable file, with its text, and quotes resolve to it", async () => {
     const found: {
@@ -222,22 +257,13 @@ describe("conversation copies' file names on this operating system (#4392)", () 
       );
     });
 
-    const top = await core.createLibraryGroup({ name: "Names", description: "" });
-    let parent: string | null = null;
-    for (let depth = 1; depth <= 12; depth += 1) {
-      const folder = await core.createLibraryGroup({
-        name: long(`Level ${String(depth).padStart(2, "0")}`, 64),
-        description: "",
-        ...(parent && { parentId: parent }),
-      });
-      parent = folder.id;
-    }
+    const { top, deepest } = await deepFolders(core);
     const src = await createSourceFolder();
     for (let n = 0; n < TITLES.length; n += 1) {
       const path = await writeSourceFile(src, `source-${n}.md`, `${sentenceFor(n)}\n`);
       const [doc] = await addAndProcess(core, [path]);
       if (!doc) throw new Error(`Could not add ${n}`);
-      await core.assignDocumentGroup(doc.id, TITLES[n]?.deep ? (parent ?? top.id) : top.id);
+      await core.assignDocumentGroup(doc.id, TITLES[n]?.deep ? deepest : top);
       const renamed = await core.renameDocument(doc.id, TITLES[n]?.title ?? "");
       expect(renamed.name).toBe(TITLES[n]?.title.trim());
       names.push(renamed.name);
@@ -264,20 +290,7 @@ describe("conversation copies' file names on this operating system (#4392)", () 
       if (others.some((other) => other !== each.n)) {
         problems.push(`${each.n} ${each.rel}: also holds ${others.join(", ")}`);
       }
-      if (each.fullPath.length > MAX_FILE_PATH) {
-        problems.push(`${each.n} ${each.rel}: path of ${each.fullPath.length} characters`);
-      }
-      const dir = each.fullPath.slice(0, each.fullPath.lastIndexOf(sep));
-      if (dir.length > MAX_DIR_PATH) problems.push(`${each.n}: folder of ${dir.length} characters`);
-      for (const segment of each.rel.split("/")) {
-        if (segment.length > MAX_NAME || Buffer.byteLength(segment, "utf8") > MAX_NAME) {
-          problems.push(`${each.n}: name ${segment} too long`);
-        }
-        const stem = (segment.split(".")[0] ?? "").replace(/ +$/, "");
-        if (WINDOWS_DEVICE.test(stem) || /[. ]$/.test(segment) || /[<>:"\\|?*]/.test(segment)) {
-          problems.push(`${each.n}: ${segment} cannot be a file name on Windows`);
-        }
-      }
+      problems.push(...nameProblems(String(each.n), each.fullPath, each.rel));
       expect((await stat(each.fullPath)).isFile()).toBe(true);
     }
     const paths = found.map((each) =>
@@ -304,5 +317,61 @@ describe("conversation copies' file names on this operating system (#4392)", () 
     }
     expect(problems).toEqual([]);
     expect(found).toHaveLength(TITLES.length);
+  }, 120_000);
+
+  it("names each Folder's own INDEX.txt by the same rules once the index is split", async () => {
+    const problems: string[] = [];
+    const indexTitled = ["index", "INDEX", "Index"];
+    const seen: { listings: string[]; indexCopies: string[] } = { listings: [], indexCopies: [] };
+    const { core, pairingId } = await setUp(async (_agent, folder) => {
+      const library = join(folder, "library");
+      const rels = (await readdir(library, { recursive: true }))
+        .map((rel) => `library/${rel.split(sep).join("/")}`)
+        .filter((rel) => rel.endsWith(".txt"));
+      for (const rel of rels) problems.push(...nameProblems("file", join(folder, rel), rel));
+      const top = await readFile(join(library, CONVERSATION_INDEX_FILE), "utf8");
+      seen.listings = [...top.matchAll(/^- (library\/\S.*?\/INDEX\.txt) \| Folder: /gm)].map(
+        (match) => match[1] ?? "",
+      );
+      for (const listing of seen.listings) {
+        const lines = (await readFile(join(folder, listing), "utf8"))
+          .split("\n")
+          .filter((line) => line.startsWith("- library/"))
+          .map((line) => line.slice(2).split(" | "));
+        for (const [rel, title] of lines) {
+          if (!rel || !indexTitled.includes(title ?? "")) continue;
+          const text = await readFile(join(folder, rel), "utf8");
+          if (!text.includes(`entry ${title}-only`)) problems.push(`${rel} does not hold ${title}`);
+          seen.indexCopies.push(rel);
+        }
+      }
+    });
+    const { deepest } = await deepFolders(core);
+    const src = await createSourceFolder();
+    const paths: string[] = [];
+    for (let n = 0; n < 200; n += 1) {
+      paths.push(await writeSourceFile(src, `filler-${n}.md`, `Filler ${n}.\n`));
+    }
+    for (const [n, title] of indexTitled.entries()) {
+      paths.push(
+        await writeSourceFile(src, `named-${n}.md`, `The register lists entry ${title}-only.\n`),
+      );
+    }
+    const docs = await addAndProcess(core, paths);
+    for (const [n, doc] of docs.entries()) {
+      await core.assignDocumentGroup(doc.id, deepest);
+      if (n >= 200) await core.renameDocument(doc.id, indexTitled[n - 200] ?? "");
+    }
+    const mind = await core.createMind({ title: "Register" });
+    const start = await core.askInNote({ mindId: mind.id, pairingId, words: "Look." });
+    if (start.kind !== "started") throw new Error(`Request not started: ${start.kind}`);
+    const ended = await landed(core, start.turnId);
+    expect(ended.state, String(ended.problem)).toBe("landed");
+
+    expect(seen.listings.length, "the index was not split").toBeGreaterThan(0);
+    expect(problems).toEqual([]);
+    const folded = seen.indexCopies.map((rel) => rel.toLowerCase());
+    expect(new Set(folded).size, "two index titles share one file").toBe(indexTitled.length);
+    for (const rel of folded) expect(rel.endsWith("/index.txt"), rel).toBe(false);
   }, 120_000);
 });
