@@ -14,6 +14,7 @@ import {
   isReadOnlyCommand,
   isReadOnlyListCommand,
   isReadOnlySearchCommand,
+  searchQueryOf,
 } from "./codexReadOnlyCommand";
 import { leadsTo, type Places, placeOf, within } from "./ownPlaces";
 import { expandedPlaces, isConversationRoot, searchPlaceOf } from "./ownSearch";
@@ -110,14 +111,23 @@ export function codexCommandActionsOf(
       const rawPath = text(action.path);
       if (rawPath === "" && cmdCwd === "") return null;
       const targetPath = rawPath === "" ? "." : rawPath;
-      const query = text(action.query);
+      const rawCmd = actionCommand || command;
+      const query = text(action.query) || searchQueryOf(rawCmd, rawPath);
       const where = searchPlaceOf(targetPath, expanded, cmdCwd);
       const value = [where.value, query]
         .filter((part) => part !== "")
         .join(where.value === "" ? "" : " ");
       const display = value === "" && where.isRoot ? "." : value;
       if (display === "") return null;
-      pushUnique({ kind: "find", value: display, inFolder: where.inFolder });
+      const resolvedPath = where.value !== "" ? where.value : where.isRoot ? "." : "";
+      pushUnique({
+        kind: "find",
+        value: display,
+        inFolder: where.inFolder,
+        ...(where.inFolder && resolvedPath !== "" && { path: resolvedPath }),
+        ...(where.inFolder && query !== "" && { query }),
+        ...(where.inFolder && rawCmd !== "" && { command: rawCmd }),
+      });
     }
     return actions.length > 0 ? { actions, search: true } : null;
   }
@@ -129,13 +139,26 @@ export function codexCommandActionsOf(
     const rawPath = text(action.path);
     if (rawPath === "" && cmdCwd === "") return null;
     const targetPath = rawPath === "" ? "." : rawPath;
+    const rawCmd = actionCommand || command;
     const where = searchPlaceOf(targetPath, expanded, cmdCwd);
     if (where.isRoot) {
-      pushUnique({ kind: "list", value: ".", inFolder: true });
+      pushUnique({
+        kind: "list",
+        value: ".",
+        inFolder: true,
+        path: ".",
+        ...(rawCmd !== "" && { command: rawCmd }),
+      });
       continue;
     }
     if (isFileOnDisk(where.real)) return null;
-    pushUnique({ kind: "list", value: where.value, inFolder: where.inFolder });
+    pushUnique({
+      kind: "list",
+      value: where.value,
+      inFolder: where.inFolder,
+      ...(where.inFolder && where.value !== "" && { path: where.value }),
+      ...(where.inFolder && rawCmd !== "" && { command: rawCmd }),
+    });
   }
   return actions.length > 0 ? { actions, search: true } : null;
 }

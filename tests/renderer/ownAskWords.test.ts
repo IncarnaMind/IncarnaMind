@@ -265,6 +265,64 @@ describe("the line above the input while the User's AI uses a tool of its own", 
     );
   });
 
+  // protects=in-library search and listing steps use Library doing wording in EN and zh-CN while running, never showing library/ paths (#4392); fails_when=raw paths appear in the working line
+  test.each([
+    [
+      "en",
+      [
+        "Looking through “Harbour”",
+        "Looking through your Library",
+        "Searching your Documents for “berth”",
+        "Searching your Documents",
+        "Searching “Alpha” for “11.4”",
+        "Searching “Alpha”",
+      ],
+    ],
+    [
+      "zh-CN",
+      [
+        "正在查看“Harbour”",
+        "正在查看你的资料库",
+        "正在你的文档中搜索“berth”",
+        "正在搜索你的文档",
+        "正在“Alpha”中搜索“11.4”",
+        "正在搜索“Alpha”",
+      ],
+    ],
+  ] as const)("in-library search and listing doing wording, %s", (language, expected) => {
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate(language, key, params);
+    const actions: NoteAction[] = [
+      {
+        kind: "list",
+        value: "library/Harbour",
+        inFolder: true,
+        library: { kind: "folder", name: "Harbour" },
+      },
+      { kind: "list", value: "library", inFolder: true, library: { kind: "library" } },
+      {
+        kind: "find",
+        value: "library/Harbour berth",
+        inFolder: true,
+        library: { kind: "documents", query: "berth" },
+      },
+      { kind: "find", value: "library", inFolder: true, library: { kind: "documents" } },
+      {
+        kind: "find",
+        value: "library/Harbour/Alpha.txt 11.4",
+        inFolder: true,
+        library: { kind: "document", name: "Alpha", query: "11.4" },
+      },
+      {
+        kind: "find",
+        value: "library/Harbour/Alpha.txt",
+        inFolder: true,
+        library: { kind: "document", name: "Alpha" },
+      },
+    ];
+    expect(actions.map((action) => ownDoingWords(t, action))).toEqual(expected);
+  });
+
   // protects=every IncarnaMind Tool has a plain localized working and completed step label in both English and Chinese (#3918); fails_when=any Tool falls back to a raw name or leaves an unfilled placeholder
   test.each(["en", "zh-CN"] as const)(
     "maps all 25 IncarnaMind Tools to plain step labels, %s",

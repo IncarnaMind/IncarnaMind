@@ -19,6 +19,7 @@ import {
   reservePreviousDocumentPaths,
   resolveFolderDirs,
 } from "./conversationFilesLayout";
+import { buildFolderDirMap } from "./conversationFilesLook";
 
 export {
   CONVERSATION_INDEX_FILE,
@@ -93,6 +94,7 @@ export interface ConversationFilePlan {
   readonly listings: readonly ConversationFolderListing[];
   readonly byPath: ReadonlyMap<string, ConversationFileLookup>;
   readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
+  readonly folderNames: ReadonlyMap<string, string>;
 }
 
 export function planConversationFiles(input: {
@@ -298,5 +300,6 @@ export function planConversationFiles(input: {
     listings: index.listings,
     byPath,
     byPathLower,
+    folderNames: buildFolderDirMap(libraryDir, input.folders, dirOf),
   };
 }

@@ -1,4 +1,5 @@
 import type { AgentToolName, NoteAction, NoteDoing, NoteStep } from "../api";
+import { resolveLibraryLook } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
 import type { OwnAiProgress } from "./ownAiProgress";
@@ -121,6 +122,12 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
   return {
     isMirroredRead(step: OwnAiProgress): boolean {
       return lookupStep(step) !== null;
+    },
+
+    actionFor(action: NoteAction): NoteAction {
+      if (!deps.files) return action;
+      const library = resolveLibraryLook(action, deps.files, deps.conversationId);
+      return library ? { ...action, library } : action;
     },
 
     handleOwn(now: TTurn, step: Extract<OwnAiProgress, { kind: "own" }>): boolean {

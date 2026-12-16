@@ -274,3 +274,31 @@ export const isReadOnlySearchCommand = (command: string): boolean =>
 /** True only when every command segment is in the read-only listing allowlist (ls, dir, tree, find, fd, rg --files). */
 export const isReadOnlyListCommand = (command: string): boolean =>
   checkSegments(command, isReadOnlyListSegment);
+
+const SEARCH_VALUE_FLAGS = new Set(["-A", "-B", "-C", "-g", "--glob", "-t", "--type", "-m", "-f"]);
+
+/** Extracts the search word from a single `rg`/`grep` command when Codex omits `action.query`. */
+export function searchQueryOf(command: string, rawPath: string): string {
+  const segments = splitShellSegments(command);
+  if (segments?.length !== 1) return "";
+  const words = segments[0] ?? [];
+  const prog = COMMAND_NAME.exec(words[0] ?? "")?.[1];
+  if (!prog || (prog !== "rg" && !PLAIN_SEARCH_COMMANDS.has(prog))) return "";
+  let endOptions = false;
+  for (let i = 1; i < words.length; i += 1) {
+    const arg = words[i] ?? "";
+    if (!endOptions && arg === "--") {
+      endOptions = true;
+      continue;
+    }
+    if (!endOptions && (arg === "-e" || arg === "--regexp")) return words[i + 1] ?? "";
+    if (!endOptions && arg.startsWith("--regexp=")) return arg.slice("--regexp=".length);
+    if (!endOptions && SEARCH_VALUE_FLAGS.has(arg)) {
+      i += 1;
+      continue;
+    }
+    if (!endOptions && arg.startsWith("-") && arg.length > 1) continue;
+    return arg === rawPath ? "" : arg;
+  }
+  return "";
+}

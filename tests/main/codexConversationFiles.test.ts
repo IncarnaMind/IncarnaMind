@@ -494,11 +494,23 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       expect(workSteps(e4)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "list", value: "library/Harbour", inFolder: true },
+          action: expect.objectContaining({
+            kind: "list",
+            value: "library/Harbour",
+            inFolder: true,
+            command: "ls library/Harbour",
+            library: { kind: "folder", name: "Harbour" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "find", value: "library/Harbour berth", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour berth",
+            inFolder: true,
+            command: "rg berth library/Harbour",
+            library: { kind: "documents", query: "berth" },
+          }),
         }),
         expect.objectContaining({ kind: "libraryIndex" }),
         expect.objectContaining({
@@ -787,6 +799,9 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
           action: expect.objectContaining({ kind: "list", inFolder: false }),
         }),
       ]);
+      for (const s of workSteps(outEnd)) {
+        if (s.kind === "own") expect(s.action.library).toBeUndefined();
+      }
       expect(outEnd.reading?.kind).toBe("unknown");
       const act = await env.core.listAgentActivity(env.pairing.id);
       expect(
@@ -1071,27 +1086,49 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       expect(workSteps(e1)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "find", value: "library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "find", value: "library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "find", value: "./library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "./library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: {
+          action: expect.objectContaining({
             kind: "find",
             value: "library/Harbour library/Harbour/Alpha.txt",
             inFolder: true,
-          },
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "find", value: "library/Harbour/Alpha.txt berth", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt berth",
+            inFolder: true,
+            command: "rg berth library/Harbour/Alpha.txt",
+            library: { kind: "document", name: "Alpha", query: "berth" },
+          }),
         }),
       ]);
       expect(e1.reading).toMatchObject({
@@ -1143,6 +1180,28 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
           ],
         },
         {
+          id: "exec-s2-list-lib",
+          command: "/bin/zsh -lc 'ls library'",
+          commandActions: [
+            {
+              type: "listFiles",
+              command: "ls library",
+              path: "library",
+            },
+          ],
+        },
+        {
+          id: "exec-s2-rg-no-query",
+          command: "/bin/zsh -lc 'rg 11.4 library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg 11.4 library/Harbour/Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+        {
           id: "exec-s2-read",
           command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt'",
           commandActions: [
@@ -1166,19 +1225,50 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       expect(workSteps(e2)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "find", value: "library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "find", value: "library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: {
+          action: expect.objectContaining({
             kind: "find",
             value: "library/Harbour library/Harbour/Alpha.txt",
             inFolder: true,
-          },
+            library: { kind: "document", name: "Alpha" },
+          }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({
+            kind: "list",
+            value: "library",
+            inFolder: true,
+            command: "ls library",
+            library: { kind: "library" },
+          }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt 11.4",
+            inFolder: true,
+            command: "rg 11.4 library/Harbour/Alpha.txt",
+            library: { kind: "document", name: "Alpha", query: "11.4" },
+          }),
         }),
         expect.objectContaining({
           kind: "call",

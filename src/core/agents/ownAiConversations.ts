@@ -3898,7 +3898,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           return;
         }
-        runSteps.titled(ownStep(current, step.id, step.action).step, step);
+        runSteps.titled(ownStep(current, step.id, mirroredSteps.actionFor(step.action)).step, step);
         tellWorking();
         return;
       }
@@ -4087,11 +4087,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           return;
         }
         if (step.state === "dropped") return;
-        const entry = ownStep(now, step.id, step.action);
+        const action = mirroredSteps.actionFor(step.action);
+        const entry = ownStep(now, step.id, action);
         const taken = entry.step;
         runSteps.classified(taken);
-        if (taken.action.kind === "other" || step.action.kind !== "other") {
-          taken.action = step.action;
+        if (taken.action.kind === "other" || action.kind !== "other") {
+          taken.action = action;
         }
         if (step.output !== undefined) taken.output = step.output;
         if (step.state === "refused") {
@@ -4105,10 +4106,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           now.calledSince = true;
           // A tool it names by its own name only ("ToolSearch") says nothing to the User: keep any
           // other running work on the line, else say it works.
-          now.doing =
-            step.action.kind === "other"
-              ? remainingDoing(now)
-              : { kind: "own", action: step.action };
+          now.doing = action.kind === "other" ? remainingDoing(now) : { kind: "own", action };
         }
         tellWorking();
         return;

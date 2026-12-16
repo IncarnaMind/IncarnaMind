@@ -102,7 +102,7 @@ function stripAbsoluteRoot(slashed: string, roots: readonly string[] | undefined
   return null;
 }
 
-function normalizeLookupPath(
+export function normalizeLookupPath(
   rawPath: string,
   options?: { readonly roots?: readonly string[]; readonly allowRelative?: boolean },
 ): string | null {

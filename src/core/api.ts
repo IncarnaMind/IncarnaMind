@@ -14173,6 +14173,12 @@ export interface NoteUnseenTurn {
 /** Outcome of bringing back a discarded "Not sent" message for Undo (#3815). */
 export type RestoreDiscardedResult = "restored" | "already-restored" | "gone";
 
+export type NoteActionLibrary =
+  | { kind: "documents"; query?: string }
+  | { kind: "document"; name: string; query?: string }
+  | { kind: "folder"; name: string }
+  | { kind: "library" };
+
 /**
  * What the User's own AI does, or asks to do, with a tool of its own in a Note's conversation
  * (#3653): a command; a file it writes anew, changes or reads (`value` its path, from the
@@ -14196,6 +14202,16 @@ export interface NoteAction {
   value: string;
   /** For a file: it is in the conversation's own folder. */
   inFolder?: boolean;
+  /** For a file search or listing (`find` / `list`): resolved target path and query kept apart. */
+  path?: string;
+  query?: string;
+  /** For a Codex `find` / `list` step: the shell command shown when the step is opened. */
+  command?: string;
+  /**
+   * For a `find` or `list` step inside the conversation's mirrored Library files (#4392): the
+   * Library-facing name(s) shown on the closed row while `value` / `command` keep the raw details.
+   */
+  library?: NoteActionLibrary;
   /** For a web page, or a command that would reach a site: the site. */
   host?: string;
   /** For a command: the folder it runs in, where that isn't the conversation's own. */

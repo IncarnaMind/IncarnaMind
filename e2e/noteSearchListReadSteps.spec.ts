@@ -65,7 +65,7 @@ lines.on("line", (line) => {
   const calls = [
     { id: "s1", name: "LS", input: { path: "library/Harbour" }, output: "Alpha.txt\\nBeta.txt" },
     { id: "s2", name: "Grep", input: { path: "library/Harbour", pattern: "berth" }, output: "Alpha.txt:1:Alpha berth depth is 11.4 metres." },
-    { id: "s3", name: "Grep", input: { pattern: "library/Harbour/Alpha.txt" }, output: "INDEX.txt:1:library/Harbour/Alpha.txt" },
+    { id: "s3", name: "Grep", input: { path: "library/Harbour/Alpha.txt", pattern: "11.4" }, output: "Alpha.txt:1:Alpha berth depth is 11.4 metres." },
     { id: "s4", name: "Read", input: { file_path: cwd + "/library/Harbour/Alpha.txt" }, output: "Alpha berth depth is 11.4 metres." },
   ];
   for (const call of calls) {
@@ -132,12 +132,17 @@ async function ended(window: Page, mindId: string, before: number): Promise<void
   expect(outcomes.at(-1)).toBe("landed");
 }
 
-async function stepTexts(window: Page): Promise<string[]> {
+async function stepRows(window: Page): Promise<{ icon: string | null; text: string }[]> {
   return window
-    .locator(
-      '[data-testid="note-column-steps-list"] .note-column-step-row > .note-column-step-label',
-    )
-    .evaluateAll((els) => els.map((el) => (el.textContent ?? "").replace(/\s+/g, " ").trim()));
+    .locator('[data-testid="note-column-steps-list"] .note-column-step-row')
+    .evaluateAll((els) =>
+      els.map((el) => ({
+        icon: el.querySelector("[data-step-icon]")?.getAttribute("data-step-icon") ?? null,
+        text: (el.querySelector(":scope > .note-column-step-label")?.textContent ?? "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      })),
+    );
 }
 
 test("shows listing, search, and Document read steps distinctly at 1440 and 900 in EN and zh-CN (#4392)", async () => {
@@ -204,12 +209,12 @@ test("shows listing, search, and Document read steps distinctly at 1440 and 900 
     const list = panel.getByTestId("note-column-steps-list");
     await expect(list).toBeVisible();
     await expect
-      .poll(() => stepTexts(window))
+      .poll(() => stepRows(window))
       .toEqual([
-        "Listed library/Harbour",
-        "Searched library/Harbour berth",
-        "Searched library/Harbour/Alpha.txt",
-        "Read “Alpha”",
+        { icon: "list", text: "Looked through “Harbour”" },
+        { icon: "search", text: "Searched your Documents for “berth”" },
+        { icon: "search", text: "Searched “Alpha” for “11.4”" },
+        { icon: "read", text: "Read “Alpha”" },
       ]);
     await capture(window, "steps-en-1440");
 
@@ -219,12 +224,12 @@ test("shows listing, search, and Document read steps distinctly at 1440 and 900 
 
     await setLanguage(window, "zh-CN");
     await expect
-      .poll(() => stepTexts(window))
+      .poll(() => stepRows(window))
       .toEqual([
-        "查看了目录 library/Harbour",
-        "搜索了 library/Harbour berth",
-        "搜索了 library/Harbour/Alpha.txt",
-        "读了“Alpha”",
+        { icon: "list", text: "查看了“Harbour”" },
+        { icon: "search", text: "在你的文档中搜索了“berth”" },
+        { icon: "search", text: "在“Alpha”中搜索了“11.4”" },
+        { icon: "read", text: "读了“Alpha”" },
       ]);
     await capture(window, "steps-zh-900");
 
