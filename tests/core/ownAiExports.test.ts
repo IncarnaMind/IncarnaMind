@@ -1708,7 +1708,7 @@ describe("Exports with the User's own AI (#4303)", () => {
             words: "Blocked by local mode.",
             pairingId: agy.pairing.id,
           }),
-        ).rejects.toThrow();
+        ).rejects.toMatchObject({ wording: { key: "error.agent.notConnectedNamed" } });
         await core.setLocalOnly(false);
 
         // Refused before run (no access to Note's Folder): must NOT increment documents-readable.
@@ -1723,7 +1723,7 @@ describe("Exports with the User's own AI (#4303)", () => {
             words: "Outside reach.",
             pairingId: agy.pairing.id,
           }),
-        ).rejects.toThrow();
+        ).rejects.toMatchObject({ wording: { key: "error.agent.cantAskNamed" } });
         expect((await statementTables(core, privateMind.id))[0]).toBeUndefined();
 
         // Pre-existing search-documents row stays separate from documents-readable.

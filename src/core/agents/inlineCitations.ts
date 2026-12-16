@@ -499,6 +499,7 @@ function scanOne(
   let lineStart = true;
   let lineUnclosedBrackets = 0;
   let inTableRow = false;
+  let inIndentedCodeLine = false;
   let afterTagEnd = -1;
   const codeGuard = createIndentedCodeGuard(options?.catchAnyShortToken === true);
 
@@ -506,6 +507,7 @@ function scanOne(
     lineStart = true;
     lineUnclosedBrackets = 0;
     inTableRow = false;
+    inIndentedCodeLine = false;
   };
 
   const stripAt = (after: number): number => {
@@ -560,13 +562,6 @@ function scanOne(
 
   while (at < source.length) {
     if (lineStart) {
-      const blankLen = codeGuard.skipBlank(source, at);
-      if (blankLen > 0) {
-        out += source.slice(at, at + blankLen);
-        at += blankLen;
-        resetLine();
-        continue;
-      }
       const fence = FENCE_OPEN.exec(source.slice(at));
       if (fence?.[1]) {
         const mark = fence[1];
@@ -585,13 +580,7 @@ function scanOne(
           continue;
         }
       }
-      const codeEnd = codeGuard.skipIndentedCode(source, at);
-      if (codeEnd !== -1) {
-        out += source.slice(at, codeEnd);
-        at = codeEnd;
-        resetLine();
-        continue;
-      }
+      inIndentedCodeLine = codeGuard.enterLine(source, at);
       inTableRow = /^ {0,3}\|/.test(source.slice(at, at + 4));
     }
     const ch = source[at];
@@ -637,6 +626,7 @@ function scanOne(
               source,
               at,
               options?.catchAnyShortToken === true &&
+                !inIndentedCodeLine &&
                 !isAttachedShortIndex(source, at, afterTagEnd),
             )
           : null;
