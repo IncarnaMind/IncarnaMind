@@ -171,3 +171,91 @@ export function landedSnapshotOf(
     waitingRequests: of.waitingRequests,
   };
 }
+
+/**
+ * Records a completed `propose_changes` call's landed or waiting changes on `of`, including when an
+ * in-flight editor apply finishes after Stop before the run closes (#4392).
+ */
+export function recordProposeChangesCall(
+  of: NoteChangesState & {
+    wrote: boolean;
+    wroteNote: boolean;
+    wroteCitations: boolean;
+    waiting: Map<string, { mindId: string; title: string; count: number }>;
+    waitingRequests: Set<string>;
+    checkAtSend?: unknown;
+    wholeCheck?: unknown;
+  },
+  call: {
+    outcome: string;
+    tool: string;
+    summary: string;
+    count?: number | null | undefined;
+    changeRequest?: string | undefined;
+    heldRequests?: readonly { request: string; count: number }[] | undefined;
+    changeCounts?:
+      | {
+          changed: number;
+          added: number;
+          removed: number;
+          tables: number;
+          tablesRemoved: number;
+        }
+      | undefined;
+    changeFilled?: boolean | undefined;
+    blockIds?: readonly string[] | undefined;
+    documentIds?: readonly string[] | undefined;
+    effects: readonly { action: string; scope: { kind: string; mindId?: string } }[];
+  },
+  hostMindId: string,
+  onOtherMind: (targetMindId: string, title: string) => void,
+): void {
+  if (call.outcome !== "done" || call.tool !== "propose_changes") return;
+  if (call.effects.some((each) => each.action === "write")) of.wrote = true;
+  of.wroteNote = true;
+  if ((call.documentIds?.length ?? 0) > 0) of.wroteCitations = true;
+  for (const { scope } of call.effects) {
+    if (scope.kind !== "mind" || !scope.mindId) continue;
+    if (call.count) {
+      let addedWaiting = call.count;
+      if (call.changeRequest) of.waitingRequests.add(call.changeRequest);
+      if (call.heldRequests) {
+        for (const held of call.heldRequests) {
+          if (!of.waitingRequests.has(held.request)) {
+            of.waitingRequests.add(held.request);
+            addedWaiting += held.count;
+          }
+        }
+      }
+      const was = of.waiting.get(scope.mindId);
+      of.waiting.set(scope.mindId, {
+        mindId: scope.mindId,
+        title: call.summary,
+        count: (was?.count ?? 0) + addedWaiting,
+      });
+      if (scope.mindId !== hostMindId) onOtherMind(scope.mindId, call.summary);
+      recordNoteChange(of, {
+        mindId: scope.mindId,
+        title: call.summary,
+        ...(call.changeRequest && { request: call.changeRequest }),
+        waiting: addedWaiting,
+        ...(call.blockIds && { blockIds: call.blockIds }),
+      });
+    } else if (call.changeCounts) {
+      if (scope.mindId === hostMindId) {
+        delete of.checkAtSend;
+        delete of.wholeCheck;
+      } else {
+        onOtherMind(scope.mindId, call.summary);
+      }
+      recordNoteChange(of, {
+        mindId: scope.mindId,
+        title: call.summary,
+        ...(call.changeRequest && { request: call.changeRequest }),
+        counts: call.changeCounts,
+        ...(call.changeFilled && { filled: true as const }),
+        ...(call.blockIds && { blockIds: call.blockIds }),
+      });
+    }
+  }
+}
