@@ -25,6 +25,8 @@ export interface InlineScanOptions {
    * every other code span stays literal (#4383).
    */
   isGivenCodeSpanPassage?: (ref: string) => boolean;
+  /** On the conversation-files path, also catch invented `[:…]` tokens so none land as text (#4392). */
+  catchAnyShortToken?: boolean;
 }
 
 export function isEscaped(source: string, at: number): boolean {

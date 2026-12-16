@@ -1611,6 +1611,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     recordLastEnded = true,
     meetingWrite?: noteAskPurpose.MeetingWriteAccumulator,
     checkedThisNote = false,
+    documentsReadable = false,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const { reply, citations, storedCitations } = convFiles.resolveTurnReply(
@@ -1693,6 +1694,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             error: error instanceof Error ? error.name : "unknown",
           }),
         checkedThisNote,
+        documentsReadable,
       );
       noteAskPurpose.notifyMeetingNotesTurnEnd(
         db,
@@ -3631,6 +3633,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         true,
         of.meetingWrite,
         of.landedOnNote === "checked",
+        of.documentsReadable === true,
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());
@@ -3734,7 +3737,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       latest.checkAtSend = taken?.checkAtSend;
       if (taken?.purpose?.kind === "check") latest.checked = false;
-      if (taken?.filesUnavailable) latest.filesPrepareFailed = true;
+      convFiles.applySentFiles(latest, taken);
       current = latest;
       try {
         db.run(
@@ -5084,9 +5087,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
-      await turnFiles.prepare(mindId, turn.scope, () => {
-        latest.filesPrepareFailed = true;
-      });
+      await turnFiles.prepare(mindId, turn.scope, latest);
       if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       if (
         !checkPreloadAttempted &&
@@ -5117,6 +5118,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (stopToolsWatch) signals.push(toolsFailedController.signal);
       if (staleModelController) signals.push(staleModelController.signal);
       const runSignal = signals.length === 1 ? signal : AbortSignal.any(signals);
+      turnFiles.markReadable(latest, Boolean(options.runner));
       return options.runner
         ? options.runner
             .run({

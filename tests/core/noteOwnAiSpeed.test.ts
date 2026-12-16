@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
@@ -9,15 +9,17 @@ import { looksLikeWholeNoteCheck } from "../../src/core/agents/noteRequestPrompt
 import { RULES_GIVEN } from "../../src/core/agents/ownCheck";
 import { applyCallLandedUpdate } from "../../src/core/agents/preloadCheckTask";
 import type { AgentLaunch, NoteDoing, NoteTurnEvent } from "../../src/core/api";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
 import { doingOf } from "../../src/renderer/src/components/noteAsk/ownAskWords";
 import { translate } from "../../src/shared/i18n";
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind, note, writeMind } from "../helpers/minds";
+import { editMind, note, readMind, writeMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -38,13 +40,31 @@ async function setupNote(
   client: "antigravity" | "goose" | "claude-code" = "antigravity",
   initialText?: string | readonly string[],
   extraAdapters?: Partial<CoreAdapters>,
+  options?: { conversationFiles?: boolean },
 ) {
   const runs: RunRequest[] = [];
   let runError: unknown = null;
+  const filesOn = options?.conversationFiles === true;
+  const conversationsDir = filesOn ? await createTempDataFolder() : null;
+  const folderFor = conversationsDir
+    ? async (key: string) => {
+        const dir = join(conversationsDir, key);
+        await mkdir(dir, { recursive: true });
+        return dir;
+      }
+    : undefined;
+  const store =
+    conversationsDir && folderFor
+      ? createConversationFilesStore({
+          folderOf: folderFor,
+          conversationsRoot: () => conversationsDir,
+        })
+      : undefined;
   const adapter: OwnAiRunner = {
     installed: async () => true,
     status: async () => ({ kind: "ready" }),
     choosesModes: (c) => c === "claude-code",
+    ...(folderFor && { folder: folderFor }),
     async purge() {
       return true;
     },
@@ -61,7 +81,11 @@ async function setupNote(
   };
   const { core, log } = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi: adapter, ...extraAdapters },
+    {
+      ownAi: adapter,
+      ...(filesOn && store && { conversationFiles: true, conversationFilesStore: store }),
+      ...extraAdapters,
+    },
     { modelSetUp: false },
   );
   const sources = await createSourceFolder();
@@ -319,143 +343,354 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
     expect(runs[1]?.prompt).not.toContain("<preloaded-check-data>");
   });
 
-  it("signals done on cleanly cited propose_changes, holds done back for uncited/unconfirmed citations, and marks applied writes landed", async () => {
-    const proposeState: {
-      cited: Record<string, unknown> | null;
-      uncited: Record<string, unknown> | null;
-      badCite: Record<string, unknown> | null;
-    } = { cited: null, uncited: null, badCite: null };
-    const doingSeen: (NoteDoing | null)[] = [];
-    let releaseClosing: (() => void) | null = null;
-    const closingGate = new Promise<void>((resolve) => {
-      releaseClosing = resolve;
-    });
-
-    const { core, mindId, folderId, events, waitDone } = await setupNote(async (agent, request) => {
-      const readRes = await agent.callTool({
-        name: "read_passages",
-        arguments: { folderId, part: 1, cited: true },
+  it.each([false, true])(
+    "signals done on cleanly cited propose_changes, holds done back for uncited/unconfirmed citations, and marks applied writes landed (conversation files %s)",
+    async (files) => {
+      const proposeState: {
+        cited: Record<string, unknown> | null;
+        uncited: Record<string, unknown> | null;
+        shortHandle: Record<string, unknown> | null;
+        badCite: Record<string, unknown> | null;
+        created: Record<string, unknown> | null;
+        createdBadShort: Record<string, unknown> | null;
+        createdBadShortText: string;
+        startWriting: Record<string, unknown> | null;
+      } = {
+        cited: null,
+        uncited: null,
+        shortHandle: null,
+        badCite: null,
+        created: null,
+        createdBadShort: null,
+        createdBadShortText: "",
+        startWriting: null,
+      };
+      const doingSeen: (NoteDoing | null)[] = [];
+      let releaseClosing: (() => void) | null = null;
+      const closingGate = new Promise<void>((resolve) => {
+        releaseClosing = resolve;
       });
-      const handle = JSON.stringify(readRes).match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0];
-      expect(handle).toBeTruthy();
 
-      if (request.prompt.includes("uncited-case")) {
-        const readMind = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        const raw = await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId,
-            version: readMind.version,
-            changes: [
-              {
+      const { core, mindId, folderId, runs, events, waitDone } = await setupNote(
+        async (agent, request) => {
+          if (files) {
+            expect(request.instructions).not.toContain("could not lay out");
+            expect(request.prompt).not.toContain("could not lay out");
+          }
+          let handle: string | undefined;
+          if (!files) {
+            const readRes = await agent.callTool({
+              name: "read_passages",
+              arguments: { folderId, part: 1, cited: true },
+            });
+            handle = JSON.stringify(readRes).match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0];
+            expect(handle).toBeTruthy();
+          }
+
+          if (request.prompt.includes("uncited-case")) {
+            const readMind = structured<{ version: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+            );
+            const raw = await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId,
+                version: readMind.version,
+                changes: [
+                  {
+                    paragraph: "¶end+",
+                    text: "Operating margin reached 18.4% across twelve hubs.",
+                  },
+                ],
+              },
+            });
+            expect(raw.isError, JSON.stringify(raw.content)).not.toBe(true);
+            proposeState.uncited = structured<Record<string, unknown>>(raw);
+            return { kind: "finished", reply: "Added uncited." };
+          }
+
+          if (request.prompt.includes("shorthandle-case")) {
+            const mindSnap = structured<{ version: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+            );
+            const raw = await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId,
+                version: mindSnap.version,
+                changes: [
+                  {
+                    paragraph: "¶end+",
+                    text: "The ferry carried 212,000 passengers [:missing-handle-999].",
+                  },
+                ],
+              },
+            });
+            expect(raw.isError, JSON.stringify(raw.content)).not.toBe(true);
+            proposeState.shortHandle = structured<Record<string, unknown>>(raw);
+            return { kind: "finished", reply: "Added with short handle." };
+          }
+
+          if (request.prompt.includes("badcite-case")) {
+            const readMind = structured<{ version: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+            );
+            const raw = await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId,
+                version: readMind.version,
+                changes: [
+                  {
+                    paragraph: "¶end+",
+                    text: "The fleet grew to 1,420 delivery vehicles [cite:missing999].",
+                  },
+                ],
+              },
+            });
+            expect(raw.isError, JSON.stringify(raw.content)).not.toBe(true);
+            proposeState.badCite = structured<Record<string, unknown>>(raw);
+            return { kind: "finished", reply: "Added with bad cite." };
+          }
+
+          if (request.prompt.includes("create-mind-badshort-case")) {
+            const raw = await agent.callTool({
+              name: "create_mind",
+              arguments: {
+                title: "Bad Short Brief",
+                folderId,
+                markdown: "The ferry carried 212,000 passengers [:missing-handle-999].",
+              },
+            });
+            expect(raw.isError, JSON.stringify(raw.content)).not.toBe(true);
+            const parsed = structured<Record<string, unknown>>(raw);
+            proposeState.createdBadShort = parsed;
+            const createdId = String(parsed.mindId ?? "");
+            const after = structured<{ markdown?: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId: createdId } }),
+            );
+            proposeState.createdBadShortText = String(after.markdown ?? "");
+            return { kind: "finished", reply: "Created bad short brief." };
+          }
+
+          if (request.prompt.includes("create-mind-case")) {
+            const raw = await agent.callTool({
+              name: "create_mind",
+              arguments: {
+                title: "Plain Brief",
+                folderId,
+                markdown: "Northwind Logistics reported Q3 2026 revenue of $48.2 million.",
+              },
+            });
+            expect(raw.isError, JSON.stringify(raw.content)).not.toBe(true);
+            proposeState.created = structured<Record<string, unknown>>(raw);
+            return { kind: "finished", reply: "Created plain brief." };
+          }
+
+          if (request.prompt.includes("start-writing-case")) {
+            const readMind = structured<{ version: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+            );
+            const raw = await agent.callTool({
+              name: "start_writing",
+              arguments: {
+                mindId,
+                version: readMind.version,
                 paragraph: "¶end+",
-                text: "Operating margin reached 18.4% across twelve hubs.",
               },
-            ],
-          },
-        });
-        expect(raw.isError, JSON.stringify(raw.content)).not.toBe(true);
-        proposeState.uncited = structured<Record<string, unknown>>(raw);
-        return { kind: "finished", reply: "Added uncited." };
-      }
+            });
+            expect(raw.isError, JSON.stringify(raw.content)).not.toBe(true);
+            proposeState.startWriting = structured<Record<string, unknown>>(raw);
+            const text = "Electric vans now account for 34% of active vehicles.";
+            request.progress?.({ kind: "said", text, delta: text });
+            return { kind: "finished", reply: text };
+          }
 
-      if (request.prompt.includes("badcite-case")) {
-        const readMind = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        const raw = await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId,
-            version: readMind.version,
-            changes: [
-              {
-                paragraph: "¶end+",
-                text: "The fleet grew to 1,420 delivery vehicles [:missing-handle-999].",
+          proposeState.cited = structured<Record<string, unknown>>(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId,
+                request: "Add summary",
+                changes: [
+                  {
+                    paragraph: "¶0+",
+                    text: files
+                      ? "Northwind Logistics reported Q3 2026 revenue of $48.2 million."
+                      : `Northwind Logistics reported Q3 2026 revenue of $48.2 million ${handle}.`,
+                  },
+                ],
               },
-            ],
-          },
-        });
-        expect(raw.isError, JSON.stringify(raw.content)).not.toBe(true);
-        proposeState.badCite = structured<Record<string, unknown>>(raw);
-        return { kind: "finished", reply: "Added with bad cite." };
-      }
-
-      proposeState.cited = structured<Record<string, unknown>>(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId,
-            request: "Add summary",
-            changes: [
-              {
-                paragraph: "¶0+",
-                text: `Northwind Logistics reported Q3 2026 revenue of $48.2 million ${handle}.`,
-              },
-            ],
-          },
-        }),
-      );
-      request.progress?.({ kind: "thinking", text: "Summarizing what I wrote..." });
-      await closingGate;
-      return { kind: "finished", reply: "Added the summary." };
-    }, "goose");
-
-    const off = core.on("agents.noteTurn", (event) => {
-      if (event.state === "working") {
-        doingSeen.push(event.doing);
-        if (event.doing?.kind === "landed" && event.doing.what === "written") {
-          releaseClosing?.();
-        }
-      }
-    });
-    onTestFinished(() => off());
-
-    await core.askInNote({ mindId, words: "Write a 1-line summary into this note." });
-    await waitDone(1);
-
-    expect(proposeState.cited?.done).toBe(translate("en", "agents.propose.doneApplied"));
-    expect(doingSeen.some((d) => d?.kind === "landed" && d.what === "written")).toBe(true);
-    const firstLanded = doingSeen.findIndex((d) => d?.kind === "landed");
-    const writtenLandedEvent = doingSeen[firstLanded] ?? null;
-    expect(doingSeen.slice(firstLanded).every((d) => d?.kind !== "thinking")).toBe(true);
-    expect(events.at(-1)?.state).toBe("landed");
-    expect(
-      doingOf(
-        {
-          doing: writtenLandedEvent,
-          quiet: false,
-          agent: "Goose",
-          documentsFound: 0,
+            }),
+          );
+          request.progress?.({ kind: "thinking", text: "Summarizing what I wrote..." });
+          await closingGate;
+          return { kind: "finished", reply: "Added the summary." };
         },
-        (k, p) => translate("en", k, p),
-      ),
-    ).toBe("Changes in the note");
+        "goose",
+        undefined,
+        undefined,
+        { conversationFiles: files },
+      );
 
-    const acceptCurrent = async () => {
-      const snap = (await core.readMindContents([mindId]))[0];
-      if (!snap) return;
-      const update = buildAcceptProposalsUpdate(snap);
-      if (update) await core.applyMindUpdate(mindId, update);
-    };
+      const off = core.on("agents.noteTurn", (event) => {
+        if (event.state === "working") {
+          doingSeen.push(event.doing);
+          if (event.doing?.kind === "landed" && event.doing.what === "written") {
+            releaseClosing?.();
+          }
+        }
+      });
+      onTestFinished(() => off());
 
-    await acceptCurrent();
-    await core.askInNote({ mindId, words: "Write uncited-case into this note." });
-    await waitDone(2);
-    expect(proposeState.uncited?.status).toBe("applied");
-    expect(
-      Array.isArray(proposeState.uncited?.uncited) ? proposeState.uncited.uncited.length : 0,
-    ).toBeGreaterThan(0);
-    expect(proposeState.uncited?.done).toBeUndefined();
+      await core.askInNote({ mindId, words: "Write a 1-line summary into this note." });
+      await waitDone(1);
 
-    await acceptCurrent();
-    await core.askInNote({ mindId, words: "Write badcite-case into this note." });
-    await waitDone(3);
-    expect(proposeState.badCite?.status).toBe("applied");
-    expect(proposeState.badCite?.done).toBeUndefined();
-  });
+      expect(proposeState.cited?.done).toBe(translate("en", "agents.propose.doneApplied"));
+      if (files) {
+        expect(proposeState.cited?.uncited).toEqual([]);
+        expect(proposeState.cited?.left).toBeUndefined();
+      }
+      expect(doingSeen.some((d) => d?.kind === "landed" && d.what === "written")).toBe(true);
+      const firstLanded = doingSeen.findIndex((d) => d?.kind === "landed");
+      const writtenLandedEvent = doingSeen[firstLanded] ?? null;
+      expect(doingSeen.slice(firstLanded).every((d) => d?.kind !== "thinking")).toBe(true);
+      expect(events.at(-1)?.state).toBe("landed");
+      expect(
+        doingOf(
+          {
+            doing: writtenLandedEvent,
+            quiet: false,
+            agent: "Goose",
+            documentsFound: 0,
+          },
+          (k, p) => translate("en", k, p),
+        ),
+      ).toBe("Changes in the note");
+
+      const acceptCurrent = async () => {
+        const snap = (await core.readMindContents([mindId]))[0];
+        if (!snap) return;
+        const update = buildAcceptProposalsUpdate(snap);
+        if (update) await core.applyMindUpdate(mindId, update);
+      };
+
+      await acceptCurrent();
+      await core.askInNote({ mindId, words: "Write uncited-case into this note." });
+      await waitDone(2);
+      expect(proposeState.uncited?.status).toBe("applied");
+      if (files) {
+        expect(proposeState.uncited?.uncited).toEqual([]);
+        expect(proposeState.uncited?.left).toBeUndefined();
+        expect(proposeState.uncited?.done).toBe(translate("en", "agents.propose.doneApplied"));
+      } else {
+        expect(
+          Array.isArray(proposeState.uncited?.uncited) ? proposeState.uncited.uncited.length : 0,
+        ).toBeGreaterThan(0);
+        expect(proposeState.uncited?.done).toBeUndefined();
+      }
+
+      await acceptCurrent();
+      await core.askInNote({ mindId, words: "Write shorthandle-case into this note." });
+      await waitDone(3);
+      expect(proposeState.shortHandle?.status).toBe("applied");
+      expect(proposeState.shortHandle?.done).toBeUndefined();
+      await acceptCurrent();
+      const shortHandleNoteText = readMind(await connectToMind(core, mindId)).textContent;
+      if (files) {
+        expect(proposeState.shortHandle?.citations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              check: "unknown",
+              cite: "[:missing-handle-999]",
+              text: expect.stringContaining(
+                translate("en", "agents.propose.citationUnknownFilesPath"),
+              ),
+            }),
+          ]),
+        );
+        expect(shortHandleNoteText).not.toContain("[:missing-handle-999]");
+        expect(shortHandleNoteText).toContain("The ferry carried 212,000 passengers");
+      } else {
+        expect(
+          Array.isArray(proposeState.shortHandle?.uncited)
+            ? proposeState.shortHandle.uncited.length
+            : 0,
+        ).toBeGreaterThan(0);
+      }
+
+      await core.askInNote({ mindId, words: "Write badcite-case into this note." });
+      await waitDone(4);
+      expect(proposeState.badCite?.status).toBe("applied");
+      expect(proposeState.badCite?.citations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            check: "unknown",
+            cite: "[cite:missing999]",
+            text: expect.stringContaining(
+              translate(
+                "en",
+                files
+                  ? "agents.propose.citationUnknownFilesPath"
+                  : "agents.propose.citationMalformed",
+              ),
+            ),
+          }),
+        ]),
+      );
+      if (files) {
+        expect(JSON.stringify(proposeState.badCite?.citations ?? [])).not.toMatch(
+          /cited:\s*true|\bcite\b tool/i,
+        );
+      }
+      expect(proposeState.badCite?.done).toBeUndefined();
+
+      await acceptCurrent();
+      await core.askInNote({ mindId, words: "Write create-mind-case into a new note." });
+      await waitDone(5);
+      expect(proposeState.created?.done).toBeUndefined();
+      if (files) {
+        expect(proposeState.created?.uncited).toEqual([]);
+        expect(proposeState.created?.left).toBeUndefined();
+      } else {
+        expect(
+          Array.isArray(proposeState.created?.uncited) ? proposeState.created.uncited.length : 0,
+        ).toBeGreaterThan(0);
+      }
+
+      await core.askInNote({ mindId, words: "Write create-mind-badshort-case into a new note." });
+      await waitDone(6);
+      expect(proposeState.createdBadShort?.done).toBeUndefined();
+      if (files) {
+        expect(proposeState.createdBadShort?.citations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              check: "unknown",
+              cite: "[:missing-handle-999]",
+              text: expect.stringContaining(
+                translate("en", "agents.propose.citationUnknownFilesPath"),
+              ),
+            }),
+          ]),
+        );
+        expect(proposeState.createdBadShortText).not.toContain("[:missing-handle-999]");
+        expect(proposeState.createdBadShortText).toContain("The ferry carried 212,000 passengers");
+      } else {
+        expect(
+          Array.isArray(proposeState.createdBadShort?.uncited)
+            ? proposeState.createdBadShort.uncited.length
+            : 0,
+        ).toBeGreaterThan(0);
+      }
+
+      if (files) {
+        await core.askInNote({ mindId, words: "Write start-writing-case via reply stream." });
+        await waitDone(7);
+        expect(String(proposeState.startWriting?.message ?? "")).not.toMatch(/uncited|cite/i);
+        expect(runs.every((r) => !r.instructions.includes("could not lay out"))).toBe(true);
+      }
+    },
+  );
 
   // protects=landed working line never claims Changes in the note for a held/waiting proposal or Note checked for a partial report or failed sealed Check (#4213); fails_when=waiting write, incomplete report_check, or failed check_this_note sets landed doing
   it("never shows landed working line for waiting proposals, partial check reports, or failed sealed checks", async () => {

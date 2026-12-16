@@ -91,6 +91,8 @@ export function buildProposeResultBody(params: {
   nextToCheck: string | null;
   unreadDocuments: string | undefined;
   hasNeedsLookCitation: boolean;
+  /** In conversation-files mode, prose is written plain without handles so uncited sentences are omitted (#4392). */
+  omitUncited?: boolean;
   written: {
     waiting: number;
     earlier: number;
@@ -121,12 +123,16 @@ export function buildProposeResultBody(params: {
   const paragraphByBlock = new Map(
     written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
   );
-  const uncited = written.uncited.slice(0, params.maxUncited).map(({ blockId, sentence }) => {
-    const at = paragraphByBlock.get(blockId);
-    const clipped = params.clipFn(sentence, 200);
-    return at ? `${at}: ${clipped}` : clipped;
-  });
-  const moreUncited = Math.max(0, written.uncited.length - params.maxUncited);
+  const uncited = params.omitUncited
+    ? []
+    : written.uncited.slice(0, params.maxUncited).map(({ blockId, sentence }) => {
+        const at = paragraphByBlock.get(blockId);
+        const clipped = params.clipFn(sentence, 200);
+        return at ? `${at}: ${clipped}` : clipped;
+      });
+  const moreUncited = params.omitUncited
+    ? 0
+    : Math.max(0, written.uncited.length - params.maxUncited);
   const uncitedLeft =
     moreUncited > 0
       ? t(moreUncited === 1 ? "agents.write.uncitedLeft.one" : "agents.write.uncitedLeft.other", {
@@ -164,7 +170,7 @@ export function buildProposeResultBody(params: {
         params.isConversation,
         params.nextToCheck,
         refused.length,
-        written.uncited.length,
+        params.omitUncited ? 0 : written.uncited.length,
         params.hasNeedsLookCitation,
         params.unreadDocuments,
         t(applied ? "agents.propose.doneApplied" : "agents.propose.doneWaiting"),
