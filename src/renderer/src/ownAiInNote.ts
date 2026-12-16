@@ -45,7 +45,6 @@ import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk
 import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
-import { describeError } from "./errors";
 import { caretOf, refuseLongSelection, selectedForRequest } from "./noteAskSelection";
 import {
   connectNoteAskState,
@@ -78,6 +77,7 @@ import {
   patchDiscardedTurn,
   patchEndedTurn,
   patchHeldTurn,
+  restoreRefusalOf,
   turnApplied,
   unappliedWritingChanges,
 } from "./ownAiTurnApply";
@@ -1170,6 +1170,7 @@ export async function discardUnsentInNote(
   )?.[0];
   try {
     if (!(await discardInNote(conversationId, turn.id))) return;
+    let retriedRestore = false;
     useUndo.getState().push({
       said: (t) => t("noteColumn.discarded"),
       name: (t) => t("undo.name.discardMessage"),
@@ -1178,13 +1179,11 @@ export async function discardUnsentInNote(
         try {
           result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
         } catch (error) {
-          const { message, wording } = describeError(error);
-          throw new UndoRefused(
-            (t) => (wording ? t(wording.key, wording.values) : message),
-            null,
-            true,
-          );
+          const refusal = restoreRefusalOf(error, retriedRestore);
+          retriedRestore = true;
+          throw new UndoRefused(refusal.reason, null, refusal.keep);
         }
+        retriedRestore = false;
         if (result === "already-restored") {
           readAgain();
           throw new UndoRefused((t) => t("noteColumn.discarded.alreadyBack"), null);
@@ -1197,6 +1196,7 @@ export async function discardUnsentInNote(
         readAgain();
       },
       redo: async () => {
+        retriedRestore = false;
         await discardInNote(conversationId, turn.id);
       },
     });

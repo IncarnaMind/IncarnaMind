@@ -86,7 +86,7 @@ export function parseComposedRequest(
       if (typed.length > maxTypedWords) {
         throw new InvalidInputError({
           key: "error.noteAsk.tooLong",
-          values: { max: maxTypedWords },
+          values: { max: new Intl.NumberFormat("en").format(maxTypedWords) },
         });
       }
       return {

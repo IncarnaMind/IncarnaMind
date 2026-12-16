@@ -794,25 +794,32 @@ describe("Length and host-bound refusals show plain words once and never log win
   test("errorLog still logs internal max=200 refusals, renderer-wrapped refusals, and refusals with a cause", () => {
     const report = (error: unknown) => useAppStore.getState().reportError(error);
 
-    report(ipcWrap(new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: 200 } })));
+    report(
+      ipcWrap(new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: "200" } })),
+    );
+    expect(logError).toHaveBeenCalledTimes(1);
+
+    report(
+      ipcWrap(new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: "20,000" } })),
+    );
     expect(logError).toHaveBeenCalledTimes(1);
 
     const ipcRefusal = ipcWrap(
-      new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: 20_000 } }),
+      new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: "20,000" } }),
     );
     report(new Error(`Wrapped in renderer: ${ipcRefusal.message}`));
     expect(logError).toHaveBeenCalledTimes(2);
 
     report(
       new InvalidInputError(
-        { key: "error.noteAsk.tooLong", values: { max: 20_000 } },
+        { key: "error.noteAsk.tooLong", values: { max: "20,000" } },
         { cause: new Error("SQLITE_CORRUPT") },
       ),
     );
     expect(logError).toHaveBeenCalledTimes(3);
 
     const ipcWithCause = Object.assign(
-      ipcWrap(new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: 20_000 } })),
+      ipcWrap(new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: "20,000" } })),
       { cause: new Error("SQLITE_CORRUPT") },
     );
     report(ipcWithCause);
@@ -1022,19 +1029,29 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
       "en",
       "opened",
       "Ask Claude Code to fix 132",
-      "Opened Claude Code with the first 30 of 132 sentences.",
+      "Opened Claude Code with the first 30 of 132 sentences. Send it there, then ask again for the rest once you have accepted or dismissed its changes.",
     ],
-    ["en", "copy", "Ask Claude Code to fix 132", "Copied the first 30 of 132 sentences."],
+    [
+      "en",
+      "copy",
+      "Ask Claude Code to fix 132",
+      "Copied the first 30 of 132 sentences. Paste it into Claude Code, then ask again for the rest once you have accepted or dismissed its changes.",
+    ],
     [
       "zh-CN",
       "opened",
       "交给 Claude Code 修改这 132 句",
-      "已打开 Claude Code，先填入 132 句里的前 30 句。",
+      "已打开 Claude Code，先填入 132 句里的前 30 句。在那里发送，接受或拒绝修改后，再请求处理其余句子。",
     ],
-    ["zh-CN", "copy", "交给 Claude Code 修改这 132 句", "已复制 132 句里的前 30 句。"],
+    [
+      "zh-CN",
+      "copy",
+      "交给 Claude Code 修改这 132 句",
+      "已复制 132 句里的前 30 句。粘贴到 Claude Code 中发送，接受或拒绝修改后，再请求处理其余句子。",
+    ],
   ] as const)(
     "tells the User 30 of 132 were sent when askInNote falls back to link (%s, %s)",
-    async (lang, linkKind, expectedButton, expectedNoticeStart) => {
+    async (lang, linkKind, expectedButton, expectedNotice) => {
       setLanguage(lang);
       const editor = editorWithFlaggedSentences(132);
       bridge.askInNote.mockImplementation(async (input: NoteRequestInput) => {
@@ -1087,15 +1104,112 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
         const confirmation = useNotices.getState().confirmation;
         expect(confirmation).not.toBeNull();
         const text = confirmation ? translate(lang, confirmation.message, confirmation.params) : "";
-        expect(text).toContain(expectedNoticeStart);
-        expect(text).toContain("30");
-        expect(text).toContain("132");
+        expect(text).toBe(expectedNotice);
       } finally {
         await mounted.unmount();
         editor.destroy();
       }
     },
   );
+
+  // protects=partial link fallback progresses 1-30, 31-60, 61-75 (plain notice on the final batch) as each batch stops being flagged, and pins that re-asking while 1-30 are still flagged resends 1-30 so wording and behaviour stay aligned (#822); fails_when=the next batch misses 31-60, the final batch still shows the partial notice, or unresolved behaviour drifts from the notice
+  test("link fallback resends 1-30 while still flagged, then advances to 31-60 and 61-75 with plain notice once resolved", async () => {
+    setLanguage("en");
+    const editor = editorWithFlaggedSentences(75);
+    bridge.askInNote.mockImplementation(async (input: NoteRequestInput) => {
+      bridge.asked.push(input);
+      return { kind: "link" };
+    });
+    bridge.askAgent.mockResolvedValue({ kind: "opened" as const });
+
+    const Harness = () => {
+      const ask = useAskAll(editor, "mind-1", true);
+      if (!ask) return null;
+      return createElement(AskAgentAllButton, {
+        editor,
+        mindId: "mind-1",
+        ask,
+        primary: true,
+        disabled: false,
+        onAsked: () => undefined,
+      });
+    };
+
+    const resolveRange = (firstIndex: number, lastIndex: number) => {
+      const markType = editor.state.schema.marks.claimCheck;
+      expect(markType).toBeDefined();
+      const tr = editor.state.tr;
+      editor.state.doc.descendants((node, pos) => {
+        if (!node.isText) return;
+        for (const mark of node.marks) {
+          if (mark.type !== markType) continue;
+          const num = Number(String(mark.attrs.id ?? "").replace(/^chk-/, ""));
+          if (num >= firstIndex && num <= lastIndex) {
+            tr.removeMark(pos, pos + node.nodeSize, mark);
+          }
+        }
+      });
+      editor.view.dispatch(tr);
+    };
+
+    const sentCheckIdsOf = (callIdx: number) => {
+      const arg = (
+        bridge.askAgent.mock.calls[callIdx] as unknown as [
+          { ask: { kind: string; sentences: { checkId?: string }[] } },
+        ]
+      )[0];
+      return arg.ask.sentences.map((s) => s.checkId);
+    };
+
+    const mounted = await mount(createElement(Harness));
+    try {
+      const clickButton = async () => {
+        const btn = mounted.container.querySelector('[data-testid="badge-ask-agent-all"]');
+        expect(btn).not.toBeNull();
+        await act(async () => {
+          (btn as HTMLElement).click();
+        });
+      };
+
+      // 1. First click sends 1-30 with partial notice.
+      await clickButton();
+      expect(sentCheckIdsOf(0)[0]).toBe("chk-1");
+      expect(sentCheckIdsOf(0).at(-1)).toBe("chk-30");
+      expect(sentCheckIdsOf(0)).toHaveLength(30);
+      expect(useNotices.getState().confirmation?.message).toBe("agents.ask.openedPartialFix");
+
+      // 2. Second click while 1-30 remain flagged resends 1-30 with partial notice (pins current behaviour).
+      await clickButton();
+      expect(sentCheckIdsOf(1)[0]).toBe("chk-1");
+      expect(sentCheckIdsOf(1).at(-1)).toBe("chk-30");
+      expect(sentCheckIdsOf(1)).toHaveLength(30);
+      expect(useNotices.getState().confirmation?.message).toBe("agents.ask.openedPartialFix");
+
+      // 3. After 1-30 are accepted or dismissed, the next click sends 31-60 with partial notice (30 of 45).
+      await act(async () => {
+        resolveRange(1, 30);
+      });
+      await clickButton();
+      expect(sentCheckIdsOf(2)[0]).toBe("chk-31");
+      expect(sentCheckIdsOf(2).at(-1)).toBe("chk-60");
+      expect(sentCheckIdsOf(2)).toHaveLength(30);
+      expect(useNotices.getState().confirmation?.message).toBe("agents.ask.openedPartialFix");
+      expect(useNotices.getState().confirmation?.params).toMatchObject({ sent: "30", total: "45" });
+
+      // 4. After 31-60 are accepted or dismissed, the final click sends 61-75 (15) with the plain notice.
+      await act(async () => {
+        resolveRange(31, 60);
+      });
+      await clickButton();
+      expect(sentCheckIdsOf(3)[0]).toBe("chk-61");
+      expect(sentCheckIdsOf(3).at(-1)).toBe("chk-75");
+      expect(sentCheckIdsOf(3)).toHaveLength(15);
+      expect(useNotices.getState().confirmation?.message).toBe("agents.ask.opened");
+    } finally {
+      await mounted.unmount();
+      editor.destroy();
+    }
+  });
 });
 
 describe("Selection over 20,000 characters is never sliced across all five entry points (#822)", () => {

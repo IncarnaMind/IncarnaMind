@@ -790,7 +790,10 @@ function words(value: unknown, max: number): string {
   if (typeof value !== "string") throw new InvalidInputError({ key: "error.agent.askRequest" });
   const trimmed = value.trim();
   if (trimmed.length > max) {
-    throw new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max } });
+    throw new InvalidInputError({
+      key: "error.noteAsk.tooLong",
+      values: { max: new Intl.NumberFormat("en").format(max) },
+    });
   }
   return trimmed;
 }

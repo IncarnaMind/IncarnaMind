@@ -13,6 +13,7 @@ import { agentSocketPath } from "../../src/core/agents";
 import { formatAcpFirstPrompt } from "../../src/core/agents/acpFirstPrompt";
 import { ALL_SHARED_ID, type AskedSentence, type NoteTurnEvent } from "../../src/core/api";
 import { InvalidInputError } from "../../src/core/errors";
+import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
@@ -301,8 +302,17 @@ describe("Note conversation request length limits (#822)", () => {
       expect(caught).toBeInstanceOf(InvalidInputError);
       expect((caught as InvalidInputError).wording).toEqual({
         key: "error.noteAsk.tooLong",
-        values: { max: 20_000 },
+        values: { max: "20,000" },
       });
+      expect((caught as Error).message).toContain("20,000");
+      expect((caught as Error).message).not.toContain("20000");
+      const zhTooLong = translate(
+        "zh-CN",
+        "error.noteAsk.tooLong",
+        (caught as InvalidInputError).wording?.values,
+      );
+      expect(zhTooLong).toContain("20,000");
+      expect(zhTooLong).not.toContain("20000");
 
       let quoteErr: unknown;
       try {

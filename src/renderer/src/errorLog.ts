@@ -41,10 +41,15 @@ const PROGRAM_OR_SELECTION_REFUSAL_KEYS: ReadonlySet<string> = new Set([
   "error.agent.selectionTooLong",
 ]);
 
+const FORMATTED_MAX_NOTE_ASK_CHARS = new Intl.NumberFormat("en").format(MAX_NOTE_ASK_CHARS);
+
 function isExpectedUserRefusal(notice: ErrorNotice): boolean {
   if (!notice.directInvalidInput || !notice.wording) return false;
   if (notice.wording.key === "error.noteAsk.tooLong") {
-    return notice.wording.values?.max === MAX_NOTE_ASK_CHARS;
+    return (
+      notice.wording.values?.max === MAX_NOTE_ASK_CHARS ||
+      notice.wording.values?.max === FORMATTED_MAX_NOTE_ASK_CHARS
+    );
   }
   return PROGRAM_OR_SELECTION_REFUSAL_KEYS.has(notice.wording.key);
 }
