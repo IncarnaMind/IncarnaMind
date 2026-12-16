@@ -722,5 +722,135 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
 
     await mountBox("mind-a", new Y.Doc(), "folder-a");
     expect(chip()?.querySelector(".note-ask-scope-tail")).toBeNull();
+
+    // Long Folder names also middle-split to preserve their ending (#4392).
+    useAppStore.setState((prev) => ({
+      ...prev,
+      library: prev.library
+        ? {
+            ...prev.library,
+            groups: [
+              ...prev.library.groups,
+              makeGroup("folder-long", "Maritime Logistics and Port Operations Review 2026"),
+            ],
+            assignments: [
+              ...prev.library.assignments,
+              makeAssignment("doc-long-en", "folder-long"),
+            ],
+          }
+        : prev.library,
+    }));
+    await mountBox("mind-long-folder", new Y.Doc(), "folder-long");
+    expect(chip()?.textContent).toBe("Maritime Logistics and Port Operations Review 2026");
+    expect(chip()?.querySelector(".note-ask-scope-tail")?.textContent).toContain("2026");
+  });
+
+  // protects=the Note box row gives way in strict order (program to mark alone -> model -> Folder/Document name -> Note name) without cutting fixed scope words (#4392, #4442); fails_when=a later step shrinks before an earlier step finishes or fixed scope words shrink
+  it("computes the strict four-step give-way order for NoteAskInput's bottom row", async () => {
+    const { computeNoteAskUnderFit } = await import(
+      "../../src/renderer/src/components/noteAsk/noteAskUnderFit"
+    );
+
+    function mockRow(widths: {
+      avail: number;
+      note: number;
+      scope: number;
+      scopeName?: number;
+      scopeFixed?: boolean;
+      agentName: number;
+      agentButton?: boolean;
+      modelName: number;
+      modelButton?: boolean;
+      mode: number;
+    }) {
+      const setRect = (el: HTMLElement, width: number, scrollWidth = width) => {
+        Object.defineProperty(el, "getBoundingClientRect", {
+          configurable: true,
+          value: () => ({ width, height: 24, top: 0, bottom: 24, left: 0, right: width }),
+        });
+        Object.defineProperty(el, "clientWidth", { configurable: true, value: width });
+        Object.defineProperty(el, "scrollWidth", { configurable: true, value: scrollWidth });
+      };
+      const row = document.createElement("div");
+      row.className = "note-ask-under";
+      setRect(row, widths.avail);
+      const about = document.createElement("div");
+      about.className = "note-ask-input-about";
+      const note = document.createElement("span");
+      note.dataset.testid = "note-ask-note-chip";
+      const noteText = document.createElement("span");
+      noteText.className = "truncate";
+      setRect(noteText, widths.note - 30, widths.note - 30);
+      note.appendChild(noteText);
+      setRect(note, widths.note);
+      about.appendChild(note);
+
+      const scope = document.createElement("span");
+      scope.dataset.testid = "note-ask-scope-chip";
+      if (widths.scopeFixed) scope.setAttribute("data-scope-fixed", "");
+      const scopeName = document.createElement("span");
+      scopeName.className = "note-ask-scope-name";
+      const sName = widths.scopeName ?? widths.scope - 40;
+      setRect(scopeName, sName, sName);
+      scope.appendChild(scopeName);
+      setRect(scope, widths.scope);
+      about.appendChild(scope);
+      row.appendChild(about);
+
+      const agent = document.createElement(widths.agentButton ? "button" : "span");
+      agent.className = "note-ask-agent";
+      const mark = document.createElement("span");
+      mark.className = "note-ask-agent-mark";
+      setRect(mark, 14);
+      const agentName = document.createElement("span");
+      agentName.className = "note-ask-model-name";
+      setRect(agentName, widths.agentName, widths.agentName);
+      agent.append(mark, agentName);
+      row.appendChild(agent);
+
+      const model = document.createElement(widths.modelButton ? "button" : "span");
+      model.dataset.testid = widths.modelButton ? "note-ask-model" : "note-ask-model-only";
+      const modelName = document.createElement("span");
+      modelName.className = "note-ask-model-name";
+      setRect(modelName, widths.modelName, widths.modelName);
+      model.appendChild(modelName);
+      row.appendChild(model);
+
+      const mode = document.createElement("button");
+      mode.dataset.testid = "note-ask-mode-choice";
+      setRect(mode, widths.mode);
+      row.appendChild(mode);
+      return row;
+    }
+
+    // Named Folder scope: transitions strictly full -> agent-mark -> cut-model -> cut-scope -> cut-note.
+    const namedBase = {
+      note: 150,
+      scope: 220,
+      scopeName: 140,
+      scopeFixed: false,
+      agentName: 80,
+      modelName: 76,
+      mode: 88,
+    };
+    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 700 })).fit).toBe("full");
+    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 610 })).fit).toBe("agent-mark");
+    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 550 })).fit).toBe("cut-model");
+    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 480 })).fit).toBe("cut-scope");
+    expect(computeNoteAskUnderFit(mockRow({ ...namedBase, avail: 380 })).fit).toBe("cut-note");
+
+    // Fixed scope ("All Documents · 1 Folder left out"): never enters cut-scope; skips to cut-note only after model hits min.
+    const fixedBase = {
+      note: 120,
+      scope: 226,
+      scopeFixed: true,
+      agentName: 80,
+      modelName: 76,
+      mode: 88,
+    };
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 654 })).fit).toBe("full");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 600 })).fit).toBe("agent-mark");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 525 })).fit).toBe("cut-model");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 480 })).fit).toBe("cut-note");
   });
 });

@@ -250,6 +250,12 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
       tagIds: [],
       documentIds: [setup.docLongId],
     });
+    const noteLongTitle = await writeNote(
+      window,
+      "Quarterly Maritime Operations and Berth Allocation Review Notes for Harbour Terminal 2026",
+      [{ text: "Long Note title to test final give-way step." }],
+      { folderId: setup.folderAId },
+    );
 
     // Run one request so Claude Code populates its model and mode pills on the combined row.
     const warmupNote = await writeNote(window, "Warmup note", [{ text: "Warmup." }]);
@@ -257,9 +263,12 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
     const focusedAsk = window.locator(
       '[data-testid="tab-group"][data-focused] [data-testid="note-ask"]',
     );
+    const focusedModel = focusedAsk.locator(
+      '[data-testid="note-ask-model"], [data-testid="note-ask-model-only"]',
+    );
     await focusedAsk.getByTestId("note-ask-input").fill("Warmup");
     await pointAndClick(window, focusedAsk.getByTestId("note-ask-send"));
-    await expect(focusedAsk.getByTestId("note-ask-model")).toBeVisible({ timeout: 30_000 });
+    await expect(focusedModel).toBeVisible({ timeout: 30_000 });
     await expect(focusedAsk.getByTestId("note-ask-mode-choice")).toBeVisible({ timeout: 30_000 });
     await expect(focusedAsk.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 30_000 });
 
@@ -355,6 +364,14 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
         removable: true,
         label: () => setup.docLongName,
       },
+      {
+        slug: "11-long-note",
+        mindId: noteLongTitle,
+        kind: "folder",
+        walled: false,
+        removable: true,
+        label: () => "Project A",
+      },
     ];
 
     const languages: ("en" | "zh-CN")[] = ["en", "zh-CN"];
@@ -389,30 +406,71 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
               await expect(focusedScopeRemove(window)).toHaveCount(0);
             }
             if (!item.walled) {
-              await expect(focusedAsk.getByTestId("note-ask-model")).toBeVisible();
+              await expect(focusedModel).toBeVisible();
               await expect(focusedAsk.getByTestId("note-ask-mode-choice")).toBeVisible();
             }
             const layout = await chip.evaluate((el) => {
+              const under = el.closest<HTMLElement>('[data-testid="note-ask-under"]');
               const box = el.closest('[data-testid="note-ask-box"]');
-              const note = box?.querySelector('[data-testid="note-ask-note-chip"]');
-              const agent = box?.querySelector(
+              const note = box?.querySelector<HTMLElement>('[data-testid="note-ask-note-chip"]');
+              const noteText = note?.querySelector<HTMLElement>(".truncate");
+              const agent = box?.querySelector<HTMLElement>(
                 '[data-testid="note-ask-agent-only"], [data-testid="note-ask-agent"]',
               );
-              const model = box?.querySelector(
+              const agentText = agent?.querySelector<HTMLElement>(".note-ask-model-name");
+              const model = box?.querySelector<HTMLElement>(
                 '[data-testid="note-ask-model"], [data-testid="note-ask-model-only"]',
               );
-              const mode = box?.querySelector('[data-testid="note-ask-mode-choice"]');
+              const modelText = model?.querySelector<HTMLElement>(".note-ask-model-name");
+              const mode = box?.querySelector<HTMLElement>('[data-testid="note-ask-mode-choice"]');
               const suffix = el.querySelector<HTMLElement>(".note-ask-scope-suffix");
               const tail = el.querySelector<HTMLElement>(".note-ask-scope-tail");
-              const name = el.querySelector<HTMLElement>(".note-ask-scope-name");
+              const name =
+                el.querySelector<HTMLElement>(".note-ask-scope-name") ??
+                el.querySelector<HTMLElement>(".truncate");
               const boxRect = box?.getBoundingClientRect();
               const noteRect = note?.getBoundingClientRect();
               const midY = (rect: DOMRect) => (rect.top + rect.bottom) / 2;
-              const rowEls = [el, agent, model, mode].filter((node): node is Element =>
+              const rowEls = [el, agent, model, mode].filter((node): node is HTMLElement =>
                 Boolean(node),
               );
               const rowRects = rowEls.map((node) => node.getBoundingClientRect());
+              const agentNameW = agentText ? agentText.getBoundingClientRect().width : 0;
+              const agentMarkOnly = Boolean(agentText && agentNameW <= 1);
+              const agentClipped = Boolean(
+                agentText && !agentMarkOnly && agentText.scrollWidth > agentText.clientWidth + 1,
+              );
+              const modelClipped = Boolean(
+                modelText && modelText.scrollWidth > modelText.clientWidth + 1,
+              );
+              const modelAtMin = Boolean(
+                model &&
+                  (model.tagName === "BUTTON"
+                    ? (modelText?.getBoundingClientRect().width ?? 0) <= 1
+                    : model.getBoundingClientRect().width <= 49),
+              );
+              const scopeFixed = el.hasAttribute("data-scope-fixed");
+              const nameClipped = Boolean(name && name.scrollWidth > name.clientWidth + 1);
+              const scopeMinVar = under
+                ? Number.parseFloat(under.style.getPropertyValue("--note-ask-scope-min"))
+                : Number.NaN;
+              const scopeAtMin =
+                scopeFixed ||
+                !nameClipped ||
+                (!Number.isNaN(scopeMinVar) && el.getBoundingClientRect().width <= scopeMinVar + 2);
+              const noteClipped = Boolean(
+                noteText && noteText.scrollWidth > noteText.clientWidth + 1,
+              );
               return {
+                fit: under?.dataset.fit ?? "",
+                widths: {
+                  box: Math.round(boxRect?.width ?? 0),
+                  note: Math.round(noteRect?.width ?? 0),
+                  scope: Math.round(el.getBoundingClientRect().width),
+                  agent: Math.round(agent?.getBoundingClientRect().width ?? 0),
+                  model: Math.round(model?.getBoundingClientRect().width ?? 0),
+                  mode: Math.round(mode?.getBoundingClientRect().width ?? 0),
+                },
                 hasAgent: Boolean(agent),
                 hasModelAndMode: Boolean(model && mode),
                 sameLine: Boolean(
@@ -421,11 +479,25 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
                 overflowsBox: Boolean(
                   boxRect && rowRects.some((rect) => rect.right > boxRect.right + 1),
                 ),
+                agentMarkOnly,
+                agentClipped,
+                modelClipped,
+                modelAtMin,
+                scopeFixed,
                 suffixClipped: Boolean(suffix && suffix.scrollWidth > suffix.clientWidth + 1),
                 tailClipped: Boolean(tail && tail.scrollWidth > tail.clientWidth + 1),
-                nameClipped: Boolean(name && name.scrollWidth > name.clientWidth + 1),
+                nameClipped,
+                scopeAtMin,
+                noteClipped,
               };
             });
+            if (theme === "light") {
+              console.log(
+                `[row-widths] ${item.slug} ${language} ${width}px fit=${layout.fit} ` +
+                  `box=${layout.widths.box} note=${layout.widths.note} scope=${layout.widths.scope} ` +
+                  `agent=${layout.widths.agent} model=${layout.widths.model} mode=${layout.widths.mode}`,
+              );
+            }
             expect(layout.hasAgent, `${item.slug} ${language} ${width} shows AI program`).toBe(
               true,
             );
@@ -439,21 +511,75 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
             expect(layout.overflowsBox, `${item.slug} ${language} ${width} no overflow`).toBe(
               false,
             );
+            // Step a: AI program is never a cut stub ("Cl…"); whole name or mark alone.
+            expect(
+              layout.agentClipped,
+              `${item.slug} ${language} ${width} program never a cut stub`,
+            ).toBe(false);
+            // Fixed words ("All Documents", "1 Folder left out", zh-CN) and endings are never cut.
             expect(
               layout.suffixClipped,
               `${item.slug} ${language} ${width} left-out suffix intact`,
             ).toBe(false);
-            expect(
-              layout.tailClipped,
-              `${item.slug} ${language} ${width} document ending intact`,
-            ).toBe(false);
-            if (
-              width >= 1440 &&
-              (item.slug === "03-top-level" || item.slug === "06-unfiled-meeting")
-            ) {
+            expect(layout.tailClipped, `${item.slug} ${language} ${width} ending intact`).toBe(
+              false,
+            );
+            if (layout.scopeFixed) {
               expect(
                 layout.nameClipped,
-                `${item.slug} ${language} ${width} not prematurely cut`,
+                `${item.slug} ${language} ${width} fixed scope words never cut`,
+              ).toBe(false);
+            }
+            // Strict give-way order: a later step stays whole while an earlier step has room to give.
+            if (layout.modelClipped) {
+              expect(
+                layout.agentMarkOnly,
+                `${item.slug} ${language} ${width} agent at mark before model cuts`,
+              ).toBe(true);
+            }
+            if (layout.nameClipped && !layout.scopeFixed) {
+              expect(
+                layout.agentMarkOnly,
+                `${item.slug} ${language} ${width} agent at mark before scope cuts`,
+              ).toBe(true);
+              if (!item.walled) {
+                expect(
+                  layout.modelAtMin,
+                  `${item.slug} ${language} ${width} model at min before scope cuts`,
+                ).toBe(true);
+              }
+            }
+            if (layout.noteClipped) {
+              expect(
+                layout.agentMarkOnly,
+                `${item.slug} ${language} ${width} agent at mark before note cuts`,
+              ).toBe(true);
+              if (!item.walled) {
+                expect(
+                  layout.modelAtMin,
+                  `${item.slug} ${language} ${width} model at min before note cuts`,
+                ).toBe(true);
+              }
+              expect(
+                layout.scopeAtMin,
+                `${item.slug} ${language} ${width} scope at min before note cuts`,
+              ).toBe(true);
+            }
+            if (
+              width >= 1440 &&
+              (item.slug === "02-empty-folder" || item.slug === "03-top-level")
+            ) {
+              expect(
+                layout.noteClipped,
+                `${item.slug} ${language} ${width} everyday note whole`,
+              ).toBe(false);
+              expect(
+                layout.nameClipped,
+                `${item.slug} ${language} ${width} everyday scope whole`,
+              ).toBe(false);
+              expect(
+                layout.modelClipped,
+                `${item.slug} ${language} ${width} everyday model whole`,
               ).toBe(false);
             }
             if (CAPTURING) {

@@ -25,6 +25,7 @@ import { TypingTextarea } from "../TypingTextarea";
 import { NoteAgentChoice } from "./NoteAgentChoice";
 import { NoteModeChoice } from "./NoteModeChoice";
 import { NoteModelChoice } from "./NoteModelChoice";
+import { useNoteAskUnderFit } from "./noteAskUnderFit";
 
 /**
  * Whether the input had the focus, and where its caret was, when it last left its place;
@@ -136,6 +137,8 @@ export function NoteAskInput({
   }, [tagKey, documents]);
   const limitId = useId();
   const input = useRef<HTMLTextAreaElement | null>(null);
+  const underRef = useRef<HTMLDivElement | null>(null);
+  useNoteAskUnderFit(underRef);
   const questionHere = useAppStore((state) => state.questionToStart?.mindId === mindId);
   useEffect(() => {
     if (!questionHere) return;
@@ -270,7 +273,7 @@ export function NoteAskInput({
           })}
         </p>
       )}
-      <div data-testid="note-ask-under" className="note-ask-under">
+      <div ref={underRef} data-testid="note-ask-under" className="note-ask-under">
         <div
           className={`note-ask-input-about ${workingElsewhere ? "note-ask-input-about--working" : quote !== "" ? "note-ask-input-about--quote" : ""}`}
         >

@@ -239,6 +239,7 @@ export function NoteScopeChip({
         data-testid="note-ask-scope-chip"
         data-scope-kind="all"
         data-scope-count={0}
+        data-scope-fixed=""
         title={allFallback.title}
         className="note-ask-input-quote note-ask-scope-chip"
       >
@@ -282,14 +283,18 @@ export function NoteScopeChip({
   const walled = only && first.walled;
   const removeLabel = only ? t("scope.chip.remove", { name: first.name }) : t("scope.chip.clear");
 
+  const fixed = !only;
   const middle =
-    only && first.kind === "document" && !first.deleted ? splitDocumentMiddle(label) : null;
+    only && (first.kind === "document" || first.kind === "folder") && !first.deleted
+      ? splitDocumentMiddle(label)
+      : null;
 
   return (
     <span
       data-testid="note-ask-scope-chip"
       data-scope-kind={only ? first.kind : allDocuments ? "documents" : "mixed"}
       data-scope-count={items.length}
+      data-scope-fixed={fixed ? "" : undefined}
       data-deleted={allDeleted ? "" : undefined}
       data-has-deleted={someDeleted ? "" : undefined}
       data-walled={walled ? "" : undefined}

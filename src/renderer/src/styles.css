@@ -3775,6 +3775,110 @@
       cursor: default;
     }
   }
+  /*
+   * Strict give-way order for `.note-ask-under` (#4392, #4442), driven by `useNoteAskUnderFit`:
+   * a) AI program goes to its mark alone (never a cut stub), b) model name is cut, c) Folder or
+   * Document name inside the scope chip is cut in its middle (fixed words never cut), d) Note name
+   * is cut last.
+   */
+  .note-ask-under[data-fit] {
+    .note-ask-agent {
+      flex: none;
+    }
+    .note-ask-scope-chip[data-scope-fixed] {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="full"],
+  .note-ask-under[data-fit="agent-mark"] {
+    .note-ask-input-about,
+    .note-ask-input-quote,
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="agent-mark"],
+  .note-ask-under[data-fit="cut-model"],
+  .note-ask-under[data-fit="cut-scope"],
+  .note-ask-under[data-fit="cut-note"] {
+    .note-ask-agent {
+      gap: 0;
+      min-width: 0;
+      .note-ask-model-name {
+        display: inline-block;
+        max-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .note-ask-agent-chevron--hidden {
+        display: none;
+      }
+      .note-ask-agent-chevron:not(.note-ask-agent-chevron--hidden) {
+        margin-left: 2px;
+      }
+    }
+  }
+  .note-ask-under[data-fit="cut-model"] {
+    .note-ask-input-about,
+    .note-ask-input-quote {
+      flex: none;
+    }
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: 0 1 auto;
+      min-width: 48px;
+      &.note-ask-model--button {
+        min-width: 28px;
+      }
+    }
+  }
+  .note-ask-under[data-fit="cut-scope"],
+  .note-ask-under[data-fit="cut-note"] {
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+      min-width: 0;
+      &.note-ask-model--button {
+        gap: 0;
+        .note-ask-model-name {
+          display: inline-block;
+          max-width: 0;
+          overflow: hidden;
+          white-space: nowrap;
+        }
+      }
+      &:not(.note-ask-model--button) {
+        max-width: 48px;
+      }
+    }
+  }
+  .note-ask-under[data-fit="cut-scope"] {
+    .note-ask-input-about {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: max-content;
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip) {
+      flex: none;
+    }
+    .note-ask-scope-chip:not([data-scope-fixed]) {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+  }
+  .note-ask-under[data-fit="cut-note"] {
+    .note-ask-input-about {
+      flex: 1 1 0;
+      min-width: 4.5rem;
+      max-width: max-content;
+    }
+    .note-ask-scope-chip:not([data-scope-fixed]) {
+      flex: none;
+      max-width: var(--note-ask-scope-min, 100%);
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip) {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+  }
   @container note-ask-input (width < 380px) {
     .note-ask-input-about--working ~ .note-ask-agent {
       display: none;
