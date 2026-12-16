@@ -21,6 +21,11 @@ export const shape: LiveShape = {
     };
   },
   async runDedicated(ctx) {
+    if (ctx.firstDrawFirstSessionOnly && !ctx.spec.sealedCheck) {
+      throw new Error(
+        `--first-draw-first-session-only has no effect on ${ctx.programId}: check-large uses the Note's conversation (one session), not parallel background Check sessions.`,
+      );
+    }
     const firstDraws =
       ctx.firstDraws && ctx.firstDraws.length > 0
         ? [...ctx.firstDraws]

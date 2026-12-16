@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -168,6 +168,13 @@ test("a group-by over a sheet gives its totals, with the steps, the cells that a
     },
   ]);
   expect(output.charts).toHaveLength(1);
+  const logLines = readFileSync(join(dataDir, "logs", "incarnamind.log"), "utf8")
+    .split("\n")
+    .filter((line) => line.includes("analysis.started") || line.includes("analysis.ran"));
+  expect(logLines.some((line) => line.includes("analysis.started"))).toBe(true);
+  console.log(
+    `[analysis-start:${process.platform}:${process.arch}:pandas]\n${logLines.join("\n")}`,
+  );
   await app.close();
 });
 
@@ -512,6 +519,13 @@ test("a regression, a forecast and a clustering run offline with scipy, statsmod
   expect(inertia).toMatchObject({ of: { count: 23, how: null } });
   expect(clusters.result.output.pictures?.map((each) => each.title)).toEqual(["Clusters"]);
   expect(clusters.result.output.printed).toBe("");
+  const sciLogLines = readFileSync(join(dataDir, "logs", "incarnamind.log"), "utf8")
+    .split("\n")
+    .filter((line) => line.includes("analysis.started") || line.includes("analysis.ran"));
+  expect(sciLogLines.some((line) => line.includes("analysis.started"))).toBe(true);
+  console.log(
+    `[analysis-start:${process.platform}:${process.arch}:science]\n${sciLogLines.join("\n")}`,
+  );
   await app.close();
 });
 

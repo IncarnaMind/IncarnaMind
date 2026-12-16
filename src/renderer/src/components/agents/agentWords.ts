@@ -184,7 +184,10 @@ export function setupProblem(error: unknown, t: Translate): string {
 /** A call in the activity list: what it did, and how many results, or why it didn't. */
 export function activityWords(activity: AgentActivity, t: Translate): string {
   if (activity.problem === "files-clear-failed") {
-    return t("agents.activity.filesClearFailed");
+    const path = activity.summary.trim();
+    return path
+      ? t("agents.activity.filesClearFailed.at", { path })
+      : t("agents.activity.filesClearFailed");
   }
   const text = activity.summary;
   if (activity.tool === null) {

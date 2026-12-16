@@ -28,7 +28,8 @@ export interface ConversationFilesCleaner {
   clearMany(conversationIds: readonly string[]): Promise<void>;
   clearAll(): Promise<void>;
   markPendingClear?(conversationId: string): Promise<void>;
-  onClearFailed?(pairingId: string): void;
+  onClearFailed?(pairingId: string, folderPaths?: readonly string[]): void;
+  onClearLeftBehind?(folderPaths: readonly string[]): void;
 }
 
 /** Hooks wired from `core.ts` into `ownAiConversations.ts` when `--conversation-files` is on (#4392). */
@@ -44,7 +45,7 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   lookup(
     conversationId: string,
     rawPath: string,
-    options?: { readonly allowRelative?: boolean },
+    options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
   ): ConversationFileLookup | null;
   scopeKey(pairingId: string, mindId: string, scope?: SearchScope): string;
   recordFileRead(pairingId: string, documentId: string, name: string): void;

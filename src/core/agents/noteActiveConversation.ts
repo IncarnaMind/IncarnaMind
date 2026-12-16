@@ -1,7 +1,8 @@
 /**
  * Last active Note conversation per connected AI pairing on this device (#1741): stored in SQLite
- * (`device_settings`) rather than Chromium `localStorage` so a new conversation's active pointer
- * commits in the same transaction as its first turn and survives an immediate or abrupt exit.
+ * (`device_settings`) rather than Chromium `localStorage` when a window selects or starts a
+ * conversation, so it survives an immediate exit without being overwritten by turns stored in
+ * another conversation.
  */
 import { isRecord } from "../errors";
 import type { Database } from "../storage";

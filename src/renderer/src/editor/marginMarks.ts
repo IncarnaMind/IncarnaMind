@@ -1,3 +1,6 @@
+import type { Editor } from "@tiptap/core";
+import { resolveDocPos } from "./docPos";
+
 /**
  * Where the check marks in the margin stand (DESIGN.md, Check marks, at 760px
  * and wider): each level with the line its sentence starts on, the first 8px
@@ -154,4 +157,64 @@ export function layoutFileMarks<T>(
     placed.push({ item: entry.item, top: entry.top, left });
   }
   return placed;
+}
+
+export interface TableCellTarget {
+  kind: "tableCell";
+  cellAt: number;
+  cellDom: HTMLElement;
+  rowAt: number;
+  rowDom: HTMLElement;
+  tableAt: number;
+  tableDom: HTMLElement;
+}
+
+export interface BlockTarget {
+  kind: "block";
+  at: number;
+  dom: HTMLElement;
+}
+
+export type TouchedTarget = TableCellTarget | BlockTarget;
+
+/** The text block or table cell (with its row and table) a position belongs to, or null if out of range (#1741). */
+export function marginTargetAt(
+  editor: Pick<Editor, "state" | "view">,
+  pos: number,
+): TouchedTarget | null {
+  const { doc } = editor.state;
+  const $pos = resolveDocPos(doc, pos);
+  if (!$pos) return null;
+  const text =
+    $pos.depth > 0 && $pos.parent.isTextblock
+      ? $pos.before()
+      : $pos.nodeAfter?.isTextblock
+        ? pos
+        : null;
+  if (text === null) return null;
+  const $text = resolveDocPos(doc, text);
+  if (!$text) return null;
+  let tableAt: number | null = null;
+  let rowAt: number | null = null;
+  let cellAt: number | null = null;
+  for (let depth = 1; depth <= $text.depth; depth++) {
+    const role = $text.node(depth).type.spec.tableRole;
+    if (role === "table" && tableAt === null) tableAt = $text.before(depth);
+    else if (role === "row") rowAt = $text.before(depth);
+    else if (role === "cell" || role === "header_cell") cellAt = $text.before(depth);
+  }
+  if (tableAt !== null) {
+    const tableDom = editor.view.nodeDOM(tableAt);
+    if (!(tableDom instanceof HTMLElement)) return null;
+    if (rowAt !== null && cellAt !== null) {
+      const rowDom = editor.view.nodeDOM(rowAt);
+      const cellDom = editor.view.nodeDOM(cellAt);
+      if (rowDom instanceof HTMLElement && cellDom instanceof HTMLElement) {
+        return { kind: "tableCell", cellAt, cellDom, rowAt, rowDom, tableAt, tableDom };
+      }
+    }
+    return { kind: "block", at: tableAt, dom: tableDom };
+  }
+  const dom = editor.view.nodeDOM(text);
+  return dom instanceof HTMLElement ? { kind: "block", at: text, dom } : null;
 }

@@ -43,6 +43,7 @@ export async function runAnalysis(
   runtime: AnalysisRuntime | undefined,
   job: AnalysisJob,
   signal: AbortSignal,
+  onPhase?: (phase: "starting" | "running") => void,
 ): Promise<AnalysisRun> {
   const versions = runtime?.languages.find((each) => each.language === job.language) ?? null;
   let result: AnalysisResult;
@@ -56,7 +57,7 @@ export async function runAnalysis(
     );
   } else {
     try {
-      const given = await runtime.run(job, signal);
+      const given = await runtime.run(job, signal, onPhase);
       result = { end: given.end, output: readAnalysisOutput(given.output), ms: given.ms };
     } catch (error) {
       result = endedBefore({
