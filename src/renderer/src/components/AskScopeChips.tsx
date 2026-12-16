@@ -1,23 +1,13 @@
 import { useState } from "react";
-import type * as Y from "yjs";
 import type { DocumentKind, SearchScope } from "../../../core/api";
-import { setMindScope } from "../../../shared/mindScope";
-import {
-  chosenScope,
-  hasSearchScope,
-  NO_SCOPE,
-  resolveNoteConversationScope,
-  type ScopeKind,
-  splitDocumentMiddle,
-} from "../../../shared/searchScope";
-import { useConversationFilesEnabled } from "../agentNote";
-import { folderWallOf } from "../folders";
+import { hasSearchScope, type ScopeKind, splitDocumentMiddle } from "../../../shared/searchScope";
 import { useLanguage, useT } from "../i18n";
-import { useMindScope } from "../keptScope";
 import { folderName } from "../linkedFolders";
-import { useFolderHoldsDocuments } from "../scopeDocuments";
-import { allExamples, useAppStore } from "../store";
+import { useAppStore } from "../store";
 import { DocumentLineIcon, FolderLineIcon, RemoveIcon, SearchLineIcon, TagLineIcon } from "./icons";
+import type { AllScopeFallback } from "./noteAsk/useNoteScopeControl";
+
+export { type AllScopeFallback, useNoteScopeControl } from "./noteAsk/useNoteScopeControl";
 
 const MAX_VISIBLE_CHIPS = 3;
 
@@ -226,7 +216,7 @@ export function NoteScopeChip({
   scope: SearchScope;
   onClear(): void;
   walledFolderId?: string | null;
-  allFallback?: { label: string; suffix?: string; title: string };
+  allFallback?: AllScopeFallback;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -248,6 +238,12 @@ export function NoteScopeChip({
           <span className="note-ask-scope-name">{allFallback.label}</span>
           {allFallback.suffix && (
             <span className="note-ask-scope-suffix">{allFallback.suffix}</span>
+          )}
+          {allFallback.suffixNoun && (
+            <span className="note-ask-scope-noun">{allFallback.suffixNoun}</span>
+          )}
+          {allFallback.suffixAfter && (
+            <span className="note-ask-scope-suffix">{allFallback.suffixAfter}</span>
           )}
         </span>
       </span>
@@ -327,97 +323,4 @@ export function NoteScopeChip({
       )}
     </span>
   );
-}
-
-/** Reads a Note's Search scope and wall state for the Note's foot chip (#4275, #4392). */
-export function useNoteScopeControl(
-  doc: Y.Doc | undefined,
-  folderId: string | null | undefined,
-  mindId?: string,
-) {
-  const t = useT();
-  const conversationFiles = useConversationFilesEnabled();
-  const groups = useAppStore((state) => state.library?.groups);
-  const documentWalls = useAppStore((state) => state.library?.documentWalls);
-  const documents = useAppStore((state) => state.documents);
-  const exampleLinkedFolderId = useAppStore((state) =>
-    mindId
-      ? (allExamples(state).find((each) => each.mindId === mindId)?.linkedFolderId ?? null)
-      : null,
-  );
-  let ownTranscriptId: string | null = null;
-  const exampleDocumentIds: string[] = [];
-  if (mindId) {
-    for (const each of documents) {
-      if (
-        each.meetingMindId === mindId &&
-        (ownTranscriptId === null || each.id < ownTranscriptId)
-      ) {
-        ownTranscriptId = each.id;
-      }
-      if (exampleLinkedFolderId !== null && each.linkedFolderId === exampleLinkedFolderId) {
-        exampleDocumentIds.push(each.id);
-      }
-    }
-  }
-  const savedScope = useMindScope(doc);
-  const folder = folderId ?? null;
-  const walledFolderId = folder && groups ? folderWallOf(groups, folder) : null;
-  const folderHoldsDocument = useFolderHoldsDocuments(folder);
-  const effectiveScope = resolveNoteConversationScope({
-    chosen: savedScope,
-    folderId: folder,
-    folderHoldsDocument,
-    walledFolderId,
-    ownTranscriptId,
-    exampleDocumentIds,
-    wallOfFolder: groups ? (id) => folderWallOf(groups, id) : undefined,
-    documentWallOf: documentWalls ? (id) => documentWalls[id] ?? null : undefined,
-  });
-  const leftOutCount = groups?.filter((group) => group.keepInside).length ?? 0;
-  const emptyFolderName =
-    folder !== null && !folderHoldsDocument && savedScope === null
-      ? (groups?.find((group) => group.id === folder)?.name ?? null)
-      : null;
-  const allBase = t("composer.scope.all");
-  const allFull =
-    leftOutCount === 0
-      ? allBase
-      : t(leftOutCount === 1 ? "composer.scope.leftOut.one" : "composer.scope.leftOut", {
-          count: leftOutCount,
-        });
-  const allFallback =
-    leftOutCount > 0 && allFull.startsWith(allBase)
-      ? { label: allBase, suffix: allFull.slice(allBase.length), title: allFull }
-      : {
-          label: allFull,
-          title:
-            leftOutCount > 0
-              ? allFull
-              : emptyFolderName !== null
-                ? t("scope.chip.allEmptyFolder", { folder: emptyFolderName })
-                : t("assistant.searchesAll"),
-        };
-  const onScopeChange = doc
-    ? (next: SearchScope | null) => {
-        if (next === null) {
-          setMindScope(
-            doc,
-            conversationFiles &&
-              folder === null &&
-              (ownTranscriptId !== null || exampleDocumentIds.length > 0)
-              ? NO_SCOPE
-              : chosenScope(NO_SCOPE, folder),
-          );
-          return;
-        }
-        setMindScope(doc, chosenScope(next, folder));
-      }
-    : undefined;
-  return {
-    scope: conversationFiles ? effectiveScope : savedScope,
-    allScopeFallback: conversationFiles ? allFallback : undefined,
-    onScopeChange,
-    walledFolderId,
-  };
 }

@@ -18,7 +18,7 @@ import { useLanguage, useT } from "../../i18n";
 import { noteScopeOutsideOf } from "../../noteScopeNotice";
 import { useBackgroundAgent } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { NoteScopeChip } from "../AskScopeChips";
+import { type AllScopeFallback, NoteScopeChip } from "../AskScopeChips";
 import { AskArrowIcon, MindLineIcon, RemoveIcon, StopLineIcon } from "../icons";
 import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
@@ -86,7 +86,7 @@ export function NoteAskInput({
   quote: string;
   onWholeNote(): void;
   scope?: SearchScope | null;
-  allScopeFallback?: { label: string; suffix?: string; title: string };
+  allScopeFallback?: AllScopeFallback;
   onScopeChange?(next: SearchScope | null): void;
   walledFolderId?: string | null;
   working: boolean;

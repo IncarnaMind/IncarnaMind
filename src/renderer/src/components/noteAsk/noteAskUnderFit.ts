@@ -6,6 +6,7 @@ import {
   measureModel,
   measureNote,
   measureScope,
+  measureWorking,
 } from "./noteAskUnderFloor";
 
 export type NoteAskUnderFit =
@@ -15,38 +16,129 @@ export type NoteAskUnderFit =
   | "cut-scope"
   | "cut-model"
   | "note-icon"
-  | "scope-start";
+  | "model-arrow";
 
 export type NoteAskUnderTrim = "scope" | "model" | null;
+export type NoteAskUnderRow1Fit = "full" | "cut-note" | "cut-scope" | "note-icon" | "scope-short";
+export type NoteAskUnderRow1Trim = "scope" | "quote" | null;
+export type NoteAskUnderRow2Fit = "full" | "agent-mark" | "cut-model" | "model-arrow";
 
-/**
- * Computes the strict give-way step for `.note-ask-under` (#4392, #4442):
- * 1) AI program to mark alone, 2) Note name to its 8-letter floor, 3) Folder/Document name in its
- * middle to its 6-letter+ending floor (<=12 letters and fixed words stay whole), 4) model name to
- * its first-word/6-letter floor, 5) Note chip to its icon alone, 6) scope name drops its kept
- * ending to its 6-letter start floor alone. Working-in keeps main's exception.
- */
-export function computeNoteAskUnderFit(row: HTMLElement): {
+export interface NoteAskUnderFitResult {
+  rows: 1 | 2;
   fit: NoteAskUnderFit | null;
   trim: NoteAskUnderTrim;
+  r1: NoteAskUnderRow1Fit | null;
+  r1Trim: NoteAskUnderRow1Trim;
+  r2: NoteAskUnderRow2Fit | null;
   noteMinPx: number | null;
   scopeMinPx: number | null;
   modelMinPx: number | null;
-} {
-  const aboutEl = row.querySelector<HTMLElement>(".note-ask-input-about");
-  if (
-    aboutEl?.classList.contains("note-ask-input-about--working") ||
-    aboutEl?.querySelector('[data-testid="note-ask-working-note"]')
-  ) {
-    return { fit: null, trim: null, noteMinPx: null, scopeMinPx: null, modelMinPx: null };
+}
+
+function fitRow2(
+  agent: ReturnType<typeof measureAgent>,
+  model: ReturnType<typeof measureModel>,
+  r2Budget: number,
+): NoteAskUnderRow2Fit {
+  if (agent.full + model.full <= r2Budget) return "full";
+  if (agent.mark + model.full <= r2Budget) return "agent-mark";
+  if (model.shrinkable && agent.mark + model.min <= r2Budget) return "cut-model";
+  if (model.canCollapseToArrow && agent.mark + model.min > r2Budget) return "model-arrow";
+  return model.shrinkable ? "cut-model" : "agent-mark";
+}
+
+function fitRow1(
+  note: ReturnType<typeof measureNote>,
+  scope: ReturnType<typeof measureScope>,
+  r1Budget: number,
+): { r1: NoteAskUnderRow1Fit; r1Trim: NoteAskUnderRow1Trim } {
+  if (note.full + scope.full <= r1Budget) return { r1: "full", r1Trim: null };
+  if (note.shrinkable && note.min + scope.full <= r1Budget) return { r1: "cut-note", r1Trim: null };
+  if (scope.shrinkable && note.min + scope.min <= r1Budget) {
+    return { r1: "cut-scope", r1Trim: null };
   }
+  if (note.canCollapseToIcon) {
+    if (note.iconOnly + scope.full <= r1Budget) return { r1: "note-icon", r1Trim: null };
+    if (scope.shrinkable && note.iconOnly + scope.min <= r1Budget) {
+      return { r1: "note-icon", r1Trim: "scope" };
+    }
+    if (scope.hasNoun) return { r1: "scope-short", r1Trim: null };
+    return { r1: "note-icon", r1Trim: scope.shrinkable ? "scope" : null };
+  }
+  if (scope.hasNoun) {
+    return {
+      r1: "scope-short",
+      r1Trim: note.min + scope.shortFull <= r1Budget ? null : "quote",
+    };
+  }
+  return { r1: scope.shrinkable ? "cut-scope" : "cut-note", r1Trim: null };
+}
+
+/**
+ * Computes the strict give-way layout for `.note-ask-under` (#4392, #4442):
+ * - One row while the five floors fit (program to mark, Note to 8-letter floor, scope middle to
+ *   6-letter+ending floor, model to first-word/6-letter floor, Note to icon).
+ * - No scope chip stays on one row (dropping model to its arrow alone only when 2 programs and
+ *   the longest mode still overflow).
+ * - With a scope chip (or "Working in" when its minimum overflows), splits into two rows:
+ *   Row 1 (Note/selection + scope) and Row 2 (program + model + mode), each running the same
+ *   give-way order from full names, with one last step each: dropping the left-out noun in Row 1
+ *   and collapsing the model to its arrow alone in Row 2.
+ */
+export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult {
   const cs = computedStyleOf(row);
   const avail =
     row.clientWidth -
     (Number.parseFloat(cs?.paddingLeft ?? "") || 0) -
     (Number.parseFloat(cs?.paddingRight ?? "") || 0);
-  if (avail <= 0) {
-    return { fit: "full", trim: null, noteMinPx: null, scopeMinPx: null, modelMinPx: null };
+  const empty: NoteAskUnderFitResult = {
+    rows: 1,
+    fit: null,
+    trim: null,
+    r1: null,
+    r1Trim: null,
+    r2: null,
+    noteMinPx: null,
+    scopeMinPx: null,
+    modelMinPx: null,
+  };
+  const aboutEl = row.querySelector<HTMLElement>(".note-ask-input-about");
+  const workingEl =
+    aboutEl?.querySelector<HTMLElement>('[data-testid="note-ask-working-note"]') ?? null;
+  const isWorking = Boolean(
+    workingEl || aboutEl?.classList.contains("note-ask-input-about--working"),
+  );
+  if (avail <= 0) return isWorking ? empty : { ...empty, fit: "full" };
+
+  const agentEl = row.querySelector<HTMLElement>(".note-ask-agent");
+  const modelEl = row.querySelector<HTMLElement>(
+    '[data-testid="note-ask-model"], [data-testid="note-ask-model-only"]',
+  );
+  const modeEl = row.querySelector<HTMLElement>('[data-testid="note-ask-mode-choice"]');
+  const outerGap = Number.parseFloat(cs?.columnGap ?? "") || Number.parseFloat(cs?.gap ?? "") || 4;
+  const agent = measureAgent(agentEl);
+  const model = measureModel(modelEl);
+  const wMode = isHidden(modeEl) ? 0 : Math.ceil(modeEl?.getBoundingClientRect().width ?? 0);
+  const visibleR2 = [agentEl, modelEl, modeEl].filter((el) => !isHidden(el)).length;
+  const r2Gaps = Math.max(0, visibleR2 - 1) * outerGap;
+
+  if (isWorking) {
+    const working = measureWorking(workingEl);
+    const visibleOuter = [aboutEl, agentEl, modelEl, modeEl].filter((el) => !isHidden(el)).length;
+    const oneRowBudget = avail - Math.max(0, visibleOuter - 1) * outerGap - wMode;
+    const modelMin = model.canCollapseToArrow ? model.arrow : model.min;
+    if (working.min + agent.mark + modelMin <= oneRowBudget) return empty;
+    return {
+      rows: 2,
+      fit: null,
+      trim: null,
+      r1: "full",
+      r1Trim: null,
+      r2: fitRow2(agent, model, avail - r2Gaps - wMode),
+      noteMinPx: null,
+      scopeMinPx: null,
+      modelMinPx: model.full > 0 ? model.min : null,
+    };
   }
 
   const noteEl =
@@ -55,28 +147,25 @@ export function computeNoteAskUnderFit(row: HTMLElement): {
     ) ?? null;
   const scopeEl =
     aboutEl?.querySelector<HTMLElement>('[data-testid="note-ask-scope-chip"]') ?? null;
-  const agentEl = row.querySelector<HTMLElement>(".note-ask-agent");
-  const modelEl = row.querySelector<HTMLElement>(
-    '[data-testid="note-ask-model"], [data-testid="note-ask-model-only"]',
-  );
-  const modeEl = row.querySelector<HTMLElement>('[data-testid="note-ask-mode-choice"]');
-
-  const outerGap = Number.parseFloat(cs?.columnGap ?? "") || Number.parseFloat(cs?.gap ?? "") || 4;
   const aboutStyle = aboutEl ? computedStyleOf(aboutEl) : null;
   const innerGap = aboutStyle
     ? Number.parseFloat(aboutStyle.columnGap) || Number.parseFloat(aboutStyle.gap) || 6
     : 6;
 
+  const hasScope = !isHidden(scopeEl);
+  const hasNote = !isHidden(noteEl);
   const visibleOuter = [aboutEl, agentEl, modelEl, modeEl].filter((el) => !isHidden(el)).length;
-  const hasBothAbout = !isHidden(noteEl) && !isHidden(scopeEl);
-  const gaps = Math.max(0, visibleOuter - 1) * outerGap + (hasBothAbout ? innerGap : 0);
+  const gaps = Math.max(0, visibleOuter - 1) * outerGap + (hasNote && hasScope ? innerGap : 0);
 
   const curFit = row.dataset.fit;
-  const note = measureNote(noteEl, curFit === "note-icon" || curFit === "scope-start");
-  const scope = measureScope(scopeEl, curFit === "scope-start");
-  const agent = measureAgent(agentEl);
-  const model = measureModel(modelEl);
-  const wMode = isHidden(modeEl) ? 0 : Math.ceil(modeEl?.getBoundingClientRect().width ?? 0);
+  const curR1 = row.dataset.fitR1;
+  const inIconMode =
+    curFit === "note-icon" ||
+    curFit === "model-arrow" ||
+    curR1 === "note-icon" ||
+    curR1 === "scope-short";
+  const note = measureNote(noteEl, inIconMode);
+  const scope = measureScope(scopeEl, curR1 === "scope-short");
 
   const budget = avail - gaps - wMode;
   const mins = {
@@ -84,42 +173,56 @@ export function computeNoteAskUnderFit(row: HTMLElement): {
     scopeMinPx: scope.full > 0 ? scope.min : null,
     modelMinPx: model.full > 0 ? model.min : null,
   };
+  const oneRow = (fit: NoteAskUnderFit, trim: NoteAskUnderTrim = null): NoteAskUnderFitResult => ({
+    rows: 1,
+    fit,
+    trim,
+    r1: null,
+    r1Trim: null,
+    r2: null,
+    ...mins,
+  });
 
-  if (note.full + scope.full + agent.full + model.full <= budget) {
-    return { fit: "full", trim: null, ...mins };
-  }
-  if (note.full + scope.full + agent.mark + model.full <= budget) {
-    return { fit: "agent-mark", trim: null, ...mins };
-  }
+  if (note.full + scope.full + agent.full + model.full <= budget) return oneRow("full");
+  if (note.full + scope.full + agent.mark + model.full <= budget) return oneRow("agent-mark");
   if (note.shrinkable && note.min + scope.full + agent.mark + model.full <= budget) {
-    return { fit: "cut-note", trim: null, ...mins };
+    return oneRow("cut-note");
   }
   if (scope.shrinkable && note.min + scope.min + agent.mark + model.full <= budget) {
-    return { fit: "cut-scope", trim: null, ...mins };
+    return oneRow("cut-scope");
   }
   if (model.shrinkable && note.min + scope.min + agent.mark + model.min <= budget) {
-    return { fit: "cut-model", trim: null, ...mins };
+    return oneRow("cut-model");
   }
   if (note.canCollapseToIcon) {
     if (note.iconOnly + scope.full + agent.mark + model.full <= budget) {
-      return { fit: "note-icon", trim: null, ...mins };
+      return oneRow("note-icon", null);
     }
     if (scope.shrinkable && note.iconOnly + scope.min + agent.mark + model.full <= budget) {
-      return { fit: "note-icon", trim: "scope", ...mins };
+      return oneRow("note-icon", "scope");
     }
     if (note.iconOnly + scope.min + agent.mark + model.min <= budget) {
-      return { fit: "note-icon", trim: "model", ...mins };
+      return oneRow("note-icon", "model");
     }
-    if (scope.shrinkable && scope.hasTail) {
-      const noTailMins = { ...mins, scopeMinPx: scope.minNoTail };
-      if (note.iconOnly + scope.minNoTail + agent.mark + model.full <= budget) {
-        return { fit: "scope-start", trim: "scope", ...noTailMins };
-      }
-      return { fit: "scope-start", trim: "model", ...noTailMins };
-    }
-    return { fit: "note-icon", trim: "model", ...mins };
   }
-  return { fit: "cut-model", trim: null, ...mins };
+
+  if (!hasScope) {
+    if (model.canCollapseToArrow) return oneRow("model-arrow");
+    return note.canCollapseToIcon ? oneRow("note-icon", "model") : oneRow("cut-model");
+  }
+
+  const r1Budget = avail - (hasNote ? innerGap : 0);
+  const { r1, r1Trim } = fitRow1(note, scope, r1Budget);
+  const r2 = fitRow2(agent, model, avail - r2Gaps - wMode);
+  return { rows: 2, fit: null, trim: null, r1, r1Trim, r2, ...mins };
+}
+
+function syncDataAttr(row: HTMLElement, key: keyof DOMStringMap, value: string | null): void {
+  if (value === null) {
+    if (key in row.dataset) delete row.dataset[key];
+  } else if (row.dataset[key] !== value) {
+    row.dataset[key] = value;
+  }
 }
 
 function syncCssPx(row: HTMLElement, name: string, value: number | null): void {
@@ -130,26 +233,34 @@ function syncCssPx(row: HTMLElement, name: string, value: number | null): void {
   }
 }
 
-/** Keeps `.note-ask-under`'s `data-fit` step synchronized with its width and child labels. */
+const OWN_ATTRS = new Set([
+  "data-rows",
+  "data-fit",
+  "data-fit-trim",
+  "data-fit-r1",
+  "data-fit-r1-trim",
+  "data-fit-r2",
+  "style",
+]);
+
+/** Keeps `.note-ask-under`'s fit attributes synchronized with its width, language, theme, font, and child labels. */
 export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): void {
   useLayoutEffect(() => {
     const row = rowRef.current;
     if (!row) return;
+    let active = true;
     const apply = () => {
-      const { fit, trim, noteMinPx, scopeMinPx, modelMinPx } = computeNoteAskUnderFit(row);
-      if (fit === null) {
-        if ("fit" in row.dataset) delete row.dataset.fit;
-      } else if (row.dataset.fit !== fit) {
-        row.dataset.fit = fit;
-      }
-      if (trim === null) {
-        if ("fitTrim" in row.dataset) delete row.dataset.fitTrim;
-      } else if (row.dataset.fitTrim !== trim) {
-        row.dataset.fitTrim = trim;
-      }
-      syncCssPx(row, "--note-ask-note-min", noteMinPx);
-      syncCssPx(row, "--note-ask-scope-min", scopeMinPx);
-      syncCssPx(row, "--note-ask-model-min", modelMinPx);
+      if (!active) return;
+      const res = computeNoteAskUnderFit(row);
+      syncDataAttr(row, "rows", res.rows === 2 ? "2" : null);
+      syncDataAttr(row, "fit", res.fit);
+      syncDataAttr(row, "fitTrim", res.trim);
+      syncDataAttr(row, "fitR1", res.r1);
+      syncDataAttr(row, "fitR1Trim", res.r1Trim);
+      syncDataAttr(row, "fitR2", res.r2);
+      syncCssPx(row, "--note-ask-note-min", res.noteMinPx);
+      syncCssPx(row, "--note-ask-scope-min", res.scopeMinPx);
+      syncCssPx(row, "--note-ask-model-min", res.modelMinPx);
     };
     apply();
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(apply) : null;
@@ -162,9 +273,8 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
                 (r) =>
                   r.type === "attributes" &&
                   r.target === row &&
-                  (r.attributeName === "data-fit" ||
-                    r.attributeName === "data-fit-trim" ||
-                    r.attributeName === "style"),
+                  r.attributeName !== null &&
+                  OWN_ATTRS.has(r.attributeName),
               )
             ) {
               return;
@@ -179,9 +289,22 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
       attributes: true,
       attributeFilter: ["data-mode", "data-scope-kind", "data-scope-fixed", "data-agent-id"],
     });
+    const docEl = row.ownerDocument?.documentElement ?? null;
+    const rootMo =
+      docEl && typeof MutationObserver === "function" ? new MutationObserver(apply) : null;
+    rootMo?.observe(docEl, {
+      attributes: true,
+      attributeFilter: ["data-theme", "lang", "style", "class"],
+    });
+    const fonts = row.ownerDocument?.fonts;
+    fonts?.ready?.then(apply).catch(() => undefined);
+    fonts?.addEventListener?.("loadingdone", apply);
     return () => {
+      active = false;
       ro?.disconnect();
       mo?.disconnect();
+      rootMo?.disconnect();
+      fonts?.removeEventListener?.("loadingdone", apply);
     };
   }, [rowRef]);
 }
