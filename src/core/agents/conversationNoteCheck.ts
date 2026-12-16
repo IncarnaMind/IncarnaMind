@@ -175,6 +175,7 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     mindId: string,
     pairingId: string | undefined,
     again: boolean,
+    allDocuments: boolean,
   ): Promise<OwnAiCheckStart | null> {
     const pairing = (await options.candidates(mindId)).find(
       (each) => pairingId === undefined || each.id === pairingId,
@@ -187,7 +188,11 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
       mindId,
       pairingId: pairing.id,
       words: options.words(),
-      purpose: { kind: "check", ...(again && { again: true }) },
+      purpose: {
+        kind: "check",
+        ...(again && { again: true }),
+        ...(allDocuments && { allDocuments: true }),
+      },
       intoRunning: true,
     });
     if (start.kind === "link") return stopping.has(mindId) ? { kind: "stopped" } : null;
@@ -215,7 +220,12 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
      * Asks in the Note's conversation for its Check; null when no program of the User's takes it
      * there. A press while one is held or runs is that one. `again` judges every sentence again.
      */
-    check(mindId: string, pairingId?: string, again = false): Promise<OwnAiCheckStart | null> {
+    check(
+      mindId: string,
+      pairingId?: string,
+      again = false,
+      allDocuments = false,
+    ): Promise<OwnAiCheckStart | null> {
       const asked = running.get(mindId);
       if (asked) {
         return Promise.resolve({
@@ -227,7 +237,7 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
       }
       const pending = starting.get(mindId);
       if (pending) return pending;
-      const started = begin(mindId, pairingId, again).finally(() => {
+      const started = begin(mindId, pairingId, again, allDocuments).finally(() => {
         starting.delete(mindId);
         stopping.delete(mindId);
       });
