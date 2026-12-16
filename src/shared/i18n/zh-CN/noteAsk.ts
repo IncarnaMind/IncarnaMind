@@ -115,6 +115,7 @@ export const messages = {
   "noteAsk.doing.reply": "正在回复",
   "noteAsk.doing.report_check": "正在保存核对结果",
   "noteAsk.doing.run_analysis": "正在计算数字",
+  "noteAsk.doing.startingPython": "正在启动 Python…",
   "noteAsk.doing.save_as_word": "正在生成 Word 文件“{summary}”",
   "noteAsk.doing.save_as_word.any": "正在生成 Word 文件",
   "noteAsk.doing.search": "正在你的文档中搜索“{summary}”",

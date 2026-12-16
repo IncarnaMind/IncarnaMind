@@ -295,3 +295,23 @@ export function formatDocumentUnitsText(units: readonly UnitText[]): string {
   if (units.length === 0) return "";
   return units.map((unit, index) => `${labelForUnit(unit, index)}\n${unit.text}`).join("\n\n");
 }
+
+/** Formats a mirrored Library Document file from Units (or fallback Passages) with an optional `[Not read: …]` banner. */
+export function formatMirroredDocumentText(
+  units: readonly UnitText[],
+  fallbackPassages: readonly { page?: number | null; text: string }[],
+  notRead?: string,
+): string {
+  const body =
+    units.length > 0
+      ? formatDocumentUnitsText(units)
+      : fallbackPassages
+          .map((each) =>
+            each.page !== null && each.page !== undefined
+              ? `[Page ${each.page}]\n${each.text}`
+              : each.text,
+          )
+          .join("\n\n");
+  if (!notRead) return body;
+  return body !== "" ? `[Not read: ${notRead}]\n\n${body}` : `[Not read: ${notRead}]`;
+}
