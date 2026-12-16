@@ -8537,7 +8537,7 @@ export function createCore(adapters: CoreAdapters): Core {
     serviceOf,
     store: adapters.conversationFilesStore,
     nowMs,
-    forgetPlan: (id) => conversationFiles?.forgetPlan(id),
+    conversationFiles,
     lifetime: lifetime.signal,
     log: adapters.log,
   });

@@ -1,5 +1,4 @@
-import type { Dirent } from "node:fs";
-import { chmod, lstat, mkdir, readdir } from "node:fs/promises";
+import { chmod, lstat, mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { Logger } from "../core/adapters";
 import type { ConversationFileSyncItem } from "../core/agents/conversationFilesAdapter";
@@ -37,6 +36,7 @@ import {
   type RecordedConversationDir,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
+import { verifyManifestOwnsDir } from "./conversationFilesVerify";
 
 export {
   canSafelyClearDir,
@@ -86,6 +86,7 @@ export function removeMirroredFolder(
     readonly manifestOnly?: boolean;
     readonly shouldAbort?: () => boolean;
     readonly loggedUnverifiedFolders?: Set<string>;
+    readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
   },
 ): Promise<MirrorRemovalResult> {
@@ -94,51 +95,16 @@ export function removeMirroredFolder(
     recorded,
     async (dir): Promise<ManifestLookupResult> => {
       const read = await readManifestStatus(dir, recorded?.fileCount ?? 0);
-      if (read.kind === "ok") return { kind: "ok", libraryDir: read.manifest.libraryDir };
+      if (read.kind === "ok") {
+        const verifiedForUnrecorded =
+          recorded?.folder === dir && recorded.libraryDir === read.manifest.libraryDir
+            ? true
+            : await verifyManifestOwnsDir(dir, read.manifest);
+        return { kind: "ok", libraryDir: read.manifest.libraryDir, verifiedForUnrecorded };
+      }
       return { kind: read.kind };
     },
     options,
-  );
-}
-
-/** Walks `root` to clear any remaining owned conversation folders not already visited (#4392). */
-export async function clearRootConversations(
-  root: string,
-  attemptedFolders: ReadonlySet<string>,
-  persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }>,
-  deleteKey: (key: string) => Promise<void>,
-  log?: Logger,
-  loggedUnverifiedFolders?: Set<string>,
-  restoreKey?: (key: string, entry: RecordedConversationDir) => Promise<void>,
-): Promise<unknown[]> {
-  let entries: Dirent[] = [];
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch (error) {
-    return errorCode(error) === "ENOENT" ? [] : [error];
-  }
-  return runBatchedAll(
-    entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink()),
-    async (entry) => {
-      const child = join(root, entry.name);
-      if (attemptedFolders.has(child)) return;
-      const found = persisted.find((each) => each.entry.folder === child);
-      if (found) {
-        if (!(await canSafelyClearDir(child, root))) {
-          throw new Error("Mirrored Library folder could not be verified or cleared.");
-        }
-        await deleteKey(found.key);
-      }
-      const outcome = await removeMirroredFolder(child, found?.entry, {
-        root,
-        loggedUnverifiedFolders,
-        log,
-      });
-      if (found && outcome === "skipped") {
-        await restoreKey?.(found.key, found.entry).catch(() => undefined);
-        throw new Error("Mirrored Library folder could not be verified or cleared.");
-      }
-    },
   );
 }
 

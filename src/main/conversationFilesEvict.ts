@@ -1,5 +1,3 @@
-import { lstat } from "node:fs/promises";
-import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import type { ConversationFilesEvictOptions } from "../core/agents/conversationFilesAdapter";
 import {
@@ -7,10 +5,17 @@ import {
   type MirrorRemovalResult,
   readManifestStatus,
   removeMirroredFolder,
+  verifySafeConversationDir,
 } from "./conversationFilesDirs";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
+import {
+  MAX_UNSAFE_RECORD_SKIPS,
+  markPendingClearIfStillPresent,
+  settleUnsafeRecordedSkip,
+} from "./conversationFilesVerify";
 
 export { prepareSyncLibraryDir } from "./conversationFilesSyncDir";
+export { MAX_UNSAFE_RECORD_SKIPS };
 
 export interface ClearOneDeps {
   readonly state: ConversationFilesState;
@@ -19,6 +24,7 @@ export interface ClearOneDeps {
   folderOf(key: string): Promise<string | null> | string | null;
   currentRoot(): Promise<string | null>;
   readonly loggedUnverifiedFolders?: Set<string>;
+  readonly logAmbiguousOrphans?: boolean;
   readonly log?: Logger;
 }
 
@@ -38,6 +44,7 @@ export async function clearOneConversationFolder(
     readonly attemptedFolders?: Set<string>;
     readonly shouldAbort?: () => boolean;
     readonly keepRecordOnSkip?: boolean;
+    readonly logAmbiguousOrphans?: boolean;
   },
 ): Promise<MirrorRemovalResult> {
   if (options?.shouldAbort?.()) return "skipped";
@@ -76,6 +83,7 @@ export async function clearOneConversationFolder(
     expectedFolder,
     shouldAbort: options?.shouldAbort,
     loggedUnverifiedFolders: deps.loggedUnverifiedFolders,
+    logAmbiguousOrphans: options?.logAmbiguousOrphans ?? deps.logAmbiguousOrphans,
     log: deps.log,
   };
   if (recorded && !sameFolder) options?.attemptedFolders?.add(recorded.folder);
@@ -98,7 +106,9 @@ export async function clearOneConversationFolder(
 
   const canClearRecorded = await canSafelyClearDir(recorded.folder, root, expectedFolder);
   if (!canClearRecorded) {
+    const dirCheck = await verifySafeConversationDir(recorded.folder, root);
     await removeMirroredFolder(recorded.folder, recorded, removeOpts);
+    let ownRemoved = false;
     if (
       !sameFolder &&
       ownFolder &&
@@ -106,9 +116,15 @@ export async function clearOneConversationFolder(
       !options?.shouldAbort?.() &&
       (await canSafelyClearDir(ownFolder, root, expectedFolder))
     ) {
-      await removeMirroredFolder(ownFolder, null, removeOpts);
+      ownRemoved = (await removeMirroredFolder(ownFolder, null, removeOpts)) === "removed";
     }
-    return "skipped";
+    return settleUnsafeRecordedSkip(deps, {
+      key,
+      recorded,
+      root,
+      dirCheck,
+      anyRemoved: ownRemoved,
+    });
   }
   if (
     options?.keepRecordOnSkip &&
@@ -146,8 +162,14 @@ export async function clearOneConversationFolder(
       }
     }
     if (recordedSkipped) {
-      await deps.state.set(key, recorded);
-      return "skipped";
+      return await settleUnsafeRecordedSkip(deps, {
+        key,
+        recorded,
+        root,
+        reasonOverride: "skipped-during-clear",
+        alreadyDeleted: true,
+        anyRemoved,
+      });
     }
     if (options?.shouldAbort?.() || (ownSkipped && options?.keepRecordOnSkip)) {
       return "skipped";
@@ -157,21 +179,16 @@ export async function clearOneConversationFolder(
     return anyRemoved ? "removed" : "already-absent";
   } catch (error) {
     if (ownFolder) {
-      let libraryDir = recorded.libraryDir;
-      if (!libraryDir) {
-        const read = await readManifestStatus(ownFolder, 0).catch(() => null);
-        if (read?.kind === "ok") libraryDir = read.manifest.libraryDir;
-      }
-      if (libraryDir) {
-        const stillExists = await lstat(join(ownFolder, libraryDir))
-          .then(() => true)
-          .catch(() => false);
-        if (stillExists) {
-          await deps.state
-            .markPendingClear(key, { folder: ownFolder, libraryDir })
-            .catch(() => undefined);
-        }
-      }
+      await markPendingClearIfStillPresent(
+        deps.state,
+        key,
+        ownFolder,
+        recorded.libraryDir,
+        async () => {
+          const read = await readManifestStatus(ownFolder, 0).catch(() => null);
+          return read?.kind === "ok" ? read.manifest.libraryDir : undefined;
+        },
+      );
     }
     throw error;
   }
@@ -190,6 +207,7 @@ export async function evictConversationFiles(
       key: string,
       expectedLastUsedAt: number | undefined,
       isProtected: () => boolean,
+      logAmbiguousOrphans?: boolean,
     ): Promise<boolean>;
     sweepUnrecordedRoot?(
       options: ConversationFilesEvictOptions,
@@ -212,7 +230,12 @@ export async function evictConversationFiles(
     if (attempted.has(key) || protectedNow(key)) return false;
     attempted.add(key);
     try {
-      const didRemove = await deps.evictKey(key, expectedLastUsedAt, () => protectedNow(key));
+      const didRemove = await deps.evictKey(
+        key,
+        expectedLastUsedAt,
+        () => protectedNow(key),
+        options.logAmbiguousOrphans,
+      );
       if (!didRemove) return false;
       remaining.delete(key);
       removed += 1;
@@ -277,6 +300,7 @@ export async function evictOneConversationKey(
   key: string,
   expectedLastUsedAt: number | undefined,
   isProtected: () => boolean,
+  logAmbiguousOrphans?: boolean,
 ): Promise<boolean> {
   if (isProtected()) return false;
   const latest = await deps.state.get(key);
@@ -298,6 +322,7 @@ export async function evictOneConversationKey(
     preloadedOwnFolder: ownFolder,
     shouldAbort: isProtected,
     keepRecordOnSkip: true,
+    logAmbiguousOrphans,
   });
   return outcome === "removed" || outcome === "already-absent";
 }

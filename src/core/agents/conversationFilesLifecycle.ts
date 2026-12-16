@@ -12,6 +12,7 @@ export interface CoreConversationFilesSweepOptions {
   readonly onEvicted?: (conversationId: string) => void;
   readonly isPairingConsented?: (pairingId: string) => boolean;
   readonly clearOnDataFlows?: boolean;
+  readonly logAmbiguousOrphans?: boolean;
 }
 
 /**
@@ -83,6 +84,9 @@ export function createCoreConversationFilesLifecycle(
             protectKeys,
             isProtected: (key) => ownAiConversations.activeConversationIds().has(key),
             onEvicted,
+            ...(sweepOptions.logAmbiguousOrphans !== undefined && {
+              logAmbiguousOrphans: sweepOptions.logAmbiguousOrphans,
+            }),
           });
           await retryPendingRevokes();
         } catch (error) {
@@ -145,8 +149,14 @@ export function createCoreConversationFilesLifecycle(
       }
       const pairingId = serviceId.slice("agent:".length);
       revoking.add(pairingId);
-      await ownAiConversations.markPairingConversationFilesPendingClear?.(pairingId);
       try {
+        try {
+          await ownAiConversations.markPairingConversationFilesPendingClear?.(pairingId);
+        } catch (error) {
+          log?.warn("agents.conversationFiles.markPendingClearFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
         await runDataFlowsChanged();
       } finally {
         void clearPairingFilesWithRetry(
@@ -206,7 +216,7 @@ export function wireCoreConversationFilesLifecycle<
   readonly serviceOf: (pairing: TPairing) => TService;
   readonly store?: ConversationFilesAdapter;
   readonly nowMs: () => number;
-  readonly forgetPlan: (conversationId: string) => void;
+  readonly conversationFiles?: { forgetPlan(conversationId: string): void };
   readonly lifetime: AbortSignal;
   readonly log?: Logger;
 }) {
@@ -219,8 +229,9 @@ export function wireCoreConversationFilesLifecycle<
     {
       store: deps.store,
       nowMs: deps.nowMs,
-      onEvicted: deps.forgetPlan,
+      onEvicted: (id) => deps.conversationFiles?.forgetPlan(id),
       clearOnDataFlows: deps.clearOnDataFlows,
+      logAmbiguousOrphans: deps.conversationFiles !== undefined,
       isPairingConsented: (id) => {
         const pairing = deps.agents.settings().pairings.find((each) => each.id === id);
         return Boolean(pairing && deps.consent.allows("hosted-agents", deps.serviceOf(pairing)));
