@@ -294,27 +294,3 @@ export function createCoreSliceYielder(budgetMs = 8): () => Promise<void> {
     sliceStart = Date.now();
   };
 }
-
-/** Builds incremental sync items for a conversation's mirrored files and folder listings (#4392). */
-export function buildConversationSyncItems(
-  plan: import("./conversationFilesPlan").ConversationFilePlan,
-  readDocumentText: (documentId: string, notRead?: string) => string,
-  noteTexts: ReadonlyMap<string, string>,
-): import("./conversationFilesAdapter").ConversationFileSyncItem[] {
-  return [
-    ...plan.entries.map((entry) => ({
-      relPath: entry.relPath,
-      contentKey: entry.contentKey,
-      readContent: () =>
-        entry.kind === "document"
-          ? readDocumentText(entry.documentId, entry.notRead)
-          : (noteTexts.get(entry.mindId) ?? ""),
-    })),
-    ...plan.listings.map((listing) => ({
-      relPath: listing.relPath,
-      contentKey: "",
-      readContent: () => listing.render(),
-      listing: (sizes: ReadonlyMap<string, number>) => listing.render(sizes),
-    })),
-  ];
-}

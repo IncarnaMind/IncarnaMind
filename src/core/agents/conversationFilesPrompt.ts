@@ -35,6 +35,8 @@ export function withheldConversationToolLine(
 export interface ConversationFilesPromptOptions {
   readonly libraryDir?: string;
   readonly filesUnavailable?: boolean;
+  /** As `AgentAccess.examplesNotShared`: no Tool here gives the AI that line (#3918, #4392). */
+  readonly examplesNotShared?: string;
 }
 
 /** Strips any stray raw citation handles from a plain reply in conversation-files mode (#4392). */
@@ -241,6 +243,7 @@ export function conversationFilesPromptOf(
     unavailable
       ? "IncarnaMind could not lay out the User's Documents and other Notes into this conversation's folder for this request; tell the User so instead of guessing from memory."
       : `Reachable Documents and other Notes are in \`${dir}/\` (listed in \`${indexRel}\`).`,
+    ...(options?.examplesNotShared ? [options.examplesNotShared] : []),
     checkLine,
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
     ...(quote === "" && empty
