@@ -12,6 +12,7 @@ export interface CoreConversationFilesSweepOptions {
   readonly nowMs?: () => number;
   readonly onEvicted?: (conversationId: string) => void;
   readonly isPairingConsented?: (pairingId: string) => boolean;
+  readonly clearOnDataFlows?: boolean;
   readonly logAmbiguousOrphans?: boolean;
   readonly includeFolderPaths?: boolean;
   readonly onClearLeftBehind?: (folderPaths: readonly string[]) => void;
@@ -44,6 +45,7 @@ export function createCoreConversationFilesLifecycle(
   const pendingRevokeClear = new Set<string>();
   const loggedRevokeSweepFailed = new Set<string>();
   const store = sweepOptions?.store;
+  const clearOnDataFlows = sweepOptions?.clearOnDataFlows ?? enabled;
 
   const recordFailedWithPaths = (pairingIds: readonly string[], error: unknown): void => {
     if (lifetime.aborted) return;
@@ -149,7 +151,7 @@ export function createCoreConversationFilesLifecycle(
           continue;
         }
         void ownAiConversations.stopPairing(pairingId, {
-          skipFilesClear: revoking.has(pairingId),
+          skipFilesClear: !clearOnDataFlows || revoking.has(pairingId),
         });
       }
     },
@@ -223,6 +225,7 @@ export function wireCoreConversationFilesLifecycle<
   TService,
 >(deps: {
   readonly enabled: boolean;
+  readonly clearOnDataFlows?: boolean;
   readonly ownAiConversations: Parameters<typeof createCoreConversationFilesLifecycle>[1];
   readonly agents: {
     recordFilesClearFailed(pairingId: string, folderPath?: string): void;
@@ -247,6 +250,7 @@ export function wireCoreConversationFilesLifecycle<
       store: deps.store,
       nowMs: deps.nowMs,
       onEvicted: (id) => deps.conversationFiles?.forgetPlan(id),
+      clearOnDataFlows: deps.clearOnDataFlows,
       logAmbiguousOrphans: deps.conversationFiles !== undefined,
       includeFolderPaths: deps.conversationFiles !== undefined,
       onClearLeftBehind: deps.conversationFiles !== undefined ? deps.onClearLeftBehind : undefined,

@@ -15,6 +15,7 @@ import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { ComparisonRefillEstimate } from "./ComparisonRefillEstimate";
 import { rowShows } from "./comparisonRowCounts";
+import { resolveDocPos } from "./docPos";
 import { useMindId } from "./mindContext";
 
 const MOVE_DRAG_PX = 4;
@@ -249,8 +250,8 @@ function tableAbove(
   editor: ReactNodeViewProps["editor"],
   pos: number | undefined,
 ): { tableId: string; index: number; rows: number } | null {
-  if (typeof pos !== "number") return null;
-  const at = editor.state.doc.resolve(pos);
+  const at = resolveDocPos(editor.state.doc, pos);
+  if (!at) return null;
   let tableId = "";
   let table = at.nodeAfter;
   for (let depth = at.depth; depth > 0; depth--) {

@@ -49,13 +49,15 @@ export interface FolderWatcher {
   checkNow?(): void;
 }
 
+export type FolderFailureKind = "list" | "watch";
+
 export interface WatchOptions {
   /** Whether what is in its folders, at any depth, is watched too. Defaults to true. */
   recursive?: boolean;
   /** Relative POSIX paths to skip during periodic metadata sweeps (ignored folders, data dir). */
   shouldSkip?: (relativePath: string) => boolean;
-  /** Called when a sweep encounters a root or subfolder that exists but cannot be listed. */
-  onUnreadable?: (code: string) => void;
+  /** Called when a sweep cannot list a folder (`"list"`) or the OS watch faults (`"watch"`). */
+  onUnreadable?: (code: string, kind?: FolderFailureKind) => void;
   /** Called once a full sweep lists the root cleanly with no unreadable subfolders. */
   onReadable?: () => void;
 }
@@ -164,7 +166,7 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
         // No name: something changed, but not said where. Look at the whole folder.
         touched(filename ? join(root, filename) : root);
       },
-      onUnreadable: (code) => options.onUnreadable?.(code),
+      onUnreadable: (code) => options.onUnreadable?.(code, "watch"),
       onProbeGone() {
         const hadSnapshot = snapshot !== null;
         snapshot = null;

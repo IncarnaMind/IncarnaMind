@@ -115,6 +115,7 @@ import {
 import { handedTitleOf } from "./handedFiles";
 import { editHeldMessage } from "./heldEdit";
 import { extractCitationTokens } from "./inlineCitations";
+import * as activeNoteConversation from "./noteActiveConversation";
 import {
   formatFixRequest,
   parseFixRequest as parseFixPayload,
@@ -1436,17 +1437,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ) ?? null;
 
   const latestConversationId = (mindId: string, pairingId?: string): string | null =>
-    db.get<{ id: string }>(
-      `SELECT c.id FROM own_ai_conversations c
-       JOIN own_ai_conversation_notes n
-         ON n.conversation_id = c.id AND n.mind_id = ? AND n.deleted_at IS NULL
-       JOIN own_ai_turns t ON t.conversation_id = c.id AND t.deleted_at IS NULL
-       WHERE c.deleted_at IS NULL ${pairingId ? "AND c.pairing_id = ?" : ""}
-       GROUP BY c.id
-       ORDER BY MAX(t.created_at) DESC, c.updated_at DESC
-       LIMIT 1`,
-      pairingId ? [mindId, pairingId] : [mindId],
-    )?.id ?? null;
+    activeNoteConversation.latestFor(db, mindId, pairingId);
 
   const touchNote = (conversationId: string, mindId: string, mindTitle: string, at: string) => {
     if (mindId === "") return;
@@ -1862,6 +1853,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           options.outputs?.deleteByConversation(id, at);
         }
         if (deletedTurnIds.length > 0) options.releaseReplyRetention?.(deletedTurnIds);
+        activeNoteConversation.clear(db, options.newId, at, targetIds);
         return targetIds;
       });
       if (deletedTurnIds.length > 0) options.stopReplyChecks?.(deletedTurnIds);
@@ -3776,6 +3768,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       resolveTarget: (targetMindId, version) =>
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
       isStopped: () => signal.aborted || over || lost !== null,
+      signal,
       hasLanded: landedIn,
       keepsDoing,
       hasActiveOwn,
@@ -4006,11 +3999,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (step.kind === "said") {
         if (step.delta !== undefined && replyWriting.isActive(now)) {
-          if (step.delta !== "") replyWriting.onSaid(now, step.text, step.delta);
+          if (step.delta !== "") replyWriting.onSaid(now, step.text, step.delta, step.partId);
           return;
         }
         if (!hasNonWhitespace(step.text)) return;
-        if (replyWriting.onSaid(now, step.text, step.delta)) return;
+        if (replyWriting.onSaid(now, step.text, step.delta, step.partId)) return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
         if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
@@ -6029,7 +6022,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
          JOIN own_ai_turns t ON t.conversation_id = c.id AND t.deleted_at IS NULL
          WHERE c.deleted_at IS NULL
          GROUP BY c.id
-         ORDER BY last_at DESC, c.updated_at DESC`,
+         ORDER BY last_at DESC, c.updated_at DESC, MAX(t.rowid) DESC, c.rowid DESC`,
       );
       if (rows.length === 0) return [];
       const statusOf = options.noteStatus();
@@ -6071,6 +6064,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     latestFor(mindId: string, pairingId?: string): string | null {
       return latestConversationId(mindId, pairingId);
     },
+
+    activeByPairing: () => activeNoteConversation.read(db),
+
+    selectActive: (pairingId: string, conversationId: string | null) =>
+      activeNoteConversation.set(db, options.newId, options.now(), pairingId, conversationId),
 
     /** Sets the conversation's user-chosen name; a blank name changes nothing (#3731). */
     rename(conversationId: string, title: string): void {
@@ -6466,6 +6464,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           [pairingId],
         ),
       );
+      activeNoteConversation.dropPairing(db, options.newId, options.now(), pairingId);
       options.changed?.();
     },
 

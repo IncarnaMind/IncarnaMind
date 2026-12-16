@@ -17335,6 +17335,10 @@ export interface CoreApi extends VersionsApi {
   noteConversations(): Promise<NoteConversationSummary[]>;
   /** The newest live conversation that touched `mindId` (for `pairingId` when given), or null (#3731). */
   latestNoteConversation(mindId: string, pairingId?: string): Promise<string | null>;
+  /** Last active Note conversation per connected AI pairing on this device (#1741). */
+  noteActiveConversations(): Promise<Record<string, string | null>>;
+  /** Records the active Note conversation for `pairingId` (`null` for New conversation) (#1741). */
+  selectNoteConversation(pairingId: string, conversationId: string | null): Promise<void>;
   /** Sets the conversation's user-chosen name; a blank string changes nothing (#3731). */
   renameNoteConversation(conversationId: string, title: string): Promise<void>;
   /** Permanently deletes a conversation from IncarnaMind and purges the agent's transcript (#3731). */
@@ -18334,6 +18338,8 @@ const methods: Record<CoreApiMethod, true> = {
   noteTurnsForMind: true,
   noteConversations: true,
   latestNoteConversation: true,
+  noteActiveConversations: true,
+  selectNoteConversation: true,
   renameNoteConversation: true,
   deleteNoteConversation: true,
   noteModels: true,

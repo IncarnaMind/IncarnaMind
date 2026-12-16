@@ -555,7 +555,7 @@ export async function runCodexConversation(
     }
     if (item.type === "agentMessage") {
       previews.finishThinking();
-      written.set(id, createStreamedPart(run.filesMode));
+      written.set(id, createStreamedPart(run.filesMode, id !== "" ? id : undefined));
       return;
     }
     if (item.type === "reasoning") {
@@ -617,7 +617,7 @@ export async function runCodexConversation(
       const said = text(item.text);
       if (said.trim() === "") return;
       reply = said;
-      progress?.({ kind: "said", text: said });
+      progress?.({ kind: "said", text: said, ...(run.filesMode && id !== "" && { partId: id }) });
       return;
     }
     if (item.type === "reasoning") {
@@ -921,7 +921,8 @@ export async function runCodexConversation(
       else if (method === "item/completed") itemCompleted(object(params.item));
       else if (method === "item/agentMessage/delta") {
         const id = text(params.itemId);
-        const part = written.get(id) ?? createStreamedPart(run.filesMode);
+        const part =
+          written.get(id) ?? createStreamedPart(run.filesMode, id !== "" ? id : undefined);
         if (!written.has(id)) written.set(id, part);
         const step = part.append(text(params.delta));
         kept.hold(wordsOf(id), Buffer.byteLength(part.text()));
