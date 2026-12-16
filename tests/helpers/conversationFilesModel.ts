@@ -10,6 +10,7 @@ import { formatByteSize } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, NOT_IN_A_FOLDER_ID, type SearchScope } from "../../src/core/api";
 import { setMindScope } from "../../src/shared/mindScope";
 import {
+  askOrRefused,
   connectProgram,
   filesUnder,
   type RunSeen,
@@ -616,7 +617,7 @@ async function ask(state: State, noteAt: number, progAt: number, fresh: boolean)
   const pairingId = prog.id;
   const before = await readIds(state, pairingId);
   const seenBefore = state.world.seen.length;
-  const start = await state.world.core.askInNote({
+  const start = await askOrRefused(state.world, {
     mindId: own.id,
     pairingId,
     words: "What do the files say?",
@@ -757,7 +758,7 @@ async function apply(state: State, op: Op): Promise<void> {
       if (!own || own.deleted || !prog?.id) return;
       const { conversationId } = await conversationFor(state, op.note, op.prog, false);
       const gate = state.world.gateNext();
-      const start = await core.askInNote({
+      const start = await askOrRefused(state.world, {
         mindId: own.id,
         pairingId: prog.id,
         words: "Stop me.",
@@ -791,7 +792,7 @@ async function apply(state: State, op: Op): Promise<void> {
       const { conversationId } = await conversationFor(state, op.note, op.prog, false);
       const gate = state.world.gateNext();
       const seenBefore = state.world.seen.length;
-      const first = await core.askInNote({
+      const first = await askOrRefused(state.world, {
         mindId: own.id,
         pairingId: prog.id,
         words: "First.",
@@ -813,7 +814,7 @@ async function apply(state: State, op: Op): Promise<void> {
       const conv = state.convs.find((c) => c.id === first.conversationId);
       const seenFirst = await within(gate.entered, 10_000, "the first queued request's run");
       if (conv) compare(state, seenFirst, await expectedFor(state, conv), "first queued request");
-      const second = await core.askInNote({
+      const second = await askOrRefused(state.world, {
         mindId: own.id,
         pairingId: prog.id,
         words: "Second.",
