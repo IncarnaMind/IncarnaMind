@@ -5,10 +5,19 @@ import type { Logger } from "../core/adapters";
 import {
   ensureOwnerDir,
   errorCode,
-  isSafeSingleSegment,
+  isCandidateMirroredDir,
   MAX_MANIFEST_BYTES,
   readOwnerFileStatus,
 } from "./conversationFilesIo";
+import {
+  isUsableFolderPath,
+  parseState,
+  type RecordedConversationDir,
+  type StateFilePayload,
+  sameRecord,
+} from "./conversationFilesStateFormat";
+
+export type { RecordedConversationDir };
 
 export const MANIFEST_BYTES_PER_FILE = 1024;
 
@@ -54,75 +63,6 @@ export async function writeOwnerFileAtomic(absPath: string, text: string): Promi
   }
 }
 
-export interface RecordedConversationDir {
-  readonly folder: string;
-  readonly libraryDir: string;
-  readonly fileCount: number;
-  readonly totalBytes?: number;
-  readonly lastUsedAt?: number;
-  readonly pendingClear?: true;
-}
-
-interface StateFilePayload {
-  version: 1;
-  conversations: Record<string, RecordedConversationDir>;
-}
-
-const optionalNonNegInt = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
-
-function parseState(raw: string): Map<string, RecordedConversationDir> | null {
-  const map = new Map<string, RecordedConversationDir>();
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const obj = parsed as Record<string, unknown>;
-    if (
-      obj.version !== 1 ||
-      !obj.conversations ||
-      typeof obj.conversations !== "object" ||
-      Array.isArray(obj.conversations)
-    ) {
-      return null;
-    }
-    for (const [key, value] of Object.entries(obj.conversations as Record<string, unknown>)) {
-      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-      const entry = value as Record<string, unknown>;
-      if (
-        typeof entry.folder === "string" &&
-        entry.folder !== "" &&
-        typeof entry.libraryDir === "string" &&
-        isSafeSingleSegment(entry.libraryDir) &&
-        typeof entry.fileCount === "number" &&
-        Number.isFinite(entry.fileCount) &&
-        entry.fileCount >= 0
-      ) {
-        const totalBytes = optionalNonNegInt(entry.totalBytes);
-        const lastUsedAt = optionalNonNegInt(entry.lastUsedAt);
-        map.set(key, {
-          folder: entry.folder,
-          libraryDir: entry.libraryDir,
-          fileCount: Math.floor(entry.fileCount),
-          ...(totalBytes !== undefined && { totalBytes }),
-          ...(lastUsedAt !== undefined && { lastUsedAt }),
-          ...(entry.pendingClear === true && { pendingClear: true as const }),
-        });
-      }
-    }
-    return map;
-  } catch {
-    return null;
-  }
-}
-
-const sameRecord = (a: RecordedConversationDir, b: RecordedConversationDir): boolean =>
-  a.folder === b.folder &&
-  a.libraryDir === b.libraryDir &&
-  a.fileCount === b.fileCount &&
-  a.totalBytes === b.totalBytes &&
-  a.lastUsedAt === b.lastUsedAt &&
-  a.pendingClear === b.pendingClear;
-
 /**
  * Persists each conversation's owned mirrored subfolder name, size, last-used time, and pending
  * clear flag in the app's own data folder, outside every conversation folder (#4392). Lets
@@ -131,7 +71,10 @@ const sameRecord = (a: RecordedConversationDir, b: RecordedConversationDir): boo
 export function createConversationFilesState(stateFile?: string, log?: Logger) {
   let loaded: Map<string, RecordedConversationDir> | null = null;
   let loadedCorrupt = false;
+  let startedCorrupt = false;
   let loggedCorrupt = false;
+  let hasInvalidEntries = false;
+  let loggedInvalidEntries = false;
   let queue: Promise<void> = Promise.resolve();
 
   const serialize = <T>(run: () => Promise<T>): Promise<T> => {
@@ -157,6 +100,7 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
     if (read.kind === "error") throw read.error;
     if (read.kind === "invalid") {
       loadedCorrupt = true;
+      startedCorrupt = true;
       if (!loggedCorrupt) {
         loggedCorrupt = true;
         log?.warn("agents.conversationFiles.corruptState", { reason: "invalid-file" });
@@ -167,6 +111,7 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
     const parsed = parseState(read.text);
     if (!parsed) {
       loadedCorrupt = true;
+      startedCorrupt = true;
       if (!loggedCorrupt) {
         loggedCorrupt = true;
         log?.warn("agents.conversationFiles.corruptState", { reason: "parse-failed" });
@@ -174,7 +119,17 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
       loaded = new Map();
       return loaded;
     }
-    loaded = parsed;
+    if (parsed.damaged) {
+      startedCorrupt = true;
+    }
+    if (parsed.droppedInvalid) {
+      hasInvalidEntries = true;
+      if (!loggedInvalidEntries) {
+        loggedInvalidEntries = true;
+        log?.warn("agents.conversationFiles.droppedUnsafeRecord", { reason: "invalid-record" });
+      }
+    }
+    loaded = parsed.map;
     return loaded;
   };
 
@@ -183,10 +138,12 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
     await ensureOwnerDir(dirname(stateFile), new Set());
     const payload: StateFilePayload = {
       version: 1,
+      ...(startedCorrupt && { damaged: true as const }),
       conversations: Object.fromEntries(map.entries()),
     };
     await writeOwnerFileAtomic(stateFile, JSON.stringify(payload));
     loadedCorrupt = false;
+    hasInvalidEntries = false;
   };
 
   return {
@@ -210,11 +167,24 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
       );
     },
 
-    set(key: string, entry: RecordedConversationDir): Promise<void> {
+    wasCorrupt(): Promise<boolean> {
       return serialize(async () => {
+        await load();
+        return startedCorrupt;
+      });
+    },
+
+    set(
+      key: string,
+      entry: RecordedConversationDir,
+      opts?: { readonly shouldSkip?: () => boolean },
+    ): Promise<void> {
+      return serialize(async () => {
+        if (opts?.shouldSkip?.()) return;
         const map = await load();
+        if (opts?.shouldSkip?.()) return;
         const prev = map.get(key);
-        if (prev && sameRecord(prev, entry) && !loadedCorrupt) return;
+        if (prev && sameRecord(prev, entry) && !loadedCorrupt && !hasInvalidEntries) return;
         const next = new Map(map);
         next.set(key, entry);
         await save(next);
@@ -230,14 +200,18 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
         const map = await load();
         const prev = map.get(key);
         if (prev) {
-          if (prev.pendingClear === true && !loadedCorrupt) return;
+          if (prev.pendingClear === true && !loadedCorrupt && !hasInvalidEntries) return;
           const next = new Map(map);
           next.set(key, { ...prev, pendingClear: true });
           await save(next);
           loaded = next;
           return;
         }
-        if (fallback?.folder && fallback.libraryDir && isSafeSingleSegment(fallback.libraryDir)) {
+        if (
+          isUsableFolderPath(fallback?.folder) &&
+          fallback?.libraryDir &&
+          isCandidateMirroredDir(fallback.libraryDir)
+        ) {
           const next = new Map(map);
           next.set(key, {
             folder: fallback.folder,
@@ -257,18 +231,35 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
       return serialize(async () => {
         const map = await load();
         const next = new Map(map);
-        if (!next.delete(key) && !loadedCorrupt) return;
+        if (!next.delete(key) && !loadedCorrupt && !hasInvalidEntries) return;
         await save(next);
         loaded = next;
+      });
+    },
+
+    pruneInvalid(): Promise<void> {
+      return serialize(async () => {
+        const map = await load();
+        if (!hasInvalidEntries) return;
+        await save(map);
       });
     },
 
     clear(): Promise<void> {
       return serialize(async () => {
         const map = await load();
-        if (map.size === 0 && !loadedCorrupt) return;
+        if (map.size === 0 && !loadedCorrupt && !hasInvalidEntries && !startedCorrupt) {
+          return;
+        }
+        const prevCorrupt = startedCorrupt;
+        startedCorrupt = false;
         const next = new Map<string, RecordedConversationDir>();
-        await save(next);
+        try {
+          await save(next);
+        } catch (error) {
+          startedCorrupt = prevCorrupt;
+          throw error;
+        }
         loaded = next;
       });
     },

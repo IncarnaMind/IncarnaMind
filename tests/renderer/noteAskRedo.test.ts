@@ -8,7 +8,7 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentPairing, Mind } from "../../src/core/api";
+import type { AgentPairing, Mind, NoteConversationSummary } from "../../src/core/api";
 import type { AskedState } from "../../src/renderer/src/askedChanges";
 
 const CLAUDE: AgentPairing = {
@@ -72,15 +72,45 @@ Object.assign(view.HTMLElement.prototype, {
   scrollIntoView: () => undefined,
 });
 
+const INITIAL_CONVERSATIONS = (): NoteConversationSummary[] => [
+  {
+    id: "conv-meeting",
+    pairingId: CLAUDE.id,
+    agent: CLAUDE.name,
+    client: "claude-code",
+    title: null,
+    firstRequest: "Write the meeting notes",
+    notes: [{ mindId: MEETING.id, title: MEETING.title, deleted: false }],
+    updatedAt: "2026-12-13T10:00:00.000Z",
+    running: false,
+  },
+  {
+    id: "conv-other",
+    pairingId: CLAUDE.id,
+    agent: CLAUDE.name,
+    client: "claude-code",
+    title: null,
+    firstRequest: "Another question",
+    notes: [],
+    updatedAt: "2026-12-13T09:30:00.000Z",
+    running: false,
+  },
+];
+
+let liveConversations: NoteConversationSummary[] = INITIAL_CONVERSATIONS();
+
 const bridge = {
   on: () => () => undefined,
   listApprovalRequests: async () => [],
   listUserQuestions: async () => [],
   listAgentsToAsk: async () => [CLAUDE],
   listNoteAgents: async () => [CLAUDE],
-  listNoteConversations: async () => [],
+  listNoteConversations: async () => [...liveConversations],
   noteConversation: async () => [],
-  noteConversations: async () => [],
+  noteConversations: async () => [...liveConversations],
+  deleteNoteConversation: async (id: string) => {
+    liveConversations = liveConversations.filter((each) => each.id !== id);
+  },
   noteRunningTurns: async () => [],
   noteTurnsForMind: async () => [],
   noteUnseenTurns: async () => [],
@@ -134,7 +164,9 @@ for (const [key, value] of Object.entries({
 }
 
 const { useAppStore } = await import("../../src/renderer/src/store");
-const { useNoteAsks, useNoteColumns } = await import("../../src/renderer/src/ownAiInNote");
+const { useNoteAsks, useNoteColumns, useNoteTrails } = await import(
+  "../../src/renderer/src/ownAiInNote"
+);
 const { deleteNoteConversation, selectConversation, setNoteDraft } = await import(
   "../../src/renderer/src/noteConversations"
 );
@@ -200,6 +232,7 @@ describe("Redo after Write notes brings back the line at the Note's foot (#4341)
   });
 
   async function showMeeting(language: "en" | "zh-CN") {
+    liveConversations = INITIAL_CONVERSATIONS();
     useAppStore.setState({
       minds: [MEETING],
       settings: {
@@ -213,6 +246,7 @@ describe("Redo after Write notes brings back the line at the Note's foot (#4341)
       open: false,
       place: "upward",
       activeByPairing: { [CLAUDE.id]: "conv-meeting" },
+      selectedPairingByMind: {},
       seeded: { [CLAUDE.id]: true },
       draftByMind: {},
     });
@@ -222,7 +256,12 @@ describe("Redo after Write notes brings back the line at the Note's foot (#4341)
       lastByMind: {},
       endedByTurn: {},
     });
+    useNoteTrails.setState({ byTurn: {} });
     history.set("turn-notes", MEETING.id, "can-undo");
+    return await mountMeeting();
+  }
+
+  async function mountMeeting() {
     const mount = page.createElement("div", {});
     host = mount;
     page.body.append(mount);
@@ -232,6 +271,13 @@ describe("Redo after Write notes brings back the line at the Note's foot (#4341)
     });
     await act(async () => undefined);
     return mount;
+  }
+
+  async function closeMeetingTab() {
+    if (root) await act(async () => root?.unmount());
+    root = null;
+    host?.remove();
+    host = null;
   }
 
   const lineOf = (mount: HTMLElement) => ({
@@ -358,6 +404,147 @@ describe("Redo after Write notes brings back the line at the Note's foot (#4341)
       expect(useNoteColumns.getState().activeByPairing[CLAUDE.id]).toBeNull();
       await step("turn-notes", "can-undo");
       leftGone(mount);
+    });
+
+    // protects=a newer request running in the same conversation while the Note's tab is closed drops the set-aside line even if that request's line clears before reopen (#4341); fails_when=reopening the tab and Redoing brings back the stale earlier line
+    it(`drops the set-aside line when a newer request runs and clears while the Note's tab is closed (${language})`, async () => {
+      const mount = await showMeeting(language);
+      await undoNotes(mount);
+      await closeMeetingTab();
+
+      const newer = { ...wrote("turn-newer"), reply: "Follow-up answer while closed." };
+      await run(() =>
+        useNoteAsks.setState(({ byConversation }) => ({
+          byConversation: { ...byConversation, "conv-meeting": newer },
+        })),
+      );
+      await run(() => useNoteAsks.setState({ byConversation: {} }));
+
+      const reopened = await mountMeeting();
+      await step("turn-notes", "can-undo");
+      leftGone(reopened);
+    });
+
+    // protects=a newer zero-change stopped turn recorded only in the trail while the Note's tab is closed still drops the set-aside line (#4341); fails_when=reopening the tab and Redoing brings back the stale earlier line
+    it(`drops the set-aside line when a newer zero-change stopped request lands while the Note's tab is closed (${language})`, async () => {
+      const mount = await showMeeting(language);
+      await undoNotes(mount);
+      await closeMeetingTab();
+
+      await run(() =>
+        useNoteTrails.setState(({ byTurn }) => ({
+          byTurn: {
+            ...byTurn,
+            "turn-stopped": {
+              conversationId: "conv-meeting",
+              mindId: MEETING.id,
+              state: "stopped",
+              doing: null,
+              steps: [],
+              model: null,
+              startedAt: "2026-12-13T10:05:00.000Z",
+              endedAt: "2026-12-13T10:05:02.000Z",
+              fresh: false,
+              renewed: false,
+              documentsFound: 0,
+              mode: null,
+              askingSince: null,
+              waitedMs: 0,
+              changed: 0,
+            },
+          },
+        })),
+      );
+
+      const reopened = await mountMeeting();
+      await step("turn-notes", "can-undo");
+      leftGone(reopened);
+    });
+
+    // protects=switching away from the conversation and back while the Note's tab is closed drops the set-aside line (#4341); fails_when=reopening the tab and Redoing brings back the stale earlier line
+    it(`drops the set-aside line when the conversation is switched away and back while the Note's tab is closed (${language})`, async () => {
+      const mount = await showMeeting(language);
+      await undoNotes(mount);
+      await closeMeetingTab();
+
+      await run(() => selectConversation(CLAUDE.id, "conv-other"));
+      await run(() => selectConversation(CLAUDE.id, "conv-meeting"));
+
+      const reopened = await mountMeeting();
+      await step("turn-notes", "can-undo");
+      leftGone(reopened);
+    });
+
+    // protects=typing and clearing a draft while the Note's tab is closed drops the set-aside line (#4341); fails_when=reopening the tab and Redoing brings back the stale earlier line
+    it(`drops the set-aside line when the draft changes and clears while the Note's tab is closed (${language})`, async () => {
+      const mount = await showMeeting(language);
+      await undoNotes(mount);
+      await closeMeetingTab();
+
+      await run(() => setNoteDraft(MEETING.id, "temporary note"));
+      await run(() => setNoteDraft(MEETING.id, ""));
+
+      const reopened = await mountMeeting();
+      await step("turn-notes", "can-undo");
+      leftGone(reopened);
+    });
+
+    // protects=closing and reopening the Note's tab without any conversation change still lets Redo bring the line and its Undo back, and Undo takes it away again (#4341); fails_when=closing the tab loses the set-aside line when nothing changed or breaks Undo-Redo-Undo
+    it(`still brings the line back on Redo after reopening a closed tab when nothing happened, and lets Undo take it away again (${language})`, async () => {
+      const mount = await showMeeting(language);
+      const written = lineOf(mount);
+      await undoNotes(mount);
+      await closeMeetingTab();
+
+      const reopened = await mountMeeting();
+      expect(lineOf(reopened).pill).toBeNull();
+      await step("turn-notes", "can-undo");
+      expect(lineOf(reopened)).toEqual(written);
+      expect(useNoteAsks.getState().byConversation["conv-meeting"]).toEqual(wrote("turn-notes"));
+
+      await undoNotes(reopened);
+      expect(useNoteAsks.getState().byConversation["conv-meeting"]).toBeUndefined();
+      await step("turn-notes", "can-undo");
+      expect(lineOf(reopened)).toEqual(written);
+    });
+
+    // protects=Redo while the tab is closed restores the line on reopen when nothing happened, and drops it if the conversation switched before reopen (#4341); fails_when=Redo while closed either fails to restore on reopen or restores after a conversation switch
+    it(`handles Redo while the tab is closed depending on whether the conversation moved before reopen (${language})`, async () => {
+      const mount = await showMeeting(language);
+      const written = lineOf(mount);
+      await undoNotes(mount);
+      await closeMeetingTab();
+
+      await step("turn-notes", "can-undo");
+      const reopened = await mountMeeting();
+      expect(lineOf(reopened)).toEqual(written);
+
+      await undoNotes(reopened);
+      await closeMeetingTab();
+      await step("turn-notes", "can-undo");
+      await run(() => selectConversation(CLAUDE.id, "conv-other"));
+      await run(() => selectConversation(CLAUDE.id, "conv-meeting"));
+
+      const reopenedAfterSwitch = await mountMeeting();
+      leftGone(reopenedAfterSwitch);
+    });
+
+    // protects=after a window close and app restart (history closed, fresh stores), no set-aside line comes back (#4341); fails_when=a stale set-aside line survives into a fresh window whose history is closed
+    it(`leaves no stale line after a window close and restart (${language})`, async () => {
+      const mount = await showMeeting(language);
+      await undoNotes(mount);
+      await closeMeetingTab();
+
+      // App restart loses in-memory Undo history ("closed") and starts with an empty foot.
+      history.clear();
+      useNoteAsks.setState({
+        byConversation: {},
+        pendingByPairing: {},
+        lastByMind: {},
+        endedByTurn: {},
+      });
+      const restarted = await mountMeeting();
+      leftGone(restarted);
     });
   }
 });

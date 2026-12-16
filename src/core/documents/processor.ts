@@ -36,7 +36,14 @@ import type {
   WorkerResponse,
   WorkerResult,
 } from "./processing";
-import { takeNextJob } from "./queueOrder";
+import {
+  insertScanWaiting,
+  jobStateOf,
+  prioritizeQueuedJob,
+  removeQueuedJob,
+  removeWaitingScan,
+  takeNextJob,
+} from "./queueOrder";
 import type { PictureProblem } from "./web/pictures";
 import startDocumentWorker from "./worker?nodeWorker";
 
@@ -94,6 +101,10 @@ export interface Processor {
   enqueue(job: WorkerJob): void;
   /** Whether a Document's processing job is queued, waiting its turn in the scan lane, or under way. */
   has(documentId: string): boolean;
+  /** Whether a Document's processing job is running now, waiting in the queue, or absent (#462). */
+  stateOf(documentId: string): "idle" | "queued" | "running";
+  /** Upgrades a queued processing job to priority in place without duplicating it (#462). */
+  prioritize(documentId: string): boolean;
   /**
    * Drops a Document's processing job if it hasn't started. A started one
    * that is reading scanned pages stops before its next page, reporting
@@ -110,16 +121,7 @@ export interface Processor {
   close(): void;
 }
 
-const GIB = 2 ** 30;
-
-/**
- * How many scans are read at once: two where the computer has the cores and memory, so one
- * scan's next page is drawn while another's is read, and one elsewhere. The model reads one
- * page at a time either way.
- */
-export function scansAtOnce(cores: number, memoryBytes: number): number {
-  return cores >= 8 && memoryBytes >= 16 * GIB ? 2 : 1;
-}
+export { scansAtOnce } from "./queueOrder";
 
 export function createProcessor(
   handlers: ProcessorHandlers,
@@ -134,11 +136,7 @@ export function createProcessor(
    * `stopping`: its run is still stopping, and it can't start again until it has.
    */
   const scansWaiting: { job: ProcessingJob; stopping: boolean; headRead: boolean }[] = [];
-  const wait = (entry: (typeof scansWaiting)[number]) => {
-    const after = entry.headRead ? -1 : scansWaiting.findIndex((each) => each.headRead);
-    if (after === -1) scansWaiting.push(entry);
-    else scansWaiting.splice(after, 0, entry);
-  };
+  const wait = (entry: (typeof scansWaiting)[number]) => insertScanWaiting(scansWaiting, entry);
   /**
    * Each job under way, by its run's id, with the worker it runs on. `posted`: it has gone
    * to the worker; until then (its PDF's password is being read) a stop is kept in
@@ -180,8 +178,14 @@ export function createProcessor(
     // It finished before it stopped, or was cancelled: it ends here.
     if (waiting !== -1) scansWaiting.splice(waiting, 1);
     // The worker answers each job with a result of its kind (see `runJob`); a crash is any's.
-    if (job.task === "process") call(() => handlers.onResult(job, result as ProcessingResult));
-    else if (job.task === "keywords") call(() => handlers.onKeywords(job, result));
+    if (job.task === "process") {
+      call(() =>
+        handlers.onResult(
+          job,
+          run.cancelled ? { outcome: "stopped" } : (result as ProcessingResult),
+        ),
+      );
+    } else if (job.task === "keywords") call(() => handlers.onKeywords(job, result));
     else if (job.task === "text") call(() => handlers.onText(job, result));
     else if (job.task === "table") call(() => handlers.onTable?.(job, result));
     else call(() => handlers.onMetadata(job, result as MetadataResult));
@@ -403,26 +407,20 @@ export function createProcessor(
       schedulePump();
     },
     has(documentId) {
-      const its = (job: WorkerJob) => job.task === "process" && job.documentId === documentId;
-      return (
-        queue.some(its) ||
-        scansWaiting.some((each) => its(each.job)) ||
-        [...running.values()].some((run) => its(run.job) && !run.cancelled)
-      );
+      return jobStateOf(queue, scansWaiting, running.values(), documentId) !== "idle";
+    },
+    stateOf(documentId) {
+      return jobStateOf(queue, scansWaiting, running.values(), documentId);
+    },
+    prioritize(documentId) {
+      if (!prioritizeQueuedJob(queue, documentId)) return false;
+      schedulePump();
+      return true;
     },
     cancel(documentId) {
-      const index = queue.findIndex(
-        (job) => job.task === "process" && job.documentId === documentId,
-      );
-      if (index !== -1) queue.splice(index, 1);
-      const waiting = scansWaiting.findIndex(
-        (each) => !each.stopping && each.job.documentId === documentId,
-      );
-      if (waiting !== -1) {
-        const [entry] = scansWaiting.splice(waiting, 1);
-        // It had started, so it ends as a started job does when stopped.
-        if (entry) call(() => handlers.onResult(entry.job, { outcome: "stopped" }));
-      }
+      removeQueuedJob(queue, documentId);
+      const entry = removeWaitingScan(scansWaiting, documentId);
+      if (entry) call(() => handlers.onResult(entry.job, { outcome: "stopped" }));
       for (const run of running.values()) {
         if (run.job.task === "process" && run.job.documentId === documentId) {
           // A scan stopping to wait for the lane ends instead.
