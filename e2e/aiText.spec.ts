@@ -279,7 +279,7 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       "Tides rise twice a day.",
       "Tides rise twice a day.",
       "Tides rise twice a day.",
-      "Ships wait, very early, near the pier each morning along the outer harbour wall.",
+      "Ships wait, very early, near the pier each dawn along the outer harbour wall.",
       anchorOriginal,
     ];
     for (let i = 0; i < initialLines.length; i++) {
@@ -380,7 +380,7 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       await proposeWaiting([
         {
           paragraph: "¶4",
-          text: "Ships wait near the pier each morning along the outer harbour wall.",
+          text: "Ships wait near the pier each dawn along the outer harbour wall.",
         },
       ]);
       const p4 = editor.locator(":scope > p").nth(3);
@@ -392,7 +392,7 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       await composeNiHao(p4);
       await rejectAll();
       await expect(p4).toHaveText(
-        "Ships wait, very early,你好 near the pier each morning along the outer harbour wall.",
+        "Ships wait, very early,你好 near the pier each dawn along the outer harbour wall.",
       );
     } finally {
       await session.detach();
