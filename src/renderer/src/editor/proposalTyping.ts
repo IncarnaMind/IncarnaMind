@@ -75,13 +75,26 @@ function proposalMarkTypes(state: EditorState): MarkType[] {
 const holdsAny = (marks: readonly ProseMirrorMark[] | null, types: readonly MarkType[]): boolean =>
   !!marks && types.some((type) => !!type.isInSet(marks));
 
-/** Keeps Proposal marks off User typing, pastes, stored cursor marks, and IME compositions. */
+function hasProposalMark(doc: ProseMirrorNode, types: readonly MarkType[]): boolean {
+  let found = false;
+  doc.descendants((node) => {
+    if (found) return false;
+    if (node.isText && holdsAny(node.marks, types)) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+/** Keeps Proposal marks off User typing, pastes, and IME compositions. */
 export function ownProposalMarksPlugin(): Plugin {
   return new Plugin({
     key: new PluginKey("ownProposalMarks"),
-    appendTransaction(transactions, _before, state) {
+    appendTransaction(transactions, before, state) {
       const types = proposalMarkTypes(state);
-      if (types.length === 0) return null;
+      if (types.length === 0 || !hasProposalMark(before.doc, types)) return null;
       let tr: Transaction | null = null;
       for (const { from, to } of insertedRanges(transactions)) {
         for (const type of types) {
@@ -90,15 +103,7 @@ export function ownProposalMarksPlugin(): Plugin {
           tr.removeMark(from, to, type);
         }
       }
-      const next = tr ?? state.tr;
-      const { selection } = next;
-      const marks = next.storedMarks ?? (selection.empty ? selection.$from.marks() : null);
-      if (selection instanceof TextSelection && selection.empty && holdsAny(marks, types)) {
-        let stripped: readonly ProseMirrorMark[] = marks ?? [];
-        for (const type of types) stripped = type.removeFromSet(stripped);
-        tr = next.setStoredMarks(stripped);
-      }
-      return tr && (tr.docChanged || tr.storedMarksSet) ? tr : null;
+      return tr?.docChanged ? tr : null;
     },
     props: {
       handleDOMEvents: {
