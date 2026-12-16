@@ -671,9 +671,43 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       "$165,000 after adding weekend overtime for the winter berth inspection crew",
     );
 
-    // Refusal restores the hidden straight-in replaced paragraph intact (stale version).
+    // Stale version sent up front never draws a draft or hides the target paragraph (#4107).
     await openNote(window, rewriteId);
     const leftMind = frontMind(window);
+    const p1TextBeforeStale = replacementPart1 + replacementPart2 + replacementPart3;
+    await window.evaluate((id) => {
+      const watch = {
+        sawDraft: false,
+        sawReplaced: false,
+        sawHidden: false,
+        sawRefusedText: false,
+        observer: null as MutationObserver | null,
+      };
+      const check = () => {
+        const pane = document.querySelector(`[data-testid="mind-pane"][data-mind-id="${id}"]`);
+        if (!pane) return;
+        if (pane.querySelector('[data-testid="streamed-draft"]')) watch.sawDraft = true;
+        if (pane.querySelector('[data-testid="streamed-draft-replaced"]')) watch.sawReplaced = true;
+        const firstP = pane.querySelector(".mind-editor > p");
+        if (
+          firstP &&
+          (firstP.getAttribute("aria-hidden") === "true" ||
+            getComputedStyle(firstP).display === "none")
+        ) {
+          watch.sawHidden = true;
+        }
+        if ((pane.textContent ?? "").includes("Refused replacement")) watch.sawRefusedText = true;
+      };
+      watch.observer = new MutationObserver(check);
+      watch.observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+      check();
+      (globalThis as unknown as { __staleDraftWatch?: typeof watch }).__staleDraftWatch = watch;
+    }, rewriteId);
     await setScenario({
       readFirst: false,
       chunks: [
@@ -681,23 +715,81 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
           emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1","text":"',
         },
         { emitJsonText: "Refused replacement that must disappear on conflict." },
-        { gate: 1 },
         { emit: '"}]}' },
       ],
       changes: [{ paragraph: "¶1", text: "Refused replacement that must disappear on conflict." }],
       reply: "Skipped stale replacement.",
     });
     await sendAsk(window, "Reword the first paragraph with a stale version");
+    const landedPill = leftGroup.locator('[data-testid="note-ask-pill"][data-state="landed"]');
+    await expect(landedPill).toContainText("Skipped stale replacement.", { timeout: 20_000 });
+    const staleObserved = await window.evaluate(() => {
+      const w = (
+        globalThis as unknown as {
+          __staleDraftWatch?: {
+            sawDraft: boolean;
+            sawReplaced: boolean;
+            sawHidden: boolean;
+            sawRefusedText: boolean;
+            observer: MutationObserver | null;
+          };
+        }
+      ).__staleDraftWatch;
+      w?.observer?.disconnect();
+      return {
+        sawDraft: w?.sawDraft ?? false,
+        sawReplaced: w?.sawReplaced ?? false,
+        sawHidden: w?.sawHidden ?? false,
+        sawRefusedText: w?.sawRefusedText ?? false,
+      };
+    });
+    expect(staleObserved).toEqual({
+      sawDraft: false,
+      sawReplaced: false,
+      sawHidden: false,
+      sawRefusedText: false,
+    });
+    await expect(leftMind.getByTestId("streamed-draft")).toHaveCount(0);
+    await expect(leftMind.getByTestId("streamed-draft-replaced")).toHaveCount(0);
+    await expect(leftMind.locator(".mind-editor > p").nth(0)).toHaveText(p1TextBeforeStale);
+    await expect(leftMind).not.toContainText("Refused replacement");
+
+    // Refusal after a concurrent Note change restores the hidden straight-in replaced paragraph intact.
+    await setScenario({
+      chunks: [
+        {
+          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1","text":"',
+        },
+        { emitJsonText: "Replacement that must disappear when the note changes." },
+        { gate: 1 },
+        { emit: '"}]}' },
+      ],
+      changes: [
+        { paragraph: "¶1", text: "Replacement that must disappear when the note changes." },
+      ],
+      reply: "Skipped conflicted replacement.",
+    });
+    await sendAsk(window, "Reword the first paragraph before a concurrent edit");
     await expect(leftMind.getByTestId("streamed-draft")).toContainText(
-      "Refused replacement that must disappear on conflict.",
+      "Replacement that must disappear when the note changes.",
       { timeout: 20_000 },
     );
     await expect(leftMind.getByTestId("streamed-draft-replaced")).toBeHidden();
+    const leftP2 = leftMind.locator(".mind-editor > p", { hasText: secondParagraph });
+    await pointAndClick(window, leftP2);
+    await focusSettled(window, leftMind.getByTestId("mind-editor"));
+    await window.keyboard.press("End");
+    await window.keyboard.type(" Revised.");
+    await expect(leftP2).toContainText("Revised.");
+    await expect(leftMind.getByTestId("streamed-draft-replaced")).toBeHidden();
     await stepTo(1);
-    await expect(leftMind.getByTestId("streamed-draft")).toHaveCount(0, { timeout: 20_000 });
+    await expect(landedPill).toContainText("Skipped conflicted replacement.", { timeout: 20_000 });
+    await expect(leftMind.getByTestId("streamed-draft")).toHaveCount(0);
     await expect(leftMind.getByTestId("streamed-draft-replaced")).toHaveCount(0);
-    await expect(leftMind).toContainText("Normal service resumed by midday.");
-    await expect(leftMind).not.toContainText("Refused replacement");
+    await expect(leftMind.locator(".mind-editor > p").nth(0)).toBeVisible();
+    await expect(leftMind.locator(".mind-editor > p").nth(0)).toHaveText(p1TextBeforeStale);
+    await expect(leftMind).toContainText("Revised.");
+    await expect(leftMind).not.toContainText("Replacement that must disappear");
 
     // Cases 3 & 11: removal in straight-in mode keeps the dimmed .mind-rewriting look; editing it
     // mid-stream keeps caret/edit intact and refuses the stale removal cleanly.
