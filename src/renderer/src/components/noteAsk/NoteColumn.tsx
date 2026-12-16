@@ -831,22 +831,22 @@ function Turn({
                 <OwnStepText action={action} by="closed" className="note-column-step" />
                 {index === turn.closed.length - 1 &&
                   (turn.quote === "" || turn.composed?.kind === "card-followup") && (
-                  <button
-                    type="button"
-                    data-testid="own-ask-again"
-                    onClick={() => {
-                      const reask = askedFromTurn(turn);
-                      if (reask) {
-                        void askAgainInNote(mindId, reask, conversationId).catch(
-                          useAppStore.getState().reportError,
-                        );
-                      }
-                    }}
-                    className="note-ask-pill-action"
-                  >
-                    {t("ownAsk.askAgain")}
-                  </button>
-                )}
+                    <button
+                      type="button"
+                      data-testid="own-ask-again"
+                      onClick={() => {
+                        const reask = askedFromTurn(turn);
+                        if (reask) {
+                          void askAgainInNote(mindId, reask, conversationId).catch(
+                            useAppStore.getState().reportError,
+                          );
+                        }
+                      }}
+                      className="note-ask-pill-action"
+                    >
+                      {t("ownAsk.askAgain")}
+                    </button>
+                  )}
               </li>
             ))}
           </ol>
