@@ -13814,6 +13814,13 @@ export interface NoteRequestInput {
   reviseProposal?: NoteReviseProposal;
 }
 
+/** Where a request is being typed: as `NoteRequestInput` names its Note, conversation and agent. */
+export interface NoteTypedInput {
+  mindId: string;
+  conversationId?: string | null;
+  pairingId?: string;
+}
+
 /**
  * Why a request at a Note's foot didn't go or didn't finish: the check's reasons, and "read-only",
  * the connection may only read and the request would change something.
@@ -17278,6 +17285,12 @@ export interface CoreApi extends VersionsApi {
    */
   askInNote(input: NoteRequestInput): Promise<NoteRequestStart>;
   /**
+   * The User has started typing a request in a Note's box. With conversation files on, and a
+   * program connected that may read this Note's Documents, their files are laid out now so the
+   * Send doesn't wait for them; it starts no program and sends nothing (#4392).
+   */
+  typedInNote(input: NoteTypedInput): Promise<void>;
+  /**
    * Stops the request running in the conversation, if one is: what it applied stays, with its
    * Undo, and the oldest message held for it is sent at once (#3765).
    */
@@ -18313,6 +18326,7 @@ const methods: Record<CoreApiMethod, true> = {
   checkReplyWithOwnAi: true,
   stopReplyCheck: true,
   askInNote: true,
+  typedInNote: true,
   stopInNote: true,
   discardInNote: true,
   restoreDiscardedInNote: true,

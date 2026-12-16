@@ -237,6 +237,8 @@ export function createCoreConversationFilesHooks(deps: {
   return {
     prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) =>
       sync ? sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed) : null,
+    warm: (conversationId, pairingId, mindId) =>
+      sync ? sync.warm(conversationId, pairingId, mindId) : Promise.resolve(),
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,

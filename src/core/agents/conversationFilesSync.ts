@@ -1,57 +1,36 @@
-import { isListedMind } from "../../shared/listedMinds";
-import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
-import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
+import type { SearchScope } from "../api";
 import type {
   ConversationFileSyncItem,
   ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
-import { relPathBudgetFor, utf8BytesOf } from "./conversationFilesFormat";
+import { relPathBudgetFor } from "./conversationFilesFormat";
+import {
+  type ConversationFilesGatherDeps,
+  conversationFilesInputsKey,
+  gatherConversationFiles,
+} from "./conversationFilesGather";
 import { clearManySettled } from "./conversationFilesHooks";
-import { createCoreSliceYielder, unreadyReasonOf } from "./conversationFilesLayout";
+import { createCoreSliceYielder } from "./conversationFilesLayout";
 import {
   CONVERSATION_LIBRARY_DIR,
-  type ConversationFileDocMeta,
-  type ConversationFileFolderMeta,
   type ConversationFileLookup,
-  type ConversationFileNoteMeta,
   type ConversationFilePlan,
-  type ConversationFileUnreadyMeta,
   formatDocumentUnitsText,
   lookupConversationFile,
   planConversationFiles,
 } from "./conversationFilesPlan";
 
-export interface ConversationReachSnapshot {
-  readonly nothingShared: boolean;
-  readonly documentIds: ReadonlySet<string>;
-  readonly mindIds: ReadonlySet<string>;
-  readonly notSharedCount: number;
-}
+export type {
+  ConversationFileSourceDoc,
+  ConversationReachSnapshot,
+} from "./conversationFilesGather";
 
-export interface ConversationFileSourceDoc {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: DocumentKind;
-  readonly folderId: string | null;
-  readonly contentHash: string;
-  readonly updatedAt: string;
-  readonly status: DocumentStatus;
-  readonly fileStatus: DocumentFileStatus;
-  readonly failureReason: string | null;
-}
-
-export interface ConversationFilesSyncDeps {
+export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   readonly store: ConversationFilesAdapter;
-  reach(pairingId: string, mindId: string, scope?: SearchScope): ConversationReachSnapshot;
-  folders(): readonly ConversationFileFolderMeta[];
-  folderByDocument?(): ReadonlyMap<string, string>;
-  documents(): readonly ConversationFileSourceDoc[];
-  minds(): readonly Mind[];
   readUnits(documentId: string): readonly UnitText[];
   readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
-  readNoteText(mindId: string, inScopeDocumentIds: ReadonlySet<string>): string;
   nowMs?(): number;
   afterLayout?(conversationId: string): Promise<void>;
   log?: Logger;
@@ -70,6 +49,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   >();
   const generations = new Map<string, number>();
   const inFlight = new Set<string>();
+  /** Layouts started by the User's typing, the newest per conversation, and what each was planned from. */
+  const warming = new Map<string, { run: Promise<unknown>; token: object }>();
+  const warmed = new Map<string, { inputsKey: string; generation: number }>();
 
   const bump = (id: string) => {
     generations.set(id, (generations.get(id) ?? 0) + 1);
@@ -100,12 +82,13 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     }
   };
 
-  const prepare = async (
+  const layOut = async (
     conversationId: string,
     pairingId: string,
     mindId: string,
-    scope?: SearchScope,
-    stillAllowed?: () => boolean,
+    scope: SearchScope | undefined,
+    stillAllowed: (() => boolean) | undefined,
+    warm: boolean,
   ): Promise<{ libraryDir: string } | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
@@ -120,70 +103,28 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         : [];
       const maybeYield = createCoreSliceYielder();
 
-      const reach = deps.reach(pairingId, mindId, scope);
-      await maybeYield();
-      if (abandoned()) return null;
-      const folders = deps.folders();
-      const folderMap = deps.folderByDocument?.();
-      await maybeYield();
-      if (abandoned()) return null;
-      const allDocs = deps.documents();
-      await maybeYield();
-      if (abandoned()) return null;
-
-      const documents: ConversationFileDocMeta[] = [];
-      const unreadyDocuments: ConversationFileUnreadyMeta[] = [];
-      for (let i = 0; i < allDocs.length; i += 1) {
-        if (i > 0 && i % 500 === 0) {
-          await maybeYield();
-          if (abandoned()) return null;
-        }
-        const doc = allDocs[i];
-        if (!doc || !reach.documentIds.has(doc.id)) continue;
-        const folderId = folderMap?.get(doc.id) ?? doc.folderId;
-        const reason = unreadyReasonOf(doc);
-        if (reason !== null) {
-          unreadyDocuments.push({
-            id: doc.id,
-            name: doc.name,
-            kind: doc.kind,
-            folderId,
-            reason,
-          });
-          continue;
-        }
-        documents.push({
-          id: doc.id,
-          name: doc.name,
-          kind: doc.kind,
-          folderId,
-          contentHash: doc.contentHash,
-          contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}`,
-          size: 0,
-        });
-      }
-
-      const notes: ConversationFileNoteMeta[] = [];
-      const noteTexts = new Map<string, string>();
-      const allMinds = deps.minds();
-      for (let i = 0; i < allMinds.length; i += 1) {
-        if (i > 0 && i % 10 === 0) {
-          await maybeYield();
-          if (abandoned()) return null;
-        }
-        const mind = allMinds[i];
-        if (!mind || mind.id === mindId || !isListedMind(mind) || !reach.mindIds.has(mind.id)) {
-          continue;
-        }
-        const text = deps.readNoteText(mind.id, reach.documentIds);
-        noteTexts.set(mind.id, text);
-        notes.push({
-          id: mind.id,
-          title: mind.title || mind.autoTitle || "Untitled",
-          folderId: mind.folderId,
-          contentKey: `note:${mind.title}:${mind.autoTitle}:${text.length}:${targetHash(text)}`,
-          size: utf8BytesOf(text),
-        });
+      const inputs = await gatherConversationFiles(
+        deps,
+        pairingId,
+        mindId,
+        scope,
+        maybeYield,
+        abandoned,
+      );
+      if (!inputs) return null;
+      const { reach, folders, documents, unreadyDocuments, notes, noteTexts } = inputs;
+      const inputsKey = conversationFilesInputsKey(inputs, libraryDir);
+      const warmedNow = warmed.get(conversationId);
+      warmed.delete(conversationId);
+      const held = plans.get(conversationId);
+      if (
+        !warm &&
+        held &&
+        warmedNow?.inputsKey === inputsKey &&
+        warmedNow.generation === genAtStart &&
+        stillAllowed?.() !== false
+      ) {
+        return { libraryDir: held.libraryDir };
       }
 
       let plannedDir = libraryDir;
@@ -247,7 +188,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         }
         plans.set(conversationId, { plan, libraryDir: actualDir, roots });
         await deps.afterLayout?.(conversationId);
-        return stillAllowed?.() === false ? null : { libraryDir: actualDir };
+        if (stillAllowed?.() === false) return null;
+        if (warm) warmed.set(conversationId, { inputsKey, generation: genAtStart });
+        return { libraryDir: actualDir };
       }
       throw new Error("Mirrored library layout did not settle on a folder.");
     } catch (error) {
@@ -259,8 +202,45 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     }
   };
 
+  const prepare = async (
+    conversationId: string,
+    pairingId: string,
+    mindId: string,
+    scope?: SearchScope,
+    stillAllowed?: () => boolean,
+  ): Promise<{ libraryDir: string } | null> => {
+    await warming.get(conversationId)?.run;
+    return layOut(conversationId, pairingId, mindId, scope, stillAllowed, false);
+  };
+
+  /** Lays out ahead of a Send; a newer call for the same conversation takes over from an older one. */
+  const warm = (
+    conversationId: string,
+    pairingId: string,
+    mindId: string,
+    scope?: SearchScope,
+  ): Promise<unknown> => {
+    const token = {};
+    const current = () => warming.get(conversationId)?.token === token;
+    const run = (warming.get(conversationId)?.run ?? Promise.resolve())
+      .then(() =>
+        current() ? layOut(conversationId, pairingId, mindId, scope, current, true) : null,
+      )
+      .catch((error: unknown) => {
+        deps.log?.warn("agents.conversationFiles.typedLayoutFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      })
+      .finally(() => {
+        if (current()) warming.delete(conversationId);
+      });
+    warming.set(conversationId, { run, token });
+    return run;
+  };
+
   return {
     prepare,
+    warm,
 
     libraryDir(conversationId: string): string | null {
       return plans.get(conversationId)?.libraryDir ?? null;

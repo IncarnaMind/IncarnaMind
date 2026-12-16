@@ -1514,7 +1514,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const createConversation = (mindId: string, pairingId: string): ConversationRow => {
     const at = options.now();
     const row: ConversationRow = {
-      id: options.newId(),
+      id: typing.takeReserved(mindId, pairingId) ?? options.newId(),
       mind_id: mindId,
       pairing_id: pairingId,
       session_id: options.newId(),
@@ -1883,7 +1883,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         sessions.delete(id);
       }
       for (const id of deletedIds) await closeWarmLeases({ conversationId: id });
-      await filesCleanup.clearAndPurge(deletedIds, purged);
+      await typing.cleanup.clearAndPurge(deletedIds, purged);
       return deletedIds;
     } finally {
       const deletedSet = new Set(deletedIds);
@@ -5560,7 +5560,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     });
   };
 
-  const filesCleanup = convFiles.conversationFilesCleanup(db, options);
+  const typing = convFiles.createConversationFilesTyping(
+    db,
+    options,
+    convFiles.conversationFilesCleanup(db, options),
+    {
+      runsOn: async (mindId) =>
+        (await availableHostedCandidates(options.askable(mindId)))[0] ?? null,
+      latestConversationId,
+      busy: (id) => running.has(id) || preflighting.has(id) || held.has(id),
+    },
+  );
   return {
     ask,
     askNarrow: (input: NoteRequestInput, narrow: SingleSentenceCheckScope) =>
@@ -6421,7 +6431,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...pending.map((each) => each.ended),
       ]);
       await closeWarmLeases({ pairingId });
-      await filesCleanup.clearAfterStop(pairingId, stopOpts?.skipFilesClear);
+      await typing.cleanup.clearAfterStop(pairingId, stopOpts?.skipFilesClear);
     },
 
     /** Drops chosen, pending, and remembered mode picks for a pairing (e.g. custom program changed). */
@@ -6477,20 +6487,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
     },
 
-    /** The connections that have conversations kept, for the consent to be checked against. */
-    pairingsWithConversations(): string[] {
-      return db
-        .all<{ pairing_id: string }>(
-          "SELECT DISTINCT pairing_id FROM own_ai_conversations WHERE deleted_at IS NULL",
-        )
-        .map((row) => row.pairing_id);
-    },
+    pairingsWithConversations: typing.pairingsWithConversations,
+    typed: typing.typed,
 
     clearUsage(): void {
       for (const run of running.values()) run.live.clearUsage();
     },
 
-    ...filesCleanup,
+    ...typing.cleanup,
 
     invalidatePreflight,
   };

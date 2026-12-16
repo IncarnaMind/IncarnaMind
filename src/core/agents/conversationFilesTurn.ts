@@ -28,6 +28,7 @@ export {
   sentFilesHooks,
   sentFilesPromptOpts,
 } from "./conversationFilesSession";
+export { createConversationFilesTyping } from "./conversationFilesTyping";
 
 export interface MirroredTurnTarget {
   steps: NoteStep[];

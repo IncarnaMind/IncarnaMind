@@ -8,10 +8,14 @@ on:
       - src/core/agents/conversationFilesLayout.ts
       - src/core/agents/conversationFilesPlan.ts
       - src/core/agents/conversationFilesSync.ts
+      - src/core/agents/conversationFilesGather.ts
+      - src/core/agents/conversationFilesTyping.ts
       - src/main/conversationFiles*.ts
       - tests/main/conversationFilesWindowsPath.test.ts
       - tests/core/conversationFilesScale.test.ts
+      - tests/core/conversationFilesTypedScale.test.ts
       - tests/helpers/conversationFilesScale.ts
+      - tests/helpers/conversationFilesCore.ts
   workflow_dispatch:
 
 permissions:
@@ -37,8 +41,7 @@ jobs:
       - name: Run Windows path-length test
         run: npx --no-install vitest run tests/main/conversationFilesWindowsPath.test.ts
 
-  # A copy-on-write clone exists on macOS (APFS) and not on the runners' ext4 or NTFS, so the
-  # shared text store's clone and its fallback are each proven on the system that has it (#4392).
+  # A layout's time is mostly the file system's, so each system's numbers are its own (#4392).
   conversation-files-scale:
     name: Conversation files at scale (${{ matrix.os }})
     if: github.event.pull_request.draft != true
@@ -61,3 +64,12 @@ jobs:
         run: npm ci
       - name: Run the scale test
         run: npx --no-install vitest run tests/core/conversationFilesScale.test.ts --silent=false
+      - name: Run the typed-request scale test
+        run: npx --no-install vitest run tests/core/conversationFilesTypedScale.test.ts --silent=false
+      # A second conversation took 6.1 s with a 111 ms block on macOS once, against 1.2 s and 2.9 s
+      # elsewhere: run the 2,000-Document case twice more there before reading it as real (#4392).
+      - name: Run the 2,000-Document case again
+        if: matrix.os == 'macos-latest'
+        run: |
+          npx --no-install vitest run tests/core/conversationFilesScale.test.ts -t 2000 --silent=false
+          npx --no-install vitest run tests/core/conversationFilesScale.test.ts -t 2000 --silent=false

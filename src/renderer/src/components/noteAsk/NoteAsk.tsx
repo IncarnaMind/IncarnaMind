@@ -29,7 +29,6 @@ import {
   askInNote,
   caretOf,
   clearNoteAsk,
-  clearRestoredDraft,
   consumeRestoredDraft,
   firstWordsOf,
   focusNoteAsk,
@@ -78,6 +77,7 @@ import { NoteAskOtherNotes, NoteAskQueuedStub } from "./OtherNoteRunningLine";
 import { focusInPlace, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
 import { useNoteSelectionQuote } from "./useNoteSelectionQuote";
+import { useTypedLayout } from "./useTypedLayout";
 
 /**
  * The window's column, where it is drawn while it fits beside the tab groups, and whether it follows
@@ -170,6 +170,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       shownAsk: ask,
       thisNoteRunningAsk,
     });
+  const typed = useTypedLayout(mindId, footConversationId, seeded, pairingId, noteScope.scope);
   const working = footAsk?.state === "working";
   const going = isGoing(footAsk);
   // Read again as a conversation changes in ways no request's state shows.
@@ -547,9 +548,9 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
         if (footAsk?.mindId) useAppStore.getState().openMind(footAsk.mindId);
       }}
       words={words}
-      onWords={(typed) => {
-        clearRestoredDraft(mindId);
-        setNoteDraft(mindId, typed);
+      onWords={(next) => {
+        typed(next);
+        setNoteDraft(mindId, next);
         clearNoteAsk(footConversationId, mindId, pairingId);
       }}
       quote={activeQuote}

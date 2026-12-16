@@ -40,6 +40,8 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     scope?: SearchScope,
     stillAllowed?: () => boolean,
   ): Promise<{ libraryDir: string } | null>;
+  /** Lays out ahead of a Send the User is typing; `prepare` then waits for it (#4392). */
+  warm?(conversationId: string, pairingId: string, mindId: string): Promise<unknown>;
   libraryDir(conversationId: string): string | null;
   lookup(
     conversationId: string,
