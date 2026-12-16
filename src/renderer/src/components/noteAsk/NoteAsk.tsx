@@ -551,7 +551,6 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       words={words}
       onWords={(next) => {
         typed(next);
-        setNoteDraft(mindId, next);
         clearNoteAsk(footConversationId, mindId, pairingId);
       }}
       quote={activeQuote}

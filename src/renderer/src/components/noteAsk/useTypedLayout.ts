@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { SearchScope } from "../../../../core/api";
 import { core } from "../../core";
-import { useNoteColumns } from "../../noteConversations";
+import { setNoteDraft, useNoteColumns } from "../../noteConversations";
 import { clearRestoredDraft } from "../../ownAiInNote";
 
 /**
@@ -9,7 +9,7 @@ import { clearRestoredDraft } from "../../ownAiInNote";
  * files are laid out before Send (#4392): at the first character typed or pasted, not on open or
  * focus, and again when the scope chip changes while the request is being typed. Takes the
  * conversation and agent as the Send does; returns what the input calls with each change the User
- * makes, which also ends a draft restored into the box.
+ * makes, which keeps it as the Note's draft and ends a draft restored into the box.
  */
 export function useTypedLayout(
   mindId: string,
@@ -48,6 +48,7 @@ export function useTypedLayout(
 
   return (typed) => {
     clearRestoredDraft(mindId);
+    setNoteDraft(mindId, typed);
     if (typed.trim() !== "") tell.current();
   };
 }
