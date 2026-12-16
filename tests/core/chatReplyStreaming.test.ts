@@ -17,6 +17,7 @@ import { migrate, openDatabase } from "../../src/core/storage";
 import { replyBlocks } from "../../src/shared/replyBlocks";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
@@ -106,7 +107,7 @@ describe("Note conversation chat reply streaming through core", () => {
     await buildAgentShim();
   }, 60_000);
 
-  it("streams English and Simplified Chinese replies with verified-only Citations, zero raw handles, and identical final blocks", async () => {
+  it("streams English and Simplified Chinese replies with verified-only Citations, zero raw handles, and identical final blocks (switch off)", async () => {
     let language: "en" | "zh" = "en";
     const ticks = () => new Promise<void>((resolve) => setTimeout(resolve, 70));
 
@@ -161,7 +162,11 @@ describe("Note conversation chat reply streaming through core", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
 
     const sources = await createSourceFolder();
     const [enDoc, zhDoc] = await addAndProcess(core, [
@@ -255,80 +260,88 @@ describe("Note conversation chat reply streaming through core", () => {
     }
   }, 60_000);
 
-  it("holds back cut-off trailing handles on landing identically to live streaming", async () => {
-    let replyToReturn = "First sentence. [:1";
-    const ownAi: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      choosesModes: () => true,
-      async purge() {
-        return true;
-      },
-      async run(request) {
-        request.started?.();
-        request.progress?.({ kind: "said", text: replyToReturn });
-        await new Promise((r) => setTimeout(r, 80));
-        return { kind: "finished", reply: replyToReturn };
-      },
-    };
+  it.each([false, true])(
+    "holds back cut-off trailing handles on landing identically to live streaming (conversation files %s)",
+    async (files) => {
+      let replyToReturn = "First sentence. [:1";
+      const ownAi: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        choosesModes: () => true,
+        async purge() {
+          return true;
+        },
+        async run(request) {
+          request.started?.();
+          request.progress?.({ kind: "said", text: replyToReturn });
+          await new Promise((r) => setTimeout(r, 80));
+          return { kind: "finished", reply: replyToReturn };
+        },
+      };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
-    const folder = await core.createLibraryGroup({ name: "Cutoff", description: "" });
-    await core.setAgentsEnabled(true);
-    await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: [folder.id],
-      propose: true,
-    });
-    const mind = await core.createMind({ title: "Cutoff note", folderId: folder.id });
-    const client = await connectToMind(core, mind.id);
-    writeMind(client, [note("Working note.")]);
-    await client.settled();
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        await ownAiWithFiles(ownAi, files),
+        { modelSetUp: false },
+      );
+      const folder = await core.createLibraryGroup({ name: "Cutoff", description: "" });
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const mind = await core.createMind({ title: "Cutoff note", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [note("Working note.")]);
+      await client.settled();
 
-    for (const [raw, expected] of [
-      ["First sentence. [:1", "First sentence."],
-      ["First sentence. [cite", "First sentence."],
-      ["第一句内容。[:1", "第一句内容。"],
-      ["第一句内容。[cite", "第一句内容。"],
-      ["Use `[cite:deadbeef]` then [", "Use `[cite:deadbeef]` then ["],
-      ["```txt\n[cite:deadbeef]\n```\nLiteral [", "```txt\n[cite:deadbeef]\n```\nLiteral ["],
-    ] as const) {
-      replyToReturn = raw;
-      const events: NoteTurnEvent[] = [];
-      const stopListening = core.on("agents.noteTurn", (event) => events.push(event));
-      try {
-        const started = await core.askInNote({ mindId: mind.id, words: "Answer." });
-        expect(started.kind).toBe("started");
-        if (started.kind !== "started") throw new Error("Expected started");
+      for (const [raw, expected] of [
+        ["First sentence. [:1", "First sentence."],
+        ["First sentence. [cite", "First sentence."],
+        ["第一句内容。[:1", "第一句内容。"],
+        ["第一句内容。[cite", "第一句内容。"],
+        ["Use `[cite:deadbeef]` then [", "Use `[cite:deadbeef]` then ["],
+        ["```txt\n[cite:deadbeef]\n```\nLiteral [", "```txt\n[cite:deadbeef]\n```\nLiteral ["],
+      ] as const) {
+        replyToReturn = raw;
+        const events: NoteTurnEvent[] = [];
+        const stopListening = core.on("agents.noteTurn", (event) => events.push(event));
+        try {
+          const started = await core.askInNote({ mindId: mind.id, words: "Answer." });
+          expect(started.kind).toBe("started");
+          if (started.kind !== "started") throw new Error("Expected started");
 
-        await expect
-          .poll(() => events.find((e) => e.turnId === started.turnId && e.state === "landed"), {
-            timeout: 15_000,
-          })
-          .toBeDefined();
+          await expect
+            .poll(() => events.find((e) => e.turnId === started.turnId && e.state === "landed"), {
+              timeout: 15_000,
+            })
+            .toBeDefined();
 
-        const turnEvents = events.filter((e) => e.turnId === started.turnId);
-        const working = turnEvents.filter((e) => e.state === "working" && e.reply !== "");
-        const landed = turnEvents.find((e) => e.state === "landed");
-        expect(working.length).toBeGreaterThan(0);
-        if (!raw.endsWith("then [") && !raw.endsWith("Literal [")) {
-          for (const ev of working) {
-            expect(ev.reply).toBe(expected);
-            expect(ev.reply).not.toContain("[:");
+          const turnEvents = events.filter((e) => e.turnId === started.turnId);
+          const working = turnEvents.filter((e) => e.state === "working" && e.reply !== "");
+          const landed = turnEvents.find((e) => e.state === "landed");
+          expect(working.length).toBeGreaterThan(0);
+          if (!raw.endsWith("then [") && !raw.endsWith("Literal [")) {
+            for (const ev of working) {
+              expect(ev.reply).toBe(expected);
+              expect(ev.reply).not.toContain("[:");
+            }
           }
-        }
-        expect(landed?.reply).toBe(expected);
+          expect(landed?.reply).toBe(expected);
 
-        const stored = (await core.noteConversation(started.conversationId)).find(
-          (t) => t.id === started.turnId,
-        );
-        expect(stored?.reply).toBe(expected);
-      } finally {
-        stopListening();
+          const stored = (await core.noteConversation(started.conversationId)).find(
+            (t) => t.id === started.turnId,
+          );
+          expect(stored?.reply).toBe(expected);
+        } finally {
+          stopListening();
+        }
       }
-    }
-  }, 60_000);
+    },
+    60_000,
+  );
 
   it("flushes first visible reply text immediately even right after a tool update and fast finish", async () => {
     const ownAi: OwnAiRunner = {
@@ -385,7 +398,7 @@ describe("Note conversation chat reply streaming through core", () => {
     }
   }, 60_000);
 
-  it("re-verifies cached preview Citations when a Document leaves scope or changes content mid-turn", async () => {
+  it("re-verifies cached preview Citations when a Document leaves scope or changes content mid-turn (switch off)", async () => {
     const deferred = () => {
       let resolve: () => void = () => undefined;
       const promise = new Promise<void>((r) => {
@@ -436,7 +449,11 @@ describe("Note conversation chat reply streaming through core", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
     const sources = await createSourceFolder();
     const fileB = await writeSourceFile(
       sources,
@@ -559,7 +576,7 @@ describe("Note conversation chat reply streaming through core", () => {
     }
   }, 60_000);
 
-  it("uses one verification outcome for live and landed inline quotes that fail verification", async () => {
+  it("uses one verification outcome for live and landed inline quotes that fail verification (switch off)", async () => {
     const ownAi: OwnAiRunner = {
       installed: async () => true,
       status: async () => ({ kind: "ready" }),
@@ -584,7 +601,11 @@ describe("Note conversation chat reply streaming through core", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
     const sources = await createSourceFolder();
     const [enDoc] = await addAndProcess(core, [
       await writeSourceFile(
