@@ -14049,6 +14049,11 @@ export interface NoteTurn {
   workedMs?: number | null;
   /** True Document reading count and per-Document breakdown for this turn (#3977). */
   reading?: NoteTurnReading | null;
+  /**
+   * Its conversation reads the Library from files (#4392): the reply carries no Citation, yet one
+   * with words offers Check and Put it in the Note.
+   */
+  filesPath?: true;
   pairingId?: string;
   client?: AgentClientId;
   agent?: string;

@@ -87,14 +87,38 @@ export async function prepareTurnFiles(
 }
 
 export function sentFilesPromptOpts(
-  filesHooks: ConversationFilesTurnHooks | undefined,
+  readers: ExamplesLineReaders,
   conversationId: string,
   entry: SentFilesEntry,
+  pairingId: string,
+  mindId: string,
 ): ConversationFilesPromptOptions {
-  return {
-    libraryDir: entry.filesDir ?? filesHooks?.libraryDir(conversationId) ?? undefined,
-    filesUnavailable: entry.filesUnavailable,
-  };
+  const filesHooks = readers.conversationFiles;
+  return withExamplesLine(
+    {
+      libraryDir: entry.filesDir ?? filesHooks?.libraryDir(conversationId) ?? undefined,
+      filesUnavailable: entry.filesUnavailable,
+    },
+    readers,
+    pairingId,
+    mindId,
+  );
+}
+
+interface ExamplesLineReaders {
+  conversationFiles?: ConversationFilesTurnHooks;
+  examplesNotShared?(pairingId: string, mindId: string): string | null;
+}
+
+/** `opts` with the line about the built-in examples, where the Library comes as files (#4392). */
+export function withExamplesLine(
+  opts: ConversationFilesPromptOptions,
+  readers: ExamplesLineReaders,
+  pairingId: string,
+  mindId: string,
+): ConversationFilesPromptOptions {
+  const line = readers.conversationFiles ? readers.examplesNotShared?.(pairingId, mindId) : null;
+  return line ? { ...opts, examplesNotShared: line } : opts;
 }
 
 /** Holds per-run mirrored-file options (`libraryDir`, `filesUnavailable`) and prepares before turns. */

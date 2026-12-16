@@ -2895,6 +2895,59 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(card?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
   });
 
+  // protects=on the conversation-files path, where no reply carries a Citation, a landed reply with words offers Check and Put it in the note in English and Chinese, one line with nothing to check shows the Note's nothing-to-check words, a reply that changed the Note offers neither, and with the switch off an uncited reply still offers neither (#4392); fails_when=a files-path reply needs a Citation for its controls, or the switch-off rule changes
+  test.each([
+    { language: "en", check: "Check", put: "Put it in the note", nothing: "Nothing to check yet" },
+    { language: "zh-CN", check: "核对", put: "放入笔记", nothing: "还没有可核对的内容" },
+  ] as const)(
+    "offers Check and Put it in the note on an uncited reply on the conversation-files path, in $language",
+    async (want) => {
+      setLanguage(want.language);
+      const facts = "The ferry carried 212,000 passengers in 2025. The second ramp opens in 2029.";
+      const controls = () => ({
+        check: container.querySelector('[data-testid="reply-check"]'),
+        put: container.querySelector('[data-testid="note-column-put-in-note"]'),
+      });
+
+      await renderTurns([
+        makeTurn(`turn-files-${want.language}`, {
+          outcome: "landed",
+          reply: facts,
+          filesPath: true,
+        }),
+      ]);
+      expect(controls().check?.textContent).toBe(want.check);
+      expect(controls().put?.textContent).toBe(want.put);
+
+      await renderTurns([
+        makeTurn(`turn-files-short-${want.language}`, {
+          outcome: "landed",
+          reply: "Hello!",
+          filesPath: true,
+        }),
+      ]);
+      expect(controls().put?.textContent).toBe(want.put);
+      const nothing = controls().check?.querySelector("button");
+      expect(nothing?.getAttribute("title")).toBe(want.nothing);
+      expect(nothing?.hasAttribute("disabled")).toBe(true);
+
+      await renderTurns([
+        makeTurn(`turn-files-changed-${want.language}`, {
+          outcome: "landed",
+          reply: facts,
+          filesPath: true,
+          changedCount: 2,
+        }),
+      ]);
+      expect(controls()).toEqual({ check: null, put: null });
+
+      await renderTurns([
+        makeTurn(`turn-old-${want.language}`, { outcome: "landed", reply: facts }),
+      ]);
+      expect(controls()).toEqual({ check: null, put: null });
+    },
+  );
+
   // protects=Check and Put it in the note stay visible on a cited reply when its Note card has zero landed and zero waiting count (restored draft or migration-177 name-and-Open card), and hide only when a card changed or left changes waiting in a Note; fails_when=canCheckReply hides Check and Put it in the note whenever any Note card is shown
   test("keeps Check and Put it in the note on a cited reply with a zero-change or migration-177 card", async () => {
     const cited: NoteTurn["citations"] = [

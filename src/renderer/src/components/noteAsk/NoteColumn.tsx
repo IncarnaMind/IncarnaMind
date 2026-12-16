@@ -584,7 +584,8 @@ function Turn({
     (state === "stopped" && displayReply !== "") ||
     (state === "failed" && displayReply !== "" && problem !== "read-only");
   const hasReplyActions = changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
-  const canCheckReply = finished && displayCitations.length > 0 && hasReplyActions;
+  const checksReply = displayCitations.length > 0 || turn.filesPath === true;
+  const canCheckReply = finished && checksReply && hasReplyActions;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
@@ -593,6 +594,7 @@ function Turn({
       reply={displayReply}
       citations={displayCitations}
       checkDoc={turn.checkDoc}
+      {...(turn.filesPath && { filesPath: true })}
       place="reply"
     />
   ) : null;
@@ -741,7 +743,7 @@ function Turn({
           {state === "working" && (
             <div
               aria-hidden="true"
-              data-has-actions={displayCitations.length > 0 && hasReplyActions ? "" : undefined}
+              data-has-actions={checksReply && hasReplyActions ? "" : undefined}
               className="note-column-reply-foot"
             />
           )}
