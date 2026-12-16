@@ -12,17 +12,18 @@ import {
   CITATION_NODE,
   type CitationAttributes,
   CLAIM_CHECK_MARK,
+  MAX_ASKED_SENTENCES,
 } from "../../core/api";
 import { canShowPassage, evaluateSentenceMarkWall } from "../../core/checkRecord/wallGate";
 import { readClaimCheck } from "../../shared/claimChecks";
-import { fixRequestWords } from "../../shared/fixRequest";
+import { fixRequestWords, webSearchRequestWords } from "../../shared/fixRequest";
 import { askAgent, askFirstAgent } from "./askYourAi";
 import { mindTextLanguageOf } from "./citationFormatting";
 import { core } from "./core";
 import { citationsOf } from "./editor/alreadyCited";
 import { shownClaims } from "./editor/claimChecks";
 import { checksHandedFile } from "./handedFiles";
-import { translateNow } from "./i18n";
+import { languageNow } from "./i18n";
 import {
   askInNote,
   backgroundAgentNow,
@@ -197,6 +198,21 @@ export function gateFixQuotes(
   });
 }
 
+export type FixAllPath = "conversation" | "link";
+
+/** Decides whether Fix all runs in the Note's conversation or by link; shared by count and send (#822). */
+export const fixAllPath = (noteAskShown: boolean, handedFile: boolean): FixAllPath =>
+  noteAskShown && !handedFile ? "conversation" : "link";
+
+/** The sentence limit Fix all sends on `path`: uncapped in a Note conversation, `MAX_ASKED_SENTENCES` by link (#822). */
+export const fixAllLimit = (path: FixAllPath): number | null =>
+  path === "conversation" ? null : MAX_ASKED_SENTENCES;
+
+const fixAllSentencesFor = <T>(sentences: readonly T[], path: FixAllPath): T[] => {
+  const limit = fixAllLimit(path);
+  return limit === null ? [...sentences] : sentences.slice(0, limit);
+};
+
 /** Asks the User's own AI to fix `sentences` of the Note shown in `state`. Whether it went. */
 export function askToFix(
   agent: AgentPairing,
@@ -205,10 +221,12 @@ export function askToFix(
   sentences: AskedSentence[],
 ): Promise<boolean> {
   // A Note that checks a handed-over file is fixed in that file, which only its own request names.
-  const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
-  const target = inNote ? (backgroundAgentNow(mindId) ?? agent) : agent;
+  const path = fixAllPath(noteAskShownNow(mindId), checksHandedFile(mindId));
+  const target = path === "conversation" ? (backgroundAgentNow(mindId) ?? agent) : agent;
   const gated = gateFixQuotes(mindId, state, sentences, target);
-  if (!inNote) return askAgent(agent, mindId, { kind: "fix", sentences: gated });
+  if (path === "link") {
+    return askAgent(agent, mindId, { kind: "fix", sentences: fixAllSentencesFor(gated, "link") });
+  }
   const language = mindTextLanguageOf(state);
   const asked: NoteAsked = {
     words: fixRequestWords(gated, language),
@@ -229,12 +247,15 @@ export function askToFix(
       ],
     },
   }));
-  return sendInNote(mindId, asked, () =>
-    askAgent(agent, mindId, {
-      kind: "fix",
-      sentences: gateFixQuotes(mindId, state, sentences, agent),
-    }),
-  );
+  return sendInNote(mindId, asked, () => {
+    const linkGated = gateFixQuotes(mindId, state, sentences, agent);
+    const capped = fixAllSentencesFor(linkGated, "link");
+    return linkGated.length > capped.length
+      ? askAgent(agent, mindId, { kind: "fix", sentences: capped }, undefined, {
+          fixTotal: linkGated.length,
+        })
+      : askAgent(agent, mindId, { kind: "fix", sentences: capped });
+  });
 }
 
 /**
@@ -242,13 +263,20 @@ export function askToFix(
  * ticked/hosted AI can read this Note, otherwise through `askFirstAgent` (#3612, #4275).
  */
 export async function searchWebWithOwnAi(mindId: string, sentence: string): Promise<void> {
-  const text = translateNow("claim.webQuestion", { sentence });
+  const language = languageNow();
+  const text = webSearchRequestWords(sentence, language);
   const raw = typeof core.listNoteAgents === "function" ? await core.listNoteAgents(mindId) : [];
   const hosted = Array.isArray(raw) ? raw : [];
   if (hosted.length > 0) {
     const went = await sendInNote(
       mindId,
-      { words: text, quote: "", selection: null, caret: "" },
+      {
+        words: text,
+        quote: "",
+        selection: null,
+        caret: "",
+        composed: { kind: "web-search", sentence, language },
+      },
       async () =>
         (await askFirstAgent(mindId, { kind: "question", text }, { reportNone: true })) === "asked",
     );

@@ -115,6 +115,7 @@ vi.mock("../../src/renderer/src/core", () => ({
 vi.mock("../../src/renderer/src/i18n", () => ({
   useT: () => translate.bind(null, actions.language),
   useLanguage: () => actions.language,
+  languageNow: () => actions.language,
   useGap: () => () => " · ",
   translateNow: (key: Parameters<typeof translate>[1]) => translate(actions.language, key),
 }));

@@ -2,7 +2,6 @@ import type { AskedSentence } from "../core/api";
 import type { Language } from "../core/language";
 import { translate } from "./i18n";
 import { quotedName } from "./naming";
-import { MAX_NOTE_ASK_CHARS } from "./noteAsk";
 
 /** What a fix asks, in the words the User would type: the sentence, what the check found, the quote. */
 export function fixRequestWords(sentences: readonly AskedSentence[], language: Language): string {
@@ -23,21 +22,12 @@ export function fixRequestWords(sentences: readonly AskedSentence[], language: L
   });
 }
 
-const sliceWholeChars = (text: string, maxUnits: number): string => {
-  if (maxUnits <= 0) return "";
-  if (text.length <= maxUnits) return text;
-  let end = maxUnits;
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return text.slice(0, end);
-};
+/** What Search the web asks of the User's own AI, sent whole (#822). */
+export function webSearchRequestWords(sentence: string, language: Language): string {
+  return translate(language, "claim.webQuestion", { sentence });
+}
 
-const clipTo = (text: string, max: number): string =>
-  max <= 1 || text.length <= max
-    ? sliceWholeChars(text, max)
-    : `${sliceWholeChars(text, max - 1)}…`;
-
-/** What Update the sentence asks of the User's own AI when a cited Document changed (#4285). */
+/** What Update the sentence asks of the User's own AI when a cited Document changed (#4285, #822). */
 export function updateCitationRequestWords(
   {
     sentence,
@@ -47,28 +37,14 @@ export function updateCitationRequestWords(
   language: Language,
 ): string {
   const quote = newQuote?.trim() ?? "";
-  const render = (s: string, q: string) =>
-    q !== ""
-      ? translate(language, "agents.ask.inNote.updateCitation", {
-          document: quotedName(documentName),
-          sentence: quotedName(s),
-          quote: quotedName(q),
-        })
-      : translate(language, "agents.ask.inNote.updateCitation.noQuote", {
-          document: quotedName(documentName),
-          sentence: quotedName(s),
-        });
-  const full = render(sentence, quote);
-  if (full.length <= MAX_NOTE_ASK_CHARS) return full;
-  if (quote === "") {
-    const overhead = render("x", "").length - 1;
-    const budget = Math.max(40, MAX_NOTE_ASK_CHARS - overhead);
-    return render(clipTo(sentence, budget), "");
-  }
-  const overhead = render("x", "x").length - 2;
-  const budget = Math.max(40, MAX_NOTE_ASK_CHARS - overhead);
-  const half = Math.floor(budget / 2);
-  const sentenceMax = Math.max(half, budget - Math.min(quote.length, half));
-  const quoteMax = Math.max(20, budget - Math.min(sentence.length, sentenceMax));
-  return render(clipTo(sentence, sentenceMax), clipTo(quote, quoteMax));
+  return quote !== ""
+    ? translate(language, "agents.ask.inNote.updateCitation", {
+        document: quotedName(documentName),
+        sentence: quotedName(sentence),
+        quote: quotedName(quote),
+      })
+    : translate(language, "agents.ask.inNote.updateCitation.noQuote", {
+        document: quotedName(documentName),
+        sentence: quotedName(sentence),
+      });
 }
