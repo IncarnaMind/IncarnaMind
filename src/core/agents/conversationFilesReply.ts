@@ -40,7 +40,7 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     mindId: string,
     scope?: SearchScope,
     stillAllowed?: () => boolean,
-  ): Promise<{ libraryDir: string } | null>;
+  ): Promise<{ libraryDir: string; documentCount?: number } | null>;
   libraryDir(conversationId: string): string | null;
   lookup(
     conversationId: string,
