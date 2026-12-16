@@ -35,8 +35,8 @@ import {
   useNoteTrails,
   withoutCitations,
 } from "../../ownAiInNote";
-import { putReplyInNote } from "../../putReplyInNote";
 import { isUnsentRowProblem } from "../../ownAiTurnApply";
+import { putReplyInNote } from "../../putReplyInNote";
 import { useAppStore } from "../../store";
 import {
   AskArrowIcon,
@@ -829,7 +829,8 @@ function Turn({
               // biome-ignore lint/suspicious/noArrayIndexKey: what was asked never reorders
               <li key={index} className="note-column-step-item">
                 <OwnStepText action={action} by="closed" className="note-column-step" />
-                {index === turn.closed.length - 1 && turn.quote === "" && (
+                {index === turn.closed.length - 1 &&
+                  (turn.quote === "" || turn.composed?.kind === "card-followup") && (
                   <button
                     type="button"
                     data-testid="own-ask-again"

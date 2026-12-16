@@ -527,7 +527,9 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     />
   ) : null;
   const shownLine =
-    shownOpen && !isPreflightFailure && !(effectiveAsk?.state === "failed" && effectiveAsk.turnId === null)
+    shownOpen &&
+    !isPreflightFailure &&
+    !(effectiveAsk?.state === "failed" && effectiveAsk.turnId === null)
       ? null
       : line;
   const input = (

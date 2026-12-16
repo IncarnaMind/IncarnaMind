@@ -2085,20 +2085,25 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const turnId = options.newId();
       const at = options.now();
       const noteTitle = options.titleOf(mindId);
-      insertTurn(
-        turnId,
-        conversation.id,
-        mindId,
-        noteTitle,
-        requestFor(targetPairing, mindId, quote, caret, {
-          isMeetingNotes: noteAskPurpose.isMeetingNotesPurpose(purpose),
-          meetingTemplate,
+      insertTurnRow(
+        db,
+        {
+          id: turnId,
           conversationId: conversation.id,
-        }),
-        quote,
-        purposeJson,
-        "working",
-        at,
+          mindId,
+          mindTitle: noteTitle,
+          request: requestFor(targetPairing, mindId, quote, caret, {
+            isMeetingNotes: noteAskPurpose.isMeetingNotesPurpose(purpose),
+            meetingTemplate,
+            conversationId: conversation.id,
+          }),
+          selection: quote,
+          purposeJson,
+          requestPayloadJson,
+          outcome: "working",
+          at,
+        },
+        touchNote,
       );
       const asker = askedIn();
       if (asker !== null) askers.set(turnId, asker);
@@ -5105,17 +5110,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             client: options.agentClient?.(pairing.id) ?? client,
             turnId,
             prepare: () => promptForTurn(resume, false),
-            onRefused: () => {
+            onRefused: (problem) => {
+              const refused = current;
               current = null;
               askers.delete(turnId);
               windowless.delete(turnId);
               options.changed?.(conversation.id);
+              if (refused) tell(event(refused, { state: "failed", problem }));
             },
           })
         : null;
       if (initialPrompt && !initialPrompt.ok) {
         stopToolsWatch?.();
-        return { kind: "failed" as const, reason: "other" as const, handOnQueued: true as const };
+        return {
+          kind: "failed" as const,
+          reason: "other" as const,
+          ...(initialPrompt.kept && { handOnQueued: true as const }),
+        };
       }
       return options.runner
         ? options.runner
@@ -5265,7 +5276,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           !lost &&
           (current?.written ?? "") === "" &&
           (!current || changedNothing(current)) &&
-          end.reason === "other"
+          end.reason === "other" &&
+          !end.handOnQueued
         ) {
           modelWasUnverified = false;
           const prevModel = turn.model;
@@ -5983,7 +5995,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           conversationId,
         };
         const wordsNow = message.fix
-          ? syncFixRequest(turnId, message.words, message.fix, message.pairing, message.mindId, true, hostCtx)
+          ? syncFixRequest(
+              turnId,
+              message.words,
+              message.fix,
+              message.pairing,
+              message.mindId,
+              true,
+              hostCtx,
+            )
           : formatOrCheckTurn(message.pairing, message.mindId, message.words, undefined, hostCtx);
         message.words = wordsNow;
         unhold(conversationId, turnId);

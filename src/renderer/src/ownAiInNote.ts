@@ -1295,7 +1295,10 @@ export async function askAgainInNote(
 const resending = new Set<string>();
 
 /** Fields stored on a `NoteTurn` that describe how its request was asked (#4267, #822). */
-export type StoredTurnAsk = Pick<NoteTurn, "request" | "quote" | "purpose" | "fix" | "composed" | "fixAsk">;
+export type StoredTurnAsk = Pick<
+  NoteTurn,
+  "request" | "quote" | "purpose" | "fix" | "composed" | "fixAsk"
+>;
 
 /**
  * Rebuilds a `NoteAsked` from a stored turn, keeping every stored ask field (`request`, `quote`,
@@ -1309,7 +1312,8 @@ export function askedFromTurn(
   options?: { allowQuoted?: "clear" | "keep" },
 ): NoteAsked | null {
   if (!turn || turn.request === "") return null;
-  if (!options?.allowQuoted && turn.quote !== "" && turn.composed?.kind !== "card-followup") return null;
+  if (!options?.allowQuoted && turn.quote !== "" && turn.composed?.kind !== "card-followup")
+    return null;
   return {
     words: turn.request,
     quote: options?.allowQuoted === "keep" ? turn.quote : "",

@@ -304,7 +304,7 @@ export const isUnsentRowProblem = (problem: NoteTurnProblem | null | undefined):
 
 /** Latest unsent turn with a problem that belongs on the input pill (excludes open-column row problems). */
 export function storedPreflightTurnOf(
-  turns: readonly NoteTurn[] | undefined,
+  turns: readonly NoteTurn[] | null | undefined,
   storedRanAt: number,
   shownOpen: boolean,
 ): NoteTurn | undefined {

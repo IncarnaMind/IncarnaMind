@@ -689,7 +689,6 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
 
     const warnings: string[] = [];
     const logger: Logger = {
-      debug: () => undefined,
       info: () => undefined,
       warn: (msg) => warnings.push(msg),
       error: () => undefined,

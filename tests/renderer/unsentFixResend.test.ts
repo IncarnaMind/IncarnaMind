@@ -37,10 +37,10 @@ const bridge = {
     if (bridge.askError) throw bridge.askError;
     return bridge.askResult;
   },
-  linkAskCalls: [] as unknown[],
-  askAgent: async (...args: unknown[]) => {
-    bridge.linkAskCalls.push(args);
-    return { line: "Fix", requestId: "req-1", target: "copy" };
+  linkAskCalls: [] as { pairingId: string; mindId: string | null; ask: unknown }[],
+  askAgent: async (input: { pairingId: string; mindId: string | null; ask: unknown }) => {
+    bridge.linkAskCalls.push(input);
+    return { kind: "opened" as const };
   },
   discarded: [] as [string, string][],
   discardInNote: async (conversationId: string, turnId: string) => {
@@ -189,7 +189,7 @@ describe("Resending stored Fix and composed turns in renderer (#822)", () => {
       fixAsk: true,
     });
     expect(bridge.linkAskCalls).toHaveLength(1);
-    const linkAsk = (bridge.linkAskCalls[0] as unknown[])[2] as {
+    const linkAsk = bridge.linkAskCalls[0].ask as {
       kind: string;
       sentences?: unknown[];
     };

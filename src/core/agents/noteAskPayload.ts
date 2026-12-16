@@ -28,7 +28,9 @@ export function buildRequestPayload(input: {
   };
 }
 
-export function serializeRequestPayload(payload: NoteTurnRequestPayload | undefined): string | null {
+export function serializeRequestPayload(
+  payload: NoteTurnRequestPayload | undefined,
+): string | null {
   return payload ? JSON.stringify(payload) : null;
 }
 
@@ -38,7 +40,8 @@ function validatePayloadRecord(
 ): NoteTurnRequestPayload | undefined {
   if (!isRecord(value)) throw new InvalidInputError({ key: "error.agent.askRequest" });
   const fix = parseFixRequest(value.fix);
-  const composed = fix !== null ? null : (parseComposedRequest(value.composed, maxTypedWords)?.composed ?? null);
+  const composed =
+    fix !== null ? null : (parseComposedRequest(value.composed, maxTypedWords)?.composed ?? null);
   if (value.fixAsk !== undefined && typeof value.fixAsk !== "boolean") {
     throw new InvalidInputError({ key: "error.agent.askRequest" });
   }
@@ -152,7 +155,7 @@ export function prepareOrRefuseQueuedTurn(deps: {
   client?: AgentClientId;
   turnId: string;
   prepare(): string;
-  onRefused(): void;
+  onRefused(problem: NoteTurnProblem): void;
 }): { ok: true; words: string } | { ok: false; kept: boolean } {
   try {
     return { ok: true, words: deps.prepare() };
@@ -166,7 +169,7 @@ export function prepareOrRefuseQueuedTurn(deps: {
       ...(deps.client && { client: deps.client }),
       now: deps.now(),
     });
-    if (kept) deps.onRefused();
+    if (kept) deps.onRefused(problem);
     return { ok: false, kept };
   }
 }
