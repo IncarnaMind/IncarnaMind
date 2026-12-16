@@ -459,6 +459,8 @@ export async function runMeetingTemplates(options: {
   model?: string;
   mode?: LiveConversationMode;
   timeoutMs: number;
+  /** The conversation's files on (#4392): notes then carry no Citations until a Check. */
+  conversationFiles?: boolean;
 }): Promise<MeetingTemplatesReport> {
   const { host, programId, programTitle, hostKind, dryRun, runDataDir, wireOut, timeoutMs } =
     options;
@@ -637,7 +639,9 @@ export async function runMeetingTemplates(options: {
           hasUserPicture: false,
           hasUserCodeBlock: false,
         };
-    if (inspected.citations === 0) errors.push("No citations written into the Note.");
+    if (inspected.citations === 0 && !options.conversationFiles) {
+      errors.push("No citations written into the Note.");
+    }
 
     if (spec.id === "no-template" && snapshot) {
       case1Snapshot = snapshot;

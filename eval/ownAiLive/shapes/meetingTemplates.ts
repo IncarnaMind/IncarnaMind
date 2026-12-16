@@ -1,7 +1,31 @@
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DryRunExtractedHandle, LiveShape } from "../shapeRegistry";
 
 const RECORDED_MEETING_RE = /This note is for a recorded meeting\./;
+
+/** A Transcript's lines as the files path gives them (#4392): no sentence handles, so no token. */
+function plainLines(text: string): DryRunExtractedHandle[] {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/^\[[^\]]*\]\s*/, "").trim())
+    .filter((line) => line !== "" && !line.startsWith("#"))
+    .map((line) => ({ token: "", text: line, document: "", documentId: "", passageText: line }));
+}
+
+/** The meeting's Transcript file in the conversation's `library/`, found by its name in the request. */
+function laidOutTranscript(cwd: string, promptText: string): string | null {
+  const name = promptText.match(/Its Transcript is “([^”]+)”/)?.[1];
+  const index = join(cwd, "library", "INDEX.txt");
+  if (!name || !existsSync(index)) return null;
+  const listed = readFileSync(index, "utf8")
+    .split("\n")
+    .find((line) => line.includes(` | ${name} | `));
+  const rel = listed?.match(/^- ([^|]+?) \| /)?.[1];
+  if (!rel) return null;
+  const path = join(cwd, rel.startsWith("library/") ? rel : join("library", rel));
+  return existsSync(path) ? readFileSync(path, "utf8") : null;
+}
 /** The most sentences the stand-in writes into notes, taken evenly from the whole Transcript. */
 const MOST_NOTE_LINES = 24;
 
@@ -50,6 +74,7 @@ export const shape: LiveShape = {
         ...(ctx.mode && { mode: ctx.mode }),
         ...(ctx.model && { model: ctx.model }),
         timeoutMs: ctx.timeoutMs,
+        ...(ctx.conversationFiles && { conversationFiles: true }),
       });
       return {
         markdown: renderMeetingTemplatesMarkdown(report),
@@ -82,6 +107,8 @@ export const shape: LiveShape = {
           // fall through to read_passages
         }
       }
+      const laidOut = passages ? null : laidOutTranscript(session.cwd, promptText);
+      if (laidOut !== null) passages = [{ text: laidOut }];
       if (!passages && documentId) {
         passages = [];
         let from: unknown = null;
@@ -98,7 +125,12 @@ export const shape: LiveShape = {
       if (passages) {
         const seenQuotes = new Set<string>();
         const found: DryRunExtractedHandle[] = [];
-        for (const h of helpers.extractHandles(passages)) {
+        const withHandles = helpers.extractHandles(passages);
+        const given =
+          withHandles.length > 0
+            ? withHandles
+            : plainLines(passages.map((each) => String(each.text ?? "")).join("\n"));
+        for (const h of given) {
           const key = String(h.text ?? "")
             .replace(/\s+/g, " ")
             .replace(/[.!?。！？]+$/u, "")
@@ -139,18 +171,18 @@ export const shape: LiveShape = {
           lines.push(`## ${active[s]}`, "");
           for (const h of buckets[s] ?? []) {
             const clean = h.text.replace(/[.!?。！？]+$/u, "").trim();
-            lines.push(`- ${clean} ${h.token}.`);
+            lines.push(`- ${clean}${h.token ? ` ${h.token}` : ""}.`);
           }
         }
       } else {
         lines.push("## Meeting notes", "");
         for (const h of handles) {
           const clean = h.text.replace(/[.!?。！？]+$/u, "").trim();
-          lines.push(`- ${clean} ${h.token}.`);
+          lines.push(`- ${clean}${h.token ? ` ${h.token}` : ""}.`);
         }
       }
       const noteEmpty =
-        /^This note is empty(?: except for its title)? \(if writing into it, call propose_changes with ¶0\+ directly/m.test(
+        /^This note is empty(?: except for its title)? \(if writing into it, call (?:start_writing or )?propose_changes with ¶0\+ directly/m.test(
           promptText,
         );
       const readNote = noteEmpty

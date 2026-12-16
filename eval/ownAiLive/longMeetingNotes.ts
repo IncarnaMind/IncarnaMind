@@ -48,7 +48,7 @@ export interface LongMeetingFact {
   third: number;
   /** The notes say it, in its own words. */
   mentioned: boolean;
-  /** A Citation in the notes quotes its line. */
+  /** A Citation in the notes quotes its line; on the conversation-files path, the notes do. */
   cited: boolean;
 }
 
@@ -70,7 +70,7 @@ export interface LongMeetingRun {
   toolResultsSeen: number;
   toolResultsCut: number;
   citations: number;
-  /** Citations of the Transcript by the third of it their quote is from. */
+  /** Citations of the Transcript (lines quoted, on the conversation-files path) by third. */
   citationsByThird: [number, number, number];
   /** Citations whose quote matches no single third. */
   unplacedCitations: number;
@@ -96,6 +96,15 @@ const normalized = (text: string) =>
     .replace(/\s+/g, " ")
     .replace(/^["“”'‘’\s]+|["“”'‘’.!?。！？\s]+$/gu, "")
     .toLowerCase();
+
+/**
+ * On the conversation-files path a note carries no Citations (its Check makes them), so the
+ * Transcript's lines the notes quote stand in for them (#4392).
+ */
+function quotedLines(noteText: string, transcript: LongMeetingTranscript): number[][] {
+  const text = normalized(noteText);
+  return transcript.lines.flatMap((line, index) => (text.includes(normalized(line)) ? [[index]] : []));
+}
 
 /** Where each Citation of the Transcript in the Note quotes from, by line. */
 function citedLines(
@@ -147,6 +156,7 @@ export async function runLongMeetingNotes(options: {
   model?: string;
   mode?: LiveConversationMode;
   timeoutMs: number;
+  conversationFiles?: boolean;
 }): Promise<LongMeetingNotesReport> {
   const { programId } = options;
   const startedAt = new Date().toISOString();
@@ -184,6 +194,7 @@ async function runOneLength(options: {
   model?: string;
   mode?: LiveConversationMode;
   timeoutMs: number;
+  conversationFiles?: boolean;
 }): Promise<{ run: LongMeetingRun; model: string | null }> {
   const { host, runDataDir, minutes, programId, wireOut, timeoutMs } = options;
   if (!host.seedStoppedMeeting) {
@@ -239,7 +250,11 @@ async function runOneLength(options: {
     snapshot = await host.readMindSnapshot(seeded.mindId);
   }
   const noteText = snapshot ? inspectTemplateNote(snapshot).allText.toLowerCase() : "";
-  const placed = snapshot ? citedLines(snapshot, seeded.transcriptDocumentId, transcript) : [];
+  const placed = !snapshot
+    ? []
+    : options.conversationFiles
+      ? quotedLines(noteText, transcript)
+      : citedLines(snapshot, seeded.transcriptDocumentId, transcript);
   const thirdOf = (index: number) => Math.min(2, Math.floor((index * 3) / transcript.lines.length));
   const citationsByThird: [number, number, number] = [0, 0, 0];
   let unplacedCitations = 0;
@@ -249,7 +264,13 @@ async function runOneLength(options: {
     if (thirds.size === 1 && only !== undefined) citationsByThird[only as 0 | 1 | 2] += 1;
     else unplacedCitations += 1;
   }
-  if (placed.length === 0) errors.push("No Citations of the Transcript written into the Note.");
+  if (placed.length === 0) {
+    errors.push(
+      options.conversationFiles
+        ? "No line of the Transcript quoted in the Note."
+        : "No Citations of the Transcript written into the Note.",
+    );
+  }
 
   const allWire = await readJsonl<RawWireEntry>(wireOut);
   const turnWire = allWire.slice(wireStartIdx);

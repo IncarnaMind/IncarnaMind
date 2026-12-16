@@ -21,7 +21,11 @@ afterEach(async () => {
   }
 });
 
-async function runDryProfile(program: "claude-code" | "antigravity", minutes?: string) {
+async function runDryProfile(
+  program: "claude-code" | "antigravity",
+  minutes?: string,
+  files = false,
+) {
   const dir = await mkdtemp(join(tmpdir(), `long-meeting-eval-${program}-`));
   createdDirs.push(dir);
   const outMd = join(dir, "report.md");
@@ -39,6 +43,7 @@ async function runDryProfile(program: "claude-code" | "antigravity", minutes?: s
       "--dry-run",
       "--out",
       outMd,
+      ...(files ? ["--conversation-files"] : []),
     ],
     {
       cwd: REPO_ROOT,
@@ -145,8 +150,11 @@ describe("a tool result that came back cut (#4341)", () => {
 });
 
 describe("eval:live:profile --shapes long-meeting-notes (#4341)", () => {
-  test("writes notes on 10-, 30- and 60-minute meetings with the Claude Code stand-in, no network", async () => {
-    const { status, output, report, markdown } = await runDryProfile("claude-code");
+  test.each([
+    false,
+    true,
+  ])("writes notes on 10-, 30- and 60-minute meetings with the Claude Code stand-in, no network (conversation files: %s)", async (files) => {
+    const { status, output, report, markdown } = await runDryProfile("claude-code", undefined, files);
     expect(status, output).toBe(0);
     expect(report.dryRun).toBe(true);
     expect(report.runs.map((run) => run.minutes)).toEqual([10, 30, 60]);
@@ -167,8 +175,11 @@ describe("eval:live:profile --shapes long-meeting-notes (#4341)", () => {
     expect(markdown).toContain("| 60 min | 386 / 8689 |");
   }, 300_000);
 
-  test("puts each Transcript in Antigravity's request, the 60-minute one under 120,000 bytes", async () => {
-    const { status, output, report } = await runDryProfile("antigravity");
+  test.each([
+    false,
+    true,
+  ])("puts each Transcript in Antigravity's request, the 60-minute one under 120,000 bytes (conversation files: %s)", async (files) => {
+    const { status, output, report } = await runDryProfile("antigravity", undefined, files);
     expect(status, output).toBe(0);
     for (const run of report.runs) {
       expect(run.errors).toEqual([]);
@@ -180,8 +191,11 @@ describe("eval:live:profile --shapes long-meeting-notes (#4341)", () => {
     expect(report.runs[2]?.preloadedBytes).toBeLessThanOrEqual(120_000);
   }, 300_000);
 
-  test("runs a length asked twice in folders of its own, a one-minute meeting with its three facts", async () => {
-    const { status, output, report } = await runDryProfile("claude-code", "1,1");
+  test.each([
+    false,
+    true,
+  ])("runs a length asked twice in folders of its own, a one-minute meeting with its three facts (conversation files: %s)", async (files) => {
+    const { status, output, report } = await runDryProfile("claude-code", "1,1", files);
     expect(status, output).toBe(0);
     expect(report.runs.map((run) => run.minutes)).toEqual([1, 1]);
     for (const run of report.runs) {
