@@ -35,7 +35,7 @@ import {
   useNoteTrails,
   withoutCitations,
 } from "../../ownAiInNote";
-import { isUnsentRowProblem } from "../../ownAiTurnApply";
+import { isUnsentRowProblem } from "../../ownAiTurnRestore";
 import { putReplyInNote } from "../../putReplyInNote";
 import { useAppStore } from "../../store";
 import {

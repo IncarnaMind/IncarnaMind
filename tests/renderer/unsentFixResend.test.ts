@@ -13,7 +13,7 @@ import type {
   NoteFixRequest,
   NoteRequestInput,
   NoteTurn,
-  NoteTurnRequestPayload,
+  NoteTurnRestoreInput,
 } from "../../src/core/api";
 import { InvalidInputError } from "../../src/core/errors";
 import { translate } from "../../src/shared/i18n";
@@ -47,14 +47,13 @@ const bridge = {
     bridge.discarded.push([conversationId, turnId]);
     return true;
   },
-  restored: [] as [string, string, string, NoteTurnRequestPayload | undefined][],
+  restored: [] as [string, string, NoteTurnRestoreInput | string][],
   restoreDiscardedInNote: async (
     conversationId: string,
     turnId: string,
-    request: string,
-    payload?: NoteTurnRequestPayload,
+    restore: NoteTurnRestoreInput | string,
   ) => {
-    bridge.restored.push([conversationId, turnId, request, payload]);
+    bridge.restored.push([conversationId, turnId, restore]);
     return "restored" as const;
   },
   noteConversations: async () => [],
@@ -81,7 +80,7 @@ const {
   useNoteColumns,
 } = await import("../../src/renderer/src/ownAiInNote");
 const { isUnsentRowProblem, storedPreflightTurnOf } = await import(
-  "../../src/renderer/src/ownAiTurnApply"
+  "../../src/renderer/src/ownAiTurnRestore"
 );
 const { failureProblemText } = await import(
   "../../src/renderer/src/components/noteAsk/noteAskProblemText"
@@ -200,8 +199,8 @@ describe("Resending stored Fix and composed turns in renderer (#822)", () => {
     expect(bridge.discarded).toEqual([["conv-1", "turn-fix-link"]]);
   });
 
-  // protects=discardUnsentInNote passes stored fix/composed payload to restoreDiscardedInNote on Undo (#822); fails_when=Undo loses the turn's fix or composed payload
-  test("passes structured payload to restoreDiscardedInNote on Undo", async () => {
+  // protects=discardUnsentInNote passes the whole turn snapshot (request, quote, purpose, payload, mindTitle, problem, problem_detail fields) in one object to restoreDiscardedInNote on Undo (#822); fails_when=Undo loses any turn field on restore
+  test("passes whole turn snapshot to restoreDiscardedInNote on Undo", async () => {
     const fix: NoteFixRequest = {
       sentences: [{ sentence: "Claim one.", verdict: "overstated" }],
       language: "en",
@@ -209,12 +208,31 @@ describe("Resending stored Fix and composed turns in renderer (#822)", () => {
     await discardUnsentInNote("conv-1", {
       id: "turn-undo-fix",
       request: "Rendered fix text",
+      quote: "Selected words.",
+      purpose: { kind: "check", again: true },
       fix,
       fixAsk: true,
+      mindTitle: "Draft Memo",
+      problem: "signed-out",
+      agent: "Claude Code",
+      client: "claude-code",
     });
     await useUndo.getState().undo();
     expect(bridge.restored).toEqual([
-      ["conv-1", "turn-undo-fix", "Rendered fix text", { fix, fixAsk: true }],
+      [
+        "conv-1",
+        "turn-undo-fix",
+        {
+          request: "Rendered fix text",
+          quote: "Selected words.",
+          purpose: { kind: "check", again: true },
+          payload: { fix, fixAsk: true },
+          mindTitle: "Draft Memo",
+          problem: "signed-out",
+          agent: "Claude Code",
+          client: "claude-code",
+        },
+      ],
     ]);
   });
 

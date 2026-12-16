@@ -81,9 +81,9 @@ import {
   patchHeldTurn,
   restoreRefusalOf,
   turnApplied,
-  turnRequestPayload,
   unappliedWritingChanges,
 } from "./ownAiTurnApply";
+import { type DiscardableNoteTurn, turnRequestPayload, turnRestoreInput } from "./ownAiTurnRestore";
 import { useAppStore } from "./store";
 import { UndoRefused, useUndo } from "./undo";
 
@@ -1155,11 +1155,11 @@ const discarding = new Set<string>();
  */
 export async function discardUnsentInNote(
   conversationId: string,
-  turn: Pick<NoteTurn, "id" | "request"> & Partial<StoredTurnAsk>,
+  turn: DiscardableNoteTurn,
 ): Promise<void> {
   if (discarding.has(turn.id)) return;
   discarding.add(turn.id);
-  const payload = turnRequestPayload(turn);
+  const restore = turnRestoreInput(turn);
   const activePairing = Object.entries(useNoteColumns.getState().activeByPairing).find(
     ([, id]) => id === conversationId,
   )?.[0];
@@ -1172,9 +1172,7 @@ export async function discardUnsentInNote(
       undo: async () => {
         let result: Awaited<ReturnType<typeof core.restoreDiscardedInNote>>;
         try {
-          result = payload
-            ? await core.restoreDiscardedInNote(conversationId, turn.id, turn.request, payload)
-            : await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+          result = await core.restoreDiscardedInNote(conversationId, turn.id, restore);
         } catch (error) {
           const refusal = restoreRefusalOf(error, retriedRestore);
           retriedRestore = true;

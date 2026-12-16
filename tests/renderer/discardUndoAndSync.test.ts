@@ -9,6 +9,7 @@ import type {
   AgentPairing,
   NoteConversationSummary,
   NoteTurn,
+  NoteTurnRestoreInput,
   RestoreDiscardedResult,
 } from "../../src/core/api";
 import { InvalidInputError } from "../../src/core/errors";
@@ -31,11 +32,15 @@ const bridge = {
     bridge.discarded.push([conversationId, turnId]);
     return bridge.discardResult;
   },
-  restored: [] as [string, string, string][],
+  restored: [] as [string, string, NoteTurnRestoreInput | string][],
   restoreResult: "restored" as RestoreDiscardedResult,
   restoreError: null as Error | null,
-  restoreDiscardedInNote: async (conversationId: string, turnId: string, request: string) => {
-    bridge.restored.push([conversationId, turnId, request]);
+  restoreDiscardedInNote: async (
+    conversationId: string,
+    turnId: string,
+    restore: NoteTurnRestoreInput | string,
+  ) => {
+    bridge.restored.push([conversationId, turnId, restore]);
     if (bridge.restoreError) throw bridge.restoreError;
     return bridge.restoreResult;
   },
@@ -105,7 +110,7 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     }));
     const before = useNoteColumns.getState().changed;
     await useUndo.getState().undo();
-    expect(bridge.restored).toEqual([["conv-1", "turn-unsent", "And add a title"]]);
+    expect(bridge.restored).toEqual([["conv-1", "turn-unsent", { request: "And add a title" }]]);
     expect(useNoteColumns.getState().activeByPairing.p1).toBe("conv-1");
     expect(useNoteColumns.getState().changed).toBeGreaterThan(before);
 
@@ -195,7 +200,7 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     bridge.restoreError = null;
     bridge.restored = [];
     await useUndo.getState().undo();
-    expect(bridge.restored).toEqual([["conv-1", "turn-fix-all", longFixAll]]);
+    expect(bridge.restored).toEqual([["conv-1", "turn-fix-all", { request: longFixAll }]]);
     expect(useUndo.getState().done).toHaveLength(0);
     expect(useUndo.getState().undone).toHaveLength(1);
   });

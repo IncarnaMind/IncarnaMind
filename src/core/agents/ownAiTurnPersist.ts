@@ -6,11 +6,9 @@ import type {
   NoteTurnChange,
   NoteTurnProblem,
   NoteTurnReading,
-  RestoreDiscardedResult,
 } from "../api";
-import { InvalidInputError, isRecord, TranslatableError } from "../errors";
+import { isRecord, TranslatableError } from "../errors";
 import type { Database } from "../storage";
-import { parseRestoredRequestPayload, serializeRequestPayload } from "./noteAskPayload";
 import { persistedStepsOf } from "./persistedSteps";
 import type { ReadVersion } from "./readCoverage";
 
@@ -167,72 +165,6 @@ export function insertTurnRow(
   });
 }
 
-export function restoreDiscardedTurn(
-  deps: {
-    db: Database;
-    log: Logger;
-    now(): string;
-    titleOf(mindId: string): string;
-    pairingIdOf(conversationId: string): string | null;
-    checkBound(
-      pairingId: string,
-      mindId: string,
-      conversationId: string,
-      text: string,
-      fixAll: boolean,
-    ): void;
-    changed?(conversationId: string): void;
-    maxTypedWords: number;
-  },
-  input: { conversationId: string; turnId: string; request: string; payload?: unknown },
-): RestoreDiscardedResult {
-  const { conversationId, turnId, request, payload } = input;
-  const text = typeof request === "string" ? request.trim() : "";
-  if (text === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
-  const parsedPayload = parseRestoredRequestPayload(payload, deps.maxTypedWords);
-  const pairingId = deps.pairingIdOf(conversationId);
-  if (pairingId === null) return "gone";
-  const row = deps.db.get<{ mind_id: string; outcome: string; deleted_at: string | null }>(
-    `SELECT mind_id, outcome, deleted_at FROM own_ai_turns
-     WHERE id = ? AND conversation_id = ?`,
-    [turnId, conversationId],
-  );
-  if (!row) return "gone";
-  if (row.deleted_at === null) return "already-restored";
-  if (row.outcome !== "unsent") return "gone";
-  deps.checkBound(
-    pairingId,
-    row.mind_id,
-    conversationId,
-    text,
-    parsedPayload?.fix !== undefined && parsedPayload.fix.sentences.length > 1,
-  );
-  const at = deps.now();
-  try {
-    deps.db.run(
-      `UPDATE own_ai_turns
-       SET request = ?, request_payload = ?, mind_title = ?, deleted_at = NULL, updated_at = ?
-       WHERE id = ? AND conversation_id = ? AND outcome = 'unsent' AND deleted_at IS NOT NULL`,
-      [
-        text,
-        serializeRequestPayload(parsedPayload),
-        deps.titleOf(row.mind_id),
-        at,
-        turnId,
-        conversationId,
-      ],
-    );
-  } catch (error) {
-    deps.log.warn("agents.ownAiConversation.notRestored", {
-      turnId,
-      error: error instanceof Error ? error.name : "unknown",
-    });
-    throw error;
-  }
-  deps.changed?.(conversationId);
-  return "restored";
-}
-
 /** Records the model first reported for a turn without overwriting an earlier value (#4303). */
 export function recordTurnModel(db: Database, turnId: string, model: string | null): void {
   const clean = model?.trim();
@@ -243,7 +175,7 @@ export function recordTurnModel(db: Database, turnId: string, model: string | nu
 
 /** Shared SET assignments that erase every User- and Note-bearing turn column on soft delete (#822). */
 export const ERASE_TURN_CONTENT_SQL =
-  "request = '', selection = '', request_payload = NULL, purpose = NULL, reply = '', reply_citations = '[]', check_doc = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', note_changes = '[]', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0";
+  "request = '', selection = '', request_payload = NULL, purpose = NULL, reply = '', reply_citations = '[]', check_doc = NULL, problem = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', note_changes = '[]', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0";
 
 /**
  * Deletes a request that was never sent, its words cleared, as a deletion to sync (#3765): one

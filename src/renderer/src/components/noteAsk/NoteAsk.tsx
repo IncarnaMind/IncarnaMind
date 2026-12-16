@@ -57,7 +57,7 @@ import {
   useOtherNoteNotices,
   withGivenBack,
 } from "../../ownAiInNote";
-import { storedPreflightTurnOf } from "../../ownAiTurnApply";
+import { storedPreflightTurnOf } from "../../ownAiTurnRestore";
 import { useAppStore } from "../../store";
 import { useNoteScopeControl } from "../AskScopeChips";
 import { ChevronRightLineIcon } from "../icons";

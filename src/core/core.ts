@@ -11215,14 +11215,11 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       return ownAiConversations.discard(conversationId, turnId);
     },
-    restoreDiscardedInNote: async (conversationId, turnId, request, payload) => {
-      if (
-        typeof conversationId !== "string" ||
-        typeof turnId !== "string" ||
-        typeof request !== "string"
-      )
+    restoreDiscardedInNote: async (conversationId, turnId, restore) => {
+      if (typeof conversationId !== "string" || typeof turnId !== "string") {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      return ownAiConversations.restoreDiscarded(conversationId, turnId, request, payload);
+      }
+      return ownAiConversations.restoreDiscarded(conversationId, turnId, restore);
     },
     sendNowInNote: async (conversationId, turnId) => {
       if (typeof conversationId !== "string" || typeof turnId !== "string")

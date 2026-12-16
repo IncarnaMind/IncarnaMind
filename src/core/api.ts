@@ -13809,8 +13809,9 @@ export type NoteComposedRequest =
     };
 
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./agents/noteAskPurpose";
+import type { NoteTurnRestoreInput } from "./agents/noteAskRestoreTypes";
 
-export type { NoteRequestPurpose, UpdateCitationTarget };
+export type { NoteRequestPurpose, NoteTurnRestoreInput, UpdateCitationTarget };
 
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
@@ -17355,8 +17356,7 @@ export interface CoreApi extends VersionsApi {
   restoreDiscardedInNote(
     conversationId: string,
     turnId: string,
-    request: string,
-    payload?: NoteTurnRequestPayload,
+    restore: NoteTurnRestoreInput | string,
   ): Promise<RestoreDiscardedResult>;
   /**
    * Sends a message held for the conversation at once (#3765): into the request running, whose AI

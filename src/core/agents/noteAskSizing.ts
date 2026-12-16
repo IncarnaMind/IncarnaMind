@@ -194,6 +194,7 @@ export function createNoteRequestSizing(deps: {
     mindId: string,
     conversationId: string,
     text: string,
+    quoteText = "",
     fixAll = false,
   ): void => {
     const client = deps.agentClient?.(pairingId) ?? null;
@@ -201,7 +202,7 @@ export function createNoteRequestSizing(deps: {
       { id: pairingId, name: deps.agentName(pairingId), client },
       mindId,
       text,
-      "",
+      quoteText,
       "",
       fixAll,
       { conversationId },

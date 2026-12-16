@@ -126,6 +126,7 @@ import * as activeNoteConversation from "./noteActiveConversation";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import * as noteAskPayload from "./noteAskPayload";
 import * as noteAskPurpose from "./noteAskPurpose";
+import { restoreDiscardedTurn } from "./noteAskRestore";
 import { createNoteRequestSizing } from "./noteAskSizing";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { createNoteControls } from "./noteControls";
@@ -147,7 +148,6 @@ import {
   parseResultMeta,
   persistFinishedTurn,
   recordTurnModel,
-  restoreDiscardedTurn,
   type StoredResultMeta,
 } from "./ownAiTurnPersist";
 import { type ActiveCall, changedNothing, landedIn, type Taken, taking } from "./ownAiTurnState";
@@ -5959,8 +5959,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     restoreDiscarded: (
       conversationId: string,
       turnId: string,
-      request: string,
-      payload?: unknown,
+      restore: unknown,
     ): RestoreDiscardedResult =>
       restoreDiscardedTurn(
         {
@@ -5972,8 +5971,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           checkBound: checkRestoredBound,
           ...(options.changed && { changed: options.changed }),
           maxTypedWords: MAX_WORDS,
+          maxQuote: MAX_QUOTE,
         },
-        { conversationId, turnId, request, payload },
+        { conversationId, turnId, restore },
       ),
 
     /**

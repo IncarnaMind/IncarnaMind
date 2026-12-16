@@ -191,6 +191,7 @@ async function resendStoredTurn(
     pairingId,
     conversationId,
     words: turn.request,
+    ...(turn.quote !== "" && turn.composed?.kind !== "card-followup" && { quote: turn.quote }),
     ...(turn.purpose && { purpose: turn.purpose }),
     ...(turn.fix && { fix: turn.fix }),
     ...(turn.composed && { composed: turn.composed }),
@@ -363,9 +364,12 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
         checkDb.close();
       }
       expect(
-        await core.restoreDiscardedInNote(notSentConvId, unsentStart.turnId, originalRendered, {
-          ...(storedUnsent?.fix && { fix: storedUnsent.fix }),
-          fixAsk: true,
+        await core.restoreDiscardedInNote(notSentConvId, unsentStart.turnId, {
+          request: originalRendered,
+          payload: {
+            ...(storedUnsent?.fix && { fix: storedUnsent.fix }),
+            fixAsk: true,
+          },
         }),
       ).toBe("restored");
 
@@ -1378,6 +1382,269 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
         expect(leaks).toEqual([]);
       } finally {
         db.close();
+      }
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=Discard erases every content column and Undo restores the whole request (words, selected words, purpose, payload, mind_title, problem, problem_detail) so every content column matches before Discard and resending after restart goes through the same path (#822); fails_when=Discard leaves content behind or Undo drops selection, purpose, payload, mind_title, problem, or problem_detail
+  it("restores every content column on Undo after Discard for Check, Write notes with template, Update the sentence, selected words, and Fix all, then resends the same way after restart", async () => {
+    const setup = await setupCore("claude-code", {
+      status: async () => ({ kind: "signed-out" }),
+    });
+    let core = setup.core;
+    const { dataDir, folder, pairing } = setup;
+    try {
+      const mind = await core.createMind({
+        title: "Board Packet Draft",
+        folderId: folder.id,
+      });
+
+      const fixSentences = Array.from({ length: 55 }, (_, i) => ({
+        sentence: `Board Fix claim ${i + 1}: ${"x".repeat(380)} end.`,
+        verdict: "contradicted" as const,
+      }));
+      const cases: {
+        label: string;
+        input: Parameters<Core["askInNote"]>[0];
+        assertResent: (resent: NoteTurn, prompt: string) => void;
+      }[] = [
+        {
+          label: "check",
+          input: {
+            mindId: mind.id,
+            pairingId: pairing.id,
+            conversationId: null,
+            words: "Check this Note against the shared files.",
+            purpose: { kind: "check", again: true },
+          },
+          assertResent: (resent, prompt) => {
+            expect(resent.purpose).toEqual({ kind: "check", again: true });
+            expect(prompt).toContain("Check this Note against the shared files.");
+          },
+        },
+        {
+          label: "write-notes-template",
+          input: {
+            mindId: mind.id,
+            pairingId: pairing.id,
+            conversationId: null,
+            words: "",
+            purpose: { kind: "meeting-notes", templateId: "tpl-board-review" },
+            composed: {
+              kind: "meeting-notes",
+              memo: false,
+              templateTitle: "Board Review Brief",
+              language: "en",
+            },
+          },
+          assertResent: (resent, prompt) => {
+            expect(resent.purpose).toEqual({
+              kind: "meeting-notes",
+              templateId: "tpl-board-review",
+            });
+            expect(resent.composed).toEqual({
+              kind: "meeting-notes",
+              memo: false,
+              templateTitle: "Board Review Brief",
+              language: "en",
+            });
+            expect(prompt).toContain("Board Review Brief");
+          },
+        },
+        {
+          label: "update-citation",
+          input: {
+            mindId: mind.id,
+            pairingId: pairing.id,
+            conversationId: null,
+            words: "",
+            fixAsk: true,
+            purpose: {
+              kind: "update-citation",
+              target: {
+                blockId: "blk-42",
+                before: "Prior line.",
+                sentence: "Margin reached 22%.",
+                after: "Next line.",
+                documentId: "doc-99",
+                newContentHash: "sha-new-99",
+              },
+            },
+            composed: {
+              kind: "update-citation",
+              sentence: "Margin reached 22%.",
+              documentName: "Q4 Report.pdf",
+              newQuote: "Margin reached 24% in Q4.",
+              language: "en",
+            },
+          },
+          assertResent: (resent, prompt) => {
+            expect(resent.fixAsk).toBe(true);
+            expect(resent.purpose).toEqual({
+              kind: "update-citation",
+              target: {
+                blockId: "blk-42",
+                before: "Prior line.",
+                sentence: "Margin reached 22%.",
+                after: "Next line.",
+                documentId: "doc-99",
+                newContentHash: "sha-new-99",
+              },
+            });
+            expect(resent.composed?.kind).toBe("update-citation");
+            expect(prompt).toContain("Margin reached 24% in Q4.");
+          },
+        },
+        {
+          label: "selected-words",
+          input: {
+            mindId: mind.id,
+            pairingId: pairing.id,
+            conversationId: null,
+            words: "",
+            quote: "Selected confidential sentence 7419.",
+            composed: {
+              kind: "selection",
+              action: "explain",
+              interfaceLanguage: "en",
+            },
+          },
+          assertResent: (resent, prompt) => {
+            expect(resent.quote).toBe("Selected confidential sentence 7419.");
+            expect(resent.composed).toEqual({
+              kind: "selection",
+              action: "explain",
+              interfaceLanguage: "en",
+            });
+            expect(prompt).toContain("Selected confidential sentence 7419.");
+          },
+        },
+        {
+          label: "fix-all",
+          input: {
+            mindId: mind.id,
+            pairingId: pairing.id,
+            conversationId: null,
+            words: "",
+            fixAsk: true,
+            fix: { sentences: fixSentences, language: "en" },
+          },
+          assertResent: (resent, prompt) => {
+            expect(resent.fixAsk).toBe(true);
+            expect(resent.fix?.sentences).toHaveLength(55);
+            expect(resent.request.length).toBeGreaterThan(20_000);
+            expect(prompt).toContain("Board Fix claim 55:");
+          },
+        },
+      ];
+
+      const readRow = (turnId: string) => {
+        const db = openDatabase(join(dataDir, DATABASE_FILE));
+        try {
+          const cols = db
+            .all<{ name: string }>("PRAGMA table_info(own_ai_turns)")
+            .map((col) => col.name)
+            .filter((name) => name !== "updated_at" && name !== "deleted_at");
+          const row = db.get<Record<string, unknown>>(
+            `SELECT ${cols.join(", ")} FROM own_ai_turns WHERE id = ?`,
+            [turnId],
+          );
+          return { cols, row };
+        } finally {
+          db.close();
+        }
+      };
+
+      const saved: {
+        label: string;
+        convId: string;
+        turnId: string;
+        assertResent: (resent: NoteTurn, prompt: string) => void;
+      }[] = [];
+
+      for (const c of cases) {
+        const start = await core.askInNote(c.input);
+        expect(start.kind, c.label).toBe("problem");
+        if (start.kind !== "problem" || !start.conversationId || !start.turnId) {
+          throw new Error(`Expected stored problem turn for ${c.label}`);
+        }
+        const convId = start.conversationId;
+        const turnId = start.turnId;
+        const beforeTurn = (await core.noteConversation(convId)).find((t) => t.id === turnId);
+        if (!beforeTurn) throw new Error(`Missing turn for ${c.label}`);
+        const { row: beforeRow } = readRow(turnId);
+
+        expect(await core.discardInNote(convId, turnId), c.label).toBe(true);
+
+        // Verify Discard erased every content column on disk.
+        const { row: discardedRow } = readRow(turnId);
+        expect(discardedRow?.request, c.label).toBe("");
+        expect(discardedRow?.selection, c.label).toBe("");
+        expect(discardedRow?.purpose, c.label).toBeNull();
+        expect(discardedRow?.request_payload, c.label).toBeNull();
+        expect(discardedRow?.problem, c.label).toBeNull();
+        expect(discardedRow?.problem_detail, c.label).toBeNull();
+        expect(discardedRow?.mind_title, c.label).toBe("");
+
+        // Undo restores the whole turn via the single restore input object.
+        const restorePayload =
+          beforeTurn.fix || beforeTurn.composed || beforeTurn.fixAsk
+            ? {
+                ...(beforeTurn.fix && { fix: beforeTurn.fix }),
+                ...(beforeTurn.composed && { composed: beforeTurn.composed }),
+                ...(beforeTurn.fixAsk && { fixAsk: true as const }),
+              }
+            : undefined;
+        expect(
+          await core.restoreDiscardedInNote(convId, turnId, {
+            request: beforeTurn.request,
+            ...(beforeTurn.quote !== "" && { quote: beforeTurn.quote }),
+            ...(beforeTurn.purpose && { purpose: beforeTurn.purpose }),
+            ...(restorePayload && { payload: restorePayload }),
+            ...(beforeTurn.mindTitle !== "" && { mindTitle: beforeTurn.mindTitle }),
+            problem: beforeTurn.problem,
+            ...(beforeTurn.agent && { agent: beforeTurn.agent }),
+            ...(beforeTurn.client && { client: beforeTurn.client }),
+            ...(beforeTurn.limit && { limit: beforeTurn.limit }),
+            ...(beforeTurn.versions && { versions: beforeTurn.versions }),
+          }),
+          c.label,
+        ).toBe("restored");
+
+        const { row: afterRow } = readRow(turnId);
+        expect(afterRow, c.label).toEqual(beforeRow);
+        saved.push({ label: c.label, convId, turnId, assertResent: c.assertResent });
+      }
+
+      // Parser rejects unknown problem or client values like other core inputs.
+      const firstSaved = saved[0];
+      if (!firstSaved) throw new Error("Expected saved turn");
+      await expect(
+        core.restoreDiscardedInNote(firstSaved.convId, firstSaved.turnId, {
+          request: "Check",
+          problem: "not-a-problem" as NoteTurn["problem"],
+        }),
+      ).rejects.toThrow(InvalidInputError);
+      await expect(
+        core.restoreDiscardedInNote(firstSaved.convId, firstSaved.turnId, {
+          request: "Check",
+          client: "not-a-client" as NoteTurn["client"],
+        }),
+      ).rejects.toThrow(InvalidInputError);
+
+      // Restart with a ready runner and verify Send again works identically for all 5 kinds.
+      core.close();
+      const prompts: string[] = [];
+      core = openTestCore(dataDir, makeRunner({ prompts }));
+      for (const item of saved) {
+        const stored = (await core.noteConversation(item.convId)).find((t) => t.id === item.turnId);
+        if (!stored) throw new Error(`Missing restored turn after restart for ${item.label}`);
+        const sent = await resendStoredTurn(core, mind.id, item.convId, stored, pairing.id);
+        const resent = (await core.noteConversation(item.convId)).find((t) => t.id === sent.turnId);
+        if (!resent) throw new Error(`Missing resent turn for ${item.label}`);
+        item.assertResent(resent, prompts.at(-1) ?? "");
       }
     } finally {
       core.close();
