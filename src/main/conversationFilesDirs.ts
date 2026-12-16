@@ -7,6 +7,7 @@ import {
   CONVERSATION_LIBRARY_DIR,
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../core/agents/conversationFilesFormat";
+import type { AsideBin } from "./conversationFilesAside";
 import {
   ensureOwnerDir,
   errorCode,
@@ -102,6 +103,7 @@ export function removeMirroredFolder(
     readonly loggedUnverifiedFolders?: Set<string>;
     readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
+    readonly aside?: AsideBin;
   },
 ): Promise<MirrorRemovalResult> {
   return removeMirroredFolderSafe(

@@ -6,6 +6,7 @@ import type {
   LaidOutConversationRecord,
 } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
+import { type AsideBin, foldersToMoveAside, holdsOnly } from "./conversationFilesAside";
 import {
   errorCode,
   MANIFEST_FILE,
@@ -48,6 +49,7 @@ export async function removeConversationCopies(params: {
   readonly renderIndex: (sizes: ReadonlyMap<string, number>) => string;
   readonly usedAt: number | undefined;
   readonly state: ConversationFilesState;
+  readonly aside?: AsideBin;
   /** True once a later write or a clear of this conversation was asked for. */
   readonly isStale?: () => boolean;
 }): Promise<void> {
@@ -86,11 +88,24 @@ export async function removeConversationCopies(params: {
     return known;
   };
   const ours = params.relPaths.filter((rel) => manifest.files[rel]);
+  const going = new Set(ours);
+  const movedAside = await moveFoldersAside({
+    aside: params.aside,
+    root: params.root,
+    libraryPath,
+    gone: ours,
+    kept: [
+      ...Object.keys(manifest.files).filter((rel) => !going.has(rel)),
+      ...params.listings.map((listing) => listing.relPath),
+    ],
+    isInside,
+  });
+  const oneByOne = ours.filter((rel) => !movedAside.some((dir) => rel.startsWith(`${dir}/`)));
   let failed: unknown = null;
-  for (let at = 0; at < ours.length; at += UNLINK_BATCH) {
+  for (let at = 0; at < oneByOne.length; at += UNLINK_BATCH) {
     // Every copy is tried before a failure is thrown, so the clear that follows never races one.
     const settled = await Promise.allSettled(
-      ours.slice(at, at + UNLINK_BATCH).map(async (rel) => {
+      oneByOne.slice(at, at + UNLINK_BATCH).map(async (rel) => {
         const full = join(libraryPath, ...toSafeSegments(rel));
         const parent = dirname(full);
         if (!(await isInside(parent))) return;
@@ -157,6 +172,35 @@ export async function removeConversationCopies(params: {
   );
 }
 
+/**
+ * Takes each folder of the library whose copies all go out of reach in one rename each, before
+ * any copy is deleted one by one, so taking away a whole Folder or everything costs a step per
+ * folder rather than per copy (#4392). Returns the folders moved; the rest are left in place.
+ */
+async function moveFoldersAside(params: {
+  readonly aside: AsideBin | undefined;
+  readonly root: string | null;
+  readonly libraryPath: string;
+  readonly gone: readonly string[];
+  readonly kept: readonly string[];
+  readonly isInside: (dir: string) => Promise<boolean>;
+}): Promise<string[]> {
+  const { aside, root } = params;
+  if (!aside || !root) return [];
+  const gone = new Set(params.gone);
+  const moved = await Promise.all(
+    foldersToMoveAside(params.gone, params.kept).map(async (dir) => {
+      const full = join(params.libraryPath, ...toSafeSegments(dir));
+      if (!(await params.isInside(dirname(full)))) return null;
+      const info = await lstat(full).catch(() => null);
+      if (!info?.isDirectory() || info.isSymbolicLink()) return null;
+      if (!(await holdsOnly(full, dir, gone))) return null;
+      return (await aside.moveAside(full, root)) ? dir : null;
+    }),
+  );
+  return moved.filter((dir): dir is string => dir !== null);
+}
+
 type KeyedQueue = <T>(key: string, task: () => Promise<T>) => Promise<T>;
 
 /** The store's `remove`, queued behind the conversation's and its folder's other writes (#4392). */
@@ -167,6 +211,7 @@ export function createCopiesRemover(deps: {
   readonly resolveFolder: (key: string) => Promise<string | null>;
   readonly currentRoot: () => Promise<string | null>;
   readonly state: ConversationFilesState;
+  readonly aside?: AsideBin;
 }): NonNullable<ConversationFilesAdapter["remove"]> {
   return (key, relPaths, listings, renderIndex, libraryDir, usedAt) => {
     const genAtCall = deps.generations.get(key) ?? 0;
@@ -188,6 +233,7 @@ export function createCopiesRemover(deps: {
           renderIndex,
           usedAt,
           state: deps.state,
+          aside: deps.aside,
           isStale,
         });
       });

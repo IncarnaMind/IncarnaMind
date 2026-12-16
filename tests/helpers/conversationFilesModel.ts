@@ -8,6 +8,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { formatByteSize } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, NOT_IN_A_FOLDER_ID, type SearchScope } from "../../src/core/api";
+import { REMOVING_DIR } from "../../src/main/conversationFilesAside";
 import { setMindScope } from "../../src/shared/mindScope";
 import {
   askOrRefused,
@@ -280,6 +281,7 @@ const pick = <T>(list: readonly T[], at: number): T | undefined =>
 
 async function setUp(): Promise<State> {
   const world = await startWorld();
+  world.holdDeletes();
   const folders: string[] = [];
   for (const name of FOLDER_NAMES) {
     folders.push((await world.core.createLibraryGroup({ name, description: "" })).id);
@@ -669,6 +671,7 @@ async function ask(state: State, noteAt: number, progAt: number, fresh: boolean)
   const pairingId = prog.id;
   const before = await readIds(state, pairingId);
   const seenBefore = state.world.seen.length;
+  if (state.world.aside.held > 0) count(state, "layout while deleting");
   const start = await askOrRefused(state.world, {
     mindId: own.id,
     pairingId,
@@ -1309,6 +1312,22 @@ async function checkSettled(state: State, sinceMs: number): Promise<void> {
   }
 }
 
+/** What was moved aside is deleted once let go, leftovers of a quit included (#4392). */
+async function deleteAside(state: State): Promise<void> {
+  await state.world.releaseDeletes();
+  const bin = join(state.world.conversationsDir, REMOVING_DIR);
+  const deadline = Date.now() + 5_000;
+  let left = await readdir(bin).catch(() => []);
+  while (left.length > 0 && Date.now() < deadline) {
+    await state.world.releaseDeletes();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    left = await readdir(bin).catch(() => []);
+  }
+  if (left.length > 0) {
+    state.violations.push({ step: state.step, what: `${left.length} moved aside, not deleted` });
+  }
+}
+
 export interface SequenceResult {
   readonly violations: readonly Violation[];
   readonly lags: readonly Lag[];
@@ -1329,6 +1348,9 @@ export async function runSequence(ops: readonly Op[]): Promise<SequenceResult> {
       await apply(state, op);
       count(state, op.k);
       await checkSettled(state, startedAt);
+      // Deletions of what was moved aside run only now and then, so requests lay out and the app
+      // quits while some are still waiting.
+      if (i % 3 === 2) await deleteAside(state);
       if (state.violations.length > 0) break;
     }
   } catch (caught) {
@@ -1337,6 +1359,10 @@ export async function runSequence(ops: readonly Op[]): Promise<SequenceResult> {
     }`;
   } finally {
     await state.world.close().catch(() => undefined);
+  }
+  if (state.world.aside.moved > 0) state.outcomes.set("moved aside", state.world.aside.moved);
+  if (state.world.aside.leftAtStart > 0) {
+    state.outcomes.set("aside left at a quit", state.world.aside.leftAtStart);
   }
   return {
     violations: state.violations,

@@ -1,14 +1,14 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger, OwnAiRunner } from "../core/adapters";
-import {
-  type ConversationFilePathBinding,
-  type ConversationFileSyncItem,
-  type ConversationFilesAdapter,
-  type ConversationFilesEvictOptions,
-  type ConversationFilesTarget,
-  UnverifiedConversationFolderError,
+import type {
+  ConversationFilePathBinding,
+  ConversationFileSyncItem,
+  ConversationFilesAdapter,
+  ConversationFilesEvictOptions,
+  ConversationFilesTarget,
 } from "../core/agents/conversationFilesAdapter";
+import { createAsideBin } from "./conversationFilesAside";
 import {
   canSafelyClearDir,
   chooseLibraryDir,
@@ -21,16 +21,13 @@ import {
   targetBindingsOf,
   verifySyncConversationDir,
 } from "./conversationFilesDirs";
-import {
-  clearOneConversationFolder,
-  evictConversationFiles,
-  prepareSyncLibraryDir,
-} from "./conversationFilesEvict";
+import { evictConversationFiles, prepareSyncLibraryDir } from "./conversationFilesEvict";
 import { ensureOwnerDir, pruneUnexpected } from "./conversationFilesIo";
 import { syncListings } from "./conversationFilesListings";
 import { createCopiesRemover, laidOutRecords } from "./conversationFilesNarrow";
 import {
   clearAllConversationFolders,
+  clearOrThrow,
   evictOneConversationKey,
   evictUnrecordedRootFolders,
   markConversationPendingClear,
@@ -73,6 +70,7 @@ export function createConversationFilesStore(
   };
 
   const loggedUnverifiedFolders = new Set<string>();
+  const aside = options.aside ?? createAsideBin({ log: options.log });
   const clearDeps = {
     state,
     knownKeys,
@@ -82,6 +80,7 @@ export function createConversationFilesStore(
     loggedUnverifiedFolders,
     logAmbiguousOrphans: options.logAmbiguousOrphans,
     log: options.log,
+    aside,
   };
 
   return {
@@ -248,6 +247,7 @@ export function createConversationFilesStore(
       resolveFolder,
       currentRoot,
       state,
+      aside,
     }),
 
     laidOut: () => laidOutRecords(state),
@@ -259,19 +259,7 @@ export function createConversationFilesStore(
 
     clear(conversationKey: string) {
       bump(conversationKey);
-      return enqueue(conversationKey, async () => {
-        let skippedFolder: string | undefined;
-        const outcome = await clearOneConversationFolder(clearDeps, conversationKey, {
-          onSkippedFolder: (folderPath) => {
-            skippedFolder = folderPath;
-          },
-        });
-        if (outcome === "skipped") {
-          throw skippedFolder
-            ? new UnverifiedConversationFolderError(skippedFolder)
-            : new Error("Mirrored Library folder could not be verified or cleared.");
-        }
-      });
+      return enqueue(conversationKey, () => clearOrThrow(clearDeps, conversationKey));
     },
 
     clearAll() {

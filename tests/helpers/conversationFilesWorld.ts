@@ -3,13 +3,14 @@
  * switch on (#4392), driven only through the core's public interface, for the model-based test of
  * the rule that a conversation's folder holds exactly what its program may read now.
  */
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { Core } from "../../src/core";
 import type { Logger, OwnAiRunner } from "../../src/core/adapters";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { NotFoundError } from "../../src/core/errors";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { type AsideBin, createAsideBin, REMOVING_DIR } from "../../src/main/conversationFilesAside";
 import { agentsAdapter } from "./agents";
 import { createTempDataFolder, startCore } from "./core";
 
@@ -66,6 +67,18 @@ export interface World {
   /** Closes the core, waits for its store, runs `between`, then starts the core again. */
   restart(between?: () => Promise<void>): Promise<void>;
   close(): Promise<void>;
+  /**
+   * From now on, folders of copies moved aside wait to be deleted until `releaseDeletes`; a
+   * restart before it stands for a quit between the move and the deletion.
+   */
+  holdDeletes(): void;
+  /** Lets every held deletion run and waits for them. */
+  releaseDeletes(): Promise<void>;
+  /**
+   * Folders moved aside so far, those a start found an earlier run had left undeleted, and the
+   * deletions waiting now.
+   */
+  readonly aside: { moved: number; leftAtStart: number; held: number };
 }
 
 /** Every file under `dir`, by POSIX path relative to `root`, with its text. */
@@ -164,13 +177,55 @@ export async function startWorld(
       for (const fail of held.splice(0)) fail(new Error("The app quit before the clear ran."));
       await world.core.close();
       await settled();
+      generation += 1;
+      await releaseHeld();
+      world.aside.leftAtStart += (
+        await readdir(join(conversationsDir, REMOVING_DIR)).catch(() => [])
+      ).length;
       await between?.();
       world.core = await launch();
     },
     async close() {
       await world.core.close();
       await settled();
+      holding = false;
+      await releaseHeld();
     },
+    holdDeletes() {
+      holding = true;
+    },
+    async releaseDeletes() {
+      const was = holding;
+      holding = false;
+      await releaseHeld();
+      holding = was;
+    },
+    aside: { moved: 0, leftAtStart: 0, held: 0 },
+  };
+  let holding = false;
+  let generation = 0;
+  let opened = (): void => undefined;
+  let hold = new Promise<void>((resolve) => {
+    opened = resolve;
+  });
+  let bin: AsideBin | null = null;
+  const releaseHeld = async () => {
+    opened();
+    await bin?.settled();
+    hold = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+  };
+  const removeAside = (ofRun: number) => async (path: string) => {
+    if (holding) {
+      world.aside.held += 1;
+      await hold.finally(() => {
+        world.aside.held -= 1;
+      });
+    }
+    // The run that moved it quit before deleting it; the next start's sweep finds it.
+    if (ofRun !== generation) return;
+    await rm(path, { recursive: true, force: true });
   };
   const runner: OwnAiRunner = {
     installed: async () => true,
@@ -224,11 +279,21 @@ export async function startWorld(
     while (writing.size > 0) await Promise.allSettled([...writing]);
   };
   const launch = async (): Promise<Core> => {
+    const inner = createAsideBin({ remove: removeAside(generation), log });
+    bin = inner;
     const real = createConversationFilesStore({
       folderOf,
       conversationsRoot: () => conversationsDir,
       stateFile,
       log,
+      aside: {
+        ...inner,
+        async moveAside(target, root) {
+          const moved = await inner.moveAside(target, root);
+          if (moved) world.aside.moved += 1;
+          return moved;
+        },
+      },
     });
     const store: typeof real = {
       ...real,

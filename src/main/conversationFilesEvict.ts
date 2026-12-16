@@ -8,26 +8,16 @@ import {
   verifySafeConversationDir,
 } from "./conversationFilesDirs";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
+import type { ClearOneDeps } from "./conversationFilesStoreOptions";
 import { MAX_UNSAFE_RECORD_SKIPS, settleUnsafeRecordedSkip } from "./conversationFilesUnsafeSkip";
 import {
-  leftIn,
+  failedClear,
   markPendingClearIfStillPresent,
   noticeFolderPath,
 } from "./conversationFilesVerify";
 
 export { prepareSyncLibraryDir } from "./conversationFilesSyncDir";
 export { MAX_UNSAFE_RECORD_SKIPS };
-
-export interface ClearOneDeps {
-  readonly state: ConversationFilesState;
-  readonly knownKeys: Set<string>;
-  readonly knownFolders: Map<string, string>;
-  folderOf(key: string): Promise<string | null> | string | null;
-  currentRoot(): Promise<string | null>;
-  readonly loggedUnverifiedFolders?: Set<string>;
-  readonly logAmbiguousOrphans?: boolean;
-  readonly log?: Logger;
-}
 
 /**
  * Safely clears one conversation's mirrored files: verifies tracked folders before deleting the
@@ -88,6 +78,7 @@ export async function clearOneConversationFolder(
     loggedUnverifiedFolders: deps.loggedUnverifiedFolders,
     logAmbiguousOrphans: options?.logAmbiguousOrphans ?? deps.logAmbiguousOrphans,
     log: deps.log,
+    aside: deps.aside,
   };
   if (recorded && !sameFolder) options?.attemptedFolders?.add(recorded.folder);
   if (ownFolder) options?.attemptedFolders?.add(ownFolder);
@@ -102,7 +93,9 @@ export async function clearOneConversationFolder(
     }
     if (options?.shouldAbort?.()) return "skipped";
     if (stateError !== null) {
-      throw ownFolder && outcome === "skipped" ? await leftIn(ownFolder, stateError) : stateError;
+      if (!ownFolder) throw stateError;
+      await failedClear(stateError, [ownFolder], deps.log);
+      return outcome === "removed" ? "removed" : "already-absent";
     }
     await deps.state.pruneInvalid?.();
     deps.knownKeys.delete(key);
@@ -133,7 +126,8 @@ export async function clearOneConversationFolder(
       anyRemoved: ownRemoved,
       unsafeTarget: { readManifest: readManifestStatus },
     }).catch(async (error: unknown) => {
-      throw await leftIn(recorded.folder, error);
+      await failedClear(error, [recorded.folder], deps.log);
+      return "already-absent" as const;
     });
     if (settled === "skipped" && !options?.shouldAbort?.()) {
       options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
@@ -151,9 +145,9 @@ export async function clearOneConversationFolder(
   if (options?.shouldAbort?.()) return "skipped";
 
   // Persist record removal BEFORE deleting the folder so a failed state save deletes nothing (#4392).
-  await deps.state.delete(key).catch(async (error: unknown) => {
-    throw await leftIn(ownFolder ?? recorded.folder, error);
-  });
+  await deps.state
+    .delete(key)
+    .catch((error: unknown) => failedClear(error, [ownFolder, recorded.folder], deps.log));
 
   try {
     let anyRemoved = false;
@@ -214,7 +208,8 @@ export async function clearOneConversationFolder(
         },
       );
     }
-    throw await leftIn(ownFolder ?? recorded.folder, error);
+    await failedClear(error, [ownFolder, recorded.folder], deps.log);
+    return "already-absent";
   }
 }
 
@@ -243,13 +238,11 @@ export async function evictConversationFiles(
   options: ConversationFilesEvictOptions,
 ): Promise<number> {
   const all = await deps.state.all();
-  try {
-    await deps.state.pruneInvalid?.();
-  } catch (error) {
+  await deps.state.pruneInvalid?.().catch((error: unknown) => {
     deps.log?.warn("agents.conversationFiles.evictFailed", {
       error: error instanceof Error ? error.name : "unknown",
     });
-  }
+  });
 
   const protectedNow = (key: string): boolean =>
     options.protectKeys?.has(key) === true || options.isProtected?.(key) === true;

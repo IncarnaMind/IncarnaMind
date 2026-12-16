@@ -1,5 +1,7 @@
 import type { Logger } from "../core/adapters";
 import type { ConversationFilesBounds } from "../core/agents/conversationFilesAdapter";
+import type { AsideBin } from "./conversationFilesAside";
+import type { ConversationFilesState } from "./conversationFilesState";
 
 export interface ConversationFilesStoreOptions {
   /** Resolves the conversation's working folder path on disk, or null if unavailable. */
@@ -14,4 +16,19 @@ export interface ConversationFilesStoreOptions {
   logAmbiguousOrphans?: boolean;
   /** Optional structured logger for unsafe-folder skips and corrupt state recovery. */
   log?: Logger;
+  /** Where removed copies wait to be deleted; tests pass their own to hold the deletion. */
+  aside?: AsideBin;
+}
+
+/** What clearing one conversation's copies needs from the store (#4392). */
+export interface ClearOneDeps {
+  readonly state: ConversationFilesState;
+  readonly knownKeys: Set<string>;
+  readonly knownFolders: Map<string, string>;
+  folderOf(key: string): Promise<string | null> | string | null;
+  currentRoot(): Promise<string | null>;
+  readonly loggedUnverifiedFolders?: Set<string>;
+  readonly logAmbiguousOrphans?: boolean;
+  readonly log?: Logger;
+  readonly aside?: AsideBin;
 }

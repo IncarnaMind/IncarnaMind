@@ -6,10 +6,12 @@ import {
   type ConversationFilesEvictOptions,
   UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
+import type { AsideBin } from "./conversationFilesAside";
 import { canSafelyClearDir, removeMirroredFolder, runBatchedAll } from "./conversationFilesDirs";
-import { type ClearOneDeps, clearOneConversationFolder } from "./conversationFilesEvict";
+import { clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
+import type { ClearOneDeps } from "./conversationFilesStoreOptions";
 import { noticeFolderPath } from "./conversationFilesVerify";
 
 export interface RootSweepDeps {
@@ -21,6 +23,7 @@ export interface RootSweepDeps {
   readonly loggedUnverifiedFolders?: Set<string>;
   readonly logAmbiguousOrphans?: boolean;
   readonly log?: Logger;
+  readonly aside?: AsideBin;
 }
 
 /**
@@ -90,9 +93,11 @@ export async function evictUnrecordedRootFolders(
   enqueue: <T>(key: string, task: () => Promise<T>) => Promise<T>,
   enqueueFolder: <T>(folderKey: string, task: () => Promise<T>) => Promise<T>,
 ): Promise<number> {
-  if (await deps.state.wasCorrupt()) return 0;
   const root = await deps.currentRoot();
   if (!root) return 0;
+  // What an earlier run moved aside and quit before deleting is out of reach; finish it here.
+  void deps.aside?.finish(root);
+  if (await deps.state.wasCorrupt()) return 0;
 
   let entries: Dirent[];
   try {
@@ -202,6 +207,21 @@ async function clearRootConversations(
       }
     },
   );
+}
+
+/** Clears one conversation's folder, throwing when it was left in place (#4392). */
+export async function clearOrThrow(deps: ClearOneDeps, key: string): Promise<void> {
+  let skippedFolder: string | undefined;
+  const outcome = await clearOneConversationFolder(deps, key, {
+    onSkippedFolder: (folderPath) => {
+      skippedFolder = folderPath;
+    },
+  });
+  if (outcome === "skipped") {
+    throw skippedFolder
+      ? new UnverifiedConversationFolderError(skippedFolder)
+      : new Error("Mirrored Library folder could not be verified or cleared.");
+  }
 }
 
 /** Clears all known, persisted, and root-resident mirrored Library folders (#4392). */

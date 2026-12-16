@@ -1,7 +1,8 @@
 name: Conversation files on each system
 
 # A conversation's copies are named for Windows, macOS and Linux file systems at once (#4392):
-# case folding, device names and path length differ between them, so these tests run on each.
+# case folding, device names and path length differ between them, so these tests run on each. How
+# fast taken-away copies leave, and what a copy a program holds open does, differ too.
 
 on:
   pull_request:
@@ -13,7 +14,12 @@ on:
       - tests/core/conversationFilesNames.test.ts
       - tests/core/conversationFilesModel.test.ts
       - tests/core/conversationFilesTakenAway.test.ts
+      - tests/core/conversationFilesTakenAwayFaults.test.ts
+      - tests/core/conversationFilesDuringRequest.test.ts
+      - tests/core/conversationFilesUndone.test.ts
       - tests/main/conversationFilesNarrow.test.ts
+      - tests/main/conversationFilesAside.test.ts
+      - tests/core/conversationFilesTakenAwayScale.test.ts
       - tests/helpers/conversationFiles*.ts
       - tests/core/conversationFilesScale.test.ts
       - tests/helpers/conversationFilesScale.ts
@@ -68,7 +74,17 @@ jobs:
             tests/core/conversationFilesNames.test.ts \
             tests/core/conversationFilesModel.test.ts \
             tests/core/conversationFilesTakenAway.test.ts \
-            tests/main/conversationFilesNarrow.test.ts
+            tests/core/conversationFilesTakenAwayFaults.test.ts \
+            tests/core/conversationFilesDuringRequest.test.ts \
+            tests/core/conversationFilesUndone.test.ts \
+            tests/main/conversationFilesNarrow.test.ts \
+            tests/main/conversationFilesAside.test.ts
+      - name: Taking text away at scale
+        shell: bash
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: npx --no-install vitest run tests/core/conversationFilesTakenAwayScale.test.ts --silent=false
 
   # A copy-on-write clone exists on macOS (APFS) and not on the runners' ext4 or NTFS, so the
   # shared text store's clone and its fallback are each proven on the system that has it (#4392).

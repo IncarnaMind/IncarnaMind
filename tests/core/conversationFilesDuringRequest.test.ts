@@ -5,6 +5,7 @@
  * the old text is still on disk right after, 1 s after, when the request ends, and at the start of
  * the next request. The table is printed; the tests pin what is true today.
  */
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
@@ -159,4 +160,29 @@ describe("a change while a request runs (#4392)", () => {
       expect(row.ended, row.change).toBe("landed");
     }
   }, 120_000);
+});
+
+describe("copies that cannot be taken away (#4392)", () => {
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
+    "tells the User the folder they stay in",
+    async () => {
+      const { world, pairingId, mindId } = await setUp();
+      const told: string[] = [];
+      world.core.on("agents.filesClearLeftBehind", ({ path }) => told.push(path));
+      const start = await world.core.askInNote({ mindId, pairingId, words: "Summarise it." });
+      if (start.kind !== "started") throw new Error(`Not started: ${start.kind}`);
+      await turnEnd(world, start);
+      const folder = join(world.conversationsDir, start.conversationId);
+      const locked = [join(folder, "library"), join(folder, "library", "Alpha")];
+      for (const dir of locked) await chmod(dir, 0o500);
+      try {
+        await world.core.updateAgent(pairingId, { folderIds: [] });
+        await expect.poll(() => told, { timeout: 5_000 }).toEqual([folder]);
+        expect(await holdsOld(world, start.conversationId)).toBe(true);
+      } finally {
+        for (const dir of locked.reverse()) await chmod(dir, 0o700);
+        await world.close();
+      }
+    },
+  );
 });

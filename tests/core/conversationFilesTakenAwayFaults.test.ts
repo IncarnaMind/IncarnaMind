@@ -113,8 +113,10 @@ describe("copies taken away when a clear goes wrong (#4392)", () => {
       const { world, harbour, ledger, pairingId, conversationId } = await setUp();
       const told: string[] = [];
       world.core.on("agents.filesClearLeftBehind", ({ path }) => told.push(path));
-      const alphaDir = join(world.conversationsDir, conversationId, "library", "Alpha");
-      await chmod(alphaDir, 0o500);
+      // Locked down to the conversation's folder, so moving the library aside is refused too.
+      const conversationDir = join(world.conversationsDir, conversationId);
+      const locked = [conversationDir, join(conversationDir, "library", "Alpha")];
+      for (const dir of locked) await chmod(dir, 0o500);
       try {
         await world.core.deleteDocument(harbour.id);
         await expect.poll(() => told, { timeout: 10_000 }).toHaveLength(1);
@@ -126,7 +128,7 @@ describe("copies taken away when a clear goes wrong (#4392)", () => {
         };
         expect(record.conversations[conversationId]?.pendingClear).toBe(true);
       } finally {
-        await chmod(alphaDir, 0o700);
+        for (const dir of locked) await chmod(dir, 0o700);
       }
       try {
         await world.core.deleteDocument(ledger.id);

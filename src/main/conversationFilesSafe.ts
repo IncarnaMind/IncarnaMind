@@ -1,7 +1,9 @@
 import { lstat, readdir, realpath, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "../core/adapters";
+import { UnverifiedConversationFolderError } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
+import type { AsideBin } from "./conversationFilesAside";
 import {
   errorCode,
   isCandidateMirroredDir,
@@ -13,10 +15,13 @@ import type { RecordedConversationDir } from "./conversationFilesState";
 import {
   hasOurIndexHeader,
   isSubfolderAbsent,
+  noticeFolderPath,
   verifySyncConversationDir,
 } from "./conversationFilesVerify";
 
 export { isCandidateMirroredDir, isStrictlyInside, verifySyncConversationDir };
+
+const HELD_OPEN = new Set(["EBUSY", "EPERM", "EACCES", "ENOTEMPTY"]);
 
 async function sameRealDir(candidate: string, realTarget: string): Promise<boolean> {
   try {
@@ -86,6 +91,7 @@ export async function removeOwnedSubfolder(
   folder: string,
   ownedDir: string,
   realFolder: string,
+  aside?: { readonly bin: AsideBin; readonly root: string },
 ): Promise<MirrorRemovalResult> {
   if (!isSafeSingleSegment(ownedDir)) return "skipped";
   const target = join(folder, ownedDir);
@@ -104,7 +110,15 @@ export async function removeOwnedSubfolder(
   if (!info.isDirectory()) return "skipped";
   const realTarget = await realpath(target);
   if (!isStrictlyInside(realFolder, realTarget)) return "skipped";
-  await rm(target, { recursive: true, force: true });
+  if (!(await aside?.bin.moveAside(target, aside.root))) {
+    await rm(target, { recursive: true, force: true, maxRetries: 3 }).catch(
+      async (error: unknown) => {
+        // Windows refuses while a program holds a copy open; the User is told where it is (#4392).
+        if (!HELD_OPEN.has(errorCode(error))) throw error;
+        throw new UnverifiedConversationFolderError(await noticeFolderPath(folder));
+      },
+    );
+  }
   return "removed";
 }
 
@@ -152,6 +166,7 @@ export async function removeMirroredFolder(
     readonly loggedUnverifiedFolders?: Set<string>;
     readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
+    readonly aside?: AsideBin;
   },
 ): Promise<MirrorRemovalResult> {
   if (options?.shouldAbort?.()) return "skipped";
@@ -230,7 +245,12 @@ export async function removeMirroredFolder(
       name !== recordedOwned && manifest.kind === "ok" ? manifest.removeVerified : undefined;
     const outcome = verifiedRemove
       ? await verifiedRemove()
-      : await removeOwnedSubfolder(folder, name, checked.realFolder);
+      : await removeOwnedSubfolder(
+          folder,
+          name,
+          checked.realFolder,
+          options?.aside && options.root ? { bin: options.aside, root: options.root } : undefined,
+        );
     visited.add(name);
     if (outcome === "removed") {
       anyRemoved = true;
