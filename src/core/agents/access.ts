@@ -377,6 +377,7 @@ import {
   MAX_PATH_CHARS,
   NotReachedError,
   StoppedCall,
+  stoppedRunKey,
   text,
   whole,
 } from "./refusals";
@@ -3613,16 +3614,15 @@ export function createAgentAccess(
    * check reached its time limit.
    */
   const stoppedCall = (hears: CallHears | null = null) => {
-    const checkStoppedFor = grant?.kind === "check" ? grant.stoppedFor?.() : null;
+    const unshared = hears?.unshared?.() === true;
+    const checkStoppedFor = unshared || grant?.kind !== "check" ? null : grant.stoppedFor?.();
     return new StoppedCall(
       t(
-        hears?.unshared?.()
-          ? "agents.problem.noLongerShared"
-          : checkStoppedFor === "unshared"
-            ? "agents.problem.checkUnshared"
-            : checkStoppedFor === "time-limit"
-              ? "agents.problem.checkTimedOut"
-              : "agents.problem.stopped",
+        checkStoppedFor === "unshared"
+          ? "agents.problem.checkUnshared"
+          : checkStoppedFor === "time-limit"
+            ? "agents.problem.checkTimedOut"
+            : stoppedRunKey(unshared),
       ),
     );
   };
