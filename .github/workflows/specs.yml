@@ -28,6 +28,10 @@ on:
         description: Collect a CPU profile during the 2,000-Document Library's downward scroll
         type: boolean
         default: false
+      run_planted_proofs:
+        description: Also run planted 4s startup stall (pass) and 6s mid-speech loss (fail) proofs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -60,6 +64,7 @@ jobs:
       # The same check the helper makes before it dispatches: the specs must exist under e2e/, and
       # nothing else is let near a shell.
       - name: Check the inputs
+        if: ${{ !startsWith(inputs.specs, 'e2e/packaged/') }}
         shell: bash
         run: node scripts/run-specs.mjs --check
       - uses: actions/setup-node@v7
@@ -67,9 +72,86 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Restore the downloaded models (macOS)
+        if: ${{ startsWith(inputs.specs, 'e2e/packaged/') && runner.os == 'macOS' }}
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/incarnamind-packaged-models
+          key: incarnamind-packaged-models-${{ hashFiles('src/core/transcription/model.ts', 'src/core/transcription/speakerModel.ts', 'src/core/reranking/*.ts', 'src/core/documents/scan/model.ts') }}
+      - name: Restore the downloaded models (Windows)
+        if: ${{ startsWith(inputs.specs, 'e2e/packaged/') && runner.os == 'Windows' }}
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}\incarnamind-packaged-models
+          key: incarnamind-packaged-models-windows-${{ hashFiles('src/core/transcription/model.ts', 'src/core/transcription/speakerModel.ts') }}
+      - name: Build the packaged app (macOS)
+        id: build_mac
+        if: ${{ startsWith(inputs.specs, 'e2e/packaged/') && runner.os == 'macOS' }}
+        shell: bash
+        run: npm run dist:dir -- -c.mac.identity=- -c.mac.notarize=false
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Build the packaged app (Windows)
+        if: ${{ startsWith(inputs.specs, 'e2e/packaged/') && runner.os == 'Windows' }}
+        shell: bash
+        run: npm run dist:dir
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Run the packaged specs (Proof A clean)
+        if: ${{ startsWith(inputs.specs, 'e2e/packaged/') }}
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            export INCARNAMIND_PACKAGED_APP="$(node -p 'require("node:path").resolve("dist/win-unpacked/IncarnaMind.exe")')"
+            export INCARNAMIND_MODEL_CACHE="${RUNNER_TEMP}/incarnamind-packaged-models"
+          else
+            export INCARNAMIND_MODEL_CACHE="$HOME/.cache/incarnamind-packaged-models"
+          fi
+          mkdir -p "$INCARNAMIND_MODEL_CACHE"
+          pkg_specs=()
+          for s in $SPECS; do
+            pkg_specs+=("${s#e2e/packaged/}")
+          done
+          args=(--repeat-each "$REPEAT")
+          if [ -n "$GREP" ]; then args+=("--grep=$GREP"); fi
+          npm run test:packaged -- "${pkg_specs[@]}" "${args[@]}"
+      - name: Proof B — planted 4s startup stall passes all 4 tests
+        if: ${{ !cancelled() && steps.build_mac.outcome == 'success' && startsWith(inputs.specs, 'e2e/packaged/') && inputs.run_planted_proofs && runner.os == 'macOS' }}
+        shell: bash
+        env:
+          INCARNAMIND_DIAG_STALL: start4s
+        run: |
+          export INCARNAMIND_MODEL_CACHE="$HOME/.cache/incarnamind-packaged-models"
+          pkg_specs=()
+          for s in $SPECS; do
+            pkg_specs+=("${s#e2e/packaged/}")
+          done
+          npm run test:packaged -- "${pkg_specs[@]}" --repeat-each 1
+      - name: Proof C — planted 6s mid-speech loss fails red with audioLost detail
+        if: ${{ !cancelled() && steps.build_mac.outcome == 'success' && startsWith(inputs.specs, 'e2e/packaged/') && inputs.run_planted_proofs && runner.os == 'macOS' }}
+        shell: bash
+        env:
+          INCARNAMIND_DIAG_STALL: mid6s
+        run: |
+          export INCARNAMIND_MODEL_CACHE="$HOME/.cache/incarnamind-packaged-models"
+          pkg_specs=()
+          for s in $SPECS; do
+            pkg_specs+=("${s#e2e/packaged/}")
+          done
+          set +e
+          npm run test:packaged -- "${pkg_specs[@]}" --repeat-each 1 --grep "without a pause|Chinese" 2>&1 | tee /tmp/proof-c.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "=== Proof C exit code: $rc ==="
+          if [ "$rc" -eq 0 ]; then
+            echo "ERROR: Proof C unexpectedly passed!"
+            exit 1
+          fi
+          grep -E "audioLost=" /tmp/proof-c.log || { echo "ERROR: Proof C failed without audioLost detail!"; exit 1; }
       # Downloads from GitHub's releases fail now and then (a 500), so a failed download is tried
       # again here rather than failing every spec.
       - name: Make sure Electron is installed
+        if: ${{ !startsWith(inputs.specs, 'e2e/packaged/') }}
         shell: bash
         run: |
           for attempt in 1 2 3; do
@@ -80,6 +162,7 @@ jobs:
       # Playwright records the app's video with its own ffmpeg, which the Electron install doesn't
       # bring: without it the app's first window never opens.
       - name: Install the recorder's ffmpeg
+        if: ${{ !startsWith(inputs.specs, 'e2e/packaged/') }}
         shell: bash
         run: |
           for attempt in 1 2 3; do
@@ -89,17 +172,17 @@ jobs:
           exit 1
       # As in ci.yml: Chromium's sandbox starts on the runner only with its helper root's and setuid.
       - name: Let Electron's sandbox start
-        if: runner.os == 'Linux'
+        if: ${{ !startsWith(inputs.specs, 'e2e/packaged/') && runner.os == 'Linux' }}
         run: |
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
       - name: Install the Noto CJK fonts
-        if: runner.os == 'Linux'
+        if: ${{ !startsWith(inputs.specs, 'e2e/packaged/') && runner.os == 'Linux' }}
         uses: ./.github/actions/apt-install
         with:
           packages: fonts-noto-cjk
       - name: Install ffmpeg for the feel check's videos
-        if: runner.os == 'Linux'
+        if: ${{ !startsWith(inputs.specs, 'e2e/packaged/') && runner.os == 'Linux' }}
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/apt-install
@@ -108,6 +191,7 @@ jobs:
       # On Linux the app needs a display: two virtual ones, one for each of the two workers, as in
       # ci.yml. The word split of $SPECS is safe: the check above allowed only e2e paths.
       - name: Run the specs
+        if: ${{ !startsWith(inputs.specs, 'e2e/packaged/') }}
         shell: bash
         env:
           INCARNAMIND_PROFILE_LIBRARY_SCROLL: ${{ inputs.profile_library_scroll && '1' || '0' }}

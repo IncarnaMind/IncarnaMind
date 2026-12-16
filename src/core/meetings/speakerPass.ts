@@ -256,6 +256,10 @@ export function createSpeakerPass(options: SpeakerPassOptions) {
       meetingId,
       voices: new Set(turns.map((turn) => turn.voice)).size,
       kept: result === null,
+      splits: Object.keys(result?.splits ?? {}).length,
+      turns: turns
+        .map((turn) => `${turn.voice}:${Math.round(turn.startMs)}-${Math.round(turn.endMs)}`)
+        .join(","),
     });
     return result;
   }

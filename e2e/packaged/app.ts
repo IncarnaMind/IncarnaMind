@@ -66,6 +66,7 @@ export async function launchPackaged(
       TEMP: temp,
       INCARNAMIND_DATA_DIR: data ?? undefined,
       INCARNAMIND_TEST_HOOKS: testHooks ? "1" : undefined,
+      INCARNAMIND_DIAG_STALL: process.env.INCARNAMIND_DIAG_STALL,
       ...env,
       ...extraEnv,
     }),

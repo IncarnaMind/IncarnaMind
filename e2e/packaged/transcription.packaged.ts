@@ -256,6 +256,15 @@ test.afterEach(async () => {
   app = undefined;
   // The packaged app's own log says why its engine stopped; CI keeps no data folder. Its capture
   // and transcript lines give the decoding speed and where live text fell behind (#1700).
+  if (dataDir) {
+    const timingLines = await packagedLogLines(
+      dataDir,
+      /\b(meeting\.(started|source|startTiming|beginTiming)|capture\.(startTiming|firstAudio|audioLost|health|diagDrop)|transcript\.(engineStart|scriptLoaded|engineLoaded|saved)|speakers\.separated)\b/,
+    );
+    console.log(
+      `=== TIMING [${testInfo.title}] (${testInfo.status}, stall=${process.env.INCARNAMIND_DIAG_STALL ?? "none"}) ===\n${timingLines.join("\n")}`,
+    );
+  }
   if (testInfo.status !== testInfo.expectedStatus && dataDir) {
     const lines = await packagedLogLines(
       dataDir,

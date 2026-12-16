@@ -1090,13 +1090,28 @@ export function createTranscripts(options: TranscriptsOptions) {
       return;
     }
     if (state.state !== "behind") state.state = "preparing";
+    const t0 = Date.now();
+    log.info("transcript.engineStart", { meetingId: state.meetingId });
     void (options.prepareLineText?.() ?? Promise.resolve(true)).then((scriptReady) => {
+      const tScript = Date.now();
+      log.info("transcript.scriptLoaded", {
+        meetingId: state.meetingId,
+        ms: tScript - t0,
+        ready: scriptReady,
+      });
       if (closed || state.live !== live) return;
       if (!scriptReady) {
         failEngine(state, live, "Couldn't load the Chinese script converter.");
         return;
       }
       void model.load().then((loaded) => {
+        log.info("transcript.engineLoaded", {
+          meetingId: state.meetingId,
+          loaded,
+          ms: Date.now() - tScript,
+          totalMs: Date.now() - t0,
+          heldCount: live.held.length,
+        });
         if (closed || state.live !== live) return;
         if (!loaded) {
           failEngine(state, live, model.status().error?.message ?? "");

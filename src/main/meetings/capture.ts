@@ -58,7 +58,17 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
     systemAudio: process.platform === "darwin" || process.platform === "win32",
 
     start(request, sink: AudioSink): CaptureSession {
+      const t0 = Date.now();
       const use = windows.use();
+      const useMs = Date.now() - t0;
+      let permMs = -1;
+      let loadedMs = -1;
+      let micRecordingMs = -1;
+      let firstAudioLogged = false;
+      const diagStall = process.env.INCARNAMIND_DIAG_STALL;
+      let diagFirstMicAudioAt: number | null = null;
+      let diagDroppedFrames = 0;
+      let diagDropLogged = false;
       const contents = use.contents;
       const fromWindow = (event: IpcMainEvent) => event.sender === contents;
       const microphoneRelay = createMicrophoneRelay({
@@ -82,11 +92,47 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
         const samples = samplesOf(value);
         const at =
           typeof capturedAt === "number" && Number.isFinite(capturedAt) ? capturedAt : undefined;
+        if (samples && source === "microphone" && diagStall) {
+          const nowMs = Date.now();
+          diagFirstMicAudioAt ??= nowMs;
+          const elapsed = nowMs - diagFirstMicAudioAt;
+          if (
+            (diagStall === "start4s" && elapsed < 4_000) ||
+            (diagStall === "mid6s" && elapsed >= 11_000 && elapsed < 17_000)
+          ) {
+            diagDroppedFrames++;
+            return;
+          }
+          if (diagDroppedFrames > 0 && !diagDropLogged) {
+            diagDropLogged = true;
+            log.info("capture.diagDrop", {
+              mode: diagStall,
+              droppedFrames: diagDroppedFrames,
+              elapsedMs: elapsed,
+            });
+          }
+        }
+        if (samples && source === "microphone" && !firstAudioLogged) {
+          firstAudioLogged = true;
+          const nowMs = Date.now();
+          log.info("capture.startTiming", {
+            useMs,
+            permMs,
+            loadedMs,
+            micRecordingMs,
+            firstAudioIpcMs: nowMs - t0,
+            capturedLagMs: at === undefined ? -1 : nowMs - at,
+            samples: samples.length,
+          });
+        }
         if (samples) sink.audio(source, samples, at);
       };
       const onState = (event: IpcMainEvent, source: unknown, state: unknown) => {
         if (!fromWindow(event) || (source !== "microphone" && source !== "system")) return;
         if (typeof state !== "string" || !CAPTURE_STATES.has(state)) return;
+        if (source === "microphone" && state === "recording" && micRecordingMs < 0) {
+          micRecordingMs = Date.now() - t0;
+        }
         sink.state(source, state as CaptureWindowState);
       };
       const onStopped = (event: IpcMainEvent) => {
@@ -116,8 +162,10 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
             : status === "not-determined"
               ? await systemPreferences.askForMediaAccess("microphone")
               : false;
+        permMs = Date.now() - t0;
         if (!microphone) sink.state("microphone", "denied");
         await use.loaded;
+        loadedMs = Date.now() - t0;
         if (contents.isDestroyed()) return;
         microphoneRelay.start({ microphone, systemAudio: request.systemAudio });
       };

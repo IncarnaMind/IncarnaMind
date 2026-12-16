@@ -640,6 +640,7 @@ export function createMeetings(options: MeetingsOptions) {
     }
     if (!run) {
       const ends = current.ends.get(source) ?? current.period.offsetMs;
+      const firstForSource = !current.ends.has(source) && current.runs.size === 0;
       run = {
         startMs: Math.max(ends, current.period.offsetMs, at - msOf(samples.length)),
         samples: 0,
@@ -648,6 +649,17 @@ export function createMeetings(options: MeetingsOptions) {
         waitingSamples: 0,
       };
       current.runs.set(source, run);
+      if (firstForSource) {
+        log.info("capture.firstAudio", {
+          meetingId: current.meetingId,
+          source,
+          arrivedMs: arrived,
+          atMs: at,
+          capturedOffsetMs: capturedAt === undefined ? -1 : timeOf(current, capturedAt),
+          runStartMs: run.startMs,
+          samples: samples.length,
+        });
+      }
       unheard = nothingCaptured(
         current,
         source,
@@ -830,9 +842,12 @@ export function createMeetings(options: MeetingsOptions) {
       const end = part.offsetMs + part.durationMs;
       if (end > (current.ends.get(part.source) ?? 0)) current.ends.set(part.source, end);
     }
+    const b0 = Date.now();
     live = current;
     options.onCapturingChange(true);
+    const b1 = Date.now();
     transcripts?.begin(row.id, period.offsetMs, () => current.systemSignal);
+    const b2 = Date.now();
     const silenced = microphonePausedAt.has(row.id);
     if (silenced) transcripts?.microphonePaused(row.id, period.offsetMs);
     if (!silenced) current.due.set("microphone", period.offsetMs);
@@ -853,6 +868,14 @@ export function createMeetings(options: MeetingsOptions) {
       end(current);
       throw error;
     }
+    const b3 = Date.now();
+    log.info("meeting.beginTiming", {
+      meetingId: row.id,
+      onCapMs: b1 - b0,
+      transcriptMs: b2 - b1,
+      captureStartMs: b3 - b2,
+      totalMs: b3 - b0,
+    });
     if (silenced) current.session.setMicrophone(false);
   }
 
@@ -1181,6 +1204,10 @@ export function createMeetings(options: MeetingsOptions) {
   }
 
   function record(row: MeetingRow, system: boolean): Meeting {
+    const r0 = Date.now();
+    let r1 = r0;
+    let r2 = r0;
+    let r3 = r0;
     let notifyRecorded: (() => void) | undefined;
     const at = now();
     const period: Period = { start: at, offsetMs: 0, durationMs: null, endedBy: null };
@@ -1195,18 +1222,32 @@ export function createMeetings(options: MeetingsOptions) {
           // As the setting is when it starts: Settings › Meetings said so before it started.
           ...(options.keepAudioByDefault() && { audio_kept_at: at }),
         });
+        r1 = Date.now();
         notifyRecorded = options.recorded() ?? undefined;
+        r2 = Date.now();
         begin(rowOf(row.id), period);
+        r3 = Date.now();
       });
     } catch (error) {
       if (live?.meetingId === row.id) end(live);
       changed();
       throw error;
     }
+    const rCommit = Date.now();
     notifyRecorded?.();
     finishStart(row.id);
     log.info("meeting.started", { meetingId: row.id, kind: row.kind, systemAudio: system });
     changed();
+    const rEnd = Date.now();
+    log.info("meeting.startTiming", {
+      meetingId: row.id,
+      saveMs: r1 - r0,
+      recordedMs: r2 - r1,
+      beginMs: r3 - r2,
+      commitMs: rCommit - r3,
+      changedMs: rEnd - rCommit,
+      totalMs: rEnd - r0,
+    });
     return toMeeting(rowOf(row.id));
   }
 
