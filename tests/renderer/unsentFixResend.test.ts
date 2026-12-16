@@ -189,12 +189,14 @@ describe("Resending stored Fix and composed turns in renderer (#822)", () => {
       fixAsk: true,
     });
     expect(bridge.linkAskCalls).toHaveLength(1);
-    const linkAsk = bridge.linkAskCalls[0].ask as {
-      kind: string;
-      sentences?: unknown[];
-    };
-    expect(linkAsk.kind).toBe("fix");
-    expect(linkAsk.sentences).toHaveLength(30);
+    const linkAsk = bridge.linkAskCalls[0]?.ask as
+      | {
+          kind: string;
+          sentences?: unknown[];
+        }
+      | undefined;
+    expect(linkAsk?.kind).toBe("fix");
+    expect(linkAsk?.sentences).toHaveLength(30);
     expect(bridge.discarded).toEqual([["conv-1", "turn-fix-link"]]);
   });
 
