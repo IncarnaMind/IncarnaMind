@@ -5,7 +5,10 @@
  */
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { OwnAiRunner } from "../../src/core/adapters";
+import { silentLogger } from "../../src/core/activityLog";
+import { type OwnAiPrompt, type OwnAiRunner, resolveOwnAiPrompt } from "../../src/core/adapters";
+import { withExamplesLine } from "../../src/core/agents/conversationFilesSession";
+import type { ConversationFilesTurnHooks } from "../../src/core/agents/conversationFilesTurn";
 import { ALL_SHARED_ID } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { startAgentsCore } from "../helpers/agents";
@@ -80,4 +83,77 @@ describe("the built-in examples in a request whose Library comes as files (#4392
     },
     60_000,
   );
+
+  // protects=a request the User sends into a running one with Send now is formatted when it is handed over, and carries the same line as a request of its own (#4392); fails_when=the handed request leaves the line out
+  it("says it in a request sent into one already running (Send now)", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const handed: OwnAiPrompt[] = [];
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      purge: async () => true,
+      async run(request) {
+        request.own?.meanwhile?.(
+          (_id, prompt) => handed.push(prompt),
+          () => false,
+        );
+        request.started?.();
+        await held;
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+    const { core } = await startAgentsCore(
+      replyingModel(),
+      { paths: { examples: EXAMPLES }, ...(await ownAiWithFiles(ownAi, true)) },
+      { modelSetUp: false },
+    );
+    const made = await core.createExamples();
+    await vi.waitFor(
+      async () => {
+        const read = await core.listDocuments({ linkedFolderId: made.linkedFolderId ?? "" });
+        expect(read.length).toBeGreaterThan(0);
+        expect(read.every((each) => each.status === "ready")).toBe(true);
+      },
+      { timeout: 30_000 },
+    );
+    await core.setOwnAiProgram("antigravity", true);
+    const own = await core.createMind({ title: "Margins", folderId: null });
+    const first = await core.askInNote({ mindId: own.id, words: "What is the gross margin?" });
+    if (first.kind !== "started") throw new Error("The first request did not start.");
+    const second = await core.askInNote({
+      mindId: own.id,
+      words: "And the net margin?",
+      conversationId: first.conversationId,
+    });
+    if (second.kind !== "sent") throw new Error("The second request was not held.");
+    await core.sendNowInNote(first.conversationId, second.turnId);
+    await vi.waitFor(() => expect(handed).toHaveLength(1), { timeout: 15_000 });
+    const prompt = resolveOwnAiPrompt(handed[0] ?? "");
+    expect(prompt).toContain("And the net margin?");
+    expect(prompt).toContain(translate("en", "agents.read.examplesNotShared"));
+    release();
+  }, 60_000);
+
+  // protects=the examples line can't fail a request: when reading whether the examples are lent throws, the request goes without the line and the error is logged with its pairing and Note (#4392); fails_when=the error escapes and the request fails before it reaches the AI
+  it("leaves the line out and logs when reading the examples fails", () => {
+    const warn = vi.fn();
+    const opts = { libraryDir: "/conversation/library" };
+    const readers = {
+      conversationFiles: {} as ConversationFilesTurnHooks,
+      examplesNotShared: () => {
+        throw new TypeError("database is not open");
+      },
+      log: { ...silentLogger, warn },
+    };
+    expect(withExamplesLine(opts, readers, "pairing-1", "mind-1")).toEqual(opts);
+    expect(warn).toHaveBeenCalledWith("agents.ownAiConversation.examplesLineFailed", {
+      pairingId: "pairing-1",
+      mindId: "mind-1",
+      error: "TypeError",
+    });
+  });
 });

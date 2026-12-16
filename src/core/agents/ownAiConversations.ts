@@ -16,7 +16,7 @@
 import type * as Y from "yjs";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
-import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
+import { MAX_NOTE_ASK_CHARS, replyCheckable } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import { swallowOwnToolDescriptionRead } from "../../shared/ownToolDescriptionRead";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
@@ -6143,12 +6143,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
          WHERE t.id = ? AND t.deleted_at IS NULL`,
         [turnId],
       );
-      const checkable =
-        row !== undefined &&
-        (row.outcome === "landed" ||
-          (row.outcome === "failed" && row.problem === "background-stopped")) &&
-        row.reply.trim() !== "";
-      if (!checkable) return null;
+      if (row === undefined || !replyCheckable(row)) return null;
       const stored = new Map(
         parseReplyCitations(row.reply_citations, options.log).map((each) => [each.token, each]),
       );

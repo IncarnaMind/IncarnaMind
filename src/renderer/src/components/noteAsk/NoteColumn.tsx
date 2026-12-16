@@ -11,6 +11,7 @@ import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
+import { replyCheckable } from "../../../../shared/noteAsk";
 import { decisionsOn } from "../../../../shared/proposals";
 import { shouldShowReadingLine } from "../../../../shared/readingCoverage";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
@@ -585,7 +586,10 @@ function Turn({
     (state === "failed" && displayReply !== "" && problem !== "read-only");
   const hasReplyActions = changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
   const checksReply = displayCitations.length > 0 || turn.filesPath === true;
-  const canCheckReply = finished && checksReply && hasReplyActions;
+  const canCheckReply =
+    replyCheckable({ outcome: state, problem, reply: displayReply }) &&
+    checksReply &&
+    hasReplyActions;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
@@ -749,7 +753,7 @@ function Turn({
           )}
           {state === "landed" && (
             <div className="note-column-reply-foot">
-              {replyCheckButton && (
+              {replyCheckButton && displayReply.trim() !== "" && (
                 <div className="note-column-reply-actions">
                   {replyCheckButton}
                   <button

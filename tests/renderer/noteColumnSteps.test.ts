@@ -2948,6 +2948,58 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     },
   );
 
+  // protects=the column offers Check on a reply exactly where the core takes its Check: landed, or failed with its background work stopped, with words; never on a stopped reply or a reply failed any other way, on the files path or cited on the old path, and Put it in the note never on a reply of only spaces (#4392); fails_when=an enabled Check is drawn whose press the core refuses, or Put it in the note stands alone on an empty reply
+  test.each([
+    { path: "files", extra: { filesPath: true } },
+    {
+      path: "old, cited",
+      extra: {
+        citations: [
+          {
+            token: "tok-fares",
+            documentName: "Harbour report",
+            quote: "Fares rose by eight percent.",
+            citation: {
+              documentId: "doc-harbour",
+              documentName: "Harbour report",
+              contentHash: "hash-1",
+              passageId: "p-1",
+              quote: "Fares rose by eight percent.",
+              location: { kind: "page", from: 1, to: 1 },
+              pageFrom: 1,
+              pageTo: 1,
+              check: "found",
+              checkReason: null,
+            },
+          },
+        ] as NoteTurn["citations"],
+      },
+    },
+  ] as const)("offers Check only where the core takes it, on the $path path", async ({ extra }) => {
+    const reply = "Fares rose by eight percent. [cite:tok-fares] The ramp opens in 2029.";
+    const offered = async (overrides: Partial<NoteTurn>) => {
+      await renderTurns([
+        makeTurn(`turn-${JSON.stringify(overrides)}`, { reply, ...extra, ...overrides }),
+      ]);
+      return container.querySelector('[data-testid="reply-check"]') !== null;
+    };
+    expect(await offered({ outcome: "landed" })).toBe(true);
+    expect(await offered({ outcome: "failed", problem: "background-stopped" })).toBe(true);
+    expect(await offered({ outcome: "stopped" })).toBe(false);
+    for (const problem of [
+      "plan-limit",
+      "kept-yours",
+      "newer-version",
+      "app-closed",
+      null,
+    ] as const) {
+      expect(await offered({ outcome: "failed", problem }), String(problem)).toBe(false);
+    }
+
+    await renderTurns([makeTurn("turn-blank", { outcome: "landed", reply: "  \n ", ...extra })]);
+    expect(container.querySelector('[data-testid="note-column-put-in-note"]')).toBeNull();
+  });
+
   // protects=Check and Put it in the note stay visible on a cited reply when its Note card has zero landed and zero waiting count (restored draft or migration-177 name-and-Open card), and hide only when a card changed or left changes waiting in a Note; fails_when=canCheckReply hides Check and Put it in the note whenever any Note card is shown
   test("keeps Check and Put it in the note on a cited reply with a zero-change or migration-177 card", async () => {
     const cited: NoteTurn["citations"] = [

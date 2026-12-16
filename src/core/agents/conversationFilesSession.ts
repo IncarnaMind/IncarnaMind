@@ -109,6 +109,7 @@ export function sentFilesPromptOpts(
 interface ExamplesLineReaders {
   conversationFiles?: ConversationFilesTurnHooks;
   examplesNotShared?(pairingId: string, mindId: string): string | null;
+  log: Logger;
 }
 
 /** `opts` with the line about the built-in examples, where the Library comes as files (#4392). */
@@ -118,7 +119,19 @@ export function withExamplesLine(
   pairingId: string,
   mindId: string,
 ): ConversationFilesPromptOptions {
-  const line = readers.conversationFiles ? readers.examplesNotShared?.(pairingId, mindId) : null;
+  if (!readers.conversationFiles) return opts;
+  let line: string | null | undefined;
+  try {
+    line = readers.examplesNotShared?.(pairingId, mindId);
+  } catch (error) {
+    // The line only explains the examples; a request never fails for want of it (#4392).
+    readers.log.warn("agents.ownAiConversation.examplesLineFailed", {
+      pairingId,
+      mindId,
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return opts;
+  }
   return line ? { ...opts, examplesNotShared: line } : opts;
 }
 
