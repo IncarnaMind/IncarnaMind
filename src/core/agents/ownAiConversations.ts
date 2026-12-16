@@ -159,6 +159,7 @@ import {
 } from "./readCoverage";
 import {
   createReplyWritingController,
+  endedTurnOutcome,
   hasNonWhitespace,
   isNewerVersionWriteCall,
   type PendingTurnEnd,
@@ -3924,7 +3925,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             const { outcome, reply } = replyWriting.finalizeTurn(
               closing,
               answered,
-              (effective) => answeredOf(closing, effective),
+              (e) => endedTurnOutcome(lost, signal.aborted, answered, () => answeredOf(closing, e)),
               () => (answered.kind === "finished" ? answered.reply.trim() : ""),
             );
             close(
@@ -5313,7 +5314,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           });
         }
       } else {
-        await replyWriting.cancelInFlight();
+        await replyWriting.cancelInFlight(pendingTurnEnds);
       }
       if (!signal.aborted && !lost && current && current.lastToldReply === "") {
         try {
@@ -5385,12 +5386,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const neverTaken = unsent();
     if (current) {
       const finishedTurn = current;
-      const { outcome, reply } = replyWriting.finalizeTurn(finishedTurn, finalEnd, (effective) =>
-        lost
-          ? ({ state: "failed", problem: lost } as const)
-          : signal.aborted && !(finalEnd.kind === "finished" && finalEnd.backgroundStopped)
-            ? ({ state: "stopped", problem: null } as const)
-            : answeredOf(finishedTurn, effective),
+      const { outcome, reply } = replyWriting.finalizeTurn(finishedTurn, finalEnd, (e) =>
+        endedTurnOutcome(lost, signal.aborted, finalEnd, () => answeredOf(finishedTurn, e)),
       );
       close(
         finishedTurn,

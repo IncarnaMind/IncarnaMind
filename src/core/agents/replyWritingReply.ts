@@ -11,6 +11,20 @@ import type {
 
 export { stripWrittenSegments } from "./replyWritingStrip";
 
+/** Resolves a turn's outcome when Stop or lost access overrides its normal answer (#4392). */
+export function endedTurnOutcome(
+  lost: NoteTurnEvent["problem"] | null,
+  aborted: boolean,
+  end: OwnAiEnd,
+  fallback: () => Pick<NoteTurnEvent, "state" | "problem" | "limit">,
+): Pick<NoteTurnEvent, "state" | "problem" | "limit"> {
+  if (lost) return { state: "failed", problem: lost };
+  if (aborted && !(end.kind === "finished" && end.backgroundStopped)) {
+    return { state: "stopped", problem: null };
+  }
+  return fallback();
+}
+
 const NO_REPLY_PROBLEMS: ReadonlySet<string> = new Set(["access", "local-mode"]);
 
 function segmentReplyParts(segments: readonly ReplySegment[], includeStopped = false): string[] {
