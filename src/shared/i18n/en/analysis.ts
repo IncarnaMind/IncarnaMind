@@ -28,4 +28,6 @@ export const messages = {
   "analysis.unavailable.noSandbox.fix": "How to fix",
   "analysis.unavailable.python": "Analysis couldn’t get Python: {reason}.",
   "analysis.unavailable.start": "Analysis can’t run on this computer: its sandbox couldn’t start.",
+  "analysis.unavailable.starting":
+    "Analysis isn’t ready yet: Python is still starting. Try again in a moment.",
 } as const satisfies Record<string, string>;

@@ -2149,8 +2149,20 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(last?.steps).toEqual([
       { kind: "said", text: "I" },
       { kind: "said", text: "Reading the report" },
-      { kind: "call", tool: "search", summary: "ferry passengers", done: true },
-      { kind: "call", tool: "read_passages", summary: "Report", documentId: expect.any(String) },
+      {
+        kind: "call",
+        tool: "search",
+        summary: "ferry passengers",
+        done: true,
+        durationMs: expect.any(Number),
+      },
+      {
+        kind: "call",
+        tool: "read_passages",
+        summary: "Report",
+        documentId: expect.any(String),
+        durationMs: expect.any(Number),
+      },
     ]);
     expect(last?.documentsFound).toBe(1);
   });
@@ -2243,6 +2255,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           id: "write",
           summary: expect.any(String),
           done: false,
+          durationMs: expect.any(Number),
           writeProblem: "paragraph",
         },
       ]);
@@ -2335,8 +2348,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const [saved] = await core.noteConversation(convOf(started));
     expect(saved?.steps).toEqual(
       expect.arrayContaining([
-        { kind: "own", action: { kind: "command", value: "" } },
-        expect.objectContaining({ kind: "call", tool: "read_mind", done: true }),
+        { kind: "own", action: { kind: "command", value: "" }, durationMs: expect.any(Number) },
+        expect.objectContaining({
+          kind: "call",
+          tool: "read_mind",
+          done: true,
+          durationMs: expect.any(Number),
+        }),
       ]),
     );
     const [record] = queryDatabase<{ steps: string }>(
@@ -2389,13 +2407,36 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         startedAt: 1000,
         completedAt: expect.any(Number),
       },
-      { kind: "call", id: "call-1", tool: "propose_changes", summary: "", done: false },
-      { kind: "own", action: { kind: "command", value: "python3 check.py" }, failed: true },
+      {
+        kind: "call",
+        id: "call-1",
+        tool: "propose_changes",
+        summary: "",
+        done: false,
+        durationMs: expect.any(Number),
+      },
+      {
+        kind: "own",
+        action: { kind: "command", value: "python3 check.py" },
+        failed: true,
+        durationMs: expect.any(Number),
+      },
     ]);
     const [saved] = await core.noteConversation(convOf(started));
     expect(saved?.steps).toEqual([
-      { kind: "call", tool: "propose_changes", summary: "", done: false },
-      { kind: "own", action: { kind: "command", value: "" }, failed: true },
+      {
+        kind: "call",
+        tool: "propose_changes",
+        summary: "",
+        done: false,
+        durationMs: expect.any(Number),
+      },
+      {
+        kind: "own",
+        action: { kind: "command", value: "" },
+        failed: true,
+        durationMs: expect.any(Number),
+      },
     ]);
 
     // An approved ("once") running step also settles as failed if the run fails before completion.
@@ -2424,6 +2465,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         action: { kind: "command", value: "python3 run.py" },
         by: "once",
         failed: true,
+        durationMs: expect.any(Number),
       },
     ]);
   });
@@ -2484,12 +2526,17 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(landed?.state).toBe("landed");
     expect(landed?.steps).toEqual([
       expect.objectContaining({ kind: "call", id: "promoted-1", tool: "read_mind", done: true }),
-      { kind: "own", action: { kind: "other", value: "read" }, output: "ok" },
+      {
+        kind: "own",
+        action: { kind: "other", value: "read" },
+        output: "ok",
+        durationMs: expect.any(Number),
+      },
     ]);
     const [saved] = await core.noteConversation(convOf(started));
     expect(saved?.steps).toEqual([
       expect.objectContaining({ kind: "call", tool: "read_mind", done: true }),
-      { kind: "own", action: { kind: "other", value: "" } },
+      { kind: "own", action: { kind: "other", value: "" }, durationMs: expect.any(Number) },
     ]);
   });
 
@@ -2619,6 +2666,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       tool: "read_passages",
       summary: "Harbour · 2 Documents",
       done: true,
+      durationMs: expect.any(Number),
       documentIds: [firstDocId, secondDocId],
       readBatch: {
         names: ["Report", "Second"],
@@ -7375,7 +7423,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     await core.answerInNote(convId, question?.id ?? "", "suggested");
     const end = await ended();
     expect(end).toMatchObject({ state: "landed", reply: "Ran it.", questions: [] });
-    expect(end?.steps).toContainEqual({ kind: "own", action: COMMAND, by: "suggested" });
+    expect(end?.steps).toContainEqual({
+      kind: "own",
+      action: COMMAND,
+      by: "suggested",
+      durationMs: expect.any(Number),
+    });
     expect(run.answered).toEqual(["suggested"]);
   });
 
@@ -7541,7 +7594,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     });
     await core.answerInNote(convId, question?.id ?? "", "request");
     const end = await ended();
-    expect(end?.steps).toContainEqual({ kind: "own", action: COMMAND, by: "request" });
+    expect(end?.steps).toContainEqual({
+      kind: "own",
+      action: COMMAND,
+      by: "request",
+      durationMs: expect.any(Number),
+    });
     expect(run.answered).toEqual(["request"]);
   });
 
@@ -7615,7 +7673,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     await core.askInNote({ mindId, words: "count the late crossings" });
     const end = await ended();
     expect(end).toMatchObject({ mode: "never", modeNew: true });
-    expect(end?.steps).toContainEqual({ kind: "own", action: COMMAND });
+    expect(end?.steps).toContainEqual({
+      kind: "own",
+      action: COMMAND,
+      durationMs: expect.any(Number),
+    });
   });
 
   // protects=a Note's request runs on the User's own OpenCode on the exact same seams as Claude Code and Codex (#3653): first request asks consent in OpenCode's words, models are listed and selectable, modes are never chosen by IncarnaMind, cards expose Deny and Allow once only, Stop withdraws the question, restart records open questions as closed, hand_over_file reads from the conversation folder, asks-nothing banner emits once per conversation, and unsupported OpenCode falls back to link; fails_when=OpenCode skips consent, offers allow_always, repeats asks-nothing, or fails instead of falling back on unsupported
@@ -7842,7 +7904,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     const convId = convOf(await core.askInNote({ mindId, words: "count the late crossings" }));
     const end = await ended();
     expect(end).toMatchObject({ mode: "auto", modeNew: true });
-    expect(end?.steps).toContainEqual({ kind: "own", action: COMMAND });
+    expect(end?.steps).toContainEqual({
+      kind: "own",
+      action: COMMAND,
+      durationMs: expect.any(Number),
+    });
     expect((await core.noteConversation(convId)).at(-1)?.mode).toBe("auto");
   });
 

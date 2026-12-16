@@ -1182,7 +1182,11 @@ export interface AnalysisRuntime {
    * a failure is how the result ends (an error in the code, timed out,
    * stopped, out of memory, or unavailable).
    */
-  run(job: AnalysisJob, signal: AbortSignal): Promise<AnalysisResult>;
+  run(
+    job: AnalysisJob,
+    signal: AbortSignal,
+    onPhase?: (phase: "starting" | "running") => void,
+  ): Promise<AnalysisResult>;
   /** Stops what is running and frees the interpreter's memory; the next run starts another. */
   close(): void;
 }

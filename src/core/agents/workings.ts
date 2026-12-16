@@ -28,6 +28,7 @@ import type { WindowedPassage } from "../documents/search";
 import { isLibraryList, type LibraryLists } from "../library/lists";
 import type { AgentCitations } from "./citations";
 import type { RunCallRead } from "./readCoverage";
+import { runCallReadsFromCode } from "./workingsReads";
 
 /** What a pairing may read now, as a run over the Library's lists reads it. */
 export interface AgentReach {
@@ -120,6 +121,7 @@ interface Done<T> {
   documentIds: string[];
   codeReads?: RunCallRead[];
   touchedDocuments?: boolean;
+  failed?: true;
 }
 
 export interface AgentAnalysed {
@@ -194,6 +196,7 @@ export function createWorkOut(deps: WorkOutDeps) {
     given: Record<string, unknown>,
     to: WorkFor,
     signal: AbortSignal,
+    onPhase?: (phase: "starting" | "running" | "still-starting") => void,
   ): Promise<Done<AgentAnalysed>> {
     const { analysisRuntime } = deps;
     if (!pythonRuns(analysisRuntime)) throw new Error("No Python runtime.");
@@ -245,6 +248,7 @@ export function createWorkOut(deps: WorkOutDeps) {
       },
       ...(deps.wholeFile && { wholeFile: deps.wholeFile }),
       ...(deps.unreadParts && { unreadParts: deps.unreadParts }),
+      ...(onPhase && { onPhase }),
     });
     const inputs = givenList(given.inputs).map((input) => {
       const { passageId, documentId, ...rest } = fields(input);
@@ -259,6 +263,7 @@ export function createWorkOut(deps: WorkOutDeps) {
         documentIds: [],
         codeReads: [],
         touchedDocuments: false,
+        failed: true,
       };
     }
     const rows = rowsOf(run);
@@ -268,21 +273,7 @@ export function createWorkOut(deps: WorkOutDeps) {
         ...(read?.read.documentIds ?? []),
       ]),
     ];
-    const codeReads: RunCallRead[] = rawCodeReads.map((each) => ({
-      documentId: each.documentId,
-      contentHash: each.contentHash,
-      totalParts: 0,
-      via: "code" as const,
-      ...(each.sheet !== null && each.requiredSheets !== null
-        ? {
-            codeSheets: {
-              sheet: each.sheet,
-              requiredSheets: each.requiredSheets,
-              wholeSheet: each.wholeSheet,
-            },
-          }
-        : { codePartialOnly: true as const }),
-    }));
+    const codeReads = runCallReadsFromCode(rawCodeReads);
     const touchedDocuments =
       documentIds.length > 0 ||
       codeReads.length > 0 ||
@@ -310,7 +301,16 @@ export function createWorkOut(deps: WorkOutDeps) {
         report: fullReport,
       });
     }
-    return { result: { id, report: fullReport }, documentIds, codeReads, touchedDocuments };
+    const stillStarting = run.end.kind === "unavailable" && run.end.reason === "starting";
+    if (stillStarting) onPhase?.("still-starting");
+    const failed = !stillStarting && run.end.kind !== "done" && run.end.kind !== "stopped";
+    return {
+      result: { id, report: fullReport },
+      documentIds,
+      codeReads,
+      touchedDocuments,
+      ...(failed && { failed: true as const }),
+    };
   }
 
   /**
