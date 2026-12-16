@@ -4,14 +4,12 @@ import {
   canSafelyClearDir,
   type MirrorRemovalResult,
   readManifestStatus,
-  removeManifestFile,
   removeMirroredFolder,
-  removeOwnedSubfolder,
   verifySafeConversationDir,
 } from "./conversationFilesDirs";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import { MAX_UNSAFE_RECORD_SKIPS, settleUnsafeRecordedSkip } from "./conversationFilesUnsafeSkip";
-import { markPendingClearIfStillPresent } from "./conversationFilesVerify";
+import { markPendingClearIfStillPresent, noticeFolderPath } from "./conversationFilesVerify";
 
 export { prepareSyncLibraryDir } from "./conversationFilesSyncDir";
 export { MAX_UNSAFE_RECORD_SKIPS };
@@ -44,6 +42,7 @@ export async function clearOneConversationFolder(
     readonly shouldAbort?: () => boolean;
     readonly keepRecordOnSkip?: boolean;
     readonly logAmbiguousOrphans?: boolean;
+    readonly onSkippedFolder?: (folderPath: string) => void;
   },
 ): Promise<MirrorRemovalResult> {
   if (options?.shouldAbort?.()) return "skipped";
@@ -71,6 +70,7 @@ export async function clearOneConversationFolder(
       deps.log?.warn("agents.conversationFiles.skipUnsafeFolder", {
         reason: "unknown-root-and-folder",
       });
+      options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
     }
     if (stateError !== null) throw stateError;
     return recorded || deps.knownKeys.has(key) ? "skipped" : "already-absent";
@@ -118,22 +118,19 @@ export async function clearOneConversationFolder(
     ) {
       ownRemoved = (await removeMirroredFolder(ownFolder, null, removeOpts)) === "removed";
     }
-    return settleUnsafeRecordedSkip(deps, {
+    const settled = await settleUnsafeRecordedSkip(deps, {
       key,
       recorded,
       root,
       dirCheck,
       shouldAbort: options?.shouldAbort,
       anyRemoved: ownRemoved,
-      outsideRoot: {
-        readManifest: readManifestStatus,
-        async removeVerified(folder, libraryDir, realFolder) {
-          const outcome = await removeOwnedSubfolder(folder, libraryDir, realFolder);
-          if (outcome !== "skipped") await removeManifestFile(folder);
-          return outcome;
-        },
-      },
+      unsafeTarget: { readManifest: readManifestStatus },
     });
+    if (settled === "skipped" && !options?.shouldAbort?.()) {
+      options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
+    }
+    return settled;
   }
   if (
     options?.keepRecordOnSkip &&
@@ -171,14 +168,22 @@ export async function clearOneConversationFolder(
       }
     }
     if (recordedSkipped) {
-      return await settleUnsafeRecordedSkip(deps, {
+      const dirCheck = await verifySafeConversationDir(recorded.folder, root);
+      const settled = await settleUnsafeRecordedSkip(deps, {
         key,
         recorded,
         root,
+        dirCheck,
         reasonOverride: "skipped-during-clear",
         alreadyDeleted: true,
+        shouldAbort: options?.shouldAbort,
         anyRemoved,
+        unsafeTarget: { readManifest: readManifestStatus },
       });
+      if (settled === "skipped" && !options?.shouldAbort?.()) {
+        options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
+      }
+      return settled;
     }
     if (options?.shouldAbort?.() || (ownSkipped && options?.keepRecordOnSkip)) {
       return "skipped";
@@ -222,6 +227,7 @@ export async function evictConversationFiles(
       options: ConversationFilesEvictOptions,
       protectedNow: (key: string) => boolean,
     ): Promise<number>;
+    readonly loggedUnverifiedFolders?: Set<string>;
     readonly log?: Logger;
   },
   options: ConversationFilesEvictOptions,
@@ -253,14 +259,19 @@ export async function evictConversationFiles(
         options.logAmbiguousOrphans,
       );
       if (!didRemove) return false;
+      deps.loggedUnverifiedFolders?.delete(`evict-failed:${key}`);
       remaining.delete(key);
       removed += 1;
       options.onEvicted?.(key);
       return true;
     } catch (error) {
-      deps.log?.warn("agents.conversationFiles.evictFailed", {
-        error: error instanceof Error ? error.name : "unknown",
-      });
+      const logKey = `evict-failed:${key}`;
+      if (!deps.loggedUnverifiedFolders?.has(logKey)) {
+        deps.loggedUnverifiedFolders?.add(logKey);
+        deps.log?.warn("agents.conversationFiles.evictFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }
       return false;
     }
   };

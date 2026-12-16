@@ -40,6 +40,7 @@ export interface ManifestEntry {
 export interface ManifestData {
   version: 1;
   libraryDir: string;
+  conversationKey?: string;
   index?: ManifestEntry;
   files: Record<string, ManifestEntry>;
 }
@@ -121,7 +122,17 @@ export function parseManifest(raw: string): ManifestData | null {
       if (entry) files[key] = entry;
     }
     const index = parseEntry(obj.index);
-    return { version: 1, libraryDir, ...(index && { index }), files };
+    const conversationKey =
+      typeof obj.conversationKey === "string" && obj.conversationKey !== ""
+        ? obj.conversationKey
+        : undefined;
+    return {
+      version: 1,
+      libraryDir,
+      ...(conversationKey && { conversationKey }),
+      ...(index && { index }),
+      files,
+    };
   } catch {
     return null;
   }

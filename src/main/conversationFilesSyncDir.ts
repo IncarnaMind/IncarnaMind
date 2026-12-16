@@ -59,7 +59,12 @@ export async function prepareSyncLibraryDir(params: {
       return { kind: "mismatch", libraryDir };
     }
     await ensureOwnerDir(join(params.folder, libraryDir), params.ensured);
-    await writeManifest(params.folder, { version: 1, libraryDir, files: {} });
+    await writeManifest(params.folder, {
+      version: 1,
+      libraryDir,
+      conversationKey: params.conversationKey,
+      files: {},
+    });
   } else {
     if (recorded) {
       await removeMirroredFolder(recorded.folder, recorded, {
@@ -89,7 +94,12 @@ export async function prepareSyncLibraryDir(params: {
       );
       return { kind: "aborted" };
     }
-    await writeManifest(params.folder, { version: 1, libraryDir, files: {} });
+    await writeManifest(params.folder, {
+      version: 1,
+      libraryDir,
+      conversationKey: params.conversationKey,
+      files: {},
+    });
     if (params.requestedDir && libraryDir !== params.requestedDir) {
       return { kind: "mismatch", libraryDir };
     }

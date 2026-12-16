@@ -36,7 +36,10 @@ import {
   type RecordedConversationDir,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
-import { verifyManifestOwnsDir } from "./conversationFilesVerify";
+import {
+  removeVerifiedSubfolder,
+  verifyManifestOwnsDirWithIds,
+} from "./conversationFilesVerifiedRemove";
 
 export {
   canSafelyClearDir,
@@ -96,13 +99,20 @@ export function removeMirroredFolder(
     async (dir): Promise<ManifestLookupResult> => {
       const read = await readManifestStatus(dir, recorded?.fileCount ?? 0);
       if (read.kind === "ok") {
-        const verifiedForUnrecorded =
+        if (
           options?.expectedFolder &&
           recorded?.folder === dir &&
           recorded.libraryDir === read.manifest.libraryDir
-            ? true
-            : await verifyManifestOwnsDir(dir, read.manifest);
-        return { kind: "ok", libraryDir: read.manifest.libraryDir, verifiedForUnrecorded };
+        ) {
+          return { kind: "ok", libraryDir: read.manifest.libraryDir, verifiedForUnrecorded: true };
+        }
+        const verified = await verifyManifestOwnsDirWithIds(dir, read.manifest);
+        return {
+          kind: "ok",
+          libraryDir: read.manifest.libraryDir,
+          verifiedForUnrecorded: verified !== null,
+          ...(verified && { removeVerified: () => removeVerifiedSubfolder(dir, verified) }),
+        };
       }
       return { kind: read.kind };
     },
