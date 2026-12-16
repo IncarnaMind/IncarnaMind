@@ -8,16 +8,20 @@ import {
   CONVERSATION_INDEX_REL,
   CONVERSATION_LIBRARY_DIR,
 } from "../../src/core/agents/conversationFilesFormat";
+import { unreadyReasonOf } from "../../src/core/agents/conversationFilesLayout";
 import {
   lookupConversationFile,
   planConversationFiles,
 } from "../../src/core/agents/conversationFilesPlan";
 import { stripRawHandlesFromReply } from "../../src/core/agents/conversationFilesPrompt";
+import { createConversationFilesSync } from "../../src/core/agents/conversationFilesSync";
 import { createMirroredStepTracker } from "../../src/core/agents/conversationFilesTurn";
 import { createRunReadTracker } from "../../src/core/agents/readCoverage";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import type { NodeJSON } from "../../src/shared/blockJson";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { NO_MODEL_FILES } from "../helpers/core";
@@ -261,6 +265,141 @@ describe("stripRawHandlesFromReply preserves Markdown byte-for-byte (#4392)", ()
     );
     expect(stripRawHandlesFromReply("First sentence. [cite", true)).toBe("First sentence.");
     expect(stripRawHandlesFromReply("First sentence. [:1", true)).toBe("First sentence.");
+  });
+
+  it("protects fences in nested lists and blockquotes identically to markdownToBlocks (final and streamed) and strips bare indented lines", () => {
+    const collectCodeBlocks = (nodes: readonly NodeJSON[]): string[] => {
+      const out: string[] = [];
+      for (const node of nodes) {
+        if (node.type === "codeBlock") {
+          out.push((node.content ?? []).map((each) => each.text ?? "").join(""));
+        } else if (node.content) {
+          out.push(...collectCodeBlocks(node.content));
+        }
+      }
+      return out;
+    };
+
+    const assertStreamMonotonic = (raw: string, expected: string) => {
+      expect(stripRawHandlesFromReply(raw, true)).toBe(expected);
+      let prev = "";
+      for (let len = 1; len <= raw.length; len += 1) {
+        const shown = stripRawHandlesFromReply(raw.slice(0, len), false);
+        const committed = prev.trimEnd();
+        expect(
+          shown.startsWith(committed),
+          `Streamed output shrank at len=${len}: prev=${JSON.stringify(prev)}, shown=${JSON.stringify(shown)}`,
+        ).toBe(true);
+        prev = shown;
+      }
+      expect(stripRawHandlesFromReply(raw, true).startsWith(prev.trimEnd())).toBe(true);
+    };
+
+    const listTwoDeepRaw = [
+      "- Outer [cite:aaaa1111]",
+      "  - Inner [cite:aaaa2222]",
+      "    ```ts",
+      '    const keep = "[cite:bbbb1111]";',
+      "    ```",
+      "    After [cite:aaaa3333]",
+    ].join("\n");
+    const listTwoDeepExpected = [
+      "- Outer",
+      "  - Inner",
+      "    ```ts",
+      '    const keep = "[cite:bbbb1111]";',
+      "    ```",
+      "    After",
+    ].join("\n");
+    assertStreamMonotonic(listTwoDeepRaw, listTwoDeepExpected);
+    expect(collectCodeBlocks(markdownToBlocks(listTwoDeepExpected))).toEqual([
+      'const keep = "[cite:bbbb1111]";',
+    ]);
+
+    const blockquoteRaw = [
+      "> Before [cite:cccc1111]",
+      "> ```",
+      "> keep [cite:dddd1111]",
+      "> ```",
+      "> After [cite:cccc2222]",
+    ].join("\n");
+    const blockquoteExpected = [
+      "> Before",
+      "> ```",
+      "> keep [cite:dddd1111]",
+      "> ```",
+      "> After",
+    ].join("\n");
+    assertStreamMonotonic(blockquoteRaw, blockquoteExpected);
+    expect(collectCodeBlocks(markdownToBlocks(blockquoteExpected))).toEqual([
+      "keep [cite:dddd1111]",
+    ]);
+
+    const listInQuoteRaw = [
+      "> - Item [cite:eeee1111]",
+      ">   ~~~py",
+      '>   val = "[cite:ffff1111]"',
+      ">   ~~~",
+      ">   After [cite:eeee2222]",
+    ].join("\n");
+    const listInQuoteExpected = [
+      "> - Item",
+      ">   ~~~py",
+      '>   val = "[cite:ffff1111]"',
+      ">   ~~~",
+      ">   After",
+    ].join("\n");
+    assertStreamMonotonic(listInQuoteRaw, listInQuoteExpected);
+    expect(collectCodeBlocks(markdownToBlocks(listInQuoteExpected))).toEqual([
+      'val = "[cite:ffff1111]"',
+    ]);
+
+    // Bare 4-space indented lines without a fence are paragraphs in markdownToBlocks, not code blocks,
+    // so stray tags there are stripped while keeping indentation and surrounding spaces intact.
+    const indented = "    indented code block [cite:abcd1234]  x";
+    expect(collectCodeBlocks(markdownToBlocks(indented))).toEqual([]);
+    expect(stripRawHandlesFromReply(indented, true)).toBe("    indented code block  x");
+  });
+
+  it("removes backslash-escaped tags and their backslash in running text while keeping them literal inside code", () => {
+    const runningCases: readonly [string, string][] = [
+      ["Revenue rose \\[cite:abcd1234].", "Revenue rose."],
+      ["Revenue rose \\[cite:abcd1234] in 2025.", "Revenue rose in 2025."],
+      ["Revenue rose \\[cite:abcd1234\\] in 2025.", "Revenue rose in 2025."],
+      ["\\[cite:abcd1234] Leading text.", "Leading text."],
+      ["Short handle \\[:1.2ab] and \\[:1.2ab\\].", "Short handle and."],
+      ["Keep literal \\\\[cite:abcd1234].", "Keep literal \\\\."],
+      ["Keep literal \\\\\\[cite:abcd1234].", "Keep literal \\\\."],
+    ];
+    for (const [input, expected] of runningCases) {
+      expect(stripRawHandlesFromReply(input, true), input).toBe(expected);
+    }
+
+    // Streaming an escaped tag holds back the backslash and tag until settled so nothing shown is taken back.
+    const streamedEscaped = "Revenue rose \\[cite:abcd1234] in 2025.";
+    let prev = "";
+    for (let len = 1; len <= streamedEscaped.length; len += 1) {
+      const shown = stripRawHandlesFromReply(streamedEscaped.slice(0, len), false);
+      expect(shown).not.toContain("\\");
+      expect(shown).not.toContain("[cite:");
+      expect(shown.startsWith(prev.trimEnd())).toBe(true);
+      prev = shown;
+    }
+    expect(stripRawHandlesFromReply(streamedEscaped, true)).toBe("Revenue rose in 2025.");
+
+    // Inside inline code and fenced code blocks (top-level and nested), escaped tags stay verbatim.
+    const inInlineCode = "Literal `\\[cite:abcd1234]` and `\\[:1.2ab]` stay.";
+    expect(stripRawHandlesFromReply(inInlineCode, true)).toBe(inInlineCode);
+
+    const inFencedCode = [
+      "Outside \\[cite:abcd1234].",
+      "> ```",
+      "> \\[cite:abcd1234]",
+      "> ```",
+    ].join("\n");
+    expect(stripRawHandlesFromReply(inFencedCode, true)).toBe(
+      ["Outside.", "> ```", "> \\[cite:abcd1234]", "> ```"].join("\n"),
+    );
   });
 });
 
@@ -832,5 +971,121 @@ describe("conversationFiles end-to-end reply preservation and partly read Docume
       ]),
     );
     expect(finalized.readVersions).toEqual([{ documentId: "d-clean", contentHash: "h-clean" }]);
+  });
+
+  it("treats a pages-unread Document with 0 Passages as failed (unready) and rewrites mirrored files when only notRead changes", async () => {
+    expect(
+      unreadyReasonOf({
+        status: "failed",
+        fileStatus: "available",
+        failureReason: "pages-unread",
+        kind: "pdf",
+        notRead: null,
+      }),
+    ).toBe("failed");
+    expect(
+      unreadyReasonOf({
+        status: "failed",
+        fileStatus: "available",
+        failureReason: "pages-unread",
+        kind: "pdf",
+        notRead: "Page 2 not read: scanned page the text reader couldn't read.",
+      }),
+    ).toBeNull();
+
+    // End-to-end: a 1-page scanned PDF whose only page fails OCR has status="failed",
+    // failureReason="pages-unread", and 0 Passages (notRead=null) -> stays in Not ready yet with no .txt file.
+    const scanScript: FakeScanScript = {
+      pages: { "1": { fail: "corrupt scan" } },
+    };
+    let seenIndex = "";
+    let seenFolderFiles: string[] = [];
+    const { core, events, pairing } = await setupConversationCore(
+      async (_agent, _request, folder) => {
+        seenIndex = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+        const reviewsDir = join(folder, CONVERSATION_LIBRARY_DIR, "Reviews");
+        seenFolderFiles = await readdir(reviewsDir).catch(() => []);
+        return { kind: "finished", reply: "Checked." };
+      },
+      { conversationFiles: true, scanScript },
+    );
+    try {
+      const sources = await createSourceFolder();
+      const zeroPassagePdf = join(sources, "ZeroPassageScan.pdf");
+      await writeFile(zeroPassagePdf, buildPdf([{ scan: SCAN_IMAGE }]));
+      const [doc] = await addAndProcess(core, [zeroPassagePdf]);
+      expect(doc?.status).toBe("failed");
+      expect(doc?.failure?.reason).toBe("pages-unread");
+      const folder = await core.createLibraryGroup({ name: "Reviews", description: "" });
+      if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+      const mind = await core.createMind({ title: "Zero-passage check", folderId: folder.id });
+      const start = await core.askInNote({
+        mindId: mind.id,
+        words: "Check the scanned PDF",
+        pairingId: pairing.id,
+      });
+      const end = await waitTurnEnded(core, start, events);
+      expect(end.state).toBe("landed");
+      expect(seenIndex).toContain("Not ready yet (1):");
+      expect(seenIndex).toContain("ZeroPassageScan");
+      expect(seenIndex).not.toContain("Documents (");
+      expect(seenFolderFiles).toEqual([]);
+    } finally {
+      await core.close();
+    }
+
+    // Directly test conversationFilesSync contentKey: keeping contentHash, updatedAt, and status
+    // constant while changing only notRead must rewrite the mirrored .txt file on disk.
+    const root = await createSourceFolder();
+    const folderOf = async (key: string) => {
+      const dir = join(root, key);
+      await mkdir(dir, { recursive: true });
+      return dir;
+    };
+    const store = createConversationFilesStore({
+      folderOf,
+      conversationsRoot: () => root,
+    });
+    let currentNotRead: string | null = null;
+    const sync = createConversationFilesSync({
+      store,
+      reach: () => ({
+        documentIds: new Set(["doc-1"]),
+        mindIds: new Set(),
+        notSharedCount: 0,
+        nothingShared: false,
+      }),
+      folders: () => [{ id: "f1", name: "Docs", parentId: null }],
+      documents: () => [
+        {
+          id: "doc-1",
+          name: "Harbour",
+          kind: "pdf",
+          folderId: "f1",
+          contentHash: "same-hash",
+          updatedAt: "2026-12-16T00:00:00.000Z",
+          status: "ready",
+          fileStatus: "available",
+          failureReason: null,
+          notRead: currentNotRead,
+        },
+      ],
+      minds: () => [],
+      readUnits: () => [{ page: 1, title: null, text: "Harbour berth depth is 11.4 metres." }],
+      readFallbackPassages: () => [],
+      readNoteText: () => "",
+    });
+    const filePath = join(root, "conv-sync", CONVERSATION_LIBRARY_DIR, "Docs", "Harbour.txt");
+
+    await sync.prepare("conv-sync", "pair-1", "mind-1");
+    expect(await readFile(filePath, "utf8")).not.toContain("[Not read:");
+
+    currentNotRead = "Page 2 not read: scanned page the text reader couldn't read.";
+    await sync.prepare("conv-sync", "pair-1", "mind-1");
+    expect(await readFile(filePath, "utf8")).toContain(`[Not read: ${currentNotRead}]`);
+
+    currentNotRead = null;
+    await sync.prepare("conv-sync", "pair-1", "mind-1");
+    expect(await readFile(filePath, "utf8")).not.toContain("[Not read:");
   });
 });

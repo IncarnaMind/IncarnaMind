@@ -18,13 +18,13 @@
  * literal.
  */
 
+import { fencedCodeRanges } from "../answers/markdown";
 import {
   codeSpanContent,
   endOfCodeSpan,
-  endOfFence,
-  FENCE_OPEN,
   type InlineScanOptions,
   isEscaped,
+  stripRemovedTag,
   trimIncompleteTail,
   unclosedWrappedTail,
 } from "./codeSpanCitations";
@@ -78,7 +78,6 @@ const MAX_RANGE_SPAN = 20;
 const MAX_LIST_REFS = 40;
 const MAX_SHORT_TAG_LENGTH = 600;
 const QUOTE_SEPARATORS = new Set([":", "：", "|", "｜"]);
-const CLOSING_PUNCT = /[.,;:!?)\]。，、；：！？）》】」』]/;
 
 /** Extracts the inner token from a bracketed `[cite:…]` or `[:P.Sxx]` tag, or returns `raw` trimmed. */
 export function extractCitationToken(raw: string): string {
@@ -202,6 +201,7 @@ function matchInlineTag(
   lineUnclosedBrackets: number,
   inTableRow: boolean,
   includeMinted = false,
+  allowEscapedClose = false,
 ): { tag: ParsedInlineTag; end: number } | null {
   if (!source.startsWith("[cite:", at)) return null;
   const innerStart = at + "[cite:".length;
@@ -225,7 +225,7 @@ function matchInlineTag(
         return { tag: { kind: "malformed", raw }, end: i };
       }
       if (!isEscaped(source, i)) depth++;
-    } else if (ch === "]" && !isEscaped(source, i)) {
+    } else if (ch === "]" && (!isEscaped(source, i) || (allowEscapedClose && depth === 0))) {
       if (depth === 0) {
         end = i + 1;
         break;
@@ -238,7 +238,8 @@ function matchInlineTag(
     return { tag: { kind: "malformed", raw: source.slice(at) }, end: source.length };
   }
 
-  let inner = source.slice(innerStart, end - 1);
+  const innerEnd = allowEscapedClose && isEscaped(source, end - 1) ? end - 2 : end - 1;
+  let inner = source.slice(innerStart, innerEnd);
   if (!includeMinted && MINTED_TOKEN_INNER.test(inner)) return null;
 
   // When a quote itself contains an unescaped bare `]` (e.g. `Step 1] open gate.`), extend to an
@@ -357,6 +358,7 @@ function parseShortSentenceList(inner: string): SentenceRef[] | null {
 function matchShortInlineTag(
   source: string,
   at: number,
+  allowEscapedClose = false,
 ): { tag: ParsedInlineTag; end: number } | null {
   if (!source.startsWith("[:", at)) return null;
   const innerStart = at + 2;
@@ -383,7 +385,7 @@ function matchShortInlineTag(
         ? { tag: { kind: "malformed", raw }, end: i }
         : null;
     }
-    if (ch === "]" && !isEscaped(source, i)) {
+    if (ch === "]" && (!isEscaped(source, i) || allowEscapedClose)) {
       end = i + 1;
       break;
     }
@@ -397,7 +399,8 @@ function matchShortInlineTag(
   }
 
   const raw = source.slice(at, end);
-  const inner = source.slice(innerStart, end - 1);
+  const innerEnd = allowEscapedClose && isEscaped(source, end - 1) ? end - 2 : end - 1;
+  const inner = source.slice(innerStart, innerEnd);
   const single = SHORT_SENTENCE_REF_INNER.exec(inner);
   if (single?.[1] && single[2] && single[3]) {
     return {
@@ -478,7 +481,10 @@ function matchWrappedCodeSpan(
   return null;
 }
 
-export function trimIncompleteCitationTail(source: string, options?: { landed?: boolean }): string {
+export function trimIncompleteCitationTail(
+  source: string,
+  options?: { landed?: boolean; stripEscaped?: boolean },
+): string {
   return trimIncompleteTail(source, (tag) => matchWrappedTag(tag) !== null, options);
 }
 
@@ -489,6 +495,8 @@ function scanOne(
   found: ParsedInlineTag[],
   options?: InlineScanOptions,
 ): string {
+  const codeRanges = fencedCodeRanges(source);
+  let rangeIdx = 0;
   let out = "";
   let at = 0;
   let lineStart = true;
@@ -501,100 +509,36 @@ function scanOne(
     inTableRow = false;
   };
 
-  const stripAt = (after: number): number => {
-    const atLineEnd =
-      after >= source.length ||
-      source[after] === "\n" ||
-      (source[after] === "\r" && source[after + 1] === "\n");
-    let trimmed = out.length;
-    while (trimmed > 0 && (out[trimmed - 1] === " " || out[trimmed - 1] === "\t")) trimmed--;
-    const trailing = out.slice(trimmed);
-    const keepHardBreak = atLineEnd && /^ {2,}$/.test(trailing);
-    const followedByNextTag =
-      after < source.length &&
-      (source.startsWith("[cite:", after) || source.startsWith("[:", after));
-    if (!keepHardBreak) {
-      out = out.slice(0, trimmed);
-      if (
-        followedByNextTag &&
-        trailing.length > 0 &&
-        out.length > 0 &&
-        out[out.length - 1] !== "\n"
-      ) {
-        out += " ";
-      }
-    }
-    let next = after;
-    if (out.length === 0 || out[out.length - 1] === "\n") {
-      while (next < source.length && (source[next] === " " || source[next] === "\t")) next++;
-      // Prevent stripping a leading tag from turning non-fence text into a Markdown code fence.
-      if (FENCE_OPEN.test(source.slice(next))) out += "\\";
-    }
-    return next;
-  };
-
-  const stripPreserve = (after: number): number => {
-    const atLineEnd =
-      after >= source.length ||
-      source[after] === "\n" ||
-      (source[after] === "\r" && source[after + 1] === "\n");
-    const lineStartIdx = out.lastIndexOf("\n") + 1;
-    const beforeLine = out.slice(lineStartIdx);
-    const nextChar = source[after];
-    if (/^[ \t]*$/.test(beforeLine)) {
-      const next = nextChar === " " ? after + 1 : after;
-      if (beforeLine.length <= 3 && FENCE_OPEN.test(`${beforeLine}${source.slice(next)}`)) {
-        out += "\\";
-      }
-      return next;
-    }
-    const keepHardBreak = atLineEnd && / {2,}$/.test(beforeLine);
-    if (
-      out[out.length - 1] === " " &&
-      !keepHardBreak &&
-      (atLineEnd || nextChar === " " || (nextChar !== undefined && CLOSING_PUNCT.test(nextChar)))
-    ) {
-      out = out.slice(0, -1);
-    }
-    return after;
-  };
-
-  const emitMatched = (tag: ParsedInlineTag, start: number, end: number): void => {
+  const emitMatched = (tag: ParsedInlineTag, start: number, end: number, escaped = false): void => {
     if (replace === null) {
       found.push(tag);
       out += source.slice(start, end);
       at = end;
     } else {
+      if (escaped && out.endsWith("\\")) out = out.slice(0, -1);
       const put = replace(tag);
       if (put !== null) {
         out += put;
         at = end;
       } else {
-        at = options?.preserveSpacing ? stripPreserve(end) : stripAt(end);
+        const stripped = stripRemovedTag(out, source, end, options?.preserveSpacing === true);
+        out = stripped.out;
+        at = stripped.next;
       }
     }
     lineStart = false;
   };
 
   while (at < source.length) {
+    while (rangeIdx < codeRanges.length && (codeRanges[rangeIdx]?.end ?? 0) <= at) rangeIdx++;
+    const activeRange = codeRanges[rangeIdx];
+    if (activeRange && at >= activeRange.start) {
+      out += source.slice(at, activeRange.end);
+      at = activeRange.end;
+      resetLine();
+      continue;
+    }
     if (lineStart) {
-      const fence = FENCE_OPEN.exec(source.slice(at));
-      if (fence?.[1]) {
-        const mark = fence[1];
-        const info = fence[2] ?? "";
-        if (mark[0] !== "`" || !info.includes("`")) {
-          const newline = source.indexOf("\n", at);
-          const bodyStart = newline === -1 ? source.length : newline + 1;
-          const end =
-            newline === -1
-              ? source.length
-              : endOfFence(source, bodyStart, mark[0] ?? "`", mark.length);
-          out += source.slice(at, end);
-          at = end;
-          resetLine();
-          continue;
-        }
-      }
       inTableRow = /^ {0,3}\|/.test(source.slice(at, at + 4));
     }
     const ch = source[at];
@@ -632,14 +576,22 @@ function scanOne(
       at += ticks;
       continue;
     }
-    if (ch === "[" && !isEscaped(source, at)) {
+    const escapedOpen = ch === "[" && isEscaped(source, at);
+    if (ch === "[" && (!escapedOpen || options?.stripEscaped)) {
       const matched = source.startsWith("[cite:", at)
-        ? matchInlineTag(source, at, lineUnclosedBrackets, inTableRow, options?.includeMinted)
+        ? matchInlineTag(
+            source,
+            at,
+            lineUnclosedBrackets,
+            inTableRow,
+            options?.includeMinted,
+            escapedOpen,
+          )
         : source.startsWith("[:", at)
-          ? matchShortInlineTag(source, at)
+          ? matchShortInlineTag(source, at, escapedOpen)
           : null;
       if (matched) {
-        emitMatched(matched.tag, at, matched.end);
+        emitMatched(matched.tag, at, matched.end, escapedOpen);
         continue;
       }
     }

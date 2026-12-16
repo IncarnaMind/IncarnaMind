@@ -41,12 +41,13 @@ export interface ConversationFilesPromptOptions {
 
 /** Strips any stray raw citation handles from a plain reply in conversation-files mode (#4392). */
 export function stripRawHandlesFromReply(raw: string, landed: boolean): string {
-  const safe = trimIncompleteCitationTail(raw, { landed });
+  const safe = trimIncompleteCitationTail(raw, { landed, stripEscaped: true });
   if (!safe.includes("[cite:") && !safe.includes("[:")) return safe;
   return (
     rewriteInlineQuoteTags([safe], () => null, {
       includeMinted: true,
       preserveSpacing: true,
+      stripEscaped: true,
     })[0] ?? safe
   );
 }
