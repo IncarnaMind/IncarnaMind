@@ -332,6 +332,8 @@ export async function startLaneWorld(
     },
     reconnect: async () => {
       if (allowed.connected) return;
+      // A held store write stands for one that never ends; the disconnect's clears wait behind it.
+      release();
       await allowed.disconnecting?.catch(() => undefined);
       const { pairing } = await env.core.connectAgent({
         name: "Agent",
