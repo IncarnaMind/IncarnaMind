@@ -688,7 +688,7 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  // protects=#4392: where the AI reads Documents as files, Update the sentence on the User's words never shows the rewritten sentence as supported by the old version; fails_when=the request is refused for want of a new Citation, or the sentence shows a check mark or an unflagged old Citation
+  // protects=#4392: where the AI reads Documents as files, Update the sentence on the User's words never shows the rewritten sentence as supported by the old version; fails_when=the request is refused for want of a new Citation, the sentence shows a check mark or an unflagged old Citation, or the Document beside it marks the new words with the old Citation
   test(`Update the sentence… where Documents are files leaves the rewritten sentence uncited and not checked (${language})`, async () => {
     test.setTimeout(240_000);
     const library = join(sources, "Library");
@@ -729,6 +729,9 @@ for (const language of ["en", "zh-CN"] as const) {
         .info()
         .annotations.push({ type: "shown", description: JSON.stringify({ shown, marks }) });
       for (const each of shown) expect(each.recheck === "true" || each.removing).toBe(true);
+      expect(marks).toBe(0);
+      // The Document opened beside the Note shows the new words with no Citation's mark (#4392).
+      await expect(window.getByTestId("viewer-quote-mark")).toHaveCount(0);
       await window.screenshot({ path: test.info().outputPath(`files-update-${language}.png`) });
     } finally {
       await app.close();

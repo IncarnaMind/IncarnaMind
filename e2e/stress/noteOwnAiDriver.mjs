@@ -1072,10 +1072,11 @@ async function runTurn(message) {
     const docMatch = prompt.match(/new version of [“"]([^”"]+)[”"]|新版《([^》]+)》/);
     const docName = (docMatch?.[1] ?? docMatch?.[2] ?? "").trim();
     const quoteMatch = prompt.match(/(?:The new version says:|新版本写的是：)\s*[“"]([^”"]+)[”"]/);
+    // A laid-out file's name may hold brackets of its own: it runs to the words after it.
     const filesMatch = prompt.match(
-      /in this conversation’s files \(([^)]+)\)|本对话的文件中阅读新版.*?（([^）]+)）/,
+      /[(（]((?:incarnamind-)?library\/.+?)[)）](?:, rewrite only|，只用)/,
     );
-    const file = (filesMatch?.[1] ?? filesMatch?.[2] ?? "").trim() || null;
+    const file = filesMatch?.[1]?.trim() || null;
     const afterPrompt = prompt.split(
       /The Document cited by this sentence in my note changed\.[^\n]*\n+|我笔记里这句话引用的文档已更新。[^\n]*\n+/,
     )[1];
@@ -1319,20 +1320,6 @@ async function runTurn(message) {
           .join(" ")
           .trim()
       : "";
-    if (!refusalText && file && newQuote && updateMode !== "no-report") {
-      const offer = await callTool("check_mind_yourself", { mindId: targetMindId });
-      const sentences = Array.isArray(offer?.sentences) ? offer.sentences : [];
-      const flat = (text) => String(text).replace(/\s+/g, " ").trim();
-      const checked = sentences.find((each) => flat(each.text) === flat(newQuote));
-      if (checked && typeof offer?.task === "string") {
-        const quote = updateMode === "old-quote" ? oldSentence : newQuote;
-        await callTool("report_check", {
-          mindId: targetMindId,
-          task: offer.task,
-          results: [{ n: checked.n, verdict: "supported", cites: [{ file, quote }] }],
-        });
-      }
-    }
     const doneMsg =
       refusalText ||
       (zhPrompt ? "已根据新版本更新这句话。" : "Updated the sentence to the new version.");

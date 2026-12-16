@@ -1540,8 +1540,8 @@ export interface ProposeOptions {
   allowEmptyTab?: boolean;
   /** Enforces Update-the-sentence constraints on `propose_changes` (#4285). */
   updateCitation?: UpdateCitationGuard;
-  /** The rewrite can't cite: its Check's Citation replaces the stale one later (#4392). */
-  citesFromCheck?: boolean;
+  /** No write can cite (Documents read as files): the rewrite takes the stale Citation out (#4392). */
+  cannotCite?: boolean;
   /**
    * The requests of this run whose changes apply once it ends (`NamedOptions.ownPending`): a
    * change to what they added or changed replaces theirs there, so the Note takes its last word.

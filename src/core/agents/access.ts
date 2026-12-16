@@ -442,7 +442,6 @@ import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "
 import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
-import { citeCheckedRewrite } from "./updateCitationFiles";
 import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { within } from "./within";
@@ -13431,7 +13430,7 @@ export function createAgentAccess(
           visuals,
           newId: deps.newId,
           updateCitation: madeFor?.purpose,
-          citesFromCheck: conversationFiles,
+          cannotCite: conversationFiles,
         };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;
@@ -15134,18 +15133,6 @@ export function createAgentAccess(
             throw notJudged(landed.reason, mind);
           }
           if (share) shareChanged("landed");
-          if (
-            conversationFiles &&
-            grant?.kind === "conversation" &&
-            grant.front.mindId === mind.id
-          ) {
-            const purpose = grant.front.purpose;
-            try {
-              deps.editMind(mind.id, (blocks) => citeCheckedRewrite(blocks, purpose, deps.newId));
-            } catch (error) {
-              reportHookError("citeCheckedRewrite", mind.id, pairing, error);
-            }
-          }
           deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
           const scanPlaces = deps.citationsMade ? cantCheckScanPlaces(judged) : [];
           if (deps.citationsMade && scanPlaces.length > 0) {

@@ -168,7 +168,7 @@ export function checkUpdateCitation(
   afterBlocks: Y.XmlFragment,
   request: string,
   rawGuard: UpdateCitationGuard,
-  citesFromCheck = false,
+  cannotCite = false,
 ): UpdateCitationRefusal | null {
   const guard = resolveGuard(rawGuard);
   if (guard === null) return null;
@@ -257,8 +257,8 @@ export function checkUpdateCitation(
     return "agents.propose.updateCitationUnchanged";
   }
 
-  // Where no write can cite, the Check that follows the rewrite cites the new version (#4392).
-  if (citesFromCheck) return null;
+  // Where no write can cite, the rewrite stands uncited for the User to check (#4392).
+  if (cannotCite) return null;
   // (c) Citation on the cited sentence points to the Document's new version, and the stale
   // Citation it replaced is gone (also when the older Citation carries no id).
   const sentenceCitations = afterState.citations.filter((cite) =>
@@ -319,7 +319,7 @@ export function assertUpdateCitationScope(
 export function checkedUpdateCitation<T extends { changed: boolean } & WriteReport>(
   copy: Y.XmlFragment,
   wrote: T,
-  options: { request: string; updateCitation?: UpdateCitationGuard; citesFromCheck?: boolean },
+  options: { request: string; updateCitation?: UpdateCitationGuard; cannotCite?: boolean },
   onReject: (reason: UpdateCitationRefusal) => never,
 ): T {
   if (options.updateCitation && wrote.changed && !refusalOf(wrote)) {
@@ -327,7 +327,7 @@ export function checkedUpdateCitation<T extends { changed: boolean } & WriteRepo
       copy,
       options.request,
       options.updateCitation,
-      options.citesFromCheck,
+      options.cannotCite,
     );
     if (refusal) onReject(refusal);
   }

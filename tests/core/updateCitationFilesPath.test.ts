@@ -1,8 +1,9 @@
 /**
  * Update the sentence where the AI reads Documents as files (#4392), on the User's own text: the
- * rewrite waits for review with the old Citation already out of it; accepted, it stands not
- * checked until the Note's Check cites it on the new version; rejected, the sentence is back as it
- * was, its Citation still on the old version.
+ * rewrite waits for review with the old Citation marked to come out with it; accepted, it stands
+ * uncited and not checked, for the Note's Check and Add Citation; rejected, the sentence is back as
+ * it was, its Citation still on the old version. The rewrite and the Citation's removal are one
+ * decision, whichever of them the User decides.
  */
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, test } from "vitest";
@@ -30,16 +31,16 @@ import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 
 const V1 = "# Harbour\n\nThe 07:40 crossing leaves from Pier 2.\n";
-const V2 = "# Harbour\n\nThe 07:40 crossing leaves from Pier 5.\n";
+const V2 = "# Harbour\n\nThe 07:45 crossing leaves from Pier 2.\n";
 const OLD = "The 07:40 crossing leaves from Pier 2.";
-const NEW = "The 07:40 crossing leaves from Pier 5.";
+const NEW = "The 07:45 crossing leaves from Pier 2.";
 const SECONDS = { timeout: 20_000, interval: 50 };
 
 type RunRequest = Parameters<Parameters<typeof makeRunner>[0]>[1];
 const promptOf = (request: RunRequest): string =>
   resolveOwnAiPrompt(request.deliverPrompt ? request.deliverPrompt() : request.prompt);
 
-/** Rewrites the cited sentence as told, keeping the paragraph's handle where the request asks. */
+/** Rewrites the cited sentence away from its Citation, keeping the paragraph's handle. */
 async function rewrite(agent: Agent, mindId: string): Promise<void> {
   const read = structured<{ markdown: string; version: string }>(
     await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
@@ -52,7 +53,7 @@ async function rewrite(agent: Agent, mindId: string): Promise<void> {
     arguments: {
       mindId,
       version: read.version,
-      changes: [{ paragraph, text: `The 07:40 crossing leaves from Pier 5${kept}.` }],
+      changes: [{ paragraph, text: `The 07:45 crossing leaves from Pier 2${kept}.` }],
     },
   });
 }
@@ -60,6 +61,8 @@ async function rewrite(agent: Agent, mindId: string): Promise<void> {
 interface Shown {
   text: string;
   citations: { hash: unknown; removing: boolean }[];
+  /** The id of the change that takes a Citation out. */
+  removal?: unknown;
   verdicts: { state: unknown; hash: unknown }[];
 }
 
@@ -85,7 +88,10 @@ function shown(client: MindClient): Shown {
         }
       }
     } else if (child instanceof Y.XmlElement && child.nodeName === CITATION_NODE) {
-      const proposal = child.getAttribute(PROPOSAL_ATTRIBUTE) as { kind?: string } | undefined;
+      const proposal = child.getAttribute(PROPOSAL_ATTRIBUTE) as
+        | { kind?: string; id?: unknown }
+        | undefined;
+      if (proposal?.kind === "delete") out.removal = proposal.id;
       out.citations.push({
         hash: child.getAttribute("contentHash"),
         removing: proposal?.kind === "delete",
@@ -184,20 +190,21 @@ async function setUpdate() {
 }
 
 describe("Update the sentence on the User's text where Documents are files (#4392)", () => {
-  // fails_when=the request asks the AI to cite, or the waiting rewrite keeps the old Citation
-  test("the waiting rewrite shows no support, and Check cites the accepted sentence on the new version", async () => {
+  // fails_when=the request asks the AI to cite or to report a check, the waiting rewrite keeps the old Citation, or accepting the words leaves the Citation behind
+  test("accepting the rewritten words takes the old Citation out, and Check marks the sentence supported on the new version", async () => {
     const { core, client, runs, mindId, oldHash, newHash } = await setUpdate();
     const asked = promptOf(runs[0] as RunRequest);
     expect(asked).toMatch(/in this conversation’s files \(library\/[^)]+\)/);
     expect(asked).not.toContain("cite the new version");
+    expect(asked).not.toContain("report it");
     const waiting = shown(client);
     expect(waiting.citations).toEqual([{ hash: oldHash, removing: true }]);
     expect(waiting.verdicts.filter((each) => each.state === "supported")).toEqual([]);
 
+    const words = (ref: { id: string }) => ref.id !== waiting.removal;
     await expect
       .poll(
-        () =>
-          client.doc.transact(() => decideProposals(client.blocks, () => true, "accept")).length,
+        () => client.doc.transact(() => decideProposals(client.blocks, words, "accept")).length,
         SECONDS,
       )
       .toBeGreaterThan(0);
@@ -214,13 +221,16 @@ describe("Update the sentence on the User's text where Documents are files (#439
     expect(checked.citations.filter((each) => each.hash === oldHash)).toEqual([]);
   });
 
-  // fails_when=a rejected rewrite loses the stale Citation or shows the old sentence as supported
-  test("a rejected rewrite leaves the sentence as it was, its Citation still on the old version", async () => {
+  // fails_when=keeping the Citation leaves the rewritten words, or the old sentence shows as supported
+  test("keeping the old Citation rejects the rewrite too, the sentence as it was", async () => {
     const { client, oldHash } = await setUpdate();
+    const removal = shown(client).removal;
     await expect
       .poll(
         () =>
-          client.doc.transact(() => decideProposals(client.blocks, () => true, "reject")).length,
+          client.doc.transact(() =>
+            decideProposals(client.blocks, (ref) => ref.id === removal, "reject"),
+          ).length,
         SECONDS,
       )
       .toBeGreaterThan(0);

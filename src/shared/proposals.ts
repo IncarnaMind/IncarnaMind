@@ -492,7 +492,8 @@ export function followsOf(value: unknown): string[] {
 /**
  * What a decision of `picked` decides: with each Proposal that follows others
  * (`ProposalAttribute.follows`), them, and with them, it, so a chart drawn again from a table's
- * change never stands without that change, nor stays drawn from one rejected (#3958).
+ * change never stands without that change, nor stays drawn from one rejected (#3958), and a
+ * Citation a rewrite takes out never goes without the rewrite (#4392).
  */
 function decidedWith(
   blocks: Y.XmlFragment,
@@ -500,7 +501,7 @@ function decidedWith(
   outcome: "accept" | "reject",
 ): (proposal: ProposalRef) => boolean {
   const follows = new Map<string, string[]>();
-  for (const child of blocks.toArray()) {
+  for (const child of blocks.createTreeWalker((type) => type instanceof Y.XmlElement)) {
     if (!(child instanceof Y.XmlElement)) continue;
     const value = child.getAttribute(PROPOSAL_ATTRIBUTE);
     const ref = readProposalAttribute(value);

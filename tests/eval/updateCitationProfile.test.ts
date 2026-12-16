@@ -168,8 +168,6 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         "drop-new-cite",
         "other-note",
         "target-gone",
-        "own-changed-number",
-        "own-changed-date",
       ]);
       for (const row of report.cases) {
         expect(row.errors, `${row.id} errors`).toEqual([]);
@@ -194,7 +192,7 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       expect(report.cases[2]?.requests).toBe(0);
       expect(report.cases[2]?.shownLine).toBe("Its quote is no longer in the new version.");
       expect(report.cases[2]?.needsLook).toBe(true);
-      const guardRows = report.cases.slice(3, 9);
+      const guardRows = report.cases.slice(3);
       expect(guardRows).toHaveLength(6);
       for (const guardRow of guardRows) {
         expect(guardRow.sentenceAfter).toBe(guardRow.sentenceBefore);
@@ -202,11 +200,7 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         expect(guardRow.refusalLine).toBeTruthy();
       }
       expect(new Set(guardRows.map((row) => row.refusalLine)).size).toBe(6);
-      for (const own of report.cases.slice(9)) {
-        expect(own.citationStateAfter).toBe("settled-new-version");
-        expect(own.requests).toBe(1);
-      }
-      expect(report.totalRequests).toBe(10);
+      expect(report.totalRequests).toBe(8);
       expect(markdown).toContain("Changed number");
       expect(markdown).toContain("Changed date");
       expect(markdown).toContain("Removed clause");
@@ -216,7 +210,7 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
     }
   }, 120_000);
 
-  // fails_when=a rewrite where Documents are files must cite on the write, or keeps its old Citation
+  // fails_when=a rewrite where Documents are files must cite on the write, keeps its old Citation, or shows as supported
   it("runs every row offline with the conversation's files on (#4392)", async () => {
     const temp = await mkdtemp(join(tmpdir(), "im-uc-files-"));
     const outMd = join(temp, "report.md");
@@ -254,16 +248,12 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         "delete-sentence": "stale-old-version",
         "other-note": "stale-old-version",
         "target-gone": "stale-old-version",
-        "rewrite-no-report": "removed",
-        "report-old-quote": "removed",
-        "own-changed-number": "settled-new-version",
-        "own-changed-date": "settled-new-version",
       });
       for (const row of report.cases) expect(row.errors, `${row.id} errors`).toEqual([]);
       expect(report.cases[0]?.sentenceAfter).toBe(
         "For the Supplier, the notice period is forty-five (45) days.",
       );
-      expect(report.totalRequests).toBe(11);
+      expect(report.totalRequests).toBe(7);
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
@@ -296,8 +286,8 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
 
       const report = JSON.parse(await readFile(outJson, "utf8")) as UpdateCitationReport;
       expect(report.program).toBe("antigravity");
-      expect(report.cases).toHaveLength(11);
-      expect(report.totalRequests).toBe(10);
+      expect(report.cases).toHaveLength(9);
+      expect(report.totalRequests).toBe(8);
       for (const row of report.cases) {
         expect(row.errors, `${row.id} errors`).toEqual([]);
         expect(row.citationBeforeStopAfter).toBe(true);
@@ -313,7 +303,7 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       expect(report.cases[2]?.requests).toBe(0);
       expect(report.cases[2]?.citationStateAfter).toBe("stale-old-version");
       expect(report.cases[2]?.shownLine).toBe("Its quote is no longer in the new version.");
-      const acpGuardRows = report.cases.slice(3, 9);
+      const acpGuardRows = report.cases.slice(3);
       expect(acpGuardRows).toHaveLength(6);
       for (const guardRow of acpGuardRows) {
         expect(guardRow.sentenceAfter).toBe(guardRow.sentenceBefore);

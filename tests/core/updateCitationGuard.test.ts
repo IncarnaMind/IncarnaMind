@@ -15,14 +15,15 @@ import {
   namedNote,
   proposeNamed,
 } from "../../src/core/agents/proposals";
-import { citeCheckedRewrite } from "../../src/core/agents/updateCitationFiles";
+import { withoutStaleCites } from "../../src/core/agents/updateCitationFiles";
 import { assertUpdateCitationScope } from "../../src/core/agents/updateCitationGuard";
 import {
   CITATION_NODE,
-  CLAIM_CHECK_MARK,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
 } from "../../src/core/api";
+import { writeAccepted } from "../../src/renderer/src/editor/arrivedChanges";
 import {
   citationSentenceSpan,
   sentenceAround,
@@ -32,6 +33,14 @@ import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { updateCitationRequestWords } from "../../src/shared/fixRequest";
 import { translate } from "../../src/shared/i18n";
+import {
+  decideProposals,
+  followsOf,
+  outOfDateProposals,
+  pendingProposals,
+  readProposalAttribute,
+  recordedTarget,
+} from "../../src/shared/proposals";
 import { accessAnswering } from "../helpers/fakeAgentAccess";
 
 const schema = getSchema(noteExtensions());
@@ -124,7 +133,7 @@ function runPropose(
   blocks: Y.XmlFragment,
   changes: readonly NamedChange[],
   target: UpdateCitationTarget,
-  citesFromCheck = false,
+  cannotCite = false,
 ): { ok: true; waiting: number } | { ok: false; key: string } {
   const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
   let seq = 0;
@@ -142,7 +151,7 @@ function runPropose(
         notFound: "[not found]",
         newId: () => `id-${++seq}`,
         updateCitation: { kind: "update-citation", target },
-        citesFromCheck,
+        cannotCite,
       }),
     );
     return { ok: true, waiting: written.waiting };
@@ -2291,90 +2300,132 @@ describe("Update the sentence where the AI reads Documents as files (#4392)", ()
     }
   });
 
-  const rewritten = (state: string, contentHash: string) => {
-    const doc = new Y.Doc();
-    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
-    const sentence = "Notice period is forty-five days.";
-    const evidence = {
-      passageId: "p-v2",
-      documentId: "docA",
-      documentName: "Contract.md",
-      contentHash,
-      pageFrom: 1,
-      pageTo: 1,
-      location: null,
-      quote: "Notice period is forty-five days.",
-      check: "found",
-      checkReason: null,
-    };
-    const mark = {
-      id: "check-1",
-      request: "check-req",
-      action: "check-against-documents",
-      state,
-      reason: null,
-      detail: null,
-      providerId: null,
-      modelId: null,
-      text: sentence,
-      evidence,
-      says: null,
-      unsupported: null,
-      calculation: null,
-      citedCaseUnchecked: false,
-      citedCaseFound: false,
-      scope: { folderId: null, widened: false },
-      versions: [{ documentId: "docA", contentHash }],
-      excluded: [],
-      checkedAt: "2026-12-16T10:00:00.000Z",
-    };
-    const paragraph = new Y.XmlElement("paragraph");
-    paragraph.setAttribute("id", "p1");
-    const head = new Y.XmlText();
-    head.insert(0, "Governing law is England and Wales ");
-    const keep = new Y.XmlElement(CITATION_NODE);
-    keep.setAttribute("id", "c-keep");
-    keep.setAttribute("documentId", "docB");
-    keep.setAttribute("contentHash", OTHER_DOC_HASH);
-    const tail = new Y.XmlText();
-    tail.insert(0, ". ");
-    tail.insert(2, sentence, { [CLAIM_CHECK_MARK]: mark });
-    paragraph.insert(0, [head, keep, tail]);
-    blocks.insert(0, [paragraph]);
-    return { doc, blocks, paragraph };
-  };
-  const citationsIn = (paragraph: Y.XmlElement) =>
-    paragraph
+  const kept =
+    "Governing law is England and Wales [kept:1]. Notice period is forty-five days[kept:2].";
+  const staleAttribute = (blocks: Y.XmlFragment): unknown =>
+    (blocks.get(0) as Y.XmlElement)
       .toArray()
-      .filter((child): child is Y.XmlElement => child instanceof Y.XmlElement)
-      .map((child) => child.getAttribute("contentHash"));
-  const textAfterLast = (paragraph: Y.XmlElement) => {
-    const children = paragraph.toArray();
-    const last = children.findLastIndex((child) => child instanceof Y.XmlElement);
-    return children
-      .slice(last + 1)
-      .flatMap((child) => (child instanceof Y.XmlText ? child.toDelta() : []))
-      .map((run: { insert?: unknown }) => (typeof run.insert === "string" ? run.insert : ""))
+      .find(
+        (child): child is Y.XmlElement =>
+          child instanceof Y.XmlElement && child.getAttribute("id") === "c-stale",
+      )
+      ?.getAttribute(PROPOSAL_ATTRIBUTE);
+  const stalePart = (blocks: Y.XmlFragment) => readProposalAttribute(staleAttribute(blocks));
+  const words = (blocks: Y.XmlFragment) =>
+    (yXmlFragmentToProsemirrorJSON(blocks).content?.[0]?.content ?? [])
+      .map((each: JSONContent) => (each.type === "text" ? each.text : `[${each.attrs?.id}]`))
       .join("");
+  const proposed = () => {
+    const { doc, blocks } = makeNote(cited());
+    expect(runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text: kept }], target, true)).toEqual(
+      { ok: true, waiting: 1 },
+    );
+    const removal = stalePart(blocks);
+    if (!removal) throw new Error("The stale Citation is not marked to come out.");
+    return { doc, blocks, removal };
   };
-  const purpose = { kind: "update-citation" as const, target };
 
-  // fails_when=a confirmed Check of the rewrite leaves the sentence with no Citation on the new version
-  test("a confirmed Check of the rewrite cites the new version before the full stop", () => {
-    const { doc, blocks, paragraph } = rewritten("supported", V2);
-    const changed = doc.transact(() => citeCheckedRewrite(blocks, purpose, () => "c-new"));
-    expect(changed).toBe(true);
-    expect(citationsIn(paragraph)).toEqual([OTHER_DOC_HASH, V2]);
-    expect(textAfterLast(paragraph)).toBe(".");
-    expect(citeCheckedRewrite(blocks, purpose, () => "c-again")).toBe(false);
+  // fails_when=the rewrite and the stale Citation's removal can be decided apart, or one goes out of date alone
+  test("the stale Citation's removal is one decision with the rewrite away from it", () => {
+    const accepted = proposed();
+    const rewrite = pendingProposals(accepted.blocks).filter(
+      (ref) => ref.id !== accepted.removal.id,
+    );
+    expect(followsOf(staleAttribute(accepted.blocks))).toEqual(rewrite.map((ref) => ref.id));
+    accepted.doc.transact(() =>
+      decideProposals(accepted.blocks, (ref) => ref.id !== accepted.removal.id, "accept"),
+    );
+    expect(words(accepted.blocks)).toBe(
+      "Governing law is England and Wales [c-keep]. Notice period is forty-five days.",
+    );
+    expect(pendingProposals(accepted.blocks)).toEqual([]);
+
+    const rejected = proposed();
+    rejected.doc.transact(() =>
+      decideProposals(rejected.blocks, (ref) => ref.id === rejected.removal.id, "reject"),
+    );
+    expect(words(rejected.blocks)).toBe(
+      "Governing law is England and Wales [c-keep]. Notice period is sixty days[c-stale].",
+    );
+    expect(pendingProposals(rejected.blocks)).toEqual([]);
+
+    const edited = proposed();
+    const tail = (edited.blocks.get(0) as Y.XmlElement).get(2) as Y.XmlText;
+    const plain = (tail.toDelta() as { insert: string }[]).map((run) => run.insert).join("");
+    const at = plain.indexOf("sixty") + 2;
+    edited.doc.transact(() => tail.insert(at, "x"));
+    const stale = outOfDateProposals(edited.blocks);
+    expect(stale.has(edited.removal.id)).toBe(true);
+    expect(pendingProposals(edited.blocks).every((ref) => stale.has(ref.id))).toBe(true);
   });
 
-  test.each([
-    ["supported", V1],
-    ["unsupported", V2],
-  ])("a %s Check on %s adds no Citation", (state, hash) => {
-    const { doc, blocks, paragraph } = rewritten(state, hash);
-    expect(doc.transact(() => citeCheckedRewrite(blocks, purpose, () => "c-new"))).toBe(false);
-    expect(citationsIn(paragraph)).toEqual([OTHER_DOC_HASH]);
+  // fails_when=another request's waiting deletion before the sentence moves which Citation is taken out
+  test("finds the stale Citation past another request's waiting deletion", () => {
+    const { doc, blocks } = makeNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          { type: "text", text: "Governing law is " },
+          {
+            type: "text",
+            text: "England and ",
+            marks: [{ type: "proposalDelete", attrs: { id: "other-1", request: "req-other" } }],
+          },
+          { type: "text", text: "Wales " },
+          citeNode("c-keep", "docB", OTHER_DOC_HASH, "England and Wales"),
+          { type: "text", text: ". Notice period is forty-five days" },
+          citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+    const tail = (blocks.get(0) as Y.XmlElement).get(2) as Y.XmlText;
+    doc.transact(() => {
+      tail.format(19, 10, {
+        proposalInsert: { id: "id-1", request: "req-update", target: "t" },
+      });
+      tail.insert(19, "sixty", {
+        proposalDelete: { id: "id-1", request: "req-update", target: recordedTarget("sixty") },
+      });
+    });
+    doc.transact(() =>
+      withoutStaleCites(
+        blocks,
+        { changed: true },
+        {
+          request: "req-update",
+          updateCitation: { kind: "update-citation", target },
+          cannotCite: true,
+          newId: () => "id-2",
+        },
+      ),
+    );
+    expect(stalePart(blocks)).toMatchObject({ id: "id-2", request: "req-update", kind: "delete" });
+  });
+
+  // fails_when=one Undo after an applied rewrite of the AI's own words leaves the new words, a doubled stop, or no old Citation
+  test("one Undo brings back the AI's own sentence and its old Citation exactly", () => {
+    const own = cited().map((block) => ({
+      ...block,
+      content: block.content?.map((each) =>
+        each.type === "text" ? { ...each, marks: [{ type: GENERATED_MARK }] } : each,
+      ),
+    }));
+    const { doc, blocks } = makeNote(own);
+    const was = blocks.toString();
+    class Editing {}
+    class Aside {}
+    const undo = new Y.UndoManager(blocks, { trackedOrigins: new Set([Editing]) });
+    expect(runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text: kept }], target, true)).toEqual(
+      { ok: true, waiting: 1 },
+    );
+    writeAccepted(doc, new Set(["req-update"]), new Aside(), new Editing(), schema);
+    expect(words(blocks)).toBe(
+      "Governing law is England and Wales [c-keep]. Notice period is forty-five days.",
+    );
+    undo.undo();
+    expect(blocks.toString()).toBe(was);
+    expect(pendingProposals(blocks)).toEqual([]);
   });
 });
