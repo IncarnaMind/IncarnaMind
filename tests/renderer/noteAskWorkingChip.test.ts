@@ -3,7 +3,7 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentPairing, Mind } from "../../src/core/api";
+import type { AgentPairing, Mind, NoteTurnEvent } from "../../src/core/api";
 
 const CLAUDE: AgentPairing = {
   id: "pairing-claude",
@@ -52,8 +52,23 @@ Object.assign(view.HTMLElement.prototype, {
   scrollIntoView: () => undefined,
 });
 
+const bridgeListeners = new Map<string, Set<(payload: unknown) => void>>();
+const emitBridge = (event: string, payload: unknown) => {
+  for (const listener of bridgeListeners.get(event) ?? []) listener(payload);
+};
+
 const bridge = {
-  on: () => () => undefined,
+  on: (event: string, listener: (payload: unknown) => void) => {
+    let set = bridgeListeners.get(event);
+    if (!set) {
+      set = new Set();
+      bridgeListeners.set(event, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+    };
+  },
   listApprovalRequests: async () => [],
   listUserQuestions: async () => [],
   listAgentsToAsk: async () => [CLAUDE],
@@ -128,7 +143,7 @@ for (const [key, value] of Object.entries({
 }
 
 const { useAppStore } = await import("../../src/renderer/src/store");
-const { useNoteAsks, useNoteColumns } = await import("../../src/renderer/src/ownAiInNote");
+const { listen, useNoteAsks, useNoteColumns } = await import("../../src/renderer/src/ownAiInNote");
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
 const { WindowColumnContext } = await import("../../src/renderer/src/components/tabs/windowColumn");
 const { TabPlaceContext } = await import("../../src/renderer/src/components/tabs/tabItems");
@@ -694,7 +709,6 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
   // protects=Item 4 (#4392): clicking Stop shows immediately that Stop was pressed (button disabled with aria-busy, data-stopping, and Stopping… / 正在停止… label, plus pill text) while the backend settles a silent editor, and preserves stopping across working ticks until the turn ends; fails_when=Stop button stays unchanged and enabled during the 2 s silent-editor settle
   for (const lang of ["en", "zh-CN"] as const) {
     it(`shows Stop was pressed at once while a run settles (${lang})`, async () => {
-      const { shouldKeepStopping } = await import("../../src/renderer/src/ownAiStopState");
       useAppStore.setState({
         minds: [NOTE_A],
         settings: {
@@ -751,27 +765,87 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
       const pillText = mount.querySelector('[data-testid="note-ask-pill-text"]');
       expect(pillText?.textContent).toBe(expectedStopping);
 
-      // Stopping state persists across working ticks for the same turn, and clears on end or new turn.
-      const stoppingAsk = useNoteAsks.getState().byConversation["conv-stop-ui"];
-      expect(stoppingAsk?.stopping).toBe(true);
-      expect(
-        shouldKeepStopping(stoppingAsk, {
-          state: "working",
+      // Stopping state persists across real agents.noteTurn working ticks for the same turn,
+      // and clears when a new turn starts (fails if shouldKeepStopping is removed from ownAiInNote.ts).
+      listen();
+      const baseTurnEvent: Omit<NoteTurnEvent, "turnId"> = {
+        conversationId: "conv-stop-ui",
+        mindId: NOTE_A.id,
+        pairingId: CLAUDE.id,
+        state: "working",
+        doing: { kind: "call", tool: "read_mind", summary: NOTE_A.title, count: 1 },
+        problem: null,
+        reply: "",
+        startedAt: "2026-11-22T09:00:00.000Z",
+        applied: [],
+        waiting: [],
+        made: [],
+        noteChanges: [],
+        fresh: false,
+        renewed: false,
+        quiet: false,
+        model: null,
+        steps: [],
+        documentsFound: 0,
+        questions: [],
+        mode: null,
+        modeNew: false,
+        queued: [],
+        held: [],
+        askedIn: null,
+        citations: [],
+        checkDoc: null,
+      };
+      await act(async () => {
+        emitBridge("agents.noteTurn", {
+          ...baseTurnEvent,
           turnId: "turn-conv-stop-ui",
-        } as unknown as import("../../src/core/api").NoteTurnEvent),
-      ).toBe(true);
-      expect(
-        shouldKeepStopping(stoppingAsk, {
-          state: "stopped",
-          turnId: "turn-conv-stop-ui",
-        } as unknown as import("../../src/core/api").NoteTurnEvent),
-      ).toBe(false);
-      expect(
-        shouldKeepStopping(stoppingAsk, {
-          state: "working",
+          queued: ["turn-next"],
+        });
+      });
+      expect(useNoteAsks.getState().byConversation["conv-stop-ui"]?.stopping).toBe(true);
+      expect(stopBtn?.disabled).toBe(true);
+      expect(stopBtn?.getAttribute("data-stopping")).toBe("");
+      expect(stopBtn?.getAttribute("aria-label")).toBe(expectedStopping);
+      expect(pill?.getAttribute("data-stopping")).toBe("");
+      expect(pillText?.textContent).toBe(expectedStopping);
+
+      // A queued follow-up turn taking over the conversation clears stopping and re-enables Stop.
+      await act(async () => {
+        emitBridge("agents.noteTurn", {
+          ...baseTurnEvent,
           turnId: "turn-next",
-        } as unknown as import("../../src/core/api").NoteTurnEvent),
-      ).toBe(false);
+          startedAt: "2026-11-22T09:00:05.000Z",
+        });
+      });
+      expect(useNoteAsks.getState().byConversation["conv-stop-ui"]?.stopping).toBeUndefined();
+      expect(stopBtn?.disabled).toBe(false);
+      expect(stopBtn?.getAttribute("data-stopping")).toBeNull();
+      expect(pill?.getAttribute("data-stopping")).toBeNull();
+
+      // Stopping again and receiving a "stopped" event that keeps the ask in byConversation (wrote
+      // before Stop) clears stopping (fails if event.state === "working" is removed from shouldKeepStopping).
+      await act(async () => {
+        stopBtn?.click();
+      });
+      expect(useNoteAsks.getState().byConversation["conv-stop-ui"]?.stopping).toBe(true);
+      expect(
+        mount.querySelector('[data-testid="note-ask-pill"]')?.getAttribute("data-stopping"),
+      ).toBe("");
+      await act(async () => {
+        emitBridge("agents.noteTurn", {
+          ...baseTurnEvent,
+          state: "stopped",
+          turnId: "turn-next",
+          doing: null,
+          applied: [{ mindId: NOTE_A.id, title: NOTE_A.title, added: 1, removed: 0, tables: 0 }],
+        });
+      });
+      expect(useNoteAsks.getState().byConversation["conv-stop-ui"]?.state).toBe("stopped");
+      expect(useNoteAsks.getState().byConversation["conv-stop-ui"]?.stopping).toBeUndefined();
+      expect(
+        mount.querySelector('[data-testid="note-ask-pill"]')?.getAttribute("data-stopping") ?? null,
+      ).toBeNull();
     });
   }
 });
