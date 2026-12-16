@@ -471,19 +471,20 @@ function workedRun(
  */
 export function workedFrom(
   given: unknown,
-  citationOf: (cite: unknown) => Citation | null,
+  citationOf: (cite: unknown) => Citation | readonly Citation[] | null,
   withVerdict: readonly Citation[] = [],
 ): { ok: true; worked: Worked } | { ok: false; problem: string } {
   const working = fields(given);
   const expression = words(working.expression);
   const figure = words(working.figure);
   const inputs = givenList(working.inputs).map(fields);
-  if (inputs.length === 0 || expression === "" || figure === "")
+  if (inputs.length === 0 || expression === "" || figure === "") {
     return {
       ok: false,
       problem:
         "give working its inputs (name, value and cite of each), its expression and the figure it gives",
     };
+  }
   const problems: string[] = [];
   const cited = inputs.flatMap((input) => {
     const name = words(input.name) || "input";
@@ -493,58 +494,53 @@ export function workedFrom(
         : words(input.value)
           ? Number(input.value)
           : NaN;
-    const citation = citationOf(typeof input.cite === "string" ? words(input.cite) : input.cite);
+    const raw = citationOf(typeof input.cite === "string" ? words(input.cite) : input.cite);
+    const citations = raw === null ? [] : Array.isArray(raw) ? raw : [raw];
     if (!Number.isFinite(value)) {
       problems.push(`${name}: give its value as a plain number`);
       return [];
     }
-    if (!citation) {
+    if (citations.length === 0) {
       problems.push(
         `${name}: give the [:…] or [cite:…] of a quote you can read now that holds its number`,
       );
       return [];
     }
-    return [{ name, value, citation }];
+    return [{ name, value, citations }];
   });
   if (problems.length > 0) return { ok: false, problem: problems.join("; ") };
-  const worked = workPlain({
-    inputs: cited.map(({ name, value, citation }) => ({ name, value, quote: citation.quote })),
-    formula: expression,
-    shown: figure,
-  });
+  const inputCitations = cited.flatMap((each) => each.citations);
+  const plainInputs = cited.map(({ name, value, citations }) => ({
+    name,
+    value,
+    quote: citations.map((each) => each.quote).join("\n"),
+  }));
+  const worked = workPlain({ inputs: plainInputs, formula: expression, shown: figure });
   if ("problems" in worked) return { ok: false, problem: worked.problems.join("; ") };
-  const quotes = [...withVerdict, ...cited.map((each) => each.citation)].map((each) => each.quote);
+  const quotes = [...withVerdict, ...inputCitations].map((each) => each.quote);
   const wrote = worked.literals.filter((each) => !NOT_DATA.includes(each.value));
   // A quote cited with the verdict that gives a written number is read as the inputs' are: its
   // Document's version is recorded, and must be one the check may read.
-  const backers = withVerdict.filter((citation) =>
-    wrote.some((each) => quoted(each.value, [citation.quote])),
-  );
+  const backers = withVerdict.filter((c) => wrote.some((each) => quoted(each.value, [c.quote])));
   const written = [
     ...new Set(
-      worked.literals.flatMap((each) =>
-        NOT_DATA.includes(each.value) || quoted(each.value, quotes) ? [] : [each.text],
+      worked.literals.flatMap((e) =>
+        NOT_DATA.includes(e.value) || quoted(e.value, quotes) ? [] : [e.text],
       ),
     ),
   ];
   if (written.length > 0) {
     const one = written.length === 1;
-    return {
-      ok: false,
-      problem: `${written.join(", ")} ${one ? "is" : "are"} written into the expression, and no quote gives ${one ? "it" : "them"}: give ${one ? "it" : "each"} as an input with the [:…] or [cite:…] of a quote that holds ${one ? "it" : "its number"}; for a scale or a unit, give the input's value in it instead (the quote's digits moved by a power of ten); if no Document states ${one ? "it" : "them"}, report the sentence as not found`,
-    };
+    const problem = `${written.join(", ")} ${one ? "is" : "are"} written into the expression, and no quote gives ${one ? "it" : "them"}: give ${one ? "it" : "each"} as an input with the [:…] or [cite:…] of a quote that holds ${one ? "it" : "its number"}; for a scale or a unit, give the input's value in it instead (the quote's digits moved by a power of ten); if no Document states ${one ? "it" : "them"}, report the sentence as not found`;
+    return { ok: false, problem };
   }
-  const evidence = [...cited.map((each) => each.citation), ...backers];
-  return {
-    ok: true,
-    worked: {
-      ok: true,
-      backing: {
-        evidence,
-        workedOut: worked.working,
-        versions: versionsOf(evidence),
-        documentIds: [...new Set(evidence.map((each) => each.documentId))],
-      },
-    },
+  const evidence = [...inputCitations, ...backers];
+  const documentIds = [...new Set(evidence.map((each) => each.documentId))];
+  const backing = {
+    evidence,
+    workedOut: worked.working,
+    versions: versionsOf(evidence),
+    documentIds,
   };
+  return { ok: true, worked: { ok: true, backing } };
 }
