@@ -194,8 +194,8 @@ export function createConversationLayOut(
             `Mirrored library layout landed in ${synced.libraryDir}, expected ${plannedDir}.`,
           );
         }
-        // A clear since it was asked for may have run before this wrote anything, so what it
-        // wrote goes here; so it does once it may no longer be laid out.
+        // A clear since it was asked for may have run before anything was written, so this
+        // removes what it wrote, as it does once it is no longer allowed.
         if (!isStale() && !refused()) {
           plans.set(conversationId, { plan, libraryDir: synced.libraryDir, roots });
           await deps.afterLayout?.(conversationId);
