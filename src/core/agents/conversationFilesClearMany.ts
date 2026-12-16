@@ -39,3 +39,29 @@ export async function clearManySettled(
     throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
   }
 }
+
+/** Runs at most `size` jobs at a time; a job takes its place in its lane first, then waits here. */
+export function createSlots(size = CLEAR_CONCURRENCY) {
+  let free = size;
+  const waiting: (() => void)[] = [];
+  return async <T>(run: () => Promise<T>): Promise<T> => {
+    if (free > 0) free -= 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free += 1;
+    }
+  };
+}
+
+/** Throws the one failure, or every failure together (#4392). */
+export function throwSettled(results: readonly PromiseSettledResult<unknown>[]): void {
+  const errors = results.flatMap((each) => (each.status === "rejected" ? [each.reason] : []));
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
+  }
+}

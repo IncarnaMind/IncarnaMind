@@ -1,5 +1,5 @@
 import type { SearchScope } from "../api";
-import { clearManySettled } from "./conversationFilesClearMany";
+import { createSlots, throwSettled } from "./conversationFilesClearMany";
 import { type ConversationFileLookup, lookupConversationFile } from "./conversationFilesPlan";
 import {
   type ConversationFilesSyncDeps,
@@ -28,10 +28,25 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const newestWarm = new Map<string, object>();
   const warmed = new Map<string, { inputsKey: string; generation: number }>();
 
-  const forget = (conversationId: string): number => {
+  const slots = createSlots();
+
+  /** Cancels what was asked for before; the clear's own job then runs in the lane. */
+  const forget = (conversationId: string): void => {
     plans.delete(conversationId);
     warmed.delete(conversationId);
-    return registry.cancel(conversationId);
+    registry.cancel(conversationId);
+  };
+
+  const clearInLane = (conversationId: string): Promise<void> => {
+    forget(conversationId);
+    return registry.queue(conversationId, () =>
+      slots(async () => {
+        plans.delete(conversationId);
+        warmed.delete(conversationId);
+        await deps.store.clear(conversationId);
+        registry.disown(conversationId);
+      }),
+    );
   };
 
   const layOut = createConversationLayOut(deps, { plans, warmed, registry, inFlight });
@@ -126,23 +141,59 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     owned: registry.owned,
 
-    async clear(conversationId: string): Promise<void> {
-      const mark = forget(conversationId);
-      await deps.store.clear(conversationId);
-      registry.drop(conversationId, mark);
-    },
+    clear: (conversationId: string): Promise<void> => clearInLane(conversationId),
 
     async clearMany(conversationIds: readonly string[]): Promise<void> {
-      const marks = conversationIds.map((id) => [id, forget(id)] as const);
-      await clearManySettled(conversationIds, (id) => deps.store.clear(id));
-      for (const [id, mark] of marks) registry.drop(id, mark);
+      const ids = [...new Set(conversationIds)];
+      throwSettled(await Promise.allSettled(ids.map((id) => clearInLane(id))));
     },
 
+    /**
+     * Clears the conversations recorded by an earlier launch that, when each one's turn comes,
+     * has no row and no layout asked for in this launch (#4392).
+     */
+    async clearUnclaimed(
+      conversationIds: readonly string[],
+      hasRow: (conversationId: string) => boolean,
+    ): Promise<void> {
+      const claimed = (id: string) => registry.isOwned(id) || hasRow(id);
+      throwSettled(
+        await Promise.allSettled(
+          [...new Set(conversationIds)].map((id) =>
+            registry.queue(id, () =>
+              slots(async () => {
+                if (claimed(id)) return;
+                await deps.store.clear(id);
+              }),
+            ),
+          ),
+        ),
+      );
+    },
+
+    /** Waits in every lane until the ones ahead have finished, then clears everything at once. */
     async clearAll(): Promise<void> {
-      const marks = registry.ids().map((id) => [id, forget(id)] as const);
+      const ids = registry.ids();
+      for (const id of ids) forget(id);
       plans.clear();
-      await deps.store.clearAll();
-      for (const [id, mark] of marks) registry.drop(id, mark);
+      warmed.clear();
+      const cleared = Promise.withResolvers<boolean>();
+      const reached = ids.map(
+        (id) =>
+          new Promise<void>((arrived) => {
+            void registry.queue(id, async () => {
+              arrived();
+              if (await cleared.promise) registry.disown(id);
+            });
+          }),
+      );
+      try {
+        await Promise.all(reached);
+        await deps.store.clearAll();
+        cleared.resolve(true);
+      } finally {
+        cleared.resolve(false);
+      }
     },
   };
 }

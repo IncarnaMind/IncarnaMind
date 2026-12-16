@@ -3,7 +3,10 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
+import type {
+  ConversationFilesAdapter,
+  ConversationFilesBounds,
+} from "../../src/core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
@@ -15,13 +18,37 @@ import { createTempDataFolder } from "./core";
 import { connectToMind } from "./mindClient";
 
 /**
+ * `beforeSync` runs as each layout reaches the store, before it writes, and `inSync` as the
+ * store finds the folder; `installed` as the program's install is checked; `onRun` as the
+ * program is started; `onClearAll` as every conversation's files are cleared; `beforeClear`,
+ * `beforeTouch` and `beforeRecorded` as one conversation's files are cleared, marked used, or
+ * the recorded ones are listed: a test holds a step there, or looks at the folder.
+ */
+export interface ConversationFilesHooks {
+  installed?: () => Promise<void>;
+  beforeSync?: (key: string) => Promise<void>;
+  inSync?: () => Promise<void>;
+  onRun?: (request: Parameters<OwnAiRunner["run"]>[0]) => void;
+  onClearAll?: () => void;
+  beforeClear?: (key: string) => Promise<void>;
+  beforeTouch?: (key: string) => Promise<void>;
+  beforeRecorded?: () => Promise<void>;
+}
+
+/**
  * A core with conversation files on, a connected program whose consent is given, and a store on
  * a temporary folder that counts its layouts and the Document texts they read; the program
  * records when a request reaches it. Given the folders of one already started, it starts again
  * on them, as after a restart.
  */
 export async function startConversationFilesCore(
-  reopen: { dataDir?: string; conversationsDir?: string; stateFile?: string } = {},
+  reopen: {
+    dataDir?: string;
+    conversationsDir?: string;
+    stateFile?: string;
+    bounds?: ConversationFilesBounds;
+    hooks?: ConversationFilesHooks;
+  } = {},
 ) {
   await buildAgentShim();
   // Not resolved: on Windows runners tmpdir() is the short 8.3 path the home guard allows.
@@ -35,19 +62,7 @@ export async function startConversationFilesCore(
   const probe = blockedProbe();
   const timing = { startedAt: 0, readyMs: 0, blockedMs: 0 };
   const counts = { reads: 0, syncs: 0, runs: 0 };
-  /**
-   * `beforeSync` runs as each layout reaches the store, before it writes, and `inSync` as the
-   * store finds the folder; `installed` as the program's install is checked; `onRun` as the
-   * program is started; `onClearAll` as every conversation's files are cleared: a test holds a
-   * step there, or looks at the folder.
-   */
-  const hooks: {
-    installed?: () => Promise<void>;
-    beforeSync?: () => Promise<void>;
-    inSync?: () => Promise<void>;
-    onRun?: () => void;
-    onClearAll?: () => void;
-  } = {};
+  const hooks: ConversationFilesHooks = reopen.hooks ?? {};
   const runner: OwnAiRunner = {
     installed: async () => {
       await hooks.installed?.();
@@ -59,7 +74,7 @@ export async function startConversationFilesCore(
     purge: async () => true,
     async run(request) {
       counts.runs += 1;
-      hooks.onRun?.();
+      hooks.onRun?.(request);
       timing.readyMs = performance.now() - timing.startedAt;
       timing.blockedMs = probe.stopMs();
       request.started?.();
@@ -70,12 +85,13 @@ export async function startConversationFilesCore(
     folderOf,
     conversationsRoot: () => conversationsDir,
     ...(reopen.stateFile && { stateFile: reopen.stateFile }),
+    ...(reopen.bounds && { bounds: reopen.bounds }),
   });
   const store: ConversationFilesAdapter = {
     ...base,
     async sync(key, items, renderIndex, dir, nowMs) {
       counts.syncs += 1;
-      await hooks.beforeSync?.();
+      await hooks.beforeSync?.(key);
       const counted = items.map((item) => ({
         ...item,
         readContent: () => {
@@ -88,6 +104,18 @@ export async function startConversationFilesCore(
     clearAll() {
       hooks.onClearAll?.();
       return base.clearAll();
+    },
+    async clear(key) {
+      await hooks.beforeClear?.(key);
+      return base.clear(key);
+    },
+    async touch(key, nowMs) {
+      await hooks.beforeTouch?.(key);
+      return base.touch?.(key, nowMs);
+    },
+    async recorded() {
+      await hooks.beforeRecorded?.();
+      return (await base.recorded?.()) ?? [];
     },
   };
   const { core, dataDir } = await startAgentsCore(

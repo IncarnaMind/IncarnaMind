@@ -54,19 +54,21 @@ export function markPairingPendingClear(
   return markPendingClearMany(files, ids, aborted, log);
 }
 
-export function clearPairingConversationFiles(
+/** Marked pending first, so a clear that fails is retried by the next sweep (#4392). */
+export async function clearPairingConversationFiles(
   db: Database,
   files: ConversationFilesCleaner | undefined,
   pairingId: string,
   aborted = false,
 ): Promise<void> {
-  if (!files || aborted) return Promise.resolve();
+  if (!files || aborted) return;
   const ids = withOwned(
     files?.owned?.(),
     db.all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId]),
     (each) => each.pairingId === pairingId,
   ).map((row) => row.id);
-  return files.clearMany(ids);
+  await markPendingClearMany(files, ids, aborted);
+  await files.clearMany(ids);
 }
 
 /** Removes mirrored files for live conversations tied to one or more Notes with bounded concurrency (#4392). */

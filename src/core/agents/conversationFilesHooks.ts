@@ -207,8 +207,8 @@ export function createCoreConversationFilesHooks(deps: {
       })
     : null;
   if (sync && store && !deps.lifetime?.aborted) {
-    const clearMany = sync.clearMany;
-    void removeTypedOnlyAtStart({ store, db: deps.db, clearMany, log: deps.adapters.log });
+    const clearUnclaimed = sync.clearUnclaimed;
+    void removeTypedOnlyAtStart({ store, db: deps.db, clearUnclaimed, log: deps.adapters.log });
   }
   return {
     prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) =>
@@ -216,6 +216,7 @@ export function createCoreConversationFilesHooks(deps: {
     warm: (conversationId, pairingId, mindId, allowed) =>
       sync ? sync.warm(conversationId, pairingId, mindId, undefined, allowed) : Promise.resolve(),
     owned: () => sync?.owned() ?? [],
+    inFlightIds: () => sync?.inFlightIds() ?? new Set<string>(),
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,

@@ -11,6 +11,8 @@ export interface CoreConversationFilesSweepOptions {
   readonly store?: ConversationFilesAdapter;
   readonly nowMs?: () => number;
   readonly onEvicted?: (conversationId: string) => void;
+  /** Conversations with a layout or a clear queued or running: the sweep leaves them alone. */
+  readonly inFlightIds?: () => ReadonlySet<string>;
   readonly isPairingConsented?: (pairingId: string) => boolean;
   readonly clearOnDataFlows?: boolean;
   readonly logAmbiguousOrphans?: boolean;
@@ -99,12 +101,18 @@ export function createCoreConversationFilesLifecycle(
       const evict = store.evict;
       const run = (async () => {
         try {
-          const protectKeys = ownAiConversations.activeConversationIds();
+          const busy = (key: string) =>
+            ownAiConversations.activeConversationIds().has(key) ||
+            sweepOptions.inFlightIds?.().has(key) === true;
+          const protectKeys = new Set([
+            ...ownAiConversations.activeConversationIds(),
+            ...(sweepOptions.inFlightIds?.() ?? []),
+          ]);
           await evict({
             nowMs: nowMs?.() ?? Date.now(),
             idleMs,
             protectKeys,
-            isProtected: (key) => ownAiConversations.activeConversationIds().has(key),
+            isProtected: busy,
             onEvicted,
             ...(sweepOptions.logAmbiguousOrphans !== undefined && {
               logAmbiguousOrphans: sweepOptions.logAmbiguousOrphans,
@@ -235,7 +243,10 @@ export function wireCoreConversationFilesLifecycle<
   readonly serviceOf: (pairing: TPairing) => TService;
   readonly store?: ConversationFilesAdapter;
   readonly nowMs: () => number;
-  readonly conversationFiles?: { forgetPlan(conversationId: string): void };
+  readonly conversationFiles?: {
+    forgetPlan(conversationId: string): void;
+    inFlightIds?(): ReadonlySet<string>;
+  };
   readonly onClearLeftBehind?: (folderPaths: readonly string[]) => void;
   readonly lifetime: AbortSignal;
   readonly log?: Logger;
@@ -250,6 +261,7 @@ export function wireCoreConversationFilesLifecycle<
       store: deps.store,
       nowMs: deps.nowMs,
       onEvicted: (id) => deps.conversationFiles?.forgetPlan(id),
+      inFlightIds: () => deps.conversationFiles?.inFlightIds?.() ?? new Set<string>(),
       clearOnDataFlows: deps.clearOnDataFlows,
       logAmbiguousOrphans: deps.conversationFiles !== undefined,
       includeFolderPaths: deps.conversationFiles !== undefined,

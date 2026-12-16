@@ -5,9 +5,10 @@ export interface ConversationFilesOwner {
 
 /**
  * Every conversation with copies on disk or a layout queued or running, whether it has a row or
- * was only typed into, the Note and program it was laid out for, and the order its layouts run
- * in (#4392). Every clear goes through it: a clear cancels each layout asked for before it, so a
- * queued one never writes again into a cleared folder.
+ * was only typed into, the Note and program it was laid out for, and its lane (#4392). Every
+ * operation on one conversation's folder, plan or entry runs in its lane, in the order it was
+ * asked for, and decides from what it finds when its turn comes. A clear also cancels each
+ * layout asked for before it, so one running ahead stops instead of making the clear wait.
  */
 export function createConversationFilesRegistry() {
   const owners = new Map<string, ConversationFilesOwner>();
@@ -22,16 +23,18 @@ export function createConversationFilesRegistry() {
       owners.set(id, owner);
     },
 
-    /** Cancels every layout asked for so far; returns the mark `drop` checks against. */
-    cancel(id: string): number {
-      const next = generation(id) + 1;
-      generations.set(id, next);
-      return next;
+    /** Only a clear's own job, in the conversation's lane, forgets it. */
+    disown(id: string): void {
+      owners.delete(id);
     },
 
-    /** Forgets a cleared conversation, unless a layout was asked for since. */
-    drop(id: string, mark: number): void {
-      if (generation(id) === mark && !lanes.has(id)) owners.delete(id);
+    isOwned(id: string): boolean {
+      return owners.has(id);
+    },
+
+    /** Cancels every layout asked for so far. */
+    cancel(id: string): void {
+      generations.set(id, generation(id) + 1);
     },
 
     ids(): string[] {
@@ -42,7 +45,7 @@ export function createConversationFilesRegistry() {
       return [...owners].map(([id, owner]) => ({ id, ...owner }));
     },
 
-    /** Runs one conversation's layouts one at a time, in the order they were asked for. */
+    /** Runs one conversation's jobs one at a time, in the order they were asked for. */
     queue<T>(id: string, run: () => Promise<T>): Promise<T> {
       const result = (lanes.get(id) ?? Promise.resolve()).then(run);
       const tail = result.then(

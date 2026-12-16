@@ -85,13 +85,15 @@ export function createConversationLayOut(
     }
   };
 
-  const touch = async (conversationId: string): Promise<void> => {
+  /** False once nothing is recorded for it: an idle sweep removed it while this one waited. */
+  const touch = async (conversationId: string): Promise<boolean> => {
     try {
-      await deps.store.touch?.(conversationId, deps.nowMs?.() ?? Date.now());
+      return (await deps.store.touch?.(conversationId, deps.nowMs?.() ?? Date.now())) !== false;
     } catch (error) {
       deps.log?.warn("agents.conversationFiles.touchFailed", {
         error: error instanceof Error ? error.name : "unknown",
       });
+      return false;
     }
   };
 
@@ -101,6 +103,8 @@ export function createConversationLayOut(
     const abandoned = () => isStale() || request.superseded();
     const refused = () => request.allowed?.() === false;
     if (abandoned() || refused()) return null;
+    // A clear's job ahead in the lane may have forgotten the owner the ask set.
+    registry.own(conversationId, { mindId, pairingId });
     inFlight.add(conversationId);
     try {
       const target = await deps.store.resolveTarget?.(conversationId);
@@ -130,9 +134,11 @@ export function createConversationLayOut(
         held &&
         warmedNow?.inputsKey === inputsKey &&
         warmedNow.generation === request.generation &&
+        !abandoned() &&
+        (await touch(conversationId)) &&
+        plans.get(conversationId) === held &&
         !abandoned()
       ) {
-        await touch(conversationId);
         return { libraryDir: held.libraryDir };
       }
 

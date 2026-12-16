@@ -30,6 +30,8 @@ export interface ConversationFilesCleaner {
   markPendingClear?(conversationId: string): Promise<void>;
   /** Every conversation with files laid out or a layout asked for, rows or not, and whose it is. */
   owned?(): readonly { id: string; mindId: string; pairingId: string }[];
+  /** Conversations with a layout or a clear queued or running. */
+  inFlightIds?(): ReadonlySet<string>;
   onClearFailed?(pairingId: string, folderPaths?: readonly string[]): void;
   onClearLeftBehind?(folderPaths: readonly string[]): void;
 }
