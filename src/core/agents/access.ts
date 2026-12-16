@@ -9270,14 +9270,13 @@ export function createAgentAccess(
     if (grant?.kind === "conversation" && mindId === grant.front.mindId) {
       return mindInScope(pairing, grant.front.mindId);
     }
-    if (
-      typeof mindId === "string" &&
-      (deps.askedChecks.holds(pairing.id, mindId) ||
-        deps.checkRuns.newerVersionStops?.has(directKey(pairing.id, mindId)))
-    ) {
-      const target = checkTargetInScope(pairing, text(mindId, "mindId", 200));
-      if (deps.askedChecks.holds(pairing.id, mindId)) return target;
-      assertEditableMind(target.id);
+    if (typeof mindId === "string") {
+      const asked = deps.askedChecks.holds(pairing.id, mindId);
+      if (asked || deps.checkRuns.newerVersionStops?.has(directKey(pairing.id, mindId))) {
+        const target = checkTargetInScope(pairing, text(mindId, "mindId", 200));
+        if (asked) return target;
+        assertEditableMind(target.id);
+      }
     }
     return ownNote(pairing, mindId);
   };

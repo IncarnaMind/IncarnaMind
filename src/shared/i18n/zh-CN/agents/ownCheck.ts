@@ -41,6 +41,8 @@ export const messages = {
     "这台电脑上没有安装 {agent}。安装它，或在“设置 › AI”中改用另一个 AI。",
   "agents.ownCheck.problem.newer-version":
     "较新版本的 IncarnaMind 修改过这篇笔记。更新后即可编辑。",
+  "agents.ownCheck.problem.newer-version.item":
+    "较新版本的 IncarnaMind 修改过这份内容。更新后即可编辑。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
   "agents.ownCheck.problem.no-marks":
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",

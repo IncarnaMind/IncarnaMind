@@ -42,6 +42,8 @@ export const messages = {
     "{agent} isn’t installed on this computer. Install it or choose another AI in Settings › AI.",
   "agents.ownCheck.problem.newer-version":
     "A newer IncarnaMind wrote this note. Update to edit it.",
+  "agents.ownCheck.problem.newer-version.item":
+    "A newer IncarnaMind wrote this. Update to edit it.",
   "agents.ownCheck.problem.no-answer":
     "{agent} didn’t answer on this computer, so the check didn’t start. Try again.",
   "agents.ownCheck.problem.no-marks":
