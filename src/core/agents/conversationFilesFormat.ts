@@ -201,7 +201,7 @@ export function formatConversationIndex(input: {
       lines.push("No Documents or other Notes are currently in reach.");
     }
   }
-  if (input.folders) {
+  if (input.folders && input.folders.length > 0) {
     const total = input.folders.reduce((sum, folder) => sum + folder.documents, 0);
     lines.push("", `Documents (${total}), listed in each Folder's own INDEX.txt:`);
     for (const folder of input.folders) {

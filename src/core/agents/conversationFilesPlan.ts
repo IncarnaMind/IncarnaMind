@@ -112,6 +112,7 @@ export function planConversationFiles(input: {
   const indexRel = conversationIndexRel(libraryDir);
   const needUnfiled =
     input.documents.some((doc) => doc.folderId === null) ||
+    input.unreadyDocuments.some((doc) => doc.folderId === null) ||
     input.notes.some((note) => note.folderId === null);
   const takenByDir = new Map<string, Set<string>>();
   const nextSuffixByDir = new Map<string, Map<string, number>>();
