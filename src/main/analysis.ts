@@ -46,7 +46,7 @@ import {
   startPendingAnalysisJob,
 } from "./analysisJobWait";
 import { sandboxOff } from "./analysisPaths";
-import { prepareAnalysisSession } from "./analysisSession";
+import { clearAnalysisSessionBeforeLoad, prepareAnalysisSession } from "./analysisSession";
 import {
   ANALYSIS_START_WAIT_MS,
   ANALYSIS_STUCK_START_MS,
@@ -65,13 +65,6 @@ export const ANALYSIS_SCHEME_PRIVILEGES: CustomScheme = {
   scheme: ANALYSIS_SCHEME,
   privileges: { standard: true, secure: true, supportFetchAPI: true },
 };
-
-/**
- * Sessions that have already loaded a page in this process. The `analysis` partition is in-memory
- * (no `persist:` prefix), so a brand-new session has nothing to clear before its first page load;
- * skipping that redundant `clearStorageData()` avoids a 22–62 s macOS pre-load stall under load.
- */
-const usedSessions = new WeakSet<Session>();
 
 const START_LIMIT_MS = ANALYSIS_START_WAIT_MS;
 /** The window and its spare interpreter wait this long for the next job before they close, freeing their memory. */
@@ -232,14 +225,12 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       }
       return state;
     });
-    // A new window starts with nothing an earlier one left; skip the redundant wipe on a
-    // brand-new in-memory session before any page has ever loaded in it.
     const loadPage = () =>
       contents.isDestroyed()
         ? Promise.resolve()
         : contents.loadURL(`${ANALYSIS_ORIGIN}/analysis.html`);
-    const load = usedSessions.has(analysisSession) ? clearStorage().then(loadPage) : loadPage();
-    usedSessions.add(analysisSession);
+    const wipe = clearAnalysisSessionBeforeLoad(analysisSession);
+    const load = wipe ? wipe.then(loadPage) : loadPage();
     void load.catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       log.error("analysis.pageFailed", { message });

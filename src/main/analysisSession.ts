@@ -11,6 +11,20 @@ import { devServerUrl, pageFile } from "./analysisPaths";
 
 const PARTITION = "analysis";
 
+/**
+ * Sessions that have already loaded a page in this process. The `analysis` partition is in-memory
+ * (no `persist:` prefix), so a brand-new session has nothing to clear before its first page load;
+ * skipping that redundant `clearStorageData()` avoids a 22–62 s macOS pre-load stall under load.
+ */
+const usedSessions = new WeakSet<Session>();
+
+/** Clears storage before loading a page only when `sandbox` has already loaded a page in this process. */
+export function clearAnalysisSessionBeforeLoad(sandbox: Session): Promise<void> | null {
+  if (usedSessions.has(sandbox)) return sandbox.clearStorageData();
+  usedSessions.add(sandbox);
+  return null;
+}
+
 const CSP = [
   "default-src 'none'",
   // Pyodide compiles its WebAssembly; nothing may evaluate text as code.
