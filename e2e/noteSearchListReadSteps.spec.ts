@@ -2,14 +2,15 @@ import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { allItemByKey, openFolderInAll } from "./all";
 import {
   acceptPlainTextKeys,
   capture,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  frontMind,
   launchApp,
-  openKestrelNote,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -114,15 +115,21 @@ async function outcomesOf(window: Page, mindId: string): Promise<string[]> {
 }
 
 async function ended(window: Page, mindId: string, before: number): Promise<void> {
+  const consent = window.getByTestId("consent-dialog");
   await expect
     .poll(
       async () => {
+        if (await consent.isVisible()) {
+          await pointAndClick(window, consent.getByTestId("consent-allow"));
+        }
         const outcomes = await outcomesOf(window, mindId);
         return outcomes.length > before && outcomes.at(-1) !== "working";
       },
       { timeout: 30_000 },
     )
     .toBe(true);
+  const outcomes = await outcomesOf(window, mindId);
+  expect(outcomes.at(-1)).toBe("landed");
 }
 
 async function stepTexts(window: Page): Promise<string[]> {
@@ -174,7 +181,9 @@ test("shows listing, search, and Document read steps distinctly at 1440 and 900 
       [{ text: "Draft notes on Alpha berth depth." }],
       { folderId },
     );
-    await openKestrelNote(window, mindId);
+    await openFolderInAll(window, "Harbour");
+    await pointAndClick(window, allItemByKey(window, `mind:${mindId}`).getByTestId("all-open"));
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const panel = group.getByTestId("note-ask-panel");
