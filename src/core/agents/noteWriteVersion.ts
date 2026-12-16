@@ -1,9 +1,11 @@
 import type * as Y from "yjs";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
+import type { NoteDraftAnchor } from "../api";
 import {
   movedAnchorFor,
   resolveChangeEnd,
   TOP_ENDED_AT,
+  type ToldVersionEntry,
   type ToldVersionsState,
   versionFromOtherAgent,
   versionFromOtherNote,
@@ -228,4 +230,65 @@ export function resolveBuiltOnTold(input: {
     placedAtEndFromRead,
     placedAfterAccepted,
   };
+}
+
+export interface ValidatedDraftVersion {
+  told: ToldVersionEntry | null;
+  bareAddAnchor: NoteDraftAnchor | null;
+}
+
+/**
+ * Checks whether a streamed draft's `version` can land under `resolveBuiltOnTold`'s rules,
+ * returning `null` when `propose_changes` would refuse it (old, unknown, or wrong-Note version).
+ * Also pre-computes where an opening bare `¶+` lands (or `null` if refused).
+ */
+export function validateDraftVersion(input: {
+  blocks: Y.XmlFragment;
+  note: NamedNote;
+  version: string;
+  versions: ReadonlyMap<string, ToldVersionsState>;
+  key: string;
+  pairingId: string;
+  reaches: (attributes: Record<string, unknown>) => boolean;
+}): ValidatedDraftVersion | null {
+  const { blocks, note, version, versions, key, pairingId, reaches } = input;
+  const kept = versions.get(key);
+  const then = kept?.told.find((entry) => entry.version === version) ?? null;
+  if (!then) {
+    return note.version === version ? { told: null, bareAddAnchor: null } : null;
+  }
+  const latest = kept?.told.at(-1);
+  const needSettled = note.version !== version || latest !== then || then.act === "waiting";
+  const settled = needSettled ? settledOf(blocks, pairingId, reaches) : null;
+  if (note.version !== version && then.settled !== settled?.version) return null;
+
+  const currentBlockIds = new Set(note.paragraphs.map((p) => p.blockId));
+  const effective = latest && settled && latest.settled === settled.version ? latest : then;
+  let bareAddAnchor: NoteDraftAnchor | null = null;
+  if (effective.act === "waiting") {
+    const stillWaiting =
+      effective.waitingRequest !== undefined &&
+      pendingProposals(blocks).some((ref) => ref.request === effective.waitingRequest);
+    const accepted =
+      !stillWaiting &&
+      settled !== null &&
+      effective.settled === settled.version &&
+      (effective.waitingRequest === undefined ||
+        !blocks.doc ||
+        decisionsOn(blocks.doc, effective.waitingRequest).rejected === 0);
+    if (accepted) {
+      const ended = effective.waitingEnd ? resolveChangeEnd(effective.waitingEnd, note) : null;
+      if (ended === TOP_ENDED_AT) bareAddAnchor = { kind: "top" };
+      else if (typeof ended === "string" && currentBlockIds.has(ended)) {
+        bareAddAnchor = { kind: "after", blockId: ended };
+      }
+    }
+  } else if (effective.act === "read") {
+    bareAddAnchor = { kind: "end" };
+  } else if (effective.endedAt === TOP_ENDED_AT) {
+    bareAddAnchor = { kind: "top" };
+  } else if (typeof effective.endedAt === "string" && currentBlockIds.has(effective.endedAt)) {
+    bareAddAnchor = { kind: "after", blockId: effective.endedAt };
+  }
+  return { told: then, bareAddAnchor };
 }

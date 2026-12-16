@@ -5,7 +5,6 @@ import {
   type ConversationFilePathBinding,
   type ConversationFileSyncItem,
   type ConversationFilesAdapter,
-  type ConversationFilesBounds,
   type ConversationFilesEvictOptions,
   type ConversationFilesTarget,
   UnverifiedConversationFolderError,
@@ -29,6 +28,7 @@ import {
 } from "./conversationFilesEvict";
 import { ensureOwnerDir, pruneUnexpected } from "./conversationFilesIo";
 import { syncListings } from "./conversationFilesListings";
+import { createCopiesRemover, laidOutRecords } from "./conversationFilesNarrow";
 import {
   clearAllConversationFolders,
   evictOneConversationKey,
@@ -36,25 +36,11 @@ import {
   markConversationPendingClear,
 } from "./conversationFilesRootSweep";
 import { createConversationFilesState } from "./conversationFilesState";
+import type { ConversationFilesStoreOptions } from "./conversationFilesStoreOptions";
 import { finalizeSyncManifest } from "./conversationFilesSyncDir";
 import { canonicalFolderKey, createKeyedQueue } from "./conversationFilesVerify";
 
 export { isConversationFilesEnabled };
-
-export interface ConversationFilesStoreOptions {
-  /** Resolves the conversation's working folder path on disk, or null if unavailable. */
-  folderOf(conversationKey: string): Promise<string | null> | string | null;
-  /** Optional conversations root directory so `clearAll` cleans conversations from prior sessions too. */
-  conversationsRoot?(): Promise<string | null> | string | null;
-  /** File in the app's own data folder storing each conversation's owned subfolder name (#4392). */
-  stateFile?: string;
-  /** Optional retention overrides (defaults: 1 h idle, 15 min sweep, 2 GiB); tests shorten them. */
-  bounds?: ConversationFilesBounds;
-  /** When false (switch off), do not log ambiguous unverified folders on sweep (#4392). */
-  logAmbiguousOrphans?: boolean;
-  /** Optional structured logger for unsafe-folder skips and corrupt state recovery. */
-  log?: Logger;
-}
 
 /**
  * Node filesystem adapter for mirrored per-conversation Library files (#4392): writes under an
@@ -254,6 +240,17 @@ export function createConversationFilesStore(
         });
       });
     },
+
+    remove: createCopiesRemover({
+      generations,
+      enqueue,
+      enqueueFolder,
+      resolveFolder,
+      currentRoot,
+      state,
+    }),
+
+    laidOut: () => laidOutRecords(state),
 
     markPendingClear(conversationKey: string) {
       bump(conversationKey);

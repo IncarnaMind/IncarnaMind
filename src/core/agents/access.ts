@@ -221,6 +221,7 @@ import {
   unverifiedReplyCitation,
 } from "./citedPlaces";
 import { conversationFilesAccessFields } from "./conversationFilesPrompt";
+import { allDocumentsOfGrant } from "./conversationFilesSession";
 import {
   createDeckEditTools,
   type ProposeDeckChangesInput,
@@ -251,7 +252,6 @@ import {
   resolveChangeEnd,
   resolveReadBoundary,
   safeInlineBreak,
-  TOP_ENDED_AT,
   type ToldVersionsState,
 } from "./namedNotePlaces";
 import { defaultNoteSearchScope, summarizeFolderParts } from "./noteSearchScope";
@@ -271,7 +271,7 @@ import {
   noteWriteProblem,
   refusedChangeProblem,
 } from "./noteWriteRefusal";
-import { resolveBuiltOnTold } from "./noteWriteVersion";
+import { resolveBuiltOnTold, validateDraftVersion } from "./noteWriteVersion";
 import {
   type JudgingRules,
   OWN_VERDICTS,
@@ -1397,6 +1397,11 @@ export interface AgentAccess extends AgentPreloadAccess {
   noteFolderParts(mindId: string): AgentNoteFolderParts | null;
   folderParts(folderId: string): AgentNoteFolderParts | null;
   /**
+   * The line search and list_minds add when the built-in examples are lent only inside the example
+   * Note and this pairing reaches no Documents of its own (#3918); else null.
+   */
+  examplesNotShared(): string | null;
+  /**
    * Resolves a streamed `propose_changes` call's target Note mode and paragraph anchors (#4046);
    * returns null when the pairing cannot write to `mindId`.
    */
@@ -1995,6 +2000,7 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
     sessionReadIds?: readonly string[] | null,
     narrow?: SingleSentenceCheckScope,
     reportedModel?: string | null,
+    allDocuments?: boolean,
   ): Judged<LandedCheck>;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
@@ -2995,7 +3001,7 @@ export const pairingReaches = (
   filedReach(deps, pairing, mind, reached) || deps.lent?.(pairing).mindIds.has(mind.id) === true;
 
 /** Whether the pairing reaches this Mind by where the User filed it and what they shared, lent or not. */
-const filedReach = (
+export const filedReach = (
   deps: ReachDeps,
   pairing: AdmittedPairing,
   mind: Mind,
@@ -6399,7 +6405,7 @@ export function createAgentAccess(
     mind: Mind,
   ): { text: string | null; ids: string[] } => {
     const scopedIds =
-      mind.folderId !== null && !narrowCheck.narrowOf(grant)?.allDocuments
+      mind.folderId !== null && !allDocumentsOfGrant(grant)
         ? scopeOf(pairing, [mind.folderId])
         : scopeOf(pairing, undefined);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
@@ -6985,10 +6991,12 @@ export function createAgentAccess(
           : undefined;
 
     const narrow = narrowCheck.narrowOf(grant);
+    const allDocuments = allDocumentsOfGrant(grant);
     const sharedTask = {
       share,
       ...(party !== undefined && { party }),
       ...(narrow && { narrow }),
+      ...(allDocuments && { allDocuments: true }),
     };
     if (conversation) {
       const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
@@ -11535,6 +11543,17 @@ export function createAgentAccess(
       return mind ? this.folderParts(mind.folderId ?? NOT_IN_A_FOLDER_ID) : null;
     },
 
+    examplesNotShared() {
+      try {
+        return hasUnlentExamples(deps, deps.admit(pairingId))
+          ? t("agents.read.examplesNotShared")
+          : null;
+      } catch (error) {
+        if (error instanceof AgentRefusedError) return null;
+        throw error;
+      }
+    },
+
     draftTarget(mindId, front, version) {
       let pairing: AdmittedPairing;
       let mind: Mind;
@@ -11549,10 +11568,30 @@ export function createAgentAccess(
       const own = wrote(pairing, mind.id);
       const frontForNote = !own && front.mindId === mind.id ? front : null;
       const inScope = new Set(scopeOf(pairing, undefined));
-      const { note, emptyNote } = deps.mindBlocks(mind.id, (blocks) => ({
-        note: namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
-        emptyNote: isEmptyNoteForFirstWrite(blocks),
-      }));
+      const reaches = reachesIn(inScope, deps.liveDocuments());
+      const key = versionKey(pairing, mind.id);
+      const inspected = deps.mindBlocks(mind.id, (blocks) => {
+        if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) return null;
+        const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
+        const note = namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own, mind.id));
+        if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) return null;
+        const validated =
+          version !== undefined && version !== ""
+            ? validateDraftVersion({
+                blocks,
+                note,
+                version,
+                versions: deps.versions,
+                key,
+                pairingId: pairing.id,
+                reaches,
+              })
+            : undefined;
+        if (validated === null) return null;
+        return { note, emptyNote: isEmptyNoteForFirstWrite(blocks), validated };
+      });
+      if (!inspected) return null;
+      const { note, emptyNote, validated } = inspected;
       const indexByBlockId = new Map<string, number>();
       const currentBlockIds = new Set<string>();
       const currentByNumber = new Map<number, string>();
@@ -11564,17 +11603,13 @@ export function createAgentAccess(
         const n = Number(p.name.slice(1));
         if (Number.isInteger(n)) currentByNumber.set(n, p.blockId);
       }
-      const key = versionKey(pairing, mind.id);
-      const toldState = version ? deps.versions.get(key) : undefined;
-      const toldVersion =
-        version && toldState
-          ? toldState.told.find((entry) => entry.version === version)
-          : undefined;
+      const toldVersion = validated?.told ?? undefined;
       const blockIdFor = (n: number): string | null => {
-        if (toldVersion) {
+        if (validated !== undefined) {
+          if (!toldVersion) return null;
+          if (toldVersion.known !== null && !toldVersion.known.has(n)) return null;
           const mapped = toldVersion.blocks.get(n);
-          if (mapped !== undefined) return currentBlockIds.has(mapped) ? mapped : null;
-          return null;
+          return mapped !== undefined && currentBlockIds.has(mapped) ? mapped : null;
         }
         return currentByNumber.get(n) ?? null;
       };
@@ -11619,11 +11654,7 @@ export function createAgentAccess(
                 ? { kind: "after", blockId: previous.blockId }
                 : previous;
             }
-            const endedAt = toldVersion?.endedAt;
-            if (endedAt === TOP_ENDED_AT) return { kind: "top" };
-            if (typeof endedAt === "string" && currentBlockIds.has(endedAt)) {
-              return { kind: "after", blockId: endedAt };
-            }
+            if (validated !== undefined) return validated.bareAddAnchor;
             return { kind: "end" };
           }
           if (n === 0 && plus) {
@@ -14358,7 +14389,7 @@ export function createAgentAccess(
               mind.id,
               checkReach(pairing),
               libraryVersionOf(pairing, scopeMindId),
-              narrowCheck.narrowOf(grant)?.allDocuments,
+              allDocumentsOfGrant(grant),
             );
             // Models have taken sheetsFrom for paging an ordinary Note's sentences (#3948).
             if (sheetsNow?.ok && sheetsNow.value.sheets.length === 0) {
@@ -14556,7 +14587,7 @@ export function createAgentAccess(
             let sent: JudgingRules | undefined;
             const { howOf, givenHow } = checkRulesCallbacks(rulesTracker, {
               mindId: mind.id,
-              folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
+              folderId: allDocumentsOfGrant(grant) ? null : mind.folderId,
               offerFolderId: mind.folderId,
               notRead: checkNotRead !== null,
               way: afterAlone ? "afterAlone" : "call",
@@ -15000,7 +15031,7 @@ export function createAgentAccess(
               mind.id,
               checkReach(pairing),
               libraryVersionOf(pairing, scopeMindId),
-              narrowCheck.narrowOf(grant)?.allDocuments,
+              allDocumentsOfGrant(grant),
             );
             if (!live.ok) throw notJudged(live.reason, mind);
             if (live.value.sheets.length > 0) throw notJudged("changed", mind);
@@ -15122,6 +15153,7 @@ export function createAgentAccess(
                   reportedReadIds,
                   narrowCheck.narrowOf(grant),
                   grant?.reportedModel?.() ?? null,
+                  allDocumentsOfGrant(grant),
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
@@ -15560,7 +15592,7 @@ export function createAgentAccess(
             }
             const { howOf, givenHow } = checkRulesCallbacks(rulesTracker, {
               mindId: mind.id,
-              folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
+              folderId: allDocumentsOfGrant(grant) ? null : mind.folderId,
               notRead: checkNotRead !== null,
               way: "handed",
               isConversation,

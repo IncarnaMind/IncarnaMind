@@ -366,6 +366,14 @@ test("Note conversation column resizes by drag, keys and double-click, persists 
             await assertNothingClipped(`${lang}-${theme}-${label}`);
           }
         }
+        if (theme === "light") {
+          for (let step = COLUMN_MIN + 8; step < COLUMN_DEFAULT; step += 8) {
+            const current = Math.round(await widthOf(column));
+            await dragBy(window, rod, step - current);
+            await expect.poll(async () => Math.round(await widthOf(column))).toBe(step);
+            await expectInputRows(column.getByTestId("note-ask-box"));
+          }
+        }
       }
     }
 

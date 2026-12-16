@@ -1,6 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { UnverifiedConversationFolderError } from "../core/agents/conversationFilesAdapter";
 import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_INDEX_HEADER,
@@ -187,4 +188,16 @@ export async function hasOurIndexHeader(targetDir: string, realFolder: string): 
   } catch {
     return false;
   }
+}
+
+/**
+ * A clear that fails with copies left in `folder` names it, so the User is told where they stay,
+ * whether the disk refused the removal or the state write before it (#4392).
+ */
+export async function leftIn(
+  folder: string,
+  error: unknown,
+): Promise<UnverifiedConversationFolderError> {
+  if (error instanceof UnverifiedConversationFolderError) return error;
+  return new UnverifiedConversationFolderError(await noticeFolderPath(folder), { cause: error });
 }

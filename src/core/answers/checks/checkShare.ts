@@ -39,6 +39,8 @@ export interface CheckDraw {
   taskSuffix?: string;
   /** Narrows the draw and scope to specific sentence(s) from a card or selection (#4265). */
   narrow?: SingleSentenceCheckScope;
+  /** Widens this draw's search scope to all shared Documents (within any work wall) (#4392). */
+  allDocuments?: boolean;
 }
 
 export interface CheckShare {

@@ -16,7 +16,7 @@
 import type * as Y from "yjs";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
-import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
+import { MAX_NOTE_ASK_CHARS, replyCheckable } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import { swallowOwnToolDescriptionRead } from "../../shared/ownToolDescriptionRead";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
@@ -374,6 +374,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
     startedVersion?: string | null,
     deliveryVerified?: boolean,
   ): AgentNoteFolderParts | null;
+  /** As `AgentAccess.examplesNotShared`, said in the request where the Library comes as files. */
+  examplesNotShared?(pairingId: string, mindId: string): string | null;
   /** Resolves a streamed `propose_changes` call's target mode and paragraph anchors (#4046). */
   draftTarget?(
     pairingId: string,
@@ -3078,17 +3080,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           isSealedCheckClient(client),
           checkTask,
           s.searchScope,
-          convFiles.sentFilesPromptOpts(filesHooks, conversation.id, entry),
+          convFiles.sentFilesPromptOpts(options, conversation.id, entry, pairing.id, mindId),
         );
     };
     const filesHooks = options.conversationFiles;
-    const turnFiles = convFiles.createTurnFilesSession(
-      options,
-      conversation.id,
-      pairing.id,
-      mindId,
-      turn.scope,
-    );
+    const turnFiles = convFiles.createTurnFilesSession(options, conversation.id, pairing.id, turn);
     const handing = createSentHanding<(typeof sent)[number]>({
       sent,
       client,
@@ -3096,8 +3092,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       deliverCheck: () => grant.deliverPreloadedCheckTask,
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
-      goesHere: (entry) =>
-        entry.mindId === mindId && turnFiles.sameScope(entry.mindId, entry.scope),
+      goesHere: (entry) => entry.mindId === mindId && turnFiles.sameScope(entry),
       ...convFiles.sentFilesHooks(filesHooks, conversation.id, pairing.id, turnFiles.sameScope),
       log: options.log,
     });
@@ -4945,6 +4940,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ...convFiles.filesTurnHears(filesHooks, conversation.id),
       ...replyWriting.hearsFor(() => current ?? latest),
       ...(turn.narrow && { narrow: turn.narrow }),
+      ...(convFiles.isAllDocumentsTurn(turn) && { allDocuments: true }),
     };
     const sealedCheck = isSealedCheckClient(client);
     const { entry: warmEntry, retiring: retiringWarm } = acquireWarmLease(
@@ -5052,7 +5048,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
           s.searchScope,
-          turnFiles.opts(),
+          convFiles.withExamplesLine(turnFiles.opts(), options, pairing.id, mindId),
         );
         return { meeting, prompt };
       };
@@ -5087,7 +5083,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
-      await turnFiles.prepare(mindId, turn.scope, latest);
+      await turnFiles.prepare(turn, latest);
       if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       if (
         !checkPreloadAttempted &&
@@ -5241,6 +5237,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             .finally(() => {
               staleModelController = null;
               stopToolsWatch?.();
+              turnFiles.end();
               handing.end();
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
@@ -5657,6 +5654,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(steps.length > 0 && { steps }),
         ...(row.worked_ms !== null && { workedMs: row.worked_ms }),
         ...(reading !== null && { reading }),
+        ...(options.conversationFiles && { filesPath: true as const }),
         ...(() => {
           const parsed = parsedByTurn.get(row.id) ?? [];
           if (parsed.length > 0) {
@@ -6142,12 +6140,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
          WHERE t.id = ? AND t.deleted_at IS NULL`,
         [turnId],
       );
-      const checkable =
-        row !== undefined &&
-        (row.outcome === "landed" ||
-          (row.outcome === "failed" && row.problem === "background-stopped")) &&
-        row.reply.trim() !== "";
-      if (!checkable) return null;
+      if (row === undefined || !replyCheckable(row)) return null;
       const stored = new Map(
         parseReplyCitations(row.reply_citations, options.log).map((each) => [each.token, each]),
       );

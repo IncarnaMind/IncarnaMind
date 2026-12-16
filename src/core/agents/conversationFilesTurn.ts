@@ -24,10 +24,12 @@ export {
   applySentFiles,
   createTurnFilesSession,
   filesTurnHears,
+  isAllDocumentsTurn,
   prepareTurnFiles,
   type SentFilesEntry,
   sentFilesHooks,
   sentFilesPromptOpts,
+  withExamplesLine,
 } from "./conversationFilesSession";
 
 export interface MirroredTurnTarget {
