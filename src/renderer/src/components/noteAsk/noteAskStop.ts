@@ -14,6 +14,7 @@ export interface NoteAskStopTarget {
 }
 
 export interface NoteAskFootState extends NoteAskStopTarget {
+  stopping: boolean;
   footAsk: NoteAsk | undefined;
   footConversationId: string | null;
   otherRunningAsk: NoteAsk | null;
@@ -101,7 +102,13 @@ export function resolveNoteAskFootState({
     shownAsk.mindId !== mindId
       ? shownAsk
       : null;
-  return { ...stop, footAsk, footConversationId, otherRunningAsk };
+  return {
+    ...stop,
+    stopping: stop.canStop && footAsk?.stopping === true,
+    footAsk,
+    footConversationId,
+    otherRunningAsk,
+  };
 }
 
 export function cachedTurnsForFoot(

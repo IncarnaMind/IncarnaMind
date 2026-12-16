@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import type { AskInConversationInput, ConversationAnswer, SearchScope } from "../../src/core/api";
+import { mindScopeOf } from "../../src/shared/mindScope";
 import { changesIn } from "../helpers/assistant";
 import { checkReply, isCheckRun } from "../helpers/checks";
 import { answerEnded, citingModel, setUpWithDocuments, shownPassages } from "../helpers/citations";
@@ -250,4 +251,124 @@ describe("A Mind's own Search scope everywhere else", { timeout: 30_000 }, () =>
 
     expect(result.kind).toBe("checked");
   });
+
+  // protects=a Note opened from a walled Folder keeps that Folder as its scope from creation, and both the first and second question reach only that walled Folder in EN and zh-CN (#822); fails_when=the created Note drops its scope or either question reaches Documents outside the walled Folder
+  test.each([
+    {
+      language: "en" as const,
+      walledName: "Client Alpha",
+      otherWalledName: "Client Beta",
+      q1: "What does Copperleaf clause 3 say, and what is the office rent?",
+      q2: "Check again what Copperleaf processes and whether any rent clause appears.",
+    },
+    {
+      language: "zh-CN" as const,
+      walledName: "客户甲案卷",
+      otherWalledName: "客户乙案卷",
+      q1: "Copperleaf 第 3 条怎么说？另外办公室租金条款是什么？",
+      q2: "再核对一次 Copperleaf 处理数据的条件，以及有没有租金条款。",
+    },
+  ])(
+    "Note created from a walled Folder keeps that Folder as scope from creation and limits first and second questions to it ($language)",
+    async ({ language, walledName, otherWalledName, q1, q2 }) => {
+      const searchedDocsByTurn: string[][] = [];
+      let turn = 0;
+      const model = scriptedModel(
+        (call: ModelCall): ScriptedReply => {
+          if (isCheckRun(call)) return checkReply(call, {});
+          const search = call.results.find((result) => result.tool === "search_documents");
+          if (!search) {
+            turn += 1;
+            return {
+              calls: [
+                {
+                  tool: "search_documents",
+                  input: { query: turn === 1 ? "Copperleaf rent quarterly" : "rent quarterly" },
+                },
+              ],
+            };
+          }
+          const passages = shownPassages(search.text);
+          searchedDocsByTurn.push([...new Set(passages.map((each) => each.document))]);
+          const match = passages.find((each) => each.document === "DPA - Copperleaf");
+          if (!match) return { text: "Nothing found." };
+          return {
+            calls: [
+              {
+                tool: "cite",
+                input: { citations: [{ marker: 1, passage: match.id, quote: CLAUSE }] },
+              },
+            ],
+            text: `${CLAUSE} [^1].`,
+          };
+        },
+        { generate: judgesNothing },
+      );
+
+      const otherDoc = {
+        name: "Beta memo.txt",
+        contents: "Client Beta memo.\nRent quarterly is paid on the first Monday.\n",
+      };
+      const { core, documents } = await setUpWithDocuments(model, [DPA, LEASE, otherDoc]);
+      await core.updateSettings({ user: { language } });
+
+      const walled = await core.createLibraryGroup({
+        name: walledName,
+        description: "",
+        keepInside: true,
+      });
+      const otherWalled = await core.createLibraryGroup({
+        name: otherWalledName,
+        description: "",
+        keepInside: true,
+      });
+      const dpa = documents.find((each) => each.name === "DPA - Copperleaf");
+      const beta = documents.find((each) => each.name === "Beta memo");
+      if (!dpa || !beta) throw new Error("Missing seeded Documents.");
+      await core.assignDocumentGroup(dpa.id, walled.id);
+      await core.assignDocumentGroup(beta.id, otherWalled.id);
+
+      const expectedScope = folderScope(walled.id);
+      const mind = await core.createMind({
+        title: walledName,
+        headed: true,
+        folderId: walled.id,
+        scope: expectedScope,
+      });
+
+      const client = await connectToMind(core, mind.id);
+      expect(mindScopeOf(client.doc)).toEqual(expectedScope);
+
+      const firstAsk = await core.askInConversation({
+        text: q1,
+        mindId: mind.id,
+        scope: mindScopeOf(client.doc),
+      });
+      if (!firstAsk.asked) throw new Error("First question was not asked.");
+      expect((await answerEnded(core, firstAsk.answerId)).event).toBe("finished");
+      const firstConv = await core.getConversation(firstAsk.conversation.id);
+      const firstQuestion = firstConv.messages.find((m) => m.id === firstAsk.questionId);
+      expect(firstQuestion?.kind === "question" && firstQuestion.scope).toEqual(expectedScope);
+
+      const secondAsk = await core.askInConversation({
+        text: q2,
+        mindId: mind.id,
+        conversationId: firstAsk.conversation.id,
+        scope: null,
+      });
+      if (!secondAsk.asked) throw new Error("Second question was not asked.");
+      expect((await answerEnded(core, secondAsk.answerId)).event).toBe("finished");
+      const secondConv = await core.getConversation(secondAsk.conversation.id);
+      const secondQuestion = secondConv.messages.find((m) => m.id === secondAsk.questionId);
+      expect(secondQuestion?.kind === "question" && secondQuestion.scope).toEqual(expectedScope);
+
+      expect(searchedDocsByTurn).toHaveLength(2);
+      for (const docs of searchedDocsByTurn) {
+        expect(docs).not.toContain("Office lease");
+        expect(docs).not.toContain("Beta memo");
+        for (const name of docs) expect(name).toBe("DPA - Copperleaf");
+      }
+      expect(mindScopeOf(client.doc)).toEqual(expectedScope);
+    },
+  );
 });
