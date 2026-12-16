@@ -69,7 +69,7 @@ import {
 } from "./noteConversations";
 import { useNotices } from "./notices";
 import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
-import { markStoppingAsks, shouldKeepStopping } from "./ownAiStopState";
+import * as stopState from "./ownAiStopState";
 import {
   applyDiscardedTurn,
   applyTurnChanges,
@@ -738,7 +738,12 @@ function heard(event: NoteTurnEvent): void {
     ...(event.endedAtAsk && { endedAtAsk: true }),
     held: event.held,
     ...(event.reading !== undefined && { reading: event.reading }),
-    ...(shouldKeepStopping(was, event) && { stopping: true as const }),
+    ...(stopState.shouldKeepStopping(
+      was,
+      event,
+      useNoteAsks.getState().pendingByPairing,
+      startingBlankByPairing,
+    ) && { stopping: true as const }),
     asked: keptAsked,
   };
   putConversation(event.conversationId, nextAsk);
@@ -989,6 +994,9 @@ export async function askInNote(
       ? start.conversationId
       : (start.conversationId ??
         (typeof targetConversationId === "string" ? targetConversationId : null));
+  const pendingStopping =
+    start.kind === "started" &&
+    stopState.isPendingStopping(useNoteAsks.getState().pendingByPairing, pendingKey);
   const base: NoteAsk = {
     conversationId,
     mindId,
@@ -1014,6 +1022,7 @@ export async function askInNote(
     mode: null,
     queued: [],
     held: [],
+    ...(pendingStopping && { stopping: true as const }),
     asked: recordedAsked,
   };
   const alreadyEnded =
@@ -1024,6 +1033,7 @@ export async function askInNote(
       if (sending && current === sending) putConversation(conversationId, null);
     } else if (current?.turnId !== base.turnId || base.turnId === null) {
       putConversation(conversationId, base);
+      if (pendingStopping) void core.stopInNote(conversationId);
     } else {
       putConversation(conversationId, { ...current, asked: recordedAsked });
     }
@@ -1114,9 +1124,9 @@ function sendingAsk(
   };
 }
 
-export const stopInNote = (conversationIdOrMindId: string): Promise<void> => {
-  useNoteAsks.setState((state) => markStoppingAsks(state, conversationIdOrMindId));
-  return core.stopInNote(conversationIdOrMindId);
+export const stopInNote = (key: string, target?: stopState.StoppingTarget): Promise<void> => {
+  useNoteAsks.setState((state) => stopState.markStoppingAsks(state, key, target));
+  return core.stopInNote(key);
 };
 
 /** The held messages whose editor is open in this window, which ⌘↵ in the input leaves alone. */
