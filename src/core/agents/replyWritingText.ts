@@ -1,12 +1,12 @@
 import type {
   ActiveReplyWriting,
   ReplySegment,
+  ReplyWritingPart,
   ReplyWritingStart,
   ReplyWritingTurn,
   TurnReplyWritingState,
 } from "./replyWritingTypes";
-
-const BOUNDARY_CHARS = 32;
+import type { DraftTargetResolver, StreamedDrafts } from "./streamedDrafts";
 
 /** O(1) non-whitespace check for typical text without flattening/copying long streaming strings. */
 export function hasNonWhitespace(text: string): boolean {
@@ -35,10 +35,9 @@ export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
     seenToolIdsAtStart: new Set(state.seenToolIds),
     seenOwnIdsAtStart: new Set(state.seenOwnIds),
     segment,
+    partId: undefined,
     segmentText: "",
     segmentLength: 0,
-    segmentPrefix: "",
-    segmentSuffix: "",
     chunks: [],
     receivedSaid: false,
     started: false,
@@ -56,19 +55,30 @@ export function appendProseSegment(state: TurnReplyWritingState, text: string): 
   state.segments.push({ kind: "prose", text });
 }
 
-function rememberSegment<TTurn extends ReplyWritingTurn>(
+function partsOf(segment: ReplySegment): ReplyWritingPart[] {
+  if (!segment.parts) segment.parts = [];
+  return segment.parts;
+}
+
+function updateCurrentPart<TTurn extends ReplyWritingTurn>(
   entry: ActiveReplyWriting<TTurn>,
   text: string,
+  partId: string | undefined,
 ): void {
-  const len = text.length;
-  entry.segmentLength = len;
+  const prevLen = entry.segmentLength;
+  entry.segmentLength = text.length;
   entry.segmentText = text;
-  if (len <= BOUNDARY_CHARS * 2) {
-    entry.segmentPrefix = text;
-    entry.segmentSuffix = text;
+  if (partId !== undefined) entry.partId = partId;
+  const parts = partsOf(entry.segment);
+  const last = parts.at(-1);
+  if (last) {
+    if (prevLen > 0 && prevLen < text.length) {
+      if (!last.prefixLengths) last.prefixLengths = [prevLen];
+      else last.prefixLengths.push(prevLen);
+    }
+    last.text = text;
   } else {
-    entry.segmentPrefix = text.slice(0, BOUNDARY_CHARS);
-    entry.segmentSuffix = text.slice(len - BOUNDARY_CHARS);
+    parts.push({ text });
   }
 }
 
@@ -76,35 +86,30 @@ export function nextWritingDelta<TTurn extends ReplyWritingTurn>(
   entry: ActiveReplyWriting<TTurn>,
   text: string,
   explicitDelta?: string,
+  partId?: string,
 ): string | null {
   const prevLen = entry.segmentLength;
+  const parts = partsOf(entry.segment);
   if (prevLen === 0) {
-    if (explicitDelta !== undefined) {
-      entry.segmentLength = text.length;
-      entry.segmentText = text;
-    } else {
-      rememberSegment(entry, text);
-    }
+    entry.segmentLength = text.length;
+    entry.segmentText = text;
+    entry.partId = partId;
+    parts.push({ text });
     return text;
   }
-  if (explicitDelta !== undefined) {
-    if (explicitDelta === "" && text.length === prevLen) return null;
-    if (text.length === prevLen + explicitDelta.length) {
-      entry.segmentLength = text.length;
-      entry.segmentText = text;
-      return explicitDelta;
-    }
-  } else {
-    if (text === entry.segmentText) return null;
-    if (text.length > prevLen) {
-      const matchesPrefix =
-        prevLen <= BOUNDARY_CHARS * 2
-          ? text.startsWith(entry.segmentPrefix)
-          : text.startsWith(entry.segmentPrefix) &&
-            text.startsWith(entry.segmentSuffix, prevLen - BOUNDARY_CHARS);
-      if (matchesPrefix) {
+  const samePart = partId === undefined || entry.partId === undefined || partId === entry.partId;
+  if (samePart) {
+    if (explicitDelta !== undefined) {
+      if (explicitDelta === "" && text.length === prevLen) return null;
+      if (text.length === prevLen + explicitDelta.length) {
+        updateCurrentPart(entry, text, partId);
+        return explicitDelta;
+      }
+    } else {
+      if (text === entry.segmentText) return null;
+      if (text.length > prevLen && text.startsWith(entry.segmentText)) {
         const delta = text.slice(prevLen);
-        rememberSegment(entry, text);
+        updateCurrentPart(entry, text, partId);
         return delta;
       }
     }
@@ -112,12 +117,10 @@ export function nextWritingDelta<TTurn extends ReplyWritingTurn>(
   const joined = entry.chunks.at(-1) ?? "";
   const sep =
     joined === "" ? "" : joined.endsWith("\n\n") ? "" : joined.endsWith("\n") ? "\n" : "\n\n";
-  if (explicitDelta !== undefined) {
-    entry.segmentLength = text.length;
-    entry.segmentText = text;
-  } else {
-    rememberSegment(entry, text);
-  }
+  entry.segmentLength = text.length;
+  entry.segmentText = text;
+  entry.partId = partId;
+  parts.push({ text });
   return `${sep}${text}`;
 }
 
@@ -128,14 +131,58 @@ export function finalWritingTail<TTurn extends ReplyWritingTurn>(
   if (entry.receivedSaid) {
     if (finalText.length > entry.segmentText.length && finalText.startsWith(entry.segmentText)) {
       const tail = finalText.slice(entry.segmentText.length);
-      entry.segmentText = finalText;
+      updateCurrentPart(entry, finalText, undefined);
       return tail;
     }
     return null;
   }
   if (finalText.trim() !== "" && finalText.trim() !== entry.replyBeforeStart.trim()) {
+    entry.segmentLength = finalText.length;
     entry.segmentText = finalText;
+    entry.segment.parts = [{ text: finalText }];
     return finalText;
   }
   return null;
+}
+
+export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
+  entry: ActiveReplyWriting<TTurn>,
+  delta: string,
+  deps: {
+    conversationId: string;
+    drafts: StreamedDrafts;
+    resolveTarget(mindId: string, version?: string): DraftTargetResolver | null;
+    isStopped(): boolean;
+    keepsDoing(of: TTurn): boolean;
+    hasActiveOwn(of: TTurn): boolean;
+    tellWorking(waitMs?: number): void;
+  },
+): void {
+  if (delta === "") return;
+  entry.chunks.push(delta);
+  if (deps.isStopped()) return;
+  const first = !entry.started;
+  entry.started = true;
+  const shown = deps.drafts.applyDelta({
+    conversationId: deps.conversationId,
+    callId: entry.callId,
+    mindId: entry.mindId,
+    ...(entry.version !== "" ? { version: entry.version } : {}),
+    changes: first
+      ? [{ index: 0, paragraph: entry.paragraph, textDelta: delta }]
+      : [{ index: 0, textDelta: delta }],
+    resolveTarget: (targetMindId, version) => deps.resolveTarget(targetMindId, version),
+  });
+  const of = entry.of;
+  if (
+    shown &&
+    !deps.keepsDoing(of) &&
+    of.activeCalls.length === 0 &&
+    !deps.hasActiveOwn(of) &&
+    (!entry.toldWriting || of.doing?.kind !== "writing" || of.doing.tool !== "propose_changes")
+  ) {
+    entry.toldWriting = true;
+    of.doing = { kind: "writing", tool: "propose_changes", text: "" };
+    deps.tellWorking(0);
+  }
 }

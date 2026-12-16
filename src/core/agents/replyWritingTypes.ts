@@ -1,4 +1,5 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
+import type { OwnAiEnd } from "../adapters";
 import type { AgentProblem, AgentToolName, NoteDoing } from "../api";
 import { MindReadOnlyError } from "../errors";
 import type { ReplyWritingLandedVersion } from "./noteWritePlace";
@@ -10,6 +11,16 @@ export interface ReplyWritingLandResult {
   readonly settled: string;
 }
 
+export interface ReplyWritingLandControl {
+  readonly signal: AbortSignal;
+  /**
+   * Marks that this landing was handed to an open editor whose final outcome must reconcile after
+   * abort. `onReconcileTimeout` resolves a silent editor wait as `"timeout"` so core rolls back
+   * staged proposals (or confirms an already-applied write) before deciding copy text (#4392).
+   */
+  markHandover(onReconcileTimeout?: () => void): void;
+}
+
 /** Registration handed from `start_writing` to the active Note conversation turn (#4392). */
 export interface ReplyWritingStart {
   readonly callId: string;
@@ -17,13 +28,13 @@ export interface ReplyWritingStart {
   readonly paragraph: string;
   readonly version: string;
   readonly inputVersion: string;
-  land(text: string): Promise<ReplyWritingLandResult | null>;
+  land(text: string, control?: ReplyWritingLandControl): Promise<ReplyWritingLandResult | null>;
 }
 
 /** Hooks wired on `ConversationHears` when conversation-files mode is active (#4392). */
 export interface ReplyWritingHears {
   /** Flushes any active reply-stream writing before a subsequent Tool call executes (#4392). */
-  beforeToolCall?(): Promise<void>;
+  beforeToolCall?(tool?: string): Promise<void>;
   /** Registers a validated `start_writing` session to stream reply text into the Note (#4392). */
   beginReplyWriting?(start: ReplyWritingStart): void;
   /** Latest version landed by an earlier `start_writing` on `mindId` in this turn (#4392). */
@@ -41,11 +52,21 @@ export interface ReplyWritingTurn {
   newerVersion: boolean;
 }
 
+export interface ReplyWritingPart {
+  text: string;
+  /** Earlier lengths recorded as this part grew across streamed `said` items (#4392). */
+  prefixLengths?: number[];
+}
+
 export interface ReplySegment {
   readonly kind: "prose" | "writing";
   text: string;
+  /** Distinct streamed said parts accumulated into this writing, in order (#4392). */
+  parts?: ReplyWritingPart[];
   /** Notice and copy text kept in the reply when this writing could not be placed in the Note (#4392). */
   fallback?: string;
+  /** Already-said text kept without a notice when Stop cancels a held landing (#4392). */
+  stoppedText?: string;
 }
 
 export interface InFlightLanding<TTurn extends ReplyWritingTurn = ReplyWritingTurn> {
@@ -55,8 +76,16 @@ export interface InFlightLanding<TTurn extends ReplyWritingTurn = ReplyWritingTu
   readonly segment: ReplySegment;
   readonly trimmed: string;
   readonly endedTurn: boolean;
+  readonly cancel: AbortController;
+  handedToEditor: boolean;
+  onReconcileTimeout?: (() => void) | undefined;
+  landed: boolean;
+  settled: boolean;
+  reconciled: boolean;
   timedOut: boolean;
   promise: Promise<void>;
+  readonly waitDone: Promise<void>;
+  wakeWaiters(): void;
 }
 
 export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
@@ -66,15 +95,17 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   readonly paragraph: string;
   readonly version: string;
   readonly inputVersion: string;
-  readonly land: (text: string) => Promise<ReplyWritingLandResult | null>;
+  readonly land: (
+    text: string,
+    control?: ReplyWritingLandControl,
+  ) => Promise<ReplyWritingLandResult | null>;
   readonly replyBeforeStart: string;
   readonly seenToolIdsAtStart: ReadonlySet<string>;
   readonly seenOwnIdsAtStart: ReadonlySet<string>;
   readonly segment: ReplySegment;
+  partId: string | undefined;
   segmentText: string;
   segmentLength: number;
-  segmentPrefix: string;
-  segmentSuffix: string;
   chunks: string[];
   receivedSaid: boolean;
   started: boolean;
@@ -113,8 +144,15 @@ export const emptyReplyWritingState = (): TurnReplyWritingState => ({
   inFlight: new Set(),
 });
 
-/** Upper bound on draining pending reply-stream landings when a run ends or throws (#4392). */
-export const LANDING_DRAIN_MS = 8_000;
+export const isCleanWritingFinish = (
+  end: OwnAiEnd,
+  abortedOrLost: boolean,
+): end is Extract<OwnAiEnd, { kind: "finished" }> =>
+  !abortedOrLost &&
+  end.kind === "finished" &&
+  end.endedBy === undefined &&
+  end.stoppedAnswering !== true &&
+  end.backgroundStopped !== true;
 
 /** Whether a failed call means the conversation's own Note was written by a newer IncarnaMind (#4392). */
 export function isNewerVersionWriteCall(
@@ -130,108 +168,6 @@ export function isNewerVersionWriteCall(
     (call.tool === "propose_changes" || call.tool === "start_writing") &&
     call.effects.some((each) => each.scope.kind === "mind" && each.scope.mindId === mindId)
   );
-}
-
-/** Pending queued-turn completion registered while its reply writing finishes landing (#4392). */
-export interface PendingTurnEnd {
-  readonly done: Promise<void>;
-  forceFinish(): void;
-}
-
-/** Tracks an async queued-turn landing so it settles cleanly once or closes on drain timeout (#4392). */
-export function trackPendingTurnEnd(
-  pending: Set<PendingTurnEnd>,
-  work: Promise<void>,
-  onSettled: () => void,
-  onTimeout: () => void,
-): void {
-  let settled = false;
-  const entry: PendingTurnEnd = {
-    done: work.finally(() => {
-      pending.delete(entry);
-      if (settled) return;
-      settled = true;
-      onSettled();
-    }),
-    forceFinish: () => {
-      pending.delete(entry);
-      if (settled) return;
-      settled = true;
-      onTimeout();
-    },
-  };
-  pending.add(entry);
-}
-
-/**
- * Waits for in-flight reply landings and pending queued-turn endings up to `limitMs` (or until
- * `signal` aborts). On timeout/abort, runs `onTimeout` and closes any stuck pending turns (#4392).
- */
-export async function drainPendingLandings(
-  allInFlight: ReadonlySet<{ readonly promise: Promise<void> }>,
-  pendingEnds: ReadonlySet<PendingTurnEnd>,
-  onTimeout: () => void,
-  signal?: AbortSignal,
-  limitMs = LANDING_DRAIN_MS,
-): Promise<boolean> {
-  if (allInFlight.size === 0 && pendingEnds.size === 0) return true;
-  let settled = false;
-  const drain = (async () => {
-    while (allInFlight.size > 0 || pendingEnds.size > 0) {
-      if (allInFlight.size > 0) await Promise.all([...allInFlight].map((each) => each.promise));
-      if (pendingEnds.size > 0) await Promise.all([...pendingEnds].map((each) => each.done));
-    }
-    settled = true;
-  })();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-  try {
-    await Promise.race([
-      drain,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, limitMs);
-        timer.unref?.();
-        if (signal) {
-          if (signal.aborted) {
-            resolve();
-            return;
-          }
-          onAbort = () => resolve();
-          signal.addEventListener("abort", onAbort, { once: true });
-        }
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-  }
-  if (!settled) {
-    onTimeout();
-    for (const each of [...pendingEnds]) each.forceFinish();
-  }
-  return settled;
-}
-
-export function keepTimedOutLandings<TTurn extends ReplyWritingTurn>(
-  allInFlight: Set<InFlightLanding<TTurn>>,
-  stateOf: (of: TTurn) => TurnReplyWritingState,
-  clearDraft: (mindId: string, callId: string) => void,
-  stopped: boolean,
-  fallbackNotice: string,
-): void {
-  for (const record of [...allInFlight]) {
-    record.timedOut = true;
-    allInFlight.delete(record);
-    const state = stateOf(record.of);
-    state.inFlight.delete(record.promise);
-    clearDraft(record.mindId, record.callId);
-    if (!stopped) {
-      const fallback = `${fallbackNotice}\n\n${record.trimmed}`;
-      record.segment.fallback = fallback;
-      state.fallbackReplies.push(fallback);
-      if (record.endedTurn) state.endedInUnplacedWriting = true;
-    }
-  }
 }
 
 const NO_FALLBACK_PROBLEMS: ReadonlySet<AgentProblem> = new Set([
@@ -279,4 +215,33 @@ export function replyLandingFailureReason(
   }
   if (error instanceof AgentRefusedError) return error.message;
   return t("agents.problem.failed");
+}
+
+export function recordLandingFailure(opts: {
+  state: TurnReplyWritingState;
+  segment: ReplySegment;
+  trimmed: string;
+  endedTurn: boolean;
+  stopped: boolean;
+  keepStoppedText?: boolean;
+  error: unknown;
+  t(key: MessageKey, params?: MessageParams): string;
+  onLandError(error: unknown): void;
+}): void {
+  if (opts.stopped) {
+    if (opts.keepStoppedText && opts.trimmed !== "") opts.segment.stoppedText = opts.trimmed;
+    return;
+  }
+  opts.state.pendingAiFailure = replyLandingFailureReason(opts.error, opts.t);
+  const notice = replyFallbackNotice(opts.error, opts.t);
+  if (notice !== null) {
+    const fallback = `${notice}\n\n${opts.trimmed}`;
+    opts.segment.fallback = fallback;
+    opts.state.fallbackReplies.push(fallback);
+    if (opts.endedTurn) opts.state.endedInUnplacedWriting = true;
+    return;
+  }
+  opts.state.landingFailed = true;
+  if (opts.endedTurn) opts.state.endedInUnplacedWriting = true;
+  opts.onLandError(opts.error);
 }

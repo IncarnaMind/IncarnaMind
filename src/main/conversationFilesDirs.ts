@@ -15,6 +15,7 @@ import {
   MANIFEST_FILE,
   type ManifestData,
   type ManifestEntry,
+  mergeManifest,
   parseManifest,
   readOwnerFileStatus,
   SYNC_CONCURRENCY,
@@ -36,7 +37,10 @@ import {
   type RecordedConversationDir,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
-import { verifyManifestOwnsDir } from "./conversationFilesVerify";
+import {
+  removeVerifiedSubfolder,
+  verifyManifestOwnsDirWithIds,
+} from "./conversationFilesVerifiedRemove";
 
 export {
   canSafelyClearDir,
@@ -73,8 +77,15 @@ export async function readManifestStatus(folder: string, fileCount = 0): Promise
   return manifest ? { kind: "ok", manifest } : { kind: "invalid" };
 }
 
-export async function writeManifest(folder: string, manifest: ManifestData): Promise<void> {
-  await writeOwnerFileAtomic(join(folder, MANIFEST_FILE), JSON.stringify(manifest));
+export async function writeManifest(
+  folder: string,
+  manifest: ManifestData,
+  prev?: ManifestData | null,
+): Promise<void> {
+  await writeOwnerFileAtomic(
+    join(folder, MANIFEST_FILE),
+    JSON.stringify(mergeManifest(prev, manifest)),
+  );
 }
 
 export function removeMirroredFolder(
@@ -96,13 +107,20 @@ export function removeMirroredFolder(
     async (dir): Promise<ManifestLookupResult> => {
       const read = await readManifestStatus(dir, recorded?.fileCount ?? 0);
       if (read.kind === "ok") {
-        const verifiedForUnrecorded =
+        if (
           options?.expectedFolder &&
           recorded?.folder === dir &&
           recorded.libraryDir === read.manifest.libraryDir
-            ? true
-            : await verifyManifestOwnsDir(dir, read.manifest);
-        return { kind: "ok", libraryDir: read.manifest.libraryDir, verifiedForUnrecorded };
+        ) {
+          return { kind: "ok", libraryDir: read.manifest.libraryDir, verifiedForUnrecorded: true };
+        }
+        const verified = await verifyManifestOwnsDirWithIds(dir, read.manifest);
+        return {
+          kind: "ok",
+          libraryDir: read.manifest.libraryDir,
+          verifiedForUnrecorded: verified !== null,
+          ...(verified && { removeVerified: () => removeVerifiedSubfolder(dir, verified) }),
+        };
       }
       return { kind: read.kind };
     },

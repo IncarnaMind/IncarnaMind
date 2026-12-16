@@ -69,3 +69,72 @@ export interface ConversationFilesAdapter {
   markPendingClear?(conversationKey: string): Promise<void>;
   evict?(options: ConversationFilesEvictOptions): Promise<number>;
 }
+
+/**
+ * Thrown when a mirrored Library folder could not be verified as ours and was left in place (#4392).
+ * Carries `folderPath` separately from `message` so structured logs that record `error.name` never
+ * leak parent paths while UI surfaces can tell the User which folder to check.
+ */
+export class UnverifiedConversationFolderError extends Error {
+  readonly folderPath: string;
+  constructor(folderPath: string) {
+    super("Mirrored Library folder could not be verified or cleared.");
+    this.name = "UnverifiedConversationFolderError";
+    this.folderPath = folderPath;
+  }
+}
+
+/** Collects unique unverified folder paths carried by a clear failure or `AggregateError` (#4392). */
+export function unverifiedFolderPathsOf(error: unknown): string[] {
+  const found = new Set<string>();
+  const collect = (value: unknown): void => {
+    if (value instanceof UnverifiedConversationFolderError && value.folderPath) {
+      found.add(value.folderPath);
+      return;
+    }
+    if (value instanceof AggregateError) {
+      for (const each of value.errors) collect(each);
+    }
+  };
+  collect(error);
+  return [...found];
+}
+
+/** Groups failed conversation clears by pairing and extracts any unverified folder paths (#4392). */
+export function collectFailedClearPaths(
+  failedIds: readonly string[],
+  errors: readonly unknown[],
+  pairingById: ReadonlyMap<string, string>,
+): {
+  readonly failedPairings: string[];
+  readonly failedPathsByPairing: ReadonlyMap<string, readonly string[]>;
+  readonly unverifiedPaths: readonly string[];
+} {
+  const failedPairings: string[] = [];
+  const seenPairings = new Set<string>();
+  const pathsByPairing = new Map<string, Set<string>>();
+  const allUnverified = new Set<string>();
+  for (let i = 0; i < failedIds.length; i += 1) {
+    const id = failedIds[i];
+    const paths = unverifiedFolderPathsOf(errors[i]);
+    for (const path of paths) allUnverified.add(path);
+    const pairingId = id ? pairingById.get(id) : undefined;
+    if (!pairingId) continue;
+    if (!seenPairings.has(pairingId)) {
+      seenPairings.add(pairingId);
+      failedPairings.push(pairingId);
+    }
+    if (paths.length > 0) {
+      let set = pathsByPairing.get(pairingId);
+      if (!set) {
+        set = new Set<string>();
+        pathsByPairing.set(pairingId, set);
+      }
+      for (const path of paths) set.add(path);
+    }
+  }
+  const failedPathsByPairing = new Map<string, readonly string[]>(
+    [...pathsByPairing.entries()].map(([pairingId, set]) => [pairingId, [...set]]),
+  );
+  return { failedPairings, failedPathsByPairing, unverifiedPaths: [...allUnverified] };
+}

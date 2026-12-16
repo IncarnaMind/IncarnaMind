@@ -18,6 +18,7 @@ export type WatchWorkerRequest =
   | { close: true };
 
 export type WatchWorkerMessage =
+  | { kind: "armed"; id: number; roots: readonly string[] }
   | { kind: "event"; id: number; filename: string | null }
   | { kind: "error"; id: number; message: string; code?: string };
 
@@ -151,6 +152,7 @@ port.on("message", (request: WatchWorkerRequest) => {
     const entry: WatchEntry = { id: request.id, roots, watcher };
     watcher.on("error", (error) => failEntry(entry, error));
     watchers.set(request.id, entry);
+    send({ kind: "armed", id: request.id, roots });
   } catch (error) {
     sendError(request.id, error);
   }
