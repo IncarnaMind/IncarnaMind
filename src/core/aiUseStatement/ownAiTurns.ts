@@ -89,11 +89,16 @@ export function ownAiTurnUses(input: OwnAiTurnUseInput): RecordAiUseInput[] {
       blockIds: [],
     });
   };
+  const hasReply = reply.trim().length > 0;
   const answered = outcome === "landed" || outcome === "stopped" || problem === "kept-yours";
-  if (!changedThisNote && !checkedThisNote && answered && reply.trim().length > 0) {
+  if (!changedThisNote && !checkedThisNote && answered && hasReply) {
     push("answer");
   }
-  if (input.documentsReadable === true && (answered || changedThisNote || checkedThisNote)) {
+  const countedRequest =
+    outcome === "landed" ||
+    problem === "kept-yours" ||
+    (outcome === "stopped" && (hasReply || changedThisNote || checkedThisNote));
+  if (input.documentsReadable === true && countedRequest) {
     push("documents-readable");
   }
   for (const step of steps) {

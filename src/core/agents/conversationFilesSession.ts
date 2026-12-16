@@ -155,7 +155,7 @@ export function createTurnFilesSession(
       );
       opts = { libraryDir: prepared.libraryDir, filesUnavailable: prepared.filesUnavailable };
       docsReadable = prepared.documentsReadable === true;
-      if (opts.filesUnavailable) target.filesPrepareFailed = true;
+      target.filesPrepareFailed = opts.filesUnavailable === true;
     },
     markReadable(
       target: { filesPrepareFailed?: boolean; documentsReadable?: boolean },
