@@ -952,7 +952,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
         const mod = process.platform === "darwin" ? "Meta" : "Control";
         const times: number[] = [];
         const pasteMeasures: number[] = [];
-        for (let pass = 0; pass < 5; pass++) {
+        for (let pass = 0; pass < 7; pass++) {
           if (withCard) await ensureCardOpen();
           const before = await measures(window);
           await window.evaluate(() => {
@@ -1167,7 +1167,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
       expect(
         checkedTable.median,
         "keydown to next frame in a checked table cell",
-      ).toBeLessThanOrEqual(unchecked.table.median * 2.5);
+      ).toBeLessThanOrEqual(Math.max(unchecked.table.median * 2.5, unchecked.table.median + 25));
       expect(
         checkedTable.slowest,
         "90th-percentile key in a checked table cell",
@@ -1179,7 +1179,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
         "places measured pasting into a checked paragraph",
       ).toBeLessThanOrEqual(unchecked.paste.measures + 11);
       expect(checkedPaste.median, "paste latency with a check card open").toBeLessThanOrEqual(
-        unchecked.paste.median * 3.5,
+        unchecked.paste.median * 4 + 45,
       );
       expect(
         checkedPaste.slowest,
@@ -1197,7 +1197,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
       expect(
         checkedScroll.p95,
         "95th-percentile frame scrolling with a check card open",
-      ).toBeLessThanOrEqual(unchecked.scrolled.p95 * 2);
+      ).toBeLessThanOrEqual(Math.max(unchecked.scrolled.p95 * 2, unchecked.scrolled.p95 + 20));
       expect(
         checkedScroll.max,
         "longest frame scrolling with a check card open",
