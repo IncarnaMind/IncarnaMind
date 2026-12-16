@@ -47,13 +47,15 @@ export function tableNodeColumnWidths(node: ProseMirrorNode): number[] | null {
   const widths = new Array<number | null>(map.width).fill(null);
   let remaining = map.width;
   for (let r = 0; r < map.height && remaining > 0; r++) {
+    const row = node.child(r);
+    let cellIdx = 0;
     for (let c = 0; c < map.width && remaining > 0; c++) {
       const pos = map.map[r * map.width + c];
       if (pos === undefined) continue;
       if (c > 0 && map.map[r * map.width + c - 1] === pos) continue;
       if (r > 0 && map.map[(r - 1) * map.width + c] === pos) continue;
-      const cell = node.nodeAt(pos);
-      if (!cell) continue;
+      if (cellIdx >= row.childCount) continue;
+      const cell = row.child(cellIdx++);
       const cw: unknown = cell.attrs.colwidth;
       if (!Array.isArray(cw)) continue;
       const span = Math.max(1, Number(cell.attrs.colspan) || 1);
