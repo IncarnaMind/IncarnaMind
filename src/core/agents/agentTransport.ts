@@ -94,6 +94,31 @@ export function createGrantReadiness(acceptsDiscover: boolean): GrantReadiness {
   };
 }
 
+/** Wraps `createGrantReadiness` with connection fencing so retries drop late events from prior connections. */
+export function createFencedGrantReadiness<T extends { close(): Promise<void> }>(
+  acceptsDiscover: boolean,
+  connections: ReadonlySet<T>,
+  onActiveOutcome?: (outcome: AgentToolsListOutcome) => void,
+) {
+  const readiness = createGrantReadiness(acceptsDiscover);
+  const stale = new WeakSet<T>();
+  return {
+    ...readiness,
+    markToolsListed(outcome: AgentToolsListOutcome, connection?: T) {
+      if (connection !== undefined && stale.has(connection)) return;
+      onActiveOutcome?.(outcome);
+      readiness.observe(outcome);
+    },
+    resetReadiness() {
+      for (const connection of connections) {
+        stale.add(connection);
+        void connection.close().catch(() => undefined);
+      }
+      readiness.reset();
+    },
+  };
+}
+
 export function observeAgentTransport(
   inner: StdioServerTransport,
   onEvent: (outcome: AgentToolsListOutcome) => void,

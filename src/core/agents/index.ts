@@ -80,7 +80,7 @@ import {
 import {
   type AgentToolsListOutcome,
   clientAcceptsDiscoverAsReady,
-  createGrantReadiness,
+  createFencedGrantReadiness,
 } from "./agentTransport";
 import {
   CHECK_RUN_TOOLS,
@@ -925,6 +925,8 @@ export function createAgents(options: AgentsOptions) {
       token: string;
       connections: Set<ServedConnection>;
       markToolsListed: (outcome: AgentToolsListOutcome, connection?: ServedConnection) => void;
+      conversationMindId?: string;
+      activeAccess?: () => AgentAccess | null;
     }
   >();
 
@@ -943,32 +945,28 @@ export function createAgents(options: AgentsOptions) {
     const token = `im_${randomBytes(32).toString("base64url")}`;
     const key = digest(token).toString("hex");
     const connections = new Set<ServedConnection>();
-    const staleConnections = new WeakSet<ServedConnection>();
-    const readiness = createGrantReadiness(
+    const readiness = createFencedGrantReadiness(
       clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
+      connections,
     );
+    const access = () => sharedAccess?.() ?? createAgentAccess(hostedAccessDeps, pairingId, grant);
     grants.set(key, {
       pairingId,
-      access: () => sharedAccess?.() ?? createAgentAccess(hostedAccessDeps, pairingId, grant),
+      access,
       token,
       connections,
-      markToolsListed: (outcome, connection) => {
-        if (connection !== undefined && staleConnections.has(connection)) return;
-        readiness.observe(outcome);
-      },
+      markToolsListed: readiness.markToolsListed,
+      ...(grant.kind === "conversation" && {
+        conversationMindId: grant.front.mindId,
+        activeAccess: access,
+      }),
     });
     return {
       launch: launchFor(token, true),
       waitForToolsListed: readiness.waitForToolsListed,
       onToolsUnavailable: readiness.onToolsUnavailable,
       discoverOnlyUnlisted: readiness.discoverOnlyUnlisted,
-      resetReadiness: () => {
-        for (const connection of connections) {
-          staleConnections.add(connection);
-          void connection.close().catch(() => undefined);
-        }
-        readiness.reset();
-      },
+      resetReadiness: readiness.resetReadiness,
       end: async () => {
         grants.delete(key);
         readiness.clear();
@@ -2001,6 +1999,11 @@ export function createAgents(options: AgentsOptions) {
       }
     },
 
+    /** As `AgentAccess.examplesNotShared`, for a request asked in `mindId` (#4392). */
+    examplesNotShared(pairingId: string, mindId: string): string | null {
+      return createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId).examplesNotShared();
+    },
+
     draftTarget(
       pairingId: string,
       mindId: string,
@@ -2008,7 +2011,20 @@ export function createAgents(options: AgentsOptions) {
       version?: string,
     ) {
       try {
-        return createAgentAccess(hostedAccessDeps, pairingId).draftTarget(mindId, front, version);
+        let active: AgentAccess | null = null;
+        for (const entry of grants.values()) {
+          if (entry.pairingId !== pairingId || entry.conversationMindId !== front.mindId) continue;
+          const candidate = entry.activeAccess?.() ?? null;
+          if (candidate) {
+            active = candidate;
+            break;
+          }
+        }
+        return (active ?? createAgentAccess(hostedAccessDeps, pairingId)).draftTarget(
+          mindId,
+          front,
+          version,
+        );
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         return null;

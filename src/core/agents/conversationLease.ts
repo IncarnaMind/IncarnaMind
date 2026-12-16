@@ -1,6 +1,6 @@
 import type { AgentLaunch, AgentToolName } from "../api";
 import { type AgentAccess, AgentRefusedError } from "./access";
-import { type AgentToolsListOutcome, createGrantReadiness } from "./agentTransport";
+import { type AgentToolsListOutcome, createFencedGrantReadiness } from "./agentTransport";
 import type { ConversationHears, ConversationRun } from "./askedChecks";
 import type { ServedConnection } from "./mcp";
 import type { ResultBound } from "./resultBound";
@@ -12,6 +12,8 @@ export interface LeaseGrantEntry {
   token: string;
   connections: Set<ServedConnection>;
   markToolsListed?: (outcome: AgentToolsListOutcome, connection?: ServedConnection) => void;
+  conversationMindId?: string;
+  activeAccess?: () => AgentAccess | null;
 }
 
 /** Waits for `task` to settle or `signal` to abort, cleaning up the abort listener either way. */
@@ -156,24 +158,20 @@ export function createConversationLease(
   const token = deps.newToken();
   const key = deps.digest(token).toString("hex");
   const connections = new Set<ServedConnection>();
-  const staleConnections = new WeakSet<ServedConnection>();
-  const readiness = createGrantReadiness(deps.acceptsDiscover === true);
   const leaseAbort = new AbortController();
   let hadToolConnection = false;
   let activeAccess: AgentAccess | null = null;
   let closedLease = false;
-  const markToolsListed = (outcome: AgentToolsListOutcome, connection?: ServedConnection) => {
-    if (connection !== undefined && staleConnections.has(connection)) return;
-    if (outcome === "listed" || outcome === "discovered") hadToolConnection = true;
-    readiness.observe(outcome);
-  };
+  const readiness = createFencedGrantReadiness(
+    deps.acceptsDiscover === true,
+    connections,
+    (outcome) => {
+      if (outcome === "listed" || outcome === "discovered") hadToolConnection = true;
+    },
+  );
   const resetReadiness = () => {
-    for (const connection of connections) {
-      staleConnections.add(connection);
-      void connection.close().catch(() => undefined);
-    }
     hadToolConnection = false;
-    readiness.reset();
+    readiness.resetReadiness();
   };
   const waitForToolsListed = (signal: AbortSignal, fresh?: boolean): Promise<void> => {
     if (closedLease) {
@@ -200,7 +198,9 @@ export function createConversationLease(
     access: () => gated,
     token,
     connections,
-    markToolsListed,
+    markToolsListed: readiness.markToolsListed,
+    conversationMindId: scope.mindId,
+    activeAccess: () => (closedLease ? null : activeAccess),
   });
   return {
     id,

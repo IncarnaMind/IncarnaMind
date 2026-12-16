@@ -29,14 +29,22 @@ import { createInterface } from "node:readline";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import { createFencedGrantReadiness } from "../../src/core/agents/agentTransport";
 import { OWN_AI_PREFLIGHT_KEY } from "../../src/core/agents/ownAiPreflightStore";
 import type { RequestTraceEvent, RequestTraceStore } from "../../src/core/agents/requestTrace";
-import type { NoteRequestStart, NoteTurnEvent } from "../../src/core/api";
+import type {
+  AgentLaunch,
+  NoteDraftEvent,
+  NoteRequestStart,
+  NoteTurnEvent,
+} from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { resetProcesses } from "../../src/main/agentCommand";
 import { createOwnAi } from "../../src/main/ownAi";
-import { agentsAdapter, buildAgentShim } from "../helpers/agents";
+import { agentsAdapter, buildAgentShim, connectModernAgent } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
+import { connectToMind } from "../helpers/mindClient";
+import { note, readMind, writeMind } from "../helpers/minds";
 
 interface LoggedSpawn {
   program: string;
@@ -2558,9 +2566,18 @@ process.exit(res.status ?? 1);
       });
       const rpc = (id: number, method: string, params: Record<string, unknown>) =>
         new Promise<Record<string, unknown>>((resolve, reject) => {
+          if (child.exitCode !== null || child.signalCode !== null || child.stdin.destroyed) {
+            reject(new Error("shim exited"));
+            return;
+          }
           pending.set(id, resolve);
           child.once("exit", () => reject(new Error("shim exited")));
-          child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+          child.stdin.write(
+            `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
+            (err) => {
+              if (err) reject(err);
+            },
+          );
         });
       const notify = (method: string) => {
         child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method })}\n`);
@@ -2736,5 +2753,336 @@ process.exit(res.status ?? 1);
       for (const child of children) child.kill();
       await core.close();
     }
+  }, 30_000);
+
+  // protects=after a lost-conversation retry resets readiness and fences stale connections, the retry still shares the conversation's active AgentAccess across both conversationLease and conversationGrant so two writes with a second bare ¶+ show the live draft and land while a late event from the old connection changes nothing (#4213, #4490); fails_when=active-access reuse breaks across retry or a late event from the prior connection disrupts readiness or clears the draft
+  it("streams and lands two writes with a second bare ¶+ after a lost-conversation retry while ignoring late events from the old connection", async () => {
+    await buildAgentShim();
+    const startShim = (launch: AgentLaunch) => {
+      const child = spawn(launch.command, [...launch.args], {
+        env: { ...process.env, ...(launch.env ?? {}) },
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+      const pending = new Map<number, (msg: Record<string, unknown>) => void>();
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        const id = typeof parsed.id === "number" ? parsed.id : null;
+        if (id !== null && pending.has(id)) {
+          const resolve = pending.get(id);
+          pending.delete(id);
+          resolve?.(parsed);
+        }
+      });
+      const rpc = (id: number, method: string, params: Record<string, unknown>) =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          if (child.exitCode !== null || child.signalCode !== null || child.stdin.destroyed) {
+            reject(new Error("shim exited"));
+            return;
+          }
+          pending.set(id, resolve);
+          child.once("exit", () => reject(new Error("shim exited")));
+          child.stdin.write(
+            `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
+            (err) => {
+              if (err) reject(err);
+            },
+          );
+        });
+      const notify = (method: string) => {
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method })}\n`);
+      };
+      return {
+        async init() {
+          await rpc(1, "initialize", {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "fake-stale", version: "2.4.2" },
+          });
+          notify("notifications/initialized");
+        },
+        listTools: (bad = false) => rpc(2, "tools/list", bad ? { cursor: 123 } : {}),
+        kill: () => {
+          try {
+            child.kill();
+          } catch {}
+        },
+      };
+    };
+
+    const structured = <T>(result: unknown): T => {
+      const { isError, structuredContent, content } = result as {
+        isError?: boolean;
+        structuredContent?: unknown;
+        content?: { text?: string }[];
+      };
+      expect(isError ?? false, content?.[0]?.text).toBe(false);
+      return structuredContent as T;
+    };
+
+    for (const mode of ["lease", "grant"] as const) {
+      const children: ReturnType<typeof startShim>[] = [];
+      let staleShim: ReturnType<typeof startShim> | null = null;
+      let phase: "seed" | "retry-writes" = "seed";
+      let retryAttempts = 0;
+      let activeMindId = "";
+
+      let reachW1 = () => {};
+      let failW1 = (_err: unknown) => {};
+      const w1At = new Promise<void>((resolve, reject) => {
+        reachW1 = resolve;
+        failW1 = reject;
+      });
+      let openW1 = () => {};
+      const w1Release = new Promise<void>((resolve) => {
+        openW1 = resolve;
+      });
+      let reachDraft = () => {};
+      let failDraft = (_err: unknown) => {};
+      const draftAt = new Promise<void>((resolve, reject) => {
+        reachDraft = resolve;
+        failDraft = reject;
+      });
+      let openDraft = () => {};
+      const draftRelease = new Promise<void>((resolve) => {
+        openDraft = resolve;
+      });
+
+      const baseRunner: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        choosesModes: () => false,
+        purge: async () => true,
+        async run(req) {
+          try {
+            req.started?.();
+            if (phase === "seed") {
+              const agent = await connectModernAgent(req.server as AgentLaunch);
+              try {
+                const waitReady = req.waitForToolsListed?.(req.signal, true);
+                await agent.listTools();
+                await waitReady;
+              } finally {
+                await agent.close();
+              }
+              return { kind: "finished", reply: "Seeded." };
+            }
+            retryAttempts += 1;
+            if (retryAttempts === 1) {
+              expect(req.conversation?.resume).toBe(true);
+              // Attempt 1 breaks tools/list and leaves a stale connection alive when lost-conversation returns.
+              const failingShim = startShim(req.server as AgentLaunch);
+              children.push(failingShim);
+              await failingShim.init();
+              await failingShim.listTools(true).catch(() => undefined);
+              failingShim.kill();
+
+              staleShim = startShim(req.server as AgentLaunch);
+              children.push(staleShim);
+              await staleShim.init();
+              return { kind: "failed", reason: "lost-conversation" };
+            }
+            expect(req.conversation?.resume).toBe(false);
+            // Late failing event from the old connection after resetReadiness must change nothing.
+            if (staleShim) {
+              await staleShim.listTools(true).catch(() => undefined);
+            }
+            const targetId = activeMindId;
+            const agent = await connectModernAgent(req.server as AgentLaunch);
+            try {
+              const waitReady = req.waitForToolsListed?.(req.signal, true);
+              await agent.listTools();
+              await waitReady;
+
+              const read = structured<{ version: string }>(
+                await agent.callTool({
+                  name: "read_mind",
+                  arguments: { mindId: targetId, named: true },
+                }),
+              );
+              // Write 1 lands in the front Note (recorded in activeAccess.ownPending).
+              const w1 = structured<{ status: string; version: string; wrote: string[] }>(
+                await agent.callTool({
+                  name: "propose_changes",
+                  arguments: {
+                    mindId: targetId,
+                    version: read.version,
+                    changes: [{ paragraph: "¶end+", text: `Retry first (${mode}).` }],
+                  },
+                }),
+              );
+              expect(w1.status).toBe("applied");
+              reachW1();
+              await w1Release;
+
+              // Write 2 streams bare ¶+ against Write 1's version while stale connection fires again.
+              const callId = `c-retry-bare-${mode}`;
+              req.progress?.({
+                kind: "draft",
+                callId,
+                mindId: targetId,
+                version: w1.version,
+                changes: [{ index: 0, paragraph: "¶+", textDelta: `Retry second bare (${mode}).` }],
+              });
+              if (staleShim) {
+                await staleShim.listTools(true).catch(() => undefined);
+                staleShim.kill();
+                staleShim = null;
+              }
+              reachDraft();
+              await draftRelease;
+
+              const w2 = structured<{ status: string; wrote: string[] }>(
+                await agent.callTool({
+                  name: "propose_changes",
+                  arguments: {
+                    mindId: targetId,
+                    version: w1.version,
+                    changes: [{ paragraph: "¶+", text: `Retry second bare (${mode}).` }],
+                  },
+                  _meta: { "claudecode/toolUseId": callId },
+                }),
+              );
+              expect(w2.status).toBe("applied");
+              expect(w2.wrote).toContain("¶3");
+            } finally {
+              await agent.close();
+            }
+            return { kind: "finished", reply: `Recovered and wrote twice (${mode}).` };
+          } catch (error) {
+            failW1(error);
+            failDraft(error);
+            throw error;
+          }
+        },
+      };
+      const runner: OwnAiRunner =
+        mode === "lease"
+          ? { ...baseRunner, closeWarm: async () => undefined, hasWarm: () => false }
+          : baseRunner;
+
+      const localDataDir = await createTempDataFolder();
+      const core = startCore(localDataDir, {
+        ownAi: runner,
+        agents: await agentsAdapter(localDataDir),
+      });
+      const localEvents: NoteTurnEvent[] = [];
+      const draftEvents: NoteDraftEvent[] = [];
+      core.on("agents.noteTurn", (e) => localEvents.push(e));
+      core.on("agents.noteDraft", (e) => draftEvents.push(e));
+      const client = mode === "lease" ? "opencode" : "claude-code";
+      let mindClient: Awaited<ReturnType<typeof connectToMind>> | null = null;
+      try {
+        await core.setAgentsEnabled(true);
+        const folder = await core.createLibraryGroup({ name: `Retry ${mode}`, description: "" });
+        const mind = await core.createMind({
+          title: `Retry draft note (${mode})`,
+          folderId: folder.id,
+        });
+        activeMindId = mind.id;
+        mindClient = await connectToMind(core, mind.id);
+        await writeMind(mindClient, [note("Opening paragraph.")]);
+
+        const settings = await core.setOwnAiProgram(client, true);
+        const pairingId = settings.pairings.find((p) => p.client === client)?.id ?? "";
+        expect(pairingId).not.toBe("");
+        await core.updateAgent(pairingId, { folderIds: [folder.id], propose: true });
+
+        phase = "seed";
+        const s0 = await core.askInNote({ mindId: mind.id, pairingId, words: "Seed" });
+        const e0 = await waitTurnEnded(core, s0, localEvents, `seed-${mode}`);
+        expect(e0.state).toBe("landed");
+
+        phase = "retry-writes";
+        retryAttempts = 0;
+        const s1 = await core.askInNote({
+          mindId: mind.id,
+          pairingId,
+          conversationId: e0.conversationId,
+          words: "Write two paragraphs after lost conversation",
+        });
+
+        await w1At;
+        const docAfterW1 = readMind(mindClient);
+        const write1BlockId = String(docAfterW1.child(docAfterW1.childCount - 1).attrs.id ?? "");
+        expect(write1BlockId).toBeTruthy();
+        openW1();
+
+        await draftAt;
+        const snaps = await core.noteDrafts();
+        expect(snaps).toHaveLength(1);
+        expect(snaps[0]).toMatchObject({
+          mindId: mind.id,
+          mode: "apply",
+          parts: [
+            {
+              index: 0,
+              anchor: { kind: "after", blockId: write1BlockId },
+              remove: false,
+              text: `Retry second bare (${mode}).`,
+            },
+          ],
+        });
+        openDraft();
+
+        const e1 = await waitTurnEnded(core, s1, localEvents, `retry-writes-${mode}`);
+        expect(e1.state, `retry-writes-${mode} (${e1.problem})`).toBe("landed");
+        expect(retryAttempts).toBe(2);
+
+        const callId = `c-retry-bare-${mode}`;
+        expect(
+          draftEvents.some((e) => e.kind === "delta" && e.draftId.endsWith(`:${callId}`)),
+        ).toBe(true);
+        expect(
+          draftEvents.some((e) => e.kind === "landing" && e.draftId.endsWith(`:${callId}`)),
+        ).toBe(true);
+        expect(
+          draftEvents.some((e) => e.kind === "clear" && e.draftId.endsWith(`:${callId}`)),
+        ).toBe(false);
+
+        const finalText = readMind(mindClient).textContent;
+        expect(finalText).toContain(`Retry first (${mode}).`);
+        expect(finalText).toContain(`Retry second bare (${mode}).`);
+      } finally {
+        mindClient?.doc.destroy();
+        for (const child of children) child.kill();
+        await core.close();
+      }
+    }
+
+    // Deterministic late-event fence check: a callback from a pre-reset connection after retry
+    // resets readiness must neither trigger onToolsUnavailable nor satisfy/corrupt waitForToolsListed.
+    const oldConn = { close: async () => undefined };
+    const retryConn = { close: async () => undefined };
+    const conns = new Set([oldConn]);
+    const fenced = createFencedGrantReadiness(false, conns);
+    fenced.markToolsListed("failed", oldConn);
+    fenced.resetReadiness();
+    conns.delete(oldConn);
+    conns.add(retryConn);
+    let unavailableFired = 0;
+    const off = fenced.onToolsUnavailable(() => {
+      unavailableFired += 1;
+    });
+    const wait = fenced.waitForToolsListed(new AbortController().signal, true);
+    let waitSettled = false;
+    void wait.then(() => {
+      waitSettled = true;
+    });
+    // Late failure and late listing from oldConn both ignored.
+    fenced.markToolsListed("failed", oldConn);
+    fenced.markToolsListed("listed", oldConn);
+    await Promise.resolve();
+    expect(unavailableFired).toBe(0);
+    expect(waitSettled).toBe(false);
+    // Active retryConn listing resolves readiness cleanly.
+    fenced.markToolsListed("listed", retryConn);
+    await wait;
+    expect(unavailableFired).toBe(0);
+    off();
   }, 30_000);
 });
