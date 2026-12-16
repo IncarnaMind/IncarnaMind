@@ -830,7 +830,9 @@ describe("conversationFiles automated review boxes (#4392)", () => {
     const localStateFile = join(localDataDir, "conversation-files-dirs.json");
     const controlled = controlledModel();
     const models = scriptedModels(controlled.model);
+    // Clear all clears each conversation in its own lane: one conversation here, one clear a press.
     let clearAllCalls = 0;
+    let inLocalMode = false;
     let releaseClearAll = () => {};
     const clearAllGate = new Promise<void>((resolve) => {
       releaseClearAll = resolve;
@@ -863,11 +865,12 @@ describe("conversationFiles automated review boxes (#4392)", () => {
       conversationFiles: true,
       conversationFilesStore: {
         ...baseStore12,
-        async clearAll() {
+        async clear(key) {
+          if (!inLocalMode) return baseStore12.clear(key);
           clearAllCalls += 1;
           if (clearAllCalls === 1) await clearAllGate;
           if (failNextClearAll) throw new Error("disk-clear-blocked");
-          return baseStore12.clearAll();
+          return baseStore12.clear(key);
         },
       },
     });
@@ -918,6 +921,7 @@ describe("conversationFiles automated review boxes (#4392)", () => {
       });
 
       // Turn on Local mode while clearAll is blocked on clearAllGate: cloud Answer MUST stop BEFORE clearAll finishes!
+      inLocalMode = true;
       const localPromise = core12.setLocalOnly(true);
       expect(await answerStopped).toBe("local-mode");
       expect(controlled.aborted).toBe(true);
