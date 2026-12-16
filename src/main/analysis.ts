@@ -15,7 +15,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import {
   app,
-  BaseWindow,
+  type BrowserWindow,
   type CustomScheme,
   type IpcMainEvent,
   ipcMain,
@@ -23,7 +23,6 @@ import {
   type Session,
   session,
   type WebContents,
-  WebContentsView,
 } from "electron";
 import type { AnalysisRuntime, Logger } from "../core";
 import { isRecord } from "../core/errors";
@@ -51,12 +50,22 @@ import {
 } from "../shared/analysisWindow";
 import helper from "../shared/incarnamind.py?raw";
 import { devServerUrl, pageFile, sandboxOff } from "./analysisPaths";
+import { createAnalysisSandboxWindow, isAnalysisWindow } from "./analysisWindow";
+
+export { isAnalysisWindow };
 
 /** Registered with the app's other privileged schemes, before it is ready (index.ts). */
 export const ANALYSIS_SCHEME_PRIVILEGES: CustomScheme = {
   scheme: ANALYSIS_SCHEME,
   privileges: { standard: true, secure: true, supportFetchAPI: true },
 };
+
+/**
+ * Sessions that have already loaded a page in this process. The `analysis` partition is in-memory
+ * (no `persist:` prefix), so a brand-new session has nothing to clear before its first page load;
+ * skipping that redundant `clearStorageData()` avoids a 22–62 s macOS pre-load stall under load.
+ */
+const usedSessions = new WeakSet<Session>();
 
 const PARTITION = "analysis";
 
@@ -185,7 +194,7 @@ function prepareSession(options: ElectronAnalysisOptions): Session {
 }
 
 interface Sandbox {
-  window: BaseWindow;
+  window: BrowserWindow;
   contents: WebContents;
   ready: Promise<AnalysisReady>;
   replies: Map<number, (reply: AnalysisReply) => void>;
@@ -283,33 +292,8 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
   const open = (): Sandbox => {
     listen();
     analysisSession ??= prepareSession(options);
-    const window = new BaseWindow({ show: false, width: 320, height: 240 });
-    const view = new WebContentsView({
-      webPreferences: {
-        preload: join(__dirname, "../preload/analysis.js"),
-        session: analysisSession,
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        nodeIntegrationInWorker: false,
-        nodeIntegrationInSubFrames: false,
-        webviewTag: false,
-        devTools: !app.isPackaged,
-        backgroundThrottling: false,
-        spellcheck: false,
-        disableDialogs: true,
-      },
-    });
-    window.contentView.addChildView(view);
-    const contents = view.webContents;
-    contents.setAudioMuted(true);
-    contents.setWindowOpenHandler(() => ({ action: "deny" }));
-    contents.on("will-navigate", (event) => event.preventDefault());
-    contents.on("will-redirect", (event) => event.preventDefault());
-    contents.on("will-attach-webview", (event) => event.preventDefault());
-    contents.on("will-frame-navigate", (event) => {
-      if (!event.url.startsWith(`${ANALYSIS_ORIGIN}/`)) event.preventDefault();
-    });
+    const window = createAnalysisSandboxWindow(analysisSession, app.isPackaged);
+    const contents = window.webContents;
 
     let markGone: (reason: string) => void = () => {};
     const gone = new Promise<string>((resolve) => {
@@ -350,14 +334,19 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       else log.error("analysis.startFailed", { message: state.message });
       return state;
     });
-    // A new window starts with nothing an earlier one left.
-    void clearStorage()
-      .then(() => contents.loadURL(`${ANALYSIS_ORIGIN}/analysis.html`))
-      .catch((error: unknown) => {
-        log.error("analysis.pageFailed", {
-          message: error instanceof Error ? error.message : String(error),
-        });
+    // A new window starts with nothing an earlier one left; skip the redundant wipe on a
+    // brand-new in-memory session before any page has ever loaded in it.
+    const loadPage = () =>
+      contents.isDestroyed()
+        ? Promise.resolve()
+        : contents.loadURL(`${ANALYSIS_ORIGIN}/analysis.html`);
+    const load = usedSessions.has(analysisSession) ? clearStorage().then(loadPage) : loadPage();
+    usedSessions.add(analysisSession);
+    void load.catch((error: unknown) => {
+      log.error("analysis.pageFailed", {
+        message: error instanceof Error ? error.message : String(error),
       });
+    });
 
     return {
       window,
@@ -368,7 +357,6 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       gone,
       end(reason) {
         markGone(reason);
-        if (!contents.isDestroyed()) contents.close();
         if (!window.isDestroyed()) window.destroy();
       },
     };

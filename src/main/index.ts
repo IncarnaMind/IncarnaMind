@@ -66,9 +66,8 @@ import {
   openedAtLogin,
   usesSystemLoginItems,
 } from "./loginItem";
-import { isCaptureWindow } from "./meetings/captureWindow";
-import { isGuideWindow, servePermissionGuide } from "./meetings/guide";
-import { isPanelWindow, serveMeetingPanel } from "./meetings/panel";
+import { servePermissionGuide } from "./meetings/guide";
+import { serveMeetingPanel } from "./meetings/panel";
 import { watchSummaryClosing } from "./meetings/summaryClosing";
 import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
 import { serveNoteTurnStream } from "./noteTurnStream";
@@ -106,6 +105,7 @@ import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
 import { guardQuit } from "./unsavedChanges";
 import { canReopenAfterUpdate, registerUpdateCheck, startAutoUpdates } from "./updater";
+import { isAppWindow, isListeningWindow } from "./windowRoles";
 import {
   cascadeWindowPlace,
   createWindowStore,
@@ -387,9 +387,6 @@ const windowStore = createWindowStore(app.getPath("userData"));
 const mruWindows: BrowserWindow[] = [];
 const windowIds = new WeakMap<BrowserWindow, string>();
 
-const isAppWindow = (window: BrowserWindow) =>
-  !isCaptureWindow(window) && !isPanelWindow(window) && !isGuideWindow(window);
-
 function rememberMru(window: BrowserWindow): void {
   const index = mruWindows.indexOf(window);
   if (index !== -1) mruWindows.splice(index, 1);
@@ -418,8 +415,7 @@ const appWindows = () => {
 };
 
 /** The windows that hear the core's events: the app's, and the floating panel during a call. */
-const listeningWindows = () =>
-  BrowserWindow.getAllWindows().filter((window) => !isCaptureWindow(window));
+const listeningWindows = () => BrowserWindow.getAllWindows().filter(isListeningWindow);
 
 /** Reopens every window kept in `window.json` (the last-closed window, or every window after open-at-login; #3937). */
 function reopenSavedWindows(): BrowserWindow {
