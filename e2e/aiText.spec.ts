@@ -332,7 +332,7 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       };
 
       const rejectAll = async () => {
-        const reject = window.getByTestId("changes-foot-reject");
+        const reject = window.getByTestId("proposals-reject-all");
         await expect(reject).toBeVisible();
         await pointAndClick(window, reject);
         await expect(editor.locator("ins.proposal-insert, del.proposal-delete")).toHaveCount(0);
