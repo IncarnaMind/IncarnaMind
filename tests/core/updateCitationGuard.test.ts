@@ -15,8 +15,14 @@ import {
   namedNote,
   proposeNamed,
 } from "../../src/core/agents/proposals";
+import { citeCheckedRewrite } from "../../src/core/agents/updateCitationFiles";
 import { assertUpdateCitationScope } from "../../src/core/agents/updateCitationGuard";
-import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import {
+  CITATION_NODE,
+  CLAIM_CHECK_MARK,
+  MIND_CONTENT_FIELD,
+  PROPOSAL_ATTRIBUTE,
+} from "../../src/core/api";
 import {
   citationSentenceSpan,
   sentenceAround,
@@ -118,6 +124,7 @@ function runPropose(
   blocks: Y.XmlFragment,
   changes: readonly NamedChange[],
   target: UpdateCitationTarget,
+  citesFromCheck = false,
 ): { ok: true; waiting: number } | { ok: false; key: string } {
   const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
   let seq = 0;
@@ -135,6 +142,7 @@ function runPropose(
         notFound: "[not found]",
         newId: () => `id-${++seq}`,
         updateCitation: { kind: "update-citation", target },
+        citesFromCheck,
       }),
     );
     return { ok: true, waiting: written.waiting };
@@ -2203,5 +2211,170 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       expect(new Set(rendered).size).toBe(keys.length);
       for (const line of rendered) expect(line.trim().length).toBeGreaterThan(10);
     }
+  });
+});
+
+describe("Update the sentence where the AI reads Documents as files (#4392)", () => {
+  const cited = (): JSONContent[] => [
+    {
+      type: "paragraph",
+      attrs: { id: "p1" },
+      content: [
+        { type: "text", text: "Governing law is England and Wales " },
+        citeNode("c-keep", "docB", OTHER_DOC_HASH, "England and Wales"),
+        { type: "text", text: ". Notice period is sixty days" },
+        citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+        { type: "text", text: "." },
+      ],
+    },
+  ];
+  const target: UpdateCitationTarget = {
+    blockId: "p1",
+    before: "Governing law is England and Wales . ",
+    sentence: "Notice period is sixty days.",
+    after: "",
+    documentId: "docA",
+    newContentHash: V2,
+    citationId: "c-stale",
+  };
+  const proposalOf = (blocks: Y.XmlFragment, id: string): unknown => {
+    const paragraph = blocks.get(0) as Y.XmlElement;
+    const node = paragraph
+      .toArray()
+      .find(
+        (child): child is Y.XmlElement =>
+          child instanceof Y.XmlElement && child.getAttribute("id") === id,
+      );
+    return node?.getAttribute(PROPOSAL_ATTRIBUTE);
+  };
+
+  // fails_when=the guard still requires a new-version Citation where no write can cite
+  test.each([
+    [false, { ok: false, key: "agents.propose.updateCitationNeedNewCite" }],
+    [true, { ok: true, waiting: 1 }],
+  ])("a rewrite that keeps only the old Citation, files %s", (files, expected) => {
+    const { doc, blocks } = makeNote(cited());
+    const res = runPropose(
+      doc,
+      blocks,
+      [
+        {
+          kind: "rewrite",
+          at: 0,
+          text: "Governing law is England and Wales [kept:1]. Notice period is forty-five days[kept:2].",
+        },
+      ],
+      target,
+      files,
+    );
+    expect(res).toEqual(expected);
+    if (!files) return;
+    expect(proposalOf(blocks, "c-stale")).toMatchObject({ request: "req-update", kind: "delete" });
+    expect(proposalOf(blocks, "c-keep")).toBeUndefined();
+  });
+
+  test("keeps every other refusal where no write can cite", () => {
+    for (const [text, key] of [
+      [
+        "Governing law is England and Wales [kept:1]. Notice period is sixty  days[kept:2].",
+        "agents.propose.updateCitationUnchanged",
+      ],
+      [
+        "Governing law is Scotland [kept:1]. Notice period is forty-five days[kept:2].",
+        "agents.propose.updateCitationOutside",
+      ],
+      ["Governing law is England and Wales [kept:1].", "agents.propose.updateCitationEmpty"],
+    ] as const) {
+      const { doc, blocks } = makeNote(cited());
+      const res = runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], target, true);
+      expect(res).toEqual({ ok: false, key });
+    }
+  });
+
+  const rewritten = (state: string, contentHash: string) => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const sentence = "Notice period is forty-five days.";
+    const evidence = {
+      passageId: "p-v2",
+      documentId: "docA",
+      documentName: "Contract.md",
+      contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Notice period is forty-five days.",
+      check: "found",
+      checkReason: null,
+    };
+    const mark = {
+      id: "check-1",
+      request: "check-req",
+      action: "check-against-documents",
+      state,
+      reason: null,
+      detail: null,
+      providerId: null,
+      modelId: null,
+      text: sentence,
+      evidence,
+      says: null,
+      unsupported: null,
+      calculation: null,
+      citedCaseUnchecked: false,
+      citedCaseFound: false,
+      scope: { folderId: null, widened: false },
+      versions: [{ documentId: "docA", contentHash }],
+      excluded: [],
+      checkedAt: "2026-12-16T10:00:00.000Z",
+    };
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.setAttribute("id", "p1");
+    const head = new Y.XmlText();
+    head.insert(0, "Governing law is England and Wales ");
+    const keep = new Y.XmlElement(CITATION_NODE);
+    keep.setAttribute("id", "c-keep");
+    keep.setAttribute("documentId", "docB");
+    keep.setAttribute("contentHash", OTHER_DOC_HASH);
+    const tail = new Y.XmlText();
+    tail.insert(0, ". ");
+    tail.insert(2, sentence, { [CLAIM_CHECK_MARK]: mark });
+    paragraph.insert(0, [head, keep, tail]);
+    blocks.insert(0, [paragraph]);
+    return { doc, blocks, paragraph };
+  };
+  const citationsIn = (paragraph: Y.XmlElement) =>
+    paragraph
+      .toArray()
+      .filter((child): child is Y.XmlElement => child instanceof Y.XmlElement)
+      .map((child) => child.getAttribute("contentHash"));
+  const textAfterLast = (paragraph: Y.XmlElement) => {
+    const children = paragraph.toArray();
+    const last = children.findLastIndex((child) => child instanceof Y.XmlElement);
+    return children
+      .slice(last + 1)
+      .flatMap((child) => (child instanceof Y.XmlText ? child.toDelta() : []))
+      .map((run: { insert?: unknown }) => (typeof run.insert === "string" ? run.insert : ""))
+      .join("");
+  };
+  const purpose = { kind: "update-citation" as const, target };
+
+  // fails_when=a confirmed Check of the rewrite leaves the sentence with no Citation on the new version
+  test("a confirmed Check of the rewrite cites the new version before the full stop", () => {
+    const { doc, blocks, paragraph } = rewritten("supported", V2);
+    const changed = doc.transact(() => citeCheckedRewrite(blocks, purpose, () => "c-new"));
+    expect(changed).toBe(true);
+    expect(citationsIn(paragraph)).toEqual([OTHER_DOC_HASH, V2]);
+    expect(textAfterLast(paragraph)).toBe(".");
+    expect(citeCheckedRewrite(blocks, purpose, () => "c-again")).toBe(false);
+  });
+
+  test.each([
+    ["supported", V1],
+    ["unsupported", V2],
+  ])("a %s Check on %s adds no Citation", (state, hash) => {
+    const { doc, blocks, paragraph } = rewritten(state, hash);
+    expect(doc.transact(() => citeCheckedRewrite(blocks, purpose, () => "c-new"))).toBe(false);
+    expect(citationsIn(paragraph)).toEqual([OTHER_DOC_HASH]);
   });
 });

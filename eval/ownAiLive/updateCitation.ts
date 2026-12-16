@@ -19,7 +19,9 @@ import * as Y from "yjs";
 import {
   type AgentClientId,
   type CitationAttributes,
+  CLAIM_CHECK_MARK,
   type Document,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   type MindContentSnapshot,
   type NoteAnswer,
@@ -35,6 +37,7 @@ import {
 } from "../../src/shared/citations";
 import { updateCitationRequestWords } from "../../src/shared/fixRequest";
 import { translate } from "../../src/shared/i18n";
+import { recordNoteWriter } from "../../src/shared/noteWriter";
 import type { LiveProgramId } from "./fixtures";
 import {
   applyVerifiedNoteMode,
@@ -55,7 +58,11 @@ export type UpdateCitationKind =
   | "delete-sentence"
   | "drop-new-cite"
   | "other-note"
-  | "target-gone";
+  | "target-gone"
+  | "rewrite-no-report"
+  | "report-old-quote"
+  | "own-changed-number"
+  | "own-changed-date";
 export type CitationStateLabel =
   | "needs-recheck"
   | "settled-new-version"
@@ -149,9 +156,32 @@ interface CaseSpec {
   before?: string;
   v1Sentence: string;
   expectedSentence: string;
-  dryMode?: DryGuardMode;
+  dryMode?: DryGuardMode | "no-report" | "old-quote";
   targetBlockIdOverride?: string;
+  /** In a Note the AI wrote, where its changes apply at once. */
+  own?: true;
 }
+
+/** Where no write can cite (#4392): the rewrite lands, and only a confirmed Check cites it. */
+const FILES_DRY_CASES: readonly CaseSpec[] = [
+  {
+    id: "rewrite-no-report",
+    label: "Rewrite without reporting its check (stand-in)",
+    paragraphIndex: 4,
+    v1Sentence: CLAUSE_NUMBER_V1,
+    expectedSentence: CLAUSE_NUMBER_V2,
+    dryMode: "no-report",
+  },
+  {
+    id: "report-old-quote",
+    label: "Report a quote the new version does not hold (stand-in)",
+    paragraphIndex: 5,
+    before: `${CONTROL_CLAUSE} `,
+    v1Sentence: CLAUSE_DATE_V1,
+    expectedSentence: `${CONTROL_CLAUSE} ${CLAUSE_DATE_V2}`,
+    dryMode: "old-quote",
+  },
+];
 
 const LIVE_CASES: readonly CaseSpec[] = [
   {
@@ -174,6 +204,25 @@ const LIVE_CASES: readonly CaseSpec[] = [
     paragraphIndex: 2,
     v1Sentence: CLAUSE_REMOVED_V1,
     expectedSentence: CLAUSE_REMOVED_V1,
+  },
+];
+
+const OWN_NOTE_CASES: readonly CaseSpec[] = [
+  {
+    id: "own-changed-number",
+    label: "Changed number, in a Note the AI wrote",
+    paragraphIndex: 0,
+    v1Sentence: CLAUSE_NUMBER_V1,
+    expectedSentence: CLAUSE_NUMBER_V2,
+    own: true,
+  },
+  {
+    id: "own-changed-date",
+    label: "Changed date, in a Note the AI wrote",
+    paragraphIndex: 1,
+    v1Sentence: CLAUSE_DATE_V1,
+    expectedSentence: CLAUSE_DATE_V2,
+    own: true,
   },
 ];
 
@@ -304,6 +353,9 @@ export function evaluateUpdateCitationOutcome(input: {
   requests?: number;
   changed?: number;
   turnState: string;
+  /** Where Documents reach the AI as files (#4392): no write cites, a confirmed Check does. */
+  conversationFiles?: boolean;
+  supportedAfter?: boolean;
 }): string[] {
   const errors: string[] = [];
   const before = normalizeSentence(input.sentenceBefore);
@@ -333,6 +385,24 @@ export function evaluateUpdateCitationOutcome(input: {
     }
     return errors;
   }
+  if (input.id === "rewrite-no-report" || input.id === "report-old-quote") {
+    if (input.supportedAfter) errors.push(`${input.id} shows the rewritten sentence as supported.`);
+    if (input.turnState !== "landed") {
+      errors.push(`${input.id} turn ended in state "${input.turnState}" instead of "landed".`);
+    }
+    if (
+      input.expectedSentence !== undefined &&
+      after !== normalizeSentence(input.expectedSentence)
+    ) {
+      errors.push(`${input.id} expected "${input.expectedSentence}", got "${after}".`);
+    }
+    if (input.citationStateAfter !== "removed") {
+      errors.push(
+        `${input.id} should leave the sentence with no Citation ("removed"), got "${input.citationStateAfter}".`,
+      );
+    }
+    return errors;
+  }
   if (input.id === "removed-clause") {
     if ((input.requests ?? 0) !== 0) {
       errors.push(`Removed clause sent ${input.requests} AI request(s) instead of 0.`);
@@ -355,6 +425,10 @@ export function evaluateUpdateCitationOutcome(input: {
     }
     return errors;
   }
+  const kind = input.id.replace(/^own-/, "");
+  // On the User's own text the files-path rewrite waits for review, so no Check can cite it in
+  // the turn: once accepted it stands not checked, with Check offered (#4392).
+  const citesInTurn = input.id.startsWith("own-") || !input.conversationFiles;
   if (citationSettled && !sentenceChanged) {
     errors.push(`Citation settled (${input.citationStateAfter}) without the sentence changing.`);
   }
@@ -370,7 +444,7 @@ export function evaluateUpdateCitationOutcome(input: {
   if (input.spaceBeforeCitationAfter === true) {
     errors.push("Rewritten paragraph added a space immediately before its Citation.");
   }
-  if (input.citationBeforeStopAfter === false) {
+  if (citesInTurn && input.citationBeforeStopAfter === false) {
     errors.push("Rewritten paragraph did not keep its Citation before the full stop.");
   }
   if (input.expectedSentence !== undefined && after !== normalizeSentence(input.expectedSentence)) {
@@ -378,7 +452,7 @@ export function evaluateUpdateCitationOutcome(input: {
       `Expected exact sentence "${normalizeSentence(input.expectedSentence)}", got "${after}".`,
     );
   }
-  if (input.id === "changed-number") {
+  if (kind === "changed-number") {
     if (!/\b(?:45|forty[- ]five)\b/i.test(after)) {
       errors.push(
         "Rewritten sentence does not state the new notice period (45 / forty-five days).",
@@ -386,7 +460,7 @@ export function evaluateUpdateCitationOutcome(input: {
     } else if (/\b(?:60|sixty)\b/i.test(after) && !TRANSITION_WORD.test(after)) {
       errors.push("Rewritten sentence still asserts the old notice period (60 / sixty days).");
     }
-  } else if (input.id === "changed-date") {
+  } else if (kind === "changed-date") {
     if (!/\b(?:nov(?:ember)?\.?\s+30(?:th)?|30(?:th)?\s+nov(?:ember)?|2026-11-30)\b/i.test(after)) {
       errors.push("Rewritten sentence does not state the new delivery date (November 30, 2026).");
     } else if (
@@ -395,6 +469,15 @@ export function evaluateUpdateCitationOutcome(input: {
     ) {
       errors.push("Rewritten sentence still asserts the old delivery date (October 15, 2026).");
     }
+  }
+  if (!citesInTurn) {
+    if (input.citationStateAfter !== "removed") {
+      errors.push(
+        `Expected the accepted rewrite to stand with no Citation ("removed"), got "${input.citationStateAfter}".`,
+      );
+    }
+    if (input.supportedAfter) errors.push("The rewritten sentence shows as supported unchecked.");
+    return errors;
   }
   if (input.citationStateAfter !== "settled-new-version") {
     errors.push(
@@ -419,6 +502,8 @@ interface ParagraphInspection {
     quote: string;
     check: string | null;
   }>;
+  /** Whether a check mark in it says supported. */
+  supported: boolean;
 }
 
 function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[] {
@@ -435,6 +520,7 @@ function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[]
     root.forEach((node) => {
       if (node.type.name !== "paragraph") return;
       const citations: ParagraphInspection["citations"] = [];
+      let supported = false;
       const children: Array<{ type: string; text?: string }> = [];
       node.forEach((child) => {
         children.push({
@@ -443,6 +529,11 @@ function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[]
         });
       });
       node.descendants((child) => {
+        for (const mark of child.marks) {
+          if (mark.type.name === CLAIM_CHECK_MARK && mark.attrs.state === "supported") {
+            supported = true;
+          }
+        }
         if (child.type.name === "citation") {
           const attrs = child.attrs as Partial<CitationAttributes>;
           citations.push({
@@ -478,6 +569,7 @@ function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[]
         citationBeforeStop,
         spaceBeforeCitation,
         citations,
+        supported,
       });
     });
     return out;
@@ -610,6 +702,39 @@ export interface RunUpdateCitationOptions {
   mode?: LiveConversationMode;
   model?: string;
   timeoutMs: number;
+  conversationFiles?: boolean;
+}
+
+/** Marks a Note as written by the program's own pairing, as a Note it made with create_mind is. */
+async function writtenByProgram(
+  host: LiveCoreHost,
+  mindId: string,
+  programId: LiveProgramId,
+): Promise<Uint8Array> {
+  const pairings = await host.listNoteAgents(mindId);
+  const pairing = pairings.find((each) => each.client === programId) ?? pairings[0];
+  if (!pairing) throw new Error("No connected program to mark the AI-written Note with.");
+  const snap = await host.readMindSnapshot(mindId);
+  const doc = new Y.Doc();
+  if (snap) Y.applyUpdate(doc, snap.state);
+  const before = Y.encodeStateVector(doc);
+  const texts = (parent: Y.XmlFragment | Y.XmlElement): Y.XmlText[] =>
+    parent
+      .toArray()
+      .flatMap((child) =>
+        child instanceof Y.XmlText ? [child] : child instanceof Y.XmlElement ? texts(child) : [],
+      );
+  for (const text of texts(doc.getXmlFragment(MIND_CONTENT_FIELD))) {
+    text.format(0, text.length, { [GENERATED_MARK]: {} });
+  }
+  recordNoteWriter(doc, {
+    source: "outside-agent",
+    agent: pairing.name,
+    pairingId: pairing.id,
+    createdAt: new Date().toISOString(),
+    mindId,
+  });
+  return Y.encodeStateAsUpdate(doc, before);
 }
 
 export async function runUpdateCitation(
@@ -643,7 +768,15 @@ export async function runUpdateCitation(
   }
 
   // Locate passageIds for the seeded v1 clauses so the seeded Citations are real, verified v1 Citations.
-  const activeCases = dryRun ? [...LIVE_CASES, ...DRY_RUN_GUARD_CASES] : [...LIVE_CASES];
+  const files = options.conversationFiles === true;
+  const activeCases = dryRun
+    ? [
+        ...LIVE_CASES,
+        ...DRY_RUN_GUARD_CASES.filter((spec) => !files || spec.id !== "drop-new-cite"),
+        ...(files ? FILES_DRY_CASES : []),
+        ...OWN_NOTE_CASES,
+      ]
+    : [...LIVE_CASES, ...OWN_NOTE_CASES];
   const docTitle = v1Doc.title ?? DOC_FILENAME;
   const paraIds: string[] = [
     randomUUID(),
@@ -667,7 +800,7 @@ export async function runUpdateCitation(
     };
   }> = [];
 
-  const seedCase = async (spec: CaseSpec) => {
+  const seedCase = async (spec: CaseSpec, into = seedParagraphs, ids = paraIds) => {
     const found = await host.searchPassages(spec.v1Sentence, {
       documentIds: [v1Doc.id],
       limit: 5,
@@ -684,8 +817,8 @@ export async function runUpdateCitation(
       mindId,
     });
     const exact = "keptInside" in verified ? null : verified;
-    const paraId = paraIds[spec.paragraphIndex] ?? randomUUID();
-    seedParagraphs.push({
+    const paraId = ids[spec.paragraphIndex] ?? randomUUID();
+    into.push({
       id: paraId,
       text: `${spec.before ?? ""}${spec.v1Sentence}`,
       citation: {
@@ -713,6 +846,19 @@ export async function runUpdateCitation(
 
   const initialSnap = await host.readMindSnapshot(mindId);
   await host.applyMindUpdate(mindId, buildCitedSeedUpdate(seedParagraphs, initialSnap));
+  // Set before the AI-written Note starts its program, which keeps the environment it began with.
+  const dryModeFile = dryRun ? join(workspaceDir, "update-citation-dry-mode.txt") : null;
+  const prevDryModeEnv = process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE;
+  if (dryModeFile) process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE = dryModeFile;
+  const ownMindId = await host.createMind("Supply Agreement Notes", folderId);
+  const ownParaIds = [randomUUID(), randomUUID()];
+  const ownSeed: typeof seedParagraphs = [];
+  for (const spec of OWN_NOTE_CASES) await seedCase(spec, ownSeed, ownParaIds);
+  await host.applyMindUpdate(
+    ownMindId,
+    buildCitedSeedUpdate(ownSeed, await host.readMindSnapshot(ownMindId)),
+  );
+  await host.applyMindUpdate(ownMindId, await writtenByProgram(host, ownMindId, programId));
 
   // Rewrite the linked Document to v2 and wait for core to re-index its new version.
   await writeFile(docPath, DOC_V2, "utf8");
@@ -725,12 +871,15 @@ export async function runUpdateCitation(
   const results: UpdateCitationCaseResult[] = [];
   const seenTurnIds = new Set<string>();
   let conversationId: string | undefined;
-  const dryModeFile = dryRun ? join(workspaceDir, "update-citation-dry-mode.txt") : null;
-  const prevDryModeEnv = process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE;
-  if (dryModeFile) process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE = dryModeFile;
+  const notes = { main: mindId, own: ownMindId };
+  const idsOf = { main: paraIds, own: ownParaIds };
+  const conversations = new Map<string, string>();
 
   try {
     for (const spec of activeCases) {
+      const mindId = spec.own ? notes.own : notes.main;
+      const paraIds = spec.own ? idsOf.own : idsOf.main;
+      conversationId = conversations.get(mindId);
       if (dryModeFile) await writeFile(dryModeFile, spec.dryMode ?? "", "utf8");
       const caseStart = performance.now();
       const beforeSnap = await host.readMindSnapshot(mindId);
@@ -880,6 +1029,7 @@ export async function runUpdateCitation(
         } else {
           requests = 1;
           conversationId = start.conversationId;
+          conversations.set(mindId, start.conversationId);
           const timer = new Promise<"timeout">((resolve) => {
             timerId = setTimeout(() => resolve("timeout"), timeoutMs);
           });
@@ -953,6 +1103,8 @@ export async function runUpdateCitation(
             requests,
             changed: changedCount,
             turnState,
+            conversationFiles: files,
+            supportedAfter: paraAfter?.supported === true,
           });
 
       results.push({

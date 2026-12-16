@@ -13,6 +13,20 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { runSealedCheck } from "./checkDriverHelper.mjs";
 import { answerToolFreeMeetingPrompt, runMeetingFill } from "./meetingDriverHelpers.mjs";
 
+/** The line of a laid-out file sharing the most words with `sentence`. */
+function closestLine(text, sentence) {
+  const words = new Set(sentence.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  let best = null;
+  for (const line of text.split("\n").map((each) => each.trim())) {
+    if (line === "" || line.startsWith("#") || line.startsWith("[")) continue;
+    const score = (line.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) =>
+      words.has(w),
+    ).length;
+    if (!best || score > best.score) best = { line, score };
+  }
+  return best && best.score > 0 ? best.line : null;
+}
+
 const args = process.argv.slice(2);
 const scenarioDir = process.env.INCARNAMIND_STRESS_SCENARIO_DIR ?? "";
 
@@ -1058,12 +1072,19 @@ async function runTurn(message) {
     const docMatch = prompt.match(/new version of [“"]([^”"]+)[”"]|新版《([^》]+)》/);
     const docName = (docMatch?.[1] ?? docMatch?.[2] ?? "").trim();
     const quoteMatch = prompt.match(/(?:The new version says:|新版本写的是：)\s*[“"]([^”"]+)[”"]/);
-    const newQuote = quoteMatch?.[1]?.trim() ?? null;
+    const filesMatch = prompt.match(
+      /in this conversation’s files \(([^)]+)\)|本对话的文件中阅读新版.*?（([^）]+)）/,
+    );
+    const file = (filesMatch?.[1] ?? filesMatch?.[2] ?? "").trim() || null;
     const afterPrompt = prompt.split(
       /The Document cited by this sentence in my note changed\.[^\n]*\n+|我笔记里这句话引用的文档已更新。[^\n]*\n+/,
     )[1];
-    const firstBlock = (afterPrompt ?? "").split(/\n\n/)[0]?.trim() ?? "";
+    const firstBlock = (afterPrompt ?? "").split(file ? /\n/ : /\n\n/)[0]?.trim() ?? "";
     const oldSentence = firstBlock.replace(/^[“"]|[”"]$/g, "").trim();
+    // Where Documents are files (#4392), the request names the new version's file to read.
+    const newQuote = file
+      ? closestLine(readFileSync(join(process.cwd(), file), "utf8"), oldSentence)
+      : (quoteMatch?.[1]?.trim() ?? null);
 
     const read = await callTool("read_mind", { mindId: targetMindId, named: true });
     const markdown = String(read?.markdown ?? "");
@@ -1107,7 +1128,9 @@ async function runTurn(message) {
     }
 
     let handle = "";
-    if (newQuote) {
+    if (file) {
+      handle = (matchedBody.match(/\[kept:[^\]]*\]/g) ?? []).join("");
+    } else if (newQuote) {
       const found = await callTool("search", { query: newQuote, cited: true });
       const passages = Array.isArray(found?.passages) ? found.passages : [];
       const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
@@ -1296,6 +1319,20 @@ async function runTurn(message) {
           .join(" ")
           .trim()
       : "";
+    if (!refusalText && file && newQuote && updateMode !== "no-report") {
+      const offer = await callTool("check_mind_yourself", { mindId: targetMindId });
+      const sentences = Array.isArray(offer?.sentences) ? offer.sentences : [];
+      const flat = (text) => String(text).replace(/\s+/g, " ").trim();
+      const checked = sentences.find((each) => flat(each.text) === flat(newQuote));
+      if (checked && typeof offer?.task === "string") {
+        const quote = updateMode === "old-quote" ? oldSentence : newQuote;
+        await callTool("report_check", {
+          mindId: targetMindId,
+          task: offer.task,
+          results: [{ n: checked.n, verdict: "supported", cites: [{ file, quote }] }],
+        });
+      }
+    }
     const doneMsg =
       refusalText ||
       (zhPrompt ? "已根据新版本更新这句话。" : "Updated the sentence to the new version.");

@@ -1874,7 +1874,7 @@ export function setProposal(element: Y.XmlElement, value: ProposalAttribute): vo
 }
 
 /** Puts `node` into a Block's text at `at`, splitting the text there if it must. */
-function insertNode(element: Y.XmlElement, at: number, node: Y.XmlElement): void {
+export function insertNode(element: Y.XmlElement, at: number, node: Y.XmlElement): void {
   const children = layout(element);
   const inside = children.find(
     (child) => child.node instanceof Y.XmlText && child.start < at && at < child.start + child.size,

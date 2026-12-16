@@ -14,7 +14,6 @@ import {
 import {
   bindingsToRecord,
   type ConversationBindingsMap,
-  lookupHistoricalBinding,
   mergeConversationBindings,
   updateDocumentBindings,
 } from "./conversationFilesPaths";
@@ -23,11 +22,10 @@ import {
   type ConversationFileFolderMeta,
   type ConversationFileLookup,
   type ConversationFileNoteMeta,
-  type ConversationFilePlan,
   formatDocumentUnitsText,
-  lookupConversationFile,
   planConversationFiles,
 } from "./conversationFilesPlan";
+import { lookupSaved, type SavedConversationFiles, savedFileOf } from "./conversationFilesSaved";
 
 export interface ConversationReachSnapshot {
   readonly nothingShared: boolean;
@@ -70,15 +68,7 @@ export interface ConversationFilesSyncDeps {
  * `ConversationFilesAdapter`, and retains each conversation's live path map during requests.
  */
 export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
-  const plans = new Map<
-    string,
-    {
-      plan: ConversationFilePlan;
-      libraryDir: string;
-      roots: readonly string[];
-      bindings: ConversationBindingsMap;
-    }
-  >();
+  const plans = new Map<string, SavedConversationFiles>();
   const bindingsByConv = new Map<string, ConversationBindingsMap>();
   const reservedByConv = new Map<string, Set<string>>();
   const generations = new Map<string, number>();
@@ -264,23 +254,14 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       return plans.get(conversationId)?.libraryDir ?? null;
     },
 
-    lookup(
+    lookup: (
       conversationId: string,
       rawPath: string,
       options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
-    ): ConversationFileLookup | null {
-      const saved = plans.get(conversationId);
-      if (!saved) return null;
-      const live = lookupConversationFile(saved.plan, rawPath, {
-        roots: saved.roots,
-        allowRelative: options?.allowRelative,
-      });
-      if (live || !options?.includeHistorical) return live;
-      return lookupHistoricalBinding(saved.bindings, saved.libraryDir, rawPath, {
-        roots: saved.roots,
-        allowRelative: options.allowRelative,
-      });
-    },
+    ): ConversationFileLookup | null => lookupSaved(plans.get(conversationId), rawPath, options),
+
+    fileOf: (conversationId: string, documentId: string): string | null =>
+      savedFileOf(plans.get(conversationId), documentId),
 
     forgetPlan(conversationId: string): void {
       plans.delete(conversationId);

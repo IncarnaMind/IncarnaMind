@@ -6,6 +6,8 @@ import {
   type ConversationFilesTurnHooks,
   conversationInstructions,
 } from "./conversationFilesReply";
+import type { NoteRequestPurpose } from "./noteAskPurpose";
+import { updateCitationFilesWords } from "./updateCitationFiles";
 
 export interface SentFilesEntry {
   mindId: string;
@@ -128,4 +130,25 @@ export function createTurnFilesSession(
       if (opts.filesUnavailable) onUnavailable();
     },
   };
+}
+
+/** A request's words as sent where Documents are files: Update the sentence names its file (#4392). */
+export function filesRequestWords(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+  words: string,
+  purpose: NoteRequestPurpose | undefined,
+): string {
+  const fileOf = filesHooks?.fileOf;
+  if (!filesHooks || !fileOf) return words;
+  return updateCitationFilesWords(
+    words,
+    purpose,
+    (documentId) => {
+      const file = fileOf(conversationId, documentId);
+      const found = file ? filesHooks.lookup(conversationId, file) : null;
+      return found?.kind === "document" ? found.name : null;
+    },
+    (documentId) => fileOf(conversationId, documentId),
+  );
 }

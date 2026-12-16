@@ -45,7 +45,7 @@ function sameInlineList(
 const hasAffixes = (prose: string, before: string, after: string): boolean =>
   prose.startsWith(before) && prose.endsWith(after) && prose.length >= before.length + after.length;
 
-function citationBelongsToSpan(
+export function citationBelongsToSpan(
   cite: CitationInfo,
   start: number,
   end: number,
@@ -54,7 +54,7 @@ function citationBelongsToSpan(
   return (leadingStart ? cite.offset >= start : cite.offset > start) && cite.offset <= end;
 }
 
-function resolveCurrentAffixes(
+export function resolveCurrentAffixes(
   beforeState: BlockRead,
   guard: UpdateCitationTarget,
 ): { before: string; after: string } | null {
@@ -168,6 +168,7 @@ export function checkUpdateCitation(
   afterBlocks: Y.XmlFragment,
   request: string,
   rawGuard: UpdateCitationGuard,
+  citesFromCheck = false,
 ): UpdateCitationRefusal | null {
   const guard = resolveGuard(rawGuard);
   if (guard === null) return null;
@@ -256,6 +257,8 @@ export function checkUpdateCitation(
     return "agents.propose.updateCitationUnchanged";
   }
 
+  // Where no write can cite, the Check that follows the rewrite cites the new version (#4392).
+  if (citesFromCheck) return null;
   // (c) Citation on the cited sentence points to the Document's new version, and the stale
   // Citation it replaced is gone (also when the older Citation carries no id).
   const sentenceCitations = afterState.citations.filter((cite) =>
@@ -316,11 +319,16 @@ export function assertUpdateCitationScope(
 export function checkedUpdateCitation<T extends { changed: boolean } & WriteReport>(
   copy: Y.XmlFragment,
   wrote: T,
-  options: { request: string; updateCitation?: UpdateCitationGuard },
+  options: { request: string; updateCitation?: UpdateCitationGuard; citesFromCheck?: boolean },
   onReject: (reason: UpdateCitationRefusal) => never,
 ): T {
   if (options.updateCitation && wrote.changed && !refusalOf(wrote)) {
-    const refusal = checkUpdateCitation(copy, options.request, options.updateCitation);
+    const refusal = checkUpdateCitation(
+      copy,
+      options.request,
+      options.updateCitation,
+      options.citesFromCheck,
+    );
     if (refusal) onReject(refusal);
   }
   return wrote;
