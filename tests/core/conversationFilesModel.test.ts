@@ -35,6 +35,10 @@ const TAKING_AWAY: Op[] = [
   { k: "during", what: 4, pick: 0, note: 0, prog: 0 },
   { k: "during", what: 3, pick: 0, note: 1, prog: 1 },
   { k: "during", what: 2, pick: 2, note: 1, prog: 1 },
+  { k: "writeNote", note: 1 },
+  { k: "writeNote", note: 2 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "during", what: 5, pick: 0, note: 0, prog: 0 },
   { k: "wall", on: false },
   { k: "addDoc", folder: 2, name: 1 },
   { k: "ask", note: 0, prog: 0, fresh: false },
@@ -71,7 +75,7 @@ describe("conversation files keep exactly what the program may read (#4392)", ()
     expect(result.error).toBeNull();
     expect(result.violations).toEqual([]);
     expect([...result.outcomes.keys()].filter((what) => what.startsWith("during "))).toHaveLength(
-      5,
+      6,
     );
   }, 120_000);
 

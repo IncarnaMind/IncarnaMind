@@ -238,7 +238,7 @@ export function generate(seed: number, length: number): Op[] {
         ops.push({ k: kind, on: int(3) !== 0 });
         break;
       case "during":
-        ops.push({ k: kind, what: int(5), pick: r, note: int(2), prog: int(2) });
+        ops.push({ k: kind, what: int(6), pick: r, note: int(2), prog: int(2) });
         break;
       case "quitLayout":
         ops.push({ k: kind, note: int(2), prog: int(2) });
@@ -996,7 +996,7 @@ async function setWall(state: State, on: boolean): Promise<void> {
 }
 
 /** One change that takes text away from a program: what 0 to 4, as `during` names them. */
-async function takeAway(state: State, what: number, at: number): Promise<void> {
+async function takeAway(state: State, what: number, at: number, own?: NoteM): Promise<void> {
   const core = state.world.core;
   const doc = liveDoc(state, at);
   if (what === 0 || what === 1) {
@@ -1011,8 +1011,14 @@ async function takeAway(state: State, what: number, at: number): Promise<void> {
   } else if (what === 3) {
     const folder = at % 4 < state.folders.length ? (state.folders[at % 4] ?? null) : null;
     if (doc) await core.assignDocumentGroup(doc.id, folder);
-  } else {
+  } else if (what === 4) {
     await setWall(state, !state.walled);
+  } else {
+    const others = state.notes.filter((each) => !each.deleted && each.key !== "A" && each !== own);
+    const note = pick(others, at);
+    if (!note) return;
+    await core.deleteMind(note.id);
+    note.deleted = true;
   }
 }
 
@@ -1037,9 +1043,9 @@ async function changeDuringRequest(state: State, op: Extract<Op, { k: "during" }
   const seen = await within(gate.entered, 10_000, "the held request's run");
   compare(state, seen, await expectedFor(state, conv), "held request");
   const changedAt = Date.now();
-  await takeAway(state, op.what, op.pick);
+  await takeAway(state, op.what, op.pick, own);
   await noTakenAwayText(state, conv, changedAt, "during a running request");
-  count(state, `during ${["delete", "purge", "share", "move", "wall"][op.what]}`);
+  count(state, `during ${["delete", "purge", "share", "move", "wall", "delete Note"][op.what]}`);
   gate.release();
   await turnEnd(state.world, start);
 }
