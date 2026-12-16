@@ -99,6 +99,10 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
       ]);
 
       const [noTemplate, teamSync, customTemplate, refillTeam, fillAgain, case6] = report.runs;
+      // No source handles exist where the Library comes as files (#4392).
+      for (const run of report.runs) {
+        expect(run.promptSent?.includes("[:"), run.id).toBe(!files);
+      }
       expect(noTemplate?.errors).toEqual([]);
       expect(
         (noTemplate?.citationCount ?? 0) > 0,
@@ -195,6 +199,7 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
         expect(run.proposalCount).toBe(1);
         expect(run.promptSent).toBeTruthy();
         expect(run.promptSent).toContain("<preloaded-transcript-data>");
+        expect(run.promptSent?.includes("[:"), run.id).toBe(!files);
         expect(run.promptSent).toContain(
           files ? "without reading its file first" : "without calling read_passages first",
         );

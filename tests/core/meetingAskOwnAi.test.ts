@@ -424,6 +424,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
           "every figure, date, owner, speaker, condition and agreement the sentence states must appear in",
         );
         expect(prompt).toContain("never a bare agreement alone");
+        // No source handles exist where the Library comes as files (#4392).
+        expect(`${runner.runs[0]?.instructions ?? ""}\n${prompt}`.includes("[:")).toBe(!files);
         expect(prompt).not.toContain("meeting being recorded");
         expect(prompt).not.toContain("never cite them");
 
@@ -1037,6 +1039,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         // Call is in Chinese while UI is English -> built-in meeting-team headings must be Chinese.
         expect(firstPrompt).toContain('["工作进展","已作决定","遇到的阻碍","下一步及负责人"]');
         expect(firstPrompt).not.toContain('["Progress","Decisions","Blockers"');
+        // No source handles exist where the Library comes as files (#4392).
+        expect(`${runner.runs[0]?.instructions ?? ""}\n${firstPrompt}`.includes("[:")).toBe(!files);
 
         // 3: Queue a second templated Write notes turn while the first runs -> delivered prompt carries template.
         if (firstStart.kind !== "started") throw new Error("Expected started turn");
@@ -1054,6 +1058,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         expect(delivered[0]?.prompt).toContain(
           '["工作进展","已作决定","遇到的阻碍","下一步及负责人"]',
         );
+        expect(delivered[0]?.prompt.includes("[:")).toBe(!files);
 
         holdFirst.resolve({ kind: "finished", reply: "Done." });
         await firstEnded();
@@ -1081,6 +1086,9 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         expect(memoPrompt).toContain("This note is for a voice memo.");
         expect(memoPrompt).not.toContain("A Meeting template was chosen.");
         expect(memoPrompt).not.toContain("replace any earlier AI-written meeting notes");
+        expect(`${runner.runs.at(-1)?.instructions ?? ""}\n${memoPrompt}`.includes("[:")).toBe(
+          !files,
+        );
       } finally {
         started.core.close();
       }

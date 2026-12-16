@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DryRunExtractedHandle, LiveShape } from "../shapeRegistry";
 
@@ -13,17 +13,34 @@ function plainLines(text: string): DryRunExtractedHandle[] {
     .map((line) => ({ token: "", text: line, document: "", documentId: "", passageText: line }));
 }
 
-/** The meeting's Transcript file in the conversation's `library/`, found by its name in the request. */
+const LIBRARY_DIR_RE = /^(?:library|incarnamind-library(?:-\d+)?)$/;
+
+/**
+ * The conversation's files folder: the one the request names, else `library/` or the fallback the
+ * app takes when the folder already holds a `library/` of the User's (#4392).
+ */
+function libraryDirOf(cwd: string, promptText: string): string | null {
+  const named = promptText.match(/\b((?:incarnamind-)?library(?:-\d+)?)\/INDEX\.txt/)?.[1];
+  const dirs = named
+    ? [named]
+    : readdirSync(cwd)
+        .filter((name) => LIBRARY_DIR_RE.test(name))
+        .sort((a, b) => Number(a !== "library") - Number(b !== "library") || a.localeCompare(b));
+  return dirs.find((dir) => existsSync(join(cwd, dir, "INDEX.txt"))) ?? null;
+}
+
+/** The meeting's Transcript file in the conversation's files folder, found by its name in the request. */
 function laidOutTranscript(cwd: string, promptText: string): string | null {
   const name = promptText.match(/Its Transcript is “([^”]+)”/)?.[1];
-  const index = join(cwd, "library", "INDEX.txt");
-  if (!name || !existsSync(index)) return null;
+  const dir = libraryDirOf(cwd, promptText);
+  if (!name || !dir) return null;
+  const index = join(cwd, dir, "INDEX.txt");
   const listed = readFileSync(index, "utf8")
     .split("\n")
     .find((line) => line.includes(` | ${name} | `));
   const rel = listed?.match(/^- ([^|]+?) \| /)?.[1];
   if (!rel) return null;
-  const path = join(cwd, rel.startsWith("library/") ? rel : join("library", rel));
+  const path = join(cwd, rel.startsWith(`${dir}/`) ? rel : join(dir, rel));
   return existsSync(path) ? readFileSync(path, "utf8") : null;
 }
 /** The most sentences the stand-in writes into notes, taken evenly from the whole Transcript. */

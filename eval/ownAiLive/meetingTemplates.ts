@@ -165,6 +165,21 @@ function splitSentences(blockText: string): string[] {
   return parts.length > 0 ? parts : cleaned.length >= 12 ? [cleaned] : [];
 }
 
+export const normalized = (text: string) =>
+  text
+    .replace(/\s+/g, " ")
+    .replace(/^["“”'‘’\s]+|["“”'‘’.!?。！？\s]+$/gu, "")
+    .toLowerCase();
+
+/**
+ * On the conversation-files path a note carries no Citations (its Check makes them), so the
+ * Transcript's lines the notes quote stand in for them (#4392), each as the one line it quotes.
+ */
+export function quotedLines(noteText: string, lines: readonly string[]): number[][] {
+  const text = normalized(noteText);
+  return lines.flatMap((line, index) => (text.includes(normalized(line)) ? [[index]] : []));
+}
+
 export function inspectTemplateNote(snapshot: MindContentSnapshot): {
   headings: string[];
   citations: number;
@@ -639,7 +654,12 @@ export async function runMeetingTemplates(options: {
           hasUserPicture: false,
           hasUserCodeBlock: false,
         };
-    if (inspected.citations === 0 && !options.conversationFiles) {
+    if (options.conversationFiles) {
+      const seeded = [...SEEDED_TRANSCRIPT_ME, ...SEEDED_TRANSCRIPT_THEM];
+      if (quotedLines(inspected.allText, seeded).length === 0) {
+        errors.push("No line of the Transcript quoted in the Note.");
+      }
+    } else if (inspected.citations === 0) {
       errors.push("No citations written into the Note.");
     }
 

@@ -4,7 +4,7 @@
 // 2. Sealed Check turns (--restricted) via check_mind_yourself + report_check.
 // 3. Meeting Note filling (mode === "meeting-fill" or Write notes requests).
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
@@ -14,22 +14,51 @@ const SPEAKER_RE = /^\s*(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|�
 /** A note line's Citation: its handle on the old path, none on the files path (#4392). */
 const cite = (item) => (item.handle ? ` ${item.handle}` : "");
 
+const LIBRARY_DIR_RE = /^(?:library|incarnamind-library(?:-\d+)?)$/;
+
 /**
- * The Transcript's lines as the files path gives them (#4392), with no handles: from the request
- * when it carries the Transcript, else from its file in the conversation's `library/`. Null when
- * the conversation's files are off.
+ * The conversation's files folder: the one the request names, else `library/` or the fallback the
+ * app takes when the folder already holds a `library/` of the User's (#4392). Null when none is laid
+ * out, as where the conversation's files are off.
  */
-function transcriptLinesFromFiles(prompt, targetCount) {
-  const index = join(process.cwd(), "library", "INDEX.txt");
-  if (!existsSync(index)) return null;
-  let text = "";
+function libraryDirOf(prompt) {
+  const named = String(prompt ?? "").match(
+    /\b((?:incarnamind-)?library(?:-\d+)?)\/INDEX\.txt/,
+  )?.[1];
+  const dirs = named
+    ? [named]
+    : readdirSync(process.cwd())
+        .filter((name) => LIBRARY_DIR_RE.test(name))
+        .sort((a, b) => Number(a !== "library") - Number(b !== "library") || a.localeCompare(b));
+  return dirs.find((dir) => existsSync(join(process.cwd(), dir, "INDEX.txt"))) ?? null;
+}
+
+/** The preloaded Transcript's text, or null when the request carries none or it isn't JSON. */
+function preloadedTranscript(prompt) {
   const preloaded = String(prompt ?? "").match(
     /<preloaded-transcript-data>\n([\s\S]*?)\n<\/preloaded-transcript-data>/,
   )?.[1];
-  if (preloaded) {
+  if (!preloaded) return null;
+  try {
     const passages = JSON.parse(preloaded)?.passages ?? [];
-    text = passages.map((p) => String(p.text ?? "")).join("\n");
-  } else {
+    return passages.map((p) => String(p.text ?? "")).join("\n");
+  } catch (error) {
+    process.stderr.write(`Preloaded Transcript is not JSON; reading its file instead: ${error}\n`);
+    return null;
+  }
+}
+
+/**
+ * The Transcript's lines as the files path gives them (#4392), with no handles: from the request
+ * when it carries the Transcript, else from its file in the conversation's files folder. Null when
+ * the conversation's files are off.
+ */
+function transcriptLinesFromFiles(prompt, targetCount) {
+  const dir = libraryDirOf(prompt);
+  if (!dir) return null;
+  const index = join(process.cwd(), dir, "INDEX.txt");
+  let text = preloadedTranscript(prompt) ?? "";
+  if (!text) {
     const name = String(prompt ?? "").match(/Its Transcript is “([^”]+)”/)?.[1];
     const listed = name
       ? readFileSync(index, "utf8")
@@ -37,8 +66,7 @@ function transcriptLinesFromFiles(prompt, targetCount) {
           .find((line) => line.includes(` | ${name} | `))
       : undefined;
     const rel = listed?.match(/^- ([^|]+?) \| /)?.[1];
-    const path =
-      rel && join(process.cwd(), rel.startsWith("library/") ? rel : join("library", rel));
+    const path = rel && join(process.cwd(), rel.startsWith(`${dir}/`) ? rel : join(dir, rel));
     if (path && existsSync(path)) text = readFileSync(path, "utf8");
   }
   return text

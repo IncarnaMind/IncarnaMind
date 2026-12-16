@@ -28,7 +28,7 @@ import {
   summarizeWire,
   summarizeWireToolResults,
 } from "./meetingNotesTurn";
-import { inspectTemplateNote } from "./meetingTemplates";
+import { inspectTemplateNote, normalized, quotedLines } from "./meetingTemplates";
 import { buildAcceptProposalsUpdate } from "./noteInspect";
 import {
   buildRequestProfile,
@@ -89,23 +89,6 @@ export interface LongMeetingNotesReport {
   startedAt: string;
   finishedAt: string;
   runs: LongMeetingRun[];
-}
-
-const normalized = (text: string) =>
-  text
-    .replace(/\s+/g, " ")
-    .replace(/^["“”'‘’\s]+|["“”'‘’.!?。！？\s]+$/gu, "")
-    .toLowerCase();
-
-/**
- * On the conversation-files path a note carries no Citations (its Check makes them), so the
- * Transcript's lines the notes quote stand in for them (#4392).
- */
-function quotedLines(noteText: string, transcript: LongMeetingTranscript): number[][] {
-  const text = normalized(noteText);
-  return transcript.lines.flatMap((line, index) =>
-    text.includes(normalized(line)) ? [[index]] : [],
-  );
 }
 
 /** Where each Citation of the Transcript in the Note quotes from, by line. */
@@ -255,7 +238,7 @@ async function runOneLength(options: {
   const placed = !snapshot
     ? []
     : options.conversationFiles
-      ? quotedLines(noteText, transcript)
+      ? quotedLines(noteText, transcript.lines)
       : citedLines(snapshot, seeded.transcriptDocumentId, transcript);
   const thirdOf = (index: number) => Math.min(2, Math.floor((index * 3) / transcript.lines.length));
   const citationsByThird: [number, number, number] = [0, 0, 0];
