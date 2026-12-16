@@ -251,6 +251,18 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
       documentIds: [setup.docLongId],
     });
 
+    // Run one request so Claude Code populates its model and mode pills on the combined row.
+    const warmupNote = await writeNote(window, "Warmup note", [{ text: "Warmup." }]);
+    await openNote(window, warmupNote);
+    const focusedAsk = window.locator(
+      '[data-testid="tab-group"][data-focused] [data-testid="note-ask"]',
+    );
+    await focusedAsk.getByTestId("note-ask-input").fill("Warmup");
+    await pointAndClick(window, focusedAsk.getByTestId("note-ask-send"));
+    await expect(focusedAsk.getByTestId("note-ask-model")).toBeVisible({ timeout: 30_000 });
+    await expect(focusedAsk.getByTestId("note-ask-mode-choice")).toBeVisible({ timeout: 30_000 });
+    await expect(focusedAsk.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 30_000 });
+
     interface CaseSpec {
       slug: string;
       mindId: string;
@@ -376,23 +388,53 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
             } else {
               await expect(focusedScopeRemove(window)).toHaveCount(0);
             }
+            if (!item.walled) {
+              await expect(focusedAsk.getByTestId("note-ask-model")).toBeVisible();
+              await expect(focusedAsk.getByTestId("note-ask-mode-choice")).toBeVisible();
+            }
             const layout = await chip.evaluate((el) => {
               const box = el.closest('[data-testid="note-ask-box"]');
               const note = box?.querySelector('[data-testid="note-ask-note-chip"]');
+              const agent = box?.querySelector(
+                '[data-testid="note-ask-agent-only"], [data-testid="note-ask-agent"]',
+              );
+              const model = box?.querySelector(
+                '[data-testid="note-ask-model"], [data-testid="note-ask-model-only"]',
+              );
+              const mode = box?.querySelector('[data-testid="note-ask-mode-choice"]');
               const suffix = el.querySelector<HTMLElement>(".note-ask-scope-suffix");
               const tail = el.querySelector<HTMLElement>(".note-ask-scope-tail");
               const name = el.querySelector<HTMLElement>(".note-ask-scope-name");
               const boxRect = box?.getBoundingClientRect();
-              const chipRect = el.getBoundingClientRect();
               const noteRect = note?.getBoundingClientRect();
+              const midY = (rect: DOMRect) => (rect.top + rect.bottom) / 2;
+              const rowEls = [el, agent, model, mode].filter((node): node is Element =>
+                Boolean(node),
+              );
+              const rowRects = rowEls.map((node) => node.getBoundingClientRect());
               return {
-                sameLine: Boolean(noteRect && Math.abs(noteRect.top - chipRect.top) <= 2),
-                overflowsBox: Boolean(boxRect && chipRect.right > boxRect.right + 1),
+                hasAgent: Boolean(agent),
+                hasModelAndMode: Boolean(model && mode),
+                sameLine: Boolean(
+                  noteRect && rowRects.every((rect) => Math.abs(midY(rect) - midY(noteRect)) <= 3),
+                ),
+                overflowsBox: Boolean(
+                  boxRect && rowRects.some((rect) => rect.right > boxRect.right + 1),
+                ),
                 suffixClipped: Boolean(suffix && suffix.scrollWidth > suffix.clientWidth + 1),
                 tailClipped: Boolean(tail && tail.scrollWidth > tail.clientWidth + 1),
                 nameClipped: Boolean(name && name.scrollWidth > name.clientWidth + 1),
               };
             });
+            expect(layout.hasAgent, `${item.slug} ${language} ${width} shows AI program`).toBe(
+              true,
+            );
+            if (!item.walled) {
+              expect(
+                layout.hasModelAndMode,
+                `${item.slug} ${language} ${width} shows model and mode`,
+              ).toBe(true);
+            }
             expect(layout.sameLine, `${item.slug} ${language} ${width} same line`).toBe(true);
             expect(layout.overflowsBox, `${item.slug} ${language} ${width} no overflow`).toBe(
               false,

@@ -22,6 +22,9 @@ import {
   toSafeSegments,
   writeOwnerFile,
 } from "./conversationFilesIo";
+
+export { targetBindingsOf } from "../core/agents/conversationFilesPaths";
+
 import {
   canSafelyClearDir,
   type ManifestLookupResult,

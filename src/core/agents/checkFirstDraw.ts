@@ -1,9 +1,5 @@
 import { looksLikeWholeNoteCheck } from "./noteRequestPrompt";
-import {
-  alignWorkbookRowBoundary,
-  hasWorkbookCells,
-  WORKBOOK_CELL_PAGE_CAP,
-} from "./workbookPageSize";
+import { hasWorkbookCells, WORKBOOK_CELL_PAGE_CAP, workbookRowKeyOf } from "./workbookPageSize";
 
 /** Default first-draw sentence cap on a shared Check until live measurements choose another (#4036). */
 export const DEFAULT_CHECK_FIRST_DRAW = 3;
@@ -125,7 +121,8 @@ export function isConversationCheckRequest(
     front.selection === null &&
     !front.fixAsk &&
     !front.reviseProposal &&
-    (front.purpose?.kind === "check" || looksLikeWholeNoteCheck(front.words))
+    (front.purpose?.kind === "check" ||
+      looksLikeWholeNoteCheck(front.words, { allowRecheck: true }))
   );
 }
 
@@ -148,11 +145,43 @@ export function isConversationFirstPage(
 }
 
 /**
+ * Aligns a conversation Check first-page cap so any straddling workbook row stays whole whenever
+ * it fits within `maxPage` (#4036): the page ends before the row or holds all of it, and only a
+ * single row wider than `maxPage` starting at index 0 splits at `maxPage`.
+ */
+function alignConversationWorkbookFirstPage(
+  pending: readonly { cell?: string }[],
+  count: number,
+  maxPage: number,
+): number {
+  if (count <= 0 || count >= pending.length) return count;
+  const lastRow = workbookRowKeyOf(pending[count - 1]?.cell);
+  if (lastRow === null) return count;
+  const nextRow = workbookRowKeyOf(pending[count]?.cell);
+  if (lastRow !== nextRow) return count;
+
+  let rowStart = count - 1;
+  while (rowStart > 0 && workbookRowKeyOf(pending[rowStart - 1]?.cell) === lastRow) {
+    rowStart -= 1;
+  }
+  let rowEnd = count;
+  while (rowEnd < pending.length && workbookRowKeyOf(pending[rowEnd]?.cell) === lastRow) {
+    rowEnd += 1;
+  }
+  if (rowEnd <= maxPage) {
+    const hasPrecedingCell = rowStart > 0 && hasWorkbookCells(pending.slice(0, rowStart));
+    if (!hasPrecedingCell || count - rowStart >= rowEnd - count) return rowEnd;
+    return rowStart;
+  }
+  return rowStart > 0 ? rowStart : maxPage;
+}
+
+/**
  * Computes the sentence/cell page cap for one draw of a Check in the Note's conversation (#4036).
  * Page one takes `checkFirstDraw` (default 3) unless the waiting sentences fit inside
  * `CONVERSATION_ONE_TURN_MAX_SENTENCES` (finished in one turn); every later page takes up to
- * `CONVERSATION_CHECK_PAGE_SENTENCES` (90). Workbook pages keep a straddling first row whole up
- * to `MAX_WHOLE_WORKBOOK_ROW_CELLS` (same whole-row rule as #4232).
+ * `CONVERSATION_CHECK_PAGE_SENTENCES` (90). Workbook pages keep any straddling row whole up to
+ * `CONVERSATION_CHECK_PAGE_SENTENCES` (ending before the row or holding all of it).
  */
 export function conversationCheckPageCap(
   pending: readonly { cell?: string }[],
@@ -171,7 +200,7 @@ export function conversationCheckPageCap(
   if (pending.length <= oneTurnUpTo) return { pageCap: fullCap, isWorkbookPage };
   const rawCap = Math.min(firstDraw, fullCap);
   const pageCap = isWorkbookPage
-    ? Math.min(fullCap, alignWorkbookRowBoundary(pending, rawCap, true))
+    ? alignConversationWorkbookFirstPage(pending, rawCap, fullCap)
     : rawCap;
   return { pageCap, isWorkbookPage };
 }

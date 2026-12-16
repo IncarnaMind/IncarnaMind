@@ -51,6 +51,38 @@ const sized = <T extends { readonly relPath: string; readonly size: number }>(
  * Chooses between one INDEX.txt listing every Document and a short one listing Folders, each with
  * its own INDEX.txt, by the full list's size in bytes (#4392).
  */
+export function splitOwnTranscript<
+  TDoc extends { readonly documentId: string },
+  TUnready extends { readonly id: string },
+>(
+  transcriptId: string | null | undefined,
+  documents: readonly TDoc[],
+  unready: readonly TUnready[],
+): {
+  readonly ownTranscript:
+    | ({ readonly ready: true } & TDoc)
+    | ({ readonly ready: false } & TUnready)
+    | null;
+  readonly documents: readonly TDoc[];
+  readonly unready: readonly TUnready[];
+} {
+  const id = transcriptId ?? null;
+  const readyDoc = id !== null ? (documents.find((doc) => doc.documentId === id) ?? null) : null;
+  const unreadyDoc =
+    id !== null && !readyDoc ? (unready.find((doc) => doc.id === id) ?? null) : null;
+  return {
+    ownTranscript: readyDoc
+      ? { ready: true as const, ...readyDoc }
+      : unreadyDoc
+        ? { ready: false as const, ...unreadyDoc }
+        : null,
+    documents: readyDoc
+      ? documents.filter((doc) => doc.documentId !== readyDoc.documentId)
+      : documents,
+    unready: unreadyDoc ? unready.filter((doc) => doc.id !== unreadyDoc.id) : unready,
+  };
+}
+
 export function planConversationIndex(input: {
   readonly libraryDir: string;
   readonly nothingShared: boolean;
