@@ -80,9 +80,15 @@ export async function insertPictures(
   // Where it goes, read before a large picture takes a while to be prepared: the User may type
   // meanwhile, so every change until then moves the place it was asked for.
   const position = at === undefined ? editor.state.selection.to : at;
+  const initialFrom = editor.state.selection.from;
+  const initialTo = editor.state.selection.to;
+  let userEdited = false;
   const mapping = new Mapping();
   const follow = ({ transaction }: { transaction: { docChanged: boolean; mapping: Mapping } }) => {
-    if (transaction.docChanged) mapping.appendMapping(transaction.mapping);
+    if (transaction.docChanged) {
+      mapping.appendMapping(transaction.mapping);
+      userEdited = true;
+    }
   };
   editor.on("transaction", follow);
   const kept: { type: string; attrs: Record<string, unknown> }[] = [];
@@ -108,9 +114,17 @@ export async function insertPictures(
   // The block the pointer or the cursor is in ends before the picture goes in.
   const from = $at.depth > 0 ? $at.after(1) : $at.pos;
   const atEnd = from >= editor.state.doc.content.size;
+  // If the User moved the caret or edited while the picture was being prepared, keep their caret
+  // where they are typing instead of jumping it to after the picture (#1741).
+  const keepSelection =
+    userEdited ||
+    editor.state.selection.from !== initialFrom ||
+    editor.state.selection.to !== initialTo;
   editor
     .chain()
-    .insertContentAt(from, atEnd ? [...kept, { type: "paragraph" }] : kept)
+    .insertContentAt(from, atEnd ? [...kept, { type: "paragraph" }] : kept, {
+      updateSelection: !keepSelection,
+    })
     .run();
   if (!document.activeElement || document.activeElement === document.body) {
     focusNow(editor);

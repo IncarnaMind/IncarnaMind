@@ -4,8 +4,78 @@
 // 2. Sealed Check turns (--restricted) via check_mind_yourself + report_check.
 // 3. Meeting Note filling (mode === "meeting-fill" or Write notes requests).
 
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
 const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
+const SPEAKER_RE = /^\s*(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|对方)\s*[:：]\s*/iu;
+
+/** A note line's Citation: its handle on the old path, none on the files path (#4392). */
+const cite = (item) => (item.handle ? ` ${item.handle}` : "");
+
+const LIBRARY_DIR = "library|incarnamind-library(?:-\\d+)?";
+const LIBRARY_DIR_RE = new RegExp(`^(?:${LIBRARY_DIR})$`);
+const NAMED_INDEX_RE = new RegExp(`\\b(${LIBRARY_DIR})/INDEX\\.txt`);
+
+/**
+ * The conversation's files folder: the one the request names, else `library/` or the fallback the
+ * app takes when the folder already holds a `library/` of the User's (#4392). Null when none is laid
+ * out, as where the conversation's files are off.
+ */
+function libraryDirOf(prompt) {
+  const named = String(prompt ?? "").match(NAMED_INDEX_RE)?.[1];
+  const dirs = named
+    ? [named]
+    : readdirSync(process.cwd())
+        .filter((name) => LIBRARY_DIR_RE.test(name))
+        .sort((a, b) => Number(a !== "library") - Number(b !== "library") || a.localeCompare(b));
+  return dirs.find((dir) => existsSync(join(process.cwd(), dir, "INDEX.txt"))) ?? null;
+}
+
+/** The preloaded Transcript's text, or null when the request carries none or it isn't JSON. */
+function preloadedTranscript(prompt) {
+  const preloaded = String(prompt ?? "").match(
+    /<preloaded-transcript-data>\n([\s\S]*?)\n<\/preloaded-transcript-data>/,
+  )?.[1];
+  if (!preloaded) return null;
+  try {
+    const passages = JSON.parse(preloaded)?.passages ?? [];
+    return passages.map((p) => String(p.text ?? "")).join("\n");
+  } catch (error) {
+    process.stderr.write(`Preloaded Transcript is not JSON; reading its file instead: ${error}\n`);
+    return null;
+  }
+}
+
+/**
+ * The Transcript's lines as the files path gives them (#4392), with no handles: from the request
+ * when it carries the Transcript, else from its file in the conversation's files folder. Null when
+ * the conversation's files are off.
+ */
+function transcriptLinesFromFiles(prompt, targetCount) {
+  const dir = libraryDirOf(prompt);
+  if (!dir) return null;
+  const index = join(process.cwd(), dir, "INDEX.txt");
+  let text = preloadedTranscript(prompt) ?? "";
+  if (!text) {
+    const name = String(prompt ?? "").match(/Its Transcript is “([^”]+)”/)?.[1];
+    const listed = name
+      ? readFileSync(index, "utf8")
+          .split("\n")
+          .find((line) => line.includes(` | ${name} | `))
+      : undefined;
+    const rel = listed?.match(/^- ([^|]+?) \| /)?.[1];
+    const path = rel && join(process.cwd(), rel.startsWith(`${dir}/`) ? rel : join(dir, rel));
+    if (path && existsSync(path)) text = readFileSync(path, "utf8");
+  }
+  return text
+    .split("\n")
+    .map((line) => line.replace(SPEAKER_RE, "").replace(/\s+/g, " ").trim())
+    .filter((quote) => quote.length >= 4 && !quote.startsWith("#") && !quote.startsWith("["))
+    .slice(0, targetCount)
+    .map((quote) => ({ handle: "", quote }));
+}
 
 function extractTrailingJson(prompt) {
   const trimmed = String(prompt ?? "").trim();
@@ -350,7 +420,9 @@ export async function runSealedNoteCheck({ prompt, callTool, finish }) {
   finish(`Checked ${totalMarked} sentence(s) in the Note.`);
 }
 
-async function collectTranscriptHandles(callTool, documentId, targetCount) {
+async function collectTranscriptHandles(callTool, documentId, targetCount, prompt) {
+  const fromFiles = transcriptLinesFromFiles(prompt, targetCount);
+  if (fromFiles) return fromFiles;
   const handles = [];
   const seen = new Set();
   let from;
@@ -374,10 +446,7 @@ async function collectTranscriptHandles(callTool, documentId, targetCount) {
             i + 1 < matches.length ? (matches[i + 1].index ?? rawLine.length) : rawLine.length;
           const quote = rawLine
             .slice(start, end)
-            .replace(
-              /^\s*(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|对方)\s*[:：]\s*/iu,
-              "",
-            )
+            .replace(SPEAKER_RE, "")
             .replace(/\s+/g, " ")
             .trim();
           if (quote.length < 4) continue;
@@ -474,9 +543,15 @@ export async function runMeetingFill({
         ? Number(process.env.STRESS_TARGET_CITATIONS)
         : null;
   const targetCitations = explicitTarget ?? 12;
-  const handles = documentId
-    ? await collectTranscriptHandles(callTool, documentId, Math.max(targetCitations * 2, 16))
-    : [];
+  const handles =
+    documentId || prompt.includes("<preloaded-transcript-data>")
+      ? await collectTranscriptHandles(
+          callTool,
+          documentId,
+          Math.max(targetCitations * 2, 16),
+          prompt,
+        )
+      : [];
   const seenQuotes = new Set();
   const uniqueHandles = [];
   for (const h of handles) {
@@ -520,7 +595,7 @@ export async function runMeetingFill({
     lines.push(`# ${title}`, "");
     for (let i = 0; i < totalItems; i++) {
       const item = handles[i % handles.length];
-      lines.push(`${item.quote} ${item.handle}`, "");
+      lines.push(`${item.quote}${cite(item)}`, "");
     }
   } else if (templateSections && templateSections.length > 0) {
     const activeSections =
@@ -537,7 +612,7 @@ export async function runMeetingFill({
         lines.push(`## ${activeSections[s]}`, "");
         for (const item of buckets[s]) {
           const clean = item.quote.replace(/[.!?。！？]+$/u, "").trim();
-          lines.push(`- ${clean} ${item.handle}${zh ? "。" : "."}`);
+          lines.push(`- ${clean}${cite(item)}${zh ? "。" : "."}`);
           totalItems += 1;
         }
       }
@@ -560,8 +635,8 @@ export async function runMeetingFill({
       const item = handles[i % handles.length];
       lines.push(
         zh
-          ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
-          : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`,
+          ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单${cite(item)}。`
+          : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule${cite(item)}.`,
       );
     }
     if (handles.length > 0) {
@@ -571,8 +646,8 @@ export async function runMeetingFill({
         zh ? "## 决定与待办事项" : "## Decisions & Action Items",
         "",
         zh
-          ? `- 跟进落实：按会议共识推进执行，并在截止时间前完成核验与同步 ${last.handle}。`
-          : `- Follow-up action: Execute the agreed steps and verify delivery before the deadline ${last.handle}.`,
+          ? `- 跟进落实：按会议共识推进执行，并在截止时间前完成核验与同步${cite(last)}。`
+          : `- Follow-up action: Execute the agreed steps and verify delivery before the deadline${cite(last)}.`,
       );
     }
   } else {
@@ -586,7 +661,7 @@ export async function runMeetingFill({
     for (let i = 0; i < totalItems; i++) {
       const item = pool[i % pool.length];
       const clean = item.quote.replace(/[.!?。！？]+$/u, "").trim();
-      lines.push(`- ${clean} ${item.handle}${zh ? "。" : "."}`);
+      lines.push(`- ${clean}${cite(item)}${zh ? "。" : "."}`);
     }
   }
 

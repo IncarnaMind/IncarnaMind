@@ -4,7 +4,10 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
+import { MAX_NOTE_ASK_CHARS } from "../../../shared/noteAsk";
 import { useNoteAgents } from "../askYourAi";
+import { describeError, errorMessage } from "../errors";
+import { languageNow } from "../i18n";
 import { askInNote, isGoing, useNoteAsks, useNoteColumns, useNoteTrails } from "../ownAiInNote";
 import { useAppStore } from "../store";
 import type { ChangeCardGroup, Translate } from "./changeCards";
@@ -169,6 +172,23 @@ export async function sendCardFollowUp(params: {
   const { mindId, card, summary, agent, pairingId, typed, tabId, t } = params;
   const trimmed = typed.trim();
   if (trimmed === "") return false;
+  if (trimmed.length > MAX_NOTE_ASK_CHARS) {
+    putEntry({
+      mindId,
+      cardId: card.id,
+      ids: [...card.ids],
+      request: card.request,
+      conversationId: null,
+      turnId: null,
+      agent,
+      words: trimmed,
+      phase: "failed",
+      problem: t("error.noteAsk.tooLong", {
+        max: new Intl.NumberFormat(languageNow()).format(MAX_NOTE_ASK_CHARS),
+      }),
+    });
+    return false;
+  }
 
   const cols = useNoteColumns.getState();
   const asks = useNoteAsks.getState();
@@ -222,6 +242,12 @@ export async function sendCardFollowUp(params: {
         quote: cardQuote,
         selection: null,
         caret: "",
+        composed: {
+          kind: "card-followup",
+          change: summary,
+          request: trimmed,
+          language: languageNow(),
+        },
         reviseProposal: { request: card.request, ids: [...card.ids] },
       },
       {
@@ -249,11 +275,16 @@ export async function sendCardFollowUp(params: {
     });
     return false;
   } catch (error) {
-    useAppStore.getState().reportError(error);
+    const wordingKey = describeError(error).wording?.key;
+    const inlineRefusal =
+      wordingKey === "error.noteAsk.tooLong" ||
+      wordingKey === "error.noteAsk.tooMuchForProgram" ||
+      wordingKey === "error.noteAsk.fixAllTooMuchForProgram";
+    if (!inlineRefusal) useAppStore.getState().reportError(error);
     putEntry({
       ...base,
       phase: "failed",
-      problem: t("proposal.followup.failed", { agent }),
+      problem: inlineRefusal ? errorMessage(error, t) : t("proposal.followup.failed", { agent }),
     });
     return false;
   }

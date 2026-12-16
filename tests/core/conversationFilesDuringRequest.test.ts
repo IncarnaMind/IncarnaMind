@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
 import {
+  askOrRefused,
   connectProgram,
   filesUnder,
   startWorld,
@@ -67,7 +68,7 @@ async function measure(change: string, apply: Change): Promise<Row> {
     const end = await turnEnd(world, start);
     const atEnd = await holdsOld(world, start.conversationId);
     const seenBefore = world.seen.length;
-    const next = await world.core.askInNote({
+    const next = await askOrRefused(world, {
       mindId,
       pairingId,
       words: "And now?",

@@ -29,6 +29,7 @@ import {
 import { writeClipboardText } from "./clipboard";
 import { core } from "./core";
 import { documentsOnScreen } from "./documentsOnScreen";
+import { languageNow } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
 import { useNotices } from "./notices";
 import { useAppStore } from "./store";
@@ -356,7 +357,11 @@ export async function askAgent(
   mindId: string | null,
   ask: AgentAsk,
   scope?: SearchScope,
-  { openChat = false, onScreen }: { openChat?: boolean; onScreen?: readonly string[] } = {},
+  {
+    openChat = false,
+    onScreen,
+    fixTotal,
+  }: { openChat?: boolean; onScreen?: readonly string[]; fixTotal?: number } = {},
 ): Promise<boolean> {
   try {
     const at = new Date().toISOString();
@@ -382,6 +387,22 @@ export async function askAgent(
             ? { kind: ask.action === "explain" ? "explain" : "change", mindId }
             : null;
     if (about) rememberAsked(agent, about, { copied: result.kind === "copy", at });
+    const partialFix =
+      ask.kind === "fix" && !openChat && fixTotal !== undefined && fixTotal > ask.sentences.length;
+    if (partialFix) {
+      const formatCount = new Intl.NumberFormat(languageNow());
+      useNotices
+        .getState()
+        .confirm(
+          result.kind === "opened" ? "agents.ask.openedPartialFix" : "agents.ask.copiedPartialFix",
+          {
+            agent: agent.name,
+            sent: formatCount.format(ask.sentences.length),
+            total: formatCount.format(fixTotal),
+          },
+        );
+      return true;
+    }
     useNotices
       .getState()
       .confirm(

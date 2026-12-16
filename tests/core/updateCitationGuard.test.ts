@@ -26,7 +26,6 @@ import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { updateCitationRequestWords } from "../../src/shared/fixRequest";
 import { translate } from "../../src/shared/i18n";
-import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { accessAnswering } from "../helpers/fakeAgentAccess";
 
 const schema = getSchema(noteExtensions());
@@ -2123,15 +2122,16 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
         },
       }),
     ).toBeDefined();
+    // App-composed Update-the-sentence requests keep the sentence and quote whole without cutting (#822).
     for (const lang of ["en", "zh-CN"] as const) {
       const words = updateCitationRequestWords(
         { sentence: giantSentence, documentName: "Agreement.pdf", newQuote: giantSentence },
         lang,
       );
-      expect(words.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
+      expect(words).toContain(giantSentence);
     }
 
-    // Clipping surrogate-pair characters never leaves an unpaired UTF-16 surrogate (#4292).
+    // Surrogate-pair characters are preserved intact with no lone UTF-16 surrogates (#4292, #822).
     const hasLoneSurrogate = (text: string): boolean => {
       for (let i = 0; i < text.length; i++) {
         const code = text.charCodeAt(i);
@@ -2153,7 +2153,8 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
             { sentence: emojiSentence, documentName: "Agreement.pdf", newQuote },
             lang,
           );
-          expect(words.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
+          expect(words).toContain(emojiSentence);
+          if (newQuote) expect(words).toContain(newQuote);
           expect(hasLoneSurrogate(words), `${lang}:${prefix}:${newQuote !== null}`).toBe(false);
         }
       }

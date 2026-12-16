@@ -15,6 +15,12 @@ import { engineModule, exportsOf } from "../engineModules";
 import { contextWords, echoes, hotwordsOf, mayMend, toldTokens, withToldWords } from "./context";
 import { type LiveReading, quietestCut, type SpeechEngine, type VoiceDetector } from "./speech";
 import {
+  replacementOnly,
+  shouldKeepPartsRecovery,
+  skippedSpeechSpan,
+  timedWords,
+} from "./speechRecovery";
+import {
   onlyPromptWord,
   repeatedTail,
   resultOf,
@@ -80,7 +86,6 @@ const LATEST = 3;
  * at least twice as many units.
  */
 const COLLAPSED_UNITS_PER_SECOND = 1;
-const replacementOnly = (text: string) => text.includes("\uFFFD") && spokenUnits(text) === 0;
 /**
  * What a long reading in Latin letters shows when its words name no language: nothing against
  * English, the one language named here that is written in them, and that it is no other. One
@@ -193,28 +198,6 @@ const LIVE_THREADS = 1;
 
 /** A model that writes English in capitals only: its words, as live text, in lower case. */
 const CAPITALS_ONLY = /^[^\p{Ll}]*\p{Lu}[^\p{Ll}]*$/u;
-
-function timedWords(tokens: readonly string[], timestamps: readonly number[]): HeardWord[] {
-  if (tokens.length !== timestamps.length) return [];
-  const words: HeardWord[] = [];
-  for (const [at, token] of tokens.entries()) {
-    const text = token.trim();
-    const time = timestamps[at];
-    if (!text || time === undefined || !Number.isFinite(time) || time < 0) continue;
-    const previous = words.at(-1);
-    if (
-      previous &&
-      token === text &&
-      /^[\p{Script=Latin}\p{N}'’]/u.test(text) &&
-      /[\p{Script=Latin}\p{N}'’]$/u.test(previous.text)
-    ) {
-      previous.text += text;
-    } else {
-      words.push({ text, ms: time * 1000 });
-    }
-  }
-  return words;
-}
 
 /** Readings by the streaming model of `live`, each of one stretch of speech. */
 async function liveReadings(
@@ -434,7 +417,12 @@ export async function createSherpaEngine(
    * truncates a repetition loop is read again in two parts, each read plainly as a stretch of its
    * length is, and their words are kept in its place; a part isn't read in parts again (#1031).
    */
-  async function plainly(samples: Float32Array, stream: string, inParts: boolean): Promise<string> {
+  async function plainly(
+    samples: Float32Array,
+    stream: string,
+    inParts: boolean,
+    heardWords?: readonly HeardWord[],
+  ): Promise<string> {
     const language = toldLanguage(samples, stream);
     const first = await reading(samples, [], language);
     if (inParts && (first.atLimit || repeatedTail(first.text))) {
@@ -478,6 +466,10 @@ export async function createSherpaEngine(
     ) {
       const parts = await partsOf(samples, stream);
       if (parts !== null) return parts;
+    }
+    if (inParts && skippedSpeechSpan(plain, samples, heardWords)) {
+      const parts = await partsOf(samples, stream);
+      if (parts !== null && shouldKeepPartsRecovery(plain, parts)) return parts;
     }
     // A stream not yet known to be English counts as not English: a word left out is the
     // smaller harm than one written that nobody said (#1031).
@@ -536,10 +528,10 @@ export async function createSherpaEngine(
     ...(live && { live }),
     longestMs: LONGEST_READING_MS,
     recognizer: {
-      async decode(samples, name, given) {
+      async decode(samples, name, given, heardWords) {
         const words = contextWords(given);
         const language = toldLanguage(samples, name);
-        const plain = await plainly(samples, name, true);
+        const plain = await plainly(samples, name, true, heardWords);
         if (!mayMend(plain, words)) return plain;
         let told: string;
         try {

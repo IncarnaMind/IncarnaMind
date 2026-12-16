@@ -143,6 +143,7 @@ describe("Write notes", () => {
         quote: "",
         selection: null,
         caret: "",
+        composed: { kind: "meeting-notes", memo: false, language: "en" },
       },
       { purpose: { kind: "meeting-notes" } },
     );
@@ -291,7 +292,13 @@ describe("Write notes", () => {
     expect(await writeMeetingNotes(meeting, WORDS, codex.id)).toBe(true);
     expect(ask).toHaveBeenCalledWith(
       meeting.mindId,
-      { words: WORDS, quote: "", selection: null, caret: "" },
+      {
+        words: WORDS,
+        quote: "",
+        selection: null,
+        caret: "",
+        composed: { kind: "meeting-notes", memo: false, language: "en" },
+      },
       { pairingId: codex.id, purpose: { kind: "meeting-notes" } },
     );
     expect(selectPairing).toHaveBeenCalledWith(meeting.mindId, codex.id);
@@ -358,7 +365,13 @@ describe("Write notes", () => {
     ).toBe(true);
     expect(ask).toHaveBeenCalledWith(
       meeting.mindId,
-      { words: WORDS, quote: "", selection: null, caret: "" },
+      {
+        words: WORDS,
+        quote: "",
+        selection: null,
+        caret: "",
+        composed: { kind: "meeting-notes", memo: false, language: "en" },
+      },
       { pairingId: "agent-1", purpose: { kind: "meeting-notes", templateId: teamSkill.id } },
     );
     expect(followMeetingFillUndo).not.toHaveBeenCalled();
@@ -453,6 +466,12 @@ describe("Write notes", () => {
           quote: "",
           selection: null,
           caret: "",
+          composed: {
+            kind: "meeting-notes",
+            memo: false,
+            templateTitle: "Team sync",
+            language: "en",
+          },
         },
         { pairingId: "agent-1", purpose: { kind: "meeting-notes", templateId: teamSkill.id } },
       ),
@@ -521,6 +540,12 @@ describe("Write notes", () => {
           quote: "",
           selection: null,
           caret: "",
+          composed: {
+            kind: "meeting-notes",
+            memo: false,
+            templateTitle: "Team sync",
+            language: "en",
+          },
         },
         { pairingId: "agent-1", purpose: { kind: "meeting-notes", templateId: teamSkill.id } },
       ),

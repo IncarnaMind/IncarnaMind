@@ -44,14 +44,17 @@ const HANDOFF_WAIT_MS = 2 * 60_000;
  */
 async function oneHandoff(home: string, overlap: boolean): Promise<string> {
   const samplesPerMs = MEETING_SAMPLE_RATE / 1000;
+  // macOS runners sometimes stall microphone capture for 1.2–1.4 s at recording start (#1741);
+  // 2.2 s of extra silence on top of the fixture's 0.8 s keeps the stall out of Speaker 1's words.
+  const leadSilence = 2200 * samplesPerMs;
   const handoff = 7170 * samplesPerMs;
   const shift = overlap ? 400 * samplesPerMs : 0;
   const samples = monoSamples(await readFile(closeVoices), closeVoices);
   const voices = samples.length - shift;
-  const mixed = new Float32Array(voices + 2 * HANDOFF_WAIT_MS * samplesPerMs);
-  mixed.set(samples.subarray(0, handoff));
+  const mixed = new Float32Array(leadSilence + voices + 2 * HANDOFF_WAIT_MS * samplesPerMs);
+  mixed.set(samples.subarray(0, handoff), leadSilence);
   for (const [at, sample] of samples.subarray(handoff).entries()) {
-    const offset = handoff - shift + at;
+    const offset = leadSilence + handoff - shift + at;
     mixed[offset] = (mixed[offset] ?? 0) + sample;
   }
   const file = join(home, overlap ? "overlapping-voices.wav" : "close-voices.wav");

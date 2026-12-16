@@ -8,6 +8,7 @@ import { join, relative, sep } from "node:path";
 import type { Core } from "../../src/core";
 import type { Logger, OwnAiRunner } from "../../src/core/adapters";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
+import { NotFoundError } from "../../src/core/errors";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { agentsAdapter } from "./agents";
 import { createTempDataFolder, startCore } from "./core";
@@ -247,8 +248,27 @@ export async function connectProgram(
   return pairing.id;
 }
 
+/** Asks in a Note; a program that can't read it is refused, as the window shows it. */
+export async function askOrRefused(
+  world: World,
+  input: Parameters<Core["askInNote"]>[0],
+): Promise<NoteRequestStart | { kind: "refused" }> {
+  try {
+    return await world.core.askInNote(input);
+  } catch (error) {
+    if (error instanceof NotFoundError && error.wording?.key.startsWith("error.agent.")) {
+      return { kind: "refused" };
+    }
+    throw error;
+  }
+}
+
 /** Resolves with the request's last event once it landed, failed or stopped. */
-export function turnEnd(world: World, start: NoteRequestStart, timeoutMs = 20_000) {
+export function turnEnd(
+  world: World,
+  start: NoteRequestStart | { kind: "refused" },
+  timeoutMs = 20_000,
+) {
   if (start.kind !== "started" && start.kind !== "sent") return Promise.resolve(null);
   const { turnId } = start;
   const ended = (each: NoteTurnEvent) =>
