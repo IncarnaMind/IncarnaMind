@@ -18,6 +18,7 @@ import {
   ownToolText,
 } from "./ownAskWords";
 import { StepIcon, type StepIconKind, type StepStatus } from "./StepIcon";
+import { formatStepDuration, stepDurationOf, sumReadDurationMs } from "./stepDuration";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -176,7 +177,11 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (step.tool === "read_passages" && step.readBatch) {
     return noteReadText(step.readBatch, going ? "doing" : "did", t);
   }
+  if (!going && step.tool === "run_analysis" && step.stillStarting) {
+    return t("noteColumn.analysis.stillStarting");
+  }
   if (!going) return doneCallText(step.tool, step.summary, t);
+  if (step.tool === "run_analysis" && step.startingPython) return t("noteAsk.doing.startingPython");
   const started = step.summary === "" ? AGENT_STARTED[step.tool] : undefined;
   if (started) return t(started);
   return t(AGENT_DOING[step.tool], { summary: step.summary, agent: "" });
@@ -200,6 +205,7 @@ function CommandStepRow({
   const fullLabel = parts.suffix ? `${parts.label}${parts.suffix}` : parts.label;
   const command = visible(step.action.value);
   const preview = step.going ? commandPurpose(step.action.description) : "";
+  const duration = stepDurationOf(step, going, t);
   const iconKind: StepIconKind = status ?? "command";
   if (command === "") {
     return (
@@ -213,6 +219,11 @@ function CommandStepRow({
         <StepIcon kind={iconKind} />
         <span className="note-column-step-label">{parts.label}</span>
         {parts.suffix && <span className="note-column-step-suffix">{parts.suffix}</span>}
+        {duration && (
+          <span data-testid="note-column-step-duration" className="note-column-step-duration">
+            {duration}
+          </span>
+        )}
       </div>
     );
   }
@@ -234,6 +245,11 @@ function CommandStepRow({
         <span className="note-column-step-label">{parts.label}</span>
         {parts.suffix && <span className="note-column-step-suffix">{parts.suffix}</span>}
         {preview && <span className="note-column-step-preview">{preview}</span>}
+        {duration && (
+          <span data-testid="note-column-step-duration" className="note-column-step-duration">
+            {duration}
+          </span>
+        )}
         <ChevronRightLineIcon
           className={`answer-steps-icon ${expanded ? "rotate-90" : ""}`}
           aria-hidden="true"
@@ -274,6 +290,7 @@ export function StepLine({
   const status = stepStatus(step, going);
   const failed = status === "failed";
   const state = status ?? "done";
+  const duration = stepDurationOf(step, going, t);
   const icon = <StepIcon kind={status ?? stepIconKind(step)} />;
   if (step.kind === "own" && (step.action.kind !== "other" || step.by !== undefined)) {
     return (
@@ -287,6 +304,7 @@ export function StepLine({
             className="note-column-step-label"
           />
         }
+        duration={duration}
         state={state}
         output={moreThanRow(step)}
       />
@@ -310,6 +328,7 @@ export function StepLine({
         )
       }
       preview={step.kind === "own" && step.action.kind === "other" ? step.action.value : undefined}
+      duration={duration}
       state={state}
       output={step.kind === "own" ? moreThanRow(step) : undefined}
     />
@@ -322,6 +341,7 @@ function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[]
   const [expanded, setExpanded] = useState(false);
   const count = countUniqueReads(documents);
   const label = count === 1 ? t("noteColumn.readDocs.one") : t("noteColumn.readDocs", { count });
+  const duration = formatStepDuration(sumReadDurationMs(documents), t);
   return (
     <li className="note-column-step-item">
       <button
@@ -334,6 +354,11 @@ function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[]
       >
         <StepIcon kind="read" />
         <span className="note-column-step-label">{label}</span>
+        {duration && (
+          <span data-testid="note-column-step-duration" className="note-column-step-duration">
+            {duration}
+          </span>
+        )}
         <ChevronRightLineIcon
           className={`answer-steps-icon ${expanded ? "rotate-90" : ""}`}
           aria-hidden="true"
@@ -404,6 +429,7 @@ export function GroupedStepsList({
                   icon={<StepIcon kind="read" />}
                   title={label}
                   label={only.readBatch ? <ReadLabel batch={only.readBatch} kind="did" /> : label}
+                  duration={formatStepDuration(only.durationMs, t)}
                   state="done"
                 />
               </li>
