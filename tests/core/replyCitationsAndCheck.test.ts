@@ -39,7 +39,7 @@ import {
   startAgentsCore,
 } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { ownAiWithFiles } from "../helpers/conversationFilesOn";
+import { conversationFilesOn } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -113,7 +113,10 @@ async function setup(ownAi: OwnAiRunner, files = false) {
   const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { canvasFiles, ...(await ownAiWithFiles(ownAi, files)) },
+    {
+      canvasFiles,
+      ...(files ? await conversationFilesOn(ownAi) : { ownAi, conversationFiles: false }),
+    },
     { modelSetUp: false },
   );
   const { core, dataDir } = started;
@@ -202,7 +205,7 @@ function readCheckMarks(bytes: Uint8Array) {
   }
 }
 
-describe("Note-input reply Citations and on-press Check (#3889)", () => {
+describe("Note-input reply Citations and on-press Check (#3889, conversation files switch off)", () => {
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
@@ -294,6 +297,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     await ctx.core.close();
 
     const reopened = await startCore(ctx.dataDir, {
+      conversationFiles: false,
       canvasFiles: ctx.canvasFiles,
       ownAi: run.adapter,
       agents: await agentsAdapter(ctx.dataDir),
@@ -437,6 +441,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     await ctx.core.close();
 
     const reopened = await startCore(ctx.dataDir, {
+      conversationFiles: false,
       canvasFiles: ctx.canvasFiles,
       ownAi: run.adapter,
       agents: await agentsAdapter(ctx.dataDir),
@@ -749,6 +754,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
 
     // First restart: the landed reply still cites originalHash, so startup GC must keep its old version.
     const reopened = await startCore(ctx.dataDir, {
+      conversationFiles: false,
       canvasFiles: ctx.canvasFiles,
       ownAi: run.adapter,
       agents: await agentsAdapter(ctx.dataDir),
@@ -765,6 +771,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     await reopened.close();
 
     const afterDelete = await startCore(ctx.dataDir, {
+      conversationFiles: false,
       canvasFiles: ctx.canvasFiles,
       ownAi: run.adapter,
       agents: await agentsAdapter(ctx.dataDir),
@@ -801,6 +808,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     await ctx.core.close();
 
     const reopened = await startCore(ctx.dataDir, {
+      conversationFiles: false,
       canvasFiles: ctx.canvasFiles,
       ownAi: run.adapter,
       agents: await agentsAdapter(ctx.dataDir),
@@ -928,6 +936,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     await ctx.core.close();
 
     const reopened = await startCore(ctx.dataDir, {
+      conversationFiles: false,
       canvasFiles: ctx.canvasFiles,
       ownAi: run.adapter,
       agents: await agentsAdapter(ctx.dataDir),
@@ -1047,6 +1056,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     await ctx.core.close();
 
     const reopened = await startCore(ctx.dataDir, {
+      conversationFiles: false,
       canvasFiles: ctx.canvasFiles,
       ownAi: run.adapter,
       agents: await agentsAdapter(ctx.dataDir),
@@ -1077,7 +1087,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
     const { core } = await startAgentsCore(
       checkingModel({}, []),
-      { canvasFiles, ownAi: run.adapter, readingHeldUntil },
+      { canvasFiles, ownAi: run.adapter, readingHeldUntil, conversationFiles: false },
       { modelSetUp: false },
     );
     const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });

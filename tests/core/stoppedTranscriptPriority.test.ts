@@ -376,7 +376,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       const sources = await createSourceFolder();
       const linkedDir = await populateFolder(30);
 
-      // Meeting 1 records turn 1 (indexed) and pauses.
+      // Meeting 1 records turn 1, pauses, and finishes indexing its flushed lines before the blocker.
       const meeting1 = await core.createMeeting();
       await core.startMeeting({ meetingId: meeting1.id, systemAudio: true });
       record(3 * SECOND, ["microphone"]);
@@ -384,8 +384,17 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       const doc1Id = first1.documentId as string;
       await waitForProcessing(core, [doc1Id]);
       await core.pauseMeeting(meeting1.id);
+      await until(core, meeting1.id, (t) => t.lines >= 2);
+      await expect
+        .poll(
+          async () =>
+            (await core.readDocumentText(doc1Id)).pages.map((page) => page.text).join("\n"),
+          { timeout: POLL_GUARD_MS },
+        )
+        .toContain(TURN_2);
+      await waitForProcessing(core, [doc1Id]);
 
-      // Meeting 2 records turn 1 (indexed) and pauses.
+      // Meeting 2 records turn 1, pauses, and finishes indexing its flushed lines before the blocker.
       const meeting2 = await core.createMeeting();
       await core.startMeeting({ meetingId: meeting2.id, systemAudio: true });
       record(3 * SECOND, ["microphone"]);
@@ -393,6 +402,15 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       const doc2Id = first2.documentId as string;
       await waitForProcessing(core, [doc2Id]);
       await core.pauseMeeting(meeting2.id);
+      await until(core, meeting2.id, (t) => t.lines >= 2);
+      await expect
+        .poll(
+          async () =>
+            (await core.readDocumentText(doc2Id)).pages.map((page) => page.text).join("\n"),
+          { timeout: POLL_GUARD_MS },
+        )
+        .toContain("Second meeting closing line.");
+      await waitForProcessing(core, [doc2Id]);
 
       // Hold the worker with a blocker and queue 30 Linked files.
       const blockerEntered = armBlocker();
@@ -413,7 +431,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       // Record a new turn on Meeting 1 and Stop it, then record a new turn on Meeting 2 and Stop it.
       await core.resumeMeeting(meeting1.id);
       record(3 * SECOND, ["system"]);
-      await until(core, meeting1.id, (t) => t.lines >= 2);
+      await until(core, meeting1.id, (t) => t.lines >= 3);
       const stop1 = core.stopMeeting(meeting1.id);
       await until(core, meeting1.id, (t) => t.state === "saved");
       await expect
@@ -424,7 +442,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
 
       await core.resumeMeeting(meeting2.id);
       record(3 * SECOND, ["system"]);
-      await until(core, meeting2.id, (t) => t.lines >= 2);
+      await until(core, meeting2.id, (t) => t.lines >= 3);
       const stop2 = core.stopMeeting(meeting2.id);
       await until(core, meeting2.id, (t) => t.state === "saved");
       await expect
