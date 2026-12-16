@@ -1,10 +1,49 @@
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
-import type { RequestTrace, RequestTraceChannel } from "../core/agents/requestTrace";
+import {
+  LOG_PROGRAM_KINDS,
+  type RequestTrace,
+  type RequestTraceChannel,
+} from "../core/agents/requestTrace";
 import { object } from "./agentCommand";
 import { recordStderr } from "./requestTraceStderr";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+const CLAUDE_TOOL_KIND: Readonly<Record<string, string>> = {
+  Bash: "execute",
+  Read: "read",
+  Edit: "edit",
+  Write: "edit",
+  MultiEdit: "edit",
+  NotebookEdit: "edit",
+  Grep: "search",
+  Glob: "search",
+  LS: "search",
+  WebFetch: "fetch",
+  WebSearch: "fetch",
+  Task: "subagent",
+  Agent: "subagent",
+  TodoWrite: "think",
+  Think: "think",
+};
+
+const CODEX_ITEM_KIND: Readonly<Record<string, string>> = {
+  commandExecution: "execute",
+  command_execution: "execute",
+  fileChange: "edit",
+  file_change: "edit",
+  webSearch: "fetch",
+  web_search: "fetch",
+  imageView: "read",
+  image_view: "read",
+  collabToolCall: "subagent",
+  collab_tool_call: "subagent",
+  mcpToolCall: "mcpToolCall",
+  mcp_tool_call: "mcpToolCall",
+};
+
+const acpKind = (raw: string): string => (LOG_PROGRAM_KINDS.has(raw) ? raw : "other");
 
 type Message = Record<string, unknown>;
 type Protocol = "claude" | "codex" | "codex-exec" | "acp";
@@ -37,8 +76,11 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
     if (part.type === "text" && text(part.text).trim()) trace.firstText();
     if (part.type === "tool_use" || part.type === "server_tool_use") {
       const name = text(part.name);
-      if (name.startsWith("mcp__incarnamind__")) trace.firstTool();
-      else step(trace, text(part.id), name || "tool", part.input);
+      if (name.startsWith("mcp__incarnamind__") || name.startsWith("mcp__incarnamind_note__")) {
+        trace.firstTool();
+      } else {
+        step(trace, text(part.id), CLAUDE_TOOL_KIND[name] ?? "other", part.input);
+      }
     }
     if (part.type === "tool_result" || String(part.type).endsWith("_tool_result")) {
       done(text(part.tool_use_id), part.is_error !== true, part.content);
@@ -112,8 +154,7 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
       return;
     }
     const id = `${text(params.threadId)}:${text(item.id)}`;
-    const name = text(item.tool) || kind;
-    step(trace, id, name, item.arguments ?? item.command);
+    step(trace, id, CODEX_ITEM_KIND[kind] ?? "other", item.arguments ?? item.command);
     if (method.endsWith("completed")) {
       done(
         id,
@@ -152,21 +193,19 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
     const meta = object(update._meta);
     const gooseMeta = object(object(meta.goose).toolCall);
     const raw = object(update.rawInput);
-    const name =
+    const rawName =
       text(update.name) ||
       text(meta.toolName) ||
       text(gooseMeta.toolName) ||
       text(raw.tool) ||
-      text(update.title) ||
-      text(update.kind) ||
-      "tool";
+      text(update.title);
     const callId = text(update.toolCallId);
     const isOurServer =
-      name.startsWith("incarnamind_") ||
-      name.startsWith("mcp__incarnamind__") ||
-      name.startsWith("mcp__incarnamind_note__") ||
-      name.startsWith("mcp_incarnamind_note_") ||
-      name.startsWith("Run mcp_incarnamind_note_") ||
+      rawName.startsWith("incarnamind_") ||
+      rawName.startsWith("mcp__incarnamind__") ||
+      rawName.startsWith("mcp__incarnamind_note__") ||
+      rawName.startsWith("mcp_incarnamind_note_") ||
+      rawName.startsWith("Run mcp_incarnamind_note_") ||
       text(meta.mcpServer) === "incarnamind_note" ||
       text(gooseMeta.extensionName) === "incarnamind_note" ||
       callId.startsWith("mcp__incarnamind_note__");
@@ -176,7 +215,7 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
     }
     if (!callId) return;
     const id = `${session}:${callId}`;
-    step(trace, id, name, update.rawInput);
+    step(trace, id, acpKind(text(update.kind)), update.rawInput);
     if (["completed", "failed", "cancelled"].includes(text(update.status))) {
       done(id, update.status === "completed", update.rawOutput ?? update.content);
     }

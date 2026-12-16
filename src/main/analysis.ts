@@ -9,17 +9,14 @@
  * closes when idle. A job that runs past its time, is stopped or runs out of
  * memory, or a page that goes, ends the window, and another starts.
  */
-import { readFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { join } from "node:path";
 import {
   app,
   BaseWindow,
   type CustomScheme,
   type IpcMainEvent,
   ipcMain,
-  net,
   type Session,
-  session,
   type WebContents,
   WebContentsView,
 } from "electron";
@@ -32,7 +29,6 @@ import {
   type AnalysisJob,
   type AnalysisResult,
   endedBefore,
-  noAnalysisOutput,
 } from "../shared/analysis";
 import {
   ANALYSIS_CHANNELS,
@@ -42,47 +38,29 @@ import {
   type AnalysisReply,
   type AnalysisRequest,
   MAX_REPLY_CHARACTERS,
-  PYTHON_PATH,
 } from "../shared/analysisWindow";
 import helper from "../shared/incarnamind.py?raw";
-import { devServerUrl, pageFile, sandboxOff } from "./analysisPaths";
+import {
+  awaitPendingAnalysisJob,
+  type PendingAnalysisJob,
+  resolveAnalysisOutcome,
+  startPendingAnalysisJob,
+  stillStartingAnalysisResult,
+} from "./analysisJobWait";
+import { sandboxOff } from "./analysisPaths";
+import { prepareAnalysisSession } from "./analysisSession";
 import {
   ANALYSIS_START_WAIT_MS,
+  ANALYSIS_STUCK_START_MS,
   type AnalysisStartHandle,
-  type AnalysisWaitOutcome,
   analysisVersionsIn,
   createAnalysisStartCoordinator,
-  endForWaitOutcome,
-  parseAnalysisWorkerResult,
 } from "./analysisStart";
 
 /** Registered with the app's other privileged schemes, before it is ready (index.ts). */
 export const ANALYSIS_SCHEME_PRIVILEGES: CustomScheme = {
   scheme: ANALYSIS_SCHEME,
   privileges: { standard: true, secure: true, supportFetchAPI: true },
-};
-
-const PARTITION = "analysis";
-
-const CSP = [
-  "default-src 'none'",
-  // Pyodide compiles its WebAssembly; nothing may evaluate text as code.
-  `script-src ${ANALYSIS_SCHEME}: 'wasm-unsafe-eval'`,
-  `worker-src ${ANALYSIS_SCHEME}:`,
-  `connect-src ${ANALYSIS_SCHEME}:`,
-  "form-action 'none'",
-  "base-uri 'none'",
-].join("; ");
-
-const TYPES: Readonly<Record<string, string>> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript",
-  ".mjs": "text/javascript",
-  ".wasm": "application/wasm",
-  ".json": "application/json",
-  ".zip": "application/zip",
-  ".whl": "application/zip",
-  ".otf": "font/otf",
 };
 
 const START_LIMIT_MS = ANALYSIS_START_WAIT_MS;
@@ -102,59 +80,6 @@ export interface ElectronAnalysisOptions {
   folder: string;
 }
 
-const respond = (body: ConstructorParameters<typeof Response>[0], type: string, status = 200) =>
-  new Response(body, {
-    status,
-    headers: {
-      "Content-Type": type,
-      "Content-Security-Policy": CSP,
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
-
-const notFound = () => respond("Not found", "text/plain", 404);
-
-function prepareSession(options: ElectronAnalysisOptions): Session {
-  const sandbox = session.fromPartition(PARTITION, { cache: false });
-  const page = join(__dirname, "../renderer");
-  sandbox.protocol.handle(ANALYSIS_SCHEME, async (request) => {
-    const { pathname, search } = new URL(request.url);
-    const path = decodeURIComponent(pathname);
-    if (path.startsWith(PYTHON_PATH)) {
-      const name = path.slice(PYTHON_PATH.length);
-      if (!/^[\w.+-]+$/.test(name)) return notFound();
-      const file = join(options.folder, name);
-      const bytes = await readFile(file).catch(() => null);
-      return bytes
-        ? respond(bytes, TYPES[extname(name)] ?? "application/octet-stream")
-        : notFound();
-    }
-    if (options.rendererUrl) {
-      // Development: the dev server builds the page; the main process fetches it, so the page
-      // itself still reaches nothing but this scheme.
-      const url = devServerUrl(`${pathname}${search}`, options.rendererUrl);
-      if (!url) return notFound();
-      const fetched = await net.fetch(url);
-      return respond(
-        await fetched.arrayBuffer(),
-        fetched.headers.get("Content-Type") ?? "text/plain",
-        fetched.status,
-      );
-    }
-    const file = pageFile(page, path);
-    const bytes = file ? await readFile(file).catch(() => null) : null;
-    return bytes ? respond(bytes, TYPES[extname(path)] ?? "application/octet-stream") : notFound();
-  });
-  sandbox.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !details.url.startsWith(`${ANALYSIS_SCHEME}:`) });
-  });
-  sandbox.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  sandbox.setPermissionCheckHandler(() => false);
-  sandbox.on("will-download", (event) => event.preventDefault());
-  return sandbox;
-}
-
 interface Sandbox {
   window: BaseWindow;
   contents: WebContents;
@@ -165,6 +90,8 @@ interface Sandbox {
   starts: Map<number, () => void>;
   /** Resolves with why the page went: "closed" when it was ended here. */
   gone: Promise<string>;
+  /** Job currently awaiting `started` / completion in this window (retained across 45 s waits). */
+  pendingJob: PendingAnalysisJob | null;
   end(reason: string): void;
 }
 
@@ -224,7 +151,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
 
   const open = (): Sandbox => {
     listen();
-    analysisSession ??= prepareSession(options);
+    analysisSession ??= prepareAnalysisSession(options);
     const window = new BaseWindow({ show: false, width: 320, height: 240 });
     const view = new WebContentsView({
       webPreferences: {
@@ -268,8 +195,11 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       replies: new Map(),
       starts: new Map(),
       gone,
+      pendingJob: null,
       end(reason) {
         markGone(reason);
+        sandbox.pendingJob?.dispose();
+        sandbox.pendingJob = null;
         if (!contents.isDestroyed()) contents.close();
         if (!window.isDestroyed()) window.destroy();
       },
@@ -324,7 +254,10 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
 
   const closeWhenIdle = () => {
     clearTimeout(idle);
-    idle = setTimeout(() => coordinator.closeIfIdle(), IDLE_MS);
+    idle = setTimeout(() => {
+      if (activeSandbox?.pendingJob && !activeSandbox.pendingJob.settledOutcome()) return;
+      coordinator.closeIfIdle();
+    }, IDLE_MS);
   };
 
   const openHandle = (): AnalysisStartHandle<Sandbox> => {
@@ -347,6 +280,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
     start: openHandle,
     log,
     waitLimitMs: START_LIMIT_MS,
+    stuckStartMs: ANALYSIS_STUCK_START_MS,
     onReady: () => closeWhenIdle(),
   });
 
@@ -356,45 +290,60 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
     return app.getAppMetrics().find((each) => each.pid === pid)?.memory.workingSetSize ?? null;
   };
 
-  /** Sends a job, and waits for its end: its time runs from when its fresh interpreter takes it. */
-  const wait = (
+  const launchPending = (
     sandbox: Sandbox,
-    request: AnalysisRequest,
+    handle: AnalysisStartHandle<Sandbox>,
+    jobJson: string,
     limitMs: number,
+  ): PendingAnalysisJob => {
+    const request: AnalysisRequest = { id: ++nextId, job: jobJson };
+    const pending = startPendingAnalysisJob({
+      request,
+      limitMs,
+      stuckStartMs: ANALYSIS_STUCK_START_MS,
+      memoryCheckMs: MEMORY_CHECK_MS,
+      memoryLimitKb: MEMORY_LIMIT_KB,
+      memoryOf: () => memoryOf(sandbox.contents),
+      gone: sandbox.gone,
+      registerStart: (id, onStart) => sandbox.starts.set(id, onStart),
+      unregisterStart: (id) => sandbox.starts.delete(id),
+      registerReply: (id, onReply) => sandbox.replies.set(id, onReply),
+      unregisterReply: (id) => sandbox.replies.delete(id),
+      send: (req) => sandbox.contents.send(ANALYSIS_CHANNELS.run, req),
+      onBackgroundSettled: ({ outcome }) => {
+        if (outcome.kind === "no-start") {
+          log.error("analysis.noStart", { limitMs: ANALYSIS_STUCK_START_MS });
+          if (sandbox.pendingJob === pending) sandbox.pendingJob = null;
+          coordinator.replace(handle, false);
+          return;
+        }
+        if (outcome.kind !== "reply" || !("result" in outcome.reply)) {
+          if (sandbox.pendingJob === pending) sandbox.pendingJob = null;
+          if (outcome.kind !== "gone" || outcome.reason !== "closed") {
+            coordinator.replace(handle, true);
+          }
+        }
+        closeWhenIdle();
+      },
+    });
+    sandbox.pendingJob = pending;
+    return pending;
+  };
+
+  const acquireSandbox = async (
     signal: AbortSignal,
     onPhase?: (phase: "starting" | "running") => void,
-  ): Promise<{ outcome: AnalysisWaitOutcome; ms: number }> =>
-    new Promise((resolve) => {
-      let started: number | null = null;
-      const done = (outcome: AnalysisWaitOutcome) => {
-        clearTimeout(timer);
-        clearTimeout(slowStart);
-        clearInterval(memory);
-        signal.removeEventListener("abort", stop);
-        sandbox.replies.delete(request.id);
-        sandbox.starts.delete(request.id);
-        resolve({ outcome, ms: started === null ? 0 : Math.round(performance.now() - started) });
-      };
-      const stop = () => done({ kind: "stopped" });
-      const slowStart = setTimeout(() => onPhase?.("starting"), 400);
-      let timer = setTimeout(() => done({ kind: "no-start" }), START_LIMIT_MS);
-      sandbox.starts.set(request.id, () => {
-        // Once only, whatever the page sends after.
-        sandbox.starts.delete(request.id);
-        started = performance.now();
-        clearTimeout(slowStart);
-        clearTimeout(timer);
-        timer = setTimeout(() => done({ kind: "timed-out" }), limitMs);
-        onPhase?.("running");
-      });
-      const memory = setInterval(() => {
-        if ((memoryOf(sandbox.contents) ?? 0) > MEMORY_LIMIT_KB) done({ kind: "memory" });
-      }, MEMORY_CHECK_MS);
-      signal.addEventListener("abort", stop, { once: true });
-      sandbox.replies.set(request.id, (reply) => done({ kind: "reply", reply }));
-      void sandbox.gone.then((reason) => done({ kind: "gone", reason }));
-      sandbox.contents.send(ANALYSIS_CHANNELS.run, request);
-    });
+  ) => {
+    const acquired = await coordinator.acquire(signal, () => onPhase?.("starting"));
+    if (acquired.kind === "ready") return acquired;
+    const end: AnalysisEnd =
+      acquired.kind === "stopped"
+        ? { kind: "stopped" }
+        : acquired.kind === "still-starting"
+          ? { kind: "unavailable", reason: "starting", detail: "Python is still starting." }
+          : { kind: "unavailable", reason: "start", detail: acquired.message };
+    return { kind: "result" as const, result: endedBefore(end) };
+  };
 
   const runOne = async (
     job: AnalysisJob,
@@ -405,51 +354,86 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
     if (problem) return endedBefore(problem);
     if (signal.aborted) return endedBefore({ kind: "stopped" });
     clearTimeout(idle);
-    const acquired = await coordinator.acquire(signal, () => onPhase?.("starting"));
-    if (acquired.kind === "stopped") return endedBefore({ kind: "stopped" });
-    if (acquired.kind === "still-starting") {
-      return endedBefore({
-        kind: "unavailable",
-        reason: "starting",
-        detail: "Python is still starting.",
-      });
-    }
-    if (acquired.kind === "failed") {
-      return endedBefore({ kind: "unavailable", reason: "start", detail: acquired.message });
-    }
-    const { sandbox, handle } = acquired;
-
+    let lastPhase: "starting" | "running" | null = null;
+    const emitPhase = onPhase
+      ? (phase: "starting" | "running") => {
+          if (phase === lastPhase) return;
+          lastPhase = phase;
+          onPhase(phase);
+        }
+      : undefined;
+    const callStartedAt = performance.now();
+    const first = await acquireSandbox(signal, emitPhase);
+    if (first.kind === "result") return first.result;
+    let { sandbox, handle } = first;
     const limitMs = job.timeLimitMs ?? ANALYSIS_TIME_LIMIT_MS;
-    const request: AnalysisRequest = {
-      id: ++nextId,
-      job: JSON.stringify({ code: job.code, inputs: job.inputs, limits: ANALYSIS_LIMITS }),
-    };
-    const { outcome, ms } = await wait(sandbox, request, limitMs, signal, onPhase);
-    let result: AnalysisResult;
-    let again = false;
-    if (outcome.kind === "reply") {
-      if ("result" in outcome.reply) {
-        result = parseAnalysisWorkerResult(outcome.reply.result, ms);
-        again =
-          result.end.kind === "out-of-memory" ||
-          (memoryOf(sandbox.contents) ?? 0) > RESTART_ABOVE_KB;
-      } else {
-        log.error("analysis.failed", { message: outcome.reply.failure });
-        result = { end: { kind: "crashed" }, output: noAnalysisOutput(), ms };
-        again = true;
-      }
+    const jobJson = JSON.stringify({ code: job.code, inputs: job.inputs, limits: ANALYSIS_LIMITS });
+    const remainingMs = () =>
+      Math.max(0, START_LIMIT_MS - Math.round(performance.now() - callStartedAt));
+
+    let pending: PendingAnalysisJob;
+    let rejoining = false;
+    const existing = sandbox.pendingJob;
+    if (existing && existing.jobJson === jobJson && existing.limitMs === limitMs) {
+      pending = existing;
+      rejoining = true;
     } else {
-      result = { ...endedBefore(endForWaitOutcome(outcome, limitMs)), ms };
-      if (outcome.kind === "no-start") log.error("analysis.noStart", { limitMs: START_LIMIT_MS });
-      if (outcome.kind === "gone" && outcome.reason !== "closed") {
-        log.error("analysis.windowGone", { reason: outcome.reason });
+      if (existing) {
+        if (!existing.settledOutcome()) {
+          const waitedPrev = await awaitPendingAnalysisJob(existing, {
+            waitLimitMs: remainingMs(),
+            signal,
+            alreadyWaiting: true,
+            onPhase: emitPhase,
+            log,
+          });
+          if (waitedPrev.kind === "still-starting") return stillStartingAnalysisResult();
+          if (waitedPrev.kind === "stopped") return endedBefore({ kind: "stopped" });
+          if (waitedPrev.outcome.kind === "no-start") {
+            log.error("analysis.noStart", { limitMs: ANALYSIS_STUCK_START_MS });
+            coordinator.replace(handle, false);
+          } else if (
+            waitedPrev.outcome.kind !== "reply" ||
+            !("result" in waitedPrev.outcome.reply)
+          ) {
+            coordinator.replace(
+              handle,
+              waitedPrev.outcome.kind !== "gone" || waitedPrev.outcome.reason !== "closed",
+            );
+          }
+        }
+        if (sandbox.pendingJob === existing) sandbox.pendingJob = null;
+        if (signal.aborted) return endedBefore({ kind: "stopped" });
+        await clearStorage();
+        if (activeSandbox !== sandbox || sandbox.contents.isDestroyed()) {
+          const next = await acquireSandbox(signal, emitPhase);
+          if (next.kind === "result") return next.result;
+          sandbox = next.sandbox;
+          handle = next.handle;
+        }
       }
-      again =
-        outcome.kind !== "no-start" && (outcome.kind !== "gone" || outcome.reason !== "closed");
-      if (outcome.kind === "no-start") coordinator.replace(handle, false);
+      pending = launchPending(sandbox, handle, jobJson, limitMs);
     }
-    log.info("analysis.ran", { ms, end: result.end.kind });
-    if (again) coordinator.replace(handle, true);
+
+    const waited = await awaitPendingAnalysisJob(pending, {
+      waitLimitMs: remainingMs(),
+      signal,
+      alreadyWaiting: rejoining,
+      onPhase: emitPhase,
+      log,
+    });
+    if (waited.kind === "still-starting") return stillStartingAnalysisResult();
+    if (waited.kind === "stopped") return endedBefore({ kind: "stopped" });
+    if (sandbox.pendingJob === pending) sandbox.pendingJob = null;
+    const { result, replace } = resolveAnalysisOutcome({
+      outcome: waited.outcome,
+      ms: waited.ms,
+      limitMs,
+      memoryKb: memoryOf(sandbox.contents),
+      restartAboveKb: RESTART_ABOVE_KB,
+      log,
+    });
+    if (replace !== "none") coordinator.replace(handle, replace === "restart");
     await clearStorage();
     closeWhenIdle();
     return result;

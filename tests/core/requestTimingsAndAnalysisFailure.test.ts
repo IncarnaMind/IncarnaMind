@@ -526,13 +526,17 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     expect("startingPython" in (saved ?? {})).toBe(false);
   });
 
-  // protects=reads of our own MCP Tool description files (naming our server and a Tool in the path) never become steps or count in reading summaries, across any AI program, while a User's own file sharing a Tool name in a Linked folder stays shown (#4213); fails_when=mcp/incarnamind_note/<tool>.json leaks into live or saved steps, or a User's own report_check.json is hidden
+  // protects=reads of our own MCP Tool description files (under an mcp container dir + our server + Tool JSON) never become steps or count in reading summaries, across any AI program, while a User's own file sharing a Tool name (even inside a folder named incarnamind) stays shown (#4213); fails_when=mcp/incarnamind_note/<tool>.json leaks into live or saved steps, or a User's own report_check.json or incarnamind/report_check.json is hidden
   it("hides reads of our own Tool description files while keeping a User file that shares a Tool name", async () => {
     const toolSchema1 = "/Users/alice/.agent/mcp/incarnamind_note/report_check.json";
     const toolSchema2 =
       "C:\\Users\\alice\\AppData\\Local\\agent\\mcp\\incarnamind_note\\run_analysis.json";
+    const toolSchema3 = "/Users/alice/.cursor/mcps/incarnamind/tools/search.json";
     const userLinkedFile = "/Users/alice/Documents/Harbour/report_check.json";
     const userCapitalizedDir = "/Users/alice/IncarnaMind/report_check.json";
+    const userLowercaseDir = "/Users/alice/Documents/incarnamind/report_check.json";
+    const userMarkdownInIncarnamind = "/Users/alice/Documents/incarnamind/search.md";
+    const userPrefixedFile = "/Users/alice/Documents/incarnamind_report_check.json";
     const ctx = await setupConversation({
       client: "antigravity",
       withTraceStore: false,
@@ -543,7 +547,7 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
           name: "read_passages",
           arguments: { documentId: ctx.doc.id },
         });
-        // Two reads of our own Tool description files between real steps (the second preceded by a preview).
+        // Reads of our own MCP Tool description files between real steps (second preceded by a preview).
         request.progress?.({
           kind: "own",
           id: "schema-1",
@@ -569,31 +573,40 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
           action: { kind: "read", value: toolSchema2 },
           state: "done",
         });
-        // A User's own files sharing a Tool name (in their Linked folder / folder named IncarnaMind) stay shown.
         request.progress?.({
           kind: "own",
-          id: "user-file-1",
-          action: { kind: "read", value: userLinkedFile },
+          id: "schema-3",
+          action: { kind: "read", value: toolSchema3 },
           state: "going",
         });
         request.progress?.({
           kind: "own",
-          id: "user-file-1",
-          action: { kind: "read", value: userLinkedFile },
+          id: "schema-3",
+          action: { kind: "read", value: toolSchema3 },
           state: "done",
         });
-        request.progress?.({
-          kind: "own",
-          id: "user-file-2",
-          action: { kind: "read", value: userCapitalizedDir },
-          state: "going",
-        });
-        request.progress?.({
-          kind: "own",
-          id: "user-file-2",
-          action: { kind: "read", value: userCapitalizedDir },
-          state: "done",
-        });
+        // A User's own files sharing a Tool name (even in a folder named incarnamind) stay shown.
+        for (const [idx, path] of [
+          userLinkedFile,
+          userCapitalizedDir,
+          userLowercaseDir,
+          userMarkdownInIncarnamind,
+          userPrefixedFile,
+        ].entries()) {
+          const id = `user-file-${idx + 1}`;
+          request.progress?.({
+            kind: "own",
+            id,
+            action: { kind: "read", value: path },
+            state: "going",
+          });
+          request.progress?.({
+            kind: "own",
+            id,
+            action: { kind: "read", value: path },
+            state: "done",
+          });
+        }
         await agent.callTool({
           name: "read_mind",
           arguments: { mindId: ctx.mind.id },
@@ -609,9 +622,18 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     const ownReads = landed.steps.filter(
       (each): each is Extract<NoteStep, { kind: "own" }> => each.kind === "own",
     );
-    expect(ownReads.map((each) => each.action.value)).toEqual([userLinkedFile, userCapitalizedDir]);
+    expect(ownReads.map((each) => each.action.value)).toEqual([
+      userLinkedFile,
+      userCapitalizedDir,
+      userLowercaseDir,
+      userMarkdownInIncarnamind,
+      userPrefixedFile,
+    ]);
     expect(landed.steps.map((each) => (each.kind === "call" ? each.tool : each.kind))).toEqual([
       "read_passages",
+      "own",
+      "own",
+      "own",
       "own",
       "own",
       "read_mind",
@@ -621,6 +643,9 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     const savedSteps = turns[0]?.steps ?? [];
     expect(savedSteps.map((each) => (each.kind === "call" ? each.tool : each.kind))).toEqual([
       "read_passages",
+      "own",
+      "own",
+      "own",
       "own",
       "own",
       "read_mind",

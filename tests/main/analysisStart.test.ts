@@ -13,9 +13,13 @@ import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import type { Logger } from "../../src/core";
-import { createRequestTraceChannel } from "../../src/core/agents/requestTrace";
+import {
+  createRequestTraceChannel,
+  traceBackgroundCheck,
+} from "../../src/core/agents/requestTrace";
 import {
   ANALYSIS_START_WAIT_MS,
+  ANALYSIS_STUCK_START_MS,
   type AnalysisStartHandle,
   createAnalysisStartCoordinator,
   runAnalysisUntilStarted,
@@ -85,6 +89,9 @@ function createStartHarness() {
     waitLimitMs: ANALYSIS_START_WAIT_MS,
     log: {
       info(event, fields) {
+        infoEvents.push({ event, fields });
+      },
+      error(event, fields) {
         infoEvents.push({ event, fields });
       },
     },
@@ -213,6 +220,9 @@ describe("Analysis bounded-wait start coordinator (#4213)", () => {
       expect(h.starts).toHaveLength(1);
       expect(h.starts[0]?.closedReasons).toEqual([]);
     }
+    // Only the stuck-start upper-bound timer remains armed until close.
+    expect(h.clock.pendingTimers()).toBe(1);
+    h.coordinator.close();
     expect(h.clock.pendingTimers()).toBe(0);
   });
 
@@ -261,6 +271,26 @@ describe("Analysis bounded-wait start coordinator (#4213)", () => {
     const afterClose = await h.coordinator.acquire(new AbortController().signal);
     expect(afterClose).toEqual({ kind: "stopped" });
     expect(h.starts).toHaveLength(1);
+  });
+
+  // protects=a genuinely wedged start that never becomes ready is eventually cleaned up past ANALYSIS_STUCK_START_MS (5 min) instead of leaking its hidden window forever (#4213); fails_when=a hung start never closes or fails to log analysis.startFailed
+  it("cleans up a wedged start once ANALYSIS_STUCK_START_MS elapses and allows a fresh start", async () => {
+    const h = createStartHarness();
+    const call1 = h.coordinator.acquire(new AbortController().signal);
+
+    await h.clock.advance(ANALYSIS_START_WAIT_MS);
+    expect(await call1).toMatchObject({ kind: "still-starting" });
+    expect(h.starts[0]?.closedReasons).toEqual([]);
+
+    await h.clock.advance(ANALYSIS_STUCK_START_MS - ANALYSIS_START_WAIT_MS);
+    expect(h.starts[0]?.closedReasons).toEqual(["closed"]);
+    expect(h.infoEvents.some((e) => e.event === "analysis.startFailed")).toBe(true);
+
+    const call2 = h.coordinator.acquire(new AbortController().signal);
+    expect(h.starts).toHaveLength(2);
+    await h.clock.advance(2_000);
+    h.starts[1]?.resolveReady({ ok: true });
+    expect(await call2).toMatchObject({ kind: "ready", sandbox: { id: 2 } });
   });
 
   // protects=engineCheck waits through "still starting" answers by rejoining the same start until Python finishes, while returning immediately on a real start failure (#4213); fails_when=engineCheck fails on the first 45 s still-starting answer or retries after a real crash
@@ -382,7 +412,7 @@ describe("traceProgram ACP & stderr hygiene (#4213)", () => {
       },
     });
 
-    // External tool call logs one request.program line when completed.
+    // External tool call logs one request.program line with its closed-list protocol kind when completed.
     program?.receive({
       jsonrpc: "2.0",
       method: "session/update",
@@ -391,7 +421,8 @@ describe("traceProgram ACP & stderr hygiene (#4213)", () => {
         update: {
           sessionUpdate: "tool_call",
           toolCallId: "ext-1",
-          name: "shell",
+          kind: "execute",
+          title: "Run git status",
           status: "in_progress",
         },
       },
@@ -404,7 +435,8 @@ describe("traceProgram ACP & stderr hygiene (#4213)", () => {
         update: {
           sessionUpdate: "tool_call_update",
           toolCallId: "ext-1",
-          name: "shell",
+          kind: "execute",
+          title: "Run git status",
           status: "completed",
         },
       },
@@ -418,8 +450,161 @@ describe("traceProgram ACP & stderr hygiene (#4213)", () => {
     expect(entries.filter((e) => e.event === "request.model")).toHaveLength(1);
     const programLogs = entries.filter((e) => e.event === "request.program");
     expect(programLogs).toHaveLength(1);
-    expect(programLogs[0]?.fields).toMatchObject({ name: "shell", outcome: "ok" });
+    expect(programLogs[0]?.fields).toMatchObject({ name: "execute", outcome: "ok" });
     expect(entries.filter((e) => e.event === "request.end")).toHaveLength(1);
     expect(JSON.stringify(entries)).not.toContain("secret words");
+    expect(JSON.stringify(entries)).not.toContain("Run git status");
+  });
+
+  // protects=app log lines only ever emit closed-list Tool names and protocol step kinds, never a User file name, search word, or sentence from ACP/Claude/Codex titles on Note requests or background Checks (#4213); fails_when=a bare file name like Q3-layoffs-plan.md, a search word, or a sentence reaches logs/incarnamind.log
+  it("never logs free-text file names, search words, or sentences on Note requests or background Checks", () => {
+    const entries: Array<{ event: string; fields?: Record<string, unknown> }> = [];
+    const log: Logger = {
+      info(event, fields) {
+        entries.push({ event, fields });
+      },
+      warn() {},
+      error() {},
+    };
+    const sensitive = [
+      "Q3-layoffs-plan.md",
+      "acquisitions",
+      "NDA.pdf",
+      "Read /Users/alice/NDA.pdf",
+      "secret_client_lookup",
+      "confidential-mode",
+    ];
+
+    const runAcpEvents = (channel: ReturnType<typeof createRequestTraceChannel>) => {
+      const program = traceProgram("acp", channel);
+      program?.send({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: {} });
+      const cases = [
+        { toolCallId: "t-file", title: "Q3-layoffs-plan.md" },
+        { toolCallId: "t-search", title: "acquisitions", kind: "search" },
+        { toolCallId: "t-sentence", title: "Read /Users/alice/NDA.pdf", kind: "read" },
+        { toolCallId: "t-custom", name: "secret_client_lookup" },
+      ];
+      for (const each of cases) {
+        program?.receive({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: "s-1",
+            update: { sessionUpdate: "tool_call", ...each, status: "in_progress" },
+          },
+        });
+        program?.receive({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: "s-1",
+            update: { sessionUpdate: "tool_call_update", ...each, status: "completed" },
+          },
+        });
+      }
+    };
+
+    const noteChannel = createRequestTraceChannel(
+      { log, conversationId: "conv-note", program: "antigravity", mode: "confidential-mode" },
+      "turn-note",
+      new AbortController().signal,
+    );
+    runAcpEvents(noteChannel);
+    noteChannel.current()?.step("program", "Q3-layoffs-plan.md", {})(true);
+    noteChannel.current()?.step("tool", "Q3-layoffs-plan.md", {})(true);
+    noteChannel.close("landed");
+
+    const checkChannel = traceBackgroundCheck(
+      { log },
+      "mind-1",
+      "pair-1",
+      "antigravity",
+      new AbortController().signal,
+    );
+    runAcpEvents(checkChannel);
+    checkChannel.close("landed");
+
+    const claudeChannel = createRequestTraceChannel(
+      { log, conversationId: "conv-claude", program: "claude-code", mode: "default" },
+      "turn-claude",
+      new AbortController().signal,
+    );
+    const claudeProgram = traceProgram("claude", claudeChannel);
+    claudeProgram?.send({ type: "user" });
+    claudeProgram?.receive({
+      type: "assistant",
+      message: {
+        id: "m1",
+        content: [
+          { type: "tool_use", id: "u1", name: "Q3-layoffs-plan.md", input: {} },
+          { type: "tool_use", id: "u2", name: "Read", input: {} },
+        ],
+      },
+    });
+    claudeProgram?.receive({
+      type: "user",
+      message: {
+        content: [
+          { type: "tool_result", tool_use_id: "u1", content: "ok" },
+          { type: "tool_result", tool_use_id: "u2", content: "ok" },
+        ],
+      },
+    });
+    claudeChannel.close("landed");
+
+    const codexChannel = createRequestTraceChannel(
+      { log, conversationId: "conv-codex", program: "codex", mode: "default" },
+      "turn-codex",
+      new AbortController().signal,
+    );
+    const codexProgram = traceProgram("codex", codexChannel);
+    codexProgram?.send({ method: "turn/start", params: {} });
+    codexProgram?.receive({
+      method: "item/started",
+      params: {
+        threadId: "th1",
+        item: { id: "i1", type: "mcpToolCall", server: "other", tool: "secret_client_lookup" },
+      },
+    });
+    codexProgram?.receive({
+      method: "item/completed",
+      params: {
+        threadId: "th1",
+        item: {
+          id: "i1",
+          type: "mcpToolCall",
+          server: "other",
+          tool: "secret_client_lookup",
+          status: "completed",
+        },
+      },
+    });
+    codexChannel.close("landed");
+
+    const serialized = JSON.stringify(entries);
+    for (const leak of sensitive) {
+      expect(serialized, `Leaked "${leak}" into app log`).not.toContain(leak);
+    }
+
+    expect(
+      entries
+        .filter((e) => e.event === "request.program" && e.fields?.requestId === "turn-note")
+        .map((e) => e.fields?.name),
+    ).toEqual(["other", "search", "read", "other", "other"]);
+    expect(
+      entries
+        .filter((e) => e.event === "request.program" && e.fields?.conversationId === "mind-1")
+        .map((e) => e.fields?.name),
+    ).toEqual(["other", "search", "read", "other"]);
+    expect(
+      entries
+        .filter((e) => e.event === "request.program" && e.fields?.requestId === "turn-claude")
+        .map((e) => e.fields?.name),
+    ).toEqual(["other", "read"]);
+    expect(
+      entries
+        .filter((e) => e.event === "request.program" && e.fields?.requestId === "turn-codex")
+        .map((e) => e.fields?.name),
+    ).toEqual(["mcpToolCall"]);
   });
 });

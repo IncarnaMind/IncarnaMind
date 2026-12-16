@@ -1,7 +1,8 @@
 import type { Logger, OwnAiClient } from "../adapters";
 import type { AgentClientId } from "../api";
-import { redactSecrets } from "../redact";
+import { LOG_PROGRAM_KINDS, logMode, logOutcome, logStepName } from "./requestTraceNames";
 
+export { LOG_PROGRAM_KINDS };
 export const MAX_TRACE_DATA_BYTES = 1_000_000;
 
 export interface RequestTraceEvent {
@@ -33,10 +34,6 @@ export interface RequestTraceChannel {
 
 type Activity = "tool" | "program" | "ask" | "waiting";
 type FinishStep = (ok: boolean, result?: unknown) => void;
-
-function nameOf(value: string, secrets: readonly string[]) {
-  return /^[A-Za-z][A-Za-z0-9_.:-]{0,95}$/.test(value) ? redactSecrets(value, secrets) : "unknown";
-}
 
 function sizeOf(value: unknown) {
   try {
@@ -145,7 +142,7 @@ function createRequestTrace({
       record(`${kind}.end`, { id, name, ok: stepOk, durationMs, resultBytes, result }, run);
       log.info(`request.${kind}`, {
         ...fields,
-        name: nameOf(name, secrets),
+        name: logStepName(kind, name),
         run,
         step: id,
         atMs,
@@ -161,9 +158,9 @@ function createRequestTrace({
   const noteMode = (reported: string) => {
     if (reported === mode || ended) return;
     mode = reported;
-    log.info("request.mode", { ...fields, mode: nameOf(mode, secrets), atMs: elapsed() });
+    log.info("request.mode", { ...fields, mode: logMode(mode), atMs: elapsed() });
   };
-  log.info("request.start", { ...fields, mode: nameOf(mode, secrets) });
+  log.info("request.start", { ...fields, mode: logMode(mode) });
   record("start", { ...fields, mode });
 
   return {
@@ -196,7 +193,7 @@ function createRequestTrace({
       ended = true;
       log.info("request.end", {
         ...fields,
-        outcome: nameOf(outcome, secrets),
+        outcome: logOutcome(outcome),
         totalMs,
         firstTextMs: firstTextMs ?? null,
         firstToolMs: firstToolMs ?? null,

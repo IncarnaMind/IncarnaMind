@@ -30,6 +30,14 @@ import type { AnalysisReady, AnalysisReply } from "../shared/analysisWindow";
  */
 export const ANALYSIS_START_WAIT_MS = 45_000;
 
+/**
+ * Upper bound before a start or job-take that never answers is treated as wedged and cleaned up
+ * (5 min = 300 s). Grounded in packaged macOS measurements (4–9 s idle cold start, up to 44 s
+ * starved start + 107 s spare/extra-package prep, 156–174 s worst passing Nightly runs, and
+ * `engineCheck.ts`'s 4 min retry bound) (#4213).
+ */
+export const ANALYSIS_STUCK_START_MS = 5 * 60_000;
+
 export type AnalysisWaitOutcome =
   | { kind: "reply"; reply: AnalysisReply }
   | { kind: "timed-out" }
@@ -57,8 +65,9 @@ export type AnalysisAcquireResult<T> =
 
 export interface AnalysisStartCoordinatorOptions<T> {
   start(): AnalysisStartHandle<T>;
-  log: Pick<Logger, "info">;
+  log: Pick<Logger, "info" | "error">;
   waitLimitMs?: number;
+  stuckStartMs?: number;
   /** Called once when a started handle finishes booting cleanly (e.g. to arm idle cleanup). */
   onReady?(handle: AnalysisStartHandle<T>): void;
   clock?: () => number;
@@ -80,20 +89,54 @@ export function createAnalysisStartCoordinator<T>(
   options: AnalysisStartCoordinatorOptions<T>,
 ): AnalysisStartCoordinator<T> {
   const waitLimitMs = options.waitLimitMs ?? ANALYSIS_START_WAIT_MS;
+  const stuckStartMs = options.stuckStartMs ?? ANALYSIS_STUCK_START_MS;
   const clock = options.clock ?? (() => performance.now());
   const setTimer = options.setTimer ?? setTimeout;
   const clearTimer = options.clearTimer ?? clearTimeout;
 
-  let current: { handle: AnalysisStartHandle<T>; startedAt: number } | null = null;
+  type StartEntry = {
+    handle: AnalysisStartHandle<T>;
+    startedAt: number;
+    stuckTimer: ReturnType<typeof setTimeout> | undefined;
+    stuckWaiters: Set<(message: string) => void>;
+    stuck: boolean;
+  };
+  let current: StartEntry | null = null;
   let closed = false;
   const onCloseWaiters = new Set<() => void>();
 
+  const clearStuckTimer = (entry: StartEntry | null) => {
+    if (entry?.stuckTimer !== undefined) {
+      clearTimer(entry.stuckTimer);
+      entry.stuckTimer = undefined;
+    }
+  };
+
   const beginStart = () => {
     const handle = options.start();
-    const entry = { handle, startedAt: clock() };
+    const entry: StartEntry = {
+      handle,
+      startedAt: clock(),
+      stuckTimer: undefined,
+      stuckWaiters: new Set(),
+      stuck: false,
+    };
+    entry.stuckTimer = setTimer(() => {
+      entry.stuckTimer = undefined;
+      if (closed || current !== entry || entry.handle.isReady) return;
+      entry.stuck = true;
+      current = null;
+      const elapsedMs = Math.max(0, Math.round(clock() - entry.startedAt));
+      const message = "Python didn't start in time.";
+      options.log.error("analysis.startFailed", { message, elapsedMs, limitMs: stuckStartMs });
+      for (const fail of [...entry.stuckWaiters]) fail(message);
+      entry.stuckWaiters.clear();
+      handle.close("closed");
+    }, stuckStartMs);
     current = entry;
     void handle.ready.then((state) => {
-      if (closed || current !== entry) return;
+      clearStuckTimer(entry);
+      if (closed || current !== entry || entry.stuck) return;
       if (state.ok) {
         options.onReady?.(handle);
       } else {
@@ -120,10 +163,12 @@ export function createAnalysisStartCoordinator<T>(
           clearTimer(timer);
           signal.removeEventListener("abort", onAbort);
           onCloseWaiters.delete(onClose);
+          entry.stuckWaiters.delete(onStuck);
           resolve(result);
         };
         const onAbort = () => finish({ kind: "stopped" });
         const onClose = () => finish({ kind: "stopped" });
+        const onStuck = (message: string) => finish({ kind: "failed", message });
         const timer = setTimer(() => {
           const elapsedMs = Math.max(0, Math.round(clock() - entry.startedAt));
           options.log.info("analysis.stillStarting", { waitLimitMs, elapsedMs });
@@ -131,9 +176,12 @@ export function createAnalysisStartCoordinator<T>(
         }, waitLimitMs);
         signal.addEventListener("abort", onAbort, { once: true });
         onCloseWaiters.add(onClose);
+        entry.stuckWaiters.add(onStuck);
         void entry.handle.ready.then((state) => {
           if (closed) {
             finish({ kind: "stopped" });
+          } else if (entry.stuck) {
+            finish({ kind: "failed", message: "Python didn't start in time." });
           } else if (state.ok) {
             finish({ kind: "ready", sandbox: entry.handle.value, handle: entry.handle });
           } else {
@@ -145,13 +193,15 @@ export function createAnalysisStartCoordinator<T>(
 
     replace(handle, again) {
       if (current?.handle !== handle) return;
+      clearStuckTimer(current);
       current = null;
       handle.close("closed");
       if (again && !closed) beginStart();
     },
 
     closeIfIdle() {
-      if (!current || !current.handle.isReady) return;
+      if (!current?.handle.isReady) return;
+      clearStuckTimer(current);
       const handle = current.handle;
       current = null;
       handle.close("closed");
@@ -163,6 +213,7 @@ export function createAnalysisStartCoordinator<T>(
       for (const wake of [...onCloseWaiters]) wake();
       onCloseWaiters.clear();
       const active = current;
+      clearStuckTimer(active);
       current = null;
       active?.handle.close("closed");
     },

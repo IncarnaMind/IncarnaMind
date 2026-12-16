@@ -1,19 +1,32 @@
 import { AGENT_TOOLS, type NoteAction, type NoteStep } from "../core/api";
 import { NOTE_SESSION_SERVER } from "./agentSocket";
 
-const SESSION_SERVERS: ReadonlySet<string> = new Set([NOTE_SESSION_SERVER, "incarnamind-note"]);
-const STANDING_SERVER = "incarnamind";
+const OWN_SERVERS: ReadonlySet<string> = new Set([
+  NOTE_SESSION_SERVER,
+  "incarnamind-note",
+  "incarnamind",
+]);
+const MCP_CONTAINERS: ReadonlySet<string> = new Set([
+  "mcp",
+  "mcps",
+  "mcp-tools",
+  "mcp_tools",
+  "mcp-servers",
+  "mcp_servers",
+]);
 const OWN_TOOL_NAMES: ReadonlySet<string> = new Set<string>(AGENT_TOOLS);
-const SCHEMA_EXTENSIONS = /\.(?:schema\.json|json|md|txt|ya?ml)$/i;
-const FLAT_TOOL_FILE =
-  /^(?:mcp_+)?(?:incarnamind_note|incarnamind-note|incarnamind)(?:__|_|-)([a-z][a-z0-9_]*)$/;
+const SCHEMA_JSON_EXT = /\.(?:schema\.json|json)$/i;
+const FLAT_MCP_TOOL_FILE =
+  /^(?:mcp__)?(?:incarnamind_note|incarnamind-note|incarnamind)__([a-z][a-z0-9_]*)$/;
 
 /**
- * Whether an AI program's own file-read targets a description/schema file for one of IncarnaMind's
- * own MCP Tools (e.g. `.../mcp/incarnamind_note/report_check.json`) (#4213).
+ * Whether an AI program's own file-read targets a description/schema JSON file for one of
+ * IncarnaMind's own MCP Tools (e.g. `.../mcp/incarnamind_note/report_check.json` or
+ * `.../mcps/incarnamind/tools/search.json`) (#4213).
  *
- * Requires both our MCP server name and a known IncarnaMind Tool name in the path so a User's own
- * file that merely shares a Tool name (e.g. `report_check.json` in a Linked folder) stays shown.
+ * Requires an MCP schema container segment (`mcp`, `mcps`, `mcp-tools`, `mcp-servers`), our MCP
+ * server name, and a known IncarnaMind Tool JSON file name so a User's own file — even inside a
+ * folder named `incarnamind` or sharing a Tool name — stays shown.
  */
 export function isOwnToolDescriptionRead(action: NoteAction): boolean {
   if (action.kind !== "read") return false;
@@ -21,15 +34,45 @@ export function isOwnToolDescriptionRead(action: NoteAction): boolean {
   if (cleaned === "") return false;
   const segments = cleaned.split(/[/\\]+/).filter((part) => part !== "");
   const fileName = segments.at(-1);
-  if (!fileName) return false;
-  const stem = fileName.replace(SCHEMA_EXTENSIONS, "");
+  if (!fileName || !SCHEMA_JSON_EXT.test(fileName)) return false;
+  const stem = fileName.replace(SCHEMA_JSON_EXT, "");
+  const parents = segments.slice(0, -1).map((segment) => segment.toLowerCase());
+  const parent = parents.at(-1);
+  const grandParent = parents.at(-2);
+  const greatGrandParent = parents.at(-3);
+
   if (OWN_TOOL_NAMES.has(stem)) {
-    const parents = segments.slice(0, -1);
-    if (parents.at(-1) === STANDING_SERVER) return true;
-    return parents.some((segment) => SESSION_SERVERS.has(segment));
+    // .../<mcp-dir>/<server>/<tool>.json
+    if (
+      parent !== undefined &&
+      grandParent !== undefined &&
+      OWN_SERVERS.has(parent) &&
+      MCP_CONTAINERS.has(grandParent)
+    ) {
+      return true;
+    }
+    // .../<mcp-dir>/<server>/tools/<tool>.json
+    if (
+      parent === "tools" &&
+      grandParent !== undefined &&
+      greatGrandParent !== undefined &&
+      OWN_SERVERS.has(grandParent) &&
+      MCP_CONTAINERS.has(greatGrandParent)
+    ) {
+      return true;
+    }
+    return false;
   }
-  const flat = FLAT_TOOL_FILE.exec(stem);
-  return flat?.[1] !== undefined && OWN_TOOL_NAMES.has(flat[1]);
+
+  // .../<mcp-dir>/mcp__<server>__<tool>.json or .../<mcp-dir>/<server>__<tool>.json
+  const flat = FLAT_MCP_TOOL_FILE.exec(stem);
+  if (flat?.[1] !== undefined && OWN_TOOL_NAMES.has(flat[1])) {
+    return (
+      (parent !== undefined && MCP_CONTAINERS.has(parent)) ||
+      (parent === "tools" && grandParent !== undefined && MCP_CONTAINERS.has(grandParent))
+    );
+  }
+  return false;
 }
 
 /** Whether a conversation step is a hidden read of one of IncarnaMind's own Tool files (#4213). */
