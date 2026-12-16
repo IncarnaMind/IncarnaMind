@@ -15,7 +15,7 @@ const MCP_CONTAINERS: ReadonlySet<string> = new Set([
   "mcp_servers",
 ]);
 const OWN_TOOL_NAMES: ReadonlySet<string> = new Set<string>(AGENT_TOOLS);
-const SCHEMA_JSON_EXT = /\.(?:schema\.json|json)$/i;
+const SCHEMA_JSON_EXT = /\.(?:schema\.json|json)$/;
 const FLAT_MCP_TOOL_FILE =
   /^(?:mcp__)?(?:incarnamind_note|incarnamind-note|incarnamind)__([a-z][a-z0-9_]*)$/;
 
@@ -36,7 +36,9 @@ export function isOwnToolDescriptionRead(action: NoteAction): boolean {
   const fileName = segments.at(-1);
   if (!fileName || !SCHEMA_JSON_EXT.test(fileName)) return false;
   const stem = fileName.replace(SCHEMA_JSON_EXT, "");
-  const parents = segments.slice(0, -1).map((segment) => segment.toLowerCase());
+  // Match parent segments and extensions case-sensitively: programs write lowercase MCP dirs and
+  // server names, so a User's own `MCP/IncarnaMind/search.json` stays visible (#4213).
+  const parents = segments.slice(0, -1);
   const parent = parents.at(-1);
   const grandParent = parents.at(-2);
   const greatGrandParent = parents.at(-3);

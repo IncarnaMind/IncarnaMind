@@ -103,7 +103,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       mindId: string,
       scope?: SearchScope,
       stillAllowed?: () => boolean,
-    ): Promise<{ libraryDir: string } | null> {
+    ): Promise<{ libraryDir: string; documentCount: number } | null> {
       const generation = asked(conversationId, pairingId, mindId);
       return queueLayout(conversationId, () =>
         layOut({

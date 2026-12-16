@@ -73,6 +73,7 @@ import {
 import { answeringModel } from "../helpers/answerJudging";
 import { checkingModel, type Plan } from "../helpers/checks";
 import { answerJudged, shownPassages } from "../helpers/citations";
+import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { parseCsv, recordRows } from "../helpers/csv";
 import { addAndProcess, linkAndProcess, writeSourceFile } from "../helpers/documents";
@@ -6407,359 +6408,401 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     }
   });
 
-  // protects=an IncarnaMind-started conversation's reported explanation is gated on the Document ids it read or was handed through our Tools in that session (ids only, no hashes) rather than its whole reach: unread walled Documents never withhold an Open-A reason, read walled/out-of-reach Documents withhold the reason (Contradicted -> visible quote only), older/unknown-session marks take the safe side, and fixed no-reading lines (too-long) stay shown to every reader (#4050); fails_when=a conversation's session-read Document leaks, unread walled Documents falsely withhold, hashes are stored in checkRead, or too-long is blanked under a wall.
-  test("gates a conversation AI's reported explanation on session-read Document ids (not whole reach) and keeps fixed no-reading lines (#4050)", async () => {
-    const { printed, printer } = fakePrinter();
-    const quoteA = "Port A logged 412 sailings in spring.";
-    const sOpenOnly = "Port A logged 450 sailings in spring.";
-    const sContra = "Port A logged 500 sailings in spring.";
-    const sOver = "Port A doubled its spring sailings.";
-    const sOldOutside = "Port A tripled its spring sailings.";
-    const sTooLong = "Port A logged an overly long sentence that could not be checked.";
-    const openOnlyReason = "Open A alone puts spring sailings at 412, not 450.";
-    let createdMindId = "";
-    let passageIdA = "";
-    let folderAId = "";
-    let folderBId = "";
+  // protects=an IncarnaMind-started conversation's reported explanation is gated on the Document ids it read or was handed through our Tools in that session (ids only, no hashes) rather than its whole reach: unread walled Documents never withhold an Open-A reason, read walled/out-of-reach Documents withhold the reason (Contradicted -> visible quote only), older/unknown-session marks take the safe side, and fixed no-reading lines (too-long) stay shown to every reader (#4050, #4392); fails_when=a conversation's session-read Document leaks, unread walled Documents falsely withhold, hashes are stored in checkRead, or too-long is blanked under a wall.
+  test.each([false, true])(
+    "gates a conversation AI's reported explanation on session-read Document ids (not whole reach) and keeps fixed no-reading lines (#4050, conversation files %s)",
+    async (convFiles) => {
+      const { printed, printer } = fakePrinter();
+      const quoteA = "Port A logged 412 sailings in spring.";
+      const sOpenOnly = "Port A logged 450 sailings in spring.";
+      const sContra = "Port A logged 500 sailings in spring.";
+      const sOver = "Port A doubled its spring sailings.";
+      const sOldOutside = "Port A tripled its spring sailings.";
+      const sTooLong = "Port A logged an overly long sentence that could not be checked.";
+      const openOnlyReason = "Open A alone puts spring sailings at 412, not 450.";
+      let createdMindId = "";
+      let passageIdA = "";
+      let folderAId = "";
+      let folderBId = "";
 
-    const ownAi: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      purge: async () => true,
-      choosesModes: (client) => client === "claude-code",
-      async run(request) {
-        request.started?.();
-        const convAgent = await connectLegacyAgent(request.server);
-        try {
-          const created = (await convAgent.callTool({
-            name: "create_mind",
-            arguments: {
-              title: "Outside AI session-read wall",
-              folderId: folderAId,
-              markdown: `${sOpenOnly}\n\n${sContra}\n\n${sOver}`,
-            },
-          })) as { structuredContent?: { mindId?: string } };
-          createdMindId = created.structuredContent?.mindId ?? "";
-          if (!createdMindId) throw new Error("Expected mindId");
+      const ownAi: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        purge: async () => true,
+        choosesModes: (client) => client === "claude-code",
+        async run(request) {
+          request.started?.();
+          const folder = filesFolderOf(request);
+          const convAgent = await connectLegacyAgent(request.server);
+          try {
+            const created = (await convAgent.callTool({
+              name: "create_mind",
+              arguments: {
+                title: "Outside AI session-read wall",
+                folderId: folderAId,
+                markdown: `${sOpenOnly}\n\n${sContra}\n\n${sOver}`,
+              },
+            })) as { structuredContent?: { mindId?: string } };
+            createdMindId = created.structuredContent?.mindId ?? "";
+            if (!createdMindId) throw new Error("Expected mindId");
 
-          // Step A: Conversation searches ONLY Open A (never reads Ledger B) and reports sOpenOnly.
-          const taskRes1 = (await convAgent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: createdMindId },
-          })) as {
-            isError?: boolean;
-            structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
-          };
-          expect(taskRes1.isError ?? false).toBe(false);
-          const task1 = taskRes1.structuredContent?.task;
-          const sents1 = taskRes1.structuredContent?.sentences ?? [];
-          const nOpenOnly = sents1.find((s) => s.text === sOpenOnly)?.n;
-          if (!task1 || !nOpenOnly) throw new Error("Expected task1 and nOpenOnly");
+            // Step A: Conversation reads ONLY Open A (never reads Ledger B) and reports sOpenOnly.
+            const taskRes1 = (await convAgent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: createdMindId },
+            })) as {
+              isError?: boolean;
+              structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
+            };
+            expect(taskRes1.isError ?? false).toBe(false);
+            const task1 = taskRes1.structuredContent?.task;
+            const sents1 = taskRes1.structuredContent?.sentences ?? [];
+            const nOpenOnly = sents1.find((s) => s.text === sOpenOnly)?.n;
+            if (!task1 || !nOpenOnly) throw new Error("Expected task1 and nOpenOnly");
 
-          const searchA = (await convAgent.callTool({
-            name: "search",
-            arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
-          })) as { structuredContent?: { passages?: { passageId?: string }[] } };
-          passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
-          if (!passageIdA) throw new Error("Expected passageId for Open A");
-          const citeRes = (await convAgent.callTool({
-            name: "cite",
-            arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
-          })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
-          const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
-          if (!citeTokenA) throw new Error("Expected cite token for Open A");
+            let citeA: string | { file: string; quote: string };
+            if (folder) {
+              const foundA = await fileCitation(folder, quoteA);
+              if (!foundA) throw new Error("Expected laid-out Open A file");
+              request.progress?.({
+                kind: "own",
+                id: "read-open-a",
+                action: { kind: "read", value: foundA.file, inFolder: true },
+                state: "done",
+              });
+              citeA = foundA;
+            } else {
+              const searchA = (await convAgent.callTool({
+                name: "search",
+                arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
+              })) as { structuredContent?: { passages?: { passageId?: string }[] } };
+              passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
+              if (!passageIdA) throw new Error("Expected passageId for Open A");
+              const citeRes = (await convAgent.callTool({
+                name: "cite",
+                arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
+              })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
+              const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
+              if (!citeTokenA) throw new Error("Expected cite token for Open A");
+              citeA = citeTokenA;
+            }
 
-          const report1 = (await convAgent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: createdMindId,
-              task: task1,
-              results: [
-                {
-                  n: nOpenOnly,
-                  verdict: "contradicted",
-                  cites: [citeTokenA],
-                  explanation: openOnlyReason,
-                },
-              ],
-            },
-          })) as { isError?: boolean; structuredContent?: { marked?: number } };
-          expect(report1.isError ?? false).toBe(false);
-          expect(report1.structuredContent?.marked).toBe(1);
+            const report1 = (await convAgent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: createdMindId,
+                task: task1,
+                results: [
+                  {
+                    n: nOpenOnly,
+                    verdict: "contradicted",
+                    cites: [citeA],
+                    explanation: openOnlyReason,
+                  },
+                ],
+              },
+            })) as { isError?: boolean; structuredContent?: { marked?: number } };
+            expect(report1.isError ?? false).toBe(false);
+            expect(report1.structuredContent?.marked).toBe(1);
 
-          // Step B: Now the conversation ALSO reads Ledger B in this session, then reports sContra
-          // & sOver citing ONLY Open A while smuggling Ledger B's 991 into its explanations.
-          await convAgent.callTool({
-            name: "search",
-            arguments: { query: "Private harbour logged 991 sailings", folderIds: [folderBId] },
-          });
-          const taskRes2 = (await convAgent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: createdMindId },
-          })) as {
-            isError?: boolean;
-            structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
-          };
-          const task2 = taskRes2.structuredContent?.task;
-          const sents2 = taskRes2.structuredContent?.sentences ?? [];
-          const nContra = sents2.find((s) => s.text === sContra)?.n;
-          const nOver = sents2.find((s) => s.text === sOver)?.n;
-          if (!task2 || !nContra || !nOver) throw new Error("Expected task2 and sentence numbers");
+            // Step B: Now the conversation ALSO reads Ledger B in this session, then reports sContra
+            // & sOver citing ONLY Open A while smuggling Ledger B's 991 into its explanations.
+            if (folder) {
+              const foundB = await fileCitation(
+                folder,
+                "Private harbour logged 991 sailings in spring.",
+              );
+              if (!foundB) throw new Error("Expected laid-out Ledger B file");
+              request.progress?.({
+                kind: "own",
+                id: "read-ledger-b",
+                action: { kind: "read", value: foundB.file, inFolder: true },
+                state: "done",
+              });
+            } else {
+              await convAgent.callTool({
+                name: "search",
+                arguments: { query: "Private harbour logged 991 sailings", folderIds: [folderBId] },
+              });
+            }
+            const taskRes2 = (await convAgent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: createdMindId },
+            })) as {
+              isError?: boolean;
+              structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
+            };
+            const task2 = taskRes2.structuredContent?.task;
+            const sents2 = taskRes2.structuredContent?.sentences ?? [];
+            const nContra = sents2.find((s) => s.text === sContra)?.n;
+            const nOver = sents2.find((s) => s.text === sOver)?.n;
+            if (!task2 || !nContra || !nOver)
+              throw new Error("Expected task2 and sentence numbers");
 
-          const report2 = (await convAgent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: createdMindId,
-              task: task2,
-              results: [
-                {
-                  n: nContra,
-                  verdict: "contradicted",
-                  cites: [citeTokenA],
-                  explanation: "Open A says 412 sailings while Ledger B says 991 sailings.",
-                },
-                {
-                  n: nOver,
-                  verdict: "overstated",
-                  cites: [citeTokenA],
-                  explanation: "Ledger B puts spring sailings at 991, not doubled.",
-                },
-              ],
-            },
-          })) as { isError?: boolean; structuredContent?: { marked?: number } };
-          expect(report2.isError ?? false).toBe(false);
-          expect(report2.structuredContent?.marked).toBe(2);
-          return { kind: "finished", reply: "Checked." };
-        } finally {
-          await convAgent.close();
-        }
-      },
-    };
-
-    const { core } = await startAgentsCore(checkingModel({}), { printer, ownAi });
-    const out = await createTempDataFolder();
-    await core.setOutputLocation(out);
-    const sources = await createTempDataFolder();
-    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
-    const fileB = await writeSourceFile(
-      sources,
-      "Ledger B.md",
-      "# Ledger B\n\nPrivate harbour logged 991 sailings in spring.",
-    );
-    const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
-    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
-
-    const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
-    const folderB = await core.createLibraryGroup({ name: "Folder B", description: "" });
-    folderAId = folderA.id;
-    folderBId = folderB.id;
-    await core.assignDocumentGroup(openA.id, folderA.id);
-    await core.assignDocumentGroup(ledgerB.id, folderB.id);
-    await core.setAgentsEnabled(true);
-
-    // Wide Agent reaches BOTH Folder A and Folder B.
-    const pair1 = await core.connectAgent({
-      name: "Wide Agent",
-      client: "claude-code",
-      folderIds: [folderA.id, folderB.id],
-      propose: true,
-    });
-    const hostMind = await core.createMind({ title: "Host", folderId: folderA.id });
-    const turns: NoteTurnEvent[] = [];
-    core.on("agents.noteTurn", (turn) => turns.push(turn));
-    await core.askInNote({ mindId: hostMind.id, words: "Write and check the note." });
-    await expect
-      .poll(() => turns.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
-      .toBe("landed");
-
-    const mindId = createdMindId;
-    if (!mindId) throw new Error("Expected created mindId");
-    const wideAgent = await connectLegacyAgent(pair1.launch);
-    try {
-      // Verify MIND_CHECK_READ_FIELD stores Document ids ONLY (zero content hashes) and
-      // report1 recorded ONLY Open A (not unread Ledger B), while report2 recorded Open A + Ledger B.
-      const client = await connectToMind(core, mindId);
-      const existingMarks = markedSentences(client.blocks);
-      const mark1 = existingMarks.find((m) => m.check.text === sOpenOnly);
-      const mark2 = existingMarks.find((m) => m.check.text === sContra);
-      expect(checkReadOf(client.doc, mark1?.check.request ?? "")).toEqual([openA.id]);
-      expect(checkReadOf(client.doc, mark2?.check.request ?? "")).toEqual(
-        [openA.id, ledgerB.id].sort(),
-      );
-      const rawReadMap = JSON.stringify(client.doc.getMap(MIND_CHECK_READ_FIELD).toJSON());
-      expect(rawReadMap).not.toContain(openA.contentHash);
-      expect(rawReadMap).not.toContain(ledgerB.contentHash);
-
-      // Append (a) an older outside mark with NO stored checkRead entry (safe side) and
-      // (b) a fixed no-reading `too-long` outside mark (must show to every reader).
-      const oldOutsideExplanation = "OLDER-OUTSIDE-EXPLANATION-666 from unrecorded session.";
-      client.doc.transact(() => {
-        const addOutsideMark = (sentence: string, attrs: ClaimCheckAttributes) => {
-          const p = new Y.XmlElement("paragraph");
-          p.setAttribute("id", randomUUID());
-          const t = new Y.XmlText(sentence);
-          t.format(0, sentence.length, { claimCheck: attrs });
-          p.insert(0, [t]);
-          client.blocks.insert(client.blocks.length, [p]);
-        };
-        addOutsideMark(sOldOutside, {
-          id: randomUUID(),
-          request: randomUUID(),
-          action: "check-against-documents",
-          state: "unsupported",
-          reason: null,
-          detail: null,
-          providerId: null,
-          modelId: "Legacy Agent",
-          text: sOldOutside,
-          evidence: null,
-          says: null,
-          unsupported: {
-            word: "overstated",
-            reason: oldOutsideExplanation,
-            covered: null,
-            uncovered: null,
-            quoted: {
-              passageId: passageIdA,
-              documentId: openA.id,
-              documentName: openA.name,
-              contentHash: openA.contentHash,
-              pageFrom: 1,
-              pageTo: 1,
-              location: null,
-              quote: quoteA,
-              check: "found",
-              checkReason: null,
-            },
-          },
-          calculation: null,
-          citedCaseUnchecked: false,
-          citedCaseFound: false,
-          scope: { folderId: folderA.id, widened: false },
-          versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
-          excluded: [],
-          checkedAt: CHECKED,
-          outside: true,
-        });
-        addOutsideMark(sTooLong, {
-          id: randomUUID(),
-          request: randomUUID(),
-          action: "check-against-documents",
-          state: "not-checked",
-          reason: "too-long",
-          detail: null,
-          providerId: null,
-          modelId: "Wide Agent",
-          text: sTooLong,
-          evidence: null,
-          says: null,
-          unsupported: null,
-          calculation: null,
-          citedCaseUnchecked: false,
-          citedCaseFound: false,
-          scope: { folderId: folderA.id, widened: false },
-          versions: [],
-          excluded: [],
-          checkedAt: CHECKED,
-          outside: true,
-        });
-      });
-      await client.settled();
-
-      const readAll = async () => {
-        const saved = await core.saveCheckRecord(mindId);
-        if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
-        const csvText = readFileSync(
-          join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
-          "utf8",
-        );
-        const rows = recordRows(csvText);
-        const htmlText = printed.at(-1)?.body ?? "";
-        const cm = (await wideAgent.callTool({
-          name: "check_mind",
-          arguments: { mindId },
-        })) as {
-          isError?: boolean;
-          structuredContent?: { claims?: { sentence: string; says: string | null }[] };
-        };
-        expect(cm.isError ?? false).toBe(false);
-        return {
-          csvText: csvReaderFields(csvText),
-          rows,
-          htmlText: htmlReaderFields(htmlText),
-          cm: cm.structuredContent,
-          cmJson: checkMindReaderFields(cm.structuredContent),
-        };
+            const report2 = (await convAgent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: createdMindId,
+                task: task2,
+                results: [
+                  {
+                    n: nContra,
+                    verdict: "contradicted",
+                    cites: [citeA],
+                    explanation: "Open A says 412 sailings while Ledger B says 991 sailings.",
+                  },
+                  {
+                    n: nOver,
+                    verdict: "overstated",
+                    cites: [citeA],
+                    explanation: "Ledger B puts spring sailings at 991, not doubled.",
+                  },
+                ],
+              },
+            })) as { isError?: boolean; structuredContent?: { marked?: number } };
+            expect(report2.isError ?? false).toBe(false);
+            expect(report2.structuredContent?.marked).toBe(2);
+            return { kind: "finished", reply: "Checked." };
+          } finally {
+            await convAgent.close();
+          }
+        },
       };
 
-      // 1. Before any wall or narrowing: User and Wide Agent see everything (including 991, older mark, too-long).
-      const beforeWall = await readAll();
-      expect(beforeWall.csvText).toContain(openOnlyReason);
-      expect(beforeWall.csvText).toContain("991");
-      expect(beforeWall.csvText).toContain(oldOutsideExplanation);
-      expect(beforeWall.csvText).toContain("Too long to check in one piece.");
-      expect(beforeWall.cmJson).toContain("991");
-      expect(beforeWall.cmJson).toContain(oldOutsideExplanation);
-
-      // 2. Narrow agent to Folder A only: check_mind KEEPS sOpenOnly's reason (never read Ledger B!)
-      //    while withholding sContra/sOver's 991 and the older outside explanation; too-long stays shown.
-      await core.updateAgent(pair1.pairing.id, { folderIds: [folderA.id] });
-      const afterNarrow = await readAll();
-      expect(afterNarrow.csvText).toContain("991");
-      expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sOpenOnly)?.says).toBe(
-        openOnlyReason,
-      );
-      for (const secret of ["991", "Ledger B", oldOutsideExplanation]) {
-        expect(afterNarrow.cmJson).not.toContain(secret);
-      }
-      expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sContra)?.says).toBe(quoteA);
-      expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sOver)?.says).toBeNull();
-      expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sOldOutside)?.says).toBeNull();
-
-      // 3. Create walled Folder and move Ledger B into it:
-      //    sOpenOnly STILL shows its full reason (never read Ledger B!), too-long STILL shows its
-      //    fixed line, while sContra (visible quote only), sOver, and sOldOutside ALL withhold 991 & old text.
-      const walledFolder = await core.createLibraryGroup({
-        name: "Private Folder",
-        description: "",
-        keepInside: true,
+      const { core } = await startAgentsCore(checkingModel({}), {
+        printer,
+        ...(await ownAiWithFiles(ownAi, convFiles)),
       });
-      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
-      const afterWall = await readAll();
-      for (const secret of ["991", "Ledger B", oldOutsideExplanation]) {
-        expect(afterWall.csvText).not.toContain(secret);
-        expect(afterWall.htmlText).not.toContain(secret);
-        expect(afterWall.cmJson).not.toContain(secret);
+      const out = await createTempDataFolder();
+      await core.setOutputLocation(out);
+      const sources = await createTempDataFolder();
+      const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+      const fileB = await writeSourceFile(
+        sources,
+        "Ledger B.md",
+        "# Ledger B\n\nPrivate harbour logged 991 sailings in spring.",
+      );
+      const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
+      if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+
+      const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
+      const folderB = await core.createLibraryGroup({ name: "Folder B", description: "" });
+      folderAId = folderA.id;
+      folderBId = folderB.id;
+      await core.assignDocumentGroup(openA.id, folderA.id);
+      await core.assignDocumentGroup(ledgerB.id, folderB.id);
+      await core.setAgentsEnabled(true);
+
+      // Wide Agent reaches BOTH Folder A and Folder B.
+      const pair1 = await core.connectAgent({
+        name: "Wide Agent",
+        client: "claude-code",
+        folderIds: [folderA.id, folderB.id],
+        propose: true,
+      });
+      const hostMind = await core.createMind({ title: "Host", folderId: folderA.id });
+      const turns: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (turn) => turns.push(turn));
+      await core.askInNote({
+        mindId: hostMind.id,
+        words: "Write and check the note.",
+        scope: { folderIds: [folderA.id, folderB.id], documentIds: [], tagIds: [] },
+      });
+      await expect
+        .poll(() => turns.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
+        .toBe("landed");
+
+      const mindId = createdMindId;
+      if (!mindId) throw new Error("Expected created mindId");
+      const wideAgent = await connectLegacyAgent(pair1.launch);
+      try {
+        // Verify MIND_CHECK_READ_FIELD stores Document ids ONLY (zero content hashes) and
+        // report1 recorded ONLY Open A (not unread Ledger B), while report2 recorded Open A + Ledger B.
+        const client = await connectToMind(core, mindId);
+        const existingMarks = markedSentences(client.blocks);
+        const mark1 = existingMarks.find((m) => m.check.text === sOpenOnly);
+        const mark2 = existingMarks.find((m) => m.check.text === sContra);
+        expect(checkReadOf(client.doc, mark1?.check.request ?? "")).toEqual([openA.id]);
+        expect(checkReadOf(client.doc, mark2?.check.request ?? "")).toEqual(
+          [openA.id, ledgerB.id].sort(),
+        );
+        const rawReadMap = JSON.stringify(client.doc.getMap(MIND_CHECK_READ_FIELD).toJSON());
+        expect(rawReadMap).not.toContain(openA.contentHash);
+        expect(rawReadMap).not.toContain(ledgerB.contentHash);
+
+        // Append (a) an older outside mark with NO stored checkRead entry (safe side) and
+        // (b) a fixed no-reading `too-long` outside mark (must show to every reader).
+        const oldOutsideExplanation = "OLDER-OUTSIDE-EXPLANATION-666 from unrecorded session.";
+        client.doc.transact(() => {
+          const addOutsideMark = (sentence: string, attrs: ClaimCheckAttributes) => {
+            const p = new Y.XmlElement("paragraph");
+            p.setAttribute("id", randomUUID());
+            const t = new Y.XmlText(sentence);
+            t.format(0, sentence.length, { claimCheck: attrs });
+            p.insert(0, [t]);
+            client.blocks.insert(client.blocks.length, [p]);
+          };
+          addOutsideMark(sOldOutside, {
+            id: randomUUID(),
+            request: randomUUID(),
+            action: "check-against-documents",
+            state: "unsupported",
+            reason: null,
+            detail: null,
+            providerId: null,
+            modelId: "Legacy Agent",
+            text: sOldOutside,
+            evidence: null,
+            says: null,
+            unsupported: {
+              word: "overstated",
+              reason: oldOutsideExplanation,
+              covered: null,
+              uncovered: null,
+              quoted: {
+                passageId: passageIdA,
+                documentId: openA.id,
+                documentName: openA.name,
+                contentHash: openA.contentHash,
+                pageFrom: 1,
+                pageTo: 1,
+                location: null,
+                quote: quoteA,
+                check: "found",
+                checkReason: null,
+              },
+            },
+            calculation: null,
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+            scope: { folderId: folderA.id, widened: false },
+            versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+            excluded: [],
+            checkedAt: CHECKED,
+            outside: true,
+          });
+          addOutsideMark(sTooLong, {
+            id: randomUUID(),
+            request: randomUUID(),
+            action: "check-against-documents",
+            state: "not-checked",
+            reason: "too-long",
+            detail: null,
+            providerId: null,
+            modelId: "Wide Agent",
+            text: sTooLong,
+            evidence: null,
+            says: null,
+            unsupported: null,
+            calculation: null,
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+            scope: { folderId: folderA.id, widened: false },
+            versions: [],
+            excluded: [],
+            checkedAt: CHECKED,
+            outside: true,
+          });
+        });
+        await client.settled();
+
+        const readAll = async () => {
+          const saved = await core.saveCheckRecord(mindId);
+          if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+          const csvText = readFileSync(
+            join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+            "utf8",
+          );
+          const rows = recordRows(csvText);
+          const htmlText = printed.at(-1)?.body ?? "";
+          const cm = (await wideAgent.callTool({
+            name: "check_mind",
+            arguments: { mindId },
+          })) as {
+            isError?: boolean;
+            structuredContent?: { claims?: { sentence: string; says: string | null }[] };
+          };
+          expect(cm.isError ?? false).toBe(false);
+          return {
+            csvText: csvReaderFields(csvText),
+            rows,
+            htmlText: htmlReaderFields(htmlText),
+            cm: cm.structuredContent,
+            cmJson: checkMindReaderFields(cm.structuredContent),
+          };
+        };
+
+        // 1. Before any wall or narrowing: User and Wide Agent see everything (including 991, older mark, too-long).
+        const beforeWall = await readAll();
+        expect(beforeWall.csvText).toContain(openOnlyReason);
+        expect(beforeWall.csvText).toContain("991");
+        expect(beforeWall.csvText).toContain(oldOutsideExplanation);
+        expect(beforeWall.csvText).toContain("Too long to check in one piece.");
+        expect(beforeWall.cmJson).toContain("991");
+        expect(beforeWall.cmJson).toContain(oldOutsideExplanation);
+
+        // 2. Narrow agent to Folder A only: check_mind KEEPS sOpenOnly's reason (never read Ledger B!)
+        //    while withholding sContra/sOver's 991 and the older outside explanation; too-long stays shown.
+        await core.updateAgent(pair1.pairing.id, { folderIds: [folderA.id] });
+        const afterNarrow = await readAll();
+        expect(afterNarrow.csvText).toContain("991");
+        expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sOpenOnly)?.says).toBe(
+          openOnlyReason,
+        );
+        for (const secret of ["991", "Ledger B", oldOutsideExplanation]) {
+          expect(afterNarrow.cmJson).not.toContain(secret);
+        }
+        expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sContra)?.says).toBe(quoteA);
+        expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sOver)?.says).toBeNull();
+        expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sOldOutside)?.says).toBeNull();
+
+        // 3. Create walled Folder and move Ledger B into it:
+        //    sOpenOnly STILL shows its full reason (never read Ledger B!), too-long STILL shows its
+        //    fixed line, while sContra (visible quote only), sOver, and sOldOutside ALL withhold 991 & old text.
+        const walledFolder = await core.createLibraryGroup({
+          name: "Private Folder",
+          description: "",
+          keepInside: true,
+        });
+        await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+        const afterWall = await readAll();
+        for (const secret of ["991", "Ledger B", oldOutsideExplanation]) {
+          expect(afterWall.csvText).not.toContain(secret);
+          expect(afterWall.htmlText).not.toContain(secret);
+          expect(afterWall.cmJson).not.toContain(secret);
+        }
+        expect(
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOpenOnly)?.[
+            "What it says"
+          ],
+        ).toBe(openOnlyReason);
+        expect(
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sTooLong)?.[
+            "What it says"
+          ],
+        ).toBe("Too long to check in one piece.");
+        expect(
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.[
+            "What it says"
+          ],
+        ).toBe(quoteA);
+        expect(
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.[
+            "What it says"
+          ],
+        ).toBe("");
+        expect(
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOldOutside)?.[
+            "What it says"
+          ],
+        ).toBe("");
+        expect(afterWall.htmlText).toContain("Kept inside Private Folder");
+        expect(afterWall.cmJson).not.toContain("Private Folder");
+      } finally {
+        await wideAgent.close();
       }
-      expect(
-        afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOpenOnly)?.[
-          "What it says"
-        ],
-      ).toBe(openOnlyReason);
-      expect(
-        afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sTooLong)?.[
-          "What it says"
-        ],
-      ).toBe("Too long to check in one piece.");
-      expect(
-        afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.[
-          "What it says"
-        ],
-      ).toBe(quoteA);
-      expect(
-        afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"],
-      ).toBe("");
-      expect(
-        afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOldOutside)?.[
-          "What it says"
-        ],
-      ).toBe("");
-      expect(afterWall.htmlText).toContain("Kept inside Private Folder");
-      expect(afterWall.cmJson).not.toContain("Private Folder");
-    } finally {
-      await wideAgent.close();
-    }
-  });
+    },
+  );
 
   // protects=#4050 item 3: readRecord memoizes keptInside per Document id and computes readerSeesAllDocuments once per record, keeping 300 marks across 1,000 Documents with a walled Folder fast and bounded; fails_when=keptInside is called repeatedly per mark or readRecord slows past its bound.
   test("memoizes keptInside across 300 marks and 1,000 Documents within bound (#4050)", async () => {
@@ -7305,172 +7348,195 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(unknown).toBe(true);
   });
 
-  // protects=Rule 2 (#4050): read_deck records the deck in a conversation's session reads so walling the deck hides smuggled figures in CSV and PDF; fails_when=read_deck is omitted from session read tracking.
-  test("read_deck records the deck in a conversation's session reads so walling it hides smuggled figures (#4050)", async () => {
-    const { printed, printer } = fakePrinter();
-    const quoteA = "Port A logged 412 sailings in spring.";
-    const deckLine = "Private harbour logged 991 sailings in spring.";
-    const sContra = "Port A logged 500 sailings in spring.";
-    const sOver = "Port A doubled its spring sailings.";
-    let folderAId = "";
-    let deckId = "";
-    let createdMindId = "";
+  // protects=Rule 2 (#4050, #4392): read_deck records the deck in a conversation's session reads so walling the deck hides smuggled figures in CSV and PDF; fails_when=read_deck is omitted from session read tracking.
+  test.each([false, true])(
+    "read_deck records the deck in a conversation's session reads so walling it hides smuggled figures (#4050, conversation files %s)",
+    async (convFiles) => {
+      const { printed, printer } = fakePrinter();
+      const quoteA = "Port A logged 412 sailings in spring.";
+      const deckLine = "Private harbour logged 991 sailings in spring.";
+      const sContra = "Port A logged 500 sailings in spring.";
+      const sOver = "Port A doubled its spring sailings.";
+      let folderAId = "";
+      let deckId = "";
+      let createdMindId = "";
 
-    const ownAi: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      purge: async () => true,
-      choosesModes: (client) => client === "claude-code",
-      async run(request) {
-        request.started?.();
-        const convAgent = await connectLegacyAgent(request.server);
-        try {
-          const deckRes = (await convAgent.callTool({
-            name: "read_deck",
-            arguments: { documentId: deckId },
-          })) as { isError?: boolean; structuredContent?: Pick<ReadDeckResult, "slides"> };
-          expect(deckRes.isError ?? false).toBe(false);
-          expect(
-            deckRes.structuredContent?.slides[0]?.shapes.flatMap((shape) => shape.paragraphs ?? []),
-          ).toContain(deckLine);
+      const ownAi: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        purge: async () => true,
+        choosesModes: (client) => client === "claude-code",
+        async run(request) {
+          request.started?.();
+          const folder = filesFolderOf(request);
+          const convAgent = await connectLegacyAgent(request.server);
+          try {
+            const deckRes = (await convAgent.callTool({
+              name: "read_deck",
+              arguments: { documentId: deckId },
+            })) as { isError?: boolean; structuredContent?: Pick<ReadDeckResult, "slides"> };
+            expect(deckRes.isError ?? false).toBe(false);
+            expect(
+              deckRes.structuredContent?.slides[0]?.shapes.flatMap(
+                (shape) => shape.paragraphs ?? [],
+              ),
+            ).toContain(deckLine);
 
-          const created = (await convAgent.callTool({
-            name: "create_mind",
-            arguments: {
-              title: "Deck read wall",
-              folderId: folderAId,
-              markdown: `${sContra}\n\n${sOver}`,
-            },
-          })) as { structuredContent?: { mindId?: string } };
-          createdMindId = created.structuredContent?.mindId ?? "";
+            const created = (await convAgent.callTool({
+              name: "create_mind",
+              arguments: {
+                title: "Deck read wall",
+                folderId: folderAId,
+                markdown: `${sContra}\n\n${sOver}`,
+              },
+            })) as { structuredContent?: { mindId?: string } };
+            createdMindId = created.structuredContent?.mindId ?? "";
 
-          const searchA = (await convAgent.callTool({
-            name: "search",
-            arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
-          })) as { structuredContent?: { passages?: { passageId?: string }[] } };
-          const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
-          const citeRes = (await convAgent.callTool({
-            name: "cite",
-            arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
-          })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
-          const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
-          if (!citeTokenA) throw new Error("Expected citeTokenA");
+            let citeA: string | { file: string; quote: string };
+            if (folder) {
+              const foundA = await fileCitation(folder, quoteA);
+              if (!foundA) throw new Error("Expected laid-out Open A file");
+              request.progress?.({
+                kind: "own",
+                id: "read-open-a-deck",
+                action: { kind: "read", value: foundA.file, inFolder: true },
+                state: "done",
+              });
+              citeA = foundA;
+            } else {
+              const searchA = (await convAgent.callTool({
+                name: "search",
+                arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
+              })) as { structuredContent?: { passages?: { passageId?: string }[] } };
+              const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
+              const citeRes = (await convAgent.callTool({
+                name: "cite",
+                arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
+              })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
+              const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
+              if (!citeTokenA) throw new Error("Expected citeTokenA");
+              citeA = citeTokenA;
+            }
 
-          const taskRes = (await convAgent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: createdMindId },
-          })) as {
-            structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
-          };
-          const task = taskRes.structuredContent?.task ?? "";
-          const sents = taskRes.structuredContent?.sentences ?? [];
-          const nContra = sents.find((s) => s.text === sContra)?.n;
-          const nOver = sents.find((s) => s.text === sOver)?.n;
-          if (!task || !nContra || !nOver) throw new Error("Expected task and sentence numbers");
+            const taskRes = (await convAgent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: createdMindId },
+            })) as {
+              structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
+            };
+            const task = taskRes.structuredContent?.task ?? "";
+            const sents = taskRes.structuredContent?.sentences ?? [];
+            const nContra = sents.find((s) => s.text === sContra)?.n;
+            const nOver = sents.find((s) => s.text === sOver)?.n;
+            if (!task || !nContra || !nOver) throw new Error("Expected task and sentence numbers");
 
-          const reported = (await convAgent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: createdMindId,
-              task,
-              results: [
-                {
-                  n: nContra,
-                  verdict: "contradicted",
-                  cites: [citeTokenA],
-                  explanation: "Open A says 412 while Ledger Deck says 991.",
-                },
-                {
-                  n: nOver,
-                  verdict: "overstated",
-                  cites: [citeTokenA],
-                  explanation: "Ledger Deck says 991 sailings.",
-                },
-              ],
-            },
-          })) as { isError?: boolean; structuredContent?: { marked?: number } };
-          expect(reported.isError ?? false).toBe(false);
-          expect(reported.structuredContent?.marked).toBe(2);
-          return { kind: "finished", reply: "Checked." };
-        } finally {
-          await convAgent.close();
-        }
-      },
-    };
-
-    const { core } = await startAgentsCore(checkingModel({}), { printer, ownAi });
-    const out = await createTempDataFolder();
-    await core.setOutputLocation(out);
-    const sources = await createTempDataFolder();
-    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
-    const deckPath = join(sources, "Ledger Deck.pptx");
-    await writeFile(
-      deckPath,
-      plainDeck([
-        {
-          title: "Ledger Deck",
-          lines: [deckLine],
+            const reported = (await convAgent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: createdMindId,
+                task,
+                results: [
+                  {
+                    n: nContra,
+                    verdict: "contradicted",
+                    cites: [citeA],
+                    explanation: "Open A says 412 while Ledger Deck says 991.",
+                  },
+                  {
+                    n: nOver,
+                    verdict: "overstated",
+                    cites: [citeA],
+                    explanation: "Ledger Deck says 991 sailings.",
+                  },
+                ],
+              },
+            })) as { isError?: boolean; structuredContent?: { marked?: number } };
+            expect(reported.isError ?? false).toBe(false);
+            expect(reported.structuredContent?.marked).toBe(2);
+            return { kind: "finished", reply: "Checked." };
+          } finally {
+            await convAgent.close();
+          }
         },
-      ]),
-    );
-    const [openA, deckDoc] = await addAndProcess(core, [fileA, deckPath]);
-    if (!openA || !deckDoc) throw new Error("Expected Open A and Ledger Deck");
-    deckId = deckDoc.id;
+      };
 
-    const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
-    const folderB = await core.createLibraryGroup({ name: "Folder B", description: "" });
-    folderAId = folderA.id;
-    await core.assignDocumentGroup(openA.id, folderA.id);
-    await core.assignDocumentGroup(deckDoc.id, folderB.id);
-    await core.setAgentsEnabled(true);
-    await core.connectAgent({
-      name: "Deck Agent",
-      client: "claude-code",
-      folderIds: [folderA.id, folderB.id],
-      propose: true,
-    });
+      const { core } = await startAgentsCore(checkingModel({}), {
+        printer,
+        ...(await ownAiWithFiles(ownAi, convFiles)),
+      });
+      const out = await createTempDataFolder();
+      await core.setOutputLocation(out);
+      const sources = await createTempDataFolder();
+      const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+      const deckPath = join(sources, "Ledger Deck.pptx");
+      await writeFile(
+        deckPath,
+        plainDeck([
+          {
+            title: "Ledger Deck",
+            lines: [deckLine],
+          },
+        ]),
+      );
+      const [openA, deckDoc] = await addAndProcess(core, [fileA, deckPath]);
+      if (!openA || !deckDoc) throw new Error("Expected Open A and Ledger Deck");
+      deckId = deckDoc.id;
 
-    const hostMind = await core.createMind({ title: "Deck host", folderId: folderA.id });
-    const turns: NoteTurnEvent[] = [];
-    core.on("agents.noteTurn", (turn) => turns.push(turn));
-    await core.askInNote({ mindId: hostMind.id, words: "Read the deck and check." });
-    await expect
-      .poll(() => turns.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
-      .toBe("landed");
+      const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
+      const folderB = await core.createLibraryGroup({ name: "Folder B", description: "" });
+      folderAId = folderA.id;
+      await core.assignDocumentGroup(openA.id, folderA.id);
+      await core.assignDocumentGroup(deckDoc.id, folderB.id);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Deck Agent",
+        client: "claude-code",
+        folderIds: [folderA.id, folderB.id],
+        propose: true,
+      });
 
-    const client = await connectToMind(core, createdMindId);
-    const marks = markedSentences(client.blocks);
-    expect(marks).toHaveLength(2);
-    expect(checkReadOf(client.doc, marks[0]?.check.request ?? "")).toEqual(
-      [openA.id, deckDoc.id].sort(),
-    );
+      const hostMind = await core.createMind({ title: "Deck host", folderId: folderA.id });
+      const turns: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (turn) => turns.push(turn));
+      await core.askInNote({ mindId: hostMind.id, words: "Read the deck and check." });
+      await expect
+        .poll(() => turns.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
+        .toBe("landed");
 
-    // Move Ledger Deck into a kept-inside Folder: CSV & PDF hide 991 and Ledger Deck.
-    const walledFolder = await core.createLibraryGroup({
-      name: "Private Folder",
-      description: "",
-      keepInside: true,
-    });
-    await core.assignDocumentGroup(deckDoc.id, walledFolder.id);
-    const saved = await core.saveCheckRecord(createdMindId);
-    if (saved.status !== "saved") throw new Error("Expected saved");
-    const csv = readFileSync(
-      join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
-      "utf8",
-    );
-    const html = printed.at(-1)?.body ?? "";
-    expect(csvReaderFields(csv)).not.toContain("991");
-    expect(htmlReaderFields(html)).not.toContain("991");
-    expect(csvReaderFields(csv)).not.toContain("Ledger Deck");
-    expect(htmlReaderFields(html)).not.toContain("Ledger Deck");
-    const rows = recordRows(csv);
-    expect(
-      rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
-    ).toBe(quoteA);
-    expect(rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"]).toBe(
-      "",
-    );
-  });
+      const client = await connectToMind(core, createdMindId);
+      const marks = markedSentences(client.blocks);
+      expect(marks).toHaveLength(2);
+      expect(checkReadOf(client.doc, marks[0]?.check.request ?? "")).toEqual(
+        [openA.id, deckDoc.id].sort(),
+      );
+
+      // Move Ledger Deck into a kept-inside Folder: CSV & PDF hide 991 and Ledger Deck.
+      const walledFolder = await core.createLibraryGroup({
+        name: "Private Folder",
+        description: "",
+        keepInside: true,
+      });
+      await core.assignDocumentGroup(deckDoc.id, walledFolder.id);
+      const saved = await core.saveCheckRecord(createdMindId);
+      if (saved.status !== "saved") throw new Error("Expected saved");
+      const csv = readFileSync(
+        join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+        "utf8",
+      );
+      const html = printed.at(-1)?.body ?? "";
+      expect(csvReaderFields(csv)).not.toContain("991");
+      expect(htmlReaderFields(html)).not.toContain("991");
+      expect(csvReaderFields(csv)).not.toContain("Ledger Deck");
+      expect(htmlReaderFields(html)).not.toContain("Ledger Deck");
+      const rows = recordRows(csv);
+      expect(
+        rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
+      ).toBe(quoteA);
+      expect(
+        rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"],
+      ).toBe("");
+    },
+  );
 
   // protects=Rule 2 (#4050): every Tool declared "records" in AGENT_TOOL_DISCLOSURE records its disclosed Document ids (all 23 Tools, plus live meeting opening prompt and second-order check reasons); fails_when=any declared "records" Tool omits disclosed Document ids, fails to flip unknown, or is omitted from this coverage check.
   test("every declared Tool records disclosed Documents in a conversation session, including live meetings and second-order check reasons (#4050)", async () => {
@@ -8942,531 +9008,160 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
   });
 
   // protects=T1+R1+R2 (#4050): any own/outside/unseen progress step or permission ask marks the conversation unknown, persists unknown across Stop, new turn, compaction and lost-conversation/restart, stores a null read set on report_check, and hides smuggled figures in CSV/PDF once walled while Contradicted falls back to the cited visible quote; fails_when=any non-allowlisted step leaves the conversation known or a follow-up turn/compaction/restart resets unknown back to known.
-  test("marks a conversation unknown on own/outside/unseen steps or asks, persists unknown across turns/compaction/restart, and withholds walled reasons (#4050)", async () => {
-    // Part A: end-to-end own read step -> report_check stores null read set -> walled CSV/PDF clean & Contradicted keeps visible quote.
-    const { printed, printer } = fakePrinter();
-    const quoteA = "Port A logged 412 sailings in spring.";
-    const sContra = "Port A logged 500 sailings in spring.";
-    const sOver = "Port A doubled its spring sailings.";
-    let folderAId = "";
-    let createdMindId = "";
+  test.each([false, true])(
+    "marks a conversation unknown on own/outside/unseen steps or asks, persists unknown across turns/compaction/restart, and withholds walled reasons (#4050, conversation files %s)",
+    async (convFiles) => {
+      // Part A: end-to-end own read step -> report_check stores null read set -> walled CSV/PDF clean & Contradicted keeps visible quote.
+      const { printed, printer } = fakePrinter();
+      const quoteA = "Port A logged 412 sailings in spring.";
+      const sContra = "Port A logged 500 sailings in spring.";
+      const sOver = "Port A doubled its spring sailings.";
+      let folderAId = "";
+      let createdMindId = "";
 
-    const ownAi: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      purge: async () => true,
-      choosesModes: (client) => client === "claude-code",
-      async run(request) {
-        request.started?.();
-        // Program reads a local file by its own tool before calling IncarnaMind's Tools.
-        request.progress?.({
-          kind: "own",
-          id: "own-read-1",
-          action: { kind: "read", value: "Ledger B.md", inFolder: true },
-          state: "going",
-        });
-        request.progress?.({
-          kind: "own",
-          id: "own-read-1",
-          action: { kind: "read", value: "Ledger B.md", inFolder: true },
-          state: "done",
-        });
-        const convAgent = await connectLegacyAgent(request.server);
-        try {
-          const created = (await convAgent.callTool({
-            name: "create_mind",
-            arguments: {
-              title: "Own read wall",
-              folderId: folderAId,
-              markdown: `${sContra}\n\n${sOver}`,
-            },
-          })) as { structuredContent?: { mindId?: string } };
-          createdMindId = created.structuredContent?.mindId ?? "";
-
-          const searchA = (await convAgent.callTool({
-            name: "search",
-            arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
-          })) as { structuredContent?: { passages?: { passageId?: string }[] } };
-          const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
-          const citeRes = (await convAgent.callTool({
-            name: "cite",
-            arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
-          })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
-          const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
-          if (!citeTokenA) throw new Error("Expected citeTokenA");
-
-          const taskRes = (await convAgent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: createdMindId },
-          })) as {
-            structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
-          };
-          const task = taskRes.structuredContent?.task ?? "";
-          const sents = taskRes.structuredContent?.sentences ?? [];
-          const nContra = sents.find((s) => s.text === sContra)?.n;
-          const nOver = sents.find((s) => s.text === sOver)?.n;
-          if (!task || !nContra || !nOver) throw new Error("Expected task and sentence numbers");
-
-          const reported = (await convAgent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: createdMindId,
-              task,
-              results: [
-                {
-                  n: nContra,
-                  verdict: "contradicted",
-                  cites: [citeTokenA],
-                  explanation: "Open A logs 412 while Ledger B logs 991 sailings.",
-                },
-                {
-                  n: nOver,
-                  verdict: "overstated",
-                  cites: [citeTokenA],
-                  explanation: "Ledger B states 991 sailings, not double.",
-                },
-              ],
-            },
-          })) as { isError?: boolean; structuredContent?: { marked?: number } };
-          expect(reported.isError ?? false).toBe(false);
-          expect(reported.structuredContent?.marked).toBe(2);
-          return { kind: "finished", reply: "Checked." };
-        } finally {
-          await convAgent.close();
-        }
-      },
-    };
-
-    const { core } = await startAgentsCore(checkingModel({}), { printer, ownAi });
-    const out = await createTempDataFolder();
-    await core.setOutputLocation(out);
-    const sources = await createTempDataFolder();
-    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
-    const fileB = await writeSourceFile(
-      sources,
-      "Ledger B.md",
-      "# Ledger B\n\nHarbour B logged 991 sailings in spring.",
-    );
-    const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
-    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
-    const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
-    folderAId = folderA.id;
-    await core.assignDocumentGroup(openA.id, folderA.id);
-    await core.setAgentsEnabled(true);
-    await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: [folderA.id],
-      propose: true,
-    });
-
-    const hostMind = await core.createMind({ title: "Own read host", folderId: folderA.id });
-    const turns: NoteTurnEvent[] = [];
-    core.on("agents.noteTurn", (turn) => turns.push(turn));
-    await core.askInNote({ mindId: hostMind.id, words: "Read Ledger B.md and check." });
-    await expect
-      .poll(() => turns.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
-      .toBe("landed");
-
-    const client = await connectToMind(core, createdMindId);
-    try {
-      const marks = markedSentences(client.blocks);
-      expect(marks).toHaveLength(2);
-      expect(checkReadOf(client.doc, marks[0]?.check.request ?? "")).toBeNull();
-
-      const walledFolder = await core.createLibraryGroup({
-        name: "Private Folder",
-        description: "",
-        keepInside: true,
-      });
-      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
-
-      const saved = await core.saveCheckRecord(createdMindId);
-      if (saved.status !== "saved") throw new Error("Expected saved");
-      const csv = readFileSync(
-        join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
-        "utf8",
-      );
-      const html = printed.at(-1)?.body ?? "";
-      expect(csvReaderFields(csv)).not.toContain("991");
-      expect(htmlReaderFields(html)).not.toContain("991");
-      expect(csvReaderFields(csv)).not.toContain("Ledger B");
-      expect(htmlReaderFields(html)).not.toContain("Ledger B");
-      const rows = recordRows(csv);
-      expect(
-        rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
-      ).toBe(quoteA);
-      expect(
-        rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"],
-      ).toBe("");
-    } finally {
-      client.doc.destroy();
-    }
-
-    // Part B: R1 allowlist + R2 persistence across Stop, new turn, compaction, lost-conversation/restart, outside, unseen step kind, and permission ask.
-    const directSessions = createConversationSessions();
-    directSessions.begin("c-direct", false);
-    directSessions.noteRead("c-direct", ["doc-a"]);
-    expect(directSessions.reads("c-direct")).toEqual(["doc-a"]);
-    directSessions.restart("c-direct");
-    expect(directSessions.reads("c-direct")).toBeNull();
-    directSessions.begin("c-direct", false);
-    expect(directSessions.reads("c-direct")).toBeNull();
-
-    const runStepSequence = async (
-      scenario: (
-        turn: number,
-        req: Parameters<OwnAiRunner["run"]>[0],
-        hears: {
-          noteDocumentsRead?: (ids: readonly string[]) => void;
-          sessionReads?: () => readonly string[] | null;
-        },
-      ) => Promise<Awaited<ReturnType<OwnAiRunner["run"]>>>,
-      turnsToAsk: readonly string[],
-      stopTurn?: number,
-    ) => {
-      const db = openDatabase(":memory:");
-      try {
-        migrate(db);
-        const snapshots: (readonly string[] | null)[] = [];
-        let seq = 0;
-        let turnNum = 0;
-        let currentHears: {
-          noteDocumentsRead?: (ids: readonly string[]) => void;
-          sessionReads?: () => readonly string[] | null;
-        } = {};
-        const pairing = {
-          id: "pair-r1",
-          name: "Claude Code",
-          client: "claude-code" as const,
-          folderIds: ["coast"],
-          propose: true,
-          createdAt: NOW,
-          lastUsedAt: NOW,
-        };
-        const controller = new AbortController();
-        let finishedTurns = 0;
-        const conv = createOwnAiConversations({
-          db,
-          runner: {
-            installed: async () => true,
-            status: async () => ({ kind: "ready" }),
-            purge: async () => true,
-            choosesModes: () => false,
-            run: async (req) => {
-              turnNum += 1;
-              req.started?.();
-              return scenario(turnNum, req, currentHears);
-            },
-          },
-          askable: () => [pairing],
-          citationsOf: () => [],
-          conversationGrant: (_pairingId, _front, hears) => {
-            currentHears = hears;
-            return {
-              launch: { command: "noop", args: [], env: {} },
-              end: async () => {
-                snapshots.push(hears.sessionReads?.() ?? null);
-                finishedTurns += 1;
+      const ownAi: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        purge: async () => true,
+        choosesModes: (client) => client === "claude-code",
+        async run(request) {
+          request.started?.();
+          const folder = filesFolderOf(request);
+          // Program reads a local file by its own tool before calling IncarnaMind's Tools.
+          request.progress?.({
+            kind: "own",
+            id: "own-read-1",
+            action: { kind: "read", value: "Ledger B.md", inFolder: true },
+            state: "going",
+          });
+          request.progress?.({
+            kind: "own",
+            id: "own-read-1",
+            action: { kind: "read", value: "Ledger B.md", inFolder: true },
+            state: "done",
+          });
+          const convAgent = await connectLegacyAgent(request.server);
+          try {
+            const created = (await convAgent.callTool({
+              name: "create_mind",
+              arguments: {
+                title: "Own read wall",
+                folderId: folderAId,
+                markdown: `${sContra}\n\n${sOver}`,
               },
+            })) as { structuredContent?: { mindId?: string } };
+            createdMindId = created.structuredContent?.mindId ?? "";
+
+            let citeA: string | { file: string; quote: string };
+            if (folder) {
+              const foundA = await fileCitation(folder, quoteA);
+              if (!foundA) throw new Error("Expected laid-out Open A file");
+              citeA = foundA;
+            } else {
+              const searchA = (await convAgent.callTool({
+                name: "search",
+                arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
+              })) as { structuredContent?: { passages?: { passageId?: string }[] } };
+              const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
+              const citeRes = (await convAgent.callTool({
+                name: "cite",
+                arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
+              })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
+              const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
+              if (!citeTokenA) throw new Error("Expected citeTokenA");
+              citeA = citeTokenA;
+            }
+
+            const taskRes = (await convAgent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: createdMindId },
+            })) as {
+              structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
             };
-          },
-          consented: async () => true,
-          heldBack: () => null,
-          onReachChange: () => () => undefined,
-          turned: () => undefined,
-          moded: () => undefined,
-          titleOf: () => "Persistence Note",
-          noteStatus: () => () => ({ title: "Persistence Note", deleted: false }),
-          agentName: () => "Claude Code",
-          newId: () => `r1-id-${++seq}`,
-          now: () => NOW,
-          lifetime: controller.signal,
-          log: { info: () => undefined, warn: () => undefined, error: () => undefined },
-        });
-        for (let i = 0; i < turnsToAsk.length; i += 1) {
-          const before = finishedTurns;
-          const started = await conv.ask({ mindId: "mind-r1", words: turnsToAsk[i] ?? "hi" });
-          expect(started.kind).toBe("started");
-          if (started.kind !== "started") throw new Error("Expected started");
-          if (stopTurn === i + 1) {
-            await expect.poll(() => turnNum >= i + 1, { timeout: 5_000 }).toBe(true);
-            conv.stop(started.conversationId);
+            const task = taskRes.structuredContent?.task ?? "";
+            const sents = taskRes.structuredContent?.sentences ?? [];
+            const nContra = sents.find((s) => s.text === sContra)?.n;
+            const nOver = sents.find((s) => s.text === sOver)?.n;
+            if (!task || !nContra || !nOver) throw new Error("Expected task and sentence numbers");
+
+            const reported = (await convAgent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: createdMindId,
+                task,
+                results: [
+                  {
+                    n: nContra,
+                    verdict: "contradicted",
+                    cites: [citeA],
+                    explanation: "Open A logs 412 while Ledger B logs 991 sailings.",
+                  },
+                  {
+                    n: nOver,
+                    verdict: "overstated",
+                    cites: [citeA],
+                    explanation: "Ledger B states 991 sailings, not double.",
+                  },
+                ],
+              },
+            })) as { isError?: boolean; structuredContent?: { marked?: number } };
+            expect(reported.isError ?? false).toBe(false);
+            expect(reported.structuredContent?.marked).toBe(2);
+            return { kind: "finished", reply: "Checked." };
+          } finally {
+            await convAgent.close();
           }
-          await expect.poll(() => finishedTurns > before, { timeout: 5_000 }).toBe(true);
-        }
-        controller.abort();
-        return snapshots;
-      } finally {
-        db.close();
-      }
-    };
+        },
+      };
 
-    // Allowlisted steps keep known; outside flips unknown and persists across new turn, compaction, Stop, and lost-conversation.
-    const abortError = () => Object.assign(new Error("Aborted"), { name: "AbortError" });
-    const persistSnapshots = await runStepSequence(
-      async (turn, req, hears) => {
-        if (turn === 1) {
-          hears.noteDocumentsRead?.(["doc-a"]);
-          req.progress?.({ kind: "heard" });
-          req.progress?.({ kind: "thinking", text: "Checking..." });
-          req.progress?.({ kind: "tool", name: "search", input: { query: "sailings" } });
-          req.progress?.({ kind: "compacting" });
-          req.progress?.({ kind: "compacted" });
-          req.progress?.({ kind: "said", text: "Done." });
-          return { kind: "finished", reply: "Turn 1 clean." };
-        }
-        if (turn === 2) {
-          req.progress?.({ kind: "outside" });
-          return { kind: "finished", reply: "Turn 2 outside." };
-        }
-        if (turn === 3) {
-          // Compaction + normal tool in turn 3 must never reset unknown back to known.
-          hears.noteDocumentsRead?.(["doc-a"]);
-          req.progress?.({ kind: "compacting" });
-          req.progress?.({ kind: "compacted" });
-          return { kind: "finished", reply: "Turn 3 after compaction." };
-        }
-        if (turn === 4) {
-          // Stopped turn.
-          await new Promise<void>((resolve) => {
-            if (req.signal.aborted) resolve();
-            else req.signal.addEventListener("abort", () => resolve(), { once: true });
-          });
-          throw abortError();
-        }
-        if (turn === 5) {
-          // lost-conversation triggers sessions.restart(), which must keep unknown!
-          return { kind: "failed", reason: "lost-conversation" };
-        }
-        return { kind: "finished", reply: "Turn 6 after restart." };
-      },
-      ["turn 1", "turn 2", "turn 3", "turn 4", "turn 5", "turn 6"],
-      4,
-    );
-    expect(persistSnapshots[0]).toEqual(["doc-a"]);
-    expect(persistSnapshots[1]).toBeNull();
-    expect(persistSnapshots[2]).toBeNull();
-    expect(persistSnapshots[3]).toBeNull();
-    expect(persistSnapshots[4]).toBeNull();
-    expect(persistSnapshots[5]).toBeNull();
+      const { core } = await startAgentsCore(checkingModel({}), {
+        printer,
+        ...(await ownAiWithFiles(ownAi, convFiles)),
+      });
+      const out = await createTempDataFolder();
+      await core.setOutputLocation(out);
+      const sources = await createTempDataFolder();
+      const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+      const fileB = await writeSourceFile(
+        sources,
+        "Ledger B.md",
+        "# Ledger B\n\nHarbour B logged 991 sailings in spring.",
+      );
+      const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
+      if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+      const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
+      folderAId = folderA.id;
+      await core.assignDocumentGroup(openA.id, folderA.id);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folderA.id],
+        propose: true,
+      });
 
-    // Unseen/future step kind flips a known conversation unknown (allowlist fails closed).
-    const unseenSnapshots = await runStepSequence(
-      async (_turn, req, hears) => {
-        hears.noteDocumentsRead?.(["doc-a"]);
-        req.progress?.({ kind: "future_unknown_step" } as unknown as OwnAiProgress);
-        return { kind: "finished", reply: "Done." };
-      },
-      ["turn 1"],
-    );
-    expect(unseenSnapshots[0]).toBeNull();
-
-    // Non-IncarnaMind tool name on `tool` step flips unknown (only isAgentTool is allowlisted).
-    const foreignToolSnapshots = await runStepSequence(
-      async (_turn, req, hears) => {
-        hears.noteDocumentsRead?.(["doc-a"]);
-        req.progress?.({ kind: "tool", name: "other_server_read", input: { file: "Ledger B.md" } });
-        return { kind: "finished", reply: "Done." };
-      },
-      ["turn 1"],
-    );
-    expect(foreignToolSnapshots[0]).toBeNull();
-
-    // Asking permission for an own action flips unknown immediately (even when denied/aborted).
-    const askSnapshots = await runStepSequence(
-      async (_turn, req, hears) => {
-        hears.noteDocumentsRead?.(["doc-a"]);
-        if (req.own) {
-          const decision = req.own.ask(
-            {
-              step: "ask-1",
-              action: { kind: "read", value: "Ledger B.md", inFolder: true },
-              suggested: [],
-            },
-            req.signal,
-          );
-          void decision.catch(() => undefined);
-          await new Promise<void>((resolve) => {
-            if (req.signal.aborted) resolve();
-            else req.signal.addEventListener("abort", () => resolve(), { once: true });
-          });
-          throw abortError();
-        }
-        return { kind: "finished", reply: "Done." };
-      },
-      ["turn 1"],
-      1,
-    );
-    expect(askSnapshots[0]).toBeNull();
-  });
-
-  // protects=T2 (#4050): a conversation resumed after an app restart starts with an unknown read set (even if its earlier turn was stopped), so report_check stores null and walled exports withhold smuggled figures; fails_when=begin(id, true) starts known or resumed turns after restart keep a known read set.
-  test("starts a resumed conversation unknown after an app restart, even after a stopped earlier turn, and withholds walled reasons (#4050)", async () => {
-    // Direct sessionState contract: hadHistory=true MUST start unknown (changing fresh(false) -> fresh(true) fails here).
-    const sessions = createConversationSessions();
-    sessions.begin("resumed-after-restart", true);
-    expect(sessions.reads("resumed-after-restart")).toBeNull();
-
-    // Real app restart: core1 completes turn 1; core2 reopens the SAME dataDir/SQLite DB and runs turn 2 without any own step.
-    const { printed, printer } = fakePrinter();
-    const quoteA = "Port A logged 412 sailings in spring.";
-    const sContra = "Port A logged 500 sailings in spring.";
-    const sOver = "Port A doubled its spring sailings.";
-    let folderAId = "";
-    let checkMindId = "";
-
-    const runner1: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      purge: async () => true,
-      choosesModes: (client) => client === "claude-code",
-      async run(request) {
-        request.started?.();
-        return { kind: "finished", reply: "Noted before restart." };
-      },
-    };
-    const {
-      core: core1,
-      dataDir,
-      models,
-    } = await startAgentsCore(checkingModel({}), {
-      printer,
-      ownAi: runner1,
-    });
-    const out = await createTempDataFolder();
-    await core1.setOutputLocation(out);
-    const sources = await createTempDataFolder();
-    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
-    const fileB = await writeSourceFile(
-      sources,
-      "Ledger B.md",
-      "# Ledger B\n\nHarbour B logged 991 sailings in spring.",
-    );
-    const [openA, ledgerB] = await addAndProcess(core1, [fileA, fileB]);
-    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
-    const folderA = await core1.createLibraryGroup({ name: "Folder A", description: "" });
-    folderAId = folderA.id;
-    await core1.assignDocumentGroup(openA.id, folderA.id);
-    await core1.setAgentsEnabled(true);
-    await core1.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: [folderA.id],
-      propose: true,
-    });
-
-    const hostMind = await core1.createMind({ title: "Restart host", folderId: folderA.id });
-    const turns1: NoteTurnEvent[] = [];
-    core1.on("agents.noteTurn", (turn) => turns1.push(turn));
-    await core1.askInNote({ mindId: hostMind.id, words: "Remember the context." });
-    await expect
-      .poll(() => turns1.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
-      .toBe("landed");
-    await core1.close();
-
-    // Reopen a brand-new core2 over the SAME dataDir (in-memory session state is gone; SQLite history persists).
-    const runner2: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      purge: async () => true,
-      choosesModes: (client) => client === "claude-code",
-      async run(request) {
-        request.started?.();
-        // No own steps in turn 2 — only IncarnaMind MCP tools over Open A, smuggling 991 from pre-restart memory.
-        const convAgent = await connectLegacyAgent(request.server);
-        try {
-          const created = (await convAgent.callTool({
-            name: "create_mind",
-            arguments: {
-              title: "Post-restart check",
-              folderId: folderAId,
-              markdown: `${sContra}\n\n${sOver}`,
-            },
-          })) as { structuredContent?: { mindId?: string } };
-          checkMindId = created.structuredContent?.mindId ?? "";
-
-          const searchA = (await convAgent.callTool({
-            name: "search",
-            arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
-          })) as { structuredContent?: { passages?: { passageId?: string }[] } };
-          const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
-          const citeRes = (await convAgent.callTool({
-            name: "cite",
-            arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
-          })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
-          const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
-          if (!citeTokenA) throw new Error("Expected citeTokenA");
-
-          const taskRes = (await convAgent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: checkMindId },
-          })) as {
-            structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
-          };
-          const task = taskRes.structuredContent?.task ?? "";
-          const sents = taskRes.structuredContent?.sentences ?? [];
-          const nContra = sents.find((s) => s.text === sContra)?.n;
-          const nOver = sents.find((s) => s.text === sOver)?.n;
-          if (!task || !nContra || !nOver) throw new Error("Expected task and sentence numbers");
-
-          const reported = (await convAgent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: checkMindId,
-              task,
-              results: [
-                {
-                  n: nContra,
-                  verdict: "contradicted",
-                  cites: [citeTokenA],
-                  explanation: "Open A logs 412 while earlier session saw 991 sailings.",
-                },
-                {
-                  n: nOver,
-                  verdict: "overstated",
-                  cites: [citeTokenA],
-                  explanation: "Earlier session saw 991 sailings.",
-                },
-              ],
-            },
-          })) as { isError?: boolean; structuredContent?: { marked?: number } };
-          expect(reported.isError ?? false).toBe(false);
-          expect(reported.structuredContent?.marked).toBe(2);
-          return { kind: "finished", reply: "Checked after restart." };
-        } finally {
-          await convAgent.close();
-        }
-      },
-    };
-    const core2 = startCore(dataDir, {
-      createChatModel: models.createChatModel,
-      agents: await agentsAdapter(dataDir),
-      printer,
-      ownAi: runner2,
-    });
-    try {
-      const turns2: NoteTurnEvent[] = [];
-      core2.on("agents.noteTurn", (turn) => turns2.push(turn));
-      await core2.askInNote({ mindId: hostMind.id, words: "Now check the Note." });
+      const hostMind = await core.createMind({ title: "Own read host", folderId: folderA.id });
+      const turns: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (turn) => turns.push(turn));
+      await core.askInNote({ mindId: hostMind.id, words: "Read Ledger B.md and check." });
       await expect
-        .poll(() => turns2.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
+        .poll(() => turns.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
         .toBe("landed");
 
-      const client = await connectToMind(core2, checkMindId);
+      const client = await connectToMind(core, createdMindId);
       try {
         const marks = markedSentences(client.blocks);
         expect(marks).toHaveLength(2);
         expect(checkReadOf(client.doc, marks[0]?.check.request ?? "")).toBeNull();
 
-        const walledFolder = await core2.createLibraryGroup({
+        const walledFolder = await core.createLibraryGroup({
           name: "Private Folder",
           description: "",
           keepInside: true,
         });
-        await core2.assignDocumentGroup(ledgerB.id, walledFolder.id);
+        await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
 
-        const saved = await core2.saveCheckRecord(checkMindId);
+        const saved = await core.saveCheckRecord(createdMindId);
         if (saved.status !== "saved") throw new Error("Expected saved");
         const csv = readFileSync(
           join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
@@ -9475,6 +9170,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         const html = printed.at(-1)?.body ?? "";
         expect(csvReaderFields(csv)).not.toContain("991");
         expect(htmlReaderFields(html)).not.toContain("991");
+        expect(csvReaderFields(csv)).not.toContain("Ledger B");
+        expect(htmlReaderFields(html)).not.toContain("Ledger B");
         const rows = recordRows(csv);
         expect(
           rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
@@ -9485,108 +9182,511 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       } finally {
         client.doc.destroy();
       }
-    } finally {
-      await core2.close();
-    }
 
-    // App restart after a STOPPED first turn (anew still 1 in DB, hadEarlier true) also resumes unknown.
-    const db = openDatabase(":memory:");
-    try {
-      migrate(db);
-      const pairing = {
-        id: "pair-stop-restart",
-        name: "Claude Code",
-        client: "claude-code" as const,
-        folderIds: ["coast"],
-        propose: true,
-        createdAt: NOW,
-        lastUsedAt: NOW,
-      };
-      let seq = 0;
-      const makeConv = (runner: OwnAiRunner, onEnd: (reads: readonly string[] | null) => void) => {
-        const controller = new AbortController();
-        const conv = createOwnAiConversations({
-          db,
-          runner,
-          askable: () => [pairing],
-          citationsOf: () => [],
-          conversationGrant: (_pairingId, _front, hears) => ({
-            launch: { command: "noop", args: [], env: {} },
-            end: async () => {
-              onEnd(hears.sessionReads?.() ?? null);
+      // Part B: R1 allowlist + R2 persistence across Stop, new turn, compaction, lost-conversation/restart, outside, unseen step kind, and permission ask.
+      const directSessions = createConversationSessions();
+      directSessions.begin("c-direct", false);
+      directSessions.noteRead("c-direct", ["doc-a"]);
+      expect(directSessions.reads("c-direct")).toEqual(["doc-a"]);
+      directSessions.restart("c-direct");
+      expect(directSessions.reads("c-direct")).toBeNull();
+      directSessions.begin("c-direct", false);
+      expect(directSessions.reads("c-direct")).toBeNull();
+
+      const runStepSequence = async (
+        scenario: (
+          turn: number,
+          req: Parameters<OwnAiRunner["run"]>[0],
+          hears: {
+            noteDocumentsRead?: (ids: readonly string[]) => void;
+            sessionReads?: () => readonly string[] | null;
+          },
+        ) => Promise<Awaited<ReturnType<OwnAiRunner["run"]>>>,
+        turnsToAsk: readonly string[],
+        stopTurn?: number,
+      ) => {
+        const db = openDatabase(":memory:");
+        try {
+          migrate(db);
+          const snapshots: (readonly string[] | null)[] = [];
+          let seq = 0;
+          let turnNum = 0;
+          let currentHears: {
+            noteDocumentsRead?: (ids: readonly string[]) => void;
+            sessionReads?: () => readonly string[] | null;
+          } = {};
+          const pairing = {
+            id: "pair-r1",
+            name: "Claude Code",
+            client: "claude-code" as const,
+            folderIds: ["coast"],
+            propose: true,
+            createdAt: NOW,
+            lastUsedAt: NOW,
+          };
+          const controller = new AbortController();
+          let finishedTurns = 0;
+          const conv = createOwnAiConversations({
+            db,
+            runner: {
+              installed: async () => true,
+              status: async () => ({ kind: "ready" }),
+              purge: async () => true,
+              choosesModes: () => false,
+              run: async (req) => {
+                turnNum += 1;
+                req.started?.();
+                return scenario(turnNum, req, currentHears);
+              },
             },
-          }),
-          consented: async () => true,
-          heldBack: () => null,
-          onReachChange: () => () => undefined,
-          turned: () => undefined,
-          moded: () => undefined,
-          titleOf: () => "Stopped then restarted",
-          noteStatus: () => () => ({ title: "Stopped then restarted", deleted: false }),
-          agentName: () => "Claude Code",
-          newId: () => `sr-id-${++seq}`,
-          now: () => NOW,
-          lifetime: controller.signal,
-          log: { info: () => undefined, warn: () => undefined, error: () => undefined },
-        });
-        return { conv, controller };
+            askable: () => [pairing],
+            citationsOf: () => [],
+            conversationGrant: (_pairingId, _front, hears) => {
+              currentHears = hears;
+              return {
+                launch: { command: "noop", args: [], env: {} },
+                end: async () => {
+                  snapshots.push(hears.sessionReads?.() ?? null);
+                  finishedTurns += 1;
+                },
+              };
+            },
+            consented: async () => true,
+            heldBack: () => null,
+            onReachChange: () => () => undefined,
+            turned: () => undefined,
+            moded: () => undefined,
+            titleOf: () => "Persistence Note",
+            noteStatus: () => () => ({ title: "Persistence Note", deleted: false }),
+            agentName: () => "Claude Code",
+            newId: () => `r1-id-${++seq}`,
+            now: () => NOW,
+            lifetime: controller.signal,
+            log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+          });
+          for (let i = 0; i < turnsToAsk.length; i += 1) {
+            const before = finishedTurns;
+            const started = await conv.ask({ mindId: "mind-r1", words: turnsToAsk[i] ?? "hi" });
+            expect(started.kind).toBe("started");
+            if (started.kind !== "started") throw new Error("Expected started");
+            if (stopTurn === i + 1) {
+              await expect.poll(() => turnNum >= i + 1, { timeout: 5_000 }).toBe(true);
+              conv.stop(started.conversationId);
+            }
+            await expect.poll(() => finishedTurns > before, { timeout: 5_000 }).toBe(true);
+          }
+          controller.abort();
+          return snapshots;
+        } finally {
+          db.close();
+        }
       };
 
-      // Instance 1: first turn stops before finishing (so anew stays 1).
-      let turn1Ended = false;
-      const inst1 = makeConv(
-        {
-          installed: async () => true,
-          status: async () => ({ kind: "ready" }),
-          purge: async () => true,
-          choosesModes: () => false,
-          run: async (req) => {
-            req.started?.();
+      // Allowlisted steps keep known; outside flips unknown and persists across new turn, compaction, Stop, and lost-conversation.
+      const abortError = () => Object.assign(new Error("Aborted"), { name: "AbortError" });
+      const persistSnapshots = await runStepSequence(
+        async (turn, req, hears) => {
+          if (turn === 1) {
+            hears.noteDocumentsRead?.(["doc-a"]);
+            req.progress?.({ kind: "heard" });
+            req.progress?.({ kind: "thinking", text: "Checking..." });
+            req.progress?.({ kind: "tool", name: "search", input: { query: "sailings" } });
+            req.progress?.({ kind: "compacting" });
+            req.progress?.({ kind: "compacted" });
+            req.progress?.({ kind: "said", text: "Done." });
+            return { kind: "finished", reply: "Turn 1 clean." };
+          }
+          if (turn === 2) {
+            req.progress?.({ kind: "outside" });
+            return { kind: "finished", reply: "Turn 2 outside." };
+          }
+          if (turn === 3) {
+            // Compaction + normal tool in turn 3 must never reset unknown back to known.
+            hears.noteDocumentsRead?.(["doc-a"]);
+            req.progress?.({ kind: "compacting" });
+            req.progress?.({ kind: "compacted" });
+            return { kind: "finished", reply: "Turn 3 after compaction." };
+          }
+          if (turn === 4) {
+            // Stopped turn.
             await new Promise<void>((resolve) => {
               if (req.signal.aborted) resolve();
               else req.signal.addEventListener("abort", () => resolve(), { once: true });
             });
-            throw Object.assign(new Error("Aborted"), { name: "AbortError" });
-          },
+            throw abortError();
+          }
+          if (turn === 5) {
+            // lost-conversation triggers sessions.restart(), which must keep unknown!
+            return { kind: "failed", reason: "lost-conversation" };
+          }
+          return { kind: "finished", reply: "Turn 6 after restart." };
         },
-        () => {
-          turn1Ended = true;
-        },
+        ["turn 1", "turn 2", "turn 3", "turn 4", "turn 5", "turn 6"],
+        4,
       );
-      const started1 = await inst1.conv.ask({
-        mindId: "mind-sr",
-        words: "Interrupted first turn.",
-      });
-      if (started1.kind !== "started") throw new Error("Expected started");
-      inst1.conv.stop(started1.conversationId);
-      await expect.poll(() => turn1Ended, { timeout: 5_000 }).toBe(true);
-      inst1.controller.abort();
+      expect(persistSnapshots[0]).toEqual(["doc-a"]);
+      expect(persistSnapshots[1]).toBeNull();
+      expect(persistSnapshots[2]).toBeNull();
+      expect(persistSnapshots[3]).toBeNull();
+      expect(persistSnapshots[4]).toBeNull();
+      expect(persistSnapshots[5]).toBeNull();
 
-      // Instance 2 over the SAME SQLite DB (simulating app restart): turn 2 MUST start unknown.
-      let turn2Reads: readonly string[] | null | undefined;
-      const inst2 = makeConv(
-        {
-          installed: async () => true,
-          status: async () => ({ kind: "ready" }),
-          purge: async () => true,
-          choosesModes: () => false,
-          run: async (req) => {
-            req.started?.();
-            return { kind: "finished", reply: "Resumed after stopped first turn." };
-          },
+      // Unseen/future step kind flips a known conversation unknown (allowlist fails closed).
+      const unseenSnapshots = await runStepSequence(
+        async (_turn, req, hears) => {
+          hears.noteDocumentsRead?.(["doc-a"]);
+          req.progress?.({ kind: "future_unknown_step" } as unknown as OwnAiProgress);
+          return { kind: "finished", reply: "Done." };
         },
-        (reads) => {
-          turn2Reads = reads;
-        },
+        ["turn 1"],
       );
-      await inst2.conv.ask({ mindId: "mind-sr", words: "Continue after restart." });
-      await expect.poll(() => turn2Reads !== undefined, { timeout: 5_000 }).toBe(true);
-      expect(turn2Reads).toBeNull();
-      inst2.controller.abort();
-    } finally {
-      db.close();
-    }
-  });
+      expect(unseenSnapshots[0]).toBeNull();
+
+      // Non-IncarnaMind tool name on `tool` step flips unknown (only isAgentTool is allowlisted).
+      const foreignToolSnapshots = await runStepSequence(
+        async (_turn, req, hears) => {
+          hears.noteDocumentsRead?.(["doc-a"]);
+          req.progress?.({
+            kind: "tool",
+            name: "other_server_read",
+            input: { file: "Ledger B.md" },
+          });
+          return { kind: "finished", reply: "Done." };
+        },
+        ["turn 1"],
+      );
+      expect(foreignToolSnapshots[0]).toBeNull();
+
+      // Asking permission for an own action flips unknown immediately (even when denied/aborted).
+      const askSnapshots = await runStepSequence(
+        async (_turn, req, hears) => {
+          hears.noteDocumentsRead?.(["doc-a"]);
+          if (req.own) {
+            const decision = req.own.ask(
+              {
+                step: "ask-1",
+                action: { kind: "read", value: "Ledger B.md", inFolder: true },
+                suggested: [],
+              },
+              req.signal,
+            );
+            void decision.catch(() => undefined);
+            await new Promise<void>((resolve) => {
+              if (req.signal.aborted) resolve();
+              else req.signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+            throw abortError();
+          }
+          return { kind: "finished", reply: "Done." };
+        },
+        ["turn 1"],
+        1,
+      );
+      expect(askSnapshots[0]).toBeNull();
+    },
+  );
+
+  // protects=T2 (#4050, #4392): a conversation resumed after an app restart starts with an unknown read set (even if its earlier turn was stopped), so report_check stores null and walled exports withhold smuggled figures; fails_when=begin(id, true) starts known or resumed turns after restart keep a known read set.
+  test.each([false, true])(
+    "starts a resumed conversation unknown after an app restart, even after a stopped earlier turn, and withholds walled reasons (#4050, conversation files %s)",
+    async (convFiles) => {
+      // Direct sessionState contract: hadHistory=true MUST start unknown (changing fresh(false) -> fresh(true) fails here).
+      const sessions = createConversationSessions();
+      sessions.begin("resumed-after-restart", true);
+      expect(sessions.reads("resumed-after-restart")).toBeNull();
+
+      // Real app restart: core1 completes turn 1; core2 reopens the SAME dataDir/SQLite DB and runs turn 2 without any own step.
+      const { printed, printer } = fakePrinter();
+      const quoteA = "Port A logged 412 sailings in spring.";
+      const sContra = "Port A logged 500 sailings in spring.";
+      const sOver = "Port A doubled its spring sailings.";
+      let folderAId = "";
+      let checkMindId = "";
+
+      const runner1: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        purge: async () => true,
+        choosesModes: (client) => client === "claude-code",
+        async run(request) {
+          request.started?.();
+          return { kind: "finished", reply: "Noted before restart." };
+        },
+      };
+      const {
+        core: core1,
+        dataDir,
+        models,
+      } = await startAgentsCore(checkingModel({}), {
+        printer,
+        ...(await ownAiWithFiles(runner1, convFiles)),
+      });
+      const out = await createTempDataFolder();
+      await core1.setOutputLocation(out);
+      const sources = await createTempDataFolder();
+      const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+      const fileB = await writeSourceFile(
+        sources,
+        "Ledger B.md",
+        "# Ledger B\n\nHarbour B logged 991 sailings in spring.",
+      );
+      const [openA, ledgerB] = await addAndProcess(core1, [fileA, fileB]);
+      if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+      const folderA = await core1.createLibraryGroup({ name: "Folder A", description: "" });
+      folderAId = folderA.id;
+      await core1.assignDocumentGroup(openA.id, folderA.id);
+      await core1.setAgentsEnabled(true);
+      await core1.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folderA.id],
+        propose: true,
+      });
+
+      const hostMind = await core1.createMind({ title: "Restart host", folderId: folderA.id });
+      const turns1: NoteTurnEvent[] = [];
+      core1.on("agents.noteTurn", (turn) => turns1.push(turn));
+      await core1.askInNote({ mindId: hostMind.id, words: "Remember the context." });
+      await expect
+        .poll(() => turns1.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
+        .toBe("landed");
+      await core1.close();
+
+      // Reopen a brand-new core2 over the SAME dataDir (in-memory session state is gone; SQLite history persists).
+      const runner2: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        purge: async () => true,
+        choosesModes: (client) => client === "claude-code",
+        async run(request) {
+          request.started?.();
+          const folder = filesFolderOf(request);
+          // No own steps in turn 2 — only IncarnaMind MCP tools over Open A, smuggling 991 from pre-restart memory.
+          const convAgent = await connectLegacyAgent(request.server);
+          try {
+            const created = (await convAgent.callTool({
+              name: "create_mind",
+              arguments: {
+                title: "Post-restart check",
+                folderId: folderAId,
+                markdown: `${sContra}\n\n${sOver}`,
+              },
+            })) as { structuredContent?: { mindId?: string } };
+            checkMindId = created.structuredContent?.mindId ?? "";
+
+            let citeA: string | { file: string; quote: string };
+            if (folder) {
+              const foundA = await fileCitation(folder, quoteA);
+              if (!foundA) throw new Error("Expected laid-out Open A file");
+              citeA = foundA;
+            } else {
+              const searchA = (await convAgent.callTool({
+                name: "search",
+                arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
+              })) as { structuredContent?: { passages?: { passageId?: string }[] } };
+              const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
+              const citeRes = (await convAgent.callTool({
+                name: "cite",
+                arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
+              })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
+              const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
+              if (!citeTokenA) throw new Error("Expected citeTokenA");
+              citeA = citeTokenA;
+            }
+
+            const taskRes = (await convAgent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: checkMindId },
+            })) as {
+              structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
+            };
+            const task = taskRes.structuredContent?.task ?? "";
+            const sents = taskRes.structuredContent?.sentences ?? [];
+            const nContra = sents.find((s) => s.text === sContra)?.n;
+            const nOver = sents.find((s) => s.text === sOver)?.n;
+            if (!task || !nContra || !nOver) throw new Error("Expected task and sentence numbers");
+
+            const reported = (await convAgent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: checkMindId,
+                task,
+                results: [
+                  {
+                    n: nContra,
+                    verdict: "contradicted",
+                    cites: [citeA],
+                    explanation: "Open A logs 412 while earlier session saw 991 sailings.",
+                  },
+                  {
+                    n: nOver,
+                    verdict: "overstated",
+                    cites: [citeA],
+                    explanation: "Earlier session saw 991 sailings.",
+                  },
+                ],
+              },
+            })) as { isError?: boolean; structuredContent?: { marked?: number } };
+            expect(reported.isError ?? false).toBe(false);
+            expect(reported.structuredContent?.marked).toBe(2);
+            return { kind: "finished", reply: "Checked after restart." };
+          } finally {
+            await convAgent.close();
+          }
+        },
+      };
+      const core2 = startCore(dataDir, {
+        createChatModel: models.createChatModel,
+        agents: await agentsAdapter(dataDir),
+        printer,
+        ...(await ownAiWithFiles(runner2, convFiles)),
+      });
+      try {
+        const turns2: NoteTurnEvent[] = [];
+        core2.on("agents.noteTurn", (turn) => turns2.push(turn));
+        await core2.askInNote({ mindId: hostMind.id, words: "Now check the Note." });
+        await expect
+          .poll(() => turns2.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
+          .toBe("landed");
+
+        const client = await connectToMind(core2, checkMindId);
+        try {
+          const marks = markedSentences(client.blocks);
+          expect(marks).toHaveLength(2);
+          expect(checkReadOf(client.doc, marks[0]?.check.request ?? "")).toBeNull();
+
+          const walledFolder = await core2.createLibraryGroup({
+            name: "Private Folder",
+            description: "",
+            keepInside: true,
+          });
+          await core2.assignDocumentGroup(ledgerB.id, walledFolder.id);
+
+          const saved = await core2.saveCheckRecord(checkMindId);
+          if (saved.status !== "saved") throw new Error("Expected saved");
+          const csv = readFileSync(
+            join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+            "utf8",
+          );
+          const html = printed.at(-1)?.body ?? "";
+          expect(csvReaderFields(csv)).not.toContain("991");
+          expect(htmlReaderFields(html)).not.toContain("991");
+          const rows = recordRows(csv);
+          expect(
+            rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
+          ).toBe(quoteA);
+          expect(
+            rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"],
+          ).toBe("");
+        } finally {
+          client.doc.destroy();
+        }
+      } finally {
+        await core2.close();
+      }
+
+      // App restart after a STOPPED first turn (anew still 1 in DB, hadEarlier true) also resumes unknown.
+      const db = openDatabase(":memory:");
+      try {
+        migrate(db);
+        const pairing = {
+          id: "pair-stop-restart",
+          name: "Claude Code",
+          client: "claude-code" as const,
+          folderIds: ["coast"],
+          propose: true,
+          createdAt: NOW,
+          lastUsedAt: NOW,
+        };
+        let seq = 0;
+        const makeConv = (
+          runner: OwnAiRunner,
+          onEnd: (reads: readonly string[] | null) => void,
+        ) => {
+          const controller = new AbortController();
+          const conv = createOwnAiConversations({
+            db,
+            runner,
+            askable: () => [pairing],
+            citationsOf: () => [],
+            conversationGrant: (_pairingId, _front, hears) => ({
+              launch: { command: "noop", args: [], env: {} },
+              end: async () => {
+                onEnd(hears.sessionReads?.() ?? null);
+              },
+            }),
+            consented: async () => true,
+            heldBack: () => null,
+            onReachChange: () => () => undefined,
+            turned: () => undefined,
+            moded: () => undefined,
+            titleOf: () => "Stopped then restarted",
+            noteStatus: () => () => ({ title: "Stopped then restarted", deleted: false }),
+            agentName: () => "Claude Code",
+            newId: () => `sr-id-${++seq}`,
+            now: () => NOW,
+            lifetime: controller.signal,
+            log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+          });
+          return { conv, controller };
+        };
+
+        // Instance 1: first turn stops before finishing (so anew stays 1).
+        let turn1Ended = false;
+        const inst1 = makeConv(
+          {
+            installed: async () => true,
+            status: async () => ({ kind: "ready" }),
+            purge: async () => true,
+            choosesModes: () => false,
+            run: async (req) => {
+              req.started?.();
+              await new Promise<void>((resolve) => {
+                if (req.signal.aborted) resolve();
+                else req.signal.addEventListener("abort", () => resolve(), { once: true });
+              });
+              throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+            },
+          },
+          () => {
+            turn1Ended = true;
+          },
+        );
+        const started1 = await inst1.conv.ask({
+          mindId: "mind-sr",
+          words: "Interrupted first turn.",
+        });
+        if (started1.kind !== "started") throw new Error("Expected started");
+        inst1.conv.stop(started1.conversationId);
+        await expect.poll(() => turn1Ended, { timeout: 5_000 }).toBe(true);
+        inst1.controller.abort();
+
+        // Instance 2 over the SAME SQLite DB (simulating app restart): turn 2 MUST start unknown.
+        let turn2Reads: readonly string[] | null | undefined;
+        const inst2 = makeConv(
+          {
+            installed: async () => true,
+            status: async () => ({ kind: "ready" }),
+            purge: async () => true,
+            choosesModes: () => false,
+            run: async (req) => {
+              req.started?.();
+              return { kind: "finished", reply: "Resumed after stopped first turn." };
+            },
+          },
+          (reads) => {
+            turn2Reads = reads;
+          },
+        );
+        await inst2.conv.ask({ mindId: "mind-sr", words: "Continue after restart." });
+        await expect.poll(() => turn2Reads !== undefined, { timeout: 5_000 }).toBe(true);
+        expect(turn2Reads).toBeNull();
+        inst2.controller.abort();
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   // protects=T3+S1+S2 (#4050): phrase search records non-matching partial-read and unread Documents; read_passages parts records unread, since, gone, partial-read, reread, and alone Documents; read_passages refusals (unread single/parts and changed) record named Document ids; read_request records deleted Documents in req.named even when lookingNow drops them; fails_when=any of these named-only disclosures is omitted from session reads.
   test("records named-only disclosures in phrase search, read_passages parts and refusals, and deleted targets in read_request (#4050)", async () => {

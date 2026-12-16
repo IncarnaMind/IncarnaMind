@@ -44,7 +44,7 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     mindId: string,
     scope?: SearchScope,
     stillAllowed?: () => boolean,
-  ): Promise<{ libraryDir: string } | null>;
+  ): Promise<{ libraryDir: string; documentCount?: number } | null>;
   /**
    * Lays out ahead of a Send the User is typing; `prepare` then waits for it (#4392). Once
    * `allowed` says no, what it wrote is removed.

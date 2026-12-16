@@ -155,7 +155,7 @@ async function setupCore(client: "opencode" | "codex") {
   const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { canvasFiles, ownAi },
+    { canvasFiles, ownAi, conversationFiles: false },
     { modelSetUp: false },
   );
   const { core } = started;
@@ -288,7 +288,7 @@ describe("public-interface Check on OpenCode and Codex", () => {
 
   // protects=Reply Check (core.checkReplyWithOwnAi) lands marks on both OpenCode and custom-provider Codex, and reports check-unsupported (never link) when Codex cannot run a Reply Check; fails_when=Reply Check returns link/unavailable on OpenCode or custom-provider Codex
   it.each(["opencode", "codex"] as const)(
-    "lands Reply Check marks on %s and reports plain-word problem when unavailable",
+    "lands Reply Check marks on %s and reports plain-word problem when unavailable (conversation files switch off)",
     async (client) => {
       if (client === "opencode") {
         await writeFile(ocModeFile, "check-ok");

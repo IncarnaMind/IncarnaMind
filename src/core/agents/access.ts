@@ -8245,6 +8245,7 @@ export function createAgentAccess(
     token: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
+    if (conversationFiles) return { text: t("agents.propose.citationUnknownFilesPath") };
     const near = uniqueNearCitation(pairing, inScope, live, token, recheck);
     return near
       ? { text: formatNearCitationAdvice(near, t), documentId: near.documentId }
@@ -8269,6 +8270,7 @@ export function createAgentAccess(
     ref: SentenceRef,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
+    if (conversationFiles) return { text: t("agents.propose.citationUnknownFilesPath") };
     if (ref.passageNumber !== undefined && ref.check !== undefined) {
       const inspected = passageCites.inspectNumber(pairing.id, ref.passageNumber, (id, place) =>
         passageSnapshot(pairing, inScope, id, place),
@@ -8363,6 +8365,7 @@ export function createAgentAccess(
     raw: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
+    if (conversationFiles) return { text: t("agents.propose.citationUnknownFilesPath") };
     const inner = extractNearMalformedInner(raw);
     if (inner !== null) {
       const near = uniqueNearCitation(pairing, inScope, live, inner, recheck);
@@ -8409,12 +8412,22 @@ export function createAgentAccess(
             location: null,
             quote: null,
             changed: false,
-            text: t("agents.propose.citationUnknownToken"),
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationUnknownToken",
+            ),
           },
         };
       }
       const advice = kept
-        ? { text: t("agents.propose.citationUnknownToken") }
+        ? {
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationUnknownToken",
+            ),
+          }
         : unknownTokenAdvice(pairing, inScope, live, token, recheck);
       return {
         cited: null,
@@ -8645,8 +8658,8 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
     previewCache?: Map<string, Citation | null>,
-  ): InlineScanOptions =>
-    buildCodeSpanScanOptions({
+  ): InlineScanOptions => ({
+    ...buildCodeSpanScanOptions({
       pairingId: pairing.id,
       inScope,
       previewCache,
@@ -8657,7 +8670,9 @@ export function createAgentAccess(
       findPassageInScope: (ref) => findPassageInScope(pairing, inScope, ref),
       isNotCitedPlace,
       notCited: deps.notCited,
-    });
+    }),
+    ...(conversationFiles && { catchAnyShortToken: true }),
+  });
 
   /**
    * Synchronously confirms sentence handles (`[cite:<handle>.<n>]`, lists, ranges), inline Passage
@@ -8778,7 +8793,11 @@ export function createAgentAccess(
         location: null,
         quote: null,
         changed: false,
-        text: t("agents.propose.citationUnknownHandle"),
+        text: t(
+          conversationFiles
+            ? "agents.propose.citationUnknownFilesPath"
+            : "agents.propose.citationUnknownHandle",
+        ),
       });
       return null;
     };
@@ -8817,7 +8836,11 @@ export function createAgentAccess(
             location: null,
             quote: null,
             changed: false,
-            text: t("agents.propose.citationUnknownHandle"),
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationUnknownHandle",
+            ),
           };
           extraReportSources.set(report, { pendingAdvice: { kind: "handle", ref } });
           failedReports.push(report);
@@ -8882,7 +8905,11 @@ export function createAgentAccess(
             location: null,
             quote: null,
             changed: false,
-            text: t("agents.propose.citationMalformed"),
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationMalformed",
+            ),
           };
           extraReportSources.set(report, { pendingAdvice: { kind: "malformed", raw: tag.raw } });
           failedReports.push(report);
@@ -9910,7 +9937,13 @@ export function createAgentAccess(
               const keptNow = deps.citations.find(livePairing.id, pending.token);
               advice =
                 pending.existed || keptNow !== null
-                  ? { text: t("agents.propose.citationUnknownToken") }
+                  ? {
+                      text: t(
+                        conversationFiles
+                          ? "agents.propose.citationUnknownFilesPath"
+                          : "agents.propose.citationUnknownToken",
+                      ),
+                    }
                   : unknownTokenAdvice(
                       livePairing,
                       liveScope,
@@ -11829,7 +11862,13 @@ export function createAgentAccess(
           const kept = deps.citations.find(pairing.id, token);
           if (!kept || !usable(inScope, kept.documentId)) {
             const advice = kept
-              ? { text: t("agents.propose.citationUnknownToken") }
+              ? {
+                  text: t(
+                    conversationFiles
+                      ? "agents.propose.citationUnknownFilesPath"
+                      : "agents.propose.citationUnknownToken",
+                  ),
+                }
               : unknownTokenAdvice(pairing, inScope, live, token, recheckKept);
             if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
             citations.push({
@@ -13872,6 +13911,7 @@ export function createAgentAccess(
           nextToCheck,
           unreadDocuments,
           hasNeedsLookCitation: citations.some(needsLook),
+          omitUncited: conversationFiles,
           written,
           maxUncited: MAX_UNCITED,
           clipFn: clip,
@@ -14105,10 +14145,9 @@ export function createAgentAccess(
         } catch (error) {
           reportHookError("checkTask", mind.id, pairing, error);
         }
-        const { listed: uncited, more: uncitedMore } = uncitedIn(
-          [proseOf(written)],
-          (token) => tokens.get(token)?.cited?.citable === true,
-        );
+        const { listed: uncited, more: uncitedMore } = conversationFiles
+          ? { listed: [] as string[], more: 0 }
+          : uncitedIn([proseOf(written)], (token) => tokens.get(token)?.cited?.citable === true);
         const uncitedLeft =
           uncitedMore > 0
             ? t(

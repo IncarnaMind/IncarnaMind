@@ -103,7 +103,9 @@ export function createConversationLayOut(
     }
   };
 
-  const layOut = async (request: LayoutRequest): Promise<{ libraryDir: string } | null> => {
+  const layOut = async (
+    request: LayoutRequest,
+  ): Promise<{ libraryDir: string; documentCount: number } | null> => {
     const { conversationId, pairingId, mindId, scope } = request;
     const isStale = () => registry.generation(conversationId) !== request.generation;
     const abandoned = () => isStale() || request.superseded();
@@ -145,7 +147,7 @@ export function createConversationLayOut(
         plans.get(conversationId) === held &&
         !abandoned()
       ) {
-        return { libraryDir: held.libraryDir };
+        return { libraryDir: held.libraryDir, documentCount: documents.length };
       }
 
       // Read in the lane, so no other layout of this conversation commits between this and the
@@ -226,7 +228,7 @@ export function createConversationLayOut(
         }
         if (request.superseded()) return null;
         if (request.warm) warmed.set(conversationId, { inputsKey, generation: request.generation });
-        return { libraryDir: synced.libraryDir };
+        return { libraryDir: synced.libraryDir, documentCount: documents.length };
       }
       throw new Error("Mirrored library layout did not settle on a folder.");
     } catch (error) {
