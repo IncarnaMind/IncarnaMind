@@ -14,7 +14,9 @@ const SPEAKER_RE = /^\s*(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|æˆ‘|å
 /** A note line's Citation: its handle on the old path, none on the files path (#4392). */
 const cite = (item) => (item.handle ? ` ${item.handle}` : "");
 
-const LIBRARY_DIR_RE = /^(?:library|incarnamind-library(?:-\d+)?)$/;
+const LIBRARY_DIR = "library|incarnamind-library(?:-\\d+)?";
+const LIBRARY_DIR_RE = new RegExp(`^(?:${LIBRARY_DIR})$`);
+const NAMED_INDEX_RE = new RegExp(`\\b(${LIBRARY_DIR})/INDEX\\.txt`);
 
 /**
  * The conversation's files folder: the one the request names, else `library/` or the fallback the
@@ -22,9 +24,7 @@ const LIBRARY_DIR_RE = /^(?:library|incarnamind-library(?:-\d+)?)$/;
  * out, as where the conversation's files are off.
  */
 function libraryDirOf(prompt) {
-  const named = String(prompt ?? "").match(
-    /\b((?:incarnamind-)?library(?:-\d+)?)\/INDEX\.txt/,
-  )?.[1];
+  const named = String(prompt ?? "").match(NAMED_INDEX_RE)?.[1];
   const dirs = named
     ? [named]
     : readdirSync(process.cwd())

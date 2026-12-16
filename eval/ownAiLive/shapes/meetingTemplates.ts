@@ -13,14 +13,16 @@ function plainLines(text: string): DryRunExtractedHandle[] {
     .map((line) => ({ token: "", text: line, document: "", documentId: "", passageText: line }));
 }
 
-const LIBRARY_DIR_RE = /^(?:library|incarnamind-library(?:-\d+)?)$/;
+const LIBRARY_DIR = "library|incarnamind-library(?:-\\d+)?";
+const LIBRARY_DIR_RE = new RegExp(`^(?:${LIBRARY_DIR})$`);
+const NAMED_INDEX_RE = new RegExp(`\\b(${LIBRARY_DIR})/INDEX\\.txt`);
 
 /**
  * The conversation's files folder: the one the request names, else `library/` or the fallback the
  * app takes when the folder already holds a `library/` of the User's (#4392).
  */
 function libraryDirOf(cwd: string, promptText: string): string | null {
-  const named = promptText.match(/\b((?:incarnamind-)?library(?:-\d+)?)\/INDEX\.txt/)?.[1];
+  const named = promptText.match(NAMED_INDEX_RE)?.[1];
   const dirs = named
     ? [named]
     : readdirSync(cwd)
@@ -46,8 +48,33 @@ function laidOutTranscript(cwd: string, promptText: string): string | null {
 /** The most sentences the stand-in writes into notes, taken evenly from the whole Transcript. */
 const MOST_NOTE_LINES = 24;
 
+/**
+ * The lines notes keep where the Transcript comes as files and no handle marks a line (#4392): first
+ * those naming something said only once (a place, a person), as notes keep news and decisions,
+ * then lines spread over the whole Transcript, in the order said.
+ */
+function keptLines(lines: readonly DryRunExtractedHandle[], most: number): DryRunExtractedHandle[] {
+  const namesOf = (text: string) => text.match(/(?<=\s)\p{Lu}[\p{L}-]+/gu) ?? [];
+  const said = new Map<string, number>();
+  for (const line of lines) {
+    for (const name of namesOf(line.text)) said.set(name, (said.get(name) ?? 0) + 1);
+  }
+  const once = new Set(
+    lines.filter((line) => namesOf(line.text).some((name) => said.get(name) === 1)),
+  );
+  const first = evenly([...once], most);
+  const rest = evenly(
+    lines.filter((line) => !once.has(line)),
+    most - first.length,
+  );
+  const keep = new Set([...first, ...rest]);
+  return lines.filter((line) => keep.has(line));
+}
+
 function evenly<T>(items: readonly T[], most: number): T[] {
+  if (most <= 0) return [];
   if (items.length <= most) return [...items];
+  if (most === 1) return items.slice(0, 1);
   return Array.from(
     { length: most },
     (_, index) => items[Math.floor((index * (items.length - 1)) / (most - 1))] as T,
@@ -157,7 +184,11 @@ export const shape: LiveShape = {
           seenQuotes.add(key);
           found.push(h);
         }
-        handles.push(...evenly(found, MOST_NOTE_LINES));
+        handles.push(
+          ...(withHandles.length > 0
+            ? evenly(found, MOST_NOTE_LINES)
+            : keptLines(found, MOST_NOTE_LINES)),
+        );
       }
       const sectionMatch = promptText.match(
         /Organize the meeting notes under these exact level-2 Markdown headings \(## Heading\), in this order, omitting any section not supported by the Transcript:\s*(\[[^\n]+\])\./,

@@ -28,8 +28,9 @@ import {
   summarizeWire,
   summarizeWireToolResults,
 } from "./meetingNotesTurn";
-import { inspectTemplateNote, normalized, quotedLines } from "./meetingTemplates";
+import { inspectTemplateNote } from "./meetingTemplates";
 import { buildAcceptProposalsUpdate } from "./noteInspect";
+import { groundedFacts } from "./plantedFacts";
 import {
   buildRequestProfile,
   type RequestProfile,
@@ -70,7 +71,7 @@ export interface LongMeetingRun {
   toolResultsSeen: number;
   toolResultsCut: number;
   citations: number;
-  /** Citations of the Transcript (lines quoted, on the conversation-files path) by third. */
+  /** Citations of the Transcript (planted facts stated, on the conversation-files path) by third. */
   citationsByThird: [number, number, number];
   /** Citations whose quote matches no single third. */
   unplacedCitations: number;
@@ -90,6 +91,18 @@ export interface LongMeetingNotesReport {
   finishedAt: string;
   runs: LongMeetingRun[];
 }
+
+/** On the conversation-files path, the planted facts the Note states, each as its line (#4392). */
+function statedFacts(blocks: readonly string[], transcript: LongMeetingTranscript): number[][] {
+  const stated = groundedFacts(blocks, transcript.facts);
+  return transcript.facts.filter((_, index) => stated.includes(index)).map((f) => [f.lineIndex]);
+}
+
+const normalized = (text: string) =>
+  text
+    .replace(/\s+/g, " ")
+    .replace(/^["“”'‘’\s]+|["“”'‘’.!?。！？\s]+$/gu, "")
+    .toLowerCase();
 
 /** Where each Citation of the Transcript in the Note quotes from, by line. */
 function citedLines(
@@ -234,11 +247,12 @@ async function runOneLength(options: {
     await host.applyMindUpdate(seeded.mindId, accept);
     snapshot = await host.readMindSnapshot(seeded.mindId);
   }
-  const noteText = snapshot ? inspectTemplateNote(snapshot).allText.toLowerCase() : "";
+  const inspected = snapshot ? inspectTemplateNote(snapshot) : null;
+  const noteText = inspected ? inspected.allText.toLowerCase() : "";
   const placed = !snapshot
     ? []
     : options.conversationFiles
-      ? quotedLines(noteText, transcript.lines)
+      ? statedFacts(inspected?.nonHeadingBlocks ?? [], transcript)
       : citedLines(snapshot, seeded.transcriptDocumentId, transcript);
   const thirdOf = (index: number) => Math.min(2, Math.floor((index * 3) / transcript.lines.length));
   const citationsByThird: [number, number, number] = [0, 0, 0];
@@ -252,7 +266,7 @@ async function runOneLength(options: {
   if (placed.length === 0) {
     errors.push(
       options.conversationFiles
-        ? "No line of the Transcript quoted in the Note."
+        ? "No fact of the Transcript written into the Note."
         : "No Citations of the Transcript written into the Note.",
     );
   }
