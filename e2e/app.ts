@@ -3215,7 +3215,7 @@ export async function openConversationMenu(window: Page, scope: Locator): Promis
  * first.
  */
 export async function expectInputRows(box: Locator): Promise<void> {
-  const { frame, head, line, words, send, about, model, mode, working } = await box.evaluate(
+  const { frame, head, line, words, send, about, agent, model, mode, working } = await box.evaluate(
     (element) => {
       const edges = (found: Element) => {
         const rect = found.getBoundingClientRect();
@@ -3223,7 +3223,9 @@ export async function expectInputRows(box: Locator): Promise<void> {
       };
       const at = (selector: string) => {
         const found = element.querySelector(selector);
-        return found ? edges(found) : null;
+        if (!found) return null;
+        const rect = edges(found);
+        return rect.bottom > rect.top ? rect : null;
       };
       return {
         frame: edges(element),
@@ -3234,6 +3236,7 @@ export async function expectInputRows(box: Locator): Promise<void> {
         about: at(
           '[data-testid="note-ask-note-chip"], [data-testid="note-ask-quote"], [data-testid="note-ask-working-note"]',
         ),
+        agent: at('[data-testid="note-ask-agent"], [data-testid="note-ask-agent-only"]'),
         model: at('[data-testid="note-ask-model"], [data-testid="note-ask-model-only"]'),
         mode: at('[data-testid="note-ask-mode-choice"]'),
         working: (() => {
@@ -3276,16 +3279,21 @@ export async function expectInputRows(box: Locator): Promise<void> {
   expect(send.bottom, "Send is on the words' row").toBeGreaterThan(words.top);
   expect(send.left - words.right, "the words reach Send").toBeLessThanOrEqual(8);
   const typed = Math.max(words.bottom, send.bottom);
-  const under = [about, model, mode].filter((rect) => rect !== null);
+  const under = [about, agent, model, mode].filter((rect) => rect !== null);
   for (const rect of under) {
     expect(rect.top, "nothing else is on the words' row").toBeGreaterThanOrEqual(typed - 0.5);
     expect(Math.abs(middle(rect) - middle(about)), "one row under the words").toBeLessThanOrEqual(
       1,
     );
   }
-  if (model) expect(model.left, "the model after the chip").toBeGreaterThanOrEqual(about.right);
+  if (agent) expect(agent.left, "the AI name after the chip").toBeGreaterThanOrEqual(about.right);
+  if (model) {
+    expect(model.left, "the model after the AI name").toBeGreaterThanOrEqual(
+      (agent ?? about).right,
+    );
+  }
   if (mode) {
-    expect(mode.left, "the mode last").toBeGreaterThanOrEqual((model ?? about).right);
+    expect(mode.left, "the mode last").toBeGreaterThanOrEqual((model ?? agent ?? about).right);
     expect(Math.abs(mode.right - send.right), "the mode ends where Send ends").toBeLessThanOrEqual(
       1,
     );
