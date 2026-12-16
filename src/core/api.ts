@@ -1683,8 +1683,8 @@ export interface CommandProblem {
 
 /** What a `run_analysis` call's step says of its Analysis (#447): "Ran an analysis on Sales.xlsx". */
 export interface AnalysisCall {
-  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`). */
-  number: number;
+  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`); absent for a "still starting" wait. */
+  number?: number;
   title: string;
   /** The Documents its inputs read, by name, each once. */
   documents: string[];
@@ -11019,6 +11019,8 @@ export const aiUseKinds = [
   "answer",
   /** A Document search completed by the User's own AI for this Note (#4303). */
   "search-documents",
+  /** A Note conversation request that ran with the User's Documents laid out as files (#4392). */
+  "documents-readable",
   /** A web search completed by the User's own AI for this Note (#4303). */
   "search-web",
 ] as const;

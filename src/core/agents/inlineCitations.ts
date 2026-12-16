@@ -29,6 +29,7 @@ import {
   unclosedWrappedTail,
 } from "./codeSpanCitations";
 import { shortSentenceTag } from "./shortCiteHandles";
+import { createIndentedCodeGuard, isAttachedShortIndex } from "./shortTokenGuard";
 
 export { type InlineScanOptions, isIncompleteCitationPrefix } from "./codeSpanCitations";
 
@@ -73,6 +74,7 @@ const LIST_ITEM_WITH_HANDLE =
 const LIST_ITEM_SHORTHAND = /^\.?([1-9]\d{0,4})(?:\s*[-–—]\s*\.?([1-9]\d{0,4}))?$/;
 const SHORT_LIST_SHORTHAND = /^\.?([1-9]\d{0,4})([a-z]{2})$/;
 const SHORT_HANDLE_LOOKALIKE = /^\d+(?:\.\d*|[a-z]|[-_,;:][1-9]\d*[a-z]{1,3}$)/i;
+const FILES_SHORT_TOKEN = /^(?!.*:$)(?:[a-z0-9]+[-._:][a-z0-9._:-]+|[a-z]\d+|[a-z][a-z0-9]{2,})$/i;
 const SHORT_UNCLOSED_LOOKALIKE = /^\d+\.\d/;
 const MAX_RANGE_SPAN = 20;
 const MAX_LIST_REFS = 40;
@@ -355,6 +357,7 @@ function parseShortSentenceList(inner: string): SentenceRef[] | null {
 function matchShortInlineTag(
   source: string,
   at: number,
+  catchAnyShortToken = false,
 ): { tag: ParsedInlineTag; end: number } | null {
   if (!source.startsWith("[:", at)) return null;
   const innerStart = at + 2;
@@ -414,7 +417,11 @@ function matchShortInlineTag(
   if (list) {
     return { tag: { kind: "sentence-list", refs: list, raw }, end };
   }
-  if (SHORT_HANDLE_LOOKALIKE.test(inner.trim())) {
+  const trimmed = inner.trim();
+  if (
+    SHORT_HANDLE_LOOKALIKE.test(trimmed) ||
+    (catchAnyShortToken && FILES_SHORT_TOKEN.test(trimmed))
+  ) {
     return { tag: { kind: "malformed", raw }, end };
   }
   return null;
@@ -492,11 +499,15 @@ function scanOne(
   let lineStart = true;
   let lineUnclosedBrackets = 0;
   let inTableRow = false;
+  let inIndentedCodeLine = false;
+  let afterTagEnd = -1;
+  const codeGuard = createIndentedCodeGuard(options?.catchAnyShortToken === true);
 
   const resetLine = () => {
     lineStart = true;
     lineUnclosedBrackets = 0;
     inTableRow = false;
+    inIndentedCodeLine = false;
   };
 
   const stripAt = (after: number): number => {
@@ -545,6 +556,7 @@ function scanOne(
         at = stripAt(end);
       }
     }
+    afterTagEnd = end;
     lineStart = false;
   };
 
@@ -563,10 +575,12 @@ function scanOne(
               : endOfFence(source, bodyStart, mark[0] ?? "`", mark.length);
           out += source.slice(at, end);
           at = end;
+          codeGuard.onFence();
           resetLine();
           continue;
         }
       }
+      inIndentedCodeLine = codeGuard.enterLine(source, at);
       inTableRow = /^ {0,3}\|/.test(source.slice(at, at + 4));
     }
     const ch = source[at];
@@ -608,7 +622,13 @@ function scanOne(
       const matched = source.startsWith("[cite:", at)
         ? matchInlineTag(source, at, lineUnclosedBrackets, inTableRow)
         : source.startsWith("[:", at)
-          ? matchShortInlineTag(source, at)
+          ? matchShortInlineTag(
+              source,
+              at,
+              options?.catchAnyShortToken === true &&
+                !inIndentedCodeLine &&
+                !isAttachedShortIndex(source, at, afterTagEnd),
+            )
           : null;
       if (matched) {
         emitMatched(matched.tag, at, matched.end);

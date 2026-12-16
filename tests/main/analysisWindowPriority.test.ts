@@ -11,7 +11,11 @@ import { join } from "node:path";
 import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "../../src/core";
-import { ANALYSIS_CHANNELS, type AnalysisRequest } from "../../src/shared/analysisWindow";
+import {
+  ANALYSIS_CHANNELS,
+  ANALYSIS_ORIGIN,
+  type AnalysisRequest,
+} from "../../src/shared/analysisWindow";
 
 interface SimpleEmitter {
   on(event: string, listener: (...args: unknown[]) => void): void;
@@ -230,6 +234,17 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
       action: string;
     };
     expect(openHandler()).toEqual({ action: "deny" });
+    for (const blocked of ["will-navigate", "will-redirect", "will-attach-webview"]) {
+      const preventDefault = vi.fn();
+      win1.webContents.emitter.emit(blocked, { preventDefault });
+      expect(preventDefault, `${blocked} must be refused`).toHaveBeenCalledTimes(1);
+    }
+    const blockedFrame = { url: "https://example.com/", preventDefault: vi.fn() };
+    win1.webContents.emitter.emit("will-frame-navigate", blockedFrame);
+    expect(blockedFrame.preventDefault).toHaveBeenCalledTimes(1);
+    const ownFrame = { url: `${ANALYSIS_ORIGIN}/analysis.html`, preventDefault: vi.fn() };
+    win1.webContents.emitter.emit("will-frame-navigate", ownFrame);
+    expect(ownFrame.preventDefault).toHaveBeenCalledTimes(0);
     expect(win1.options).toMatchObject({
       show: false,
       paintWhenInitiallyHidden: true,
@@ -270,7 +285,7 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
     expect((await crashedRun).end).toEqual({ kind: "crashed" });
     await flush();
     expect(mockElectron.windows).toHaveLength(2);
-    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(3);
+    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(2);
     const win2 = mockElectron.windows[1];
     if (!win2) throw new Error("Expected second analysis BrowserWindow");
     expect(win2.webContents.loadURL).toHaveBeenCalledTimes(1);
@@ -283,7 +298,7 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
     mockElectron.emitStarted(win2.webContents, req2.id);
     mockElectron.emitDone(win2.webContents, { id: req2.id, result: DONE_JSON });
     expect((await run2).end).toEqual({ kind: "done" });
-    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(4);
+    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(3);
 
     runtime.close();
 
@@ -295,7 +310,7 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
     });
     const run3 = runtime2.run(job, new AbortController().signal);
     await flush();
-    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(5);
+    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(4);
     runtime2.close();
     expect((await run3).end).toEqual({ kind: "stopped" });
   });

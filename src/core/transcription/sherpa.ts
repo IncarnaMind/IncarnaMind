@@ -12,9 +12,13 @@ import type { HeardWord } from "../../shared/wordTimes";
 import type { TranscriptionModelFiles } from "../adapters";
 import { MEETING_SAMPLE_RATE } from "../adapters";
 import { engineModule, exportsOf } from "../engineModules";
-import { contextWords, echoes, hotwordsOf, mayMend, toldTokens, withToldWords } from "./context";
+import { contextWords, echoes, hotwordsOf, mayMend, withToldWords } from "./context";
 import { type LiveReading, quietestCut, type SpeechEngine, type VoiceDetector } from "./speech";
 import {
+  atLimit,
+  logSkippedSpanRetry,
+  MAX_NEW_TOKENS,
+  MAX_TOTAL_TOKENS,
   replacementOnly,
   shouldKeepPartsRecovery,
   skippedSpeechSpan,
@@ -42,22 +46,10 @@ import { writtenNumbers } from "./spokenNumbers";
 const WINDOW = 512;
 
 /**
- * Qwen3-ASR's limits, sherpa-onnx's own defaults set here so the log can say when a reading
- * reaches one: it writes at most `MAX_NEW_TOKENS`, its header "language Chinese<asr_text>"
- * (`HEADER_TOKENS`) among them, and holds its prompt (`PROMPT_TOKENS` and the words it is told),
- * the audio (`AUDIO_TOKENS_PER_SECOND`) and what it writes in `MAX_TOTAL_TOKENS`. Reaching the
- * total, it stops with no word in sherpa-onnx's own log, and the end of the stretch is lost (#1031).
- */
-const MAX_NEW_TOKENS = 128;
-const MAX_TOTAL_TOKENS = 512;
-const HEADER_TOKENS = 3;
-const PROMPT_TOKENS = 15;
-const AUDIO_TOKENS_PER_SECOND = 13;
-/**
- * The most speech one reading takes, so that it reaches neither: 15 s of audio is 195 tokens,
- * which leaves all 128 it may write with the prompt and the words told, and the densest speech of
- * the meeting set, about 5.7 tokens a second, writes about 86 of them in it. On that set, 15 s
- * read better than 12 s, whose extra cuts cost context (#1031).
+ * The most speech one reading takes, so that it reaches neither Qwen3-ASR limit: 15 s of audio is
+ * 195 tokens, which leaves all 128 it may write with the prompt and the words told, and the
+ * densest speech of the meeting set, about 5.7 tokens a second, writes about 86 of them in it. On
+ * that set, 15 s read better than 12 s, whose extra cuts cost context (#1031).
  */
 const LONGEST_READING_MS = 15_000;
 /**
@@ -277,35 +269,6 @@ async function liveReadingsOrNone(
   }
 }
 
-/**
- * Whether a reading reached one of Qwen3-ASR's limits, its words cut short, and says so in the log:
- * counted from the `tokens` its words took and the audio it read, erring high. None of its words
- * are logged.
- */
-function atLimit(
-  samples: Float32Array,
-  words: readonly string[],
-  tokens: number,
-  newTokens: number,
-): boolean {
-  const written = tokens + HEADER_TOKENS;
-  const seconds = samples.length / MEETING_SAMPLE_RATE;
-  const total =
-    PROMPT_TOKENS + toldTokens(words) + Math.ceil(seconds * AUDIO_TOKENS_PER_SECOND) + written;
-  if (written < newTokens && total < MAX_TOTAL_TOKENS) return false;
-  // The process has no logger of its own: its output goes to the app's log.
-  console.warn(
-    "A reading of the speech model reached its token limit; its words may be cut short.",
-    {
-      limit: written >= newTokens ? newTokens : MAX_TOTAL_TOKENS,
-      seconds: Math.round(seconds * 10) / 10,
-      written,
-      total,
-    },
-  );
-  return true;
-}
-
 /** `newTokens`: the most tokens one reading writes, its header among them; `MAX_NEW_TOKENS` unless given. */
 export async function createSherpaEngine(
   model: TranscriptionModelFiles,
@@ -468,8 +431,10 @@ export async function createSherpaEngine(
       if (parts !== null) return parts;
     }
     if (inParts && skippedSpeechSpan(plain, samples, heardWords)) {
-      const parts = await partsOf(samples, stream);
-      if (parts !== null && shouldKeepPartsRecovery(plain, parts)) return parts;
+      const parts = await partsOf(samples, stream, {
+        accept: (joined) => shouldKeepPartsRecovery(plain, joined),
+      });
+      if (parts !== null) return parts;
     }
     // A stream not yet known to be English counts as not English: a word left out is the
     // smaller harm than one written that nobody said (#1031).
@@ -493,14 +458,24 @@ export async function createSherpaEngine(
     return plain;
   }
 
-  /** `samples` read plainly in two parts, cut in their middle fifth; null when a part can't be read. */
-  async function partsOf(samples: Float32Array, stream: string): Promise<string | null> {
+  /** `samples` read plainly in two parts, cut in their middle fifth; null when a part can't be read or `accept` rejects it. */
+  async function partsOf(
+    samples: Float32Array,
+    stream: string,
+    { accept }: { accept?: (joined: string) => boolean } = {},
+  ): Promise<string | null> {
     const cut = quietestCut(
       samples,
       Math.round(samples.length * SECOND_PART_FROM),
       Math.round(samples.length * SECOND_PART_BY),
     );
+    const seconds = Math.round((samples.length / MEETING_SAMPLE_RATE) * 10) / 10;
+    const cutAt = Math.round((cut / MEETING_SAMPLE_RATE) * 10) / 10;
     const known = heard.get(stream);
+    const restore = () => {
+      if (known === undefined) heard.delete(stream);
+      else heard.set(stream, known);
+    };
     let first: string;
     let second: string;
     try {
@@ -508,19 +483,26 @@ export async function createSherpaEngine(
       second = await plainly(samples.subarray(cut), stream, false);
     } catch (error) {
       // The first reading is kept in the parts' place: what a part taught the stream is forgotten.
-      if (known === undefined) heard.delete(stream);
-      else heard.set(stream, known);
-      console.warn(
-        "The speech model couldn't read a stretch again in two parts; it keeps its first reading.",
-        error instanceof Error ? error.name : typeof error,
-      );
+      restore();
+      const reason = error instanceof Error ? error.name : typeof error;
+      if (accept) logSkippedSpanRetry("rejected", seconds, cutAt, reason);
+      else {
+        console.warn(
+          "The speech model couldn't read a stretch again in two parts; it keeps its first reading.",
+          reason,
+        );
+      }
       return null;
     }
-    console.warn("The stretch was read again in two parts.", {
-      seconds: Math.round((samples.length / MEETING_SAMPLE_RATE) * 10) / 10,
-      cutAt: Math.round((cut / MEETING_SAMPLE_RATE) * 10) / 10,
-    });
-    return first + gap("zh-CN", first, second) + second;
+    const joined = first + gap("zh-CN", first, second) + second;
+    if (accept) {
+      const kept = accept(joined);
+      if (!kept) restore();
+      logSkippedSpanRetry(kept ? "kept" : "rejected", seconds, cutAt);
+      return kept ? joined : null;
+    }
+    console.warn("The stretch was read again in two parts.", { seconds, cutAt });
+    return joined;
   }
 
   return {
