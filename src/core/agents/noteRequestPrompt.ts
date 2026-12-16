@@ -1,6 +1,6 @@
 import { clockTime } from "../../shared/clock";
 import { LANGUAGE_NAMES } from "../language";
-import { ownAiWriteupInstructions, type WriteupPlan } from "../meetings/writeupTemplates";
+import type { WriteupPlan } from "../meetings/writeupTemplates";
 import type { AgentNoteFolderParts } from "./access";
 import {
   CHECK_DATA_TAG,
@@ -9,11 +9,11 @@ import {
   HANDLES_FROM_PRELOAD,
   HANDLES_FROM_READ,
   READ_TRANSCRIPT_FIRST,
-  TRANSCRIPT_DATA_TAG,
   TRANSCRIPT_PRELOADED,
   taggedData,
 } from "./preloadedRequest";
 import { ONE_READ_TOKENS } from "./readParts";
+import { writeNotesLines } from "./writeNotesLines";
 
 /**
  * IncarnaMind's instructions, added to the agent's own, the same for every request of a
@@ -87,32 +87,12 @@ function meetingLines(meeting: OwnAiLiveMeeting | null): string[] {
   if (!meeting) return [];
   if (meeting.stopped) {
     if (!meeting.documentId) return [];
-    const transcript =
-      meeting.transcript === null
-        ? `Its Transcript (documentId: ${meeting.documentId})`
-        : `Its Transcript is “${meeting.transcript}” (documentId: ${meeting.documentId})`;
-    const preloaded = meeting.preloadedTranscript;
-    const handlesFrom = preloaded !== undefined ? HANDLES_FROM_PRELOAD : HANDLES_FROM_READ;
-    const transcriptBlock =
-      preloaded !== undefined ? taggedData(TRANSCRIPT_DATA_TAG, preloaded) : [];
-    const readLead = preloaded !== undefined ? TRANSCRIPT_PRELOADED : READ_TRANSCRIPT_FIRST;
-    if (meeting.kind === "memo") {
-      return [
-        `This note is for a voice memo. ${transcript}. ${readLead}`,
-        "Write the notes in the User's own words, keeping their voice, meaning, figures, dates, and qualifiers while cleaning up filler and repetition — never invent facts not spoken.",
-        `Cite every sentence and bullet with the [:…] sentence handles from ${handlesFrom} (or existing [cite:…] tokens) for every transcript line it draws on.`,
-        ...transcriptBlock,
-      ];
-    }
-    return [
-      `This note is for a recorded meeting. ${transcript}. ${readLead}`,
-      "When writing notes from the Transcript: “Me” is the User, “Them” is the other side, and numbered speakers (Speaker 2, 发言人 2) are unnamed — never invent a name, currency or unit not spoken.",
-      "State only what the Transcript says: keep offers, suggestions, plans, wishes and conditions (“can do”, “will”, “would like”, “if …”) as such instead of writing them as settled decisions or completed facts, and never add “no deadline” or “unanswered” unless a line says so.",
-      `Cite every sentence and bullet with the [:…] sentence handles from ${handlesFrom} (or existing [cite:…] tokens) for every transcript line it draws on: every figure, date, owner, speaker, condition and agreement the sentence states must appear in its cited lines together. For a decision or agreement, cite both what was agreed and, when on another line, the line that agrees to it — never a bare agreement alone. In a summary or overview sentence, name only topics and outcomes shown in its cited lines.`,
-      "If the Note already has content, call read_mind (named: true) first. Keep every block, heading, and line marked as the User's intact (you may add supported details under them); replace any earlier AI-written meeting notes with the newly organized notes in one propose_changes call so one Undo restores the earlier notes.",
-      ...(meeting.template ? ownAiWriteupInstructions(meeting.template) : []),
-      ...transcriptBlock,
-    ];
+    const preloaded = meeting.preloadedTranscript !== undefined;
+    return writeNotesLines(
+      { ...meeting, documentId: meeting.documentId },
+      preloaded ? TRANSCRIPT_PRELOADED : READ_TRANSCRIPT_FIRST,
+      preloaded ? HANDLES_FROM_PRELOAD : HANDLES_FROM_READ,
+    );
   }
   const transcript =
     meeting.transcript === null ? "Its Transcript" : `Its Transcript, “${meeting.transcript}”,`;

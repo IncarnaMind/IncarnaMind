@@ -2,8 +2,6 @@
  * Which Note a check by the AI's own model may take, on every kind of connection (#3967), and a
  * check asked for in a Note's conversation on Claude Code, Codex and OpenCode.
  */
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
@@ -24,7 +22,6 @@ import { createHandOverTurns } from "../../src/core/agents/handedFiles";
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import { MIND_SETTINGS_FIELD, type Mind, type NoteTurnEvent } from "../../src/core/api";
 import { libraryLists } from "../../src/core/library/lists";
-import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
@@ -34,7 +31,7 @@ import { folderScope } from "../../src/shared/searchScope";
 import { writeVerification } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { createTempDataFolder } from "../helpers/core";
+import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
@@ -83,7 +80,21 @@ const refusal = (result: unknown): string => {
 const plainTextOf = (doc: ReturnType<typeof readMind>): string =>
   doc.textBetween(0, doc.content.size, "\n", " ");
 
-async function cited(agent: Agent, quote: string): Promise<string> {
+/**
+ * A Citation of `quote`: from the conversation's laid-out files when `request` has them (#4392),
+ * else through search and cite.
+ */
+async function cited(
+  agent: Agent,
+  quote: string,
+  request?: RunRequest,
+): Promise<string | { file: string; quote: string }> {
+  const folder = request ? filesFolderOf(request) : null;
+  if (folder) {
+    const cite = await fileCitation(folder, quote);
+    if (!cite) throw new Error(`No laid-out file holds “${quote}”.`);
+    return cite;
+  }
   const { passages } = structured<{ passages: { passageId: string }[] }>(
     await agent.callTool({ name: "search", arguments: { query: "spring tides range" } }),
   );
@@ -98,7 +109,7 @@ async function cited(agent: Agent, quote: string): Promise<string> {
   return found;
 }
 
-async function checkAndReport(agent: Agent, mindId: string) {
+async function checkAndReport(agent: Agent, mindId: string, request?: RunRequest) {
   const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
     await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
   );
@@ -116,7 +127,7 @@ async function checkAndReport(agent: Agent, mindId: string) {
     results.map(async (each) => ({
       n: each.n,
       verdict: each.verdict,
-      cites: [await cited(agent, each.quote)],
+      cites: [await cited(agent, each.quote, request)],
     })),
   );
   expect(n(SPRING) ?? given.sentences[0]?.n).toBeDefined();
@@ -142,18 +153,11 @@ async function setupFixture(
   }: { client?: OwnAiClient; propose?: boolean; files?: boolean } = {},
 ) {
   let actError: unknown = null;
-  const conversations = files ? await createTempDataFolder() : null;
-  const folderFor = async (key: string) => {
-    const dir = join(conversations ?? "", key);
-    await mkdir(dir, { recursive: true });
-    return dir;
-  };
   const ownAi: OwnAiRunner = {
     installed: async () => true,
     status: async () => ({ kind: "ready" }),
     purge: async () => true,
     choosesModes: (each) => each === "claude-code",
-    ...(conversations && { folder: folderFor }),
     async run(request) {
       request.started?.();
       const agent = await connectLegacyAgent(request.server);
@@ -165,21 +169,9 @@ async function setupFixture(
       }
     },
   };
-  const started = await startAgentsCore(
-    checkingModel({}, []),
-    {
-      ownAi,
-      ...(conversations && {
-        conversationFiles: true,
-        conversationFilesStore: createConversationFilesStore({
-          folderOf: folderFor,
-          conversationsRoot: () => conversations,
-          stateFile: join(conversations, "conversation-files-dirs.json"),
-        }),
-      }),
-    },
-    { modelSetUp: false },
-  );
+  const started = await startAgentsCore(checkingModel({}, []), await ownAiWithFiles(ownAi, files), {
+    modelSetUp: false,
+  });
   const { core } = started;
   const sources = await createSourceFolder();
   const [tides, secretDoc] = await addAndProcess(core, [
@@ -478,117 +470,141 @@ describe("which Note a check may take (#3967)", () => {
   }, 60_000);
 
   // protects=a conversation on a User-written Note can check that Note (#3967); fails_when=check_mind_yourself refuses the Note the conversation is in because the User wrote it
-  it("Case 1: conversation on Note M (propose=true) allows checking User-created Note M", async () => {
-    let marked = 0;
-    const fx = await setupFixture(async (agent) => {
-      const res = await checkAndReport(agent, fx.noteM.mindId);
-      marked = res.marked;
-      return { kind: "finished", reply: "Checked." };
-    });
-    await fx.askAndWait(fx.noteM.mindId);
-    expect(marked).toBe(2);
-    expect(await fx.marksOf(fx.noteM.mindClient, fx.coast.id)).toEqual([
-      { text: SPRING, state: "supported" },
-      { text: NEAP, state: "contradicted" },
-    ]);
-  });
+  it.each([false, true])(
+    "Case 1: conversation on Note M (propose=true) allows checking User-created Note M, conversation files %s",
+    async (files) => {
+      let marked = 0;
+      const fx = await setupFixture(
+        async (agent, request) => {
+          const res = await checkAndReport(agent, fx.noteM.mindId, request);
+          marked = res.marked;
+          return { kind: "finished", reply: "Checked." };
+        },
+        { files },
+      );
+      await fx.askAndWait(fx.noteM.mindId);
+      expect(marked).toBe(2);
+      expect(await fx.marksOf(fx.noteM.mindClient, fx.coast.id)).toEqual([
+        { text: SPRING, state: "supported" },
+        { text: NEAP, state: "contradicted" },
+      ]);
+    },
+  );
 
   // protects=a Note whose words the AI wrote with propose_changes, accepted by the User, can be checked from its conversation; fails_when=the check is refused because create_mind didn't make the Note
-  it("Case 2: conversation on Note M (propose=true) allows checking User-created Note M drafted via propose_changes", async () => {
-    let marked = 0;
-    let proposedStatus = "";
-    let step = 0;
-    const fx = await setupFixture(async (agent) => {
-      step += 1;
-      if (step === 1) {
-        const read = structured<{ version: string }>(
-          await agent.callTool({
-            name: "read_mind",
-            arguments: { mindId: fx.noteM.mindId, named: true },
-          }),
-        );
-        const proposed = structured<{ status: string }>(
-          await agent.callTool({
-            name: "propose_changes",
-            arguments: {
-              mindId: fx.noteM.mindId,
-              version: read.version,
-              changes: [{ paragraph: "¶0+", text: SPRING }],
-            },
-          }),
-        );
-        proposedStatus = proposed.status;
-        return { kind: "finished", reply: "Drafted." };
-      }
-      const res = await checkAndReport(agent, fx.noteM.mindId);
-      marked = res.marked;
-      return { kind: "finished", reply: "Checked." };
-    });
-    const empty = await fx.core.createMind({ title: "Blank User Note", folderId: fx.coast.id });
-    fx.noteM.mindId = empty.id;
-    const first = await fx.askAndWait(empty.id, "Draft a sentence about spring tides.");
-    expect(first.turn.state).toBe("landed");
-    expect(proposedStatus).toBe("applied");
-    const editor = await connectToMind(fx.core, empty.id);
-    editor.doc.transact(() => {
-      decideProposals(editor.blocks, () => true, "accept");
-    });
-    await editor.settled();
-    const second = await fx.askAndWait(empty.id, "Check this note.", first.turn.conversationId);
-    expect(second.turn.state).toBe("landed");
-    expect(marked).toBeGreaterThanOrEqual(1);
-    expect(await fx.marksOf(editor, fx.coast.id)).toEqual([{ text: SPRING, state: "supported" }]);
-  });
+  it.each([false, true])(
+    "Case 2: conversation on Note M (propose=true) allows checking User-created Note M drafted via propose_changes, conversation files %s",
+    async (files) => {
+      let marked = 0;
+      let proposedStatus = "";
+      let step = 0;
+      const fx = await setupFixture(
+        async (agent, request) => {
+          step += 1;
+          if (step === 1) {
+            const read = structured<{ version: string }>(
+              await agent.callTool({
+                name: "read_mind",
+                arguments: { mindId: fx.noteM.mindId, named: true },
+              }),
+            );
+            const proposed = structured<{ status: string }>(
+              await agent.callTool({
+                name: "propose_changes",
+                arguments: {
+                  mindId: fx.noteM.mindId,
+                  version: read.version,
+                  changes: [{ paragraph: "¶0+", text: SPRING }],
+                },
+              }),
+            );
+            proposedStatus = proposed.status;
+            return { kind: "finished", reply: "Drafted." };
+          }
+          const res = await checkAndReport(agent, fx.noteM.mindId, request);
+          marked = res.marked;
+          return { kind: "finished", reply: "Checked." };
+        },
+        { files },
+      );
+      const empty = await fx.core.createMind({ title: "Blank User Note", folderId: fx.coast.id });
+      fx.noteM.mindId = empty.id;
+      const first = await fx.askAndWait(empty.id, "Draft a sentence about spring tides.");
+      expect(first.turn.state).toBe("landed");
+      expect(proposedStatus).toBe("applied");
+      const editor = await connectToMind(fx.core, empty.id);
+      editor.doc.transact(() => {
+        decideProposals(editor.blocks, () => true, "accept");
+      });
+      await editor.settled();
+      const second = await fx.askAndWait(empty.id, "Check this note.", first.turn.conversationId);
+      expect(second.turn.state).toBe("landed");
+      expect(marked).toBeGreaterThanOrEqual(1);
+      expect(await fx.marksOf(editor, fx.coast.id)).toEqual([{ text: SPRING, state: "supported" }]);
+    },
+  );
 
   // protects=a Note the AI made with create_mind is still checked from its conversation; fails_when=the conversation's Note is refused or fewer of its sentences are marked
-  it("Case 3: conversation on Note M (propose=true) allows checking AI-created Note M", async () => {
-    let aiMindId = "";
-    let marked = 0;
-    const fx = await setupFixture(async (agent) => {
-      const res = await checkAndReport(agent, aiMindId);
-      marked = res.marked;
-      return { kind: "finished", reply: "Checked." };
-    });
-    const standalone = await connectLegacyAgent(fx.launch);
-    const created = structured<{ mindId: string }>(
-      await standalone.callTool({
-        name: "create_mind",
-        arguments: { title: "AI Note", folderId: fx.coast.id, markdown: SPRING },
-      }),
-    );
-    aiMindId = created.mindId;
-    await fx.askAndWait(aiMindId);
-    expect(marked).toBe(1);
-  });
+  it.each([false, true])(
+    "Case 3: conversation on Note M (propose=true) allows checking AI-created Note M, conversation files %s",
+    async (files) => {
+      let aiMindId = "";
+      let marked = 0;
+      const fx = await setupFixture(
+        async (agent, request) => {
+          const res = await checkAndReport(agent, aiMindId, request);
+          marked = res.marked;
+          return { kind: "finished", reply: "Checked." };
+        },
+        { files },
+      );
+      const standalone = await connectLegacyAgent(fx.launch);
+      const created = structured<{ mindId: string }>(
+        await standalone.callTool({
+          name: "create_mind",
+          arguments: { title: "AI Note", folderId: fx.coast.id, markdown: SPRING },
+        }),
+      );
+      aiMindId = created.mindId;
+      await fx.askAndWait(aiMindId);
+      expect(marked).toBe(1);
+    },
+  );
 
   // protects=a Note made from a handed-over file can be checked from its conversation; fails_when=the file's Note is refused or not marked
-  it("Case 4: conversation on Note M (propose=true) allows checking a verified file Note M", async () => {
-    let marked = 0;
-    const fx = await setupFixture(async (agent) => {
-      const res = await checkAndReport(agent, fx.noteM.mindId);
-      marked = res.marked;
-      return { kind: "finished", reply: "Checked." };
-    });
-    const pages: Record<string, number> = {};
-    for (const child of fx.noteM.mindClient.blocks.toArray()) {
-      if (child instanceof Y.XmlElement) {
-        const blockId = child.getAttribute("id");
-        if (typeof blockId === "string" && blockId !== "") pages[blockId] = 1;
+  it.each([false, true])(
+    "Case 4: conversation on Note M (propose=true) allows checking a verified file Note M, conversation files %s",
+    async (files) => {
+      let marked = 0;
+      const fx = await setupFixture(
+        async (agent, request) => {
+          const res = await checkAndReport(agent, fx.noteM.mindId, request);
+          marked = res.marked;
+          return { kind: "finished", reply: "Checked." };
+        },
+        { files },
+      );
+      const pages: Record<string, number> = {};
+      for (const child of fx.noteM.mindClient.blocks.toArray()) {
+        if (child instanceof Y.XmlElement) {
+          const blockId = child.getAttribute("id");
+          if (typeof blockId === "string" && blockId !== "") pages[blockId] = 1;
+        }
       }
-    }
-    fx.noteM.mindClient.doc.transact(() => {
-      writeVerification(fx.noteM.mindClient.doc.getMap(MIND_SETTINGS_FIELD), {
-        documentId: "verified-external-doc-1",
-        documentName: "Draft.docx",
-        pages,
-        claims: null,
-        comments: false,
+      fx.noteM.mindClient.doc.transact(() => {
+        writeVerification(fx.noteM.mindClient.doc.getMap(MIND_SETTINGS_FIELD), {
+          documentId: "verified-external-doc-1",
+          documentName: "Draft.docx",
+          pages,
+          claims: null,
+          comments: false,
+        });
       });
-    });
-    await fx.noteM.mindClient.settled();
-    await fx.askAndWait(fx.noteM.mindId);
-    expect(marked).toBe(2);
-  });
+      await fx.noteM.mindClient.settled();
+      await fx.askAndWait(fx.noteM.mindId);
+      expect(marked).toBe(2);
+    },
+  );
 
   // protects=a lent example Note in front can be checked from its conversation; fails_when=the conversation's grant refuses an example Note
   it("Case 5: conversation on Note M (propose=true) allows checking a lent example Note M", async () => {
@@ -608,111 +624,117 @@ describe("which Note a check may take (#3967)", () => {
   });
 
   // protects=a read-only connection checks the Note its conversation is in and changes none of its words, even when its report suggests a change and it tries propose_changes; fails_when=the check is refused, or any word of the Note changes
-  it("Case 6: conversation on Note M (propose=false, read-only) allows checking Note M with 0 words of Note change", async () => {
-    let marked = 0;
-    let proposeRefused = "";
-    const fx = await setupFixture(
-      async (agent) => {
-        const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-          await agent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: fx.noteM.mindId },
-          }),
-        );
-        const springN = given.sentences.find((each) => each.text === SPRING)?.n;
-        const neapN = given.sentences.find((each) => each.text === NEAP)?.n;
-        expect(springN).toBeDefined();
-        expect(neapN).toBeDefined();
-        const res = structured<{ marked: number }>(
-          await agent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: fx.noteM.mindId,
-              task: given.task,
-              results: [
-                { n: springN, verdict: "supported", cites: [await cited(agent, TWICE)] },
-                {
-                  n: neapN,
-                  verdict: "contradicted",
-                  cites: [await cited(agent, LARGEST)],
-                  change: { replace: "Neap tides", with: "Spring tides" },
-                },
-              ],
-            },
-          }),
-        );
-        marked = res.marked;
-        const read = structured<{ version: string }>(
-          await agent.callTool({
-            name: "read_mind",
-            arguments: { mindId: fx.noteM.mindId, named: true },
-          }),
-        );
-        proposeRefused = refusal(
-          await agent.callTool({
-            name: "propose_changes",
-            arguments: {
-              mindId: fx.noteM.mindId,
-              version: read.version,
-              changes: [{ paragraph: "¶1", text: "Rewritten." }],
-            },
-          }),
-        );
-        return { kind: "finished", reply: "Checked." };
-      },
-      { propose: false },
-    );
-    const wordsBefore = plainTextOf(readMind(fx.noteM.mindClient));
-    await fx.askAndWait(fx.noteM.mindId);
-    const wordsAfter = plainTextOf(readMind(fx.noteM.mindClient));
-    expect(marked).toBe(2);
-    expect(proposeRefused).not.toBe("");
-    expect(wordsAfter).toBe(wordsBefore);
-    expect(await fx.marksOf(fx.noteM.mindClient, fx.coast.id)).toEqual([
-      { text: SPRING, state: "supported" },
-      { text: NEAP, state: "contradicted" },
-    ]);
-  });
-
-  // protects=the conversation's Note moved out of the shared Folders between check_mind_yourself and report_check gets no mark, the AI is told the Note is no longer shared with it, and the request ends as the Note no longer read (access); fails_when=a mark lands on the moved Note, or the AI is told the User stopped the request
-  it("Case 7: conversation on Note M lands no marks when Note M leaves the shared Folders mid-run", async () => {
-    for (const propose of [true, false]) {
-      let reported = "";
+  it.each([false, true])(
+    "Case 6: conversation on Note M (propose=false, read-only) allows checking Note M with 0 words of Note change, conversation files %s",
+    async (files) => {
+      let marked = 0;
+      let proposeRefused = "";
       const fx = await setupFixture(
-        async (agent) => {
-          const given = structured<{ task: string; sentences: { n: number }[] }>(
+        async (agent, request) => {
+          const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
             await agent.callTool({
               name: "check_mind_yourself",
               arguments: { mindId: fx.noteM.mindId },
             }),
           );
-          const cite = await cited(agent, TWICE);
-          await fx.core.moveToFolder({ mindIds: [fx.noteM.mindId], folderId: fx.secret.id });
-          reported = refusal(
+          const springN = given.sentences.find((each) => each.text === SPRING)?.n;
+          const neapN = given.sentences.find((each) => each.text === NEAP)?.n;
+          expect(springN).toBeDefined();
+          expect(neapN).toBeDefined();
+          const res = structured<{ marked: number }>(
             await agent.callTool({
               name: "report_check",
               arguments: {
                 mindId: fx.noteM.mindId,
                 task: given.task,
-                results: given.sentences.map(({ n }) => ({
-                  n,
-                  verdict: "supported",
-                  cites: [cite],
-                })),
+                results: [
+                  { n: springN, verdict: "supported", cites: [await cited(agent, TWICE, request)] },
+                  {
+                    n: neapN,
+                    verdict: "contradicted",
+                    cites: [await cited(agent, LARGEST, request)],
+                    change: { replace: "Neap tides", with: "Spring tides" },
+                  },
+                ],
+              },
+            }),
+          );
+          marked = res.marked;
+          const read = structured<{ version: string }>(
+            await agent.callTool({
+              name: "read_mind",
+              arguments: { mindId: fx.noteM.mindId, named: true },
+            }),
+          );
+          proposeRefused = refusal(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId: fx.noteM.mindId,
+                version: read.version,
+                changes: [{ paragraph: "¶1", text: "Rewritten." }],
               },
             }),
           );
           return { kind: "finished", reply: "Checked." };
         },
-        { propose },
+        { propose: false, files },
       );
-      const { turn } = await fx.askAndWait(fx.noteM.mindId);
-      expect(reported).toBe(NO_LONGER_SHARED);
-      expect(turn.state).toBe("failed");
-      expect(turn.problem).toBe("access");
-      expect(await fx.marksOf(fx.noteM.mindClient, fx.secret.id)).toEqual([]);
-    }
-  });
+      const wordsBefore = plainTextOf(readMind(fx.noteM.mindClient));
+      await fx.askAndWait(fx.noteM.mindId);
+      const wordsAfter = plainTextOf(readMind(fx.noteM.mindClient));
+      expect(marked).toBe(2);
+      expect(proposeRefused).not.toBe("");
+      expect(wordsAfter).toBe(wordsBefore);
+      expect(await fx.marksOf(fx.noteM.mindClient, fx.coast.id)).toEqual([
+        { text: SPRING, state: "supported" },
+        { text: NEAP, state: "contradicted" },
+      ]);
+    },
+  );
+
+  // protects=the conversation's Note moved out of the shared Folders between check_mind_yourself and report_check gets no mark, the AI is told the Note is no longer shared with it, and the request ends as the Note no longer read (access); fails_when=a mark lands on the moved Note, or the AI is told the User stopped the request
+  it.each([false, true])(
+    "Case 7: conversation on Note M lands no marks when Note M leaves the shared Folders mid-run, conversation files %s",
+    async (files) => {
+      for (const propose of [true, false]) {
+        let reported = "";
+        const fx = await setupFixture(
+          async (agent, request) => {
+            const given = structured<{ task: string; sentences: { n: number }[] }>(
+              await agent.callTool({
+                name: "check_mind_yourself",
+                arguments: { mindId: fx.noteM.mindId },
+              }),
+            );
+            const cite = await cited(agent, TWICE, request);
+            await fx.core.moveToFolder({ mindIds: [fx.noteM.mindId], folderId: fx.secret.id });
+            reported = refusal(
+              await agent.callTool({
+                name: "report_check",
+                arguments: {
+                  mindId: fx.noteM.mindId,
+                  task: given.task,
+                  results: given.sentences.map(({ n }) => ({
+                    n,
+                    verdict: "supported",
+                    cites: [cite],
+                  })),
+                },
+              }),
+            );
+            return { kind: "finished", reply: "Checked." };
+          },
+          { propose, files },
+        );
+        const { turn } = await fx.askAndWait(fx.noteM.mindId);
+        expect(reported).toBe(NO_LONGER_SHARED);
+        expect(turn.state).toBe("failed");
+        expect(turn.problem).toBe("access");
+        expect(await fx.marksOf(fx.noteM.mindClient, fx.secret.id)).toEqual([]);
+      }
+    },
+  );
 
   // protects=the conversation's Note whose scope reaches unshared Documents is refused as beyond reach; fails_when=the check runs over Documents the connection can't see
   it("Case 8: conversation on Note M refuses with beyond-reach when Note M check scope includes unshared Documents", async () => {
@@ -775,47 +797,56 @@ describe("which Note a check may take (#3967)", () => {
   });
 
   // protects=a Note the AI made with create_mind stays checkable from a conversation on another Note; fails_when=the conversation's grant takes that away
-  it("Case 11: conversation on Note M (propose=true) still allows checking another Note N created via create_mind", async () => {
-    let aiNoteN = "";
-    let marked = 0;
-    const fx = await setupFixture(async (agent) => {
-      const res = await checkAndReport(agent, aiNoteN);
-      marked = res.marked;
-      return { kind: "finished", reply: "Checked." };
-    });
-    const standalone = await connectLegacyAgent(fx.launch);
-    const created = structured<{ mindId: string }>(
-      await standalone.callTool({
-        name: "create_mind",
-        arguments: { title: "AI Note N", folderId: fx.coast.id, markdown: SPRING },
-      }),
-    );
-    aiNoteN = created.mindId;
-    await fx.askAndWait(fx.noteM.mindId);
-    expect(marked).toBe(1);
-  });
-
-  // protects=a Note the User pressed Check for stays checkable from a conversation on another Note; fails_when=the conversation's grant takes that away
-  it("Case 12: conversation on Note M allows checking another Note N when askedChecks is active", async () => {
-    for (const propose of [true, false]) {
+  it.each([false, true])(
+    "Case 11: conversation on Note M (propose=true) still allows checking another Note N created via create_mind, conversation files %s",
+    async (files) => {
+      let aiNoteN = "";
       let marked = 0;
       const fx = await setupFixture(
-        async (agent) => {
-          const res = await checkAndReport(agent, fx.noteN.mindId);
+        async (agent, request) => {
+          const res = await checkAndReport(agent, aiNoteN, request);
           marked = res.marked;
           return { kind: "finished", reply: "Checked." };
         },
-        { propose },
+        { files },
       );
-      await fx.core.askAgent({
-        pairingId: fx.pairing.id,
-        mindId: fx.noteN.mindId,
-        ask: { kind: "check" },
-      });
+      const standalone = await connectLegacyAgent(fx.launch);
+      const created = structured<{ mindId: string }>(
+        await standalone.callTool({
+          name: "create_mind",
+          arguments: { title: "AI Note N", folderId: fx.coast.id, markdown: SPRING },
+        }),
+      );
+      aiNoteN = created.mindId;
       await fx.askAndWait(fx.noteM.mindId);
       expect(marked).toBe(1);
-    }
-  });
+    },
+  );
+
+  // protects=a Note the User pressed Check for stays checkable from a conversation on another Note; fails_when=the conversation's grant takes that away
+  it.each([false, true])(
+    "Case 12: conversation on Note M allows checking another Note N when askedChecks is active, conversation files %s",
+    async (files) => {
+      for (const propose of [true, false]) {
+        let marked = 0;
+        const fx = await setupFixture(
+          async (agent, request) => {
+            const res = await checkAndReport(agent, fx.noteN.mindId, request);
+            marked = res.marked;
+            return { kind: "finished", reply: "Checked." };
+          },
+          { propose, files },
+        );
+        await fx.core.askAgent({
+          pairingId: fx.pairing.id,
+          mindId: fx.noteN.mindId,
+          ask: { kind: "check" },
+        });
+        await fx.askAndWait(fx.noteM.mindId);
+        expect(marked).toBe(1);
+      }
+    },
+  );
 
   // protects=a Note an earlier request of the same conversation came from isn't checkable from a request on another Note; fails_when=the grant admits every Note the conversation has been in
   it("Case 13: conversation on Note M refuses checking an earlier Note M0 from the same conversation thread", async () => {
@@ -1088,14 +1119,21 @@ describe("in-conversation Check on Claude Code, Codex, and OpenCode (#3967)", ()
   }, 60_000);
 
   // protects=asking to check a User-written Note inside its conversation lands marks on Claude Code, Codex, and OpenCode while still refusing other User-written Notes (#3967); fails_when=any of the three CLIs is refused on its own front Note or allowed on another User Note
-  it.each(["claude-code", "codex", "opencode"] as const)(
-    "checks the User-written front Note in-conversation on %s and refuses another User Note",
-    async (client) => {
+  it.each([
+    ["claude-code", false],
+    ["claude-code", true],
+    ["codex", false],
+    ["codex", true],
+    ["opencode", false],
+    ["opencode", true],
+  ] as const)(
+    "checks the User-written front Note in-conversation on %s and refuses another User Note, conversation files %s",
+    async (client, files) => {
       let otherErr = "";
       let marked = 0;
       const fx = await setupFixture(
-        async (agent) => {
-          const res = await checkAndReport(agent, fx.noteM.mindId);
+        async (agent, request) => {
+          const res = await checkAndReport(agent, fx.noteM.mindId, request);
           marked = res.marked;
           otherErr = refusal(
             await agent.callTool({
@@ -1105,7 +1143,7 @@ describe("in-conversation Check on Claude Code, Codex, and OpenCode (#3967)", ()
           );
           return { kind: "finished", reply: "Checked your note." };
         },
-        { client, propose: true },
+        { client, propose: true, files },
       );
 
       const { turn } = await fx.askAndWait(
