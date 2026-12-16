@@ -47,7 +47,7 @@ export const messages = {
   "agents.propose.citationTooManyFiles":
     "未添加：单次调用最多核对 {max} 处文件引文，请分批补充其余引用。",
   "agents.propose.citationUnknownFilesPath":
-    "未添加：请用纯 Markdown 直接引用文档原文；引用来自核对，不需要写引用标识。",
+    "未添加：请用纯 Markdown 直接引用文档原文；引用来自核对。",
   "agents.propose.citationUnknownHandle":
     "未添加：该句引用标识无效或已过期，请带 cited: true 重新读取该段落。",
   "agents.propose.citationUnknownPassage":

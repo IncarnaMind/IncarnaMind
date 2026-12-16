@@ -150,28 +150,34 @@ describe("the Note's conversation Check, in any order (#4343)", () => {
   }, 90_000);
 
   // protects=#4343: Send now on a waiting Check hands its program the Note's check data as an unsteered Check does, so the Check it runs lands its marks; fails_when=the steered request carries no sentences, rules or Passages
-  it("sends the check data with a Check sent at once with Send now", async () => {
-    const run = makeRunner(async (agent, request) => {
-      const sent = await sentQueue(request).next();
-      const offer = offerInPrompt(sent.prompt);
-      request.progress?.({ kind: "taken", id: sent.id });
-      if (!offer) return { kind: "finished", reply: "No check data." };
-      await reportSupported(agent, offer);
-      return { kind: "finished", reply: "Both sentences are backed." };
-    });
-    const { core, mindId, ends, told, press, states } = await setup(run.adapter);
+  it.each([false, true])(
+    "sends the check data with a Check sent at once with Send now, conversation files %s",
+    async (files) => {
+      const run = makeRunner(async (agent, request) => {
+        const sent = await sentQueue(request).next();
+        const offer = offerInPrompt(sent.prompt);
+        request.progress?.({ kind: "taken", id: sent.id });
+        if (!offer) return { kind: "finished", reply: "No check data." };
+        await reportSupported(agent, offer, request);
+        return { kind: "finished", reply: "Both sentences are backed." };
+      });
+      const { core, mindId, ends, told, press, states } = await setup(run.adapter, { files });
 
-    expect((await core.askInNote({ mindId, words: "Summarise this note." })).kind).toBe("started");
-    await expect.poll(() => run.runs.length, SECONDS).toBe(1);
-    const { conversationId, turnId } = startedIn(await press());
-    expect(told.at(-1)?.queued).toBe(true);
+      expect((await core.askInNote({ mindId, words: "Summarise this note." })).kind).toBe(
+        "started",
+      );
+      await expect.poll(() => run.runs.length, SECONDS).toBe(1);
+      const { conversationId, turnId } = startedIn(await press());
+      expect(told.at(-1)?.queued).toBe(true);
 
-    await core.sendNowInNote(conversationId, turnId);
-    await expect.poll(() => ends.length, SECONDS).toBe(1);
-    expect("queued" in (told.at(-1) ?? {})).toBe(false);
-    expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
-    expect(await states()).toEqual(["checked 2/2"]);
-  }, 90_000);
+      await core.sendNowInNote(conversationId, turnId);
+      await expect.poll(() => ends.length, SECONDS).toBe(1);
+      expect("queued" in (told.at(-1) ?? {})).toBe(false);
+      expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
+      expect(await states()).toEqual(["checked 2/2"]);
+    },
+    90_000,
+  );
 
   // protects=#4343: Stop after Send now, before the program takes the Check, takes its request back, so the button returns to Check, the Check never runs and the typed request goes on; fails_when=Stop does nothing and the Check runs after
   it("takes back a Check sent with Send now that its program has not taken", async () => {
@@ -206,68 +212,76 @@ describe("the Note's conversation Check, in any order (#4343)", () => {
   }, 90_000);
 
   // protects=#4343: Try again on a failed Check in the conversation is the Note's Check again: every window hears it start and end, so the button leaves Check failed for the Note's result; fails_when=the retried request is told to no window and the button keeps the old failure
-  it("follows Try again in the conversation as the Note's Check", async () => {
-    let fails = true;
-    const run = makeRunner(async (agent, request) => {
-      if (!fails) return checkEvery(agent, request);
-      fails = false;
-      return { kind: "failed", reason: "other" };
-    });
-    const { core, mindId, ends, told, press, states } = await setup(run.adapter);
-    const first = startedIn(await press());
-    await expect.poll(() => ends.length, SECONDS).toBe(1);
-    expect(ends[0]).toMatchObject({ mindId, outcome: "failed" });
+  it.each([false, true])(
+    "follows Try again in the conversation as the Note's Check, conversation files %s",
+    async (files) => {
+      let fails = true;
+      const run = makeRunner(async (agent, request) => {
+        if (!fails) return checkEvery(agent, request);
+        fails = false;
+        return { kind: "failed", reason: "other" };
+      });
+      const { core, mindId, ends, told, press, states } = await setup(run.adapter, { files });
+      const first = startedIn(await press());
+      await expect.poll(() => ends.length, SECONDS).toBe(1);
+      expect(ends[0]).toMatchObject({ mindId, outcome: "failed" });
 
-    const failed = await turnOf(core, mindId, first.turnId);
-    if (!failed?.purpose) throw new Error("The failed Check kept no mark.");
-    const again = await core.askInNote({
-      mindId,
-      words: failed.request,
-      purpose: failed.purpose,
-      conversationId: first.conversationId,
-      pairingId: first.pairing.id,
-    });
-    expect(again.kind).toBe("started");
-    await expect.poll(() => ends.length, SECONDS).toBe(2);
-    expect(told).toHaveLength(2);
-    expect(told[1]).toMatchObject({ mindId, conversationId: first.conversationId });
-    expect(ends[1]).toMatchObject({ mindId, outcome: "landed" });
-    expect(await states()).toEqual(["checked 2/2"]);
-  }, 90_000);
+      const failed = await turnOf(core, mindId, first.turnId);
+      if (!failed?.purpose) throw new Error("The failed Check kept no mark.");
+      const again = await core.askInNote({
+        mindId,
+        words: failed.request,
+        purpose: failed.purpose,
+        conversationId: first.conversationId,
+        pairingId: first.pairing.id,
+      });
+      expect(again.kind).toBe("started");
+      await expect.poll(() => ends.length, SECONDS).toBe(2);
+      expect(told).toHaveLength(2);
+      expect(told[1]).toMatchObject({ mindId, conversationId: first.conversationId });
+      expect(ends[1]).toMatchObject({ mindId, outcome: "landed" });
+      expect(await states()).toEqual(["checked 2/2"]);
+    },
+    90_000,
+  );
 
   // protects=#4343: Check again on a checked Note gives its program every sentence again, as a background Check again does, and its report replaces the old marks; fails_when=the request carries only sentences not yet judged, or report_check refuses them as taken and the old marks stay
-  it("gives every sentence again with Check again, and marks them anew", async () => {
-    const marked: number[] = [];
-    const run = makeRunner(async (agent, request) => {
-      const offer = offerIn(request);
-      if (!offer || run.runs.length === 1) return checkEvery(agent, request);
-      const report = await agent.callTool({
-        name: "report_check",
-        arguments: {
-          mindId: offer.mindId,
-          task: offer.task,
-          results: offer.sentences.map(({ n }) => ({ n, verdict: "not found", cites: [] })),
-        },
+  it.each([false, true])(
+    "gives every sentence again with Check again, and marks them anew, conversation files %s",
+    async (files) => {
+      const marked: number[] = [];
+      const run = makeRunner(async (agent, request) => {
+        const offer = offerIn(request);
+        if (!offer || run.runs.length === 1) return checkEvery(agent, request);
+        const report = await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: offer.mindId,
+            task: offer.task,
+            results: offer.sentences.map(({ n }) => ({ n, verdict: "not found", cites: [] })),
+          },
+        });
+        marked.push(structured<{ marked: number }>(report).marked);
+        return { kind: "finished", reply: "Neither is in the Harbour file now." };
       });
-      marked.push(structured<{ marked: number }>(report).marked);
-      return { kind: "finished", reply: "Neither is in the Harbour file now." };
-    });
-    const { core, mindId, ends, press, states } = await setup(run.adapter);
-    const look = async () =>
-      (await core.checkStates([{ kind: "note", mindId }])).map((each) => each.look);
-    startedIn(await press());
-    await expect.poll(() => ends.length, SECONDS).toBe(1);
-    expect(await states()).toEqual(["checked 2/2"]);
-    expect(await look()).toEqual([0]);
+      const { core, mindId, ends, press, states } = await setup(run.adapter, { files });
+      const look = async () =>
+        (await core.checkStates([{ kind: "note", mindId }])).map((each) => each.look);
+      startedIn(await press());
+      await expect.poll(() => ends.length, SECONDS).toBe(1);
+      expect(await states()).toEqual(["checked 2/2"]);
+      expect(await look()).toEqual([0]);
 
-    startedIn(await press(true));
-    await expect.poll(() => ends.length, SECONDS).toBe(2);
-    expect(offerIn(run.runs[1] as RunRequest)?.sentences).toHaveLength(2);
-    expect(marked).toEqual([2]);
-    expect(ends[1]).toMatchObject({ mindId, outcome: "landed" });
-    expect(await states()).toEqual(["checked 2/2"]);
-    expect(await look()).toEqual([2]);
-  }, 90_000);
+      startedIn(await press(true));
+      await expect.poll(() => ends.length, SECONDS).toBe(2);
+      expect(offerIn(run.runs[1] as RunRequest)?.sentences).toHaveLength(2);
+      expect(marked).toEqual([2]);
+      expect(ends[1]).toMatchObject({ mindId, outcome: "landed" });
+      expect(await states()).toEqual(["checked 2/2"]);
+      expect(await look()).toEqual([2]);
+    },
+    90_000,
+  );
 
   // protects=#4343: a waiting Check whose words are edited into another question is that question: no longer the Note's Check, and sent with no check data; fails_when=the button stays Queued… or the edited question still carries the Note's sentences
   it("is no longer the Note's Check once its waiting words become another question", async () => {
@@ -369,23 +383,27 @@ describe("which program takes the Note's Check (#4343)", () => {
   }, 60_000);
 
   // protects=#4343: a background program that is missing falls through to an installed conversation program, as one sentence's Check does, and the missing problem shows only when nobody can take the Check; fails_when=the Check refuses with the missing program while another can take it
-  it("goes to an installed conversation program when the background one is missing", async () => {
-    const programs = ["claude-code", "antigravity"];
-    const run = makeRunner(checkEvery, { installed: (client) => client !== "claude-code" });
-    const { ends, press, states } = await setup(run.adapter, { programs });
-    const started = startedIn(await press());
-    expect(started.pairing.client).toBe("antigravity");
-    await expect.poll(() => ends.length, SECONDS).toBe(1);
-    expect(await states()).toEqual(["checked 2/2"]);
+  it.each([false, true])(
+    "goes to an installed conversation program when the background one is missing, conversation files %s",
+    async (files) => {
+      const programs = ["claude-code", "antigravity"];
+      const run = makeRunner(checkEvery, { installed: (client) => client !== "claude-code" });
+      const { ends, press, states } = await setup(run.adapter, { programs, files });
+      const started = startedIn(await press());
+      expect(started.pairing.client).toBe("antigravity");
+      await expect.poll(() => ends.length, SECONDS).toBe(1);
+      expect(await states()).toEqual(["checked 2/2"]);
 
-    const none = makeRunner(checkEvery, { installed: () => false });
-    const missing = await setup(none.adapter, { programs });
-    expect(await missing.press()).toMatchObject({
-      kind: "own-ai",
-      start: { kind: "problem", problem: "missing", pairing: { client: "claude-code" } },
-    });
-    expect(none.runs).toHaveLength(0);
-  }, 90_000);
+      const none = makeRunner(checkEvery, { installed: () => false });
+      const missing = await setup(none.adapter, { programs, files });
+      expect(await missing.press()).toMatchObject({
+        kind: "own-ai",
+        start: { kind: "problem", problem: "missing", pairing: { client: "claude-code" } },
+      });
+      expect(none.runs).toHaveLength(0);
+    },
+    90_000,
+  );
 
   // protects=#4343: a file's Check names the conversation program that is installed, not the first listed; fails_when=the line names a program not on this computer over one that is
   it("names the installed conversation program for a file", async () => {

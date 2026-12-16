@@ -8,6 +8,7 @@
 import { create } from "zustand";
 import type { NoteConversationSummary, NoteTurn, NoteTurnEvent } from "../../core/api";
 import { core } from "./core";
+import { clearMissingProgramProblem } from "./noteAskMissing";
 
 /** Display title of a conversation: user-chosen title, else its first request's words. */
 export const noteConversationTitle = (
@@ -183,6 +184,7 @@ export function selectConversation(pairingId: string, conversationId: string | n
 /** Prefers `pairingId` when rendering `mindId`'s conversation (e.g. from an other-Note notice). */
 export function setSelectedPairingForMind(mindId: string, pairingId: string): void {
   if (!mindId || !pairingId) return;
+  clearMissingProgramProblem(mindId);
   useNoteColumns.setState((state) =>
     state.selectedPairingByMind[mindId] === pairingId
       ? state
