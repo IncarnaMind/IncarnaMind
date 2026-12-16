@@ -536,6 +536,8 @@ export function createOwnAi({
   type Ready = { kind: "ready"; folder: string } | { kind: "failed"; reason: "folder" | "unmoved" };
   /** Whether the data folder keeps nothing of a conversation, after moving out what it kept. */
   const movedOut = async (key: string): Promise<boolean> => {
+    // A persisted key such as "../x" would move a folder that isn't a conversation (#4392 review).
+    if (!CONVERSATION_KEY.test(key)) return false;
     const from = await former;
     if (!from) return true;
     const deadline = Date.now() + moveMs;
@@ -1579,11 +1581,12 @@ export function createOwnAi({
 
     async folder(key) {
       if (!keptIn) return null;
+      const folder = folderOf(key);
       // Nothing is put in it before the data folder's copy has moved out, as a run's own folder
       // step requires: files put there first turn that move into a merge, file by file (#4392).
       if (!(await movedOut(key))) return null;
       // The folder itself is made as its first run starts.
-      return join(realFolder(keptIn), basename(folderOf(key)));
+      return join(realFolder(keptIn), basename(folder));
     },
 
     async purge(key) {

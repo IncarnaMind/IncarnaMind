@@ -1227,6 +1227,28 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     },
   );
 
+  // protects=#4392 review: a malformed conversation key (a parent step, an absolute path, an empty key, one with a separator) is refused before anything moves, so a persisted key can't move a folder beside the data folder's conversations, while a valid key still waits for its move; fails_when=the move runs before the key is checked
+  it("refuses a malformed key before anything moves, and still waits for a valid key's move", async () => {
+    const { dataDir, former, root } = await keptInside();
+    const beside = join(dataDir, "probe");
+    await mkdir(beside, { recursive: true });
+    await writeFile(join(beside, "kept.md"), "Not a conversation.\n");
+    await mkdir(join(former, "inner", "probe"), { recursive: true });
+    await writeFile(join(former, "inner", "probe", "kept.md"), "Not a conversation.\n");
+    const own = createOwnAi({ conversations: root, formerConversations: former, moveMs: 300 });
+    for (const bad of ["../probe", join(dataDir, "probe"), "", "inner/probe"]) {
+      await expect(own.folder?.(bad), JSON.stringify(bad)).rejects.toThrow(
+        "A conversation needs a folder of IncarnaMind's own.",
+      );
+    }
+    expect(await readFile(join(beside, "kept.md"), "utf8")).toBe("Not a conversation.\n");
+    expect(existsSync(join(former, "inner", "probe", "kept.md"))).toBe(true);
+    expect(existsSync(join(root, "probe"))).toBe(false);
+
+    await expect(own.folder?.(KEY)).resolves.toBe(join(root, KEY));
+    expect(await readFile(join(root, KEY, "crossings.md"), "utf8")).toBe("07:40 late on 4 days\n");
+  });
+
   // protects=a conversation whose move never ends (a disk that stops answering) is refused alone as "unmoved" once the wait is over, while a new conversation of the Note runs at once, and nothing waits on that move: neither the start nor a deletion; fails_when=every request, or the start, waits on that move for ever (#3959 review)
   it("refuses only the conversation whose move never ends", async () => {
     useClaude({ run: session([init(), done]) });
