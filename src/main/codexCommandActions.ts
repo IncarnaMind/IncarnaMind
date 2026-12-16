@@ -9,9 +9,19 @@ import { resolve } from "node:path";
 import type { NoteAction } from "../core/api";
 import { object } from "./agentCommand";
 import { commandOf } from "./codexAsks";
-import { leadsTo, type Places, pathKey, placeOf, realOf, within } from "./ownPlaces";
+import { leadsTo, type Places, placeOf, within } from "./ownPlaces";
+import { expandedPlaces, isConversationRoot, searchPlaceOf } from "./ownSearch";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+const PLAIN_READ_COMMANDS = new Set(["cat", "head", "tail", "nl", "wc"]);
+const COMMAND_NAME = /^(?:\/(?:usr\/)?bin\/)?([a-z]+)$/;
+const SAFE_SED_SCRIPT = /^[0-9,$;pq=\s]+$/;
+
+export interface CodexMappedActions {
+  actions: NoteAction[];
+  search?: true;
+}
 
 /**
  * True when an unwrapped shell command contains a pipe, redirection, command substitution, or
@@ -52,25 +62,135 @@ export function hasShellTransform(command: string): boolean {
   return false;
 }
 
-function expandedPlaces(places: Places): Places {
-  const folders = [
-    ...new Set(
-      places.folders.flatMap((folder) => {
-        const resolved = resolve(folder);
-        const real = realOf(resolved);
-        return real && real !== resolved ? [resolved, real] : [resolved];
-      }),
-    ),
-  ];
-  return { ...places, folders };
+function splitShellSegments(command: string): string[][] | null {
+  const segments: string[][] = [];
+  let words: string[] = [];
+  let current = "";
+  let hasWord = false;
+  let quote: "'" | '"' | null = null;
+  const finishWord = () => {
+    if (!hasWord) return;
+    words.push(current);
+    current = "";
+    hasWord = false;
+  };
+  const finishSegment = () => {
+    finishWord();
+    if (words.length === 0) return false;
+    segments.push(words);
+    words = [];
+    return true;
+  };
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i] ?? "";
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else current += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "\\") {
+        if (i + 1 >= command.length) return null;
+        current += command[i + 1] ?? "";
+        i += 1;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      else current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasWord = true;
+      continue;
+    }
+    if (ch === "\\") {
+      if (i + 1 >= command.length) return null;
+      current += command[i + 1] ?? "";
+      hasWord = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "(" || ch === ")" || ch === "{" || ch === "}" || ch === "\n" || ch === "\r") {
+      return null;
+    }
+    if (ch === ";") {
+      if (!finishSegment()) return null;
+      continue;
+    }
+    if ((ch === "&" && command[i + 1] === "&") || (ch === "|" && command[i + 1] === "|")) {
+      if (!finishSegment()) return null;
+      i += 1;
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      finishWord();
+      continue;
+    }
+    current += ch;
+    hasWord = true;
+  }
+  if (quote !== null) return null;
+  if (!finishSegment()) return null;
+  return segments;
 }
 
-function isConversationRoot(whole: string, places: Places): boolean {
-  const realWhole = leadsTo(whole);
-  return places.folders.some((folder) => {
-    if (pathKey(folder) === pathKey(whole)) return true;
-    return realWhole !== null && pathKey(folder) === pathKey(realWhole);
-  });
+function isReadOnlySed(args: readonly string[]): boolean {
+  let quiet = false;
+  let endOptions = false;
+  const scripts: string[] = [];
+  let files = 0;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (!endOptions && arg === "--") {
+      endOptions = true;
+      continue;
+    }
+    if (!endOptions && arg.startsWith("-") && arg.length > 1) {
+      if (arg === "-n" || arg === "--quiet" || arg === "--silent") {
+        quiet = true;
+        continue;
+      }
+      if (arg === "-E" || arg === "-r" || arg === "--regexp-extended") {
+        continue;
+      }
+      if (arg === "-e" || arg === "--expression") {
+        const script = args[i + 1];
+        if (script === undefined) return false;
+        scripts.push(script);
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith("--expression=")) {
+        scripts.push(arg.slice("--expression=".length));
+        continue;
+      }
+      return false;
+    }
+    if (scripts.length === 0) scripts.push(arg);
+    else files += 1;
+  }
+  return (
+    quiet &&
+    files > 0 &&
+    scripts.length > 0 &&
+    scripts.every((script) => script.trim() !== "" && SAFE_SED_SCRIPT.test(script))
+  );
+}
+
+function isReadOnlySegment(words: readonly string[]): boolean {
+  if (words.length < 2) return false;
+  const prog = COMMAND_NAME.exec(words[0] ?? "")?.[1];
+  if (!prog) return false;
+  if (prog === "sed") return isReadOnlySed(words.slice(1));
+  return PLAIN_READ_COMMANDS.has(prog);
+}
+
+/** True only when every command segment is in the read-only allowlist (cat, head, tail, nl, wc, sed -n). */
+export function isReadOnlyCommand(command: string): boolean {
+  if (command.trim() === "" || hasShellTransform(command)) return false;
+  const segments = splitShellSegments(command);
+  return segments?.every(isReadOnlySegment) ?? false;
 }
 
 function resolvedPlace(
@@ -108,7 +228,7 @@ function isFileOnDisk(real: string | null): boolean {
 export function codexCommandActionsOf(
   item: Record<string, unknown>,
   places: Places,
-): NoteAction[] | null {
+): CodexMappedActions | null {
   const rawActions = Array.isArray(item.commandActions) ? item.commandActions.map(object) : [];
   if (rawActions.length === 0) return null;
 
@@ -134,7 +254,10 @@ export function codexCommandActionsOf(
   };
 
   if (firstType === "read") {
+    if (!isReadOnlyCommand(command)) return null;
     for (const action of rawActions) {
+      const actionCommand = commandOf(text(action.command));
+      if (actionCommand !== "" && !isReadOnlyCommand(actionCommand)) return null;
       const rawPath = text(action.path);
       if (rawPath === "") return null;
       const whole = resolve(cmdCwd, rawPath);
@@ -142,7 +265,7 @@ export function codexCommandActionsOf(
       const place = resolvedPlace(rawPath, cmdCwd, expanded);
       pushUnique({ kind: "read", value: place.value, inFolder: place.inFolder });
     }
-    return actions.length > 0 ? actions : null;
+    return actions.length > 0 ? { actions } : null;
   }
 
   if (firstType === "search") {
@@ -151,30 +274,28 @@ export function codexCommandActionsOf(
       if (rawPath === "" && cmdCwd === "") return null;
       const targetPath = rawPath === "" ? "." : rawPath;
       const query = text(action.query);
-      const where = isConversationRoot(resolve(cmdCwd, targetPath), expanded)
-        ? { value: "", inFolder: true, real: null }
-        : resolvedPlace(targetPath, cmdCwd, expanded);
-      if (query === "" && isFileOnDisk(where.real)) return null;
+      const where = searchPlaceOf(targetPath, expanded, cmdCwd);
       const value = [where.value, query]
         .filter((part) => part !== "")
         .join(where.value === "" ? "" : " ");
-      if (value === "") return null;
-      pushUnique({ kind: "read", value, inFolder: where.inFolder });
+      const display = value === "" && where.isRoot ? "." : value;
+      if (display === "") return null;
+      pushUnique({ kind: "read", value: display, inFolder: where.inFolder });
     }
-    return actions.length > 0 ? actions : null;
+    return actions.length > 0 ? { actions, search: true } : null;
   }
 
   for (const action of rawActions) {
     const rawPath = text(action.path);
     if (rawPath === "" && cmdCwd === "") return null;
     const targetPath = rawPath === "" ? "." : rawPath;
-    if (isConversationRoot(resolve(cmdCwd, targetPath), expanded)) {
+    const where = searchPlaceOf(targetPath, expanded, cmdCwd);
+    if (where.isRoot) {
       pushUnique({ kind: "read", value: ".", inFolder: true });
       continue;
     }
-    const where = resolvedPlace(targetPath, cmdCwd, expanded);
     if (isFileOnDisk(where.real)) return null;
     pushUnique({ kind: "read", value: where.value, inFolder: where.inFolder });
   }
-  return actions.length > 0 ? actions : null;
+  return actions.length > 0 ? { actions, search: true } : null;
 }

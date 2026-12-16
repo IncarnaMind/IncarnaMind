@@ -794,11 +794,22 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       ).toBe(false);
 
       // 4. Ask card stays untouched: a command needing approval still shows the whole command;
-      // declining it records one denied command step with no Document read, and allowing it settles
-      // into one Document read step with no duplicate command step.
+      // declining it resets the working line from Reading "Alpha", records one denied command step
+      // with no Document read, and allowing it settles into one Document read step with no
+      // duplicate command step.
       const askedActions: unknown[] = [];
+      let askOpened = false;
+      const doingAtAsk: NoteTurnEvent["doing"][] = [];
+      const doingAfterAsk: NoteTurnEvent["doing"][] = [];
       let answerWith: "deny" | "once" = "deny";
       const offAsk = env.core.on("agents.noteTurn", (event) => {
+        if (event.state === "working") {
+          if ((event.questions?.length ?? 0) > 0) {
+            askOpened = true;
+            doingAtAsk.push(event.doing);
+          }
+          if (askOpened) doingAfterAsk.push(event.doing);
+        }
         for (const q of event.questions ?? []) {
           askedActions.push(q.action);
           void env.core.answerInNote(event.conversationId, q.id, answerWith);
@@ -826,6 +837,11 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
           words: "Ask approval for read (deny)",
         });
         const askEnd = await waitTurnEnded(env.core, askStart, env.events);
+        expect(askOpened).toBe(true);
+        expect(doingAtAsk.length).toBeGreaterThan(0);
+        expect(
+          doingAfterAsk.some((doing) => doing?.kind === "call" && doing.summary === "Alpha"),
+        ).toBe(false);
         expect(askedActions).toEqual([
           expect.objectContaining({
             kind: "command",
@@ -911,6 +927,339 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
           }),
         }),
       ]);
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("never records a Codex search whose pattern is a copy path as a Document read, while keeping a real read in the same turn", async () => {
+    const env = await startCodexCore(true);
+    try {
+      await env.setPlan([
+        {
+          id: "exec-rg-nofolder",
+          command: "/bin/zsh -lc 'rg library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg library/Harbour/Alpha.txt",
+              query: "library/Harbour/Alpha.txt",
+              path: null,
+            },
+          ],
+        },
+        {
+          id: "exec-grep-root",
+          command: "/bin/zsh -lc 'grep -rn library/Harbour/Alpha.txt .'",
+          commandActions: [
+            {
+              type: "search",
+              command: "grep -rn library/Harbour/Alpha.txt .",
+              query: "library/Harbour/Alpha.txt",
+              path: ".",
+            },
+          ],
+        },
+        {
+          id: "exec-find-root",
+          command: "/bin/zsh -lc 'find . -path ./library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "search",
+              command: "find . -path ./library/Harbour/Alpha.txt",
+              query: "./library/Harbour/Alpha.txt",
+              path: ".",
+            },
+          ],
+        },
+        {
+          id: "exec-rg-sub",
+          command: "/bin/zsh -lc 'rg library/Harbour/Alpha.txt library/Harbour'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg library/Harbour/Alpha.txt library/Harbour",
+              query: "library/Harbour/Alpha.txt",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-rg-file",
+          command: "/bin/zsh -lc 'rg berth library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg berth library/Harbour/Alpha.txt",
+              query: "berth",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+      ]);
+      const s1 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        words: "Search for Alpha's path without reading it",
+      });
+      const e1 = await waitTurnEnded(env.core, s1, env.events);
+      expect(e1.state).toBe("landed");
+      expect(workSteps(e1)).toEqual([
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "read", value: "library/Harbour/Alpha.txt", inFolder: true },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "read", value: "library/Harbour/Alpha.txt", inFolder: true },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "read", value: "./library/Harbour/Alpha.txt", inFolder: true },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: {
+            kind: "read",
+            value: "library/Harbour library/Harbour/Alpha.txt",
+            inFolder: true,
+          },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "read", value: "library/Harbour/Alpha.txt berth", inFolder: true },
+        }),
+      ]);
+      expect(e1.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 0,
+        partial: 0,
+        untouched: 2,
+      });
+      const act1 = await env.core.listAgentActivity(env.pairing.id);
+      expect(act1.filter((row) => row.documentIds?.includes(env.alpha.id))).toHaveLength(0);
+
+      // Searches + a real read of Alpha in the same turn record Alpha exactly once.
+      await env.setPlan([
+        {
+          id: "exec-s2-nofolder",
+          command: "/bin/zsh -lc 'rg library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg library/Harbour/Alpha.txt",
+              query: "library/Harbour/Alpha.txt",
+              path: null,
+            },
+          ],
+        },
+        {
+          id: "exec-s2-root",
+          command: "/bin/zsh -lc 'grep -rn library/Harbour/Alpha.txt .'",
+          commandActions: [
+            {
+              type: "search",
+              command: "grep -rn library/Harbour/Alpha.txt .",
+              query: "library/Harbour/Alpha.txt",
+              path: ".",
+            },
+          ],
+        },
+        {
+          id: "exec-s2-sub",
+          command: "/bin/zsh -lc 'rg library/Harbour/Alpha.txt library/Harbour'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg library/Harbour/Alpha.txt library/Harbour",
+              query: "library/Harbour/Alpha.txt",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-s2-read",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "cat library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+      ]);
+      const s2 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Search for Alpha's path then really read Alpha",
+      });
+      const e2 = await waitTurnEnded(env.core, s2, env.events);
+      expect(e2.state).toBe("landed");
+      expect(workSteps(e2)).toEqual([
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "read", value: "library/Harbour/Alpha.txt", inFolder: true },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: { kind: "read", value: "library/Harbour/Alpha.txt", inFolder: true },
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: {
+            kind: "read",
+            value: "library/Harbour library/Harbour/Alpha.txt",
+            inFolder: true,
+          },
+        }),
+        expect.objectContaining({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Alpha",
+          documentId: env.alpha.id,
+        }),
+      ]);
+      expect(e2.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 1,
+        partial: 0,
+        untouched: 1,
+      });
+      const act2 = await env.core.listAgentActivity(env.pairing.id);
+      expect(act2.filter((row) => row.documentIds?.includes(env.alpha.id))).toHaveLength(1);
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("trusts Codex read actions only for read-only commands and keeps rm, cp, touch, sed -i, and compound writes raw", async () => {
+    const env = await startCodexCore(true);
+    try {
+      const nonReadCommands = [
+        { id: "exec-rm", command: "/bin/zsh -lc 'rm library/Harbour/Alpha.txt'" },
+        { id: "exec-cp", command: "/bin/zsh -lc 'cp other.txt library/Harbour/Alpha.txt'" },
+        { id: "exec-touch", command: "/bin/zsh -lc 'touch library/Harbour/Alpha.txt'" },
+        {
+          id: "exec-sed-i",
+          command: "/bin/zsh -lc \"sed -i '' 's/a/b/' library/Harbour/Alpha.txt\"",
+        },
+        {
+          id: "exec-sed-w",
+          command: "/bin/zsh -lc \"sed -n '1,1w copy.txt' library/Harbour/Alpha.txt\"",
+        },
+        {
+          id: "exec-cat-touch",
+          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt && touch marker.txt'",
+        },
+      ];
+      await env.setPlan(
+        nonReadCommands.map((each) => ({
+          id: each.id,
+          command: each.command,
+          commandActions: [
+            {
+              type: "read",
+              command: each.command,
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        })),
+      );
+      const s1 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        words: "Non-read commands mislabelled as read",
+      });
+      const e1 = await waitTurnEnded(env.core, s1, env.events);
+      expect(e1.state).toBe("landed");
+      expect(workSteps(e1)).toHaveLength(nonReadCommands.length);
+      expect(workSteps(e1).every((s) => s.kind === "own" && s.action.kind === "command")).toBe(
+        true,
+      );
+      expect(e1.reading?.kind).toBe("unknown");
+      const act1 = await env.core.listAgentActivity(env.pairing.id);
+      expect(act1.filter((row) => row.documentIds?.includes(env.alpha.id))).toHaveLength(0);
+
+      // Standard read-only commands in the allowlist still map to Document reads.
+      await env.setPlan([
+        {
+          id: "exec-head",
+          command: "/bin/zsh -lc 'head -n 5 library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "head -n 5 library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+        {
+          id: "exec-tail",
+          command: "/bin/zsh -lc 'tail -n 5 library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "tail -n 5 library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+        {
+          id: "exec-nl",
+          command: "/bin/zsh -lc 'nl -ba library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "nl -ba library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+        {
+          id: "exec-wc",
+          command: "/bin/zsh -lc 'wc -l library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "read",
+              command: "wc -l library/Harbour/Alpha.txt",
+              name: "Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+      ]);
+      const s2 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Allowlisted read-only commands",
+      });
+      const e2 = await waitTurnEnded(env.core, s2, env.events);
+      expect(e2.state).toBe("landed");
+      expect(workSteps(e2)).toHaveLength(4);
+      expect(
+        workSteps(e2).every(
+          (s) => s.kind === "call" && s.tool === "read_passages" && s.documentId === env.alpha.id,
+        ),
+      ).toBe(true);
+      expect(e2.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 1,
+        partial: 0,
+        untouched: 1,
+      });
+      const act2 = await env.core.listAgentActivity(env.pairing.id);
+      expect(act2.filter((row) => row.documentIds?.includes(env.alpha.id))).toHaveLength(1);
     } finally {
       await env.core.close();
     }

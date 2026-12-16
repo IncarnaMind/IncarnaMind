@@ -46,7 +46,7 @@ import {
 } from "./codexAsks";
 import { codexCommandActionsOf } from "./codexCommandActions";
 import { createCodexDeliveryTracker } from "./codexDelivery";
-import { createCodexStepPreviews } from "./codexStepPreviews";
+import { createCodexOwnSteps, createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
@@ -241,10 +241,7 @@ export async function runCodexConversation(
     return true;
   };
   // Codex's own steps going, by their item's id, and its file changes, which its question names.
-  const ownSteps = new Map<
-    string,
-    { entries: readonly { id: string; action: NoteAction }[]; mapped: boolean }
-  >();
+  const ownSteps = createCodexOwnSteps(progress);
   const startedItems = new Set<string>();
   const fileItems = new Map<string, Record<string, unknown>>();
   // When each began: one whose end never comes stops keeping the run from stalling (STEP_MS).
@@ -483,22 +480,10 @@ export async function runCodexConversation(
           ourTools.delete(step);
           progress?.({ kind: "tool", name: refusedOurTool, id: step, done: true, failed: true });
         } else {
-          const existing = ownSteps.get(step);
-          if (existing && existing.entries.length > 0) {
-            for (const entry of existing.entries) {
-              progress?.({ kind: "own", id: entry.id, action: entry.action, state: "refused" });
-            }
-          } else {
-            progress?.({
-              kind: "own",
-              id: step,
-              action: {
-                kind: "other",
-                value: text(meta.tool_name) || text(params.reason) || method,
-              },
-              state: "refused",
-            });
-          }
+          ownSteps.refuse(step, {
+            kind: "other",
+            value: text(meta.tool_name) || text(params.reason) || method,
+          });
         }
       }
       return;
@@ -509,24 +494,13 @@ export async function runCodexConversation(
     const finishRefusedStep = () => {
       const step = text(params.itemId);
       if (step === "") return;
-      if (ownSteps.get(step)?.mapped) ownSteps.delete(step);
+      ownSteps.forgetMapped(step);
       const toolName = ourTools.get(step);
       if (toolName === undefined) return;
       ourTools.delete(step);
       progress?.({ kind: "tool", name: toolName, id: step, done: true, failed: true });
     };
-    const provisional = asked.step !== null ? ownSteps.get(asked.step) : undefined;
-    if (provisional?.mapped) {
-      for (const entry of provisional.entries) {
-        progress?.({
-          kind: "own",
-          id: entry.id,
-          action: entry.action,
-          state: "dropped",
-          preview: true,
-        });
-      }
-    }
+    if (asked.step !== null) ownSteps.dropProvisional(asked.step);
     own
       .ask(asked, waiting.signal)
       .then(
@@ -567,16 +541,19 @@ export async function runCodexConversation(
 
   const actionsForItem = (
     item: Record<string, unknown>,
-  ): { actions: NoteAction[]; mapped: boolean } => {
+  ): { actions: NoteAction[]; mapped: boolean; search?: true } => {
     if (run.filesMode === true && item.type === "commandExecution") {
       const mapped = codexCommandActionsOf(item, places);
-      if (mapped) return { actions: mapped, mapped: true };
+      if (mapped)
+        return {
+          actions: mapped.actions,
+          mapped: true,
+          ...(mapped.search && { search: true as const }),
+        };
     }
     const single = itemActionOf(item, places, asking.steering, SERVER);
     return { actions: single ? [single] : [], mapped: false };
   };
-  const entriesForItem = (id: string, actions: readonly NoteAction[]) =>
-    actions.map((action, index) => ({ id: index === 0 ? id : `${id}:${index}`, action }));
 
   const itemStarted = (item: Record<string, unknown>) => {
     const id = text(item.id);
@@ -630,7 +607,8 @@ export async function runCodexConversation(
       openCommands.add(id);
     }
     if (item.type === "fileChange") fileItems.set(id, item);
-    const { actions, mapped } = id === "" ? { actions: [], mapped: false } : actionsForItem(item);
+    const { actions, mapped, search } =
+      id === "" ? { actions: [], mapped: false, search: undefined } : actionsForItem(item);
     if (actions.length === 0) {
       if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
         progress?.({ kind: "outside" });
@@ -638,12 +616,8 @@ export async function runCodexConversation(
       return;
     }
     previews.finishThinking();
-    const entries = entriesForItem(id, actions);
-    ownSteps.set(id, { entries, mapped });
     going.set(id, performance.now());
-    for (const entry of entries) {
-      progress?.({ kind: "own", id: entry.id, action: entry.action, state: "going" });
-    }
+    ownSteps.start(id, actions, mapped, search);
   };
 
   const itemCompleted = (item: Record<string, unknown>) => {
@@ -708,33 +682,13 @@ export async function runCodexConversation(
         typeof item.exitCode === "number" &&
         item.exitCode !== 0);
     const output = previews.takeOutput(id, item);
-    const existing = ownSteps.get(id);
-    if (existing) {
-      ownSteps.delete(id);
-      for (const entry of existing.entries) {
-        progress?.({
-          kind: "own",
-          id: entry.id,
-          action: entry.action,
-          state: failed ? "failed" : "done",
-          ...(output && { output }),
-        });
-      }
-      return;
-    }
+    if (ownSteps.finishExisting(id, failed, output)) return;
     if (wasStarted) return;
-    const { actions, mapped } = id === "" ? { actions: [], mapped: false } : actionsForItem(item);
+    const { actions, mapped, search } =
+      id === "" ? { actions: [], mapped: false, search: undefined } : actionsForItem(item);
     if (mapped && item.status === "declined") return;
     if (actions.length > 0) {
-      for (const entry of entriesForItem(id, actions)) {
-        progress?.({
-          kind: "own",
-          id: entry.id,
-          action: entry.action,
-          state: failed ? "failed" : "done",
-          ...(output && { output }),
-        });
-      }
+      ownSteps.finishDirect(id, actions, failed, output, search);
     } else if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
       progress?.({ kind: "outside" });
     }
