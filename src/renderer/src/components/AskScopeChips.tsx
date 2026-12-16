@@ -1,14 +1,13 @@
 import { useState } from "react";
-import type * as Y from "yjs";
 import type { DocumentKind, SearchScope } from "../../../core/api";
-import { setMindScope } from "../../../shared/mindScope";
-import { chosenScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../../../shared/searchScope";
-import { folderWallOf } from "../folders";
+import { hasSearchScope, type ScopeKind, splitDocumentMiddle } from "../../../shared/searchScope";
 import { useLanguage, useT } from "../i18n";
-import { useMindScope } from "../keptScope";
 import { folderName } from "../linkedFolders";
 import { useAppStore } from "../store";
-import { DocumentLineIcon, FolderLineIcon, RemoveIcon, TagLineIcon } from "./icons";
+import { DocumentLineIcon, FolderLineIcon, RemoveIcon, SearchLineIcon, TagLineIcon } from "./icons";
+import type { AllScopeFallback } from "./noteAsk/useNoteScopeControl";
+
+export { type AllScopeFallback, useNoteScopeControl } from "./noteAsk/useNoteScopeControl";
 
 const MAX_VISIBLE_CHIPS = 3;
 
@@ -212,16 +211,44 @@ export function NoteScopeChip({
   scope,
   onClear,
   walledFolderId = null,
+  allFallback,
 }: {
   scope: SearchScope;
   onClear(): void;
   walledFolderId?: string | null;
+  allFallback?: AllScopeFallback;
 }) {
   const t = useT();
   const language = useLanguage();
   const items = useResolvedScopeItems(scope, walledFolderId);
   const first = items[0];
-  if (!first) return null;
+  if (!first) {
+    if (!allFallback) return null;
+    return (
+      <span
+        data-testid="note-ask-scope-chip"
+        data-scope-kind="all"
+        data-scope-count={0}
+        data-scope-fixed=""
+        title={allFallback.title}
+        className="note-ask-input-quote note-ask-scope-chip"
+      >
+        <SearchLineIcon className="note-ask-chip-icon" aria-hidden="true" />
+        <span className="note-ask-scope-text">
+          <span className="note-ask-scope-name">{allFallback.label}</span>
+          {allFallback.suffix && (
+            <span className="note-ask-scope-suffix">{allFallback.suffix}</span>
+          )}
+          {allFallback.suffixNoun && (
+            <span className="note-ask-scope-noun">{allFallback.suffixNoun}</span>
+          )}
+          {allFallback.suffixAfter && (
+            <span className="note-ask-scope-suffix">{allFallback.suffixAfter}</span>
+          )}
+        </span>
+      </span>
+    );
+  }
 
   const only = items.length === 1;
   const allDocuments = items.every((each) => each.kind === "document");
@@ -252,11 +279,18 @@ export function NoteScopeChip({
   const walled = only && first.walled;
   const removeLabel = only ? t("scope.chip.remove", { name: first.name }) : t("scope.chip.clear");
 
+  const fixed = !only;
+  const middle =
+    only && (first.kind === "document" || first.kind === "folder") && !first.deleted
+      ? splitDocumentMiddle(label)
+      : null;
+
   return (
     <span
       data-testid="note-ask-scope-chip"
       data-scope-kind={only ? first.kind : allDocuments ? "documents" : "mixed"}
       data-scope-count={items.length}
+      data-scope-fixed={fixed ? "" : undefined}
       data-deleted={allDeleted ? "" : undefined}
       data-has-deleted={someDeleted ? "" : undefined}
       data-walled={walled ? "" : undefined}
@@ -266,7 +300,14 @@ export function NoteScopeChip({
       <ScopeIcon
         item={allDocuments ? { kind: "document", documentKind: first.documentKind } : first}
       />
-      <span className="truncate">{label}</span>
+      {middle ? (
+        <span className="note-ask-scope-text">
+          <span className="note-ask-scope-name">{middle.head}</span>
+          <span className="note-ask-scope-tail">{middle.tail}</span>
+        </span>
+      ) : (
+        <span className="truncate">{label}</span>
+      )}
       {!walled && (
         <button
           type="button"
@@ -282,16 +323,4 @@ export function NoteScopeChip({
       )}
     </span>
   );
-}
-
-/** Reads a Note's Search scope and wall state for the Note's foot chip (#4275). */
-export function useNoteScopeControl(doc: Y.Doc | undefined, folderId: string | null | undefined) {
-  const groups = useAppStore((state) => state.library?.groups);
-  const scope = useMindScope(doc);
-  const walledFolderId = folderId && groups ? folderWallOf(groups, folderId) : null;
-  const onScopeChange = doc
-    ? (next: SearchScope | null) =>
-        setMindScope(doc, chosenScope(next ?? NO_SCOPE, folderId ?? null))
-    : undefined;
-  return { scope, onScopeChange, walledFolderId };
 }

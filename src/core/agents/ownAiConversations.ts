@@ -3084,13 +3084,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
     };
     const filesHooks = options.conversationFiles;
-    const turnFiles = convFiles.createTurnFilesSession(
-      options,
-      conversation.id,
-      pairing.id,
-      mindId,
-      turn.scope,
-    );
+    const turnFiles = convFiles.createTurnFilesSession(options, conversation.id, pairing.id, turn);
     const handing = createSentHanding<(typeof sent)[number]>({
       sent,
       client,
@@ -3098,8 +3092,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       deliverCheck: () => grant.deliverPreloadedCheckTask,
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
-      goesHere: (entry) =>
-        entry.mindId === mindId && turnFiles.sameScope(entry.mindId, entry.scope),
+      goesHere: (entry) => entry.mindId === mindId && turnFiles.sameScope(entry),
       ...convFiles.sentFilesHooks(filesHooks, conversation.id, pairing.id, turnFiles.sameScope),
       log: options.log,
     });
@@ -4947,6 +4940,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ...convFiles.filesTurnHears(filesHooks, conversation.id),
       ...replyWriting.hearsFor(() => current ?? latest),
       ...(turn.narrow && { narrow: turn.narrow }),
+      ...(convFiles.isAllDocumentsTurn(turn) && { allDocuments: true }),
     };
     const sealedCheck = isSealedCheckClient(client);
     const { entry: warmEntry, retiring: retiringWarm } = acquireWarmLease(
@@ -5089,7 +5083,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
-      await turnFiles.prepare(mindId, turn.scope, latest);
+      await turnFiles.prepare(turn, latest);
       if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       if (
         !checkPreloadAttempted &&
@@ -5243,6 +5237,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             .finally(() => {
               staleModelController = null;
               stopToolsWatch?.();
+              turnFiles.end();
               handing.end();
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
