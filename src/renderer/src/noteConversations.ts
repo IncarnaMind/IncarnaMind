@@ -23,38 +23,22 @@ export const useNoteConversations = create<{
 
 /** Where the User last moved the conversation, on this computer: it opens there after a restart. */
 const PLACE_KEY = "incarnamind.noteConversation.place";
-/** Last active conversation per pairing on this computer; absent on first open after upgrade. */
-const ACTIVE_KEY = "incarnamind.noteConversation.active";
+/** Retired per-window active-conversation map removed on first seed after update (#1741). */
+const LEGACY_ACTIVE_KEY = "incarnamind.noteConversation.active";
+
+function clearLegacyActiveStorage(): void {
+  try {
+    localStorage.removeItem(LEGACY_ACTIVE_KEY);
+  } catch {
+    // Storage unavailable.
+  }
+}
 
 function savedPlace(): "upward" | "column" {
   try {
     return localStorage.getItem(PLACE_KEY) === "column" ? "column" : "upward";
   } catch {
     return "upward";
-  }
-}
-
-function savedActive(): Record<string, string | null> {
-  try {
-    const raw = localStorage.getItem(ACTIVE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return {};
-    const out: Record<string, string | null> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (typeof value === "string" || value === null) out[key] = value;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function persistActive(activeByPairing: Readonly<Record<string, string | null>>): void {
-  try {
-    localStorage.setItem(ACTIVE_KEY, JSON.stringify(activeByPairing));
-  } catch {
-    // Not remembered across restarts if storage is unavailable.
   }
 }
 
@@ -168,10 +152,10 @@ function setActiveConversation(
   pairingId: string,
   conversationId: string | null,
   adoptFirst: boolean,
+  persist: boolean,
 ): void {
   useNoteColumns.setState((state) => {
     const activeByPairing = { ...state.activeByPairing, [pairingId]: conversationId };
-    persistActive(activeByPairing);
     const { [pairingId]: _oldAdopt, ...restAdopt } = state.adoptFirstByPairing;
     return {
       activeByPairing,
@@ -184,11 +168,16 @@ function setActiveConversation(
           : null,
     };
   });
+  if (persist) {
+    void core.selectNoteConversation(pairingId, conversationId).catch((error: unknown) => {
+      console.warn("The active Note conversation couldn't be saved:", error);
+    });
+  }
 }
 
 /** Sets the active conversation for a connected AI and keeps it across Note switches. */
 export function selectConversation(pairingId: string, conversationId: string | null): void {
-  setActiveConversation(pairingId, conversationId, false);
+  setActiveConversation(pairingId, conversationId, false, true);
 }
 
 /** Prefers `pairingId` when rendering `mindId`'s conversation (e.g. from an other-Note notice). */
@@ -229,14 +218,9 @@ export async function deleteNoteConversation(conversationId: string): Promise<vo
   askBridge.dropAsk(conversationId);
   useNoteColumns.setState((state) => {
     const activeByPairing = { ...state.activeByPairing };
-    let changed = false;
     for (const [pairingId, active] of Object.entries(activeByPairing)) {
-      if (active === conversationId) {
-        activeByPairing[pairingId] = null;
-        changed = true;
-      }
+      if (active === conversationId) activeByPairing[pairingId] = null;
     }
-    if (changed) persistActive(activeByPairing);
     return {
       activeByPairing,
       turnsCache: state.turnsCache?.conversationId === conversationId ? null : state.turnsCache,
@@ -265,10 +249,7 @@ export function refreshNoteConversations(): Promise<readonly NoteConversationSum
           pruned = true;
         }
       }
-      if (pruned) {
-        persistActive(activeByPairing);
-        useNoteColumns.setState({ activeByPairing });
-      }
+      if (pruned) useNoteColumns.setState({ activeByPairing });
       return list;
     })
     .finally(() => {
@@ -288,18 +269,22 @@ export function seedConversationFor(mindId: string, pairingId: string): Promise<
   if (useNoteColumns.getState().seeded[pairingId]) return Promise.resolve();
   const pending = seedingPairings.get(pairingId);
   if (pending) return pending;
+  if (seedingPairings.size === 0 && Object.keys(useNoteColumns.getState().seeded).length === 0) {
+    clearLegacyActiveStorage();
+  }
   askBridge.listen();
   const task = (async () => {
-    const [list, running] = await Promise.all([
+    const [list, running, savedFromCore] = await Promise.all([
       refreshNoteConversations(),
       core.noteRunningTurns(),
+      core.noteActiveConversations(),
     ]);
     for (const event of running) {
       if (!askBridge.hasAsk(event.conversationId)) askBridge.heard(event);
     }
     if (useNoteColumns.getState().seeded[pairingId]) return;
     const liveIds = new Set(list.map((each) => each.id));
-    const saved = savedActive();
+    const saved = savedFromCore ?? {};
     const hasSaved = Object.hasOwn(saved, pairingId);
     const savedId = saved[pairingId];
     let chosen: string | null = null;
@@ -320,6 +305,7 @@ export function seedConversationFor(mindId: string, pairingId: string): Promise<
       pairingId,
       chosen,
       chosen === null && !list.some((each) => each.pairingId === pairingId),
+      false,
     );
   })().finally(() => {
     seedingPairings.delete(pairingId);

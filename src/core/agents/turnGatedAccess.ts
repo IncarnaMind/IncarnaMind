@@ -38,7 +38,7 @@ export const createTurnGatedAccess = (
         return getActive()?.withheldToolRefusal ?? options?.withheldToolRefusal;
       if (prop === "beforeMcpToolCall")
         return options?.conversationFiles
-          ? () => getActive()?.beforeMcpToolCall?.() ?? Promise.resolve()
+          ? (tool?: string) => getActive()?.beforeMcpToolCall?.(tool) ?? Promise.resolve()
           : getActive()?.beforeMcpToolCall;
       if (prop === "requestTrace") return () => getActive()?.requestTrace?.();
       if (prop === "then" || typeof prop === "symbol") return undefined;

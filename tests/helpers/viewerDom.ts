@@ -63,7 +63,12 @@ export function mountViewerDom(
       },
     },
   );
-  Object.assign(window, { incarnamind: bridge, incarnamindFiles: bridge });
+  Object.defineProperty(dom, "getSelection", { value: () => null, configurable: true });
+  Object.assign(window, {
+    incarnamind: bridge,
+    incarnamindFiles: bridge,
+    getSelection: () => null,
+  });
   // Nothing is laid out here: every element has no size, which is where a mark finds a line.
   Object.assign(window.Element.prototype, {
     getClientRects: () => [],
@@ -92,7 +97,7 @@ export function mountViewerDom(
       return 0;
     },
     cancelAnimationFrame: () => undefined,
-    navigator: { platform: "Linux", languages: ["en"] },
+    navigator: { userAgent: "node", platform: "Linux", languages: ["en"], maxTouchPoints: 0 },
     localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
     XMLHttpRequest: FileRequest,
     ResizeObserver: class {
