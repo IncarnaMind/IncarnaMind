@@ -3,7 +3,9 @@
  * consent, Local mode, Notes and conversations deleted, the program disconnected, idle sweeps and
  * restarts, each able to land while another waits at the store. Once a sequence settles, no
  * folder holds laid-out text for a conversation that may not have it, and every Send told to read
- * library/ found library/INDEX.txt there when it started.
+ * library/ found library/INDEX.txt there when it started and while it ran. Every layout written
+ * keeps each path saved for its conversation since its files were last removed, bound to the same
+ * Document, so a later layout never commits bindings it read before an earlier one committed.
  *
  * The four races below are fixed sequences of it. The hunt sets CONVERSATION_FILES_LANES_SEQUENCES
  * (and _LENGTH, _SEED).
@@ -123,6 +125,32 @@ describe("every operation on a conversation's files runs in its lane (#4392)", (
     world.release("clear");
     await sleep(300);
     world.release("touch");
+    await holds(world);
+    await world.close();
+  }, 120_000);
+
+  it("overlapping layouts of one conversation keep each saved path bound to its own Document", async () => {
+    const world = await startLaneWorld();
+    const layOut = async () => {
+      const done = world.laidOut([0]);
+      await world.run({ kind: "type", note: 0 });
+      await done;
+    };
+    await layOut();
+    await world.run({ kind: "renameDocument", doc: 0, name: 0 }, true);
+    await layOut();
+    await world.run({ kind: "renameDocument", doc: 0, name: 1 }, true);
+    await world.run({ kind: "moveDocument", doc: 2, folder: 0 }, true);
+    await world.run({ kind: "renameDocument", doc: 2, name: 0 }, true);
+    const writing = world.hold("layout", 0);
+    await world.run({ kind: "type", note: 0 });
+    await writing;
+    await world.run({ kind: "send", note: 0 });
+    await sleep(1_500);
+    await world.run({ kind: "renameDocument", doc: 2, name: 2 }, true);
+    await world.run({ kind: "send", note: 0 });
+    await sleep(1_500);
+    world.release("layout");
     await holds(world);
     await world.close();
   }, 120_000);

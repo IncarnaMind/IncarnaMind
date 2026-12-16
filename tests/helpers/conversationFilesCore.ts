@@ -27,7 +27,9 @@ import { connectToMind } from "./mindClient";
 export interface ConversationFilesHooks {
   installed?: () => Promise<void>;
   beforeSync?: (key: string, indexText: string) => Promise<void>;
-  afterSync?: (key: string) => void;
+  /** As a layout's files and its path bindings are written. */
+  afterSync?: (key: string, bindings: Readonly<Record<string, { documentId: string }>>) => void;
+  onEvicted?: (key: string) => void;
   inSync?: () => Promise<void>;
   onRun?: (request: Parameters<OwnAiRunner["run"]>[0]) => void;
   /** As the program is about to answer: a test holds the run there, or looks at the folder. */
@@ -107,8 +109,19 @@ export async function startConversationFilesCore(
         },
       }));
       const written = await base.sync(key, counted, renderIndex, dir, nowMs, bindings);
-      hooks.afterSync?.(key);
+      if (written) hooks.afterSync?.(key, bindings ?? {});
       return written;
+    },
+    evict(options) {
+      return (
+        base.evict?.({
+          ...options,
+          onEvicted: (key) => {
+            hooks.onEvicted?.(key);
+            options.onEvicted?.(key);
+          },
+        }) ?? Promise.resolve(0)
+      );
     },
     clearAll() {
       hooks.onClearAll?.();

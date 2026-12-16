@@ -24,6 +24,8 @@ export type LaneStep =
     }
   | { readonly kind: "deleteNote"; readonly note: number }
   | { readonly kind: "hold"; readonly at: Hold }
+  | { readonly kind: "renameDocument"; readonly doc: number; readonly name: number }
+  | { readonly kind: "moveDocument"; readonly doc: number; readonly folder: number }
   | {
       readonly kind:
         | "typeAll"
@@ -193,11 +195,17 @@ export async function startLaneWorld(
       noteOfKey.set(key, noteOfIndex(indexText));
       await holdAt("layout", key);
     };
-    hooks.afterSync = (key) => {
+    hooks.afterSync = (key, written) => {
+      checkBindings(key, written);
       const note = noteOfKey.get(key);
       if (note !== undefined && note !== null) layoutsOf.set(note, (layoutsOf.get(note) ?? 0) + 1);
     };
-    hooks.beforeClear = (key) => holdAt("clear", key);
+    hooks.beforeClear = async (key) => {
+      await holdAt("clear", key);
+      bound.delete(key);
+    };
+    hooks.onEvicted = (key) => bound.delete(key);
+    hooks.onClearAll = () => bound.clear();
     hooks.beforeTouch = (key) => holdAt("touch", key);
     hooks.beforeRecorded = () => holdAt("recorded");
     hooks.onRun = (request) => {
@@ -357,10 +365,35 @@ export async function startLaneWorld(
       allowed.restarted = allowed.seq;
       count("restart");
     },
+    renameDocument: (step) => {
+      if (!("name" in step)) return;
+      const id = library.documentIds[step.doc] ?? "";
+      fire("Document renamed", () => env.core.renameDocument(id, `Shared ${step.name}`));
+    },
+    moveDocument: (step) => {
+      if (!("folder" in step)) return;
+      const id = library.documentIds[step.doc] ?? "";
+      const folder = library.folderIds[step.folder] ?? null;
+      fire("Document moved", () => env.core.assignDocumentGroup(id, folder));
+    },
     hold: (step) => {
       if ("at" in step) holdAny(step.at);
     },
     release: () => release(),
+  };
+
+  /** Each conversation's saved paths since its files were last removed, and their Documents. */
+  const bound = new Map<string, Map<string, string>>();
+  const checkBindings = (
+    key: string,
+    written: Readonly<Record<string, { documentId: string }>>,
+  ) => {
+    for (const [path, documentId] of bound.get(key) ?? []) {
+      const now = written[path]?.documentId;
+      if (now === undefined) violations.push(`${key} lost the binding of ${path}`);
+      else if (now !== documentId) violations.push(`${key} bound ${path} to another Document`);
+    }
+    bound.set(key, new Map(Object.entries(written).map(([path, each]) => [path, each.documentId])));
   };
 
   const layoutsOf = new Map<number, number>();
@@ -436,7 +469,7 @@ export function seeded(seed: number): () => number {
   };
 }
 
-const WEIGHTS: readonly [number, (note: number, at: Hold) => LaneStep][] = [
+const WEIGHTS: readonly [number, (note: number, at: Hold, other: number) => LaneStep][] = [
   [20, (note) => ({ kind: "type", note })],
   [3, () => ({ kind: "typeAll" })],
   [12, (note) => ({ kind: "send", note })],
@@ -452,6 +485,8 @@ const WEIGHTS: readonly [number, (note: number, at: Hold) => LaneStep][] = [
   [4, () => ({ kind: "idle" })],
   [1, () => ({ kind: "restart" })],
   [10, (_note, at) => ({ kind: "hold", at })],
+  [4, (doc, _at, other) => ({ kind: "renameDocument", doc, name: other % 3 })],
+  [3, (doc, _at, other) => ({ kind: "moveDocument", doc, folder: other })],
   [6, () => ({ kind: "release" })],
 ];
 
@@ -465,10 +500,11 @@ export function generate(seed: number, length: number): { step: LaneStep; waitTi
     let pick = random() * total;
     const note = Math.floor(random() * NOTES);
     const at = holds[Math.floor(random() * holds.length)] ?? "layout";
+    const other = Math.floor(random() * NOTES);
     for (const [weight, make] of WEIGHTS) {
       pick -= weight;
       if (pick < 0) {
-        out.push({ step: make(note, at), waitTicks: Math.floor(random() * 4) });
+        out.push({ step: make(note, at, other), waitTicks: Math.floor(random() * 4) });
         break;
       }
     }
