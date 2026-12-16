@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -12,7 +14,7 @@ import type {
   SearchScope,
 } from "../../src/core/api";
 import { mindScopeOf, setMindScope } from "../../src/shared/mindScope";
-import { NO_SCOPE } from "../../src/shared/searchScope";
+import { NO_SCOPE, splitDocumentMiddle } from "../../src/shared/searchScope";
 
 const page = new DOMParser().parseFromString(
   "<html><head></head><body></body></html>",
@@ -1001,5 +1003,145 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     );
     expect(shortMeeting.fit).toBe("note-icon");
     expect(shortMeeting.scopeMinPx).toBe(115);
+  });
+
+  // protects=a single Folder or Document whose middle-cut boundary falls on a space ("Harbour Standup") keeps that space visible inside the inline-flex chip instead of collapsing it to "HarbourStandup"; fails_when=.note-ask-scope-name uses white-space: nowrap
+  it("preserves a trailing space at the middle-cut boundary in NoteScopeChip and styles.css", async () => {
+    expect(splitDocumentMiddle("Harbour Standup")).toEqual({
+      head: "Harbour ",
+      tail: "Standup",
+    });
+
+    await setConversationFiles(true);
+    const folder = makeGroup("g-space", "Harbour Standup");
+    const doc = makeDoc("d-space", "Notes");
+    const mind = makeMind("m-space", "Space Note", folder.id);
+    useAppStore.setState({
+      documents: [doc],
+      minds: [mind],
+      folders: [],
+      linkedFolders: [],
+      tags: [],
+      library: {
+        groups: [folder],
+        deletedGroups: [],
+        assignments: [makeAssignment(doc.id, folder.id)],
+        settings: {
+          classifier: { kind: "automatic" },
+          organizeWith: null,
+          automatic: false,
+          taggingStopped: [],
+        },
+        asksFor: [],
+        reviewCount: 0,
+      },
+    });
+    const ydoc = new Y.Doc();
+    await mountBox(mind.id, ydoc, folder.id);
+    const nameEl = host?.querySelector(".note-ask-scope-name");
+    const tailEl = host?.querySelector(".note-ask-scope-tail");
+    expect(nameEl?.textContent).toBe("Harbour ");
+    expect(tailEl?.textContent).toBe("Standup");
+
+    const css = readFileSync(resolve(process.cwd(), "src/renderer/src/styles.css"), "utf8");
+    const rule = css.match(/\.note-ask-scope-name\s*\{([^}]*)\}/);
+    expect(rule?.[1]).toMatch(/white-space:\s*pre\b/);
+    expect(rule?.[1]).not.toMatch(/white-space:\s*nowrap\b/);
+  });
+
+  // protects=useNoteAskUnderFit disconnects both ResizeObserver and MutationObserver when NoteAskInput unmounts; fails_when=unmount cleanup skips disconnecting either observer
+  it("disconnects ResizeObserver and MutationObserver when NoteAskInput unmounts", async () => {
+    const origRO = globalThis.ResizeObserver;
+    const origMO = globalThis.MutationObserver;
+    const roObserved: Element[] = [];
+    let roDisconnected = 0;
+    const moObserved: Node[] = [];
+    let moDisconnected = 0;
+
+    class SpyResizeObserver {
+      observe(target: Element) {
+        roObserved.push(target);
+      }
+      unobserve() {}
+      disconnect() {
+        roDisconnected += 1;
+      }
+    }
+    class SpyMutationObserver {
+      observe(target: Node) {
+        moObserved.push(target);
+      }
+      disconnect() {
+        moDisconnected += 1;
+      }
+      takeRecords() {
+        return [];
+      }
+    }
+
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      value: SpyResizeObserver,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "MutationObserver", {
+      value: SpyMutationObserver,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      await setConversationFiles(true);
+      const folder = makeGroup("g-obs", "Project A");
+      const doc = makeDoc("d-obs", "Alpha");
+      const mind = makeMind("m-obs", "Obs Note", folder.id);
+      useAppStore.setState({
+        documents: [doc],
+        minds: [mind],
+        folders: [],
+        linkedFolders: [],
+        tags: [],
+        library: {
+          groups: [folder],
+          deletedGroups: [],
+          assignments: [makeAssignment(doc.id, folder.id)],
+          settings: {
+            classifier: { kind: "automatic" },
+            organizeWith: null,
+            automatic: false,
+            taggingStopped: [],
+          },
+          asksFor: [],
+          reviewCount: 0,
+        },
+      });
+      const ydoc = new Y.Doc();
+      await mountBox(mind.id, ydoc, folder.id);
+      const under = host?.querySelector('[data-testid="note-ask-under"]');
+      expect(under).not.toBeNull();
+      expect(roObserved).toContain(under);
+      expect(moObserved).toContain(under);
+      expect(roDisconnected).toBe(0);
+      expect(moDisconnected).toBe(0);
+
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+
+      expect(roDisconnected).toBeGreaterThanOrEqual(1);
+      expect(moDisconnected).toBeGreaterThanOrEqual(1);
+    } finally {
+      Object.defineProperty(globalThis, "ResizeObserver", {
+        value: origRO,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "MutationObserver", {
+        value: origMO,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });

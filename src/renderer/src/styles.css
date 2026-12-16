@@ -3648,7 +3648,7 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: pre;
   }
   .note-ask-scope-suffix,
   .note-ask-scope-tail {

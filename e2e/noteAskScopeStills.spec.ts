@@ -753,6 +753,105 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
     }
     await saveNoteScope(window, setup.meetingMindId, null);
 
+    // Space before a middle-cut boundary ("Harbour Standup" and "Harbour Operations Meeting Q4")
+    // stays visible when uncut (not collapsed to "HarbourStandup") and cuts cleanly when constrained.
+    const spaceFolders = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const standup = await core.createLibraryGroup({ name: "Harbour Standup", description: "" });
+      const longSpace = await core.createLibraryGroup({
+        name: "Harbour Operations Meeting Q4",
+        description: "",
+      });
+      return { standupId: standup.id, longSpaceId: longSpace.id };
+    });
+    const measureSpaceAtCut = async (chip: ReturnType<Page["locator"]>) =>
+      chip.evaluate((el) => {
+        const nameEl = el.querySelector<HTMLElement>(".note-ask-scope-name");
+        const tailEl = el.querySelector<HTMLElement>(".note-ask-scope-tail");
+        const headText = nameEl?.firstChild;
+        const tailText = tailEl?.firstChild;
+        if (
+          !nameEl ||
+          !tailEl ||
+          !headText ||
+          !tailText ||
+          headText.nodeType !== Node.TEXT_NODE ||
+          tailText.nodeType !== Node.TEXT_NODE
+        ) {
+          return { head: "", tail: "", gapPx: 0, clipped: false };
+        }
+        const head = headText.textContent ?? "";
+        const tail = tailText.textContent ?? "";
+        const lastNonSpace = head.trimEnd().length - 1;
+        const rHead = document.createRange();
+        rHead.setStart(headText, Math.max(0, lastNonSpace));
+        rHead.setEnd(headText, Math.max(1, lastNonSpace + 1));
+        const rTail = document.createRange();
+        rTail.setStart(tailText, 0);
+        rTail.setEnd(tailText, 1);
+        const gapPx = rTail.getBoundingClientRect().left - rHead.getBoundingClientRect().right;
+        const clipped = nameEl.scrollWidth > nameEl.clientWidth + 1;
+        return { head, tail, gapPx, clipped };
+      });
+
+    await setLanguage(window, "en");
+    await setAppearance(window, "light");
+    await setWindowSize(app, window, 1440, 900);
+    await saveNoteScope(window, noteSavedFolder, {
+      folderIds: [spaceFolders.standupId],
+      tagIds: [],
+      documentIds: [],
+    });
+    await openNote(window, noteSavedFolder);
+    const standupChip = focusedScopeChip(window);
+    await expect(standupChip).toHaveText("Harbour Standup");
+    const standupGap = await measureSpaceAtCut(standupChip);
+    expect(standupGap.head).toBe("Harbour ");
+    expect(standupGap.tail).toBe("Standup");
+    expect(standupGap.clipped).toBe(false);
+    expect(
+      standupGap.gapPx,
+      "space between Harbour and Standup stays visible",
+    ).toBeGreaterThanOrEqual(2);
+    if (CAPTURING) {
+      await capture(window, "scope-13-space-at-cut-standup-en-light-1440");
+    }
+
+    await saveNoteScope(window, noteSavedFolder, {
+      folderIds: [spaceFolders.longSpaceId],
+      tagIds: [],
+      documentIds: [],
+    });
+    await expect(standupChip).toHaveText("Harbour Operations Meeting Q4");
+    const longSpaceUncut = await measureSpaceAtCut(standupChip);
+    expect(longSpaceUncut.head).toBe("Harbour Operations ");
+    expect(longSpaceUncut.tail).toBe("Meeting Q4");
+    expect(
+      longSpaceUncut.gapPx,
+      "space before cut stays visible when uncut",
+    ).toBeGreaterThanOrEqual(2);
+
+    await saveNoteScope(window, setup.meetingMindId, {
+      folderIds: [spaceFolders.longSpaceId],
+      tagIds: [],
+      documentIds: [],
+    });
+    await setWindowSize(app, window, 900, 760);
+    await openNote(window, setup.meetingMindId);
+    const cutSpaceChip = focusedScopeChip(window);
+    await expect(cutSpaceChip).toHaveText("Harbour Operations Meeting Q4");
+    const longSpaceCut = await measureSpaceAtCut(cutSpaceChip);
+    expect(longSpaceCut.clipped, "cut shows at 900 px in the narrow box").toBe(true);
+    if (CAPTURING) {
+      await capture(window, "scope-13-space-at-cut-en-light-900");
+    }
+    await saveNoteScope(window, setup.meetingMindId, null);
+    await saveNoteScope(window, noteSavedFolder, {
+      folderIds: [setup.folderBId],
+      tagIds: [],
+      documentIds: [],
+    });
+
     // Verify clicking × widens both a Folder Note and an unfiled meeting Note to All Documents.
     await setLanguage(window, "en");
     await setAppearance(window, "light");
