@@ -31,6 +31,7 @@ import { FORMULA_VERSION } from "../../src/shared/formula";
 import { translate } from "../../src/shared/i18n";
 import { setBibliographyShown } from "../../src/shared/mindBibliography";
 import { agentsAdapter, connectLegacyAgent, resultText } from "../helpers/agents";
+import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { checkWellFormed, unzip } from "../helpers/docx";
@@ -135,13 +136,18 @@ async function inspectSharePage(
   return { result, html, document: parseHTML(html).document };
 }
 
-async function setupFixture(language: "en" | "zh-CN", withAgents = false, ownAi?: OwnAiRunner) {
+async function setupFixture(
+  language: "en" | "zh-CN",
+  withAgents = false,
+  ownAi?: OwnAiRunner,
+  conversationFiles = false,
+) {
   const dataDir = await createTempDataFolder();
   const { printed, printer } = fakePrinter();
   const core = startCore(dataDir, {
     printer,
     ...(withAgents ? { agents: await agentsAdapter(dataDir) } : {}),
-    ...(ownAi ? { ownAi } : {}),
+    ...(ownAi ? await ownAiWithFiles(ownAi, conversationFiles) : {}),
   });
   await core.updateSettings({ user: { language } });
   if (withAgents) await core.setAgentsEnabled(true);
@@ -786,306 +792,316 @@ describe.each(["en", "zh-CN"] as const)(
     });
 
     // protects=Note-conversation fix requests (askInNote) gate quotes against the actual pairing's live reach and Folder walls before formatting, saving, and sending, both for immediate and held turns (#4059); fails_when=an unwalled Document outside the pairing's reach or a walled Document leaks its quote into own_ai_turns or the runner prompt.
-    test("Note-conversation fix requests (askInNote) gate quotes against the actual pairing's reach and Folder walls (F2)", async () => {
-      const prompts: string[] = [];
-      const firstRun = Promise.withResolvers<void>();
-      const secondRun = Promise.withResolvers<void>();
-      const ownAi: OwnAiRunner = {
-        installed: async () => true,
-        status: async () => ({ kind: "ready" }),
-        choosesModes: () => true,
-        async purge() {
-          return true;
-        },
-        async run(request) {
-          prompts.push(request.prompt);
-          request.started?.();
-          if (prompts.length === 1) await firstRun.promise;
-          if (prompts.length === 2) secondRun.resolve();
-          return { kind: "finished", reply: "Done." };
-        },
-      };
-      const fx = await setupFixture(language, true, ownAi);
-      const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
-      const otherFolder = await fx.core.createLibraryGroup({ name: "Other Work", description: "" });
-      const [otherDoc] = await addAndProcess(fx.core, [
-        await writeSourceFile(
-          fx.sources,
-          "Other Memo.txt",
-          "Other memo states capex was $444,000.",
-        ),
-      ]);
-      if (!otherDoc) throw new Error("Expected Other Memo Document");
-      await fx.core.moveToFolder({
-        mindIds: [fx.mind.id],
-        documentIds: [fx.openDoc.id],
-        folderId: openFolder.id,
-      });
-      await fx.core.assignDocumentGroup(otherDoc.id, otherFolder.id);
-      const secretFolder = await fx.wallSecret();
-
-      const sOpen = "Gross margin reached 40% in Q3.";
-      const sOther = "Capex was zero in Q3.";
-      const client = await connectToMind(fx.core, fx.mind.id);
-      writeMind(client, [
-        ...fx.blocks,
-        paragraph(
-          text(sOpen, [
-            checkMark(
-              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
-              "c-open-only",
-              "contradicted",
-              sOpen,
-              { says: fx.visibleVerdict, evidence: fx.openEvidence },
-            ),
-          ]),
-        ),
-        paragraph(
-          text(sOther, [
-            checkMark(
-              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
-              "c-other-reach",
-              "contradicted",
-              sOther,
-              {
-                says: "Other memo states capex was $444,000.",
-                evidence: fx.openEvidence,
-                readBeyondEvidence: [otherDoc.id],
-              },
-            ),
-          ]),
-        ),
-      ]);
-      await client.settled();
-
-      const { pairing } = await fx.core.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
-        folderIds: [openFolder.id],
-        propose: true,
-      });
-      await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
-
-      const fixSentences = [
-        {
-          sentence: sOther,
-          verdict: "contradicted" as const,
-          checkId: "c-other-reach",
-          quote: "Other memo states capex was $444,000.",
-        },
-        {
-          sentence: "Net debt was zero in Q3.",
-          verdict: "contradicted" as const,
-          checkId: "c-secret",
-          quote: fx.secretQuote,
-        },
-        {
-          sentence: sOpen,
-          verdict: "contradicted" as const,
-          checkId: "c-open-only",
-          quote: fx.openQuote,
-        },
-      ];
-
-      const started = await fx.core.askInNote({
-        mindId: fx.mind.id,
-        words: "",
-        pairingId: pairing.id,
-        fixAsk: true,
-        fix: { sentences: fixSentences, language },
-      });
-      expect(started.kind).toBe("started");
-      if (started.kind !== "started") return;
-
-      // Held turn while first turn is running gates at enqueue time, and re-gates at delivery if a
-      // Document is moved inside a kept-inside Folder before the held turn starts.
-      const held = await fx.core.askInNote({
-        mindId: fx.mind.id,
-        words: "",
-        pairingId: pairing.id,
-        conversationId: started.conversationId,
-        fixAsk: true,
-        fix: { sentences: fixSentences, language },
-      });
-      expect(held.kind).toBe("sent");
-      await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
-      firstRun.resolve();
-      await secondRun.promise;
-
-      const turns = await fx.core.noteConversation(started.conversationId);
-      expect(turns.length).toBeGreaterThanOrEqual(2);
-      expect(turns[0]?.request).toContain(sOther);
-      expect(turns[0]?.request).not.toContain("$444,000");
-      expect(turns[0]?.request).not.toContain(fx.secretFigure);
-      expect(turns[0]?.request).toContain(fx.openQuote);
-      expect(turns[1]?.request).toContain(sOther);
-      expect(turns[1]?.request).toContain(sOpen);
-      expect(turns[1]?.request).not.toContain("$444,000");
-      expect(turns[1]?.request).not.toContain(fx.secretFigure);
-      expect(turns[1]?.request).not.toContain(fx.openQuote);
-      expect(prompts[0]).not.toContain("$444,000");
-      expect(prompts[0]).not.toContain(fx.secretFigure);
-      expect(prompts[0]).toContain(fx.openQuote);
-      expect(prompts[1]).toContain(sOpen);
-      expect(prompts[1]).not.toContain("$444,000");
-      expect(prompts[1]).not.toContain(fx.secretFigure);
-      expect(prompts[1]).not.toContain(fx.openQuote);
-    });
-
-    // protects=a fix message pushed via Send now before the runner registers meanwhile, or held inside a runner/adapter queue while a turn runs, is formatted strictly at delivery after re-running allowFixQuote against current walls (#4059, D1); fails_when=a pre-formatted prompt string keeps an old quote after its Document moves behind a kept-inside Folder.
-    test("formats Send now fix requests strictly at delivery across ownAiConversations and runner queues after a Document is walled (D1)", async () => {
-      const delivered: { id: string; prompt: string }[] = [];
-      let registerMeanwhile:
-        | ((send: (id: string, prompt: string | (() => string)) => void) => void)
-        | undefined;
-      const firstRun = Promise.withResolvers<void>();
-      const runnerReady = Promise.withResolvers<void>();
-      const ownAi: OwnAiRunner = {
-        installed: async () => true,
-        status: async () => ({ kind: "ready" }),
-        choosesModes: () => true,
-        async purge() {
-          return true;
-        },
-        async run(request) {
-          request.started?.();
-          registerMeanwhile = request.own?.meanwhile as typeof registerMeanwhile;
-          runnerReady.resolve();
-          await firstRun.promise;
-          return { kind: "finished", reply: "Done." };
-        },
-      };
-      const fx = await setupFixture(language, true, ownAi);
-      const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
-      await fx.core.moveToFolder({
-        mindIds: [fx.mind.id],
-        documentIds: [fx.openDoc.id],
-        folderId: openFolder.id,
-      });
-      const secretFolder = await fx.wallSecret();
-
-      const sOpen = "Gross margin reached 40% in Q3.";
-      const client = await connectToMind(fx.core, fx.mind.id);
-      writeMind(client, [
-        ...fx.blocks,
-        paragraph(
-          text(sOpen, [
-            checkMark(
-              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
-              "c-open-d1",
-              "contradicted",
-              sOpen,
-              { says: fx.visibleVerdict, evidence: fx.openEvidence },
-            ),
-          ]),
-        ),
-      ]);
-      await client.settled();
-
-      const { pairing } = await fx.core.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
-        folderIds: [openFolder.id],
-        propose: true,
-      });
-      await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
-
-      const started = await fx.core.askInNote({
-        mindId: fx.mind.id,
-        words: "Initial check.",
-        pairingId: pairing.id,
-      });
-      expect(started.kind).toBe("started");
-      if (started.kind !== "started") return;
-      await runnerReady.promise;
-
-      const fixSentences = [
-        {
-          sentence: sOpen,
-          verdict: "contradicted" as const,
-          checkId: "c-open-d1",
-          quote: fx.openQuote,
-        },
-      ];
-
-      // 1. Hold a fix request while openDoc is open, then click Send now BEFORE meanwhile registers.
-      const held = await fx.core.askInNote({
-        mindId: fx.mind.id,
-        words: "",
-        pairingId: pairing.id,
-        conversationId: started.conversationId,
-        fixAsk: true,
-        fix: { sentences: fixSentences, language },
-      });
-      expect(held.kind).toBe("sent");
-      if (held.kind !== "sent") return;
-      await fx.core.sendNowInNote(started.conversationId, held.turnId);
-
-      // 2. Move openDoc behind the kept-inside Folder BEFORE meanwhile registers.
-      await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
-
-      // 3. Runner now registers meanwhile and buffers in its adapter queue until delivery.
-      const adapterQueue: { id: string; prompt: string | (() => string) }[] = [];
-      registerMeanwhile?.((id, prompt) => {
-        adapterQueue.push({ id, prompt });
-      });
-      for (const item of adapterQueue) {
-        delivered.push({
-          id: item.id,
-          prompt: typeof item.prompt === "function" ? item.prompt() : item.prompt,
+    test.each([false, true])(
+      "Note-conversation fix requests (askInNote) gate quotes against the actual pairing's reach and Folder walls (F2, conversation files %s)",
+      async (convFiles) => {
+        const prompts: string[] = [];
+        const firstRun = Promise.withResolvers<void>();
+        const secondRun = Promise.withResolvers<void>();
+        const ownAi: OwnAiRunner = {
+          installed: async () => true,
+          status: async () => ({ kind: "ready" }),
+          choosesModes: () => true,
+          async purge() {
+            return true;
+          },
+          async run(request) {
+            prompts.push(request.prompt);
+            request.started?.();
+            if (prompts.length === 1) await firstRun.promise;
+            if (prompts.length === 2) secondRun.resolve();
+            return { kind: "finished", reply: "Done." };
+          },
+        };
+        const fx = await setupFixture(language, true, ownAi, convFiles);
+        const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+        const otherFolder = await fx.core.createLibraryGroup({
+          name: "Other Work",
+          description: "",
         });
-      }
-      expect(delivered).toHaveLength(1);
-      expect(delivered[0]?.prompt).toContain(sOpen);
-      expect(delivered[0]?.prompt).not.toContain(fx.openQuote);
+        const [otherDoc] = await addAndProcess(fx.core, [
+          await writeSourceFile(
+            fx.sources,
+            "Other Memo.txt",
+            "Other memo states capex was $444,000.",
+          ),
+        ]);
+        if (!otherDoc) throw new Error("Expected Other Memo Document");
+        await fx.core.moveToFolder({
+          mindIds: [fx.mind.id],
+          documentIds: [fx.openDoc.id],
+          folderId: openFolder.id,
+        });
+        await fx.core.assignDocumentGroup(otherDoc.id, otherFolder.id);
+        const secretFolder = await fx.wallSecret();
 
-      // 4. Positive control: move openDoc back out, queue via already-registered meanwhile while open,
-      // and leave open through delivery -> quote is delivered.
-      await fx.core.assignDocumentGroup(fx.openDoc.id, openFolder.id);
-      adapterQueue.length = 0;
-      const heldOpen = await fx.core.askInNote({
-        mindId: fx.mind.id,
-        words: "",
-        pairingId: pairing.id,
-        conversationId: started.conversationId,
-        fixAsk: true,
-        fix: { sentences: fixSentences, language },
-      });
-      expect(heldOpen.kind).toBe("sent");
-      if (heldOpen.kind !== "sent") return;
-      await fx.core.sendNowInNote(started.conversationId, heldOpen.turnId);
-      expect(adapterQueue).toHaveLength(1);
-      const openDelivered =
-        typeof adapterQueue[0]?.prompt === "function"
-          ? adapterQueue[0].prompt()
-          : adapterQueue[0]?.prompt;
-      expect(openDelivered).toContain(fx.openQuote);
+        const sOpen = "Gross margin reached 40% in Q3.";
+        const sOther = "Capex was zero in Q3.";
+        const client = await connectToMind(fx.core, fx.mind.id);
+        writeMind(client, [
+          ...fx.blocks,
+          paragraph(
+            text(sOpen, [
+              checkMark(
+                [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+                "c-open-only",
+                "contradicted",
+                sOpen,
+                { says: fx.visibleVerdict, evidence: fx.openEvidence },
+              ),
+            ]),
+          ),
+          paragraph(
+            text(sOther, [
+              checkMark(
+                [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+                "c-other-reach",
+                "contradicted",
+                sOther,
+                {
+                  says: "Other memo states capex was $444,000.",
+                  evidence: fx.openEvidence,
+                  readBeyondEvidence: [otherDoc.id],
+                },
+              ),
+            ]),
+          ),
+        ]);
+        await client.settled();
 
-      // 5. Adapter-queue-then-wall: queue via already-registered meanwhile while open, THEN move
-      // openDoc behind the wall BEFORE adapter delivery -> old quote must NOT be delivered.
-      adapterQueue.length = 0;
-      const heldQueued = await fx.core.askInNote({
-        mindId: fx.mind.id,
-        words: "",
-        pairingId: pairing.id,
-        conversationId: started.conversationId,
-        fixAsk: true,
-        fix: { sentences: fixSentences, language },
-      });
-      expect(heldQueued.kind).toBe("sent");
-      if (heldQueued.kind !== "sent") return;
-      await fx.core.sendNowInNote(started.conversationId, heldQueued.turnId);
-      expect(adapterQueue).toHaveLength(1);
-      await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
-      const walledAfterQueue =
-        typeof adapterQueue[0]?.prompt === "function"
-          ? adapterQueue[0].prompt()
-          : adapterQueue[0]?.prompt;
-      firstRun.resolve();
+        const { pairing } = await fx.core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [openFolder.id],
+          propose: true,
+        });
+        await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
 
-      expect(walledAfterQueue).toContain(sOpen);
-      expect(walledAfterQueue).not.toContain(fx.openQuote);
-    });
+        const fixSentences = [
+          {
+            sentence: sOther,
+            verdict: "contradicted" as const,
+            checkId: "c-other-reach",
+            quote: "Other memo states capex was $444,000.",
+          },
+          {
+            sentence: "Net debt was zero in Q3.",
+            verdict: "contradicted" as const,
+            checkId: "c-secret",
+            quote: fx.secretQuote,
+          },
+          {
+            sentence: sOpen,
+            verdict: "contradicted" as const,
+            checkId: "c-open-only",
+            quote: fx.openQuote,
+          },
+        ];
+
+        const started = await fx.core.askInNote({
+          mindId: fx.mind.id,
+          words: "",
+          pairingId: pairing.id,
+          fixAsk: true,
+          fix: { sentences: fixSentences, language },
+        });
+        expect(started.kind).toBe("started");
+        if (started.kind !== "started") return;
+
+        // Held turn while first turn is running gates at enqueue time, and re-gates at delivery if a
+        // Document is moved inside a kept-inside Folder before the held turn starts.
+        const held = await fx.core.askInNote({
+          mindId: fx.mind.id,
+          words: "",
+          pairingId: pairing.id,
+          conversationId: started.conversationId,
+          fixAsk: true,
+          fix: { sentences: fixSentences, language },
+        });
+        expect(held.kind).toBe("sent");
+        await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
+        firstRun.resolve();
+        await secondRun.promise;
+
+        const turns = await fx.core.noteConversation(started.conversationId);
+        expect(turns.length).toBeGreaterThanOrEqual(2);
+        expect(turns[0]?.request).toContain(sOther);
+        expect(turns[0]?.request).not.toContain("$444,000");
+        expect(turns[0]?.request).not.toContain(fx.secretFigure);
+        expect(turns[0]?.request).toContain(fx.openQuote);
+        expect(turns[1]?.request).toContain(sOther);
+        expect(turns[1]?.request).toContain(sOpen);
+        expect(turns[1]?.request).not.toContain("$444,000");
+        expect(turns[1]?.request).not.toContain(fx.secretFigure);
+        expect(turns[1]?.request).not.toContain(fx.openQuote);
+        expect(prompts[0]).not.toContain("$444,000");
+        expect(prompts[0]).not.toContain(fx.secretFigure);
+        expect(prompts[0]).toContain(fx.openQuote);
+        expect(prompts[1]).toContain(sOpen);
+        expect(prompts[1]).not.toContain("$444,000");
+        expect(prompts[1]).not.toContain(fx.secretFigure);
+        expect(prompts[1]).not.toContain(fx.openQuote);
+      },
+    );
+
+    // protects=a fix message pushed via Send now before the runner registers meanwhile, or held inside a runner/adapter queue while a turn runs, is formatted strictly at delivery after re-running allowFixQuote against current walls (#4059, #4392, D1); fails_when=a pre-formatted prompt string keeps an old quote after its Document moves behind a kept-inside Folder.
+    test.each([false, true])(
+      "formats Send now fix requests strictly at delivery across ownAiConversations and runner queues after a Document is walled (D1, conversation files %s)",
+      async (convFiles) => {
+        const delivered: { id: string; prompt: string }[] = [];
+        let registerMeanwhile:
+          | ((send: (id: string, prompt: string | (() => string)) => void) => void)
+          | undefined;
+        const firstRun = Promise.withResolvers<void>();
+        const runnerReady = Promise.withResolvers<void>();
+        const ownAi: OwnAiRunner = {
+          installed: async () => true,
+          status: async () => ({ kind: "ready" }),
+          choosesModes: () => true,
+          async purge() {
+            return true;
+          },
+          async run(request) {
+            request.started?.();
+            registerMeanwhile = request.own?.meanwhile as typeof registerMeanwhile;
+            runnerReady.resolve();
+            await firstRun.promise;
+            return { kind: "finished", reply: "Done." };
+          },
+        };
+        const fx = await setupFixture(language, true, ownAi, convFiles);
+        const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+        await fx.core.moveToFolder({
+          mindIds: [fx.mind.id],
+          documentIds: [fx.openDoc.id],
+          folderId: openFolder.id,
+        });
+        const secretFolder = await fx.wallSecret();
+
+        const sOpen = "Gross margin reached 40% in Q3.";
+        const client = await connectToMind(fx.core, fx.mind.id);
+        writeMind(client, [
+          ...fx.blocks,
+          paragraph(
+            text(sOpen, [
+              checkMark(
+                [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+                "c-open-d1",
+                "contradicted",
+                sOpen,
+                { says: fx.visibleVerdict, evidence: fx.openEvidence },
+              ),
+            ]),
+          ),
+        ]);
+        await client.settled();
+
+        const { pairing } = await fx.core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [openFolder.id],
+          propose: true,
+        });
+        await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+
+        const started = await fx.core.askInNote({
+          mindId: fx.mind.id,
+          words: "Initial check.",
+          pairingId: pairing.id,
+        });
+        expect(started.kind).toBe("started");
+        if (started.kind !== "started") return;
+        await runnerReady.promise;
+
+        const fixSentences = [
+          {
+            sentence: sOpen,
+            verdict: "contradicted" as const,
+            checkId: "c-open-d1",
+            quote: fx.openQuote,
+          },
+        ];
+
+        // 1. Hold a fix request while openDoc is open, then click Send now BEFORE meanwhile registers.
+        const held = await fx.core.askInNote({
+          mindId: fx.mind.id,
+          words: "",
+          pairingId: pairing.id,
+          conversationId: started.conversationId,
+          fixAsk: true,
+          fix: { sentences: fixSentences, language },
+        });
+        expect(held.kind).toBe("sent");
+        if (held.kind !== "sent") return;
+        await fx.core.sendNowInNote(started.conversationId, held.turnId);
+
+        // 2. Move openDoc behind the kept-inside Folder BEFORE meanwhile registers.
+        await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
+
+        // 3. Runner now registers meanwhile and buffers in its adapter queue until delivery.
+        const adapterQueue: { id: string; prompt: string | (() => string) }[] = [];
+        registerMeanwhile?.((id, prompt) => {
+          adapterQueue.push({ id, prompt });
+        });
+        await expect.poll(() => adapterQueue.length).toBe(1);
+        for (const item of adapterQueue) {
+          delivered.push({
+            id: item.id,
+            prompt: typeof item.prompt === "function" ? item.prompt() : item.prompt,
+          });
+        }
+        expect(delivered).toHaveLength(1);
+        expect(delivered[0]?.prompt).toContain(sOpen);
+        expect(delivered[0]?.prompt).not.toContain(fx.openQuote);
+
+        // 4. Positive control: move openDoc back out, queue via already-registered meanwhile while open,
+        // and leave open through delivery -> quote is delivered.
+        await fx.core.assignDocumentGroup(fx.openDoc.id, openFolder.id);
+        adapterQueue.length = 0;
+        const heldOpen = await fx.core.askInNote({
+          mindId: fx.mind.id,
+          words: "",
+          pairingId: pairing.id,
+          conversationId: started.conversationId,
+          fixAsk: true,
+          fix: { sentences: fixSentences, language },
+        });
+        expect(heldOpen.kind).toBe("sent");
+        if (heldOpen.kind !== "sent") return;
+        await fx.core.sendNowInNote(started.conversationId, heldOpen.turnId);
+        await expect.poll(() => adapterQueue.length).toBe(1);
+        const openDelivered =
+          typeof adapterQueue[0]?.prompt === "function"
+            ? adapterQueue[0].prompt()
+            : adapterQueue[0]?.prompt;
+        expect(openDelivered).toContain(fx.openQuote);
+
+        // 5. Adapter-queue-then-wall: queue via already-registered meanwhile while open, THEN move
+        // openDoc behind the wall BEFORE adapter delivery -> old quote must NOT be delivered.
+        adapterQueue.length = 0;
+        const heldQueued = await fx.core.askInNote({
+          mindId: fx.mind.id,
+          words: "",
+          pairingId: pairing.id,
+          conversationId: started.conversationId,
+          fixAsk: true,
+          fix: { sentences: fixSentences, language },
+        });
+        expect(heldQueued.kind).toBe("sent");
+        if (heldQueued.kind !== "sent") return;
+        await fx.core.sendNowInNote(started.conversationId, heldQueued.turnId);
+        await expect.poll(() => adapterQueue.length).toBe(1);
+        await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
+        const walledAfterQueue =
+          typeof adapterQueue[0]?.prompt === "function"
+            ? adapterQueue[0].prompt()
+            : adapterQueue[0]?.prompt;
+        firstRun.resolve();
+
+        expect(walledAfterQueue).toContain(sOpen);
+        expect(walledAfterQueue).not.toContain(fx.openQuote);
+      },
+    );
 
     // protects=walled Citations withhold their source name and location across Word (comments, footnotes, Bibliography, listed citations, APA), shared page (found, not-found, contradicted cards), source pack, and Comparison exports (#4059); fails_when=any export reveals the walled Document's name or page location.
     test("withholds walled Citation source name and location across Bibliography, listed, APA, not-found/found cards, and Comparison exports (F4)", async () => {

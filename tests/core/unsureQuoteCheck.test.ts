@@ -17,6 +17,7 @@ import { reasonText } from "../../src/shared/claimReason";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { NO_MODEL_FILES } from "../helpers/core";
 import {
   addAndProcess,
@@ -388,22 +389,31 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
     },
   );
 
-  // protects=on a Note's conversation own-AI Check in EN and ZH, unsure-word quotes land with reason "unsure-word" and located evidence, never retried in unconfirmed, while not-found stays unsupported (#4346); fails_when=conversation check drops unsure-word or retries it in unconfirmed
-  it.each(["en", "zh-CN"] as const)(
-    "preserves unsure-word on Note conversation Check (%s)",
-    async (language) => {
+  // protects=on a Note's conversation own-AI Check in EN and ZH, unsure-word quotes land with reason "unsure-word" and located evidence, never retried in unconfirmed, while not-found stays unsupported (#4346, #4392); fails_when=conversation check drops unsure-word or retries it in unconfirmed
+  it.each([
+    ["en", false],
+    ["en", true],
+    ["zh-CN", false],
+    ["zh-CN", true],
+  ] as const)(
+    "preserves unsure-word on Note conversation Check (%s, conversation files %s)",
+    async (language, files) => {
       const fx = FIXTURES[language];
       let billDoc: Document | undefined;
       const reports: ReportOut[] = [];
       let targetMindId = "";
-      const { adapter, errors } = scriptedRunner(async (agent) => {
+      const { adapter, errors } = scriptedRunner(async (agent, request) => {
         const mindId = targetMindId;
         const given = structured<DrawnTask>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
         if (given.sentences.length === 0) return { kind: "finished", reply: "Checked." };
         if (!billDoc) throw new Error("Expected scanned bill document.");
-        const { unsureHandle } = await readScanHandles(agent, billDoc.id);
+        const folder = filesFolderOf(request);
+        const unsureCite = folder
+          ? await fileCitation(folder, fx.unsureLine)
+          : (await readScanHandles(agent, billDoc.id)).unsureHandle;
+        if (!unsureCite) throw new Error(`Missing unsure citation for ${fx.unsureLine}`);
         const by = (text: string) => given.sentences.find((each) => each.text === text)?.n ?? 0;
         const reported = structured<ReportOut>(
           await agent.callTool({
@@ -415,19 +425,19 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
                 {
                   n: by(fx.supportedClaim),
                   verdict: "supported",
-                  cites: [unsureHandle],
+                  cites: [unsureCite],
                   explanation: fx.explanation,
                 },
                 {
                   n: by(fx.overstatedClaim),
                   verdict: "overstated",
-                  cites: [unsureHandle],
+                  cites: [unsureCite],
                   explanation: fx.explanation,
                 },
                 {
                   n: by(fx.notFoundClaim),
                   verdict: "not found",
-                  cites: [unsureHandle],
+                  cites: [unsureCite],
                   explanation: fx.explanation,
                 },
               ],
@@ -441,7 +451,7 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
       const { core } = await startAgentsCore(
         checkingModel({}, []),
         {
-          ownAi: adapter,
+          ...(await ownAiWithFiles(adapter, files)),
           textRecognizer: recognizerFor({
             pages: { 1: { lines: [fx.unsureLine, fx.cleanLine], unsure: [fx.unsureWord] } },
           }),
