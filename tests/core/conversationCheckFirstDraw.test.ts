@@ -827,7 +827,10 @@ describe("Note-conversation small first draw (#4036)", () => {
                 ownAi: {
                   ...base.ownAi,
                   ...(baseFolder && {
-                    folder: async (key: string) => realpath(await baseFolder(key)),
+                    folder: async (key: string) => {
+                      const dir = await baseFolder(key);
+                      return dir ? realpath(dir) : null;
+                    },
                   }),
                 },
               };
@@ -2334,7 +2337,10 @@ describe("Note-conversation small first draw (#4036)", () => {
                 ownAi: {
                   ...base.ownAi,
                   ...(baseFolder && {
-                    folder: async (key: string) => realpath(await baseFolder(key)),
+                    folder: async (key: string) => {
+                      const dir = await baseFolder(key);
+                      return dir ? realpath(dir) : null;
+                    },
                   }),
                 },
               };
