@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import type { Core, Document } from "../../src/core";
 import type { Language } from "../../src/core/language";
 import {
@@ -88,6 +88,7 @@ async function citeThenChange(fileName = "Tides.pdf") {
   const released = new Promise<void>((resolve) => {
     release = resolve;
   });
+  onTestFinished(() => release());
   const answer = "Spring tides come at new and full moon [^1].";
   const model = citingModel({
     query: "spring tides",
@@ -103,7 +104,7 @@ async function citeThenChange(fileName = "Tides.pdf") {
   if (!document) throw new Error("Nothing was added.");
 
   const answerId = await askNew(core, client, mind.id, "When are spring tides?");
-  await expect.poll(() => citationsIn(client, answerId).length).toBe(1);
+  await vi.waitFor(() => expect(citationsIn(client, answerId)).toHaveLength(1));
   // The file changes before the Answer finishes, so the check runs once version 2 is current.
   await changeFile(core, document.id, document.path, V2);
   const ended = answerEnded(core, answerId);

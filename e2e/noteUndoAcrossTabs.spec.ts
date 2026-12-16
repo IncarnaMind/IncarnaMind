@@ -119,6 +119,86 @@ async function backTo(window: Page, tab: Locator) {
 /** The words of the Note's paragraphs, as the User reads them. */
 const paragraphs = (editor: Locator) => editor.locator(":scope > p");
 
+/**
+ * A pause this long between two keys or input events starts an Undo step of its own: the history
+ * merges changes less than 500 ms apart, and the page sees a key a little before the history does.
+ */
+const STEP_PAUSE_MS = 450;
+
+/**
+ * Types as a person does and says how many Undo steps that may have made: one, and one more for
+ * each pause of STEP_PAUSE_MS between two keys or input events. A busy runner can stall the page
+ * that long in the middle of a word, and the history then rightly starts a new step (#1741). A
+ * split with no such pause in the typing is not that, and `undoTyped` fails on it.
+ */
+async function typeInSteps(window: Page, text: string): Promise<number> {
+  await window.evaluate(() => {
+    const keys: number[] = [];
+    const inputs: number[] = [];
+    const onKey = () => keys.push(performance.now());
+    const onInput = () => inputs.push(performance.now());
+    globalThis.addEventListener("keydown", onKey, true);
+    globalThis.addEventListener("input", onInput, true);
+    Object.assign(globalThis, { typedKeys: { keys, inputs, onKey, onInput } });
+  });
+  let steps = 1;
+  try {
+    await window.keyboard.type(text);
+  } finally {
+    steps = await window.evaluate((pause) => {
+      const state = (
+        globalThis as unknown as {
+          typedKeys?: {
+            keys: number[];
+            inputs: number[];
+            onKey: () => void;
+            onInput: () => void;
+          };
+        }
+      ).typedKeys;
+      if (!state) return 1;
+      globalThis.removeEventListener("keydown", state.onKey, true);
+      globalThis.removeEventListener("input", state.onInput, true);
+      const pausesOf = (times: number[]) =>
+        times.filter((at, index) => index > 0 && at - (times[index - 1] ?? at) >= pause).length;
+      return 1 + Math.max(pausesOf(state.keys), pausesOf(state.inputs));
+    }, STEP_PAUSE_MS);
+  }
+  return steps;
+}
+
+/** ⌘Z takes back what was typed until `done` holds, in at most `maxSteps` presses; returns presses made. */
+async function undoUntil(
+  window: Page,
+  done: () => Promise<boolean>,
+  maxSteps: number,
+): Promise<number> {
+  for (let pressed = 1; pressed <= maxSteps; pressed++) {
+    await window.keyboard.press("ControlOrMeta+z");
+    if (pressed < maxSteps && (await done())) return pressed;
+  }
+  return maxSteps;
+}
+
+/** ⌘Z takes back what was typed to `expected`, in no more presses than the steps it made; returns presses made. */
+async function undoTyped(window: Page, expected: string, maxSteps: number): Promise<number> {
+  const editor = shownEditor(window);
+  const pressed = await undoUntil(
+    window,
+    async () => (await paragraphs(editor).allTextContents()).join("") === expected,
+    maxSteps,
+  );
+  await expect(paragraphs(editor)).toHaveText([expected]);
+  return pressed;
+}
+
+/** ⇧⌘Z puts back the exact count of steps `undoTyped` took back. */
+async function redoTyped(window: Page, count: number): Promise<void> {
+  for (let pressed = 0; pressed < count; pressed++) {
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+  }
+}
+
 /** Where the caret is: the words of its line and its place in them. */
 const caret = (window: Page) =>
   window.evaluate(() => {
@@ -144,31 +224,30 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect.poll(() => folderNames(window)).toEqual([words.folder]);
       await newMind(window);
       const editor = shownEditor(window);
-      await window.keyboard.type(words.first);
+      const firstSteps = await typeInSteps(window, words.first);
       const note = window.getByTestId("mind-tab").first();
       await showNewTab(window);
       await backTo(window, note);
 
-      await window.keyboard.press("ControlOrMeta+z");
+      const firstUndone = await undoTyped(window, "", firstSteps);
       await expect(editor).not.toContainText(words.first);
       expect(await folderNames(window)).toEqual([words.folder]);
-      await window.keyboard.press("ControlOrMeta+Shift+z");
+      await redoTyped(window, firstUndone);
       await expect(paragraphs(editor)).toHaveText([words.first]);
 
       const other = window.getByTestId("mind-tab").nth(1);
+      const moreSteps: number[] = [];
       for (const typed of words.more) {
         await window.keyboard.press("ControlOrMeta+End");
-        await window.keyboard.type(typed);
+        moreSteps.push(await typeInSteps(window, typed));
         await backTo(window, other);
         await backTo(window, note);
       }
       const all = `${words.first}${words.more.join("")}`;
       await expect(paragraphs(editor)).toHaveText([all]);
-      await window.keyboard.press("ControlOrMeta+z");
-      await expect(paragraphs(editor)).toHaveText([`${words.first}${words.more[0]}`]);
-      await window.keyboard.press("ControlOrMeta+z");
-      await expect(paragraphs(editor)).toHaveText([words.first]);
-      await window.keyboard.press("ControlOrMeta+Shift+z");
+      await undoTyped(window, `${words.first}${words.more[0]}`, moreSteps[1] ?? 1);
+      const firstMoreUndone = await undoTyped(window, words.first, moreSteps[0] ?? 1);
+      await redoTyped(window, firstMoreUndone);
       await expect(paragraphs(editor)).toHaveText([`${words.first}${words.more[0]}`]);
       expect(await folderNames(window)).toEqual([words.folder]);
     } finally {
@@ -231,12 +310,11 @@ test("a step taken back before a switch is done again with ⇧⌘Z after it", as
     const other = window.getByTestId("mind-tab").nth(1);
     await backTo(window, note);
     await window.keyboard.press("ControlOrMeta+End");
-    await window.keyboard.type(" Added.");
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect(paragraphs(editor)).toHaveText(["Base."]);
+    const addedSteps = await typeInSteps(window, " Added.");
+    const undone = await undoTyped(window, "Base.", addedSteps);
     await backTo(window, other);
     await backTo(window, note);
-    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await redoTyped(window, undone);
     await expect(paragraphs(editor)).toHaveText(["Base. Added."]);
   } finally {
     await app.close();
@@ -256,47 +334,6 @@ async function tabOfNote(window: Page, mindId: string) {
   const tab = window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`);
   await expect(tab).toHaveCount(1);
   return { tab, id: await tab.getAttribute("data-tab-id") };
-}
-
-/**
- * A pause this long between two keys starts an Undo step of its own: the history merges changes
- * less than 500 ms apart, and the page sees a key a little before the history does.
- */
-const STEP_PAUSE_MS = 450;
-
-/**
- * Types as a person does and says how many Undo steps that may have made: one, and one more for
- * each pause of STEP_PAUSE_MS between two keys. A busy runner can stall the page that long in the
- * middle of a word, and the history then rightly starts a new step (#1741). A split with no such
- * pause in the typing is not that, and `undoTyped` fails on it.
- */
-async function typeInSteps(window: Page, text: string): Promise<number> {
-  await window.evaluate(() => {
-    const times: number[] = [];
-    const note = () => times.push(performance.now());
-    globalThis.addEventListener("keydown", note, true);
-    Object.assign(globalThis, { typedKeys: { times, note } });
-  });
-  await window.keyboard.type(text);
-  return window.evaluate((pause) => {
-    const { times, note } = (
-      globalThis as unknown as { typedKeys: { times: number[]; note: () => void } }
-    ).typedKeys;
-    globalThis.removeEventListener("keydown", note, true);
-    return (
-      1 + times.filter((at, index) => index > 0 && at - (times[index - 1] ?? at) >= pause).length
-    );
-  }, STEP_PAUSE_MS);
-}
-
-/** ⌘Z takes back what was typed, in no more presses than the steps it made. */
-async function undoTyped(window: Page, steps: number) {
-  const editor = shownEditor(window);
-  for (let pressed = 1; pressed <= steps; pressed++) {
-    await window.keyboard.press("ControlOrMeta+z");
-    if ((await paragraphs(editor).allTextContents()).join("") === "Moved.") return;
-  }
-  await expect(paragraphs(editor)).toHaveText(["Moved."]);
 }
 
 // protects=the history follows its tab inside the window: Move to new group, a drag into another group and its non-drag twin Move left, and the groups merging in a narrow window and splitting again keep the tab's id and its history, so ⌘Z after each takes back what was typed before it (#3115); fails_when=a move or the merge makes ⌘Z take back nothing, or typing with no pause of 450 ms between two keys takes more than one ⌘Z to take back; no_claim=a second window, which has its own, or how fast a busy machine types (a pause that long starts a step of its own, and the spec allows one more ⌘Z for each).
@@ -327,7 +364,7 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
     expect((await tabOfNote(window, mindId)).id).toBe(id);
     await backTo(window, tab);
-    await undoTyped(window, steps);
+    await undoTyped(window, "Moved.", steps);
 
     await typeMore(" Before the drag.");
     const strip = window.getByTestId("tab-group").first().getByTestId("tab-strip");
@@ -337,7 +374,7 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
     await expect(window.getByTestId("tab-group")).toHaveCount(1);
     expect((await tabOfNote(window, mindId)).id).toBe(id);
     await backTo(window, tab);
-    await undoTyped(window, steps);
+    await undoTyped(window, "Moved.", steps);
 
     menu = await menuOf(window, tab);
     await pointAndClick(window, menu.getByTestId("tab.moveRight"));
@@ -349,7 +386,7 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
     await expect(window.getByTestId("tab-group")).toHaveCount(1);
     expect((await tabOfNote(window, mindId)).id).toBe(id);
     await backTo(window, tab);
-    await undoTyped(window, steps);
+    await undoTyped(window, "Moved.", steps);
 
     await typeMore(" Before the merge.");
     menu = await menuOf(window, tab);
@@ -366,7 +403,7 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
     expect((await tabOfNote(window, mindId)).id).toBe(id);
     await backTo(window, tab);
-    await undoTyped(window, steps);
+    await undoTyped(window, "Moved.", steps);
   } finally {
     await app.close();
   }
@@ -390,7 +427,7 @@ test("an AI edit made in another tab while this one is hidden: ⌘Z here takes b
     await showNewTab(window);
     await backTo(window, note);
     await window.keyboard.press("ControlOrMeta+End");
-    await window.keyboard.type(" typed here");
+    const typedHereSteps = await typeInSteps(window, " typed here");
     await expect(paragraphs(first).nth(1)).toHaveText("Mine: typed here");
     await showNewTab(window);
 
@@ -412,7 +449,11 @@ test("an AI edit made in another tab while this one is hidden: ⌘Z here takes b
     await backTo(window, note);
     const back = shownEditor(window);
     await expect(paragraphs(back).first()).toHaveText(POWERFUL);
-    await window.keyboard.press("ControlOrMeta+z");
+    await undoUntil(
+      window,
+      async () => (await paragraphs(back).nth(1).textContent()) === "Mine:",
+      typedHereSteps,
+    );
     await expect(paragraphs(back).nth(1)).toHaveText("Mine:");
     await expect(paragraphs(back).first()).toHaveText(POWERFUL);
     await expect(paragraphs(other).first()).toHaveText(POWERFUL);
@@ -428,7 +469,7 @@ test("another window types in the Note while its tab here is hidden: ⌘Z here t
   try {
     await newMind(window);
     const first = shownEditor(window);
-    await window.keyboard.type("Here.");
+    const hereSteps = await typeInSteps(window, "Here.");
     const note = window.getByTestId("mind-tab").first();
     await showNewTab(window);
 
@@ -444,8 +485,7 @@ test("another window types in the Note while its tab here is hidden: ⌘Z here t
 
     await backTo(window, note);
     await expect(paragraphs(first)).toHaveText(["Here. There."]);
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect(paragraphs(first)).toHaveText([" There."]);
+    await undoTyped(window, " There.", hereSteps);
     await expect(paragraphs(theirs)).toHaveText([" There."]);
   } finally {
     await app.close();
@@ -547,22 +587,25 @@ test("Ctrl+Tab, ⌃1 and ⌘W put the focus in the Note's text where it was; the
  * In a new Note, the User's own sentence, then, back from another tab, a Block made after it by its
  * Markdown (`## ` or `- `), its words "Plan". Gives the Note's tab.
  */
-async function earlierThenMade(window: Page, markdown: string): Promise<Locator> {
+async function earlierThenMade(
+  window: Page,
+  markdown: string,
+): Promise<{ note: Locator; earlierSteps: number }> {
   await newMind(window);
-  await window.keyboard.type("Earlier.");
+  const earlierSteps = await typeInSteps(window, "Earlier.");
   const note = window.getByTestId("mind-tab").first();
   await showNewTab(window);
   await backTo(window, note);
   await window.keyboard.press("Enter");
   await window.keyboard.type(`${markdown}Plan`);
-  return note;
+  return { note, earlierSteps };
 }
 
 // protects=a heading the User made, which another tab of the Note then typed in, is no longer taken back by the first tab's ⌘Z: the other tab's words stay in both, and ⌘Z goes on to the User's own change before it (#3115); fails_when=⌘Z in the first tab deletes the heading with the other tab's words, or takes back nothing; no_claim=what Undo leaves of a heading no one else typed in.
 test("a heading made here and typed in by another tab: ⌘Z here keeps the other tab's words and takes back the change before", async () => {
   const { app, window } = await launched();
   try {
-    await earlierThenMade(window, "## ");
+    const { earlierSteps } = await earlierThenMade(window, "## ");
     const first = shownEditor(window);
     const heading = first.locator(":scope > h2");
     await expect(heading).toHaveText("Plan");
@@ -579,7 +622,11 @@ test("a heading made here and typed in by another tab: ⌘Z here keeps the other
 
     const note = window.getByTestId("tab-group").first().getByTestId("mind-tab").first();
     await backTo(window, note);
-    await window.keyboard.press("ControlOrMeta+z");
+    await undoUntil(
+      window,
+      async () => (await paragraphs(first).allTextContents()).join("") === "",
+      earlierSteps,
+    );
     await expect(first).not.toContainText("Earlier.");
     await expect(heading).toHaveText("Plan from the other tab");
     await expect(theirs).toHaveText("Plan from the other tab");
@@ -593,7 +640,7 @@ test("a heading made here and typed in by another tab: ⌘Z here keeps the other
 test("a bullet made here and typed in by another window while hidden: ⌘Z here keeps the window's words and takes back the change before", async () => {
   const { app, window } = await launched();
   try {
-    const note = await earlierThenMade(window, "- ");
+    const { note, earlierSteps } = await earlierThenMade(window, "- ");
     const first = shownEditor(window);
     const bullet = first.locator(":scope > ul li");
     await expect(bullet).toHaveText("Plan");
@@ -611,7 +658,11 @@ test("a bullet made here and typed in by another window while hidden: ⌘Z here 
 
     await backTo(window, note);
     await expect(bullet).toHaveText("Plan from the window");
-    await window.keyboard.press("ControlOrMeta+z");
+    await undoUntil(
+      window,
+      async () => (await paragraphs(first).allTextContents()).join("") === "",
+      earlierSteps,
+    );
     await expect(first).not.toContainText("Earlier.");
     await expect(bullet).toHaveText("Plan from the window");
     await expect(theirBullet).toHaveText("Plan from the window");
@@ -802,10 +853,11 @@ test("in a Note's text ⌘Z keeps to the typing while focus outside text undoes 
   try {
     await newMind(window);
     const editor = shownEditor(window);
-    await window.keyboard.type("Typed.");
+    const typedSteps = await typeInSteps(window, "Typed.");
+    await expect(paragraphs(editor)).toHaveText(["Typed."]);
     await removeExamplesFromPalette(window);
 
-    await window.keyboard.press("ControlOrMeta+z");
+    const undone = await undoTyped(window, "", typedSteps);
     await expect(editor).not.toContainText("Typed.");
     expect(await examplesThere(window)).toBe(false);
     // With nothing left in the Note's history, ⌘Z in the Note's text leaves the app's change alone (#4166).
@@ -819,7 +871,7 @@ test("in a Note's text ⌘Z keeps to the typing while focus outside text undoes 
     await expect(editor).not.toContainText("Typed.");
 
     await editor.click();
-    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await redoTyped(window, undone);
     await expect(paragraphs(editor)).toHaveText(["Typed."]);
     expect(await examplesThere(window)).toBe(true);
 
@@ -862,23 +914,23 @@ test("typing in a Note ends the app's Redo: ⇧⌘Z pressed once too many leaves
   try {
     await newMind(window);
     const editor = shownEditor(window);
-    await window.keyboard.type("First.");
+    const firstSteps = await typeInSteps(window, "First.");
     await removeExamplesFromPalette(window);
-    await window.keyboard.press("ControlOrMeta+z");
+    await undoTyped(window, "", firstSteps);
     await expect(editor).not.toContainText("First.");
     await leaveText(window);
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => examplesThere(window)).toBe(true);
 
     await editor.click();
-    await window.keyboard.type("Typed.");
+    const typedSteps = await typeInSteps(window, "Typed.");
     await expect(editor).toContainText("Typed.");
     await window.keyboard.press("ControlOrMeta+Shift+z");
     expect(await examplesThere(window)).toBe(true);
 
-    await window.keyboard.press("ControlOrMeta+z");
+    const undone = await undoTyped(window, "", typedSteps);
     await expect(editor).not.toContainText("Typed.");
-    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await redoTyped(window, undone);
     await expect(editor).toContainText("Typed.");
     await leaveText(window);
     await window.keyboard.press("ControlOrMeta+Shift+z");
