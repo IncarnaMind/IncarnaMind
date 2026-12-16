@@ -7,9 +7,8 @@
  */
 import { create } from "zustand";
 import type { NoteConversationSummary, NoteTurn, NoteTurnEvent } from "../../core/api";
-import { TranslatableError } from "../../core/errors";
 import { core } from "./core";
-import { useNotices } from "./notices";
+import { clearMissingProgramProblem } from "./noteAskMissing";
 
 /** Display title of a conversation: user-chosen title, else its first request's words. */
 export const noteConversationTitle = (
@@ -175,51 +174,12 @@ export function selectConversation(pairingId: string, conversationId: string | n
 /** Prefers `pairingId` when rendering `mindId`'s conversation (e.g. from an other-Note notice). */
 export function setSelectedPairingForMind(mindId: string, pairingId: string): void {
   if (!mindId || !pairingId) return;
+  clearMissingProgramProblem(mindId);
   useNoteColumns.setState((state) =>
     state.selectedPairingByMind[mindId] === pairingId
       ? state
       : { selectedPairingByMind: { ...state.selectedPairingByMind, [mindId]: pairingId } },
   );
-}
-
-const STALE_PAIRING_REFUSALS = new Set([
-  "error.agent.notConnected",
-  "error.agent.notConnectedNamed",
-  "error.agent.cantAsk",
-  "error.agent.cantAskNamed",
-  "noteAsk.problem.missing",
-]);
-
-/** Dismisses stale missing-AI refusal notices once a refreshed send runs (#4442). */
-export function clearStalePairingRefusals(): void {
-  const notices = useNotices.getState();
-  for (const notice of notices.errors) {
-    if (notice.wording && STALE_PAIRING_REFUSALS.has(notice.wording.key)) {
-      notices.dismissError(notice.id);
-    }
-  }
-}
-
-/** Picks the Note's preferred pairing when still readable, else the first available one. */
-export const preferredAgentFor = <T extends { id: string }>(
-  agents: readonly T[],
-  preferredId: string,
-): T | null =>
-  (preferredId ? agents.find((each) => each.id === preferredId) : undefined) ?? agents[0] ?? null;
-
-/** Refreshes the Note's agents after a missing-program refusal and notices the User if replaced. */
-export function refreshAfterMissingPairing(
-  preload: () => Promise<unknown>,
-  stillShown: () => boolean,
-  agent: string,
-): void {
-  void preload().then(() => {
-    if (!stillShown()) {
-      useNotices
-        .getState()
-        .showError(new TranslatableError({ key: "noteAsk.problem.missing", values: { agent } }));
-    }
-  });
 }
 
 /** Starts a fresh empty conversation for `pairingId`; the earlier one stays in History (#3731). */

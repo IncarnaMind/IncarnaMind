@@ -1,6 +1,7 @@
 import { useEffect, useId } from "react";
 import { useNoteAgents } from "../../askYourAi";
 import { useT } from "../../i18n";
+import { useMissingProgramFor } from "../../noteAskMissing";
 import { setSelectedPairingForMind } from "../../noteConversations";
 import { useBackgroundAgent } from "../../ownAiInNote";
 import { AgentInlineMark } from "../agents/AgentMark";
@@ -16,7 +17,9 @@ import { pairingRunnerName } from "./turnAgent";
  */
 export function NoteAgentChoice({ mindId, busy }: { mindId: string; busy: boolean }) {
   const t = useT();
-  const activePairing = useBackgroundAgent(mindId);
+  const livePairing = useBackgroundAgent(mindId);
+  const missingPairing = useMissingProgramFor(mindId)?.pairing ?? null;
+  const activePairing = livePairing ?? missingPairing;
   const agents = useNoteAgents(mindId);
   const menu = usePopoverMenu({ align: "end", side: "above" });
   const busyId = useId();

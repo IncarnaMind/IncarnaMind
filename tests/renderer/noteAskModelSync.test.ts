@@ -639,14 +639,16 @@ describe("Note composer model and mode sync with core decisions", () => {
     });
     await waitForTurns(3);
     await flush(6);
-    // First Send refuses Codex without running Claude Code, keeps the typed words, names Codex in
-    // the refusal, and refreshes the box to Claude Code with no Codex model carried over.
+    // First Send refuses Codex without running Claude Code, keeps the typed words, shows the
+    // missing-program pill in the box naming Codex (no toast), and refreshes the box to Claude
+    // Code with no Codex model carried over.
     expect(run.runs).toHaveLength(2);
     expect(useNoteColumns.getState().draftByMind[note.id]).toBe("Ask before candidate refresh");
-    expect(useNotices.getState().errors.at(-1)?.wording).toEqual({
-      key: "noteAsk.problem.missing",
-      values: { agent: "Codex" },
-    });
+    expect(useNotices.getState().errors).toHaveLength(0);
+    const failedPill = container.querySelector(
+      '[data-testid="note-ask-pill"][data-state="failed"]',
+    );
+    expect(failedPill?.textContent).toContain("Codex isn’t installed on this computer.");
     expect(container.querySelector('[data-testid="note-ask-agent-only"]')?.textContent).toBe(
       "Claude Code",
     );
@@ -662,6 +664,9 @@ describe("Note composer model and mode sync with core decisions", () => {
     await flush(4);
     expect(run.runs[2]?.client).toBe("claude-code");
     expect(run.runs[2]?.model).toBeUndefined();
+    expect(
+      container.querySelector('[data-testid="note-ask-pill"][data-state="failed"]'),
+    ).toBeNull();
     expect(useNotices.getState().errors).toHaveLength(0);
 
     run.setInstalled("codex", true);
@@ -700,14 +705,16 @@ describe("Note composer model and mode sync with core decisions", () => {
     });
     await waitForTurns(6);
     await flush(6);
-    // Refuses Codex once, keeps the words, names Codex, refreshes to Claude Code without carrying
-    // over "shared-alias", and runs Claude Code on its default on the next Send.
+    // Refuses Codex once, keeps the words, shows the failed pill naming Codex in the box (no
+    // toast), refreshes to Claude Code without carrying over "shared-alias", and runs Claude Code
+    // on its default on the next Send.
     expect(run.runs).toHaveLength(4);
     expect(useNoteColumns.getState().draftByMind[note2.id]).toBe("Shared alias ask");
-    expect(useNotices.getState().errors.at(-1)?.wording).toEqual({
-      key: "noteAsk.problem.missing",
-      values: { agent: "Codex" },
-    });
+    expect(useNotices.getState().errors).toHaveLength(0);
+    const failedPill2 = container.querySelector(
+      '[data-testid="note-ask-pill"][data-state="failed"]',
+    );
+    expect(failedPill2?.textContent).toContain("Codex isn’t installed on this computer.");
     expect(container.querySelector('[data-testid="note-ask-agent-only"]')?.textContent).toBe(
       "Claude Code",
     );
@@ -723,6 +730,9 @@ describe("Note composer model and mode sync with core decisions", () => {
     await flush(4);
     expect(run.runs[4]?.client).toBe("claude-code");
     expect(run.runs[4]?.model).toBeUndefined();
+    expect(
+      container.querySelector('[data-testid="note-ask-pill"][data-state="failed"]'),
+    ).toBeNull();
     expect(useNotices.getState().errors).toHaveLength(0);
   });
 
