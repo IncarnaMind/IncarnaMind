@@ -14,13 +14,25 @@ import {
   useState,
 } from "react";
 import type { AskedPictureData, CitedArea, Document, SelectedPart } from "../../../core/api";
+import { TranslatableError } from "../../../core/errors";
 import { type AreaSelection, highlightArea } from "../annotationActions";
 import { useAnnotations } from "../annotations";
 import { core } from "../core";
-import { translateNow, useT } from "../i18n";
+import { useT } from "../i18n";
 import { useNoAiConnected } from "../ownAiPanel";
 import { useAppStore } from "../store";
-import { captureVisiblePicture, visiblePartOf } from "./captureRect";
+import {
+  asCaptureError,
+  captureVisiblePicture,
+  createSerialQueue,
+  firstUnitInView,
+  hideCaptureOverlays,
+  relativeRectOf,
+  resolveRelativeRect,
+  type AreaUnit as Unit,
+  unitAt,
+  visiblePartOf,
+} from "./captureRect";
 import { piecesOf, textNodes } from "./domQuote";
 import { putQuoteInComposer } from "./selectionActions";
 
@@ -39,12 +51,6 @@ export const AreaModeContext = createContext<AreaMode | null>(null);
 const MIN_SIDE = 8;
 /** How far before and after the region's words tell one place from another. */
 const AROUND = 80;
-
-interface Unit {
-  element: HTMLElement;
-  /** The Unit's number, from 1; null where the view doesn't know it. */
-  number: number | null;
-}
 
 const intersects = (a: DOMRect, b: DOMRect): boolean =>
   a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
@@ -186,30 +192,6 @@ function textInDom(
   return quotedArea(entries, area, nodes);
 }
 
-/** The Unit under a point, inside `section`: the page, slide or section the area starts on. */
-function unitAt(section: HTMLElement, x: number, y: number): Unit | null {
-  const element = window.document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-area-unit]");
-  if (!element || !section.contains(element)) return null;
-  const number = Number(element.dataset.areaUnit);
-  return { element, number: Number.isInteger(number) && number >= 1 ? number : null };
-}
-
-/** The first Unit in view, for the keyboard's "select this page". */
-function firstUnitInView(section: HTMLElement): Unit | null {
-  const top = section.getBoundingClientRect().top + 44;
-  const units = [...section.querySelectorAll<HTMLElement>("[data-area-unit]")]
-    .map((element) => ({ element, rect: element.getBoundingClientRect() }))
-    .filter(({ rect }) => rect.bottom > top && rect.height > 0)
-    .sort((a, b) => a.rect.top - b.rect.top);
-  const first = units[0];
-  if (!first) return null;
-  const number = Number(first.element.dataset.areaUnit);
-  return {
-    element: first.element,
-    number: Number.isInteger(number) && number >= 1 ? number : null,
-  };
-}
-
 interface Picked {
   unit: Unit;
   /** The region clipped to the Unit, in the page's viewport. */
@@ -236,7 +218,15 @@ export function AreaOverlay({
   const [taking, setTaking] = useState(false);
   const drag = useRef<{ unit: Unit; startX: number; startY: number; box: DOMRect } | null>(null);
   const keyboard = useRef<{ unit: Unit; rect: DOMRect } | null>(null);
-  const busy = useRef(false);
+  const queue = useRef(createSerialQueue());
+  const pending = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   /** The region where the viewer shows it: a zoomed page's part under the composer isn't the picture. */
   const visibleRegion = useCallback((unit: Unit, rect: DOMRect): DOMRect => {
@@ -255,7 +245,7 @@ export function AreaOverlay({
     (unit: Unit, picked: DOMRect): AreaSelection => {
       const rect = visibleRegion(unit, picked);
       if (rect.width < MIN_SIDE || rect.height < MIN_SIDE) {
-        throw new Error(translateNow("viewer.area.outOfView"));
+        throw new TranslatableError({ key: "viewer.area.outOfView" });
       }
       const textLayer = unit.element.querySelector(".textLayer");
       const { text, before, after } = textLayer
@@ -284,71 +274,81 @@ export function AreaOverlay({
 
   /** The region the User drew, highlighted in the last colour chosen (#327). */
   const highlight = useCallback(
-    async ({ unit, rect: picked }: Picked) => {
-      if (busy.current) return;
-      busy.current = true;
-      try {
-        const selection = selectionOf(unit, picked);
-        setDrawn(null);
-        mode?.setActive(false);
-        await highlightArea(doc, selection, useAnnotations.getState().colour);
-      } catch (error) {
-        useAppStore.getState().reportError(error);
-      } finally {
-        busy.current = false;
-      }
+    ({ unit, rect: picked }: Picked) => {
+      const offset = relativeRectOf(unit.element, picked);
+      void queue.current(async () => {
+        if (!mounted.current) return;
+        try {
+          const selection = selectionOf(unit, resolveRelativeRect(unit.element, offset));
+          setDrawn(null);
+          if (!drag.current && !keyboard.current) mode?.setActive(false);
+          await highlightArea(doc, selection, useAnnotations.getState().colour);
+        } catch (error) {
+          if (mounted.current) useAppStore.getState().reportError(error);
+        }
+      });
     },
     [doc, mode, selectionOf],
   );
 
   const take = useCallback(
-    async ({ unit, rect: picked }: Picked) => {
-      if (busy.current) return;
-      busy.current = true;
-      try {
-        const rect = visibleRegion(unit, picked);
-        if (rect.width < MIN_SIDE || rect.height < MIN_SIDE) {
-          throw new Error(translateNow("viewer.area.outOfView"));
-        }
-        // The picture is taken first: the Citation may take a moment, and the window mustn't move under it.
-        let picture: AskedPictureData | undefined;
+    ({ unit, rect: picked }: Picked) => {
+      const offset = relativeRectOf(unit.element, picked);
+      pending.current += 1;
+      setTaking(true);
+      void queue.current(async () => {
         try {
-          // After the capture, so the line is never in the picture it tells the User about.
-          picture = await captureVisiblePicture(rect, () => setReading(picked));
+          if (!mounted.current) return;
+          const current = resolveRelativeRect(unit.element, offset);
+          const rect = visibleRegion(unit, current);
+          if (rect.width < MIN_SIDE || rect.height < MIN_SIDE) {
+            throw new TranslatableError({ key: "viewer.area.outOfView" });
+          }
+          setReading(null);
+          hideCaptureOverlays(section);
+          let picture: AskedPictureData | undefined;
+          try {
+            picture = await captureVisiblePicture(rect, () => {
+              if (mounted.current) setReading(current);
+            });
+          } catch (error) {
+            throw asCaptureError(error);
+          }
+          if (!mounted.current) return;
+          const { parts, area, unit: number, around } = selectionOf(unit, current);
+          const cited = await core.citeSelection({
+            documentId: doc.id,
+            parts,
+            area,
+            unit: number,
+            ...(around && { around }),
+          });
+          if (!mounted.current) return;
+          if (pending.current === 1 && !drag.current && !keyboard.current) mode?.setActive(false);
+          putQuoteInComposer({
+            documentId: doc.id,
+            documentName: doc.name,
+            quote: cited.quote,
+            pageFrom: cited.pageFrom,
+            pageTo: cited.pageTo,
+            location: cited.location,
+            pick: "area",
+            picture,
+            check: cited.check,
+            checkReason: cited.checkReason,
+          });
         } catch (error) {
-          throw new Error(translateNow("viewer.area.failed"), { cause: error });
+          if (mounted.current) useAppStore.getState().reportError(error);
+        } finally {
+          pending.current = Math.max(0, pending.current - 1);
+          if (mounted.current) {
+            setReading(null);
+            if (pending.current === 0) setTaking(false);
+          }
         }
-        const { parts, area, unit: number, around } = selectionOf(unit, picked);
-        const cited = await core.citeSelection({
-          documentId: doc.id,
-          parts,
-          area,
-          unit: number,
-          ...(around && { around }),
-        });
-        // The pick is done, so the header's square lets go as the chip arrives.
-        mode?.setActive(false);
-        putQuoteInComposer({
-          documentId: doc.id,
-          documentName: doc.name,
-          quote: cited.quote,
-          pageFrom: cited.pageFrom,
-          pageTo: cited.pageTo,
-          location: cited.location,
-          pick: "area",
-          picture,
-          check: cited.check,
-          checkReason: cited.checkReason,
-        });
-      } catch (error) {
-        useAppStore.getState().reportError(error);
-      } finally {
-        busy.current = false;
-        setReading(null);
-        setTaking(false);
-      }
+      });
     },
-    [doc, mode, selectionOf, visibleRegion],
+    [doc, mode, section, selectionOf, visibleRegion],
   );
 
   /** A region released, once the rectangle and the drag are gone from the picture. */
@@ -358,17 +358,12 @@ export function AreaOverlay({
       drag.current = null;
       keyboard.current = null;
       if (mode?.purpose === "highlight") {
-        void highlight(picked);
+        highlight(picked);
         return;
       }
-      if (noAi || busy.current) return;
-      // The pick shows it is being read at once: a cursor is never in the picture, so it can start
-      // before the capture (#118). Hide the drawing rectangle synchronously so main's forced redraw
-      // never captures it even before React unmounts the node (#1741).
-      setTaking(true);
-      const overlay = section?.querySelector<HTMLElement>('[data-testid="viewer-area-drawing"]');
-      if (overlay) overlay.style.visibility = "hidden";
-      void take(picked);
+      if (noAi) return;
+      hideCaptureOverlays(section);
+      take(picked);
     },
     [section, take, highlight, mode?.purpose, noAi],
   );
@@ -382,7 +377,7 @@ export function AreaOverlay({
   useEffect(() => {
     if (!section) return;
     const onDown = (event: PointerEvent) => {
-      if (event.button !== 0 || busy.current) return;
+      if (event.button !== 0) return;
       if (!mode?.active && (!event.altKey || noAi)) return;
       if ((event.target as Element | null)?.closest("header")) return;
       const unit = unitAt(section, event.clientX, event.clientY);
@@ -521,31 +516,31 @@ export function AreaOverlay({
 
   if (!section) return null;
   const origin = section.getBoundingClientRect();
-  if (reading) {
+  if (drawn) {
     return (
       <div
-        role="status"
-        data-testid="viewer-area-reading"
-        className="viewer-area-reading"
-        style={{ left: reading.left - origin.left, top: reading.top - origin.top }}
-      >
-        {t("viewer.area.reading")}
-      </div>
+        aria-hidden="true"
+        data-testid="viewer-area-drawing"
+        className="viewer-area-drawing"
+        style={{
+          left: drawn.left - origin.left,
+          top: drawn.top - origin.top,
+          width: drawn.width,
+          height: drawn.height,
+        }}
+      />
     );
   }
-  if (!drawn) return null;
+  if (!reading) return null;
   return (
     <div
-      aria-hidden="true"
-      data-testid="viewer-area-drawing"
-      className="viewer-area-drawing"
-      style={{
-        left: drawn.left - origin.left,
-        top: drawn.top - origin.top,
-        width: drawn.width,
-        height: drawn.height,
-      }}
-    />
+      role="status"
+      data-testid="viewer-area-reading"
+      className="viewer-area-reading"
+      style={{ left: reading.left - origin.left, top: reading.top - origin.top }}
+    >
+      {t("viewer.area.reading")}
+    </div>
   );
 }
 

@@ -1,4 +1,5 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { hasSearchScope } from "../../../../shared/searchScope";
 import {
   agentReachesScopeForNote,
@@ -18,7 +19,7 @@ import { commands } from "../../commands/registry";
 import { core } from "../../core";
 import { withKeys } from "../../editor/withShortcut";
 import { clearHomeAskFocus, setHomeAskScope, useHomeView } from "../../home";
-import { useT } from "../../i18n";
+import { useLanguage, useT } from "../../i18n";
 import { askInNote } from "../../ownAiInNote";
 import { runsInBackground, useOwnAiOnly } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
@@ -26,7 +27,7 @@ import { AskScopeChips } from "../AskScopeChips";
 import { AskArrowIcon } from "../icons";
 import { NewMenu } from "../NewMenu";
 import { NoAiLine } from "../NoAiLine";
-import { ProblemLine } from "../ProblemLine";
+import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { buttonStyle } from "../ui";
 
@@ -50,6 +51,8 @@ async function discardNote(mindId: string): Promise<void> {
  */
 export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean }) {
   const t = useT();
+  const language = useLanguage();
+  const limitId = useId();
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(null);
   const ownAiOnly = useOwnAiOnly() === true;
@@ -74,6 +77,11 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
     ? agents.filter((each) => agentReachesScopeForNote(each, activeScope, groups, folderByDoc))
     : null;
   const agent = readers?.find((each) => runsInBackground(each, runsHere)) ?? readers?.[0] ?? null;
+  const agentRunsInNote =
+    agent !== null &&
+    (noteAgentsNow(null).some((each) => each.id === agent.id) || runsInBackground(agent, runsHere));
+  const trimmedLength = words.trim().length;
+  const tooLong = agentRunsInNote && trimmedLength > MAX_NOTE_ASK_CHARS;
   const cantRead = agents !== null && agents.length > 0 && (refused || agent === null);
   const noAi = agents !== null && agents.length === 0 && ownAiOnly;
   const placeholder = agent ? t("home.ask.placeholder", { agent: agent.name }) : "";
@@ -87,6 +95,10 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const send = async () => {
     const typed = words.trim();
     if (typed === "" || sending || !agent) return;
+    const runsInNote =
+      noteAgentsNow(null).some((each) => each.id === agent.id) ||
+      runsInBackground(agent, ownAiRunsHereNow());
+    if (runsInNote && typed.length > MAX_NOTE_ASK_CHARS) return;
     setSending(true);
     const store = useAppStore.getState();
     let mindId: string | null = null;
@@ -98,9 +110,6 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
           ...(activeScope && { scope: activeScope }),
         })
       ).id;
-      const runsInNote =
-        noteAgentsNow(null).some((each) => each.id === agent.id) ||
-        runsInBackground(agent, ownAiRunsHereNow());
       const went = runsInNote
         ? await askInNote(
             mindId,
@@ -154,6 +163,8 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
               ref={inputRef}
               data-testid="home-ask-input"
               aria-label={placeholder}
+              aria-invalid={tooLong || undefined}
+              aria-describedby={tooLong ? limitId : undefined}
               placeholder={placeholder}
               rows={1}
               value={words}
@@ -169,13 +180,27 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
               data-testid="home-ask-send"
               aria-label={t("noteAsk.send")}
               title={t("noteAsk.send")}
-              disabled={words.trim() === "" || sending}
+              disabled={trimmedLength === 0 || tooLong || sending}
               onClick={() => void send()}
               className="note-ask-round mb-0 size-8"
             >
               <AskArrowIcon />
             </button>
           </div>
+          {tooLong && (
+            <p
+              id={limitId}
+              role="alert"
+              data-testid="home-ask-too-long"
+              className="note-ask-limit px-3.5 pb-2"
+            >
+              <ProblemMark />
+              {t("noteAsk.tooLong", {
+                count: new Intl.NumberFormat(language).format(trimmedLength),
+                max: new Intl.NumberFormat(language).format(MAX_NOTE_ASK_CHARS),
+              })}
+            </p>
+          )}
           {activeScope && (
             <div data-testid="home-ask-scope" className="px-3.5 pt-0.5 pb-2.5">
               <AskScopeChips

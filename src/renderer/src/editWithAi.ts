@@ -43,10 +43,11 @@ import { handSelectionToOwnAi } from "./editor/selectionToOwnAi";
 import { keepDecisions } from "./editor/theirChanges";
 import { failedEdit } from "./editProblems";
 import { errorMessage } from "./errors";
-import { translateNow } from "./i18n";
+import { languageNow, translateNow } from "./i18n";
 import type { Words } from "./lineNames";
 import { modelInUseOf } from "./modelInUse";
 import { shownModelNow } from "./modelNames";
+import { refuseLongSelection, selectionEditRequest } from "./noteAskSelection";
 import { askFromSelection, focusNoteAsk, noteAskShownNow } from "./ownAiInNote";
 import { ownAiNotReady, ownAiOnlyNow } from "./ownAiPanel";
 import { useAppStore } from "./store";
@@ -240,6 +241,7 @@ async function handOver(
 ): Promise<boolean> {
   const selection = selectionForEdit(editor.state, range);
   if (!selection || editor.isDestroyed) return false;
+  if (refuseLongSelection(selection.text, useAppStore.getState().reportError, true)) return false;
   set("problems", mindId, null);
   closeSelection(editor, selection.range);
   const asked = await handSelectionToOwnAi(
@@ -319,21 +321,14 @@ export async function requestEdit(
   if (ownAi && ownAiOnlyNow()) {
     // An agent that runs in the background changes the Note in place, from its input (#3627).
     if (noteAskShownNow(mindId) && !range) {
-      const words =
-        action === "instruction"
-          ? (instruction ?? "").trim()
-          : action === "translate"
-            ? instruction
-              ? translateNow("noteAsk.action.translate", { language: instruction })
-              : ""
-            : translateNow(`noteAsk.action.${ownAi}` as "noteAsk.action.improve");
+      const { words, composed } = selectionEditRequest(ownAi, instruction, languageNow());
       // Nothing said yet (Edit with AI…, Translate… with no language): the User says it in the
       // Note's input, the words selected as its quote, rather than in another app (#3764).
       if (words === "") {
         focusNoteAsk(mindId);
         return false;
       }
-      const went = await askFromSelection(editor.state, mindId, words);
+      const went = await askFromSelection(editor.state, mindId, words, composed);
       if (went === "started" || went === "problem" || went === "busy") {
         closeSelectionMenu(editor);
         return false;
