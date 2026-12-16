@@ -7662,6 +7662,10 @@ export function createCore(adapters: CoreAdapters): Core {
       searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds),
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
+      mindReadOnly: (mindId) =>
+        checkTargets.peek(mindId, (blocks) =>
+          Boolean(blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION),
+        ),
       editMind: (mindId, change) => content.edit(mindId, change),
       editOwnMind: (mindId, change) => agentChanges.write(mindId, change),
       checkpoint: (mindId) => {
