@@ -14,6 +14,7 @@ import type { Database } from "../storage";
 import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
   type ConversationFilesAdapter,
+  unverifiedFolderPathsOf,
 } from "./conversationFilesAdapter";
 import {
   CLEAR_CONCURRENCY,
@@ -21,10 +22,19 @@ import {
   clearManySettled,
   createConversationFilesCleaner,
 } from "./conversationFilesCleaner";
+import { readConversationSourceDocs, readFolderByDocument } from "./conversationFilesGather";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
 import type { ConversationReachOptions } from "./conversationFilesReach";
+import {
+  type ConversationFilesReachWatch,
+  createConversationFilesReachWatch,
+  laidOutConversations,
+  type ReachEvents,
+  wireReachWatch,
+} from "./conversationFilesReachWatch";
 import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
 import {
+  type ConversationFilesSyncDeps,
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
@@ -85,22 +95,21 @@ export function createCoreConversationFilesHooks(deps: {
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
   nowMs?: () => number;
   activeConversationIds?: () => ReadonlySet<string>;
+  /** Whether a program may hold copies now: consent given and Local mode off. */
+  mayHoldFiles?: (pairingId: string) => boolean;
+  /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
+  onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
   lifetime?: AbortSignal;
-}): (ConversationFilesTurnHooks & { forgetPlan(conversationId: string): void }) | undefined {
+}):
+  | (ConversationFilesTurnHooks & {
+      forgetPlan(conversationId: string): void;
+      reachWatch: ConversationFilesReachWatch | null;
+    })
+  | undefined {
   if (deps.adapters.conversationFiles !== true) return undefined;
   const hasScope = (s: SearchScope) =>
     s.folderIds.length > 0 || s.documentIds.length > 0 || s.tagIds.length > 0;
-  const folderByDocument = (): ReadonlyMap<string, string> => {
-    const rows = deps.db.all<{ document_id: string; group_id: string }>(
-      `SELECT a.document_id, a.group_id
-         FROM document_groups a
-         JOIN library_groups g ON g.id = a.group_id
-        WHERE g.deleted_at IS NULL AND a.deleted_at IS NULL AND a.group_id IS NOT NULL`,
-    );
-    const out = new Map<string, string>();
-    for (const row of rows) out.set(row.document_id, row.group_id);
-    return out;
-  };
+  const folderByDocument = () => readFolderByDocument(deps.db);
   const scopeKey = (
     pairingId: string,
     mindId: string,
@@ -129,8 +138,8 @@ export function createCoreConversationFilesHooks(deps: {
     if (justLaidOut) set.add(justLaidOut);
     return set;
   };
-  sync = store
-    ? createConversationFilesSync({
+  const syncDeps: ConversationFilesSyncDeps | null = store
+    ? {
         store,
         reach: (pairingId, mindId, scope, allDocuments) => {
           const docWalls = deps.documentWalls?.();
@@ -156,34 +165,7 @@ export function createCoreConversationFilesHooks(deps: {
         },
         folders: () => deps.library.folders(),
         folderByDocument,
-        documents: () => {
-          const metaById = new Map(
-            deps.db
-              .all<{
-                id: string;
-                folder_id: string | null;
-                updated_at: string;
-                failure_reason: string | null;
-              }>(
-                "SELECT id, folder_id, updated_at, failure_reason FROM documents WHERE deleted_at IS NULL",
-              )
-              .map((row) => [row.id, row]),
-          );
-          return deps.documents.rows().map((row) => {
-            const meta = metaById.get(row.id);
-            return {
-              id: row.id,
-              name: row.name,
-              kind: row.kind,
-              folderId: meta?.folder_id ?? null,
-              contentHash: row.contentHash,
-              updatedAt: meta?.updated_at ?? "",
-              status: row.status,
-              fileStatus: row.fileStatus,
-              failureReason: meta?.failure_reason ?? null,
-            };
-          });
-        },
+        documents: () => readConversationSourceDocs(deps.db, deps.documents.rows()),
         minds: () => deps.minds.list(),
         readUnits: (documentId) => deps.documents.readUnits(documentId).units,
         readFallbackPassages: (documentId) =>
@@ -211,13 +193,18 @@ export function createCoreConversationFilesHooks(deps: {
           }
         },
         log: deps.adapters.log,
-      })
+      }
     : null;
+  sync = syncDeps ? createConversationFilesSync(syncDeps) : null;
+  const reachWatch =
+    sync && syncDeps && createConversationFilesReachWatch({ ...deps, sync, source: syncDeps });
   return {
-    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed, allDocuments) =>
-      sync
-        ? sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed, allDocuments)
-        : null,
+    reachWatch,
+    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed, allDocuments) => {
+      if (!sync) return null;
+      await reachWatch?.ready(conversationId);
+      return sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed, { allDocuments });
+    },
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,
@@ -245,13 +232,13 @@ export function createCoreConversationFiles(
     };
     onClearLeftBehind?: (path: string) => void;
     lifetime: AbortSignal;
+    events: ReachEvents;
   },
 ) {
   const nowMs = () => (deps.adapters.now?.() ?? new Date()).getTime();
-  const conversationFiles = createCoreConversationFilesHooks({ ...deps, nowMs });
   const reportedLeftBehind = new Set<string>();
   const reportClearLeftBehind = (folderPaths: readonly string[]): void => {
-    if (!conversationFiles || deps.lifetime.aborted) return;
+    if (deps.adapters.conversationFiles !== true || deps.lifetime.aborted) return;
     for (const raw of folderPaths) {
       const path = raw.trim();
       if (!path || reportedLeftBehind.has(path)) continue;
@@ -259,17 +246,33 @@ export function createCoreConversationFiles(
       deps.onClearLeftBehind?.(path);
     }
   };
+  const recordClearFailed = (pairingId: string, folderPaths?: readonly string[]): void => {
+    if (deps.lifetime.aborted) return;
+    if (deps.adapters.conversationFiles === true && folderPaths && folderPaths.length > 0) {
+      for (const path of folderPaths) deps.agents.recordFilesClearFailed(pairingId, path);
+      return;
+    }
+    deps.agents.recordFilesClearFailed(pairingId);
+  };
+  const conversationFiles = createCoreConversationFilesHooks({
+    ...deps,
+    nowMs,
+    onClearFailed: (pairingId, error) => {
+      const paths = unverifiedFolderPathsOf(error);
+      if (pairingId) recordClearFailed(pairingId, paths);
+      reportClearLeftBehind(paths);
+    },
+  });
+  const watch = conversationFiles?.reachWatch;
+  if (watch) {
+    wireReachWatch(watch, deps.events, deps.lifetime, () =>
+      laidOutConversations(deps.db, deps.adapters.conversationFilesStore),
+    );
+  }
   const conversationFilesClear = createConversationFilesCleaner(
     deps.adapters.conversationFilesStore,
     conversationFiles,
-    (id, folderPaths) => {
-      if (deps.lifetime.aborted) return;
-      if (conversationFiles && folderPaths && folderPaths.length > 0) {
-        for (const path of folderPaths) deps.agents.recordFilesClearFailed(id, path);
-        return;
-      }
-      deps.agents.recordFilesClearFailed(id);
-    },
+    recordClearFailed,
     conversationFiles ? reportClearLeftBehind : undefined,
   );
   return { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs };

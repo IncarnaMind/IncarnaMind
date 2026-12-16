@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,12 +108,10 @@ registerHooks({
       const entryUrl = url.slice(0, -"?nodeWorker".length);
       const entry = fileURLToPath(entryUrl);
       mkdirSync(WORKER_CACHE, { recursive: true });
-      const hash = createHash("sha256").update(entry).digest("hex").slice(0, 10);
-      const outFile = join(WORKER_CACHE, `${basename(entry, extname(entry))}-${hash}-v2.cjs`);
-      buildSync({
+      const result = buildSync({
         entryPoints: [entry],
-        outfile: outFile,
         bundle: true,
+        write: false,
         platform: "node",
         format: "cjs",
         target: "node22",
@@ -121,6 +119,33 @@ registerHooks({
         define: { "import.meta.url": JSON.stringify(entryUrl) },
         logLevel: "silent",
       });
+      const contents = result.outputFiles[0]?.contents;
+      if (!contents) {
+        throw new Error(`esbuild produced no output for worker ${entry}`);
+      }
+      // Content-addressed + atomic publish so concurrent tsLoader processes never truncate a
+      // worker bundle in place while another process's Worker thread is loading it (#1741).
+      const hash = createHash("sha256")
+        .update(entry)
+        .update("\0")
+        .update(contents)
+        .digest("hex")
+        .slice(0, 16);
+      const outFile = join(WORKER_CACHE, `${basename(entry, extname(entry))}-${hash}-v3.cjs`);
+      if (!existsSync(outFile)) {
+        const tmpFile = `${outFile}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+        try {
+          writeFileSync(tmpFile, contents);
+          renameSync(tmpFile, outFile);
+        } catch (error) {
+          try {
+            unlinkSync(tmpFile);
+          } catch {
+            // Best-effort cleanup of temp file.
+          }
+          if (!existsSync(outFile)) throw error;
+        }
+      }
       return {
         format: "module",
         source: `import { Worker } from "node:worker_threads";\nexport default (options) => new Worker(${JSON.stringify(outFile)}, options);\n`,

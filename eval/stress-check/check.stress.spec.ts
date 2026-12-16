@@ -367,10 +367,11 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
 
         // Close the Document tab first so the Note is visible again even in a 900px single-pane window
         for (let i = 0; i < 3; i++) {
-          const docClose = window.getByTestId("document-tab").getByTestId("tab-close").first();
-          if (!(await docClose.isVisible().catch(() => false))) break;
-          await pointAndClick(window, docClose);
+          const docTab = window.getByTestId("document-tab").first();
+          if (!(await docTab.isVisible().catch(() => false))) break;
+          await pointAndClick(window, docTab.locator("..").getByTestId("tab-close"));
         }
+        await expect(window.getByTestId("document-tab")).toHaveCount(0);
 
         // Open the bad-page Citation (citing page 99 of a 5-page PDF) and verify the missing-page notice!
         await expect(badCitation).toBeVisible({ timeout: 10_000 });
@@ -385,10 +386,11 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
 
         // Close any open Document tabs so the Note's own Check button is focused
         for (let i = 0; i < 3; i++) {
-          const docClose = window.getByTestId("document-tab").getByTestId("tab-close").first();
-          if (!(await docClose.isVisible().catch(() => false))) break;
-          await pointAndClick(window, docClose);
+          const docTab = window.getByTestId("document-tab").first();
+          if (!(await docTab.isVisible().catch(() => false))) break;
+          await pointAndClick(window, docTab.locator("..").getByTestId("tab-close"));
         }
+        await expect(window.getByTestId("document-tab")).toHaveCount(0);
 
         // Also toggle "Show every check result" in the Check card to verify Supported marks open cleanly too
         await pointAndClick(window, noteCheck(window));

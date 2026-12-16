@@ -29,6 +29,7 @@ export {
   type SentFilesEntry,
   sentFilesHooks,
   sentFilesPromptOpts,
+  withExamplesLine,
 } from "./conversationFilesSession";
 
 export interface MirroredTurnTarget {
