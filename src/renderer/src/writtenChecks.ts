@@ -5,6 +5,7 @@ import { hydrateOwnAiChecks, installAskedAgent, ownAiHydrationWatermark } from "
 import { backgroundCheck, heardCheckRunning, hydrateRunningChecks } from "./checks";
 import { core } from "./core";
 import { installEarlyChecks } from "./earlyChecks";
+import { installFilesClearNotice } from "./filesClearNotice";
 
 /**
  * By request: how far each check of what the assistant wrote is while it runs (#2830), for the
@@ -40,6 +41,7 @@ export function installWrittenChecks(): void {
   core.on("check.running", heardCheckRunning);
   installEarlyChecks();
   installAskedAgent();
+  installFilesClearNotice();
   const since = ownAiHydrationWatermark();
   void core
     .listRunningChecks()

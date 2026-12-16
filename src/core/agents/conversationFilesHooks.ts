@@ -66,9 +66,18 @@ const canonicalScopeKey = (scope: SearchScope): string =>
 export function createConversationFilesCleaner(
   store: ConversationFilesAdapter | undefined,
   active: ConversationFilesTurnHooks | undefined,
-  onClearFailed?: (pairingId: string) => void,
+  onClearFailed?: (pairingId: string, folderPaths?: readonly string[]) => void,
+  onClearLeftBehind?: (folderPaths: readonly string[]) => void,
 ): ConversationFilesCleaner | undefined {
-  if (active) return onClearFailed ? { ...active, onClearFailed } : active;
+  if (active) {
+    return onClearFailed || onClearLeftBehind
+      ? {
+          ...active,
+          ...(onClearFailed && { onClearFailed }),
+          ...(onClearLeftBehind && { onClearLeftBehind }),
+        }
+      : active;
+  }
   if (!store) return undefined;
   return {
     clear: (id) => store.clear(id),
@@ -78,6 +87,7 @@ export function createConversationFilesCleaner(
       markPendingClear: (id: string) => store.markPendingClear?.(id) ?? Promise.resolve(),
     }),
     ...(onClearFailed && { onClearFailed }),
+    ...(onClearLeftBehind && { onClearLeftBehind }),
   };
 }
 
@@ -267,19 +277,36 @@ export function createCoreConversationFiles(
       now?(): Date;
     };
     agents: Parameters<typeof createCoreConversationFilesHooks>[0]["agents"] & {
-      recordFilesClearFailed(pairingId: string): void;
+      recordFilesClearFailed(pairingId: string, folderPath?: string): void;
     };
+    onClearLeftBehind?: (path: string) => void;
     lifetime: AbortSignal;
   },
 ) {
   const nowMs = () => (deps.adapters.now?.() ?? new Date()).getTime();
   const conversationFiles = createCoreConversationFilesHooks({ ...deps, nowMs });
+  const reportedLeftBehind = new Set<string>();
+  const reportClearLeftBehind = (folderPaths: readonly string[]): void => {
+    if (!conversationFiles || deps.lifetime.aborted) return;
+    for (const raw of folderPaths) {
+      const path = raw.trim();
+      if (!path || reportedLeftBehind.has(path)) continue;
+      reportedLeftBehind.add(path);
+      deps.onClearLeftBehind?.(path);
+    }
+  };
   const conversationFilesClear = createConversationFilesCleaner(
     deps.adapters.conversationFilesStore,
     conversationFiles,
-    (id) => {
-      if (!deps.lifetime.aborted) deps.agents.recordFilesClearFailed(id);
+    (id, folderPaths) => {
+      if (deps.lifetime.aborted) return;
+      if (conversationFiles && folderPaths && folderPaths.length > 0) {
+        for (const path of folderPaths) deps.agents.recordFilesClearFailed(id, path);
+        return;
+      }
+      deps.agents.recordFilesClearFailed(id);
     },
+    conversationFiles ? reportClearLeftBehind : undefined,
   );
-  return { conversationFiles, conversationFilesClear, nowMs };
+  return { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs };
 }
