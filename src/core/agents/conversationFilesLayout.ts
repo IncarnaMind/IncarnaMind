@@ -149,6 +149,25 @@ export function unreadyReasonOf(doc: {
   return null;
 }
 
+export function formatMirroredDocumentBody(
+  unitsBody: string,
+  fallbackPassages: readonly { page?: number | null; text: string }[],
+  notRead?: string,
+): string {
+  const body =
+    unitsBody !== ""
+      ? unitsBody
+      : fallbackPassages
+          .map((each) =>
+            each.page !== null && each.page !== undefined
+              ? `[Page ${each.page}]\n${each.text}`
+              : each.text,
+          )
+          .join("\n\n");
+  if (!notRead) return body;
+  return body !== "" ? `[Not read: ${notRead}]\n\n${body}` : `[Not read: ${notRead}]`;
+}
+
 export function createCoreSliceYielder(budgetMs = 8): () => Promise<void> {
   let sliceStart = Date.now();
   return async () => {

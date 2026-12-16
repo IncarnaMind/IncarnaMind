@@ -7,9 +7,13 @@ import type {
   ConversationFileSyncItem,
   ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
+import { clearManySettled } from "./conversationFilesClear";
 import { relPathBudgetFor } from "./conversationFilesFormat";
-import { clearManySettled } from "./conversationFilesHooks";
-import { createCoreSliceYielder, unreadyReasonOf } from "./conversationFilesLayout";
+import {
+  createCoreSliceYielder,
+  formatMirroredDocumentBody,
+  unreadyReasonOf,
+} from "./conversationFilesLayout";
 import {
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileDocMeta,
@@ -78,18 +82,11 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
   const readDocumentText = (documentId: string, notRead?: string): string => {
     const units = deps.readUnits(documentId);
-    const body =
-      units.length > 0
-        ? formatDocumentUnitsText(units)
-        : (deps.readFallbackPassages?.(documentId) ?? [])
-            .map((each) =>
-              each.page !== null && each.page !== undefined
-                ? `[Page ${each.page}]\n${each.text}`
-                : each.text,
-            )
-            .join("\n\n");
-    if (!notRead) return body;
-    return body !== "" ? `[Not read: ${notRead}]\n\n${body}` : `[Not read: ${notRead}]`;
+    return formatMirroredDocumentBody(
+      units.length > 0 ? formatDocumentUnitsText(units) : "",
+      units.length > 0 ? [] : (deps.readFallbackPassages?.(documentId) ?? []),
+      notRead,
+    );
   };
 
   const clearAfterFailure = async (conversationId: string): Promise<void> => {
