@@ -6813,3 +6813,189 @@ test("zoom focus preservation (EN & ZH), single screen-reader title announcement
     await app.close();
   }
 });
+
+// protects=scrolling a capped ask card never re-plans layout or re-arms the 400 ms answers wait, so both clicking an answer and Shift+Tab+Enter answer the card during and just after scrolling at 100%, 125%, and 150% zoom, and resizing while scrolled plans identically to the top while still arming the wait; fails_when=scroll re-plans bodyMax at fractional zoom and re-arms data-answers-wait so click or Enter is swallowed
+test("scrolling a capped card body never re-plans layout or re-arms the answers wait: click and Shift+Tab+Enter answer during and just after scroll at 100%, 125%, and 150% zoom (#3942)", async () => {
+  test.setTimeout(300_000);
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 900, 560);
+    const { mindId } = await harbourNotes(window);
+    const waitFrames = (n = 2) =>
+      window.evaluate(
+        (count) =>
+          new Promise<void>((resolve) => {
+            let left = count;
+            const step = () => {
+              left -= 1;
+              if (left <= 0) resolve();
+              else requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }),
+        n,
+      );
+
+    const openCappedChange = async () => {
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await ask(window, "ask-change-long", "Review the long change");
+      await pointAndClick(window, card.getByTestId("own-ask-show-change"));
+      const body = card.locator(".own-ask-body");
+      await expect
+        .poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight + 1))
+        .toBe(true);
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      return { before, card, body };
+    };
+
+    const watchWaitAndMaxHeight = async (card: Locator) => {
+      await card.evaluate((node) => {
+        const body = node.querySelector<HTMLElement>(".own-ask-body");
+        const rec = {
+          waitArmed: 0,
+          heights: [body?.style.maxHeight ?? ""],
+          observer: null as MutationObserver | null,
+        };
+        const obs = new MutationObserver(() => {
+          if (node.hasAttribute("data-answers-wait")) rec.waitArmed += 1;
+          const h = body?.style.maxHeight ?? "";
+          if (h !== rec.heights.at(-1)) rec.heights.push(h);
+        });
+        obs.observe(node, { attributes: true, attributeFilter: ["data-answers-wait"] });
+        if (body) obs.observe(body, { attributes: true, attributeFilter: ["style"] });
+        rec.observer = obs;
+        (node as unknown as { __scrollWatch?: typeof rec }).__scrollWatch = rec;
+      });
+    };
+
+    const readWaitAndMaxHeight = (card: Locator) =>
+      card.evaluate((node) => {
+        const rec = (
+          node as unknown as {
+            __scrollWatch?: {
+              waitArmed: number;
+              heights: string[];
+              observer: MutationObserver | null;
+            };
+          }
+        ).__scrollWatch;
+        rec?.observer?.disconnect();
+        return { waitArmed: rec?.waitArmed ?? 0, heights: rec?.heights ?? [] };
+      });
+
+    for (const zoom of [1, 1.25, 1.5] as const) {
+      await app.evaluate(({ BrowserWindow }) => {
+        for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+      });
+      await setWindowSize(app, window, 900, 560);
+      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+      if (zoom !== 1) await zoomTo(app, window, zoom, 560);
+
+      // 1. Click during smooth scroll (End -> Home, click mid-scroll) answers immediately.
+      {
+        const { before, card, body } = await openCappedChange();
+        await watchWaitAndMaxHeight(card);
+        await body.focus();
+        await window.keyboard.press("End");
+        await waitFrames(2);
+        await window.keyboard.press("Home");
+        await waitFrames(1);
+        const mid = await readWaitAndMaxHeight(card);
+        expect([zoom, "during-click", mid.waitArmed, mid.heights.length]).toEqual([
+          zoom,
+          "during-click",
+          0,
+          1,
+        ]);
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await ended(window, mindId, before);
+      }
+
+      // 2. Shift+Tab + Enter during smooth scroll (wheel + End + Home, Enter mid-scroll) answers immediately.
+      {
+        const { before, card, body } = await openCappedChange();
+        await watchWaitAndMaxHeight(card);
+        const box = await body.boundingBox();
+        if (box) {
+          await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await window.mouse.wheel(0, 67);
+          await waitFrames(2);
+        }
+        await body.focus();
+        await window.keyboard.press("End");
+        await waitFrames(2);
+        await window.keyboard.press("Home");
+        await waitFrames(2);
+        const mid = await readWaitAndMaxHeight(card);
+        expect([zoom, "during-key", mid.waitArmed, mid.heights.length]).toEqual([
+          zoom,
+          "during-key",
+          0,
+          1,
+        ]);
+        await inNote(window, "note-ask-input").focus();
+        await window.keyboard.press("Shift+Tab");
+        await window.keyboard.press("Enter");
+        await ended(window, mindId, before);
+      }
+
+      // 3. Click and Shift+Tab+Enter just after wheel scrolling settle both answer immediately.
+      for (const how of ["click", "key"] as const) {
+        const { before, card, body } = await openCappedChange();
+        await watchWaitAndMaxHeight(card);
+        const box = await body.boundingBox();
+        if (box) {
+          await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await window.mouse.wheel(0, 90);
+          await waitFrames(2);
+          await window.mouse.wheel(0, -45);
+          await waitFrames(2);
+        }
+        const after = await readWaitAndMaxHeight(card);
+        expect([zoom, `after-${how}`, after.waitArmed, after.heights.length]).toEqual([
+          zoom,
+          `after-${how}`,
+          0,
+          1,
+        ]);
+        if (how === "click") {
+          await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        } else {
+          await inNote(window, "note-ask-input").focus();
+          await window.keyboard.press("Shift+Tab");
+          await window.keyboard.press("Enter");
+        }
+        await ended(window, mindId, before);
+      }
+
+      // 4. Resize while scrolled plans the exact same bodyMax as at the top and re-arms the 400 ms wait.
+      {
+        const { before, card, body } = await openCappedChange();
+        const atTop = await body.evaluate((el) => el.style.maxHeight);
+        await body.evaluate((el) => {
+          el.scrollTop = Math.floor((el.scrollHeight - el.clientHeight) / 2);
+        });
+        await waitFrames(2);
+        await watchWaitAndMaxHeight(card);
+        await setWindowSize(app, window, 980, 620);
+        await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(620 / zoom));
+        const onResize = await readWaitAndMaxHeight(card);
+        expect([zoom, "resize-armed-wait", onResize.waitArmed > 0]).toEqual([
+          zoom,
+          "resize-armed-wait",
+          true,
+        ]);
+        await setWindowSize(app, window, 900, 560);
+        await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / zoom));
+        await expect(card).not.toHaveAttribute("data-answers-wait");
+        const afterResize = await body.evaluate((el) => el.style.maxHeight);
+        expect([zoom, "resize-same-plan", afterResize]).toEqual([zoom, "resize-same-plan", atTop]);
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await ended(window, mindId, before);
+      }
+    }
+    await zoomTo(app, window, 1, 560);
+  } finally {
+    await app.close();
+  }
+});

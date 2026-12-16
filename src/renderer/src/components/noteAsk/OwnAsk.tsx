@@ -31,6 +31,18 @@ import {
   PlainAskButtons,
 } from "./OfferedAskButtons";
 import {
+  allLinesOf,
+  BODY_FADE,
+  bodyTextLines,
+  type Drawn,
+  linesToSee,
+  planBodyLayout,
+  sentenceLinesInBody,
+  targetSpanInBody,
+  valuePadY,
+  withoutScrollOffset,
+} from "./ownAskBodyLayout";
+import {
   ASKS_NOTHING,
   factsWords,
   type LastingWords,
@@ -457,9 +469,6 @@ function seenIn(scroller: HTMLElement, card: Element | null): Span {
   return card?.hasAttribute("data-more-below") ? band : { top: band.top, bottom: band.edge };
 }
 
-/** Height of the top and bottom fades on `.own-ask-body-frame` (styles.css). */
-const BODY_FADE = 24;
-
 /**
  * Whether Enter or Space on `part`, an answer or a Details link, only brings it into view: one not
  * wholly seen, past its box's edge or top or under a fade, is never pressed unseen (#3942). A later
@@ -508,59 +517,6 @@ function keyHeldBack(event: KeyboardEvent<HTMLElement>, answer: HTMLElement, wai
   const held = keyedOutOfView(event, answer) || waiting || event.repeat;
   if (held) event.preventDefault();
   return held;
-}
-
-/** Part of a command's text as drawn, from the top of the text. */
-interface Drawn {
-  top: number;
-  bottom: number;
-}
-
-/**
- * A command's first two lines with anything to see, as drawn; none where no line has anything
- * (#3988). Blank lines before or between them have nothing to read.
- */
-function linesToSee(text: HTMLElement): Drawn[] {
-  const at = text.getBoundingClientRect();
-  const lines: Drawn[] = [];
-  const range = document.createRange();
-  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node && lines.length < 3; node = walker.nextNode()) {
-    for (const run of (node.textContent ?? "").matchAll(/\S+/g)) {
-      range.setStart(node, run.index);
-      range.setEnd(node, run.index + run[0].length);
-      for (const rect of range.getClientRects()) {
-        const [top, bottom] = [rect.top - at.top, rect.bottom - at.top];
-        const last = lines.at(-1);
-        if (last && top < last.bottom - 1) last.bottom = Math.max(last.bottom, bottom);
-        else lines.push({ top, bottom });
-      }
-      if (lines.length > 2) break;
-    }
-  }
-  return lines.slice(0, 2);
-}
-
-/** Every visible text line of `element`, in viewport coordinates (falls back to its box in jsdom). */
-function allLinesOf(element: HTMLElement): Drawn[] {
-  const lines: Drawn[] = [];
-  const range = document.createRange();
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    for (const run of (node.textContent ?? "").matchAll(/\S+/g)) {
-      range.setStart(node, run.index);
-      range.setEnd(node, run.index + run[0].length);
-      for (const rect of range.getClientRects()) {
-        if (rect.height < 1) continue;
-        const last = lines.at(-1);
-        if (last && rect.top < last.bottom - 1) last.bottom = Math.max(last.bottom, rect.bottom);
-        else lines.push({ top: rect.top, bottom: rect.bottom });
-      }
-    }
-  }
-  if (lines.length > 0) return lines;
-  const rect = element.getBoundingClientRect();
-  return rect.height >= 1 ? [{ top: rect.top, bottom: rect.bottom }] : [];
 }
 
 /** Where `element` shows what it holds, and the most of it any scroll could show (`room`). */
@@ -967,114 +923,6 @@ function opensAbove(card: HTMLElement, body: HTMLElement | null): boolean {
 }
 
 /**
- * Visible text lines inside `body`, in `body`'s scroll-content coordinates (0 = content top),
- * skipping `.sr-only` nodes and lines clipped outside an inner clipping box (`.own-ask-shown`,
- * clamped `.own-ask-purpose`).
- */
-function bodyTextLines(body: HTMLElement): Drawn[] {
-  const bRect = body.getBoundingClientRect();
-  const origin = bRect.top + body.clientTop - body.scrollTop;
-  const clipRectOf = (el: HTMLElement): Drawn | null => {
-    let top = Number.NEGATIVE_INFINITY;
-    let bottom = Number.POSITIVE_INFINITY;
-    for (let at: HTMLElement | null = el; at && at !== body; at = at.parentElement) {
-      if (getComputedStyle(at).overflowY === "visible") continue;
-      const box = at.getBoundingClientRect();
-      top = Math.max(top, box.top + at.clientTop);
-      bottom = Math.min(bottom, box.top + at.clientTop + at.clientHeight);
-    }
-    return Number.isFinite(top) || Number.isFinite(bottom) ? { top, bottom } : null;
-  };
-  const raw: Drawn[] = [];
-  const range = document.createRange();
-  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (!parent || parent.closest(".sr-only")) continue;
-    const clip = clipRectOf(parent);
-    for (const run of (node.textContent ?? "").matchAll(/\S+/g)) {
-      range.setStart(node, run.index);
-      range.setEnd(node, run.index + run[0].length);
-      for (const rect of range.getClientRects()) {
-        if (rect.height < 1) continue;
-        if (clip && (rect.bottom <= clip.top + 0.5 || rect.top >= clip.bottom - 0.5)) continue;
-        raw.push({ top: rect.top - origin, bottom: rect.bottom - origin });
-      }
-    }
-  }
-  raw.sort((a, b) => a.top - b.top);
-  const merged: Drawn[] = [];
-  for (const line of raw) {
-    const last = merged.at(-1);
-    if (last && line.top < last.bottom - 1) {
-      last.bottom = Math.max(last.bottom, line.bottom);
-    } else {
-      merged.push({ ...line });
-    }
-  }
-  return merged;
-}
-
-/** Total vertical padding of `.own-ask-value` inside `.own-ask-shown`. */
-function valuePadY(valueText: HTMLElement | null): number {
-  if (!valueText) return 12;
-  const style = getComputedStyle(valueText);
-  const top = Number.parseFloat(style.paddingTop);
-  const bottom = Number.parseFloat(style.paddingBottom);
-  return (Number.isFinite(top) ? top : 6) + (Number.isFinite(bottom) ? bottom : 6);
-}
-
-/**
- * Span in `body`'s scroll-content coordinates of a command box to keep clear of body fades
- * (#3942): for a short command that does not scroll, all rendered text lines (falling back to the
- * first two lines only when `twoLinesOnly` is set after the command has already been read); for an
- * overflowing command box, its three rendered rows of text so no body fade overlaps any row of the
- * three-row box.
- */
-function targetSpanInBody(
-  body: HTMLElement,
-  shown: HTMLElement | null,
-  valueText: HTMLElement | null,
-  twoLinesOnly = false,
-): Drawn | null {
-  if (!shown) return null;
-  const bRect = body.getBoundingClientRect();
-  const origin = bRect.top + body.clientTop - body.scrollTop;
-  const sRect = shown.getBoundingClientRect();
-  const sTop = sRect.top + shown.clientTop;
-  const sBottom = sTop + shown.clientHeight;
-  const overflows = shown.scrollHeight > shown.clientHeight + 1;
-  if (!overflows && valueText) {
-    if (twoLinesOnly) {
-      const vTop0 = valueText.getBoundingClientRect().top + shown.scrollTop;
-      const lines = linesToSee(valueText);
-      const first = lines[0];
-      const last = lines.at(-1);
-      if (first && last && vTop0 + first.top >= sTop - 1 && vTop0 + last.bottom <= sBottom + 1) {
-        return { top: vTop0 + first.top - origin, bottom: vTop0 + last.bottom - origin };
-      }
-    } else {
-      const lines = allLinesOf(valueText);
-      const first = lines[0];
-      const last = lines.at(-1);
-      if (first && last && first.top >= sTop - 1 && last.bottom <= sBottom + 1) {
-        return { top: first.top - origin, bottom: last.bottom - origin };
-      }
-    }
-  }
-  const style = valueText ? getComputedStyle(valueText) : null;
-  const padTop = style ? Number.parseFloat(style.paddingTop) || 6 : 6;
-  const padBottom = style ? Number.parseFloat(style.paddingBottom) || 6 : 6;
-  const line = Number.parseFloat(getComputedStyle(valueText ?? shown).lineHeight) || 18;
-  const textTop = sTop + padTop;
-  const textBottom = Math.max(textTop, Math.min(sBottom - padBottom, textTop + 3 * line));
-  return {
-    top: textTop - origin,
-    bottom: textBottom - origin,
-  };
-}
-
-/**
  * When a three-row command box is taller than its outer scroller's clear band and the User scrolls
  * the command box to its end while it is on screen, advance the outer scroller so the command's
  * end is not clipped below the scroller's edge (#3942).
@@ -1097,126 +945,6 @@ function revealCommandEnd(box: HTMLElement, card: HTMLElement | null) {
   if (at.bottom > bottomClear + 0.5) {
     outer.scrollTop += Math.ceil(at.bottom - bottomClear);
   }
-}
-
-/** Every line of a non-command card's whole sentence (title + facts), in `body` scroll coordinates. */
-function sentenceLinesInBody(body: HTMLElement, named: HTMLElement | null): Drawn[] {
-  const bRect = body.getBoundingClientRect();
-  const origin = bRect.top + body.clientTop - body.scrollTop;
-  const title = body.querySelector<HTMLElement>(".approval-title");
-  return [title, named]
-    .filter((el): el is HTMLElement => el !== null)
-    .flatMap((el) => allLinesOf(el))
-    .map(({ top, bottom }) => ({ top: top - origin, bottom: bottom - origin }));
-}
-
-/**
- * Chooses the capped height and landing scroll of `.own-ask-body` so the pinned answers foot and
- * the part to read show with no sub-half-line slivers at either cut (#3942). For non-command cards,
- * landing always stays at the top (`landingScroll = 0`) and never scrolls past the title. Returns
- * `bodyMax: null` when the box is too short and either lasting answers must drop or the whole card
- * must scroll.
- */
-function planBodyLayout(
-  body: HTMLElement,
-  maxBody: number,
-  command: boolean,
-  target: Drawn | null,
-  sentenceLines: Drawn[],
-  lines: Drawn[],
-): { bodyMax: number | null; landingScroll: number } {
-  if (maxBody <= 0) return { bodyMax: null, landingScroll: 0 };
-  const scrollH = body.scrollHeight;
-  if (scrollH <= maxBody + 1) return { bodyMax: maxBody, landingScroll: 0 };
-
-  // Snap with a small margin above 50% so subpixel zoom rounding never leaves a <50% sliver.
-  const sliverAt = (cut: number, edge: "top" | "bottom") =>
-    lines.find((line) => {
-      const h = line.bottom - line.top;
-      if (h < 1 || line.top >= cut - 0.5 || line.bottom <= cut + 0.5) return false;
-      const shown = edge === "top" ? line.bottom - cut : cut - line.top;
-      return shown < h * 0.55;
-    });
-
-  if (!command) {
-    let height = maxBody;
-    const bot = sliverAt(height, "bottom");
-    if (bot) height = Math.floor(bot.top);
-    const needed = sentenceLines[1] ?? sentenceLines[0];
-    if (height <= 0 || !needed) return { bodyMax: null, landingScroll: 0 };
-    const hasBottomFade = height < scrollH - 1;
-    const clear = needed.bottom <= height - (hasBottomFade ? BODY_FADE : 0) + 0.5;
-    if (!clear) return { bodyMax: null, landingScroll: 0 };
-    return { bodyMax: height, landingScroll: 0 };
-  }
-
-  if (!target) return { bodyMax: null, landingScroll: 0 };
-
-  const targetClearAt = (scroll: number, height: number) => {
-    const topFade = scroll > 1 ? BODY_FADE : 0;
-    const botFade = scroll + height < scrollH - 1 ? BODY_FADE : 0;
-    return target.top >= scroll + topFade - 0.5 && target.bottom <= scroll + height - botFade + 0.5;
-  };
-
-  const maxScroll = Math.max(0, scrollH - maxBody);
-  const lo = Math.max(0, Math.ceil(target.bottom - maxBody + BODY_FADE - 0.5));
-  const hi = Math.floor(target.top - BODY_FADE + 0.5);
-  const candidates = new Set<number>([0, maxScroll]);
-  if (lo <= hi) {
-    const spanStart = Math.max(0, lo);
-    const spanEnd = Math.min(scrollH - 1, hi);
-    if (spanEnd - spanStart <= 400) {
-      for (let s = spanStart; s <= spanEnd; s++) candidates.add(s);
-    } else {
-      candidates.add(spanStart);
-      candidates.add(spanEnd);
-      for (const line of lines) {
-        const h = line.bottom - line.top;
-        for (const s of [
-          Math.floor(line.top),
-          Math.ceil(line.bottom),
-          Math.floor(line.bottom - h * 0.55),
-          Math.ceil(line.top + h * 0.55 - maxBody),
-        ]) {
-          if (s >= spanStart && s <= spanEnd) candidates.add(s);
-        }
-      }
-    }
-  }
-  if (maxScroll <= hi) {
-    const endEnd = Math.min(scrollH - 1, hi, maxScroll + 64);
-    for (let s = maxScroll; s <= endEnd; s++) candidates.add(s);
-    const endTopSliver = maxScroll > 1 ? sliverAt(maxScroll, "top") : undefined;
-    if (endTopSliver) candidates.add(Math.ceil(endTopSliver.bottom));
-  }
-
-  let best: { scroll: number; height: number; atEnd: boolean } | null = null;
-  for (const scroll of candidates) {
-    if (scroll < 0 || scroll >= scrollH) continue;
-    if (scroll > 1 && sliverAt(scroll, "top")) continue;
-    let height = Math.min(maxBody, scrollH - scroll);
-    if (scroll + height < scrollH - 1) {
-      const bot = sliverAt(scroll + height, "bottom");
-      if (bot) height = Math.floor(bot.top - scroll);
-    }
-    if (height <= 0) continue;
-    if (scroll + height < scrollH - 1 && sliverAt(scroll + height, "bottom")) continue;
-    if (!targetClearAt(scroll, height)) continue;
-    if (scroll === 0) return { bodyMax: height, landingScroll: 0 };
-    const atEnd = scroll + height >= scrollH - 1;
-    if (
-      best === null ||
-      height > best.height ||
-      (height === best.height && atEnd && !best.atEnd) ||
-      (height === best.height && atEnd === best.atEnd && scroll < best.scroll)
-    ) {
-      best = { scroll, height, atEnd };
-    }
-  }
-
-  return best !== null
-    ? { bodyMax: best.height, landingScroll: best.scroll }
-    : { bodyMax: null, landingScroll: 0 };
 }
 
 /**
@@ -1290,6 +1018,7 @@ function useFit(
   answers: RefObject<HTMLElement | null>,
   key: string,
   appStateKey: string,
+  layoutKey: string,
   settled: RefObject<() => void>,
 ) {
   const [fit, setFit] = useState<{
@@ -1304,6 +1033,10 @@ function useFit(
     landingScroll: 0,
   });
   const [seen, setSeen] = useState({ shown: true, reachable: true, short: false });
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  const seenRef = useRef(seen);
+  seenRef.current = seen;
   const [said, setSaid] = useState(3);
   const [view, setView] = useState("");
   const userScrolledBody = useRef(false);
@@ -1434,56 +1167,69 @@ function useFit(
     // Cap the upper body directly (not the <fieldset> via flex, which Blink does not shrink cleanly
     // around sticky ::after) so the card never exceeds its box and the answers and covers line stay
     // pinned at its foot (#3942); falls back to whole-card scrolling when two clear lines don't fit.
+    // Measure at scrollTop = 0 so a resize while scrolled plans identically to one at the top.
     const innerRoom = Math.floor(scrollerMax - head - foot);
     const availableBodyMax = Math.floor(innerRoom - actionsHeight - cardBorder);
-    const bodyLines = bodyEl && actionsEl ? bodyTextLines(bodyEl) : [];
-    const sentenceLines =
-      bodyEl && actionsEl && !command ? sentenceLinesInBody(bodyEl, named.current) : [];
-    let bodyLayout =
-      bodyEl && actionsEl
-        ? planBodyLayout(
-            bodyEl,
-            availableBodyMax,
-            command,
-            command ? targetSpanInBody(bodyEl, shown, valueText.current, false) : null,
-            sentenceLines,
-            bodyLines,
-          )
-        : { bodyMax: null, landingScroll: 0 };
-    if (
-      bodyLayout.bodyMax === null &&
-      bodyEl &&
-      actionsEl &&
-      command &&
-      read &&
-      shown &&
-      shown.scrollHeight <= shown.clientHeight + 1
-    ) {
-      bodyLayout = planBodyLayout(
-        bodyEl,
-        availableBodyMax,
-        true,
-        targetSpanInBody(bodyEl, shown, valueText.current, true),
-        sentenceLines,
-        bodyLines,
-      );
-    }
-    const { bodyMax, landingScroll } = bodyLayout;
-    let says = said;
-    if (words && shown) {
-      // Measured without the purpose's own lines; beside the heading it takes none of its own.
-      const tall = Number.parseFloat(getComputedStyle(words).lineHeight) || 20;
-      const gap = Number.parseFloat(getComputedStyle(words.parentElement ?? words).rowGap) || 0;
-      const own = said === 0 ? 0 : words.getBoundingClientRect().height + gap;
-      const above = shown.getBoundingClientRect().top + (bodyEl?.scrollTop ?? 0) - at.top - own;
-      const cardOverflows = bodyMax === null && naturalHeight > most - head - foot + 1;
-      const fadeLoss = cardOverflows ? BODY_FADE + (edges.maskImage !== "none" ? 20 : 0) : 0;
-      const lines = Math.floor(
-        (most - head - foot - fadeLoss - above - (command ? minCommandBox : 2 * line + 12) - gap) /
-          tall,
-      );
-      says = Math.min(3, Math.max(0, lines));
-    }
+    const { bodyMax, landingScroll, says } = withoutScrollOffset([bodyEl, shown], () => {
+      const bodyLines = bodyEl && actionsEl ? bodyTextLines(bodyEl) : [];
+      const sentenceLines =
+        bodyEl && actionsEl && !command ? sentenceLinesInBody(bodyEl, named.current) : [];
+      let bodyLayout =
+        bodyEl && actionsEl
+          ? planBodyLayout(
+              bodyEl,
+              availableBodyMax,
+              command,
+              command ? targetSpanInBody(bodyEl, shown, valueText.current, false) : null,
+              sentenceLines,
+              bodyLines,
+            )
+          : { bodyMax: null, landingScroll: 0 };
+      if (
+        bodyLayout.bodyMax === null &&
+        bodyEl &&
+        actionsEl &&
+        command &&
+        read &&
+        shown &&
+        shown.scrollHeight <= shown.clientHeight + 1
+      ) {
+        bodyLayout = planBodyLayout(
+          bodyEl,
+          availableBodyMax,
+          true,
+          targetSpanInBody(bodyEl, shown, valueText.current, true),
+          sentenceLines,
+          bodyLines,
+        );
+      }
+      let nextSaid = said;
+      if (words && shown) {
+        // Measured without the purpose's own lines; beside the heading it takes none of its own.
+        const tall = Number.parseFloat(getComputedStyle(words).lineHeight) || 20;
+        const gap = Number.parseFloat(getComputedStyle(words.parentElement ?? words).rowGap) || 0;
+        const own = said === 0 ? 0 : words.getBoundingClientRect().height + gap;
+        const above = shown.getBoundingClientRect().top - at.top - own;
+        const cardOverflows = bodyLayout.bodyMax === null && naturalHeight > most - head - foot + 1;
+        const fadeLoss = cardOverflows ? BODY_FADE + (edges.maskImage !== "none" ? 20 : 0) : 0;
+        const lines = Math.floor(
+          (most -
+            head -
+            foot -
+            fadeLoss -
+            above -
+            (command ? minCommandBox : 2 * line + 12) -
+            gap) /
+            tall,
+        );
+        nextSaid = Math.min(3, Math.max(0, lines));
+      }
+      return {
+        bodyMax: bodyLayout.bodyMax,
+        landingScroll: bodyLayout.landingScroll,
+        says: nextSaid,
+      };
+    });
 
     const frame = scroller.getBoundingClientRect();
     const band = shownIn(scroller);
@@ -1650,8 +1396,132 @@ function useFit(
     // its second line read there, then given up (#3942).
     if (!changed || pass.count > FIT_PASSES) settled.current();
   };
-  // After each change of the card: a line shown or gone, or a step given up, moves what it needs.
-  useLayoutEffect(() => measure.current());
+  const updateEdgeAndSeen = useRef((_recomputeSeen: boolean) => {});
+  updateEdgeAndSeen.current = (recomputeSeen: boolean) => {
+    const element = card.current;
+    const scroller = element ? scrollerOf(element) : null;
+    if (!element || !scroller) return;
+    const band = shownIn(scroller);
+    const { top, bottom, edge } = band;
+    markMoreBelow(element, scroller, edge);
+    if (!recomputeSeen) return;
+    const bodyEl = body.current;
+    const actionsEl = answers.current;
+    const shown = open ? box.current : null;
+    const at = element.getBoundingClientRect();
+    const line = shown
+      ? Number.parseFloat(getComputedStyle(valueText.current ?? shown).lineHeight) || 18
+      : 18;
+    const padY = command ? valuePadY(valueText.current) : 12;
+    const minCommandBox = Math.ceil(3 * line + padY);
+    const bodyMax = fitRef.current.bodyMax;
+    const bodyBox = bodyEl?.getBoundingClientRect();
+    const partBandAt = (by: number) =>
+      bodyEl && bodyBox && bodyMax !== null
+        ? {
+            top: Math.max(
+              top,
+              bodyBox.top -
+                by +
+                bodyEl.clientTop +
+                (command && bodyEl.scrollTop > 1 ? BODY_FADE : 0),
+            ),
+            bottom: Math.min(
+              bottom,
+              bodyBox.top -
+                by +
+                bodyEl.clientTop +
+                bodyEl.clientHeight -
+                (command && bodyEl.scrollTop + bodyEl.clientHeight < bodyEl.scrollHeight - 1
+                  ? BODY_FADE
+                  : 0),
+            ),
+          }
+        : band;
+    const thing = shown?.getBoundingClientRect();
+    const parts = (
+      command
+        ? [shown]
+        : [
+            shown,
+            named.current ?? element.querySelector<HTMLElement>(".approval-title"),
+            element.querySelector<HTMLElement>('[data-testid="own-ask-change"]'),
+          ]
+    ).flatMap((part) => {
+      if (!part) return [];
+      const rect = part === shown && thing ? thing : part.getBoundingClientRect();
+      return rect.height >= 1 ? [{ top: rect.top, bottom: rect.bottom }] : [];
+    });
+    const shows = (by: number) => {
+      const visibleBand = partBandAt(by);
+      return parts.some((part) =>
+        showsIn({ top: part.top - by, bottom: part.bottom - by }, visibleBand, 2 * line + 6),
+      );
+    };
+    const row =
+      actionsEl?.querySelector('[role="toolbar"] > button:not([hidden])') != null
+        ? actionsEl.getBoundingClientRect()
+        : undefined;
+    const reachSpan = command ? minCommandBox : 2 * line + 6;
+    const reach =
+      row !== undefined &&
+      (bodyMax !== null
+        ? bodyBox !== undefined && at.height <= bottom - top + 1
+        : parts.some(
+            (part) =>
+              Math.max(row.bottom, Math.min(part.bottom, part.top + reachSpan)) -
+                Math.min(row.top, part.top) <=
+              bottom - top + 1,
+          ));
+    const opened = element.querySelectorAll(".own-ask-granted").length;
+    const levels = open && !command ? BOX_STEPS : NO_STEPS;
+    const short = !reach && (fitRef.current.tight === levels.at(-1) || opened > 0);
+    const by = !row
+      ? 0
+      : row.bottom > bottom
+        ? row.bottom - bottom
+        : row.top < top
+          ? row.top - top
+          : 0;
+    const next = {
+      shown: shows(0) || short || (read && bodyMax !== null),
+      reachable:
+        short ||
+        (row !== undefined &&
+          row.bottom - row.top <= bottom - top &&
+          ((shows(0) && shows(by)) || (read && bodyMax !== null))),
+      short,
+    };
+    setSeen((was) =>
+      was.shown === next.shown && was.reachable === next.reachable && was.short === next.short
+        ? was
+        : next,
+    );
+  };
+  // Plan layout only when content, Details, wrapping, or a prior layout pass changes — never on
+  // scroll, focus, or answers-wait state updates (#3942).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional layout-only triggers.
+  useLayoutEffect(() => {
+    measure.current();
+  }, [
+    key,
+    appStateKey,
+    command,
+    open,
+    layoutKey,
+    fit.room,
+    fit.tight,
+    fit.bodyMax,
+    fit.landingScroll,
+    said,
+  ]);
+  // Becoming read only re-plans the single short-command fallback where bodyMax was null; elsewhere
+  // it only updates visibility without changing layout or interrupting scroll.
+  useLayoutEffect(() => {
+    if (!read) return;
+    if (command && fitRef.current.bodyMax === null) measure.current();
+    else updateEdgeAndSeen.current(true);
+  }, [read, command]);
   useLayoutEffect(() => {
     const element = card.current;
     const scroller = element ? scrollerOf(element) : null;
@@ -1674,7 +1544,9 @@ function useFit(
       ) {
         userScrolledBody.current = true;
       }
-      measureNow();
+      updateEdgeAndSeen.current(
+        event.target === scroller && fitRef.current.bodyMax === null && !seenRef.current.short,
+      );
     };
     const ends = ["wheel", "pointerdown", "touchstart", "keydown", "resize"] as const;
     for (const kind of ends)
@@ -2060,6 +1932,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     actions,
     `${question.id}\u0000${open}\u0000${change}\u0000${language}`,
     `${question.id}\u0000${open}\u0000${change}\u0000${detailed.suggested}\u0000${detailed.request}\u0000${language}`,
+    `${stackedAt.whole ? 1 : 0}${stackedAt.short ? 1 : 0}:${wide.size}`,
     settledCut,
   );
   const waiting = useAnswersWait(question.id, card, toolbar, fit.shown);
