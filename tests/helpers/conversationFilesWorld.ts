@@ -1,0 +1,255 @@
+/**
+ * A Library, two connected programs and their Note conversations with the conversation-files
+ * switch on (#4392), driven only through the core's public interface, for the model-based test of
+ * the rule that a conversation's folder holds exactly what its program may read now.
+ */
+import { mkdir, readdir, readFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import type { Core } from "../../src/core";
+import type { OwnAiRunner } from "../../src/core/adapters";
+import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
+import { NotFoundError } from "../../src/core/errors";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { agentsAdapter } from "./agents";
+import { createTempDataFolder, startCore } from "./core";
+
+type RunRequest = Parameters<OwnAiRunner["run"]>[0];
+type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
+
+/** What a run saw on disk when it started, and the one file it says it read. */
+export interface RunSeen {
+  readonly conversationKey: string;
+  readonly mindId: string;
+  readonly folder: string;
+  readonly files: ReadonlyMap<string, string>;
+  readonly readRel: string | null;
+}
+
+/** Holds a run at its start until the test lets it go or stops it. */
+export interface RunGate {
+  readonly entered: Promise<RunSeen>;
+  release(): void;
+  /** Withdraws a gate no run took, as when the request was refused. */
+  cancel(): void;
+}
+
+export interface World {
+  core: Core;
+  readonly dataDir: string;
+  readonly conversationsDir: string;
+  readonly stateFile: string;
+  readonly events: NoteTurnEvent[];
+  readonly seen: RunSeen[];
+  /** Pairing ids whose consent requests are declined. */
+  readonly declined: Set<string>;
+  /** The next run waits here instead of finishing at once. */
+  gateNext(): RunGate;
+  /** Picks which mirrored file a run reports reading, from the files it found. */
+  pickRead: (files: readonly string[]) => string | null;
+  restart(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** Every file under `dir`, by POSIX path relative to `root`, with its text. */
+export async function filesUnder(root: string, dir: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const walk = async (at: string) => {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await readdir(at, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    for (const entry of entries) {
+      const path = join(at, entry.name);
+      if (entry.isDirectory()) {
+        await walk(path);
+        continue;
+      }
+      try {
+        out.set(relative(root, path).split(sep).join("/"), await readFile(path, "utf8"));
+      } catch (error) {
+        // The store writes its record through a temporary file it renames at once, and clears a
+        // folder whole while it is read.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  };
+  await walk(dir);
+  return out;
+}
+
+export async function startWorld(
+  reuse?: Pick<World, "dataDir" | "conversationsDir" | "stateFile">,
+): Promise<World> {
+  const dataDir = reuse?.dataDir ?? (await createTempDataFolder());
+  const conversationsDir = reuse?.conversationsDir ?? (await createTempDataFolder());
+  const stateFile = reuse?.stateFile ?? join(dataDir, "conversation-files-dirs.json");
+  const events: NoteTurnEvent[] = [];
+  const seen: RunSeen[] = [];
+  const declined = new Set<string>();
+  const gates: { entered: (seen: RunSeen) => void; released: Promise<void> }[] = [];
+  const folderOf = async (key: string) => {
+    const dir = join(conversationsDir, key);
+    await mkdir(dir, { recursive: true });
+    return dir;
+  };
+  const world: World = {
+    core: undefined as unknown as Core,
+    dataDir,
+    conversationsDir,
+    stateFile,
+    events,
+    seen,
+    declined,
+    pickRead: (files) => files[0] ?? null,
+    gateNext() {
+      let entered: (seen: RunSeen) => void = () => undefined;
+      let release: () => void = () => undefined;
+      const enteredP = new Promise<RunSeen>((resolve) => {
+        entered = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const gate = { entered, released };
+      gates.push(gate);
+      return {
+        entered: enteredP,
+        release,
+        cancel: () => {
+          const at = gates.indexOf(gate);
+          if (at !== -1) gates.splice(at, 1);
+          release();
+        },
+      };
+    },
+    async restart() {
+      await world.core.close();
+      world.core = await launch();
+    },
+    async close() {
+      await world.core.close();
+    },
+  };
+  const runner: OwnAiRunner = {
+    installed: async () => true,
+    status: async () => ({ kind: "ready" }),
+    choosesModes: () => false,
+    folder: folderOf,
+    purge: async () => true,
+    async run(request: RunRequest): Promise<RunEnd> {
+      request.started?.();
+      const key = request.conversation?.key ?? "";
+      const folder = key ? await folderOf(key) : conversationsDir;
+      const files = await filesUnder(folder, folder);
+      const mindId = request.prompt.match(/mindId: ([^)\s]+)\)/)?.[1] ?? "";
+      const copies = [...files.keys()].filter(
+        (rel) => rel.endsWith(".txt") && !rel.endsWith("/INDEX.txt"),
+      );
+      const readRel = world.pickRead(copies.sort());
+      if (readRel) {
+        request.progress?.({
+          kind: "own",
+          id: "model-read",
+          action: { kind: "read", value: readRel, inFolder: true },
+          state: "done",
+        });
+      }
+      const at: RunSeen = { conversationKey: key, mindId, folder, files, readRel };
+      seen.push(at);
+      const gate = gates.shift();
+      if (gate) {
+        gate.entered(at);
+        await Promise.race([
+          gate.released,
+          new Promise<void>((resolve) => {
+            if (request.signal?.aborted) resolve();
+            request.signal?.addEventListener("abort", () => resolve(), { once: true });
+          }),
+        ]);
+      }
+      return { kind: "finished", reply: request.signal?.aborted ? "" : "Done." };
+    },
+  };
+  const launch = async (): Promise<Core> => {
+    const store = createConversationFilesStore({
+      folderOf,
+      conversationsRoot: () => conversationsDir,
+      stateFile,
+    });
+    const core = startCore(dataDir, {
+      agents: await agentsAdapter(dataDir),
+      ownAi: runner,
+      conversationFiles: true,
+      conversationFilesStore: store,
+    });
+    core.on("consent.requested", (request) => {
+      const serviceId = request.flow.service.id;
+      const pairingId = serviceId.startsWith("agent:") ? serviceId.slice("agent:".length) : "";
+      void core.respondToConsent(request.requestId, !declined.has(pairingId));
+    });
+    core.on("agents.noteTurn", (event) => events.push(event));
+    await core.setAgentsEnabled(true);
+    return core;
+  };
+  world.core = await launch();
+  return world;
+}
+
+export async function connectProgram(
+  world: World,
+  client: "claude-code" | "codex",
+  folderIds: string[] = [ALL_SHARED_ID],
+): Promise<string> {
+  const { pairing } = await world.core.connectAgent({
+    name: `Program ${client}`,
+    client,
+    folderIds,
+    propose: true,
+  });
+  return pairing.id;
+}
+
+/** Asks in a Note; a program that can't read it is refused, as the window shows it. */
+export async function askOrRefused(
+  world: World,
+  input: Parameters<Core["askInNote"]>[0],
+): Promise<NoteRequestStart | { kind: "refused" }> {
+  try {
+    return await world.core.askInNote(input);
+  } catch (error) {
+    if (error instanceof NotFoundError && error.wording?.key.startsWith("error.agent.")) {
+      return { kind: "refused" };
+    }
+    throw error;
+  }
+}
+
+/** Resolves with the request's last event once it landed, failed or stopped. */
+export function turnEnd(
+  world: World,
+  start: NoteRequestStart | { kind: "refused" },
+  timeoutMs = 20_000,
+) {
+  if (start.kind !== "started" && start.kind !== "sent") return Promise.resolve(null);
+  const { turnId } = start;
+  const ended = (each: NoteTurnEvent) =>
+    each.turnId === turnId &&
+    (each.state === "landed" || each.state === "failed" || each.state === "stopped");
+  const found = world.events.find(ended);
+  if (found) return Promise.resolve(found);
+  return new Promise<NoteTurnEvent>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      off();
+      reject(new Error(`Request ${turnId} did not end in ${timeoutMs} ms`));
+    }, timeoutMs);
+    const off = world.core.on("agents.noteTurn", (event) => {
+      if (!ended(event)) return;
+      clearTimeout(timer);
+      off();
+      resolve(event);
+    });
+  });
+}

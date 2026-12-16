@@ -11,6 +11,16 @@ import { tableNodeColumnWidths } from "./tableView";
 /** Dispatched on `editor.view.dom` during live table drags so margin marks and comments follow cells. */
 export const TABLE_LAYOUT_EVENT = "incarnamind:table-layout";
 
+/** Style attribute writes inside a table mid-drag; MarginChecks re-measures once the drag commits. */
+export function isLiveTableResizeMutation(record: MutationRecord): boolean {
+  return (
+    record.type === "attributes" &&
+    record.attributeName === "style" &&
+    record.target instanceof Element &&
+    record.target.closest('table[data-table-dragging="true"]') !== null
+  );
+}
+
 export function notifyTableLayout(editor: Editor): void {
   if (!editor.isDestroyed) {
     const EventCtor = editor.view.dom.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
@@ -123,8 +133,9 @@ export function readCurrentColumnWidths(
   tableNode: ProseMirrorNode,
   tableEl: HTMLTableElement,
   scale: number,
+  storedWidths?: number[] | null,
 ): number[] {
-  const stored = tableNodeColumnWidths(tableNode);
+  const stored = storedWidths === undefined ? tableNodeColumnWidths(tableNode) : storedWidths;
   if (stored) return stored;
 
   const map = TableMap.get(tableNode);
@@ -142,14 +153,15 @@ export function readCurrentColumnWidths(
   const rows = tableEl.rows;
   for (let r = 0; r < map.height && widths.some((w) => w === 0); r++) {
     const tr = rows[r];
-    if (!tr) continue;
+    if (!tr || r >= tableNode.childCount) continue;
+    const row = tableNode.child(r);
     let domCellIdx = 0;
     for (let c = 0; c < map.width; c++) {
       const pos = map.map[r * map.width + c];
       if (pos === undefined) continue;
       if (c > 0 && map.map[r * map.width + c - 1] === pos) continue;
       if (r > 0 && map.map[(r - 1) * map.width + c] === pos) continue;
-      const cell = tableNode.nodeAt(pos);
+      const cell = domCellIdx < row.childCount ? row.child(domCellIdx) : null;
       const cellEl = tr.cells[domCellIdx++];
       if (!cell || !cellEl) continue;
       const span = Math.max(1, Number(cell.attrs.colspan) || 1);

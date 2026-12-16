@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { isRecord } from "../../src/core/errors";
 import { identity } from "../../src/main/instanceFiles";
 import { heldByAnotherCopy } from "../../src/main/instanceLock";
+import { notifyAnotherCopyInDev } from "../../src/main/instanceNotice";
 import { failUpdate, prepareUpdate } from "../../src/main/instanceUpdate";
 import { homeEnv } from "../helpers/home";
 
@@ -484,4 +485,51 @@ test("a second start waits for the scheduled failed-install recovery after the o
   expect(await recovery.message("received")).toMatchObject({
     input: { args: ["synthetic-app", "--open=synthetic"] },
   });
+});
+
+// protects=an unpackaged second launch prints one plain terminal line naming the data folder, running owner's PID and start time, and how to quit it without killing the owner, while a packaged second launch stays silent (#822); fails_when=an unpackaged second launch exits silently or omits the owner's PID/start time, or a packaged second launch prints the terminal notice
+test("a second launch prints the running owner's pid and start time when unpackaged and stays silent when packaged", async () => {
+  const folder = await tempFolder();
+  const owner = start(folder);
+  const owned = await owner.message("owner");
+  if (!identity(owned.identity)) throw new Error("The owner did not publish its identity.");
+
+  const devSecond = start(folder, "take-dev");
+  expect(await devSecond.done()).toBe(0);
+  expect(await devSecond.message("forwarded")).toEqual({ kind: "forwarded" });
+  const devStderr = devSecond.errors.join("").trim();
+  expect(devStderr.split("\n")).toHaveLength(1);
+  expect(devStderr).toContain("Another copy of IncarnaMind is already running");
+  expect(devStderr).toContain(folder);
+  expect(devStderr).toContain(`pid ${owned.identity.pid}`);
+  expect(devStderr).toContain(`started ${owned.identity.startedAt}`);
+  expect(devStderr).toContain("Quit it to start this one.");
+  expect(owner.child.exitCode).toBeNull();
+
+  const packagedSecond = start(folder, "take-packaged");
+  expect(await packagedSecond.done()).toBe(0);
+  expect(await packagedSecond.message("forwarded")).toEqual({ kind: "forwarded" });
+  expect(packagedSecond.errors.join("")).toBe("");
+  expect(owner.child.exitCode).toBeNull();
+});
+
+// protects=notifyAnotherCopyInDev still writes a plain line when instance-info.json is missing or corrupt and remains silent when packaged (#822); fails_when=a missing or unreadable instance-info.json throws before exiting or silences the notice
+test("notifyAnotherCopyInDev falls back cleanly when instance-info.json is missing or corrupt", async () => {
+  const folder = await tempFolder();
+  const lines: string[] = [];
+  notifyAnotherCopyInDev(folder, false, undefined, (line) => lines.push(line));
+  expect(lines).toEqual([
+    `Another copy of IncarnaMind is already running with ${folder}. Quit it to start this one.`,
+  ]);
+
+  await writeFile(join(folder, "instance-info.json"), "{broken");
+  lines.length = 0;
+  notifyAnotherCopyInDev(folder, false, undefined, (line) => lines.push(line));
+  expect(lines).toEqual([
+    `Another copy of IncarnaMind is already running with ${folder}. Quit it to start this one.`,
+  ]);
+
+  lines.length = 0;
+  notifyAnotherCopyInDev(folder, true, undefined, (line) => lines.push(line));
+  expect(lines).toEqual([]);
 });

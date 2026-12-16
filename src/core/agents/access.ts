@@ -377,10 +377,11 @@ import {
   MAX_PATH_CHARS,
   NotReachedError,
   StoppedCall,
+  stoppedRunKey,
   text,
   whole,
 } from "./refusals";
-import type { ReplyWritingLandControl } from "./replyWritingTypes";
+import { NEWER_VERSION_WRITE_TOOLS, type ReplyWritingLandControl } from "./replyWritingTypes";
 import {
   parseWorkedCiteInput,
   type ReportCiteInput,
@@ -462,6 +463,12 @@ import {
   type WorkFor,
   workedFrom,
 } from "./workings";
+
+const assertEditableBlocks = (blocks: Y.XmlFragment) => {
+  if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) {
+    throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+  }
+};
 
 // ---------------------------------------------------------------------------
 // The interface
@@ -1840,7 +1847,7 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   libraryLists(reach: AgentReach & { source: LibrarySource }): LibraryLists;
   /** The version of the Library's lists as a Note's own Check counts them, which its marks compare. */
   libraryVersion(mindId: string): string;
-  citing: Pick<Citing, "citeQuote" | "locate">;
+  citing: Pick<Citing, "citeQuote" | "locate"> & Partial<Pick<Citing, "citeUnit">>;
   /** A quote of a file an agent cites by its path (`FileCiting`, #3509). */
   citeFile: FileCiting["cite"];
   /** Whether the Document is a file an agent cited by its path, evidence for what cites it alone. */
@@ -1900,6 +1907,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
   mindBlocks<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
+  /** True when a Mind's stored content came from a newer `CONTENT_SCHEMA_VERSION` (#4392). */
+  mindReadOnly?: (mindId: string) => boolean;
   /** Changes a Mind's Blocks in one Yjs transaction, stored and sent to its open windows. */
   editMind<T>(mindId: string, change: (blocks: Y.XmlFragment) => T): T;
   /**
@@ -2038,8 +2047,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
   resultBound?(pairingId: string): ResultBound;
   /**
-   * The most UTF-8 bytes a Transcript put into a Write notes request takes (#4341); undefined: it
-   * goes when `resultBound` holds it whole.
+   * Exclusive UTF-8 byte limit that a Transcript put into a Write notes request stays strictly
+   * under (#4341); undefined: it goes when `resultBound` holds it whole.
    */
   transcriptPreloadBytes?(pairingId: string): number | undefined;
   /**
@@ -2792,6 +2801,8 @@ export interface Done<T> {
   /** True when a shown result rested on an unknown read set (safe side under a wall, #4050). */
   readsUnknown?: boolean;
   effects?: Effect[];
+  /** True when the Tool returned a structured failure report instead of throwing (#4213). */
+  failed?: true;
   /** The request the call read (`read_request`). */
   requestId?: string;
   /** What its activity line says, when only the call knows (`read_request`: the names it gave). */
@@ -3575,7 +3586,9 @@ export function createAgentAccess(
     clipSummary: (title) => clip(title, SUMMARY_CHARS),
     checkReach: () => checkReach(deps.admit(pairingId)),
     readReach: () => new Set(scopeOf(deps.admit(pairingId), undefined)),
-    canReadPassages: () => !grant || grant.tools.includes("read_passages"),
+    // Write notes is a request the app composes, so the files path gets its Transcript too, as
+    // data with no sentence handles, since that path cites nothing by handle (#4392).
+    canReadPassages: () => !grant || conversationFiles || grant.tools.includes("read_passages"),
     readWhole: async (documentId) => {
       const pairing = deps.admit(pairingId);
       const most = deps.transcriptPreloadBytes?.(pairingId);
@@ -3583,7 +3596,7 @@ export function createAgentAccess(
         pairing,
         new Set(scopeOf(pairing, undefined)),
         documentId,
-        true,
+        !conversationFiles,
         // A read keeps room for its longest `state` line and a `next`, so under `most` itself a
         // Transcript that fits as sent could come back in part: read past it, and its bytes decide.
         most === undefined ? bound : { tokens: Number.POSITIVE_INFINITY, bytes: 2 * most },
@@ -3613,18 +3626,26 @@ export function createAgentAccess(
    * check reached its time limit.
    */
   const stoppedCall = (hears: CallHears | null = null) => {
-    const checkStoppedFor = grant?.kind === "check" ? grant.stoppedFor?.() : null;
+    const unshared = hears?.unshared?.() === true;
+    const checkStoppedFor = unshared || grant?.kind !== "check" ? null : grant.stoppedFor?.();
     return new StoppedCall(
       t(
-        hears?.unshared?.()
-          ? "agents.problem.noLongerShared"
-          : checkStoppedFor === "unshared"
-            ? "agents.problem.checkUnshared"
-            : checkStoppedFor === "time-limit"
-              ? "agents.problem.checkTimedOut"
-              : "agents.problem.stopped",
+        checkStoppedFor === "unshared"
+          ? "agents.problem.checkUnshared"
+          : checkStoppedFor === "time-limit"
+            ? "agents.problem.checkTimedOut"
+            : stoppedRunKey(unshared),
       ),
     );
+  };
+
+  const readOnlyMessage = (error: MindReadOnlyError) =>
+    error.wording ? t(error.wording.key, error.wording.values) : error.message;
+
+  const assertEditableMind = (mindId: string) => {
+    if (deps.mindReadOnly?.(mindId)) {
+      throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+    }
   };
 
   async function call<T>(
@@ -3823,8 +3844,9 @@ export function createAgentAccess(
         ? done.result
         : (fitResult(done.result as object, done.bound) as T);
       const uniqueDocIds = commitDone(done);
+      if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
       record(
-        "done",
+        done.failed ? "failed" : "done",
         {
           count: done.count,
           documentIds: uniqueDocIds,
@@ -3857,14 +3879,11 @@ export function createAgentAccess(
       if (error instanceof StoppedCall) throw error;
       const failedName = failureSummary?.() ?? "";
       const summaryField = failedName ? { summary: clip(failedName, SUMMARY_CHARS) } : {};
-      if (conversationFiles && error instanceof MindReadOnlyError) {
-        const refused = new AgentRefusedError(
-          "failed",
-          error.wording ? t(error.wording.key, error.wording.values) : error.message,
-        );
+      if (error instanceof MindReadOnlyError) {
+        const refused = new AgentRefusedError("failed", readOnlyMessage(error));
         record("failed", {
           problem: "failed",
-          ...((tool === "propose_changes" || tool === "start_writing") && {
+          ...(NEWER_VERSION_WRITE_TOOLS.has(tool) && {
             writeProblem: "newer-version",
           }),
           ...summaryField,
@@ -7012,6 +7031,7 @@ export function createAgentAccess(
             : peeked;
         }
         const allPending = peeked.value.sentences;
+        assertEditableMind(mindId);
         const { pageCap, isWorkbookPage } = pageCapFor(allPending);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
@@ -7360,6 +7380,10 @@ export function createAgentAccess(
             }
           : drawn;
       }
+      if (deps.mindReadOnly?.(mindId)) {
+        rollback();
+        throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
+      }
       draws += 1;
       const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
@@ -7616,6 +7640,7 @@ export function createAgentAccess(
         ]
       : inOrder;
     if (doneInAgain && pendingSentences.length === 0) doneInAgain.done = true;
+    if (pendingSentences.length > 0) assertEditableMind(mind.id);
     const read = (all: boolean) => sentencesNow(pairing, mind.id, all, scopeMindId, runKey);
     const inNote = way === "handed" || lead !== null ? read(true) : null;
     const now = inNote ? resultsNow(inNote) : null;
@@ -9300,7 +9325,7 @@ export function createAgentAccess(
       try {
         return await run(pairing, hears, runScope);
       } catch (error) {
-        if (error instanceof StoppedCall) throw error;
+        if (error instanceof StoppedCall || error instanceof MindReadOnlyError) throw error;
         const refused = error instanceof AgentRefusedError;
         if (!refused) deps.reportError(error);
         const problem = refused ? error.problem : "failed";
@@ -13315,6 +13340,7 @@ export function createAgentAccess(
         };
         const reaches = reachesIn(inScope, deps.liveDocuments());
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
+          assertEditableBlocks(blocks);
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
           const {
             changes,
@@ -13935,9 +13961,7 @@ export function createAgentAccess(
         const reaches = reachesIn(inScope, deps.liveDocuments());
         const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
         const validated = deps.mindBlocks(mind.id, (blocks) => {
-          if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) {
-            throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
-          }
+          assertEditableBlocks(blocks);
           const note = namedNote(blocks, namedWords(admitted, inScope, []), naming);
           const target = advanceReplyWritingTarget({
             blocks,
@@ -14141,6 +14165,7 @@ export function createAgentAccess(
       ];
       return call("check_mind", known ? mindName(known) : "", effects, async (pairing) => {
         const mind = ownNote(pairing, input?.mindId);
+        assertEditableMind(mind.id);
         const { running } = deps.checkRuns;
         const run = checkOf(pairing, mind.id);
         const outcome = await within(run, deps.checkWaitMs ?? CHECK_WAIT_MS);
@@ -14202,6 +14227,7 @@ export function createAgentAccess(
         if (!front || !hears?.checkThisNote)
           throw new AgentRefusedError("invalid", t("agents.check.conversationOnly"));
         const mind = mindInScope(pairing, front.mindId);
+        assertEditableMind(mind.id);
         const signal =
           requestSignal && hears.signal
             ? AbortSignal.any([requestSignal, hears.signal])
@@ -14275,6 +14301,7 @@ export function createAgentAccess(
         async (pairing, hears) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          assertEditableMind(mind.id);
           const askedCheckHolds = deps.askedChecks.holds(pairing.id, mind.id);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
@@ -14705,6 +14732,7 @@ export function createAgentAccess(
         async (pairing, hears, reportRunKey) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          assertEditableMind(mind.id);
           const task = text(input?.task, "task", 200);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
@@ -14778,6 +14806,10 @@ export function createAgentAccess(
                   passagesCovering: deps.passagesCovering,
                   passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
                   citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
+                  ...(deps.citing.citeUnit && {
+                    citeUnit: (passageId, quote, page, at) =>
+                      deps.citing.citeUnit?.(passageId, quote, page, at) ?? null,
+                  }),
                   outcomes: resolvedCites,
                 })
               : null;
@@ -14814,9 +14846,9 @@ export function createAgentAccess(
             resolvedCites.set(token, outcome);
             return outcome;
           };
-          const citationOfToken = (given: unknown): Citation | null => {
+          const citationsOfToken = (given: unknown): readonly Citation[] | null => {
             const outcome = resolveReportCite(parseWorkedCiteInput(given));
-            return outcome.kind === "found" ? outcome.citation : null;
+            return outcome.kind === "found" ? (outcome.citations ?? [outcome.citation]) : null;
           };
           const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)
             ? input.rows
@@ -14831,7 +14863,7 @@ export function createAgentAccess(
               resolveReportResultCites(each, resolveReportCite);
             const change = givenChange(each.change);
             const working = isRecord(each.working)
-              ? workedFrom(each.working, citationOfToken, cited)
+              ? workedFrom(each.working, citationsOfToken, cited)
               : undefined;
             const run = working
               ? working.ok
@@ -14960,9 +14992,11 @@ export function createAgentAccess(
           }
           const reportDocIds = [
             ...[...resolvedCites.values()].flatMap((each) =>
-              each.kind === "found" || each.kind === "unsure-word" || each.kind === "no-text"
-                ? [each.citation.documentId]
-                : [],
+              each.kind === "found"
+                ? (each.citations ?? [each.citation]).map((citation) => citation.documentId)
+                : each.kind === "unsure-word" || each.kind === "no-text"
+                  ? [each.citation.documentId]
+                  : [],
             ),
             ...worked,
           ];
@@ -15464,6 +15498,7 @@ export function createAgentAccess(
           // this report into a refusal or count toward the repeat rule (#3961).
           let more: Awaited<ReturnType<typeof drawShared>> | null = null;
           let drawError: string | null = null;
+          let drawReadOnly = false;
           if (share && task === heldTasks.get(mind.id) && (!isConversation || !asksFirst)) {
             if (isConversation && (again || changedCites.length > 0 || unknownCites.length > 0)) {
               const shareEntry = share.tasks.get(task);
@@ -15524,7 +15559,10 @@ export function createAgentAccess(
               );
             } catch (error) {
               if (error instanceof StoppedCall) throw error;
-              if (error instanceof AgentRefusedError) {
+              if (error instanceof MindReadOnlyError) {
+                drawError = readOnlyMessage(error);
+                drawReadOnly = true;
+              } else if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
                 deps.reportError(error);
@@ -15560,7 +15598,10 @@ export function createAgentAccess(
               );
             } catch (error) {
               if (error instanceof StoppedCall) throw error;
-              if (error instanceof AgentRefusedError) {
+              if (error instanceof MindReadOnlyError) {
+                drawError = readOnlyMessage(error);
+                drawReadOnly = true;
+              } else if (error instanceof AgentRefusedError) {
                 drawError = error.message;
               } else {
                 deps.reportError(error);
@@ -15600,10 +15641,11 @@ export function createAgentAccess(
           const checkEnds = isConversation
             ? !asksFirst && ended
             : !again && changed.length === 0 && explainIn === null && ended;
+          const checkStopsReadOnly = drawReadOnly;
           let finalizedUnkept = 0;
-          if (checkEnds) {
+          if (checkEnds || checkStopsReadOnly) {
             const unkept =
-              grant?.kind === "check"
+              checkStopsReadOnly || grant?.kind === "check"
                 ? 0
                 : (deps.finalizeUnkept?.(mind.id, share, reportRunKey) ?? 0);
             finalizedUnkept = unkept;
@@ -15692,7 +15734,11 @@ export function createAgentAccess(
           const reportDisclosed = [...changedDocIds, ...(next || shown ? checkNotReadIds : [])];
           return {
             result,
-            rules: { mindId: mind.id, sent: given, ...(checkEnds && { ended: true }) },
+            rules: {
+              mindId: mind.id,
+              sent: given,
+              ...((checkEnds || checkStopsReadOnly) && { ended: true }),
+            },
             count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([
@@ -15711,6 +15757,7 @@ export function createAgentAccess(
                 ...(more?.ok ? (more.value.tooLongVerdicts ?? []) : []),
               ],
               finished: grant?.kind !== "check" && checkEnds,
+              ...(grant?.kind !== "check" && checkStopsReadOnly && { stopped: true as const }),
               unkept: finalizedUnkept,
             },
             usageMeta: { mindId: mind.id, askedCheckHolds },
@@ -15757,7 +15804,7 @@ export function createAgentAccess(
           };
         }).result;
       };
-      return call("run_analysis", title, effects, async (pairing) => {
+      return call("run_analysis", title, effects, async (pairing, hears) => {
         if (runId !== "") {
           const offset = whole(input?.offset, "offset", 0, Number.MAX_SAFE_INTEGER, 0);
           const stored = workOut.reportOf(runId, pairing.id, reachOf(pairing));
@@ -15775,11 +15822,17 @@ export function createAgentAccess(
           throw new AgentRefusedError("no-folders", t("agents.problem.no-folders"));
         }
         const given = isRecord(input) ? input : {};
+        const runSignal =
+          signal && hears?.signal
+            ? AbortSignal.any([signal, hears.signal])
+            : (signal ?? hears?.signal ?? new AbortController().signal);
         const done = await workOut.analyse(
           given,
           workFor(pairing),
-          signal ?? new AbortController().signal,
+          runSignal,
+          hears?.analysisPhase,
         );
+        if (hears?.stopped()) throw stoppedCall(hears);
         // Worked out from what it read: none of it is given once the agent no longer reaches that.
         stillReaching(done.documentIds);
         const analysisReadMeta = {

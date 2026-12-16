@@ -1,4 +1,5 @@
 export const messages = {
+  "noteColumn.analysis.stillStarting": "Python is still starting",
   "noteColumn.changed.one": "Changed 1 paragraph",
   "noteColumn.changed.other": "Changed {count} paragraphs",
   "noteColumn.citation": "Citation {number}",

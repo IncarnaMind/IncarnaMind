@@ -72,6 +72,27 @@ describe("the smoke specs a pull request runs", () => {
     });
   });
 
+  test("a single long spec file over one shard budget gets one shard, never an empty second shard", () => {
+    expect(planFor(["e2e/noteQuestions.spec.ts"])).toEqual({
+      specs: ["e2e/noteQuestions.spec.ts"],
+      count: 1,
+    });
+    expect(shardOf(["e2e/noteQuestions.spec.ts"], 1, 1)).toEqual(["e2e/noteQuestions.spec.ts"]);
+  });
+
+  test("two spec files where one is over a shard budget get two non-empty shards", () => {
+    const planned = planFor(["e2e/noteQuestions.spec.ts", "e2e/tabNames.spec.ts"]);
+    expect(planned).toEqual({
+      specs: ["e2e/noteQuestions.spec.ts", "e2e/tabNames.spec.ts"],
+      count: 2,
+    });
+    const first = shardOf(planned.specs, 1, planned.count);
+    const second = shardOf(planned.specs, 2, planned.count);
+    expect(first.length).toBeGreaterThan(0);
+    expect(second.length).toBeGreaterThan(0);
+    expect([...first, ...second].sort()).toEqual(planned.specs);
+  });
+
   test("the nightly run and a release run every spec in ten shards", () => {
     const { specs, count } = planFor("all");
     expect(specs.sort()).toEqual([...EVERY_SPEC].sort());
@@ -80,11 +101,17 @@ describe("the smoke specs a pull request runs", () => {
 });
 
 describe("the shards", () => {
-  test("every spec runs in exactly one of ten shards", () => {
-    const dealt = Array.from({ length: 10 }, (_, index) =>
-      shardOf(EVERY_SPEC, index + 1, 10),
-    ).flat();
-    expect(dealt.sort()).toEqual([...EVERY_SPEC].sort());
+  test("every spec runs in exactly one of ten non-empty shards", () => {
+    const perShard = Array.from({ length: 10 }, (_, index) => shardOf(EVERY_SPEC, index + 1, 10));
+    for (const items of perShard) expect(items.length).toBeGreaterThan(0);
+    expect(perShard.flat().sort()).toEqual([...EVERY_SPEC].sort());
+  });
+
+  test("fewer heavy files than shards still leaves no shard empty", () => {
+    const specs = ["e2e/noteQuestions.spec.ts", "e2e/tabNames.spec.ts", "e2e/titleBar.spec.ts"];
+    const perShard = [1, 2, 3].map((n) => shardOf(specs, n, 3));
+    for (const items of perShard) expect(items.length).toBeGreaterThan(0);
+    expect(perShard.flat().sort()).toEqual([...specs].sort());
   });
 
   test("a pull request's specs go only to its shards", () => {

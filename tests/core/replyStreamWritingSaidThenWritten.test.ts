@@ -250,6 +250,43 @@ describe("Same sentence said before start_writing and then written (#4392 box 6)
         expectedReply: "The harbour is open.",
         expectedNoteBlocks: ["Opening line.", "The harbour is open all winter."],
       },
+      {
+        name: "12. joined reply with closing words after streamed writing keeps closing words in reply (EN)",
+        preSaid: [{ text: "Checked the harbour log." }],
+        writingSaid: [{ text: "## Findings\n\nFerries carried 212,000 passengers." }],
+        finalReply:
+          "Checked the harbour log.\n\n## Findings\n\nFerries carried 212,000 passengers.\n\nLet me know if you want a breakdown by month.",
+        expectedReply: "Checked the harbour log.\n\nLet me know if you want a breakdown by month.",
+        expectedNoteBlocks: ["Opening line.", "Findings", "Ferries carried 212,000 passengers."],
+      },
+      {
+        name: "13. joined reply with closing words after streamed writing keeps closing words in reply (zh-CN without spaces)",
+        preSaid: [{ text: "已查看港口日志。" }],
+        writingSaid: [{ text: "## 调查结果\n\n渡轮运送了21.2万名乘客。" }],
+        finalReply:
+          "已查看港口日志。\n\n## 调查结果\n\n渡轮运送了21.2万名乘客。\n\n如需按月细分请告诉我。",
+        expectedReply: "已查看港口日志。\n\n如需按月细分请告诉我。",
+        expectedNoteBlocks: ["Opening line.", "调查结果", "渡轮运送了21.2万名乘客。"],
+      },
+      {
+        name: "14. nothing streamed after start_writing, last-part reply begins with sentence just said (EN)",
+        preSaid: [{ text: "The harbour is open all winter." }],
+        writingSaid: [],
+        finalReply: "The harbour is open all winter. Ferries run every hour.",
+        expectedReply: "The harbour is open all winter.",
+        expectedNoteBlocks: [
+          "Opening line.",
+          "The harbour is open all winter. Ferries run every hour.",
+        ],
+      },
+      {
+        name: "15. nothing streamed after start_writing, last-part reply begins with sentence just said (zh-CN without spaces)",
+        preSaid: [{ text: "港口整个冬季开放。" }],
+        writingSaid: [],
+        finalReply: "港口整个冬季开放。渡轮每小时一班。",
+        expectedReply: "港口整个冬季开放。",
+        expectedNoteBlocks: ["Opening line.", "港口整个冬季开放。渡轮每小时一班。"],
+      },
     ];
 
     let activeCase = cases[0];
