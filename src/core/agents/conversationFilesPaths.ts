@@ -217,24 +217,88 @@ export function lookupHistoricalBinding(
 
 const UNSAFE_BINDING_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-/** Parses the optional `bindings` map from a persisted manifest JSON object (#4392). */
-export function parseManifestBindings(
-  raw: unknown,
-): Record<string, ConversationFilePathBinding> | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const parsed: Record<string, ConversationFilePathBinding> = {};
-  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
-    if (UNSAFE_BINDING_KEYS.has(key) || !val || typeof val !== "object" || Array.isArray(val)) {
-      continue;
-    }
-    const r = val as Record<string, unknown>;
+const isPlainRecord = (val: unknown): val is Record<string, unknown> =>
+  val !== null && typeof val === "object" && !Array.isArray(val);
+
+/**
+ * Splits a persisted manifest's `bindings` field into valid v1 bindings and any unrecognized
+ * entries or top-level shape from another version so nothing unknown is silently dropped (#4392).
+ */
+export function splitManifestBindings(raw: unknown): {
+  readonly bindings?: Record<string, ConversationFilePathBinding>;
+  readonly unrecognizedBindings?: unknown;
+} {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return { unrecognizedBindings: raw };
+  const valid: Record<string, ConversationFilePathBinding> = {};
+  const unknown: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (UNSAFE_BINDING_KEYS.has(key)) continue;
     if (
-      typeof r.documentId === "string" &&
-      typeof r.name === "string" &&
-      typeof r.contentHash === "string"
+      isPlainRecord(val) &&
+      typeof val.documentId === "string" &&
+      typeof val.name === "string" &&
+      typeof val.contentHash === "string"
     ) {
-      parsed[key] = { documentId: r.documentId, name: r.name, contentHash: r.contentHash };
+      valid[key] = { documentId: val.documentId, name: val.name, contentHash: val.contentHash };
+    } else if (val !== undefined) {
+      unknown[key] = val;
     }
   }
-  return Object.keys(parsed).length > 0 ? parsed : undefined;
+  return {
+    ...(Object.keys(valid).length > 0 && { bindings: valid }),
+    ...(Object.keys(unknown).length > 0 && { unrecognizedBindings: unknown }),
+  };
+}
+
+/**
+ * Builds the `bindings` and `reservedPaths` target fields from a parsed manifest (#4392): when
+ * unrecognized `bindings` are present, reserves both their keys and all existing mirrored file
+ * paths so no new Document can silently reuse an earlier Document's path.
+ */
+export function targetBindingsOf(manifest: {
+  readonly bindings?: Readonly<Record<string, ConversationFilePathBinding>>;
+  readonly unrecognizedBindings?: unknown;
+  readonly files: Readonly<Record<string, unknown>>;
+}): {
+  readonly bindings?: Readonly<Record<string, ConversationFilePathBinding>>;
+  readonly reservedPaths?: readonly string[];
+} {
+  if (manifest.unrecognizedBindings === undefined) {
+    return manifest.bindings ? { bindings: manifest.bindings } : {};
+  }
+  const reserved = new Set<string>();
+  if (isPlainRecord(manifest.unrecognizedBindings)) {
+    for (const key of Object.keys(manifest.unrecognizedBindings)) reserved.add(key);
+  }
+  for (const rel of Object.keys(manifest.files)) reserved.add(rel);
+  return {
+    ...(manifest.bindings && { bindings: manifest.bindings }),
+    ...(reserved.size > 0 && { reservedPaths: [...reserved] }),
+  };
+}
+
+/**
+ * Combines prior and next `bindings` for manifest serialization (#4392): preserves unrecognized
+ * non-object shapes verbatim, preserves unrecognized keyed entries alongside updated v1 bindings,
+ * and keeps prior `bindings` untouched when `next` is omitted (e.g. direct `store.sync` calls).
+ */
+export function resolveSerializedBindings(
+  prev:
+    | {
+        readonly bindings?: Readonly<Record<string, ConversationFilePathBinding>>;
+        readonly unrecognizedBindings?: unknown;
+      }
+    | null
+    | undefined,
+  next: Readonly<Record<string, ConversationFilePathBinding>> | undefined,
+): unknown {
+  const prevUnknown = prev?.unrecognizedBindings;
+  if (prevUnknown !== undefined && !isPlainRecord(prevUnknown)) return prevUnknown;
+  const active = next !== undefined ? next : prev?.bindings;
+  const hasActive = active !== undefined && Object.keys(active).length > 0;
+  if (isPlainRecord(prevUnknown)) {
+    return hasActive ? { ...prevUnknown, ...active } : { ...prevUnknown };
+  }
+  return hasActive ? { ...active } : undefined;
 }

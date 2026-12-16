@@ -26,6 +26,8 @@ export interface ConversationFilesTarget {
   readonly conversationDir: string;
   readonly realConversationDir: string;
   readonly bindings?: Readonly<Record<string, ConversationFilePathBinding>>;
+  /** Paths reserved by unrecognized manifest bindings so no new Document reuses them (#4392). */
+  readonly reservedPaths?: readonly string[];
 }
 
 /** Options for idle and total-size eviction of mirrored conversation files (#4392). */

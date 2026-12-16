@@ -102,3 +102,14 @@ export function unknownFieldsOf(
   }
   return extra;
 }
+
+export function toSafeSegments(relPath: string): string[] {
+  const parts = relPath.split("/").filter((each) => each !== "");
+  if (
+    parts.length === 0 ||
+    parts.some((each) => each === "." || each === ".." || each.includes("\\"))
+  ) {
+    throw new Error(`Unsafe mirrored file path: ${relPath}`);
+  }
+  return parts;
+}

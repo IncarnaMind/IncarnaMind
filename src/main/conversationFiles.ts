@@ -19,6 +19,7 @@ import {
   readManifestStatus,
   removeMirroredFolder,
   syncFilesSliced,
+  targetBindingsOf,
   verifySyncConversationDir,
 } from "./conversationFilesDirs";
 import {
@@ -120,7 +121,7 @@ export function createConversationFilesStore(
         libraryDir,
         conversationDir: folder,
         realConversationDir,
-        ...(read.kind === "ok" && read.manifest.bindings && { bindings: read.manifest.bindings }),
+        ...(read.kind === "ok" && targetBindingsOf(read.manifest)),
       };
     },
 
@@ -243,10 +244,7 @@ export function createConversationFilesStore(
             {
               folder,
               libraryDir,
-              fileCount: Math.max(
-                Object.keys(nextFiles).length,
-                bindings ? Object.keys(bindings).length : 0,
-              ),
+              fileCount: finalized.fileCount,
               totalBytes: finalized.totalBytes,
               lastUsedAt: usedAt,
             },

@@ -155,8 +155,16 @@ const NUMBERED_TXT_SUFFIX = /^(.*?)((?: \(\d+\))?\.txt)$/i;
 export function reservePreviousDocumentPaths(
   previousBindings: Readonly<Record<string, ConversationFilePathBinding>> | undefined,
   takenIn: (dir: string) => Set<string>,
+  reservedPaths?: readonly string[],
 ): ReadonlyMap<string, readonly { readonly dirKey: string; readonly fileName: string }[]> {
   const byDoc = new Map<string, { readonly dirKey: string; readonly fileName: string }[]>();
+  if (reservedPaths) {
+    for (const relPath of reservedPaths) {
+      const slash = relPath.lastIndexOf("/");
+      if (slash <= 0 || slash >= relPath.length - 1) continue;
+      takenIn(relPath.slice(0, slash)).add(foldFileKey(relPath.slice(slash + 1)));
+    }
+  }
   if (!previousBindings) return byDoc;
   for (const [relPath, binding] of Object.entries(previousBindings)) {
     const slash = relPath.lastIndexOf("/");

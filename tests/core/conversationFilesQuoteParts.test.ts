@@ -1165,6 +1165,86 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       "Finance/Addendum.txt": { documentId: "doc-c", contentHash: "hash-c" },
     });
 
+    // Unrecognized bindings shapes (keyed future entry shape AND non-object future shape) are kept
+    // untouched on disk AND reserve earlier paths so a same-name Document cannot reuse an earlier
+    // path or silently resolve an earlier quote to the wrong Document.
+    for (const [convKey, rawFutureBindings] of [
+      ["conv-future-map", { "Finance/Report.txt": { docId: "doc-old", version: 2 } }],
+      ["conv-future-arr", ["v2-opaque-bindings"]],
+    ] as const) {
+      docs = [
+        {
+          id: "doc-old",
+          name: "Report",
+          kind: "pdf" as const,
+          folderId: "f1",
+          contentHash: "hash-old",
+          updatedAt: "2026-12-15T00:00:00.000Z",
+          status: "ready" as const,
+          fileStatus: "available" as const,
+          failureReason: null,
+        },
+      ];
+      textsByDoc.set("doc-old", "Old Report revenue was 100.");
+      await sync.prepare(convKey, "p1", "m1");
+
+      // Simulate a manifest written by a newer version with an unrecognized `bindings` shape.
+      const futureManifestPath = join(convDir, convKey, MANIFEST_FILE);
+      const beforeFuture = JSON.parse(await readFile(futureManifestPath, "utf8")) as Record<
+        string,
+        unknown
+      >;
+      await writeFile(
+        futureManifestPath,
+        JSON.stringify({ ...beforeFuture, bindings: rawFutureBindings }),
+        "utf8",
+      );
+
+      // Restart (forget in-memory plan), delete doc-old, add same-name doc-new in Finance/.
+      sync.forgetPlan(convKey);
+      docs = [
+        {
+          id: "doc-new",
+          name: "Report",
+          kind: "pdf" as const,
+          folderId: "f1",
+          contentHash: "hash-new",
+          updatedAt: "2026-12-15T00:03:00.000Z",
+          status: "ready" as const,
+          fileStatus: "available" as const,
+          failureReason: null,
+        },
+      ];
+      textsByDoc.set("doc-new", "New Report revenue was 250.");
+      await sync.prepare(convKey, "p1", "m1");
+
+      // Same-name doc-new must NOT take Finance/Report.txt (reserved by the unrecognized bindings).
+      expect(sync.lookup(convKey, "library/Finance/Report (2).txt")).toMatchObject({
+        kind: "document",
+        documentId: "doc-new",
+      });
+      // Quoting the old path must NOT resolve to doc-new.
+      expect(
+        resolveFor(convKey, "library/Finance/Report.txt", "New Report revenue was 250."),
+      ).toEqual({
+        kind: "not-found",
+      });
+      // Unrecognized bindings value survives rewrite untouched (and no internal key leaks to JSON).
+      const afterFuture = JSON.parse(await readFile(futureManifestPath, "utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(afterFuture.unrecognizedBindings).toBeUndefined();
+      if (Array.isArray(rawFutureBindings)) {
+        expect(afterFuture.bindings).toEqual(rawFutureBindings);
+      } else {
+        expect(afterFuture.bindings).toMatchObject({
+          "Finance/Report.txt": { docId: "doc-old", version: 2 },
+          "Finance/Report (2).txt": { documentId: "doc-new", contentHash: "hash-new" },
+        });
+      }
+    }
+
     // Tool schema file-quote entry keeps strictly { file, quote } with no extra fields.
     const valid = reportCheckInputSchemaWithFiles.safeParse({
       mindId: "m1",

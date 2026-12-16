@@ -7,7 +7,10 @@ import {
   CONVERSATION_LIBRARY_DIR,
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../core/agents/conversationFilesFormat";
-import { parseManifestBindings } from "../core/agents/conversationFilesPaths";
+import {
+  resolveSerializedBindings,
+  splitManifestBindings,
+} from "../core/agents/conversationFilesPaths";
 import { UNSAFE_OBJECT_KEYS, unknownFieldsOf } from "./conversationFilesStateFormat";
 
 export {
@@ -17,6 +20,7 @@ export {
   runBatchedAll,
 } from "./conversationFilesDirs";
 export { pruneUnexpected } from "./conversationFilesPrune";
+export { toSafeSegments } from "./conversationFilesStateFormat";
 
 export const MANIFEST_FILE = ".incarnamind-library-manifest.json";
 export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
@@ -52,6 +56,7 @@ const KNOWN_MANIFEST_KEYS = new Set([
   "index",
   "files",
   "bindings",
+  "unrecognizedBindings",
 ]);
 
 export interface ManifestData {
@@ -61,16 +66,24 @@ export interface ManifestData {
   index?: ManifestEntry;
   files: Record<string, ManifestEntry>;
   bindings?: Record<string, ConversationFilePathBinding>;
+  unrecognizedBindings?: unknown;
   [key: string]: unknown;
 }
 
-/** Preserves unknown top-level fields from `prev` (e.g. another build's fields) when rewriting a manifest. */
+/** Preserves unknown top-level fields and unrecognized `bindings` from `prev` when rewriting a manifest. */
 export function mergeManifest(
   prev: ManifestData | null | undefined,
   next: ManifestData,
 ): ManifestData {
-  if (!prev) return next;
-  return { ...unknownFieldsOf(prev, KNOWN_MANIFEST_KEYS), ...next };
+  const { unrecognizedBindings: _drop, bindings: nextBindings, ...restNext } = next;
+  const serializedBindings = resolveSerializedBindings(prev, nextBindings);
+  return {
+    ...(prev ? unknownFieldsOf(prev, KNOWN_MANIFEST_KEYS) : undefined),
+    ...restNext,
+    ...(serializedBindings !== undefined && {
+      bindings: serializedBindings as Record<string, ConversationFilePathBinding>,
+    }),
+  };
 }
 
 export const isSafeSingleSegment = (value: string): boolean =>
@@ -154,7 +167,7 @@ export function parseManifest(raw: string): ManifestData | null {
       if (entry) files[key] = entry;
     }
     const index = parseEntry(obj.index);
-    const bindings = parseManifestBindings(obj.bindings);
+    const split = splitManifestBindings(obj.bindings);
     const conversationKey =
       typeof obj.conversationKey === "string" && obj.conversationKey !== ""
         ? obj.conversationKey
@@ -166,22 +179,11 @@ export function parseManifest(raw: string): ManifestData | null {
       ...(conversationKey && { conversationKey }),
       ...(index && { index }),
       files,
-      ...(bindings && { bindings }),
+      ...split,
     };
   } catch {
     return null;
   }
-}
-
-export function toSafeSegments(relPath: string): string[] {
-  const parts = relPath.split("/").filter((each) => each !== "");
-  if (
-    parts.length === 0 ||
-    parts.some((each) => each === "." || each === ".." || each.includes("\\"))
-  ) {
-    throw new Error(`Unsafe mirrored file path: ${relPath}`);
-  }
-  return parts;
 }
 
 export async function ensureOwnerDir(dir: string, ensured: Set<string>): Promise<void> {

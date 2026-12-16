@@ -80,6 +80,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     }
   >();
   const bindingsByConv = new Map<string, ConversationBindingsMap>();
+  const reservedByConv = new Map<string, Set<string>>();
   const generations = new Map<string, number>();
   const inFlight = new Set<string>();
 
@@ -104,6 +105,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     bump(conversationId);
     plans.delete(conversationId);
     bindingsByConv.delete(conversationId);
+    reservedByConv.delete(conversationId);
     try {
       await deps.store.clear(conversationId);
     } catch (error) {
@@ -182,6 +184,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         target?.bindings,
       );
       const previousBindings = bindingsToRecord(mergedBindings);
+      const mergedReserved = new Set<string>(reservedByConv.get(conversationId) ?? []);
+      for (const path of target?.reservedPaths ?? []) mergedReserved.add(path);
+      const reservedPaths = mergedReserved.size > 0 ? [...mergedReserved] : undefined;
 
       let plannedDir = libraryDir;
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -203,6 +208,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           notSharedCount: reach.notSharedCount,
           nothingShared: reach.nothingShared,
           previousBindings,
+          ...(reservedPaths && { reservedPaths }),
         });
         await maybeYield();
         if (abandoned()) return null;
@@ -231,6 +237,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           );
         }
         bindingsByConv.set(conversationId, nextBindingsMap);
+        if (mergedReserved.size > 0) reservedByConv.set(conversationId, mergedReserved);
         plans.set(conversationId, {
           plan,
           libraryDir: actualDir,
@@ -278,6 +285,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     forgetPlan(conversationId: string): void {
       plans.delete(conversationId);
       bindingsByConv.delete(conversationId);
+      reservedByConv.delete(conversationId);
     },
 
     inFlightIds(): ReadonlySet<string> {
@@ -288,6 +296,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       bump(conversationId);
       plans.delete(conversationId);
       bindingsByConv.delete(conversationId);
+      reservedByConv.delete(conversationId);
       return deps.store.clear(conversationId);
     },
 
@@ -296,6 +305,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         bump(id);
         plans.delete(id);
         bindingsByConv.delete(id);
+        reservedByConv.delete(id);
       }
       return clearManySettled(conversationIds, (id) => deps.store.clear(id));
     },
@@ -304,6 +314,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       for (const id of [...plans.keys(), ...generations.keys()]) bump(id);
       plans.clear();
       bindingsByConv.clear();
+      reservedByConv.clear();
       return deps.store.clearAll();
     },
   };

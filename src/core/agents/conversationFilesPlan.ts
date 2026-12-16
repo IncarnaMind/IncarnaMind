@@ -107,6 +107,8 @@ export function planConversationFiles(input: {
   readonly nothingShared: boolean;
   /** Earlier relPath -> Document bindings for this conversation so no other Document steals a path (#4392). */
   readonly previousBindings?: Readonly<Record<string, ConversationFilePathBinding>>;
+  /** Extra paths reserved by unrecognized manifest bindings so no new Document takes them (#4392). */
+  readonly reservedPaths?: readonly string[];
 }): ConversationFilePlan {
   const libraryDir = input.libraryDir ?? CONVERSATION_LIBRARY_DIR;
   const maxRelPathChars = Math.max(24, input.maxRelPathChars ?? DEFAULT_MAX_REL_PATH_CHARS);
@@ -180,7 +182,11 @@ export function planConversationFiles(input: {
   };
   register(indexRel, { kind: "index", fullRelPath: indexRel });
 
-  const priorByDoc = reservePreviousDocumentPaths(input.previousBindings, takenIn);
+  const priorByDoc = reservePreviousDocumentPaths(
+    input.previousBindings,
+    takenIn,
+    input.reservedPaths,
+  );
   const reclaimedInDir = new Map<string, Set<string>>();
   const reclaimedSet = (dir: string) => {
     const key = foldFileKey(dir);
