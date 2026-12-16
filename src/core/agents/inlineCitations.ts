@@ -18,11 +18,12 @@
  * literal.
  */
 
-import { fencedCodeRanges } from "../answers/markdown";
+import { markdownBlockRanges } from "../answers/markdown";
 import {
   codeSpanContent,
   endOfCodeSpan,
   type InlineScanOptions,
+  inlineLimitAt,
   isEscaped,
   stripRemovedTag,
   trimIncompleteTail,
@@ -211,6 +212,7 @@ function matchInlineTag(
   while (i < source.length) {
     const ch = source[i];
     if (ch === "\n") {
+      if (allowEscapedClose) return null;
       const stop = i > at && source[i - 1] === "\r" ? i - 1 : i;
       return { tag: { kind: "malformed", raw: source.slice(at, stop) }, end: stop };
     }
@@ -221,6 +223,7 @@ function matchInlineTag(
         (source.startsWith("[cite:", i) ||
           (source.startsWith("[:", i) && SHORT_HANDLE_LOOKALIKE.test(source.slice(i + 2, i + 16))))
       ) {
+        if (allowEscapedClose) return null;
         const raw = source.slice(at, i).trimEnd();
         return { tag: { kind: "malformed", raw }, end: i };
       }
@@ -235,12 +238,14 @@ function matchInlineTag(
     i++;
   }
   if (end === -1) {
+    if (allowEscapedClose) return null;
     return { tag: { kind: "malformed", raw: source.slice(at) }, end: source.length };
   }
 
   const innerEnd = allowEscapedClose && isEscaped(source, end - 1) ? end - 2 : end - 1;
   let inner = source.slice(innerStart, innerEnd);
-  if (!includeMinted && MINTED_TOKEN_INNER.test(inner)) return null;
+  const isMinted = MINTED_TOKEN_INNER.test(inner);
+  if (!includeMinted && isMinted) return null;
 
   // When a quote itself contains an unescaped bare `]` (e.g. `Step 1] open gate.`), extend to an
   // unescaped closing `]` on the same line only if nothing after `end` crosses a sentence break,
@@ -250,6 +255,7 @@ function matchInlineTag(
     /[.!?。！？]$/.test(inner.trimEnd()) &&
     (afterClose === "." || afterClose === "。" || afterClose === " " || afterClose === "\t");
   if (
+    !allowEscapedClose &&
     !looksCompleteBeforeProse &&
     lineUnclosedBrackets === 0 &&
     !SENTENCE_REF_INNER.test(inner) &&
@@ -309,6 +315,7 @@ function matchInlineTag(
       };
     }
   }
+  if (allowEscapedClose && !isMinted) return null;
   return { tag: { kind: "malformed", raw }, end };
 }
 
@@ -368,6 +375,7 @@ function matchShortInlineTag(
   while (i < limit) {
     const ch = source[i];
     if (ch === "\n") {
+      if (allowEscapedClose) return null;
       const stop = i > at && source[i - 1] === "\r" ? i - 1 : i;
       const inner = source.slice(innerStart, stop);
       return SHORT_UNCLOSED_LOOKALIKE.test(inner)
@@ -379,6 +387,7 @@ function matchShortInlineTag(
       !isEscaped(source, i) &&
       (source.startsWith("[cite:", i) || source.startsWith("[:", i))
     ) {
+      if (allowEscapedClose) return null;
       const raw = source.slice(at, i).trimEnd();
       const inner = raw.slice(2);
       return SHORT_UNCLOSED_LOOKALIKE.test(inner)
@@ -392,6 +401,7 @@ function matchShortInlineTag(
     i++;
   }
   if (end === -1) {
+    if (allowEscapedClose) return null;
     const inner = source.slice(innerStart, limit);
     return SHORT_UNCLOSED_LOOKALIKE.test(inner)
       ? { tag: { kind: "malformed", raw: source.slice(at, limit) }, end: limit }
@@ -419,7 +429,7 @@ function matchShortInlineTag(
   if (list) {
     return { tag: { kind: "sentence-list", refs: list, raw }, end };
   }
-  if (SHORT_HANDLE_LOOKALIKE.test(inner.trim())) {
+  if (!allowEscapedClose && SHORT_HANDLE_LOOKALIKE.test(inner.trim())) {
     return { tag: { kind: "malformed", raw }, end };
   }
   return null;
@@ -495,7 +505,8 @@ function scanOne(
   found: ParsedInlineTag[],
   options?: InlineScanOptions,
 ): string {
-  const codeRanges = fencedCodeRanges(source);
+  const { fenced: codeRanges, inline: inlineRanges } = markdownBlockRanges(source);
+  const inlineCursor = { index: 0 };
   let rangeIdx = 0;
   let out = "";
   let at = 0;
@@ -542,10 +553,11 @@ function scanOne(
       inTableRow = /^ {0,3}\|/.test(source.slice(at, at + 4));
     }
     const ch = source[at];
-    if (ch === "`") {
+    if (ch === "`" && !isEscaped(source, at)) {
       let ticks = 0;
       while (at + ticks < source.length && source[at + ticks] === "`") ticks++;
-      const close = endOfCodeSpan(source, at + ticks, ticks);
+      const limit = inlineLimitAt(inlineRanges, at, inlineCursor);
+      const close = limit !== -1 ? endOfCodeSpan(source, at + ticks, ticks, limit) : -1;
       if (close !== -1) {
         const wrapped =
           options?.isGivenCodeSpanHandle || options?.isGivenCodeSpanPassage
@@ -556,7 +568,8 @@ function scanOne(
           continue;
         }
         out += source.slice(at, close);
-        if (source[close - 1] === "\n") resetLine();
+        const nl = source.indexOf("\n", at);
+        if (nl !== -1 && nl < close) resetLine();
         else lineStart = false;
         at = close;
         continue;

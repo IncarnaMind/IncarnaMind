@@ -3,7 +3,7 @@
  * `fencedCodeRanges` (#4392), tracking each line's exact character offsets in the source text.
  */
 
-import { tableStart } from "../../shared/markdownTables";
+import { tableCellRanges, tableStart } from "../../shared/markdownTables";
 
 export interface SourceLine {
   readonly text: string;
@@ -14,6 +14,11 @@ export interface SourceLine {
 export interface TextRange {
   readonly start: number;
   readonly end: number;
+}
+
+export interface MarkdownBlockRanges {
+  readonly fenced: TextRange[];
+  readonly inline: TextRange[];
 }
 
 /** The level the export writes above a list that starts a level deeper, which its indent alone can't say. */
@@ -130,3 +135,59 @@ export const isOrdered = (marker: string) => /\d/.test(marker);
 /** Items continue a list when they use the same kind of marker: the same bullet, or the same number delimiter. */
 export const sameList = (a: string, b: string) =>
   isOrdered(a) ? isOrdered(b) && a.slice(-1) === b.slice(-1) : a === b;
+
+export function collectQuotedLines(
+  lines: readonly SourceLine[],
+  texts: readonly string[],
+  start: number,
+  open: boolean,
+): { quoted: SourceLine[]; next: number } {
+  const quoted: SourceLine[] = [];
+  let i = start;
+  while (i < lines.length) {
+    const cur = lines[i] as SourceLine;
+    const prefix = QUOTE_PREFIX.exec(cur.text);
+    if (prefix) {
+      const cut = prefix[0].length;
+      quoted.push({ text: cur.text.slice(cut), start: cur.start + cut, end: cur.end });
+    } else if (
+      !isBlank(cur.text) &&
+      !startsBlock(cur.text) &&
+      !tableStart(texts, i) &&
+      !tablePending(texts, i, open) &&
+      quoted.length > 0
+    ) {
+      quoted.push(cur);
+    } else {
+      break;
+    }
+    i++;
+  }
+  return { quoted, next: i };
+}
+
+export function pushMathAfterRange(line: SourceLine, after: string, out: TextRange[]): void {
+  if (!after.trim()) return;
+  out.push({ start: line.start + (line.text.length - after.length), end: line.end });
+}
+
+export function pushTableInlineRanges(
+  lines: readonly SourceLine[],
+  start: number,
+  next: number,
+  columns: number,
+  out: TextRange[],
+): void {
+  for (let row = start; row < next; row++) {
+    if (row === start + 1) continue;
+    const line = lines[row] as SourceLine;
+    const cells = tableCellRanges(line.text);
+    const keep = Math.min(cells.length, columns);
+    for (let col = 0; col < keep; col++) {
+      const first = cells[col];
+      if (!first) continue;
+      const last = col === columns - 1 ? (cells[cells.length - 1] ?? first) : first;
+      out.push({ start: line.start + first.start, end: line.start + last.end });
+    }
+  }
+}

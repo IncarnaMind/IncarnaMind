@@ -400,6 +400,124 @@ describe("stripRawHandlesFromReply preserves Markdown byte-for-byte (#4392)", ()
     expect(stripRawHandlesFromReply(inFencedCode, true)).toBe(
       ["Outside.", "> ```", "> \\[cite:abcd1234]", "> ```"].join("\n"),
     );
+
+    // Closed escaped text that is not a well-formed tag stays verbatim.
+    expect(stripRawHandlesFromReply("Keep \\[cite:not-a-tag] and \\[:3.5 of total].", true)).toBe(
+      "Keep \\[cite:not-a-tag] and \\[:3.5 of total].",
+    );
+  });
+
+  const escapedUnclosedCases: readonly [string, string][] = [
+    ["escaped [cite: prose", "Write \\[cite: like this to cite. More words here."],
+    ["escaped [: short prefix", "Short \\[:1.2ab and more words"],
+    ["escaped [cite: tail", "End of reply \\[cite: tail words"],
+    ["escaped [cite: with nested brackets", "Bracket \\[cite: a [b] c and the rest"],
+  ];
+
+  it.each(escapedUnclosedCases)(
+    "keeps escaped unclosed tag intact final and streamed: %s",
+    (_label, raw) => {
+      expect(stripRawHandlesFromReply(raw, true)).toBe(raw);
+      expect(stripRawHandlesFromReply(raw, false)).toBe(raw);
+      expect(stripRawHandlesFromReply(`${raw}\nNext line.`, true)).toBe(`${raw}\nNext line.`);
+      expect(stripRawHandlesFromReply(`${raw}\nNext line.`, false)).toBe(`${raw}\nNext line.`);
+      let prev = "";
+      for (let len = 1; len <= raw.length; len += 1) {
+        const shown = stripRawHandlesFromReply(raw.slice(0, len), false);
+        expect(shown.startsWith(prev.trimEnd())).toBe(true);
+        prev = shown;
+      }
+      expect(prev).toBe(raw);
+    },
+  );
+
+  const rendererSpanBoundaryCases: readonly [string, string, string][] = [
+    ["escaped opening backtick", "Press \\`[cite:abcde.1]` now", "Press \\`` now"],
+    ["list item ends code span", "Use `x\n- [:1.2ab] y`", "Use `x\n- y`"],
+    [
+      "```js line followed by tag on next line",
+      "Use ```js\n[cite:abcde.1]\n```",
+      "Use ```js\n\n```",
+    ],
+    [
+      "paragraph unmatched backtick followed by table row",
+      "Use `x\n| Col | Val |\n| --- | --- |\n| A | [:1.2ab] ` |",
+      "Use `x\n| Col | Val |\n| --- | --- |\n| A | ` |",
+    ],
+  ];
+
+  it.each(rendererSpanBoundaryCases)(
+    "ends inline code spans where markdownToBlocks ends them: %s",
+    (_label, raw, expected) => {
+      expect(stripRawHandlesFromReply(raw, true)).toBe(expected);
+      expect(stripRawHandlesFromReply(raw, false)).toBe(expected);
+    },
+  );
+
+  it("agrees with markdownToBlocks on inline code vs prose across block boundaries and escaped backticks", () => {
+    const collectProseAndCode = (
+      nodes: readonly NodeJSON[],
+      out = { prose: [] as string[], code: [] as string[] },
+    ) => {
+      for (const node of nodes) {
+        if (node.type === "codeBlock") {
+          out.code.push((node.content ?? []).map((each) => each.text ?? "").join(""));
+        } else if (node.type === "text") {
+          const isCode = node.marks?.some((mark) => mark.type === "code") ?? false;
+          if (isCode) out.code.push(node.text ?? "");
+          else out.prose.push(node.text ?? "");
+        } else if (node.content) {
+          collectProseAndCode(node.content, out);
+        }
+      }
+      return out;
+    };
+
+    const matrix: readonly string[] = [
+      "Press \\`[cite:abcde.1]` now",
+      "Double \\``[cite:abcde.1]`` now",
+      "Mix \\``[cite:abcde.1]` now",
+      "Two slashes \\\\`[cite:abcde.1]` now",
+      "Code with slash `a\\` and [cite:abcde.1] end",
+      "Use `x\n- [:1.2ab] y`",
+      "Use `x\n1. [:1.2ab] y`",
+      "Use `x\n# Heading [:1.2ab] y`",
+      "Use `x\n> Quote [:1.2ab] y`",
+      "Use `x\n---\n[:1.2ab] y`",
+      "Use `x\n   \n[:1.2ab] y`",
+      "Use `x\r\n\r\n[:1.2ab] y`",
+      "Use `x\n```js\ncode\n```\n[:1.2ab] y`",
+      "Use ```js\n[cite:abcde.1]\n```",
+      "```js`\n[cite:abcde.1]\n```",
+      "    ```js\n[cite:abcde.1]\n```",
+      "```js\n[cite:abcde.1]",
+      "# Heading `x\n[:1.2ab] y`",
+      "> Use `x\n> - [:1.2ab] y`",
+      "> Use `x\n> [:1.2ab] y`",
+      "> Use `x\n>\n> [:1.2ab] y`",
+      "- Item `x\n- [:1.2ab] y`",
+      "- Item `x\n  - [:1.2ab] y`",
+      "- Item `x\n  [:1.2ab] y`",
+      "Use `x\n| Col | Val |\n| --- | --- |\n| A | [:1.2ab] ` |",
+      "| A | `x |\n| --- | --- |\n| [:1.2ab] | y` |",
+      "| A | B | C |\n| --- | --- | --- |\n| ``x | [:1.2ab] | y`` |",
+      "| A | B | C |\n| --- | --- | --- |\n| `x | [:1.2ab] | y` |",
+      "Use `x\n$$\na = 1\n$$\n[:1.2ab] y`",
+    ];
+
+    for (const raw of matrix) {
+      const before = collectProseAndCode(markdownToBlocks(raw));
+      const stripped = stripRawHandlesFromReply(raw, true);
+      const after = collectProseAndCode(markdownToBlocks(stripped));
+      const proseText = after.prose.join("\n");
+      expect(
+        proseText,
+        `raw prose tag leaked for ${JSON.stringify(raw)} -> ${JSON.stringify(stripped)}`,
+      ).not.toMatch(/\[cite:|\[:1\.2ab\]/);
+      const rawCodeTags = before.code.filter((each) => /\[cite:|\[:1\.2ab\]/.test(each));
+      const keptCodeTags = after.code.filter((each) => /\[cite:|\[:1\.2ab\]/.test(each));
+      expect(keptCodeTags, `code tag changed for ${JSON.stringify(raw)}`).toEqual(rawCodeTags);
+    }
   });
 });
 

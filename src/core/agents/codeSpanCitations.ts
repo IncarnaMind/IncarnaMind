@@ -6,7 +6,8 @@
  * replies, streamed drafts, and streaming tail trimming.
  */
 
-import { FENCE_LINE, fencedCodeRanges } from "../answers/markdown";
+import { FENCE_LINE, markdownBlockRanges, type TextRange } from "../answers/markdown";
+import { isIncompleteEscapedTagPrefix } from "./escapedTagPrefix";
 import type { SentenceRef } from "./inlineCitations";
 
 const MAX_SHORT_TAG_LENGTH = 600;
@@ -113,26 +114,28 @@ export function isEscaped(source: string, at: number): boolean {
   return slashes % 2 === 1;
 }
 
-export function endOfCodeSpan(source: string, from: number, ticks: number): number {
-  const len = source.length;
-  if (ticks === 1) {
-    for (let i = from; i < len; i++) {
-      const c = source.charCodeAt(i);
-      if (c === 96) {
-        if (source.charCodeAt(i + 1) !== 96) return i + 1;
-        while (i + 1 < len && source.charCodeAt(i + 1) === 96) i++;
-      } else if (c === 10 && source.charCodeAt(i + 1) === 10) {
-        return -1;
-      }
-    }
-    return -1;
-  }
+export function inlineLimitAt(
+  ranges: readonly TextRange[],
+  at: number,
+  cursor: { index: number },
+): number {
+  while (cursor.index < ranges.length && (ranges[cursor.index]?.end ?? 0) <= at) cursor.index++;
+  const range = ranges[cursor.index];
+  return range && at >= range.start ? range.end : -1;
+}
+
+export function endOfCodeSpan(
+  source: string,
+  from: number,
+  ticks: number,
+  limit = source.length,
+): number {
+  const end = Math.min(limit, source.length);
   let at = from;
-  while (at < len) {
-    if (source.charCodeAt(at) === 10 && source.charCodeAt(at + 1) === 10) return -1;
+  while (at < end) {
     if (source.charCodeAt(at) === 96) {
       let run = 0;
-      while (at + run < len && source.charCodeAt(at + run) === 96) run++;
+      while (at + run < end && source.charCodeAt(at + run) === 96) run++;
       if (run === ticks) return at + run;
       at += run;
       continue;
@@ -254,7 +257,8 @@ export function trimIncompleteTail(
     }
     return source.slice(0, cut);
   };
-  const codeRanges = fencedCodeRanges(source);
+  const { fenced: codeRanges, inline: inlineRanges } = markdownBlockRanges(source);
+  const inlineCursor = { index: 0 };
   let rangeIdx = 0;
   let at = 0;
   let openAt = -1;
@@ -273,12 +277,14 @@ export function trimIncompleteTail(
       continue;
     }
     const ch = source[at];
-    if (ch === "`") {
+    if (ch === "`" && !isEscaped(source, at)) {
       let ticks = 0;
       while (at + ticks < source.length && source[at + ticks] === "`") ticks++;
-      const close = endOfCodeSpan(source, at + ticks, ticks);
+      const limit = inlineLimitAt(inlineRanges, at, inlineCursor);
+      const close = limit !== -1 ? endOfCodeSpan(source, at + ticks, ticks, limit) : -1;
       if (close !== -1) {
-        if (source[close - 1] === "\n") {
+        const nl = source.indexOf("\n", at);
+        if (nl !== -1 && nl < close) {
           openAt = -1;
           openCut = -1;
           depth = 0;
@@ -292,7 +298,9 @@ export function trimIncompleteTail(
       ) {
         return trimFrom(at);
       }
-      return source;
+      if (limit >= source.length) return source;
+      at += ticks;
+      continue;
     }
     if (ch === "\n") {
       openAt = -1;
@@ -336,6 +344,10 @@ export function trimIncompleteTail(
 
   if (openAt !== -1) {
     const tail = source.slice(openAt);
+    if (openCut < openAt) {
+      if (!options?.landed && isIncompleteEscapedTagPrefix(tail)) return trimFrom(openCut);
+      return source;
+    }
     if (isIncompleteCitationPrefix(tail, options)) return trimFrom(openCut);
   }
   if (checkTrailingSlash && isEscaped(source, source.length)) {

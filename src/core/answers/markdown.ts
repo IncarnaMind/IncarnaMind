@@ -22,6 +22,7 @@
 
 import type { MarkJSON, NodeJSON } from "../../shared/blockJson";
 import {
+  collectQuotedLines,
   dedentLine,
   FENCE_LINE,
   HEADING,
@@ -32,8 +33,10 @@ import {
   type ListMarker,
   listMarker,
   MATH_BLOCK,
+  type MarkdownBlockRanges,
+  pushMathAfterRange,
+  pushTableInlineRanges,
   QUOTE,
-  QUOTE_PREFIX,
   RULE,
   type SourceLine,
   START_LEVEL,
@@ -44,7 +47,7 @@ import {
   tablePending,
 } from "./markdownLines";
 
-export { FENCE_LINE, type TextRange };
+export { FENCE_LINE, type MarkdownBlockRanges, type TextRange };
 
 import {
   hasTablePipe,
@@ -76,12 +79,12 @@ export function markdownToBlocks(markdown: string, options: MarkdownOptions = {}
 }
 
 /**
- * Character ranges in `source` that `markdownToBlocks` renders as fenced code blocks (at top
- * level, inside blockquotes, inside list items, or nested inside them), sorted and non-overlapping.
+ * Character ranges in `source` that `markdownToBlocks` renders as fenced code blocks or parses as
+ * individual inline units (paragraphs, headings, table cells, math tails), sorted and non-overlapping.
  */
-export function fencedCodeRanges(source: string): TextRange[] {
-  if (!source.includes("```") && !source.includes("~~~")) return [];
-  const ranges: TextRange[] = [];
+export function markdownBlockRanges(source: string): MarkdownBlockRanges {
+  const ranges: MarkdownBlockRanges = { fenced: [], inline: [] };
+  if (!source.includes("`") && !source.includes("~~~")) return ranges;
   parseBlocks(splitSourceLines(source), false, false, ranges);
   return ranges;
 }
@@ -97,9 +100,9 @@ function parseBlocks(
   lines: readonly SourceLine[],
   open: boolean,
   completeTableRows = false,
-  codeRanges?: TextRange[],
+  ranges?: MarkdownBlockRanges,
 ): NodeJSON[] {
-  const build = codeRanges === undefined;
+  const build = ranges === undefined;
   const blocks: NodeJSON[] = [];
   const texts = lines.map((each) => each.text);
   /** A `\[` before this line has no `\]` before its blank line, so it is text without looking again (#2438). */
@@ -134,7 +137,7 @@ function parseBlocks(
         lines.slice(i + 1, end).map((each) => dedentLine(each, width)),
         open && end >= lines.length,
         completeTableRows,
-        codeRanges,
+        ranges,
       );
       if (build) {
         const [first] = inner;
@@ -162,7 +165,7 @@ function parseBlocks(
         i++;
       }
       const closeLine = (i < lines.length ? lines[i] : lines[lines.length - 1]) as SourceLine;
-      codeRanges?.push({ start: openLine.start, end: closeLine.end });
+      ranges?.fenced.push({ start: openLine.start, end: closeLine.end });
       i++; // The closing fence, if any: an unclosed block runs to the end.
       if (build) blocks.push(codeBlock(language, code.join("\n")));
       continue;
@@ -210,6 +213,8 @@ function parseBlocks(
           const latex = body.join("\n").trim();
           if (latex) blocks.push({ type: "blockMath", attrs: { latex } });
           if (after.trim()) blocks.push(paragraph(after.trim(), open && i >= lines.length));
+        } else if (closed) {
+          pushMathAfterRange(lines[end] as SourceLine, after, ranges.inline);
         }
         continue;
       }
@@ -228,6 +233,8 @@ function parseBlocks(
           attrs: { level: hashes.length },
           content: parseInline(title, open && isLast),
         });
+      } else {
+        ranges.inline.push({ start: current.start, end: current.end });
       }
       i++;
       continue;
@@ -244,32 +251,15 @@ function parseBlocks(
     if (align) {
       const table = parseTable(texts, i, align, open, completeTableRows, build);
       if (table.block) blocks.push(table.block);
+      else if (ranges) pushTableInlineRanges(lines, i, table.next, align.length, ranges.inline);
       i = table.next;
       continue;
     }
 
     if (QUOTE.test(line)) {
-      const quoted: SourceLine[] = [];
-      while (i < lines.length) {
-        const cur = lines[i] as SourceLine;
-        const prefix = QUOTE_PREFIX.exec(cur.text);
-        if (prefix) {
-          const cut = prefix[0].length;
-          quoted.push({ text: cur.text.slice(cut), start: cur.start + cut, end: cur.end });
-        } else if (
-          !isBlank(cur.text) &&
-          !startsBlock(cur.text) &&
-          !tableStart(texts, i) &&
-          !tablePending(texts, i, open) &&
-          quoted.length > 0
-        ) {
-          quoted.push(cur);
-        } else {
-          break;
-        }
-        i++;
-      }
-      const content = parseBlocks(quoted, open && i >= lines.length, completeTableRows, codeRanges);
+      const { quoted, next } = collectQuotedLines(lines, texts, i, open);
+      i = next;
+      const content = parseBlocks(quoted, open && i >= lines.length, completeTableRows, ranges);
       if (build) {
         blocks.push({
           type: "blockquote",
@@ -280,7 +270,7 @@ function parseBlocks(
     }
 
     if (LIST_ITEM.test(line)) {
-      const list = parseList(lines, texts, i, open, completeTableRows, codeRanges);
+      const list = parseList(lines, texts, i, open, completeTableRows, ranges);
       if (list.block) blocks.push(list.block);
       i = list.next;
       continue;
@@ -300,6 +290,7 @@ function parseBlocks(
       i++;
     }
     if (build) blocks.push(paragraph(text.join("\n"), open && i >= lines.length));
+    else ranges.inline.push({ start: current.start, end: (lines[i - 1] as SourceLine).end });
   }
   return blocks;
 }
@@ -414,9 +405,9 @@ function parseList(
   start: number,
   open: boolean,
   completeTableRows = false,
-  codeRanges?: TextRange[],
+  ranges?: MarkdownBlockRanges,
 ): { block: NodeJSON | null; next: number } {
-  const build = codeRanges === undefined;
+  const build = ranges === undefined;
   const firstMarker = listMarker(texts[start] as string) as ListMarker;
   const ordered = isOrdered(firstMarker.marker);
   const items: NodeJSON[] = [];
@@ -461,12 +452,7 @@ function parseList(
       }
       i++;
     }
-    const content = parseBlocks(
-      itemLines,
-      open && i >= lines.length,
-      completeTableRows,
-      codeRanges,
-    );
+    const content = parseBlocks(itemLines, open && i >= lines.length, completeTableRows, ranges);
     if (build) {
       if (content[0]?.type !== "paragraph") content.unshift({ type: "paragraph" });
       items.push({ type: "listItem", content });
