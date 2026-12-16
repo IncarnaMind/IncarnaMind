@@ -87,3 +87,29 @@ export const sameRecord = (a: RecordedConversationDir, b: RecordedConversationDi
   a.lastUsedAt === b.lastUsedAt &&
   a.pendingClear === b.pendingClear &&
   a.unsafeSkipCount === b.unsafeSkipCount;
+
+export const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Extracts unknown top-level keys from `source`, dropping prototype-polluting names. */
+export function unknownFieldsOf(
+  source: Record<string, unknown>,
+  known: ReadonlySet<string>,
+): Record<string, unknown> {
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (known.has(key) || UNSAFE_OBJECT_KEYS.has(key) || value === undefined) continue;
+    extra[key] = value;
+  }
+  return extra;
+}
+
+export function toSafeSegments(relPath: string): string[] {
+  const parts = relPath.split("/").filter((each) => each !== "");
+  if (
+    parts.length === 0 ||
+    parts.some((each) => each === "." || each === ".." || each.includes("\\"))
+  ) {
+    throw new Error(`Unsafe mirrored file path: ${relPath}`);
+  }
+  return parts;
+}

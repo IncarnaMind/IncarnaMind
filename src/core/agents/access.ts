@@ -1847,7 +1847,7 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   libraryLists(reach: AgentReach & { source: LibrarySource }): LibraryLists;
   /** The version of the Library's lists as a Note's own Check counts them, which its marks compare. */
   libraryVersion(mindId: string): string;
-  citing: Pick<Citing, "citeQuote" | "locate">;
+  citing: Pick<Citing, "citeQuote" | "locate"> & Partial<Pick<Citing, "citeUnit">>;
   /** A quote of a file an agent cites by its path (`FileCiting`, #3509). */
   citeFile: FileCiting["cite"];
   /** Whether the Document is a file an agent cited by its path, evidence for what cites it alone. */
@@ -2801,6 +2801,8 @@ export interface Done<T> {
   /** True when a shown result rested on an unknown read set (safe side under a wall, #4050). */
   readsUnknown?: boolean;
   effects?: Effect[];
+  /** True when the Tool returned a structured failure report instead of throwing (#4213). */
+  failed?: true;
   /** The request the call read (`read_request`). */
   requestId?: string;
   /** What its activity line says, when only the call knows (`read_request`: the names it gave). */
@@ -3840,8 +3842,9 @@ export function createAgentAccess(
         ? done.result
         : (fitResult(done.result as object, done.bound) as T);
       const uniqueDocIds = commitDone(done);
+      if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
       record(
-        "done",
+        done.failed ? "failed" : "done",
         {
           count: done.count,
           documentIds: uniqueDocIds,
@@ -14801,6 +14804,10 @@ export function createAgentAccess(
                   passagesCovering: deps.passagesCovering,
                   passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
                   citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
+                  ...(deps.citing.citeUnit && {
+                    citeUnit: (passageId, quote, page, at) =>
+                      deps.citing.citeUnit?.(passageId, quote, page, at) ?? null,
+                  }),
                   outcomes: resolvedCites,
                 })
               : null;
@@ -14837,9 +14844,9 @@ export function createAgentAccess(
             resolvedCites.set(token, outcome);
             return outcome;
           };
-          const citationOfToken = (given: unknown): Citation | null => {
+          const citationsOfToken = (given: unknown): readonly Citation[] | null => {
             const outcome = resolveReportCite(parseWorkedCiteInput(given));
-            return outcome.kind === "found" ? outcome.citation : null;
+            return outcome.kind === "found" ? (outcome.citations ?? [outcome.citation]) : null;
           };
           const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)
             ? input.rows
@@ -14854,7 +14861,7 @@ export function createAgentAccess(
               resolveReportResultCites(each, resolveReportCite);
             const change = givenChange(each.change);
             const working = isRecord(each.working)
-              ? workedFrom(each.working, citationOfToken, cited)
+              ? workedFrom(each.working, citationsOfToken, cited)
               : undefined;
             const run = working
               ? working.ok
@@ -14983,9 +14990,11 @@ export function createAgentAccess(
           }
           const reportDocIds = [
             ...[...resolvedCites.values()].flatMap((each) =>
-              each.kind === "found" || each.kind === "unsure-word" || each.kind === "no-text"
-                ? [each.citation.documentId]
-                : [],
+              each.kind === "found"
+                ? (each.citations ?? [each.citation]).map((citation) => citation.documentId)
+                : each.kind === "unsure-word" || each.kind === "no-text"
+                  ? [each.citation.documentId]
+                  : [],
             ),
             ...worked,
           ];
@@ -15793,7 +15802,7 @@ export function createAgentAccess(
           };
         }).result;
       };
-      return call("run_analysis", title, effects, async (pairing) => {
+      return call("run_analysis", title, effects, async (pairing, hears) => {
         if (runId !== "") {
           const offset = whole(input?.offset, "offset", 0, Number.MAX_SAFE_INTEGER, 0);
           const stored = workOut.reportOf(runId, pairing.id, reachOf(pairing));
@@ -15811,11 +15820,17 @@ export function createAgentAccess(
           throw new AgentRefusedError("no-folders", t("agents.problem.no-folders"));
         }
         const given = isRecord(input) ? input : {};
+        const runSignal =
+          signal && hears?.signal
+            ? AbortSignal.any([signal, hears.signal])
+            : (signal ?? hears?.signal ?? new AbortController().signal);
         const done = await workOut.analyse(
           given,
           workFor(pairing),
-          signal ?? new AbortController().signal,
+          runSignal,
+          hears?.analysisPhase,
         );
+        if (hears?.stopped()) throw stoppedCall(hears);
         // Worked out from what it read: none of it is given once the agent no longer reaches that.
         stillReaching(done.documentIds);
         const analysisReadMeta = {

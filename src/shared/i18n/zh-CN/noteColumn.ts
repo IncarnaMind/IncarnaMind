@@ -1,6 +1,7 @@
 import type { messages as english } from "../en/noteColumn";
 
 export const messages = {
+  "noteColumn.analysis.stillStarting": "Python 仍在启动中",
   "noteColumn.changed.one": "修改了 1 个段落",
   "noteColumn.changed.other": "修改了 {count} 个段落",
   "noteColumn.citation": "引用 {number}",
