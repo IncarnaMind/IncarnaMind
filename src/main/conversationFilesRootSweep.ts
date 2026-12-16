@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import type { ConversationFilesEvictOptions } from "../core/agents/conversationFilesAdapter";
 import { canSafelyClearDir, removeMirroredFolder, runBatchedAll } from "./conversationFilesDirs";
-import { clearOneConversationFolder } from "./conversationFilesEvict";
+import { type ClearOneDeps, clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 
@@ -109,7 +109,6 @@ export async function evictUnrecordedRootFolders(
     if (!realChild) continue;
     const matchedKey = await keyForChildFolder(deps, entry.name, child, realChild);
     const runWork = async (): Promise<boolean> => {
-      if (await deps.state.wasCorrupt()) return false;
       if (matchedKey && (await deps.state.get(matchedKey)) !== null) return false;
       if ((await deps.state.findByFolder(child)) !== null) return false;
       if (realChild !== child && (await deps.state.findByFolder(realChild)) !== null) return false;
@@ -242,4 +241,40 @@ export async function clearAllConversationFolders(
   if (errors.length > 1) {
     throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
   }
+}
+
+/**
+ * Evicts a single conversation key after rechecking protection at every async boundary (#4392):
+ * returns true only when mirrored files were removed or already absent (never on a safety skip).
+ */
+export async function evictOneConversationKey(
+  deps: ClearOneDeps & { readonly bump: (key: string) => number },
+  key: string,
+  expectedLastUsedAt: number | undefined,
+  isProtected: () => boolean,
+  logAmbiguousOrphans?: boolean,
+): Promise<boolean> {
+  if (isProtected()) return false;
+  const latest = await deps.state.get(key);
+  if (!latest || isProtected()) return false;
+  if (
+    expectedLastUsedAt !== undefined &&
+    !latest.pendingClear &&
+    (latest.lastUsedAt ?? 0) > expectedLastUsedAt
+  ) {
+    return false;
+  }
+  const root = await deps.currentRoot();
+  const ownFolder = deps.knownFolders.get(key) ?? (await deps.folderOf(key));
+  if (isProtected()) return false;
+  deps.bump(key);
+  const outcome = await clearOneConversationFolder(deps, key, {
+    preloadedRecord: latest,
+    preloadedRoot: root,
+    preloadedOwnFolder: ownFolder,
+    shouldAbort: isProtected,
+    keepRecordOnSkip: true,
+    logAmbiguousOrphans,
+  });
+  return outcome === "removed" || outcome === "already-absent";
 }

@@ -97,7 +97,9 @@ export function removeMirroredFolder(
       const read = await readManifestStatus(dir, recorded?.fileCount ?? 0);
       if (read.kind === "ok") {
         const verifiedForUnrecorded =
-          recorded?.folder === dir && recorded.libraryDir === read.manifest.libraryDir
+          options?.expectedFolder &&
+          recorded?.folder === dir &&
+          recorded.libraryDir === read.manifest.libraryDir
             ? true
             : await verifyManifestOwnsDir(dir, read.manifest);
         return { kind: "ok", libraryDir: read.manifest.libraryDir, verifiedForUnrecorded };

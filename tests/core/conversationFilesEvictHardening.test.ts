@@ -468,8 +468,9 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     await mkdir(newRoot, { recursive: true });
     await mkdir(outsideTarget, { recursive: true });
 
-    // (a) conversationsRoot moved while old folder still sits at oldRoot: drops after
-    // MAX_UNSAFE_RECORD_SKIPS consecutive failures so sweeps and clears stop failing forever.
+    // (a) conversationsRoot moved while old folder still sits at oldRoot: after
+    // MAX_UNSAFE_RECORD_SKIPS consecutive failures, verifies and removes the old copy before
+    // dropping the record so sweeps and clears stop failing forever without leaving stale copies.
     const oldStore = createConversationFilesStore({
       folderOf: (key) => join(oldRoot, key),
       conversationsRoot: () => oldRoot,
@@ -493,12 +494,8 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS; i += 1) {
       await newStore.evict?.({ nowMs: 100_000 + i * 1_000, idleMs: 1_000 });
     }
-    expect(
-      await readFile(
-        join(oldRoot, "conv-moved-root", CONVERSATION_LIBRARY_DIR, "Docs/OldRoot.txt"),
-        "utf8",
-      ),
-    ).toBe("Old root file\n");
+    expect(existsSync(join(oldRoot, "conv-moved-root", CONVERSATION_LIBRARY_DIR))).toBe(false);
+    expect(existsSync(join(oldRoot, "conv-moved-root", MANIFEST_FILE))).toBe(false);
     const afterMovedDrop = JSON.parse(await readFile(stateFile, "utf8")) as {
       conversations: Record<string, unknown>;
     };
