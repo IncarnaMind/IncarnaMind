@@ -105,6 +105,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { laidOutFile } from "./laidOutFile.mjs";
 
 const args = process.argv.slice(2);
 /** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
@@ -493,7 +494,25 @@ async function run(message) {
       },
     });
     sayText("Reading the harbour report.");
-    await use("read_passages", { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT });
+    const file = laidOutFile(process.cwd());
+    if (file) {
+      say({
+        type: "assistant",
+        message: {
+          content: [
+            { type: "tool_use", id: "toolu_read", name: "Read", input: { file_path: file.path } },
+          ],
+        },
+      });
+      say({
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "toolu_read", content: file.text }],
+        },
+      });
+    } else {
+      await use("read_passages", { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT });
+    }
     await ownCall({
       tool_name: "Bash",
       input: { command: "echo scripted", description: "Check the script" },
