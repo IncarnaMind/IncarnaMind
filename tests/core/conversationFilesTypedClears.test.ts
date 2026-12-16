@@ -46,6 +46,19 @@ function holdNextLayout(env: Pick<TypedNote, "hooks">, where: "before" | "inside
   return { reached: reached.promise, release: () => held.resolve() };
 }
 
+/**
+ * Resolves once a clear has been asked for: it marks the files in the store first, and then waits
+ * in the conversation's lane for the layout ahead of it to stop.
+ */
+function clearAsked(env: Pick<TypedNote, "hooks">): Promise<void> {
+  const asked = Promise.withResolvers<void>();
+  env.hooks.onMarkPendingClear = () => {
+    env.hooks.onMarkPendingClear = undefined;
+    asked.resolve();
+  };
+  return asked.promise;
+}
+
 /** A typed layout held at the store, and a second one for the other Folder queued behind it. */
 async function twoTypedLayouts(env: TypedNote, conversationId?: string) {
   await env.scopeTo(env.folders[0] ?? "");
@@ -75,9 +88,11 @@ describe("clears reach every conversation typing laid out (#4392)", { timeout: 6
     const typing = env.core.typedInNote({ mindId: env.mind.id });
     await hold.reached;
 
-    await env.core.setLocalOnly(true);
+    const asked = clearAsked(env);
+    const local = env.core.setLocalOnly(true);
+    await asked;
     hold.release();
-    await typing;
+    await Promise.all([local, typing]);
 
     expect(await copiesLeft(env)).toEqual([]);
   });
@@ -101,14 +116,14 @@ describe("clears reach every conversation typing laid out (#4392)", { timeout: 6
     const hold = holdNextLayout(env, "inside");
     const typing = env.core.typedInNote({ mindId: mind.id, conversationId });
     await hold.reached;
-    const clearing = Promise.withResolvers<void>();
-    env.hooks.onClearAll = () => clearing.resolve();
+    const readsBefore = env.counts.reads;
+    const asked = clearAsked(env);
     const local = env.core.setLocalOnly(true);
-    await clearing.promise;
-    // Its clear reads what the store recorded before it cancels the layout being written.
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await asked;
     hold.release();
     await Promise.all([local, typing]);
+    // The write the store was making stopped once the clear was asked, before it read a Document.
+    expect(env.counts.reads).toBe(readsBefore);
     await env.core.setLocalOnly(false);
 
     let indexAtRun = false;
@@ -130,9 +145,11 @@ describe("clears reach every conversation typing laid out (#4392)", { timeout: 6
     const env = await startTypedNote();
     const { hold, settled } = await twoTypedLayouts(env);
 
-    await env.core.deleteMind(env.mind.id);
+    const asked = clearAsked(env);
+    const deleting = env.core.deleteMind(env.mind.id);
+    await asked;
     hold.release();
-    await settled();
+    await Promise.all([deleting, settled()]);
 
     await vi.waitFor(async () => expect(await copiesLeft(env)).toEqual([]), { timeout: 10_000 });
     expect(await copiesLeft(env)).toEqual([]);
@@ -155,9 +172,11 @@ describe("clears reach every conversation typing laid out (#4392)", { timeout: 6
     const conversationId = await env.send("The first request.");
     const { hold, settled } = await twoTypedLayouts(env, conversationId);
 
-    await env.core.deleteNoteConversation(conversationId);
+    const asked = clearAsked(env);
+    const deleting = env.core.deleteNoteConversation(conversationId);
+    await asked;
     hold.release();
-    await settled();
+    await Promise.all([deleting, settled()]);
 
     await vi.waitFor(async () => expect(await copiesLeft(env)).toEqual([]), { timeout: 10_000 });
     expect(await copiesLeft(env)).toEqual([]);

@@ -41,16 +41,29 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     reserved.delete(conversationId);
   };
 
-  const forget = (conversationId: string): void => {
+  /**
+   * Cancels what was asked for before. Marked pending in the store, a write it is making stops at
+   * its next step, so the clear waits for no long layout, and one cut short by a quit is finished
+   * at the next start.
+   */
+  const forget = (conversationId: string): Promise<void> => {
     drop(conversationId);
     registry.cancel(conversationId);
+    return (deps.store.markPendingClear?.(conversationId) ?? Promise.resolve()).catch(
+      (error: unknown) => {
+        deps.log?.warn("agents.conversationFiles.markPendingClearFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      },
+    );
   };
 
   const clearInLane = (conversationId: string): Promise<void> => {
-    forget(conversationId);
+    const marked = forget(conversationId);
     return registry.queue(conversationId, () =>
       slots(async () => {
         drop(conversationId);
+        await marked;
         await deps.store.clear(conversationId);
         registry.disown(conversationId);
       }),
@@ -206,7 +219,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     /** Waits in every lane until the ones ahead have finished, then clears everything at once. */
     async clearAll(): Promise<void> {
       const ids = registry.ids();
-      for (const id of ids) forget(id);
+      const marked = ids.map(forget);
       plans.clear();
       warmed.clear();
       bindings.clear();
@@ -222,7 +235,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           }),
       );
       try {
-        await Promise.all(reached);
+        await Promise.all([...reached, ...marked]);
         await deps.store.clearAll();
         cleared.resolve(true);
       } finally {

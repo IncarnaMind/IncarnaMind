@@ -32,6 +32,8 @@ export interface ConversationFilesHooks {
   onEvicted?: (key: string) => void;
   /** Set, a layout reads every Document's text first and then waits here before it writes. */
   beforeWrite?: (key: string) => Promise<void>;
+  /** As a conversation's files are marked to be cleared. */
+  onMarkPendingClear?: (key: string) => void;
   /** Store writes started and not yet ended. */
   writing?: number;
   inSync?: () => Promise<void>;
@@ -142,6 +144,10 @@ export async function startConversationFilesCore(
     clearAll() {
       hooks.onClearAll?.();
       return base.clearAll();
+    },
+    markPendingClear(key) {
+      hooks.onMarkPendingClear?.(key);
+      return base.markPendingClear?.(key) ?? Promise.resolve();
     },
     async clear(key) {
       await hooks.beforeClear?.(key);
