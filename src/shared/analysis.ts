@@ -269,12 +269,13 @@ export interface AnalysisOutput {
  * Why Analyses can't run on this computer:
  * - "missing": this copy of IncarnaMind has no runtime, or its files are missing;
  * - "start": its sandbox or interpreter couldn't start;
+ * - "starting": its interpreter is still starting (the call's wait bound was reached, start keeps going);
  * - "no-sandbox": the app runs with Chromium's sandbox off (`--no-sandbox`), so
  *   nothing would keep the code from the computer;
  * - "python": `run_code`'s Python couldn't be downloaded or start (ADR-0025), so the
  *   assistant runs the Analysis in Pyodide instead.
  */
-export type AnalysisUnavailableReason = "missing" | "start" | "no-sandbox" | "python";
+export type AnalysisUnavailableReason = "missing" | "start" | "starting" | "no-sandbox" | "python";
 
 /** How to turn the sandbox back on, for the distributions that block it. */
 export const LINUX_SANDBOX_HELP_URL =
@@ -284,11 +285,11 @@ export const LINUX_SANDBOX_HELP_URL =
  * What the User reads where an Analysis would have been, when it couldn't
  * run, and the link that says how to fix it, where there is one.
  */
-export const UNAVAILABLE_LINES: Readonly<
-  Record<AnalysisUnavailableReason, { text: MessageKey; fix?: { label: MessageKey; url: string } }>
-> = {
+type UnavailableLine = { text: MessageKey; fix?: { label: MessageKey; url: string } };
+export const UNAVAILABLE_LINES: Readonly<Record<AnalysisUnavailableReason, UnavailableLine>> = {
   missing: { text: "analysis.unavailable.missing" },
   start: { text: "analysis.unavailable.start" },
+  starting: { text: "analysis.unavailable.starting" },
   python: { text: "analysis.unavailable.python" },
   "no-sandbox": {
     text: "analysis.unavailable.noSandbox",
@@ -549,11 +550,10 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 function pictureOf(item: unknown): AnalysisPicture | null {
   if (!isRecord(item) || typeof item.png !== "string") return null;
   const { png, width, height } = item;
-  const edge = (side: unknown): side is number =>
-    typeof side === "number" &&
-    Number.isSafeInteger(side) &&
-    side > 0 &&
-    side <= ANALYSIS_LIMITS.pictureEdge;
+  const edge = (side: unknown): side is number => {
+    const n = lineOf(side);
+    return n !== null && n <= ANALYSIS_LIMITS.pictureEdge;
+  };
   if (
     !png.startsWith(PNG_BASE64) ||
     png.length > Math.ceil(ANALYSIS_LIMITS.pictureBytes / 3) * 4 ||

@@ -2801,6 +2801,8 @@ export interface Done<T> {
   /** True when a shown result rested on an unknown read set (safe side under a wall, #4050). */
   readsUnknown?: boolean;
   effects?: Effect[];
+  /** True when the Tool returned a structured failure report instead of throwing (#4213). */
+  failed?: true;
   /** The request the call read (`read_request`). */
   requestId?: string;
   /** What its activity line says, when only the call knows (`read_request`: the names it gave). */
@@ -3840,8 +3842,9 @@ export function createAgentAccess(
         ? done.result
         : (fitResult(done.result as object, done.bound) as T);
       const uniqueDocIds = commitDone(done);
+      if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
       record(
-        "done",
+        done.failed ? "failed" : "done",
         {
           count: done.count,
           documentIds: uniqueDocIds,
@@ -15793,7 +15796,7 @@ export function createAgentAccess(
           };
         }).result;
       };
-      return call("run_analysis", title, effects, async (pairing) => {
+      return call("run_analysis", title, effects, async (pairing, hears) => {
         if (runId !== "") {
           const offset = whole(input?.offset, "offset", 0, Number.MAX_SAFE_INTEGER, 0);
           const stored = workOut.reportOf(runId, pairing.id, reachOf(pairing));
@@ -15811,11 +15814,17 @@ export function createAgentAccess(
           throw new AgentRefusedError("no-folders", t("agents.problem.no-folders"));
         }
         const given = isRecord(input) ? input : {};
+        const runSignal =
+          signal && hears?.signal
+            ? AbortSignal.any([signal, hears.signal])
+            : (signal ?? hears?.signal ?? new AbortController().signal);
         const done = await workOut.analyse(
           given,
           workFor(pairing),
-          signal ?? new AbortController().signal,
+          runSignal,
+          hears?.analysisPhase,
         );
+        if (hears?.stopped()) throw stoppedCall(hears);
         // Worked out from what it read: none of it is given once the agent no longer reaches that.
         stillReaching(done.documentIds);
         const analysisReadMeta = {
