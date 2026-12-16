@@ -353,7 +353,7 @@ export function setUpRun(
         figure: () => ++figures,
         language: answerLanguage(request.claim),
         now: () => new Date(),
-        ran: (_call, run) => workings.push(run),
+        ran: (_call, run) => (run.number > 0 ? workings.push(run) : undefined),
         ...(deps.documents.wholeFile && { wholeFile: deps.documents.wholeFile }),
         ...(deps.documents.unreadParts && { unreadParts: deps.documents.unreadParts }),
         ...(libraryLists && {

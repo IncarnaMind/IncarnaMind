@@ -11,7 +11,11 @@ import { join } from "node:path";
 import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "../../src/core";
-import { ANALYSIS_CHANNELS, type AnalysisRequest } from "../../src/shared/analysisWindow";
+import {
+  ANALYSIS_CHANNELS,
+  ANALYSIS_ORIGIN,
+  type AnalysisRequest,
+} from "../../src/shared/analysisWindow";
 
 interface SimpleEmitter {
   on(event: string, listener: (...args: unknown[]) => void): void;
@@ -230,6 +234,17 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
       action: string;
     };
     expect(openHandler()).toEqual({ action: "deny" });
+    for (const blocked of ["will-navigate", "will-redirect", "will-attach-webview"]) {
+      const preventDefault = vi.fn();
+      win1.webContents.emitter.emit(blocked, { preventDefault });
+      expect(preventDefault, `${blocked} must be refused`).toHaveBeenCalledTimes(1);
+    }
+    const blockedFrame = { url: "https://example.com/", preventDefault: vi.fn() };
+    win1.webContents.emitter.emit("will-frame-navigate", blockedFrame);
+    expect(blockedFrame.preventDefault).toHaveBeenCalledTimes(1);
+    const ownFrame = { url: `${ANALYSIS_ORIGIN}/analysis.html`, preventDefault: vi.fn() };
+    win1.webContents.emitter.emit("will-frame-navigate", ownFrame);
+    expect(ownFrame.preventDefault).toHaveBeenCalledTimes(0);
     expect(win1.options).toMatchObject({
       show: false,
       paintWhenInitiallyHidden: true,
@@ -263,8 +278,9 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
     // After the job finishes, storage IS cleared.
     expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(1);
 
-    // Reopening a second window after close clears storage before loading the page.
-    runtime.close();
+    // Reopening a second window after a renderer crash clears storage before loading the page.
+    win1.webContents.emitter.emit("render-process-gone", {}, { reason: "crashed" });
+    await flush();
     const run2 = runtime.run(job, new AbortController().signal);
     await flush();
     expect(mockElectron.windows).toHaveLength(2);
@@ -293,11 +309,7 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
     await flush();
     expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(4);
     runtime2.close();
-    expect((await run3).end).toEqual({
-      kind: "unavailable",
-      reason: "start",
-      detail: "The analysis window went (closed).",
-    });
+    expect((await run3).end).toEqual({ kind: "stopped" });
   });
 
   // protects=closing the analysis window while pre-load clearStorageData is still pending skips loadURL and logs no pageFailed error; fails_when=loadURL runs on a destroyed webContents after close
@@ -310,13 +322,13 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
         errors.push({ event, fields });
       },
     };
-    const runtime = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const runtime1 = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
     const job = { language: "python" as const, code: 'result("n", 1)', inputs: [] };
 
     // Mark the partition as used via a first open + close.
-    const first = runtime.run(job, new AbortController().signal);
+    const first = runtime1.run(job, new AbortController().signal);
     await Promise.resolve();
-    runtime.close();
+    runtime1.close();
     await first;
 
     let releaseClear: () => void = () => undefined;
@@ -327,11 +339,12 @@ describe("analysis sandbox BrowserWindow priority and initial storage wipe", () 
         }),
     );
 
-    const second = runtime.run(job, new AbortController().signal);
+    const runtime2 = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const second = runtime2.run(job, new AbortController().signal);
     await Promise.resolve();
     const win2 = mockElectron.windows[1];
     if (!win2) throw new Error("Expected second analysis BrowserWindow");
-    runtime.close();
+    runtime2.close();
     releaseClear();
     await Promise.resolve();
     await Promise.resolve();
