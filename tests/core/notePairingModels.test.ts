@@ -687,4 +687,410 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
     ).rejects.toMatchObject({ wording: { key: "error.agent.notConnected" } });
     expect(run.runs).toHaveLength(0);
   });
+
+  // protects=a pending mode chosen on a blank Note belongs to that Note and program only, in reading, consuming, clearing, and across restart (#4442); fails_when=another blank Note reads, steals, clears, or persists Note A's pending mode
+  it("scopes blank-Note pending mode choices by Note and program in reading, consuming, clearing, and across restart", async () => {
+    const env = await createEnv();
+    const run = makeRunner();
+    run.setOnRun(async (request) => {
+      if (request.listModels) request.progress?.({ kind: "models", models: CLAUDE_MODELS });
+      request.progress?.({ kind: "mode", mode: request.modes?.start ?? "default" });
+      request.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
+      return { kind: "finished", reply: "OK." };
+    });
+
+    const first = await env.open(run.adapter);
+    const warmupNote = await first.core.createMind({ title: "Warmup note" });
+    const noteA = await first.core.createMind({ title: "Blank Note A" });
+    const noteB = await first.core.createMind({ title: "Blank Note B" });
+    await first.core.setOwnAiProgram("claude-code", true);
+    const claudeId =
+      (await first.core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id ?? "";
+
+    // Warm Claude Code so its own mode ("default") is known.
+    await first.core.askInNote({ mindId: warmupNote.id, pairingId: claudeId, words: "Warm" });
+    await first.waitForTurns(1);
+
+    // Choose "auto" on blank Note A only: Note B stays on the program's own mode ("default").
+    await first.core.chooseNoteMode(noteA.id, null, "auto", claudeId);
+    expect(await first.core.noteModels(noteA.id, null, claudeId)).toMatchObject({
+      mode: "auto",
+      chosen: true,
+    });
+    expect(await first.core.noteModels(noteB.id, null, claudeId)).toMatchObject({
+      mode: "default",
+      chosen: false,
+    });
+
+    // Clearing Note B's blank mode does not clear Note A's pending mode.
+    await first.core.chooseNoteMode(noteB.id, null, null, claudeId);
+    expect(await first.core.noteModels(noteA.id, null, claudeId)).toMatchObject({
+      mode: "auto",
+      chosen: true,
+    });
+
+    // Sending from blank Note B first must NOT consume Note A's pending mode.
+    run.resetCounts();
+    const startB = await first.core.askInNote({
+      mindId: noteB.id,
+      conversationId: null,
+      pairingId: claudeId,
+      words: "Send B first",
+    });
+    const convB = startB.kind === "started" ? startB.conversationId : "";
+    await first.waitForTurns(2);
+    expect(run.runs[0]?.mode).toBeUndefined();
+    expect(await first.core.noteModels(noteB.id, convB, claudeId)).toMatchObject({
+      mode: "default",
+      chosen: false,
+    });
+    // Note A still holds its own pending "auto" choice.
+    expect(await first.core.noteModels(noteA.id, null, claudeId)).toMatchObject({
+      mode: "auto",
+      chosen: true,
+    });
+
+    // Sending from blank Note A consumes Note A's pending "auto" choice and clears blank Note A.
+    const startA = await first.core.askInNote({
+      mindId: noteA.id,
+      conversationId: null,
+      pairingId: claudeId,
+      words: "Send A second",
+    });
+    const convA = startA.kind === "started" ? startA.conversationId : "";
+    await first.waitForTurns(3);
+    expect(run.runs[1]?.mode).toBe("auto");
+    expect(await first.core.noteModels(noteA.id, convA, claudeId)).toMatchObject({
+      mode: "auto",
+      chosen: true,
+    });
+    expect(await first.core.noteModels(noteA.id, null, claudeId)).toMatchObject({
+      mode: "default",
+      chosen: false,
+    });
+    first.core.close();
+
+    // After restart: Note B stayed on the program's own mode, while Note A kept its chosen "auto".
+    const second = await env.open(run.adapter);
+    expect(await second.core.noteModels(noteB.id, convB, claudeId)).toMatchObject({
+      mode: "default",
+      chosen: false,
+    });
+    expect(await second.core.noteModels(noteA.id, convA, claudeId)).toMatchObject({
+      mode: "auto",
+      chosen: true,
+    });
+  });
+
+  // protects=when a program's default mode or default model changes during one conversation, or a model is chosen in one, every other open conversation and blank Note of that program refreshes to what its next request will run with (#4442); fails_when=another conversation keeps showing the old default mode, old default model, or old chosen model
+  it("refreshes every conversation and blank Note of a program when its default mode, default model, or chosen model changes", async () => {
+    const env = await createEnv();
+    let defaultMode = "default";
+    let defaultModel = "claude-sonnet-5-5";
+    const MODELS_WITH_OPUS: OwnAiModel[] = [
+      ...CLAUDE_MODELS,
+      {
+        value: "opus",
+        resolvedModel: "claude-opus-5-5",
+        displayName: "Opus 5.5",
+        description: "Deep",
+      },
+    ];
+    const run = makeRunner();
+    run.setOnRun(async (request) => {
+      if (request.listModels) request.progress?.({ kind: "models", models: MODELS_WITH_OPUS });
+      request.progress?.({ kind: "mode", mode: request.modes?.start ?? defaultMode });
+      request.progress?.({
+        kind: "model",
+        model:
+          request.model === "haiku"
+            ? "claude-haiku-5-5"
+            : request.model === "opus"
+              ? "claude-opus-5-5"
+              : defaultModel,
+      });
+      return { kind: "finished", reply: "OK." };
+    });
+
+    const first = await env.open(run.adapter);
+    const noteA = await first.core.createMind({ title: "Conv A note" });
+    const noteB = await first.core.createMind({ title: "Conv B note" });
+    const noteC = await first.core.createMind({ title: "Blank C note" });
+    const noteD = await first.core.createMind({ title: "Explicit mode D note" });
+    await first.core.setOwnAiProgram("claude-code", true);
+    const claudeId =
+      (await first.core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id ?? "";
+
+    const startA = await first.core.askInNote({
+      mindId: noteA.id,
+      pairingId: claudeId,
+      words: "Initial A",
+    });
+    const convA = startA.kind === "started" ? startA.conversationId : "";
+    await first.waitForTurns(1);
+
+    const startB = await first.core.askInNote({
+      mindId: noteB.id,
+      conversationId: null,
+      pairingId: claudeId,
+      words: "Initial B",
+    });
+    const convB = startB.kind === "started" ? startB.conversationId : "";
+    await first.waitForTurns(2);
+
+    const startD = await first.core.askInNote({
+      mindId: noteD.id,
+      conversationId: null,
+      pairingId: claudeId,
+      words: "Initial D",
+    });
+    const convD = startD.kind === "started" ? startD.conversationId : "";
+    await first.waitForTurns(3);
+    await first.core.chooseNoteMode(noteD.id, convD, "auto", claudeId);
+
+    const modeEvents: Array<{ conversationId: string | null; mindId: string }> = [];
+    const modelEvents: Array<{ conversationId: string | null; mindId: string | null }> = [];
+    first.core.on("agents.noteMode", (e) => modeEvents.push(e));
+    first.core.on("agents.noteModel", (e) => modelEvents.push(e));
+
+    // Program's own default mode and default model both change outside IncarnaMind; C1 runs.
+    defaultMode = "acceptEdits";
+    defaultModel = "claude-opus-5-5";
+    await first.core.askInNote({
+      mindId: noteA.id,
+      conversationId: convA,
+      pairingId: claudeId,
+      words: "Discover new defaults in A",
+    });
+    await first.waitForTurns(4);
+
+    // Both broadcasts fired so every open picker re-reads, and B + blank C show the new defaults.
+    expect(modeEvents).toContainEqual({ conversationId: null, mindId: "" });
+    expect(modelEvents).toContainEqual({ conversationId: null, mindId: null });
+    expect(await first.core.noteModels(noteB.id, convB, claudeId)).toMatchObject({
+      mode: "acceptEdits",
+      chosen: false,
+      chosenModel: null,
+      ran: "claude-opus-5-5",
+    });
+    expect(await first.core.noteModels(noteC.id, null, claudeId)).toMatchObject({
+      mode: "acceptEdits",
+      chosen: false,
+      chosenModel: null,
+      ran: "claude-opus-5-5",
+    });
+    // D keeps its own explicit chosen mode "auto", while its default model updated to Opus 5.5.
+    expect(await first.core.noteModels(noteD.id, convD, claudeId)).toMatchObject({
+      mode: "auto",
+      chosen: true,
+      chosenModel: null,
+      ran: "claude-opus-5-5",
+    });
+
+    // Program's own default changes to "never" when C1 runs under a chosen "default" mode: broadcasts too.
+    await first.core.chooseNoteMode(noteA.id, convA, "default", claudeId);
+    modeEvents.length = 0;
+    run.setOnRun(async (request) => {
+      request.progress?.({ kind: "mode", mode: "never" });
+      request.progress?.({ kind: "model", model: "claude-opus-5-5" });
+      return { kind: "finished", reply: "Never mode." };
+    });
+    await first.core.askInNote({
+      mindId: noteA.id,
+      conversationId: convA,
+      pairingId: claudeId,
+      words: "Never mode in A",
+    });
+    await first.waitForTurns(5);
+    expect(modeEvents).toContainEqual({ conversationId: null, mindId: "" });
+    expect(await first.core.noteModels(noteB.id, convB, claudeId)).toMatchObject({
+      mode: "never",
+      chosen: false,
+    });
+
+    // Choosing a model in A updates B even if B previously ran after another model was chosen.
+    await first.core.chooseNoteModel(noteA.id, convA, "haiku", claudeId);
+    const startE = await first.core.askInNote({
+      mindId: noteC.id,
+      conversationId: null,
+      pairingId: claudeId,
+      words: "Run C while haiku is chosen",
+    });
+    const convC = startE.kind === "started" ? startE.conversationId : "";
+    await first.waitForTurns(6);
+    expect(run.runs.at(-1)?.model).toBe("haiku");
+
+    modelEvents.length = 0;
+    await first.core.chooseNoteModel(noteA.id, convA, "opus", claudeId);
+    expect(modelEvents).toContainEqual({ conversationId: null, mindId: null });
+    expect(await first.core.noteModels(noteC.id, convC, claudeId)).toMatchObject({
+      chosenModel: "opus",
+    });
+    await first.core.askInNote({
+      mindId: noteC.id,
+      conversationId: convC,
+      pairingId: claudeId,
+      words: "Next turn in C uses opus",
+    });
+    await first.waitForTurns(7);
+    expect(run.runs.at(-1)?.model).toBe("opus");
+  });
+
+  // protects=after a restart, picking the program's own mode while a request runs under a saved chosen mode switches the running request immediately, both once listening and before hear registers (#4442); fails_when=the running request ignores chooseNoteMode(null) after restart
+  it("switches a running request back to the program's own mode after a restart", async () => {
+    const env = await createEnv();
+    const heard: Array<{ mode: string; restore?: boolean }> = [];
+    let hearing = false;
+    let release = () => {};
+    let holdBeforeHear = false;
+    let atBeforeHear = false;
+    let releaseBeforeHear = () => {};
+    let refuseRestore = false;
+
+    const run = makeRunner();
+    run.setOnRun(async (request) => {
+      if (request.listModels) request.progress?.({ kind: "models", models: CLAUDE_MODELS });
+      request.progress?.({ kind: "mode", mode: request.modes?.start ?? "acceptEdits" });
+      request.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
+      if (holdBeforeHear) {
+        atBeforeHear = true;
+        await new Promise<void>((resolve) => {
+          releaseBeforeHear = resolve;
+        });
+      }
+      if (request.prompt.includes("long")) {
+        const stopHearing = request.modes?.hear((mode, restore) => {
+          heard.push({ mode, ...(restore !== undefined && { restore }) });
+          if (refuseRestore && restore) {
+            request.progress?.({ kind: "modeRefused", mode, reason: "auto_mode_settings" });
+          } else {
+            request.progress?.({ kind: "mode", mode });
+          }
+        });
+        hearing = true;
+        try {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        } finally {
+          stopHearing?.();
+        }
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const first = await env.open(run.adapter);
+    const note = await first.core.createMind({ title: "Restart mode switch note" });
+    await first.core.setOwnAiProgram("claude-code", true);
+    const claudeId =
+      (await first.core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id ?? "";
+
+    // Before restart: record program's own mode ("acceptEdits") and save chosen mode "auto".
+    const start1 = await first.core.askInNote({
+      mindId: note.id,
+      pairingId: claudeId,
+      words: "Initial",
+    });
+    const convId = start1.kind === "started" ? start1.conversationId : "";
+    await first.waitForTurns(1);
+    await first.core.chooseNoteMode(note.id, convId, "auto", claudeId);
+    first.core.close();
+
+    // Restart 1: pick program's own mode while a request is running under saved "auto".
+    run.resetCounts();
+    const second = await env.open(run.adapter);
+    await second.core.askInNote({
+      mindId: note.id,
+      conversationId: convId,
+      pairingId: claudeId,
+      words: "long after restart",
+    });
+    const deadline1 = Date.now() + 5_000;
+    while (!hearing && Date.now() < deadline1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(hearing).toBe(true);
+    expect(run.runs[0]?.mode).toBe("auto");
+
+    await second.core.chooseNoteMode(note.id, convId, null, claudeId);
+    expect(heard).toEqual([{ mode: "acceptEdits", restore: true }]);
+    expect(await second.core.noteModels(note.id, convId, claudeId)).toMatchObject({
+      mode: "acceptEdits",
+      chosen: false,
+    });
+    release();
+    await second.waitForTurns(1);
+
+    // Next request starts with no explicit mode (program's own mode).
+    await second.core.askInNote({
+      mindId: note.id,
+      conversationId: convId,
+      pairingId: claudeId,
+      words: "after restore",
+    });
+    await second.waitForTurns(2);
+    expect(run.runs[1]?.mode).toBeUndefined();
+
+    // Save "auto" again and restart to test the early-choice-before-hear race after restart.
+    await second.core.chooseNoteMode(note.id, convId, "auto", claudeId);
+    second.core.close();
+
+    heard.length = 0;
+    hearing = false;
+    holdBeforeHear = true;
+    atBeforeHear = false;
+    run.resetCounts();
+    const third = await env.open(run.adapter);
+    await third.core.askInNote({
+      mindId: note.id,
+      conversationId: convId,
+      pairingId: claudeId,
+      words: "long before hear after restart",
+    });
+    const deadline2 = Date.now() + 5_000;
+    while (!atBeforeHear && Date.now() < deadline2) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(atBeforeHear).toBe(true);
+    await third.core.chooseNoteMode(note.id, convId, null, claudeId);
+    expect(heard).toEqual([]);
+    releaseBeforeHear();
+    const deadline3 = Date.now() + 5_000;
+    while (!hearing && Date.now() < deadline3) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(heard).toEqual([{ mode: "acceptEdits", restore: true }]);
+    release();
+    await third.waitForTurns(1);
+
+    // Save "auto" again, restart, and verify modeRefused restores "auto" when own-mode switch is refused.
+    await third.core.chooseNoteMode(note.id, convId, "auto", claudeId);
+    third.core.close();
+
+    heard.length = 0;
+    hearing = false;
+    holdBeforeHear = false;
+    refuseRestore = true;
+    run.resetCounts();
+    const fourth = await env.open(run.adapter);
+    await fourth.core.askInNote({
+      mindId: note.id,
+      conversationId: convId,
+      pairingId: claudeId,
+      words: "long refused after restart",
+    });
+    const deadline4 = Date.now() + 5_000;
+    while (!hearing && Date.now() < deadline4) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await fourth.core.chooseNoteMode(note.id, convId, null, claudeId);
+    expect(heard).toEqual([{ mode: "acceptEdits", restore: true }]);
+    expect(await fourth.core.noteModels(note.id, convId, claudeId)).toMatchObject({
+      mode: "auto",
+      chosen: true,
+      refused: "auto_mode_settings",
+    });
+    release();
+    await fourth.waitForTurns(1);
+  });
 });

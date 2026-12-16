@@ -7,6 +7,14 @@ import { type AgentClientId, type AgentPairing, NOTE_MODES, type NoteMode } from
 import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import * as notePairingModels from "./notePairingModels";
+import {
+  applyModelChoice,
+  type ChosenModelEntry,
+  knownOwnModeFor,
+  type PendingModelEntry,
+  setPendingByMind,
+  tellRunningMode,
+} from "./notePendingChoices";
 
 export const EMPTY_NOTE_MODELS = {
   pairingId: null as string | null,
@@ -42,12 +50,13 @@ export interface NoteControlsDeps {
   invalidatedClients: ReadonlySet<OwnAiClient>;
   listed: ReadonlyMap<OwnAiClient, readonly OwnAiModel[]>;
   ranOn: ReadonlyMap<string, string>;
-  chosenModels: Map<string, { pairingId: string; client: OwnAiClient; model: string }>;
-  pendingModels: Map<string, Map<string, { client: OwnAiClient; model: string }>>;
+  lastOwnModel: ReadonlyMap<string, string>;
+  chosenModels: Map<string, ChosenModelEntry>;
+  pendingModels: Map<string, Map<string, PendingModelEntry>>;
   chosenModes: Map<string, string>;
   ownModes: ReadonlyMap<string, string>;
   lastOwnMode: ReadonlyMap<string, string>;
-  pendingModes: Map<string, string>;
+  pendingModes: Map<string, Map<string, string>>;
   modeBefore: Map<string, string | undefined>;
   modeHears: ReadonlyMap<string, (mode: string, restore?: boolean) => void>;
   refusedModes: Map<string, string>;
@@ -100,9 +109,9 @@ export function createNoteControls(deps: NoteControlsDeps) {
         deps.pendingModes.size === 0 &&
         deps.lastOwnMode.size === 0 &&
         !notePairingModels.hasAny(deps.db) &&
-        deps.db.get<{ found: number }>(
+        !deps.db.get<{ found: number }>(
           "SELECT 1 AS found FROM own_ai_conversations WHERE chosen_mode IS NOT NULL AND deleted_at IS NULL LIMIT 1",
-        ) === undefined
+        )
       ) {
         return EMPTY_NOTE_MODELS;
       }
@@ -142,7 +151,10 @@ export function createNoteControls(deps: NoteControlsDeps) {
             ? stored
             : null;
       const ran =
-        (targetId && deps.ranOn.get(targetId)) || (invalidated ? null : (saved?.ranModel ?? null));
+        chosenModel === null && !invalidated && deps.lastOwnModel.has(pairing.id)
+          ? (deps.lastOwnModel.get(pairing.id) ?? null)
+          : (targetId && deps.ranOn.get(targetId)) ||
+            (invalidated ? null : (saved?.ranModel ?? null));
       const picks = deps.runner?.choosesModes(client) === true;
       const offeredModes = picks ? (deps.runner?.offeredModes?.(client) ?? NOTE_MODES) : undefined;
       const savedOwnMode = saved?.ownMode ?? undefined;
@@ -150,7 +162,7 @@ export function createNoteControls(deps: NoteControlsDeps) {
         offeredModes && offeredModes.length < NOTE_MODES.length ? { offeredModes } : {};
       const clientMeta = client !== "claude-code" ? { client } : {};
       if (conversationId === null) {
-        const chosen = picks ? deps.pendingModes.get(pairing.id) : undefined;
+        const chosen = picks ? deps.pendingModes.get(mindId)?.get(pairing.id) : undefined;
         const own = deps.lastOwnMode.get(pairing.id) ?? savedOwnMode;
         return {
           pairingId: pairing.id,
@@ -177,12 +189,16 @@ export function createNoteControls(deps: NoteControlsDeps) {
           ? targetConv.chosen_mode
           : undefined;
       const chosen = picks
-        ? ((targetId ? deps.chosenModes.get(targetId) : undefined) ?? savedConvMode)
+        ? targetId
+          ? (deps.chosenModes.get(targetId) ?? savedConvMode)
+          : conversationId === undefined
+            ? deps.pendingModes.get(mindId)?.get(pairing.id)
+            : undefined
         : undefined;
       const own =
         (targetId ? deps.runningModeOf(targetId) : undefined) ??
-        (targetId ? deps.ownModes.get(targetId) : undefined) ??
         deps.lastOwnMode.get(pairing.id) ??
+        (targetId ? deps.ownModes.get(targetId) : undefined) ??
         savedOwnMode;
       return {
         pairingId: pairing.id,
@@ -223,26 +239,15 @@ export function createNoteControls(deps: NoteControlsDeps) {
       if (cleaned !== null && !deps.offersFor(pairing.id, client, cleaned)) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      if (conversationId === null) {
-        if (cleaned === null) {
-          const byPairing = deps.pendingModels.get(mindId);
-          if (byPairing) {
-            byPairing.delete(pairing.id);
-            if (byPairing.size === 0) deps.pendingModels.delete(mindId);
-          }
-        } else {
-          let byPairing = deps.pendingModels.get(mindId);
-          if (!byPairing) {
-            byPairing = new Map();
-            deps.pendingModels.set(mindId, byPairing);
-          }
-          byPairing.set(pairing.id, { client, model: cleaned });
-        }
-      } else if (cleaned === null) {
-        deps.chosenModels.delete(conversationId);
-      } else {
-        deps.chosenModels.set(conversationId, { pairingId: pairing.id, client, model: cleaned });
-      }
+      applyModelChoice({
+        chosenModels: deps.chosenModels,
+        pendingModels: deps.pendingModels,
+        mindId,
+        conversationId,
+        pairingId: pairing.id,
+        client,
+        cleaned,
+      });
       notePairingModels.saveChosenModel(deps.db, deps.newId, deps.now(), pairing.id, cleaned);
       deps.modeled?.(conversationId, mindId);
       deps.modeled?.(null, null);
@@ -262,8 +267,7 @@ export function createNoteControls(deps: NoteControlsDeps) {
         const client = pairing && deps.clientOf(pairing);
         if (!pairing || !client || !deps.runner?.choosesModes(client)) return;
         if (mode !== null && !offeredFor(client).includes(mode)) return;
-        if (mode === null) deps.pendingModes.delete(pairing.id);
-        else deps.pendingModes.set(pairing.id, mode);
+        setPendingByMind(deps.pendingModes, mindId, pairing.id, mode);
         deps.moded(null, mindId);
         return;
       }
@@ -282,23 +286,25 @@ export function createNoteControls(deps: NoteControlsDeps) {
       deps.saveConversationMode(conversation.id, mode);
       deps.moded(conversation.id, mindId);
       const told =
-        mode ?? deps.ownModes.get(conversation.id) ?? deps.lastOwnMode.get(conversation.pairing_id);
+        mode ??
+        knownOwnModeFor(
+          deps.db,
+          deps.lastOwnMode,
+          deps.ownModes,
+          conversation.id,
+          conversation.pairing_id,
+        );
       const hear = deps.modeHears.get(conversation.id);
       if (!hear || (told === undefined && (mode !== null || client === "claude-code"))) return;
       deps.modeBefore.set(conversation.id, before);
-      deps.modeAnswers.get(conversation.id)?.();
-      await new Promise<void>((resolve) => {
-        const done = () => {
-          clearTimeout(timer);
-          if (deps.modeAnswers.get(conversation.id) === done) {
-            deps.modeAnswers.delete(conversation.id);
-          }
-          resolve();
-        };
-        const timer = setTimeout(done, deps.modeAnswerMs);
-        deps.modeAnswers.set(conversation.id, done);
-        hear(told ?? "", mode === null);
-      });
+      await tellRunningMode(
+        deps.modeAnswers,
+        conversation.id,
+        deps.modeAnswerMs,
+        hear,
+        told ?? "",
+        mode === null,
+      );
     },
   };
 }

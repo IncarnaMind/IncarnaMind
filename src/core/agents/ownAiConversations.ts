@@ -133,6 +133,7 @@ import * as noteAskPurpose from "./noteAskPurpose";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { createNoteControls } from "./noteControls";
 import * as notePairingModels from "./notePairingModels";
+import * as noteChoices from "./notePendingChoices";
 import {
   looksLikeWholeNoteCheck,
   type OwnAiLiveMeeting,
@@ -846,38 +847,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   // The model each conversation's last run named: the User's own setting may name another than the
   // list's first, which is the agent's general default.
   const ranOn = new Map<string, string>();
+  /** Latest model a run with no explicit model choice reported for each pairing. */
+  const lastOwnModel = new Map<string, string>();
   /** Chosen model per existing conversation, bound to the pairing it was chosen for. */
-  const chosenModels = new Map<string, { pairingId: string; client: OwnAiClient; model: string }>();
+  const chosenModels = new Map<string, noteChoices.ChosenModelEntry>();
   /** Chosen model per blank Note, keyed by mindId -> pairingId. */
-  const pendingModels = new Map<string, Map<string, { client: OwnAiClient; model: string }>>();
-  const storedModelFor = (
-    mindId: string,
-    conversationId: string | null,
-    pairingId: string,
-  ): string | null => {
-    if (conversationId !== null) {
-      const chosen = chosenModels.get(conversationId);
-      return chosen && chosen.pairingId === pairingId ? chosen.model : null;
-    }
-    return pendingModels.get(mindId)?.get(pairingId)?.model ?? null;
-  };
+  const pendingModels = new Map<string, Map<string, noteChoices.PendingModelEntry>>();
+  const storedModelFor = (mindId: string, conversationId: string | null, pairingId: string) =>
+    noteChoices.storedModelIn(chosenModels, pendingModels, mindId, conversationId, pairingId);
   const dropStoredModelsForClient = (client?: OwnAiClient, keep?: ReadonlySet<string>) => {
-    let changed = false;
-    for (const [conversationId, entry] of [...chosenModels.entries()]) {
-      if (client !== undefined && entry.client !== client) continue;
-      if (keep?.has(entry.model)) continue;
-      chosenModels.delete(conversationId);
-      changed = true;
-    }
-    for (const [mindId, byPairing] of [...pendingModels.entries()]) {
-      for (const [pairingId, entry] of [...byPairing.entries()]) {
-        if (client !== undefined && entry.client !== client) continue;
-        if (keep?.has(entry.model)) continue;
-        byPairing.delete(pairingId);
-        changed = true;
-      }
-      if (byPairing.size === 0) pendingModels.delete(mindId);
-    }
+    const changed = noteChoices.dropStoredModelsIn(chosenModels, pendingModels, client, keep);
     if (changed) options.modeled?.(null, null);
     return changed;
   };
@@ -1082,17 +1061,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       modelsChecked.delete(client);
       listed.delete(client);
       if (opts?.invalidated) invalidatedClients.add(client);
-      for (const conversationId of [...ranOn.keys()]) {
-        const row = conversationById(conversationId);
-        if (row && options.agentClient?.(row.pairing_id) === client) {
-          ranOn.delete(conversationId);
-        }
-      }
+      noteChoices.deletePairingMapsForClient(
+        ranOn,
+        lastOwnModel,
+        conversationById,
+        options.agentClient,
+        client,
+      );
     } else {
       preflightReady.clear();
       modelsChecked.clear();
       listed.clear();
       ranOn.clear();
+      lastOwnModel.clear();
     }
     if (opts?.replaced) {
       const pairingIds = notePairingModels
@@ -1143,9 +1124,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       !currentList.some((each) => each.value === stored)
     ) {
       if (conversationId !== null) chosenModels.delete(conversationId);
-      else pendingModels.get(mindId)?.delete(pairingId);
+      else noteChoices.setPendingByMind(pendingModels, mindId, pairingId, null);
       notePairingModels.saveChosenModel(db, options.newId, options.now(), pairingId, null);
       options.modeled?.(conversationId, mindId);
+      options.modeled?.(null, null);
       return undefined;
     }
     return stored;
@@ -1162,8 +1144,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const ownModes = new Map<string, string>();
   /** The User's own setting as last seen for each pairing, for a blank new conversation. */
   const lastOwnMode = new Map<string, string>();
-  /** A mode chosen on a blank new conversation before its first turn, by pairing. */
-  const pendingModes = new Map<string, string>();
+  /** A mode chosen on a blank new conversation before its first turn, keyed by mindId -> pairingId. */
+  const pendingModes = new Map<string, Map<string, string>>();
+  const choiceHelpers = noteChoices.createNoteChoiceHelpers({
+    db: options.db,
+    newId: options.newId,
+    now: options.now,
+    ranOn,
+    lastOwnModel,
+    ownModes,
+    lastOwnMode,
+    pendingModes,
+    chosenModels,
+    pendingModels,
+  });
   /** The choice before the one a running request was last told, given back if it refuses that one. */
   const modeBefore = new Map<string, string | undefined>();
   /** Tells the conversation's running request of a mode chosen while it runs, by conversation. */
@@ -2392,13 +2386,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ? conversation.chosen_mode
         : undefined;
     const blank = requestedConversation === null || !hasEarlierTurns(conversation.id, "");
-    const pending = requestedMode ?? pendingModes.get(pairing.id);
+    const pending = requestedMode ?? pendingModes.get(mindId)?.get(pairing.id);
     if (blank) {
       if (pending !== undefined && !chosenModes.has(conversation.id)) {
         chosenModes.set(conversation.id, pending);
         saveConversationMode(conversation.id, pending);
       }
-      pendingModes.delete(pairing.id);
+      if (requestedMode === undefined)
+        noteChoices.setPendingByMind(pendingModes, mindId, pairing.id, null);
     } else if (savedConvMode !== undefined && !chosenModes.has(conversation.id)) {
       chosenModes.set(conversation.id, savedConvMode);
     }
@@ -2764,11 +2759,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               client,
             );
       if (blank) {
-        const byPairing = pendingModels.get(mindId);
-        if (byPairing?.has(pairing.id)) {
-          byPairing.delete(pairing.id);
-          if (byPairing.size === 0) pendingModels.delete(mindId);
-        }
+        noteChoices.setPendingByMind(pendingModels, mindId, pairing.id, null);
         if (effectiveModel !== undefined && !chosenModels.has(conversation.id)) {
           chosenModels.set(conversation.id, {
             pairingId: pairing.id,
@@ -3974,6 +3965,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         invalidatedClients.delete(client);
         const offered = step.models.filter((each) => !CONTROL.test(each.value));
         if (offered.length > 0) {
+          const prevListed = listed.get(client);
           listed.set(client, offered);
           let seen = previouslyOffered.get(client);
           if (!seen) {
@@ -3982,6 +3974,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           for (const each of offered) seen.add(each.value);
           const offeredValues = new Set(offered.map((each) => each.value));
+          const listChanged = noteChoices.modelsListChanged(prevListed, offered);
           const droppedSaved = notePairingModels.saveModels(
             db,
             options.newId,
@@ -3990,7 +3983,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             offered,
           );
           const droppedMem = dropStoredModelsForClient(client, offeredValues);
-          if (droppedSaved && !droppedMem) options.modeled?.(null, null);
+          if ((droppedSaved || listChanged) && !droppedMem) options.modeled?.(null, null);
           if (turn.model !== undefined && !offeredValues.has(turn.model)) {
             staleModelDetected = true;
             staleModelController?.abort();
@@ -4002,7 +3995,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (step.kind === "modeRefused") {
         // The choice before it holds again, the one the run is still in, and the menu says why.
-        if ((chosenModes.get(conversation.id) ?? ownModes.get(conversation.id)) === step.mode) {
+        if (
+          (chosenModes.get(conversation.id) ??
+            choiceHelpers.knownOwnMode(conversation.id, pairing.id)) === step.mode
+        ) {
           const before = modeBefore.get(conversation.id);
           if (before === undefined) chosenModes.delete(conversation.id);
           else chosenModes.set(conversation.id, before);
@@ -4015,38 +4011,29 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "mode") {
+        const recordOwnMode = (next: string) => {
+          if (choiceHelpers.recordOwnMode(conversation.id, pairing.id, next)) {
+            options.moded(null, "");
+          }
+        };
         if (firstMode) {
           firstMode = false;
           if (startedIn === undefined) {
-            const hadOwn = lastOwnMode.get(pairing.id);
-            ownModes.set(conversation.id, step.mode);
-            lastOwnMode.set(pairing.id, step.mode);
-            notePairingModels.saveOwnMode(db, options.newId, options.now(), pairing.id, step.mode);
-            if (hadOwn !== step.mode) options.moded(null, "");
+            recordOwnMode(step.mode);
           } else if (step.mode !== startedIn && chosenModes.get(conversation.id) === startedIn) {
             // Started in another mode than the one asked, the choice didn't hold.
             chosenModes.delete(conversation.id);
             saveConversationMode(conversation.id, null);
             if (step.mode === "never") {
-              ownModes.set(conversation.id, step.mode);
-              lastOwnMode.set(pairing.id, step.mode);
-              notePairingModels.saveOwnMode(
-                db,
-                options.newId,
-                options.now(),
-                pairing.id,
-                step.mode,
-              );
+              recordOwnMode(step.mode);
             } else {
               refusedModes.set(conversation.id, "other");
             }
           }
         } else if (step.mode === "never" && chosenModes.get(conversation.id) === "default") {
           chosenModes.delete(conversation.id);
-          ownModes.set(conversation.id, step.mode);
-          lastOwnMode.set(pairing.id, step.mode);
           saveConversationMode(conversation.id, null);
-          notePairingModels.saveOwnMode(db, options.newId, options.now(), pairing.id, step.mode);
+          recordOwnMode(step.mode);
         }
         modeAnswers.get(conversation.id)?.();
         if (mode !== step.mode) {
@@ -4065,8 +4052,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (step.kind === "model") {
         answeredOn = step.model;
-        ranOn.set(conversation.id, step.model);
-        notePairingModels.saveRanModel(db, options.newId, options.now(), pairing.id, step.model);
+        if (
+          choiceHelpers.recordRanModel(
+            conversation.id,
+            pairing.id,
+            step.model,
+            turn.model === undefined,
+          )
+        ) {
+          options.modeled?.(null, null);
+        }
         recordTurnModel(db, current?.turnId ?? turn.turnId, step.model);
         activeGrant?.setModel?.(step.model);
         tellWorking();
@@ -4998,7 +4993,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           // setting too, for a run started in a mode chosen before.
           const chosen = chosenModes.get(conversation.id);
           const restoring = chosen === undefined && start !== undefined;
-          const wanted = chosen ?? (restoring ? ownModes.get(conversation.id) : undefined);
+          const wanted =
+            chosen ??
+            (restoring ? choiceHelpers.knownOwnMode(conversation.id, pairing.id) : undefined);
           if (
             (restoring && (wanted !== undefined || client !== "claude-code")) ||
             (wanted !== undefined && wanted !== (mode ?? start))
@@ -5731,6 +5728,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     invalidatedClients,
     listed,
     ranOn,
+    lastOwnModel,
     chosenModels,
     pendingModels,
     chosenModes,
@@ -5751,9 +5749,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ask,
     askNarrow: (input: NoteRequestInput, narrow: SingleSentenceCheckScope) =>
       askNow(input, input.mindId, () => null, narrow),
-    modeFor: (conversationId: string, pairingId: string) =>
+    modeFor: (conversationId: string, pairingId: string, mindId?: string) =>
       conversationId === ""
-        ? pendingModes.get(pairingId)
+        ? mindId
+          ? pendingModes.get(mindId)?.get(pairingId)
+          : undefined
         : (chosenModes.get(conversationId) ??
           conversationById(conversationId)?.chosen_mode ??
           undefined),
@@ -6407,8 +6407,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
     /** Drops chosen, pending, and remembered mode picks for a pairing (e.g. custom program changed). */
     resetPairingModes(pairingId: string): void {
-      lastOwnMode.delete(pairingId);
-      pendingModes.delete(pairingId);
+      choiceHelpers.clearPairing(pairingId);
       notePairingModels.clearPairingState(db, options.now(), pairingId);
       db.run(
         `UPDATE own_ai_conversations
@@ -6439,16 +6438,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const [conversationId, preflight] of preflighting) {
         if (preflight.pairing.id === pairingId) stop(conversationId);
       }
-      lastOwnMode.delete(pairingId);
-      pendingModes.delete(pairingId);
+      choiceHelpers.clearPairing(pairingId);
       notePairingModels.dropPairing(db, options.now(), pairingId);
-      for (const [conversationId, entry] of [...chosenModels.entries()]) {
-        if (entry.pairingId === pairingId) chosenModels.delete(conversationId);
-      }
-      for (const [mindId, byPairing] of [...pendingModels.entries()]) {
-        byPairing.delete(pairingId);
-        if (byPairing.size === 0) pendingModels.delete(mindId);
-      }
       await closeWarmLeases({ pairingId });
       await forget(
         db.all<{ id: string }>(
