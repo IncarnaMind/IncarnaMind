@@ -13770,6 +13770,42 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
+/**
+ * App-composed Note conversation requests carried as structured data so the core builds the words
+ * whole instead of measuring app-written framing against the User's typed-text limit (#822).
+ */
+export type NoteComposedRequest =
+  | {
+      kind: "web-search";
+      sentence: string;
+      language: Language;
+    }
+  | {
+      kind: "update-citation";
+      sentence: string;
+      documentName: string;
+      newQuote: string | null;
+      language: Language;
+    }
+  | {
+      kind: "meeting-notes";
+      memo: boolean;
+      templateTitle?: string;
+      language: Language;
+    }
+  | {
+      kind: "card-followup";
+      change: string;
+      request: string;
+      language: Language;
+    }
+  | {
+      kind: "selection";
+      action: "explain" | "improve" | "shorten" | "translate";
+      language?: string;
+      interfaceLanguage: Language;
+    };
+
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./agents/noteAskPurpose";
 
 export type { NoteRequestPurpose, UpdateCitationTarget };
@@ -13810,6 +13846,8 @@ export interface NoteRequestInput {
   fixAsk?: boolean;
   /** Structured fix sentences gated against the resolved pairing's reach and Folder walls (#4059). */
   fix?: NoteFixRequest;
+  /** Structured app-composed request built whole in the core instead of measured against the typed limit (#822). */
+  composed?: NoteComposedRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
 }

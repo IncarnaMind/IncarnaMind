@@ -95,7 +95,7 @@ export async function gatherConversationFiles(
       id: mind.id,
       title: mind.title || mind.autoTitle || "Untitled",
       folderId: mind.folderId,
-      contentKey: `note:${mind.title}:${mind.autoTitle}:${text.length}:${targetHash(text)}`,
+      contentKey: `note:${targetHash(`${mind.title}\n${mind.autoTitle}`)}:${text.length}:${targetHash(text)}`,
       size: 0,
     });
   }
