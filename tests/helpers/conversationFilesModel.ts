@@ -389,6 +389,13 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
   if (!own || own.deleted) return none("Note deleted");
   const library = await core.getLibrary();
   const parentOf = new Map(library.groups.map((g) => [g.id, g.parentId]));
+  const wallFlagOf = new Map(library.groups.map((g) => [g.id, g.keepInside]));
+  const wallOf = (groupId: string | null): string | null => {
+    for (let at = groupId; at !== null && at !== undefined; at = parentOf.get(at) ?? null) {
+      if (wallFlagOf.get(at)) return at;
+    }
+    return null;
+  };
   const insideAny = (groupId: string | null, roots: ReadonlySet<string>) => {
     for (let at = groupId; at !== null && at !== undefined; at = parentOf.get(at) ?? null) {
       if (roots.has(at)) return true;
@@ -402,21 +409,60 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
   const folderOf = new Map(library.assignments.map((a) => [a.documentId, a.groupId ?? null]));
   const live = await core.listDocuments();
   const readable = live.filter((d) => reaches(folderOf.get(d.id) ?? null));
-  const scope = own.scope;
   const ownFolder = own.folderId;
-  const inOwnFolder =
-    ownFolder === null
-      ? []
-      : readable.filter((d) => insideAny(folderOf.get(d.id) ?? null, new Set([ownFolder])));
+  const walledFolderId = wallOf(ownFolder);
+  // Independent model of the Note box's effective scope (#4392): worked out directly from the
+  // Note's saved scope, its Folder, and work walls (not by calling the product's resolver).
+  const folderHasDoc = (root: string): boolean =>
+    live.some((d) => {
+      const f = folderOf.get(d.id) ?? null;
+      return (
+        f !== null &&
+        insideAny(f, new Set([root])) &&
+        (walledFolderId !== null || wallOf(f) === null)
+      );
+    });
+  let effectiveScope: { folderIds: string[]; documentIds: string[] } | null;
+  if (walledFolderId !== null) {
+    const chosen = own.scope;
+    const validFolders =
+      chosen && chosen.folderIds.length > 0 && chosen.documentIds.length === 0
+        ? chosen.folderIds.filter((id) => insideAny(id, new Set([walledFolderId])))
+        : [];
+    const validDocs =
+      chosen && chosen.folderIds.length === 0 && chosen.documentIds.length > 0
+        ? chosen.documentIds.filter((id) => {
+            const f = folderOf.get(id) ?? null;
+            return f !== null && insideAny(f, new Set([walledFolderId]));
+          })
+        : [];
+    effectiveScope =
+      validFolders.length === (chosen?.folderIds.length ?? 0) && validFolders.length > 0
+        ? { folderIds: validFolders, documentIds: [] }
+        : validDocs.length === (chosen?.documentIds.length ?? 0) && validDocs.length > 0
+          ? { folderIds: [], documentIds: validDocs }
+          : { folderIds: [walledFolderId], documentIds: [] };
+  } else {
+    const chosen = own.scope;
+    const keptFolders = chosen ? chosen.folderIds.filter((id) => wallOf(id) === null) : [];
+    const keptDocs = chosen
+      ? chosen.documentIds.filter((id) => wallOf(folderOf.get(id) ?? null) === null)
+      : [];
+    effectiveScope =
+      keptFolders.length > 0 || keptDocs.length > 0
+        ? { folderIds: keptFolders, documentIds: keptDocs }
+        : ownFolder !== null && folderHasDoc(ownFolder)
+          ? { folderIds: [ownFolder], documentIds: [] }
+          : null;
+  }
   const scoped =
-    scope === null
-      ? inOwnFolder.length > 0
-        ? inOwnFolder
-        : readable
+    effectiveScope === null
+      ? readable
       : readable.filter(
           (d) =>
-            scope.documentIds.includes(d.id) ||
-            insideAny(folderOf.get(d.id) ?? null, new Set(scope.folderIds)),
+            d.meetingMindId === own.id ||
+            effectiveScope.documentIds.includes(d.id) ||
+            insideAny(folderOf.get(d.id) ?? null, new Set(effectiveScope.folderIds)),
         );
   const docs = new Map<string, string[]>();
   for (const doc of scoped) {
@@ -429,10 +475,20 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
   }
   const notes = new Map<string, string>();
   const minds = await core.listMinds();
-  const otherIds = minds
-    .filter((m) => m.id !== own.id)
-    .filter((m) => (m.folderId === null ? all : reaches(m.folderId)))
-    .map((m) => m.id);
+  // Other Notes follow the same effective scope as Documents: Folder scopes include Notes in
+  // those Folders and sub-Folders; Document-only scopes include no other Notes; All includes all.
+  const noteFolders = effectiveScope === null ? null : new Set(effectiveScope.folderIds);
+  const otherIds =
+    noteFolders !== null && noteFolders.size === 0
+      ? []
+      : minds
+          .filter((m) => m.id !== own.id)
+          .filter((m) => (m.folderId === null ? all : reaches(m.folderId)))
+          .filter(
+            (m) =>
+              noteFolders === null || (m.folderId !== null && insideAny(m.folderId, noteFolders)),
+          )
+          .map((m) => m.id);
   for (const id of otherIds) {
     const model = state.notes.find((n) => n.id === id);
     if (model && !model.deleted) notes.set(id, tokenOf("n", model.key, model.version));
