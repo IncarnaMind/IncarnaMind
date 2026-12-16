@@ -106,6 +106,7 @@ import {
 } from "./citationScan";
 import { citedWordsOf, drawnRange, pressesWords, underlineFocused } from "./citedWords";
 import { badgeCorner, citedRangeAnchor, claimCardPlace } from "./claimCardPlace";
+import { resolveDocPos } from "./docPos";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import {
   AssistantFoldedContext,
@@ -174,8 +175,8 @@ function answerAround(
   editor: ReactNodeViewProps["editor"],
   pos: number | undefined,
 ): { answerId: string; questionId: string } | null {
-  if (pos === undefined) return null;
-  const resolved = editor.state.doc.resolve(pos);
+  const resolved = resolveDocPos(editor.state.doc, pos);
+  if (!resolved) return null;
   for (let depth = resolved.depth; depth > 0; depth--) {
     const node = resolved.node(depth);
     if (node.type.name !== ANSWER_BLOCK) continue;
@@ -612,7 +613,8 @@ export function CitationView({
   const useDocumentWording =
     wordingFix && mindId !== null && mindDoc
       ? () => {
-          if (applyCitationWording(editor, mindId, mindDoc, wordingFix.citation)) dismiss();
+          const pos = getPos();
+          if (pos !== undefined && applyCitationWording(editor, mindId, mindDoc, pos)) dismiss();
         }
       : null;
   /** The open card; Space on the marker goes into it, and Tab from the marker never does (#3102). */
