@@ -61,6 +61,7 @@ export const USES: readonly Use[] = [
   "comparison-table-accepted",
   "suggestion-accepted",
   "search-documents",
+  "documents-readable",
   "search-sources",
   "search-web",
   "sentence-checked",

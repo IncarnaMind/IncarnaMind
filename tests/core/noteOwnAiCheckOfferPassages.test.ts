@@ -23,6 +23,7 @@ import { mindCheckOf } from "../../src/shared/mindCheck";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { citationOf } from "../helpers/citations";
+import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import {
   addAndProcess,
   createSourceFolder,
@@ -62,7 +63,10 @@ async function setupHarness(
   files: { name: string; content: string }[],
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
   client: "antigravity" | "goose" | "claude-code" = "antigravity",
-  { autoDeliver = true }: { autoDeliver?: boolean } = {},
+  {
+    autoDeliver = true,
+    conversationFiles = false,
+  }: { autoDeliver?: boolean; conversationFiles?: boolean } = {},
 ) {
   const runs: RunRequest[] = [];
   let runError: unknown = null;
@@ -90,7 +94,7 @@ async function setupHarness(
   };
   const { core, log } = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi: adapter },
+    await ownAiWithFiles(adapter, conversationFiles),
     { modelSetUp: false },
   );
   const sources = await createSourceFolder();
@@ -159,131 +163,143 @@ async function setupHarness(
 }
 
 describe("Preloaded conversation Check offer with Passages (#4213)", () => {
-  it("gives the exact same cited and searched Passages as the sealed Check button run and lands verdicts without reading Passages", async () => {
-    const docAText =
-      "# Northwind Q3 2026\n\nNorthwind Logistics reported Q3 2026 revenue of $48.2 million, up 11.5% year over year. Operating margin reached 18.4% across twelve hubs.\n";
-    const docBText =
-      "# Fleet Expansion\n\nThe fleet grew to 1,420 delivery vehicles in September 2026. Electric vans now make up 34% of active vehicles.\n";
+  it.each([false, true])(
+    "gives the exact same cited and searched Passages as the sealed Check button run and lands verdicts without reading Passages (conversation files %s)",
+    async (convFiles) => {
+      const docAText =
+        "# Northwind Q3 2026\n\nNorthwind Logistics reported Q3 2026 revenue of $48.2 million, up 11.5% year over year. Operating margin reached 18.4% across twelve hubs.\n";
+      const docBText =
+        "# Fleet Expansion\n\nThe fleet grew to 1,420 delivery vehicles in September 2026. Electric vans now make up 34% of active vehicles.\n";
 
-    let offerTask: AgentCheckTask | null = null;
-    let sealedTask: AgentCheckTask | null = null;
-    const calledTools: string[] = [];
+      let offerTask: AgentCheckTask | null = null;
+      let sealedTask: AgentCheckTask | null = null;
+      const calledTools: string[] = [];
 
-    const { core, docs, mindId, mindClient, folderId, pairingId, runs, waitDone } =
-      await setupHarness(
-        [
-          { name: "Northwind-Q3-2026.md", content: docAText },
-          { name: "Fleet-2026.md", content: docBText },
-        ],
-        async (agent, request) => {
-          if (request.prompt.includes("The User pressed Check")) {
-            if (!sealedTask) {
-              sealedTask = structured<AgentCheckTask>(
-                await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
-              );
+      const { core, docs, mindId, mindClient, folderId, pairingId, runs, waitDone } =
+        await setupHarness(
+          [
+            { name: "Northwind-Q3-2026.md", content: docAText },
+            { name: "Fleet-2026.md", content: docBText },
+          ],
+          async (agent, request) => {
+            if (request.prompt.includes("The User pressed Check")) {
+              if (!sealedTask) {
+                sealedTask = structured<AgentCheckTask>(
+                  await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+                );
+              }
+              return { kind: "finished", reply: "Sealed inspected." };
             }
-            return { kind: "finished", reply: "Sealed inspected." };
-          }
-          offerTask = extractPreloadedOffer(request.prompt);
-          const results = offerTask.sentences.map((sentence) => ({
-            n: sentence.n,
-            verdict: "supported",
-            cites: sentence.cited ?? [],
-          }));
-          calledTools.push("report_check");
-          const reported = structured<Record<string, unknown>>(
-            await agent.callTool({
-              name: "report_check",
-              arguments: { mindId, task: offerTask.task, results },
-            }),
-          );
-          expect(reported.counts).toMatchObject({ supported: 2, needLook: 0, notChecked: 0 });
-          return { kind: "finished", reply: "Checked directly from offered Passages." };
-        },
+            offerTask = extractPreloadedOffer(request.prompt);
+            const results = offerTask.sentences.map((sentence) => ({
+              n: sentence.n,
+              verdict: "supported",
+              cites: sentence.cited ?? [],
+            }));
+            calledTools.push("report_check");
+            const reported = structured<Record<string, unknown>>(
+              await agent.callTool({
+                name: "report_check",
+                arguments: { mindId, task: offerTask.task, results },
+              }),
+            );
+            expect(reported.counts).toMatchObject({ supported: 2, needLook: 0, notChecked: 0 });
+            return { kind: "finished", reply: "Checked directly from offered Passages." };
+          },
+          "antigravity",
+          { conversationFiles: convFiles },
+        );
+
+      const docA = docs[0];
+      const docB = docs[1];
+      if (!docA || !docB) throw new Error("Expected two indexed documents");
+
+      const quoteA =
+        "Northwind Logistics reported Q3 2026 revenue of $48.2 million, up 11.5% year over year.";
+      const quoteB = "The fleet grew to 1,420 delivery vehicles in September 2026.";
+
+      writeMind(mindClient, [
+        citedParagraph("Northwind reported Q3 2026 revenue of $48.2 million.", [
+          await citationOf(core, docA, quoteA),
+        ]),
+        citedParagraph("The delivery fleet expanded to 1,420 vehicles in September 2026.", [
+          await citationOf(core, docB, quoteB),
+        ]),
+      ]);
+      await mindClient.settled();
+
+      // First draw the sealed Check button run (using a Claude Code pairing so the sealed run executes).
+      await core.connectAgent({
+        name: "claude-code",
+        client: "claude-code",
+        folderIds: [folderId],
+        propose: true,
+      });
+      const checkEnds: string[] = [];
+      const offCheckEnd = core.on("agents.ownCheck", (event) => {
+        checkEnds.push(event.outcome);
+      });
+      onTestFinished(() => offCheckEnd());
+      const sealed = await core.checkWithOwnAi(mindId);
+      expect(sealed).toMatchObject({ kind: "started" });
+      await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);
+
+      await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
+      await waitDone(1);
+
+      expect(calledTools).toEqual(["report_check"]);
+      expect(offerTask).not.toBeNull();
+      expect(sealedTask).not.toBeNull();
+
+      const stripHandleIds = (text: string) => text.replace(/\[:[^\]]+\]/g, "[:H]");
+      const offerPassages = (offerTask as unknown as AgentCheckTask).passages ?? [];
+      const sealedPassages = (sealedTask as unknown as AgentCheckTask).passages ?? [];
+      const sealedSentences = (sealedTask as unknown as AgentCheckTask).sentences;
+      const offerSentences = (offerTask as unknown as AgentCheckTask).sentences;
+
+      expect(offerPassages.length).toBe(sealedPassages.length);
+      expect(offerSentences.length).toBe(sealedSentences.length);
+
+      for (let i = 0; i < offerSentences.length; i += 1) {
+        const offerSentence = offerSentences[i] as AgentCheckSentence;
+        const sealedSentence = sealedSentences[i] as AgentCheckSentence;
+        expect(offerSentence.passages).toEqual(sealedSentence.passages);
+        expect(offerSentence.cited?.length).toBe(sealedSentence.cited?.length);
+      }
+      for (let i = 0; i < offerPassages.length; i += 1) {
+        const offerP = offerPassages[i] as AgentCheckPassage;
+        const sealedP = sealedPassages[i] as AgentCheckPassage;
+        expect(offerP.ref).toBe(sealedP.ref);
+        expect(offerP.passageId).toBe(sealedP.passageId);
+        expect(offerP.documentId).toBe(sealedP.documentId);
+        expect(offerP.document).toBe(sealedP.document);
+        expect(offerP.location).toBe(sealedP.location);
+        expect(stripHandleIds(offerP.text)).toBe(stripHandleIds(sealedP.text));
+        expect(offerP.text).toMatch(/\[:[^\]]+\]/);
+      }
+
+      const convRun = runs.find((r) => !r.prompt.includes("The User pressed Check"));
+      expect(convRun?.prompt).toContain(
+        convFiles
+          ? "Its `passages` holds the cited and closest Passages for these sentences; read them first and follow its `how` rules when deciding whether to look further in `library/`."
+          : "Its `passages` holds the cited and closest Passages for these sentences; read them first and follow its `how` rules when deciding whether to search further.",
       );
+      const offerHow = (offerTask as unknown as AgentCheckTask).how;
+      const sealedHow = (sealedTask as unknown as AgentCheckTask).how;
+      if (convFiles) {
+        expect(offerHow).toContain("open the Document's file in `library/`");
+        expect(offerHow).not.toContain("search the Documents with `search`");
+      } else {
+        expect(offerHow).toBe(sealedHow);
+      }
+      expect(offerHow).not.toContain("without searching first");
 
-    const docA = docs[0];
-    const docB = docs[1];
-    if (!docA || !docB) throw new Error("Expected two indexed documents");
-
-    const quoteA =
-      "Northwind Logistics reported Q3 2026 revenue of $48.2 million, up 11.5% year over year.";
-    const quoteB = "The fleet grew to 1,420 delivery vehicles in September 2026.";
-
-    writeMind(mindClient, [
-      citedParagraph("Northwind reported Q3 2026 revenue of $48.2 million.", [
-        await citationOf(core, docA, quoteA),
-      ]),
-      citedParagraph("The delivery fleet expanded to 1,420 vehicles in September 2026.", [
-        await citationOf(core, docB, quoteB),
-      ]),
-    ]);
-    await mindClient.settled();
-
-    // First draw the sealed Check button run (using a Claude Code pairing so the sealed run executes).
-    await core.connectAgent({
-      name: "claude-code",
-      client: "claude-code",
-      folderIds: [folderId],
-      propose: true,
-    });
-    const checkEnds: string[] = [];
-    const offCheckEnd = core.on("agents.ownCheck", (event) => {
-      checkEnds.push(event.outcome);
-    });
-    onTestFinished(() => offCheckEnd());
-    const sealed = await core.checkWithOwnAi(mindId);
-    expect(sealed).toMatchObject({ kind: "started" });
-    await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);
-
-    await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
-    await waitDone(1);
-
-    expect(calledTools).toEqual(["report_check"]);
-    expect(offerTask).not.toBeNull();
-    expect(sealedTask).not.toBeNull();
-
-    const stripHandleIds = (text: string) => text.replace(/\[:[^\]]+\]/g, "[:H]");
-    const offerPassages = (offerTask as unknown as AgentCheckTask).passages ?? [];
-    const sealedPassages = (sealedTask as unknown as AgentCheckTask).passages ?? [];
-    const sealedSentences = (sealedTask as unknown as AgentCheckTask).sentences;
-    const offerSentences = (offerTask as unknown as AgentCheckTask).sentences;
-
-    expect(offerPassages.length).toBe(sealedPassages.length);
-    expect(offerSentences.length).toBe(sealedSentences.length);
-
-    for (let i = 0; i < offerSentences.length; i += 1) {
-      const offerSentence = offerSentences[i] as AgentCheckSentence;
-      const sealedSentence = sealedSentences[i] as AgentCheckSentence;
-      expect(offerSentence.passages).toEqual(sealedSentence.passages);
-      expect(offerSentence.cited?.length).toBe(sealedSentence.cited?.length);
-    }
-    for (let i = 0; i < offerPassages.length; i += 1) {
-      const offerP = offerPassages[i] as AgentCheckPassage;
-      const sealedP = sealedPassages[i] as AgentCheckPassage;
-      expect(offerP.ref).toBe(sealedP.ref);
-      expect(offerP.passageId).toBe(sealedP.passageId);
-      expect(offerP.documentId).toBe(sealedP.documentId);
-      expect(offerP.document).toBe(sealedP.document);
-      expect(offerP.location).toBe(sealedP.location);
-      expect(stripHandleIds(offerP.text)).toBe(stripHandleIds(sealedP.text));
-      expect(offerP.text).toMatch(/\[:[^\]]+\]/);
-    }
-
-    const convRun = runs.find((r) => !r.prompt.includes("The User pressed Check"));
-    expect(convRun?.prompt).toContain(
-      "Its `passages` holds the cited and closest Passages for these sentences; read them first and follow its `how` rules when deciding whether to search further.",
-    );
-    const offerHow = (offerTask as unknown as AgentCheckTask).how;
-    const sealedHow = (sealedTask as unknown as AgentCheckTask).how;
-    expect(offerHow).toBe(sealedHow);
-    expect(offerHow).not.toContain("without searching first");
-
-    await mindClient.settled();
-    const check = mindCheckOf(mindClient.doc);
-    expect(check).not.toBeNull();
-    expect(check?.unchecked).toBeUndefined();
-  });
+      await mindClient.settled();
+      const check = mindCheckOf(mindClient.doc);
+      expect(check).not.toBeNull();
+      expect(check?.unchecked).toBeUndefined();
+    },
+  );
 
   it("includes closest searched Passages for uncited sentences alongside cited Passages", async () => {
     const docAText = "# Revenue\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
@@ -527,47 +543,54 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
   });
 
   // protects=moving a Document out of the agent's reach before prompt delivery falls back to the plain no-Passages offer and writes zero Activity rows (#4213); fails_when=out-of-reach Passage text still ships via deliverPrompt or an Activity row is written before delivery
-  it("falls back to the plain no-Passages offer at prompt delivery if an offered Document leaves reach, with zero Activity rows", async () => {
-    const docAText = "# Confidential Brief\n\nProject Atlas budget is $14.5 million.\n";
-    let deliveredOffer: AgentCheckTask | null = null;
-    let movedDocId = "";
-    let outsideFolderId = "";
+  it.each([false, true])(
+    "falls back to the plain no-Passages offer at prompt delivery if an offered Document leaves reach, with zero Activity rows (conversation files %s)",
+    async (convFiles) => {
+      const docAText = "# Confidential Brief\n\nProject Atlas budget is $14.5 million.\n";
+      let deliveredOffer: AgentCheckTask | null = null;
+      let movedDocId = "";
+      let outsideFolderId = "";
 
-    const { core, docs, mindId, mindClient, pairingId, waitDone } = await setupHarness(
-      [{ name: "Confidential-Brief.md", content: docAText }],
-      async (_agent, request) => {
-        // Move the Document out of the shared Folder right before deliverPrompt() runs.
-        await core.assignDocumentGroup(movedDocId, outsideFolderId);
-        const deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
-        deliveredOffer = extractPreloadedOffer(deliveredPrompt);
-        return { kind: "finished", reply: "Delivered after move." };
-      },
-      "antigravity",
-      { autoDeliver: false },
-    );
-    const docA = docs[0];
-    if (!docA) throw new Error("Expected docA");
-    movedDocId = docA.id;
-    const outside = await core.createLibraryGroup({ name: "PrivateFolder", description: "" });
-    outsideFolderId = outside.id;
+      const { core, docs, mindId, mindClient, pairingId, waitDone } = await setupHarness(
+        [{ name: "Confidential-Brief.md", content: docAText }],
+        async (_agent, request) => {
+          // Move the Document out of the shared Folder right before deliverPrompt() runs.
+          await core.assignDocumentGroup(movedDocId, outsideFolderId);
+          const deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+          deliveredOffer = extractPreloadedOffer(deliveredPrompt);
+          return { kind: "finished", reply: "Delivered after move." };
+        },
+        "antigravity",
+        { autoDeliver: false, conversationFiles: convFiles },
+      );
+      const docA = docs[0];
+      if (!docA) throw new Error("Expected docA");
+      movedDocId = docA.id;
+      const outside = await core.createLibraryGroup({ name: "PrivateFolder", description: "" });
+      outsideFolderId = outside.id;
 
-    writeMind(mindClient, [
-      citedParagraph("Project Atlas budget is $14.5 million.", [
-        await citationOf(core, docA, "Project Atlas budget is $14.5 million."),
-      ]),
-    ]);
-    await mindClient.settled();
+      writeMind(mindClient, [
+        citedParagraph("Project Atlas budget is $14.5 million.", [
+          await citationOf(core, docA, "Project Atlas budget is $14.5 million."),
+        ]),
+      ]);
+      await mindClient.settled();
 
-    await core.askInNote({ mindId, pairingId, words: "Check this note against my Documents." });
-    await waitDone(1);
+      await core.askInNote({ mindId, pairingId, words: "Check this note against my Documents." });
+      await waitDone(1);
 
-    const task = deliveredOffer as unknown as AgentCheckTask | null;
-    expect(task).not.toBeNull();
-    expect(task?.passages).toBeUndefined();
-    expect(task?.how).toContain("For each sentence: search the Documents with `search`");
-    const activity = await core.listAgentActivity(pairingId);
-    expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
-  });
+      const task = deliveredOffer as unknown as AgentCheckTask | null;
+      expect(task).not.toBeNull();
+      expect(task?.passages).toBeUndefined();
+      expect(task?.how).toContain(
+        convFiles
+          ? "For each sentence: read the relevant Document files in `library/`"
+          : "For each sentence: search the Documents with `search`",
+      );
+      const activity = await core.listAgentActivity(pairingId);
+      expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
+    },
+  );
 
   // protects=page 2 handed back by report_check after an offered page with Passages keeps the short rulesRepeated line (#4213); fails_when=howFor repeats the full rules block on page 2
   it("uses the short rulesRepeated line on the next page handed back after an attached offer with Passages", async () => {
@@ -716,61 +739,73 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     expect(view.health.supported).toBe(0);
   });
 
-  it("falls back whole to the no-Passages offer when cited Passages exceed the result bound", async () => {
-    const filler =
-      "Detailed operational figures and regional audit commentary confirm steady quarterly volume across hubs. ".repeat(
-        14,
+  it.each([false, true])(
+    "falls back whole to the no-Passages offer when cited Passages exceed the result bound (conversation files %s)",
+    async (convFiles) => {
+      const filler =
+        "Detailed operational figures and regional audit commentary confirm steady quarterly volume across hubs. ".repeat(
+          14,
+        );
+      const files = Array.from({ length: 26 }, (_, i) => ({
+        name: `Region-${String(i + 1).padStart(2, "0")}.md`,
+        content: `# Region ${i + 1}\n\nRegion ${i + 1} recorded quarterly output of ${100 + i} units in Q3 2026. ${filler}\n`,
+      }));
+
+      let offerTask: AgentCheckTask | null = null;
+      let promptSeen = "";
+
+      const { core, docs, mindId, mindClient, pairingId, waitDone } = await setupHarness(
+        files,
+        async (_agent, request) => {
+          promptSeen = request.prompt;
+          offerTask = extractPreloadedOffer(request.prompt);
+          return { kind: "finished", reply: "Fallback verified." };
+        },
+        "antigravity",
+        { conversationFiles: convFiles },
       );
-    const files = Array.from({ length: 26 }, (_, i) => ({
-      name: `Region-${String(i + 1).padStart(2, "0")}.md`,
-      content: `# Region ${i + 1}\n\nRegion ${i + 1} recorded quarterly output of ${100 + i} units in Q3 2026. ${filler}\n`,
-    }));
 
-    let offerTask: AgentCheckTask | null = null;
-    let promptSeen = "";
-
-    const { core, docs, mindId, mindClient, pairingId, waitDone } = await setupHarness(
-      files,
-      async (_agent, request) => {
-        promptSeen = request.prompt;
-        offerTask = extractPreloadedOffer(request.prompt);
-        return { kind: "finished", reply: "Fallback verified." };
-      },
-    );
-
-    const blocks: JSONContent[] = [];
-    const groups = [docs.slice(0, 9), docs.slice(9, 18), docs.slice(18, 26)];
-    for (let g = 0; g < groups.length; g += 1) {
-      const group = groups[g] ?? [];
-      const cites = [];
-      for (const doc of group) {
-        const idx = docs.indexOf(doc);
-        const line = `Region ${idx + 1} recorded quarterly output of ${100 + idx} units in Q3 2026.`;
-        cites.push(await citationOf(core, doc, line));
+      const blocks: JSONContent[] = [];
+      const groups = [docs.slice(0, 9), docs.slice(9, 18), docs.slice(18, 26)];
+      for (let g = 0; g < groups.length; g += 1) {
+        const group = groups[g] ?? [];
+        const cites = [];
+        for (const doc of group) {
+          const idx = docs.indexOf(doc);
+          const line = `Region ${idx + 1} recorded quarterly output of ${100 + idx} units in Q3 2026.`;
+          cites.push(await citationOf(core, doc, line));
+        }
+        blocks.push(
+          citedParagraph(
+            `Regional summary group ${g + 1} recorded steady quarterly output.`,
+            cites,
+          ),
+        );
       }
-      blocks.push(
-        citedParagraph(`Regional summary group ${g + 1} recorded steady quarterly output.`, cites),
+      writeMind(mindClient, blocks);
+      await mindClient.settled();
+
+      await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
+      await waitDone(1);
+
+      expect(offerTask).not.toBeNull();
+      const task = offerTask as unknown as AgentCheckTask;
+      expect(task.sentences.length).toBe(3);
+      expect(task.passages).toBeUndefined();
+      for (const sentence of task.sentences) {
+        expect(sentence.passages).toBeUndefined();
+        expect(sentence.cited).toBeUndefined();
+      }
+      expect(task.how).toContain(
+        convFiles
+          ? "For each sentence: read the relevant Document files in `library/`"
+          : "For each sentence: search the Documents with `search`",
       );
-    }
-    writeMind(mindClient, blocks);
-    await mindClient.settled();
-
-    await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
-    await waitDone(1);
-
-    expect(offerTask).not.toBeNull();
-    const task = offerTask as unknown as AgentCheckTask;
-    expect(task.sentences.length).toBe(3);
-    expect(task.passages).toBeUndefined();
-    for (const sentence of task.sentences) {
-      expect(sentence.passages).toBeUndefined();
-      expect(sentence.cited).toBeUndefined();
-    }
-    expect(task.how).toContain("For each sentence: search the Documents with `search`");
-    expect(promptSeen).not.toContain(
-      "Its `passages` holds the cited and closest Passages for these sentences",
-    );
-  });
+      expect(promptSeen).not.toContain(
+        "Its `passages` holds the cited and closest Passages for these sentences",
+      );
+    },
+  );
 
   // protects=when Passage search rejects while drawing a preloaded Check offer, the offer falls back to the plain no-Passages offer instead of being dropped, while AgentRefusedError is still propagated (#4213); fails_when=a search rejection drops the whole preloaded offer or an access refusal is swallowed
   it("falls back to the plain preloaded offer when Passage search rejects during offer draw", async () => {
@@ -992,64 +1027,71 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
   });
 
   // protects=editing a Document between preloadCheckTask and deliverPrompt drops stale Passage text and falls back to the plain offer before sending (#4253 item 1); fails_when=deliverPrompt still ships pre-edit Passage text or records disclosure activity for stale Passages
-  it("drops stale Passage text at deliverPrompt when an offered Document is edited after draw (#4253)", async () => {
-    const docAText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
-    let sourcesDir = "";
-    let docId = "";
-    let deliveredPrompt = "";
+  it.each([false, true])(
+    "drops stale Passage text at deliverPrompt when an offered Document is edited after draw (#4253, conversation files %s)",
+    async (convFiles) => {
+      const docAText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
+      let sourcesDir = "";
+      let docId = "";
+      let deliveredPrompt = "";
 
-    const { core, sources, docs, mindId, mindClient, pairingId, waitDone } = await setupHarness(
-      [{ name: "Northwind-Q3.md", content: docAText }],
-      async (_agent, request) => {
-        expect(request.deliverPrompt).toBeDefined();
-        const beforeHash = (await core.listDocuments()).find((d) => d.id === docId)?.contentHash;
-        await writeSourceFile(
-          sourcesDir,
-          "Northwind-Q3.md",
-          "# Northwind Q3\n\nNorthwind reported Q3 revenue of $99.9 million after restatement.\n",
-        );
-        await core.reconcileDocuments();
-        await waitForDocuments(core, (current) => {
-          const updated = current.find((d) => d.id === docId);
-          expect(updated?.status).toBe("ready");
-          expect(updated?.contentHash).not.toBe(beforeHash);
-        });
-        deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
-        return { kind: "finished", reply: "Checked after edit." };
-      },
-      "antigravity",
-      { autoDeliver: false },
-    );
+      const { core, sources, docs, mindId, mindClient, pairingId, waitDone } = await setupHarness(
+        [{ name: "Northwind-Q3.md", content: docAText }],
+        async (_agent, request) => {
+          expect(request.deliverPrompt).toBeDefined();
+          const beforeHash = (await core.listDocuments()).find((d) => d.id === docId)?.contentHash;
+          await writeSourceFile(
+            sourcesDir,
+            "Northwind-Q3.md",
+            "# Northwind Q3\n\nNorthwind reported Q3 revenue of $99.9 million after restatement.\n",
+          );
+          await core.reconcileDocuments();
+          await waitForDocuments(core, (current) => {
+            const updated = current.find((d) => d.id === docId);
+            expect(updated?.status).toBe("ready");
+            expect(updated?.contentHash).not.toBe(beforeHash);
+          });
+          deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+          return { kind: "finished", reply: "Checked after edit." };
+        },
+        "antigravity",
+        { autoDeliver: false, conversationFiles: convFiles },
+      );
 
-    sourcesDir = sources;
-    const docA = docs[0];
-    if (!docA) throw new Error("Expected docA");
-    docId = docA.id;
+      sourcesDir = sources;
+      const docA = docs[0];
+      if (!docA) throw new Error("Expected docA");
+      docId = docA.id;
 
-    writeMind(mindClient, [
-      citedParagraph("Northwind reported Q3 revenue of $48.2 million.", [
-        await citationOf(core, docA, "Northwind reported Q3 revenue of $48.2 million."),
-      ]),
-    ]);
-    await mindClient.settled();
+      writeMind(mindClient, [
+        citedParagraph("Northwind reported Q3 revenue of $48.2 million.", [
+          await citationOf(core, docA, "Northwind reported Q3 revenue of $48.2 million."),
+        ]),
+      ]);
+      await mindClient.settled();
 
-    await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
-    await waitDone(1);
+      await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
+      await waitDone(1);
 
-    const offer = extractPreloadedOffer(deliveredPrompt);
-    expect(offer.passages).toBeUndefined();
-    expect(offer.sentences).toHaveLength(1);
-    expect(offer.sentences[0]?.passages).toBeUndefined();
-    expect(offer.sentences[0]?.cited).toBeUndefined();
-    expect(offer.how).toContain("For each sentence: search the Documents with `search`");
-    expect(deliveredPrompt).not.toContain(
-      "Its `passages` holds the cited and closest Passages for these sentences",
-    );
-    expect(deliveredPrompt).not.toContain("Northwind-Q3.md");
+      const offer = extractPreloadedOffer(deliveredPrompt);
+      expect(offer.passages).toBeUndefined();
+      expect(offer.sentences).toHaveLength(1);
+      expect(offer.sentences[0]?.passages).toBeUndefined();
+      expect(offer.sentences[0]?.cited).toBeUndefined();
+      expect(offer.how).toContain(
+        convFiles
+          ? "For each sentence: read the relevant Document files in `library/`"
+          : "For each sentence: search the Documents with `search`",
+      );
+      expect(deliveredPrompt).not.toContain(
+        "Its `passages` holds the cited and closest Passages for these sentences",
+      );
+      expect(deliveredPrompt).not.toContain("Northwind-Q3.md");
 
-    const activity = await core.listAgentActivity(pairingId);
-    expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
-  });
+      const activity = await core.listAgentActivity(pairingId);
+      expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
+    },
+  );
 
   // protects=a refusal from liveReach during deliverPrompt sends the request cleanly without <preloaded-check-data> instead of throwing or falling back to stale preloadedCheckTask (#4253 item 2); fails_when=deliverPrompt throws or ships <preloaded-check-data> after pairing access is revoked
   it("delivers the request without <preloaded-check-data> when pairing access is revoked before deliverPrompt (#4253)", async () => {

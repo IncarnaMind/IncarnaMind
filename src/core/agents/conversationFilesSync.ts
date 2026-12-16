@@ -87,10 +87,14 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
   const readDocumentText = (documentId: string): string => documentTextOf(deps, documentId);
 
-  const clearAfterFailure = async (conversationId: string): Promise<void> => {
-    bump(conversationId);
+  const dropState = (conversationId: string): void => {
     plans.delete(conversationId);
     kept.forget(conversationId);
+  };
+
+  const clearAfterFailure = async (conversationId: string): Promise<void> => {
+    bump(conversationId);
+    dropState(conversationId);
     try {
       await deps.store.clear(conversationId);
     } catch (error) {
@@ -107,10 +111,10 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     scope?: SearchScope,
     stillAllowed?: () => boolean,
     usedAt = deps.nowMs?.(),
-  ): Promise<{ libraryDir: string } | null> => {
+  ): Promise<{ libraryDir: string; documentCount: number } | null> => {
     const runs = running.get(conversationId) ?? new Set<Promise<unknown>>();
     running.set(conversationId, runs);
-    let run: Promise<{ libraryDir: string } | null> | undefined;
+    let run: Promise<{ libraryDir: string; documentCount: number } | null> | undefined;
     const overtaken = () => newest.get(conversationId) !== run;
     run = layOut(conversationId, pairingId, mindId, scope, stillAllowed, usedAt, overtaken);
     newest.set(conversationId, run);
@@ -131,7 +135,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     stillAllowed: (() => boolean) | undefined,
     usedAt: number | undefined,
     overtaken: () => boolean,
-  ): Promise<{ libraryDir: string } | null> => {
+  ): Promise<{ libraryDir: string; documentCount: number } | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
     const abandoned = () => isStale() || stillAllowed?.() === false;
@@ -238,7 +242,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           bindings: nextBindingsMap,
         });
         await deps.afterLayout?.(conversationId);
-        return stillAllowed?.() === false ? null : { libraryDir: actualDir };
+        return stillAllowed?.() === false
+          ? null
+          : { libraryDir: actualDir, documentCount: documents.length };
       }
       throw new Error("Mirrored library layout did not settle on a folder.");
     } catch (error) {
@@ -277,10 +283,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       });
     },
 
-    forgetPlan(conversationId: string): void {
-      plans.delete(conversationId);
-      kept.forget(conversationId);
-    },
+    forgetPlan: dropState,
 
     saved: (conversationId: string): SavedConversationPlan | undefined => plans.get(conversationId),
 
@@ -307,16 +310,14 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     clear(conversationId: string): Promise<void> {
       bump(conversationId);
-      plans.delete(conversationId);
-      kept.forget(conversationId);
+      dropState(conversationId);
       return deps.store.clear(conversationId);
     },
 
     clearMany(conversationIds: readonly string[]): Promise<void> {
       for (const id of conversationIds) {
         bump(id);
-        plans.delete(id);
-        kept.forget(id);
+        dropState(id);
       }
       return clearManySettled(conversationIds, (id) => deps.store.clear(id));
     },

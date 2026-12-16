@@ -60,6 +60,7 @@ export const messages = {
   "aiStatement.use.edit-with-ai-accepted": "接受“用 AI 编辑”的修订",
   "aiStatement.use.outside-agent-change-accepted": "接受已连接智能体提出的修订",
   "aiStatement.use.search-documents": "检索作者自己的文档",
+  "aiStatement.use.documents-readable": "AI 可读取作者自己文档的请求",
   "aiStatement.use.search-sources": "检索公开学术资料（查找资料）",
   "aiStatement.use.search-web": "联网搜索",
   "aiStatement.use.sentence-asked": "模型读过、结果为未核对的句子",
