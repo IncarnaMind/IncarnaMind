@@ -7,6 +7,7 @@
  * - Covers all eleven cases through the core's public interface with the scripted model,
  *   asserting both what the model is handed and what the User sees.
  */
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
@@ -775,7 +776,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         const run = makeRunner(async (agent, request) => {
           const convDir = filesFolderOf(request);
           const handPath = convDir
-            ? await writeSourceFile(convDir, "Schedule.xlsx", wbBytes)
+            ? await writeSourceFile(await realpath(convDir), "Schedule.xlsx", wbBytes)
             : wbPath;
           const handed = await called(agent, "hand_over_file", { path: handPath });
           expect(handed.refused).toBe(false);
@@ -818,7 +819,19 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
 
         const wbAdapters = convFiles
-          ? await ownAiWithFiles(run.adapter, true)
+          ? await (async () => {
+              const base = await ownAiWithFiles(run.adapter, true);
+              const baseFolder = base.ownAi.folder;
+              return {
+                ...base,
+                ownAi: {
+                  ...base.ownAi,
+                  ...(baseFolder && {
+                    folder: async (key: string) => realpath(await baseFolder(key)),
+                  }),
+                },
+              };
+            })()
           : { ownAi: { ...run.adapter, folder: async () => sources } };
         const { core } = await startAgentsCore(
           checkingModel({}, []),
@@ -2272,7 +2285,9 @@ describe("Note-conversation small first draw (#4036)", () => {
 
         const run = makeRunner(async (agent, request) => {
           const convDir = filesFolderOf(request);
-          const handPath = convDir ? await writeSourceFile(convDir, filename, wbBytes) : wbPath;
+          const handPath = convDir
+            ? await writeSourceFile(await realpath(convDir), filename, wbBytes)
+            : wbPath;
           const handed = await called(agent, "hand_over_file", { path: handPath });
           expect(handed.refused).toBe(false);
           wbMindId = (handed.given as { mindId: string }).mindId;
@@ -2311,7 +2326,19 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
 
         const wbAdapters = convFiles
-          ? await ownAiWithFiles(run.adapter, true)
+          ? await (async () => {
+              const base = await ownAiWithFiles(run.adapter, true);
+              const baseFolder = base.ownAi.folder;
+              return {
+                ...base,
+                ownAi: {
+                  ...base.ownAi,
+                  ...(baseFolder && {
+                    folder: async (key: string) => realpath(await baseFolder(key)),
+                  }),
+                },
+              };
+            })()
           : { ownAi: { ...run.adapter, folder: async () => sources } };
         const { core } = await startAgentsCore(
           checkingModel({}, []),
