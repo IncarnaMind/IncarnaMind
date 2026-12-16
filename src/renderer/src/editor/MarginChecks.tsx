@@ -90,6 +90,7 @@ import {
 } from "./pointerRest";
 import { isQuietFocus } from "./quietFocus";
 import { scrollMindTo } from "./reviewPick";
+import { isLiveTableResizeMutation } from "./tableResizeDom";
 import { useEveryCheckResult } from "./useEveryCheckResult";
 import { useMindFolded } from "./useMindFolded";
 
@@ -226,7 +227,8 @@ function mayMoveMarks(record: MutationRecord): boolean {
   if (!target.isConnected) return false;
   return (
     record.type !== "attributes" ||
-    record.oldValue !== (target as Element).getAttribute(record.attributeName ?? "")
+    (!isLiveTableResizeMutation(record) &&
+      record.oldValue !== (target as Element).getAttribute(record.attributeName ?? ""))
   );
 }
 

@@ -423,39 +423,70 @@ describe("stale ready Document & single read after Stop (#462)", () => {
       await writeFile(sentinelPath, "Sentinel v1.\n", "utf8");
       await utimes(sentinelPath, oldSec, oldSec);
 
-      await bulkCore.addLinkedFolder(bulkDir);
-      await expect
-        .poll(
-          async () =>
-            (await bulkCore.listDocuments()).filter(
-              (d) => d.linkedFolderId !== null && d.status === "ready",
-            ).length,
-          { timeout: 45_000 },
-        )
-        .toBe(2_001);
-      const sentinelDoc = (await bulkCore.listDocuments()).find((d) => d.path === sentinelPath);
+      // Wait via document.status events with no inner wall-clock limit: polling listDocuments()
+      // every 50 ms scans 2,001 rows on the main thread while 4,002 durable SQLite commits run,
+      // and a 45 s cap follows runner disk speed (#1741).
+      const readyIds = new Set<string>();
+      let offBulkReady: (() => void) | undefined;
+      const allBulkReady = new Promise<void>((resolve, reject) => {
+        offBulkReady = bulkCore.on("document.status", (doc) => {
+          if (doc.linkedFolderId === null) return;
+          if (doc.status === "failed") {
+            reject(
+              new Error(`Bulk document failed (${doc.name}): ${doc.failure?.reason ?? "unknown"}`),
+            );
+            return;
+          }
+          if (doc.status === "ready") {
+            readyIds.add(doc.id);
+            if (readyIds.size === 2_001) resolve();
+          }
+        });
+      });
+      try {
+        await bulkCore.addLinkedFolder(bulkDir);
+        await allBulkReady;
+      } finally {
+        offBulkReady?.();
+      }
+      const bulkDocs = await bulkCore.listDocuments();
+      expect(bulkDocs.filter((d) => d.linkedFolderId !== null && d.status === "ready").length).toBe(
+        2_001,
+      );
+      const sentinelDoc = bulkDocs.find((d) => d.path === sentinelPath);
       if (!sentinelDoc) throw new Error("Missing sentinel");
 
       bulkStatCounts.clear();
       await writeFile(sentinelPath, "Sentinel v2 changed.\n", "utf8");
       const sentinelHash2 = (await hashFile(sentinelPath)).contentHash;
-      // Report all 2,000 unchanged old-mtime files plus the changed sentinel in one watcher notice.
-      bulkWatch.notifyMany([sentinelPath, ...bulkPaths]);
-
-      await expect
-        .poll(
-          async () =>
-            (await bulkCore.listDocuments()).find((d) => d.id === sentinelDoc.id)?.contentHash,
-          { timeout: 20_000 },
-        )
-        .toBe(sentinelHash2);
+      let offSentinel: (() => void) | undefined;
+      const sentinelUpdated = new Promise<void>((resolve, reject) => {
+        offSentinel = bulkCore.on("document.status", (doc) => {
+          if (doc.id !== sentinelDoc.id) return;
+          if (doc.status === "failed") {
+            reject(new Error(`Sentinel failed: ${doc.failure?.reason ?? "unknown"}`));
+            return;
+          }
+          if (doc.contentHash === sentinelHash2) resolve();
+        });
+      });
+      try {
+        // Report all 2,000 unchanged old-mtime files plus the changed sentinel in one watcher notice.
+        bulkWatch.notifyMany([sentinelPath, ...bulkPaths]);
+        await sentinelUpdated;
+      } finally {
+        offSentinel?.();
+      }
+      expect(
+        (await bulkCore.listDocuments()).find((d) => d.id === sentinelDoc.id)?.contentHash,
+      ).toBe(sentinelHash2);
       let hashedOld = 0;
       for (const p of bulkPaths) hashedOld += bulkStatCounts.get(p) ?? 0;
       expect(hashedOld).toBe(0);
     } finally {
       bulkCore.close();
     }
-  }, 60_000);
+  }, 120_000);
 
   test("1c: saved meeting Transcript overwritten while queued coalesces to one read, and a rapid rewrite burst with Linked files queued ends ready with the last write", async () => {
     const manualWatch = createManualWatcher();
