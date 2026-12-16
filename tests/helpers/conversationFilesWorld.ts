@@ -6,7 +6,7 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { Core } from "../../src/core";
-import type { OwnAiRunner } from "../../src/core/adapters";
+import type { Logger, OwnAiRunner } from "../../src/core/adapters";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { agentsAdapter } from "./agents";
@@ -41,11 +41,14 @@ export interface World {
   readonly seen: RunSeen[];
   /** Pairing ids whose consent requests are declined. */
   readonly declined: Set<string>;
+  /** Every warning and error the core and the store logged. */
+  readonly logged: { level: "warn" | "error"; event: string }[];
   /** The next run waits here instead of finishing at once. */
   gateNext(): RunGate;
   /** Picks which mirrored file a run reports reading, from the files it found. */
   pickRead: (files: readonly string[]) => string | null;
-  restart(): Promise<void>;
+  /** Closes the core, waits for its store, runs `between`, then starts the core again. */
+  restart(between?: () => Promise<void>): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -62,8 +65,16 @@ export async function filesUnder(root: string, dir: string): Promise<Map<string,
     }
     for (const entry of entries) {
       const path = join(at, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else out.set(relative(root, path).split(sep).join("/"), await readFile(path, "utf8"));
+      if (entry.isDirectory()) {
+        await walk(path);
+        continue;
+      }
+      try {
+        out.set(relative(root, path).split(sep).join("/"), await readFile(path, "utf8"));
+      } catch (error) {
+        // The store writes its record through a temporary file it renames at once.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
     }
   };
   await walk(dir);
@@ -79,6 +90,12 @@ export async function startWorld(
   const events: NoteTurnEvent[] = [];
   const seen: RunSeen[] = [];
   const declined = new Set<string>();
+  const logged: World["logged"] = [];
+  const log: Logger = {
+    info: () => undefined,
+    warn: (event) => logged.push({ level: "warn", event }),
+    error: (event) => logged.push({ level: "error", event }),
+  };
   const gates: { entered: (seen: RunSeen) => void; released: Promise<void> }[] = [];
   const folderOf = async (key: string) => {
     const dir = join(conversationsDir, key);
@@ -93,6 +110,7 @@ export async function startWorld(
     events,
     seen,
     declined,
+    logged,
     pickRead: (files) => files[0] ?? null,
     gateNext() {
       let entered: (seen: RunSeen) => void = () => undefined;
@@ -115,12 +133,15 @@ export async function startWorld(
         },
       };
     },
-    async restart() {
+    async restart(between) {
       await world.core.close();
+      await settled();
+      await between?.();
       world.core = await launch();
     },
     async close() {
       await world.core.close();
+      await settled();
     },
   };
   const runner: OwnAiRunner = {
@@ -163,13 +184,36 @@ export async function startWorld(
       return { kind: "finished", reply: request.signal?.aborted ? "" : "Done." };
     },
   };
+  const writing = new Set<Promise<unknown>>();
+  const tracked = <T>(work: Promise<T>): Promise<T> => {
+    writing.add(work);
+    const done = () => writing.delete(work);
+    work.then(done, done);
+    return work;
+  };
+  /** A closed core's store finishes the write it is in; the test's folders go only after it. */
+  const settled = async () => {
+    while (writing.size > 0) await Promise.allSettled([...writing]);
+  };
   const launch = async (): Promise<Core> => {
-    const store = createConversationFilesStore({
+    const real = createConversationFilesStore({
       folderOf,
       conversationsRoot: () => conversationsDir,
       stateFile,
+      log,
     });
+    const store: typeof real = {
+      ...real,
+      sync: (...args) => tracked(real.sync(...args)),
+      clear: (key) => tracked(real.clear(key)),
+      clearAll: () => tracked(real.clearAll()),
+      ...(real.remove && {
+        remove: (...args: Parameters<NonNullable<typeof real.remove>>) =>
+          tracked(real.remove?.(...args) ?? Promise.resolve()),
+      }),
+    };
     const core = startCore(dataDir, {
+      log,
       agents: await agentsAdapter(dataDir),
       ownAi: runner,
       conversationFiles: true,

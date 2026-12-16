@@ -8,11 +8,19 @@ import {
   type ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
+import {
+  type ConversationFilesReachWatch,
+  createConversationFilesReachWatch,
+  laidOutConversations,
+  type ReachEvents,
+  wireReachWatch,
+} from "./conversationFilesReachWatch";
 import type {
   ConversationFilesCleaner,
   ConversationFilesTurnHooks,
 } from "./conversationFilesReply";
 import {
+  type ConversationFilesSyncDeps,
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
@@ -125,8 +133,15 @@ export function createCoreConversationFilesHooks(deps: {
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
   nowMs?: () => number;
   activeConversationIds?: () => ReadonlySet<string>;
+  /** Whether a program may hold copies now: consent given and Local mode off. */
+  mayHoldFiles?: (pairingId: string) => boolean;
   lifetime?: AbortSignal;
-}): (ConversationFilesTurnHooks & { forgetPlan(conversationId: string): void }) | undefined {
+}):
+  | (ConversationFilesTurnHooks & {
+      forgetPlan(conversationId: string): void;
+      reachWatch: ConversationFilesReachWatch | null;
+    })
+  | undefined {
   if (deps.adapters.conversationFiles !== true) return undefined;
   const hasScope = (s: SearchScope) =>
     s.folderIds.length > 0 || s.documentIds.length > 0 || s.tagIds.length > 0;
@@ -163,8 +178,8 @@ export function createCoreConversationFilesHooks(deps: {
     if (justLaidOut) set.add(justLaidOut);
     return set;
   };
-  sync = store
-    ? createConversationFilesSync({
+  const syncDeps: ConversationFilesSyncDeps | null = store
+    ? {
         store,
         reach: (pairingId, mindId, scope) => {
           const effective = deps.askScope(pairingId, mindId, scope);
@@ -232,11 +247,18 @@ export function createCoreConversationFilesHooks(deps: {
           }
         },
         log: deps.adapters.log,
-      })
+      }
     : null;
+  sync = syncDeps ? createConversationFilesSync(syncDeps) : null;
+  const reachWatch =
+    sync && syncDeps && createConversationFilesReachWatch({ ...deps, sync, source: syncDeps });
   return {
-    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) =>
-      sync ? sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed) : null,
+    reachWatch,
+    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) => {
+      if (!sync) return null;
+      await reachWatch?.ready(conversationId);
+      return sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed);
+    },
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,
@@ -263,10 +285,17 @@ export function createCoreConversationFiles(
       recordFilesClearFailed(pairingId: string): void;
     };
     lifetime: AbortSignal;
+    events: ReachEvents;
   },
 ) {
   const nowMs = () => (deps.adapters.now?.() ?? new Date()).getTime();
   const conversationFiles = createCoreConversationFilesHooks({ ...deps, nowMs });
+  const watch = conversationFiles?.reachWatch;
+  if (watch) {
+    wireReachWatch(watch, deps.events, deps.lifetime, () =>
+      laidOutConversations(deps.db, deps.adapters.conversationFilesStore),
+    );
+  }
   const conversationFilesClear = createConversationFilesCleaner(
     deps.adapters.conversationFilesStore,
     conversationFiles,

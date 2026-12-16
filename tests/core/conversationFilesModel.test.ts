@@ -9,7 +9,39 @@
  */
 import { describe, expect, it } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
-import { generate, runSequence, shrink } from "../helpers/conversationFilesModel";
+import { generate, type Op, runSequence, shrink } from "../helpers/conversationFilesModel";
+
+/** Every step that takes text away, idle and during a running request, and both ways of quitting. */
+const TAKING_AWAY: Op[] = [
+  { k: "addDoc", folder: 0, name: 0 },
+  { k: "addDoc", folder: 1, name: 1 },
+  { k: "addDoc", folder: 2, name: 2 },
+  { k: "addDoc", folder: 3, name: 4 },
+  { k: "addDoc", folder: 0, name: 5 },
+  { k: "addDoc", folder: 2, name: 3 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "ask", note: 1, prog: 1, fresh: false },
+  { k: "deleteDoc", doc: 0 },
+  { k: "purgeDoc", doc: 0 },
+  { k: "wall", on: true },
+  { k: "moveDoc", doc: 2, folder: 1 },
+  { k: "share", how: 2 },
+  { k: "share", how: 0 },
+  { k: "wall", on: false },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "ask", note: 1, prog: 1, fresh: false },
+  { k: "during", what: 0, pick: 0, note: 0, prog: 0 },
+  { k: "during", what: 1, pick: 1, note: 0, prog: 0 },
+  { k: "during", what: 4, pick: 0, note: 0, prog: 0 },
+  { k: "during", what: 3, pick: 0, note: 1, prog: 1 },
+  { k: "during", what: 2, pick: 2, note: 1, prog: 1 },
+  { k: "wall", on: false },
+  { k: "addDoc", folder: 2, name: 1 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "quitSoon", doc: 0 },
+  { k: "quitLayout", note: 0, prog: 0 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+];
 
 const count = Number(process.env.CONVERSATION_FILES_MODEL_SEQUENCES ?? 2);
 const length = Number(process.env.CONVERSATION_FILES_MODEL_LENGTH ?? 24);
@@ -17,6 +49,16 @@ const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4392);
 const hunting = process.env.CONVERSATION_FILES_MODEL_SEQUENCES !== undefined;
 
 describe("conversation files keep exactly what the program may read (#4392)", () => {
+  it("takes away text the User took away, while a request runs and across a quit", async () => {
+    await buildAgentShim();
+    const result = await runSequence(TAKING_AWAY);
+    expect(result.error).toBeNull();
+    expect(result.violations).toEqual([]);
+    expect([...result.outcomes.keys()].filter((what) => what.startsWith("during "))).toHaveLength(
+      5,
+    );
+  }, 120_000);
+
   it(
     `holds over ${count} seeded sequences of ${length} steps`,
     async () => {

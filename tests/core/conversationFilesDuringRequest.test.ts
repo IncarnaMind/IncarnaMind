@@ -148,5 +148,14 @@ describe("a change while a request runs (#4392)", () => {
       expect(row.after1s, row.change).toBe(false);
       expect(row.ended, row.change).not.toBe("landed");
     }
+    const takenAway = rows.filter((r) =>
+      ["Document deleted", "Document deleted permanently", "Folder no longer shared"].includes(
+        r.change,
+      ),
+    );
+    for (const row of takenAway) expect(row.after1s, row.change).toBe(false);
+    for (const row of takenAway.filter((r) => r.change.startsWith("Document"))) {
+      expect(row.ended, row.change).toBe("landed");
+    }
   }, 120_000);
 });

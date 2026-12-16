@@ -43,6 +43,13 @@ export interface ConversationFilesBounds {
   readonly maxTotalBytes?: number;
 }
 
+/** A conversation the store holds copies for, as its record says (#4392). */
+export interface LaidOutConversationRecord {
+  readonly key: string;
+  readonly lastUsedAt?: number;
+  readonly pendingClear: boolean;
+}
+
 /**
  * Host filesystem capability for mirroring reachable Documents and other Notes into a Note
  * conversation's working folder under owner-only permissions (#4392).
@@ -60,5 +67,18 @@ export interface ConversationFilesAdapter {
   clear(conversationKey: string): Promise<void>;
   clearAll(): Promise<void>;
   markPendingClear?(conversationKey: string): Promise<void>;
+  /**
+   * Removes these copies, if the record lists them as ours, and rewrites the index, leaving every
+   * other copy as it is; queued behind the conversation's other writes.
+   */
+  remove?(
+    conversationKey: string,
+    relPaths: readonly string[],
+    renderIndex: (sizes: ReadonlyMap<string, number>) => string,
+    libraryDir: string,
+    nowMs?: number,
+  ): Promise<void>;
+  /** Every conversation whose copies an earlier run recorded, for the pass at the next start. */
+  laidOut?(): Promise<readonly LaidOutConversationRecord[]>;
   evict?(options: ConversationFilesEvictOptions): Promise<number>;
 }

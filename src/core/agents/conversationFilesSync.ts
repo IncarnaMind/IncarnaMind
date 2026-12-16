@@ -1,5 +1,3 @@
-import { isListedMind } from "../../shared/listedMinds";
-import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
 import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
@@ -7,17 +5,15 @@ import type {
   ConversationFileSyncItem,
   ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
-import { relPathBudgetFor, utf8BytesOf } from "./conversationFilesFormat";
+import { relPathBudgetFor } from "./conversationFilesFormat";
+import { gatherConversationFiles } from "./conversationFilesGather";
 import { clearManySettled } from "./conversationFilesHooks";
-import { createCoreSliceYielder, unreadyReasonOf } from "./conversationFilesLayout";
+import { createCoreSliceYielder } from "./conversationFilesLayout";
 import {
   CONVERSATION_LIBRARY_DIR,
-  type ConversationFileDocMeta,
   type ConversationFileFolderMeta,
   type ConversationFileLookup,
-  type ConversationFileNoteMeta,
   type ConversationFilePlan,
-  type ConversationFileUnreadyMeta,
   formatDocumentUnitsText,
   lookupConversationFile,
   planConversationFiles,
@@ -28,6 +24,16 @@ export interface ConversationReachSnapshot {
   readonly documentIds: ReadonlySet<string>;
   readonly mindIds: ReadonlySet<string>;
   readonly notSharedCount: number;
+}
+
+export interface SavedConversationPlan {
+  readonly plan: ConversationFilePlan;
+  readonly libraryDir: string;
+  readonly roots: readonly string[];
+  readonly pairingId: string;
+  readonly mindId: string;
+  readonly scope: SearchScope | undefined;
+  readonly usedAt: number | undefined;
 }
 
 export interface ConversationFileSourceDoc {
@@ -64,12 +70,10 @@ export interface ConversationFilesSyncDeps {
  * `ConversationFilesAdapter`, and retains each conversation's live path map during requests.
  */
 export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
-  const plans = new Map<
-    string,
-    { plan: ConversationFilePlan; libraryDir: string; roots: readonly string[] }
-  >();
+  const plans = new Map<string, SavedConversationPlan>();
   const generations = new Map<string, number>();
   const inFlight = new Set<string>();
+  const preparing = new Map<string, Promise<unknown>>();
 
   const bump = (id: string) => {
     generations.set(id, (generations.get(id) ?? 0) + 1);
@@ -100,12 +104,30 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     }
   };
 
-  const prepare = async (
+  const prepare = (
     conversationId: string,
     pairingId: string,
     mindId: string,
     scope?: SearchScope,
     stillAllowed?: () => boolean,
+    usedAt = deps.nowMs?.(),
+  ): Promise<{ libraryDir: string } | null> => {
+    const run = layOut(conversationId, pairingId, mindId, scope, stillAllowed, usedAt);
+    preparing.set(conversationId, run);
+    const forget = () => {
+      if (preparing.get(conversationId) === run) preparing.delete(conversationId);
+    };
+    run.then(forget, forget);
+    return run;
+  };
+
+  const layOut = async (
+    conversationId: string,
+    pairingId: string,
+    mindId: string,
+    scope: SearchScope | undefined,
+    stillAllowed: (() => boolean) | undefined,
+    usedAt: number | undefined,
   ): Promise<{ libraryDir: string } | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
@@ -131,60 +153,18 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       await maybeYield();
       if (abandoned()) return null;
 
-      const documents: ConversationFileDocMeta[] = [];
-      const unreadyDocuments: ConversationFileUnreadyMeta[] = [];
-      for (let i = 0; i < allDocs.length; i += 1) {
-        if (i > 0 && i % 500 === 0) {
-          await maybeYield();
-          if (abandoned()) return null;
-        }
-        const doc = allDocs[i];
-        if (!doc || !reach.documentIds.has(doc.id)) continue;
-        const folderId = folderMap?.get(doc.id) ?? doc.folderId;
-        const reason = unreadyReasonOf(doc);
-        if (reason !== null) {
-          unreadyDocuments.push({
-            id: doc.id,
-            name: doc.name,
-            kind: doc.kind,
-            folderId,
-            reason,
-          });
-          continue;
-        }
-        documents.push({
-          id: doc.id,
-          name: doc.name,
-          kind: doc.kind,
-          folderId,
-          contentHash: doc.contentHash,
-          contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}`,
-          size: 0,
-        });
-      }
-
-      const notes: ConversationFileNoteMeta[] = [];
-      const noteTexts = new Map<string, string>();
-      const allMinds = deps.minds();
-      for (let i = 0; i < allMinds.length; i += 1) {
-        if (i > 0 && i % 10 === 0) {
-          await maybeYield();
-          if (abandoned()) return null;
-        }
-        const mind = allMinds[i];
-        if (!mind || mind.id === mindId || !isListedMind(mind) || !reach.mindIds.has(mind.id)) {
-          continue;
-        }
-        const text = deps.readNoteText(mind.id, reach.documentIds);
-        noteTexts.set(mind.id, text);
-        notes.push({
-          id: mind.id,
-          title: mind.title || mind.autoTitle || "Untitled",
-          folderId: mind.folderId,
-          contentKey: `note:${targetHash(`${mind.title}\n${mind.autoTitle}`)}:${text.length}:${targetHash(text)}`,
-          size: utf8BytesOf(text),
-        });
-      }
+      const gathered = await gatherConversationFiles({
+        reach,
+        documents: allDocs,
+        folderByDocument: folderMap,
+        minds: deps.minds(),
+        ownMindId: mindId,
+        readNoteText: deps.readNoteText,
+        maybeYield,
+        abandoned,
+      });
+      if (!gathered) return null;
+      const { documents, unreadyDocuments, notes, noteTexts } = gathered;
 
       let plannedDir = libraryDir;
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -221,7 +201,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           items,
           (sizes) => plan.renderIndex(sizes),
           plannedDir,
-          deps.nowMs?.(),
+          usedAt,
         );
         if (isStale()) {
           plans.delete(conversationId);
@@ -237,7 +217,15 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
             `Mirrored library layout landed in ${actualDir}, expected ${plannedDir}.`,
           );
         }
-        plans.set(conversationId, { plan, libraryDir: actualDir, roots });
+        plans.set(conversationId, {
+          plan,
+          libraryDir: actualDir,
+          roots,
+          pairingId,
+          mindId,
+          scope,
+          usedAt,
+        });
         await deps.afterLayout?.(conversationId);
         return stillAllowed?.() === false ? null : { libraryDir: actualDir };
       }
@@ -274,6 +262,25 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     forgetPlan(conversationId: string): void {
       plans.delete(conversationId);
     },
+
+    saved: (conversationId: string): SavedConversationPlan | undefined => plans.get(conversationId),
+
+    plannedIds: (): string[] => [...plans.keys()],
+
+    /** Swaps in `next` only while `base` is still the conversation's plan (#4392). */
+    replacePlan(conversationId: string, base: ConversationFilePlan, next: ConversationFilePlan) {
+      const saved = plans.get(conversationId);
+      if (saved?.plan === base) plans.set(conversationId, { ...saved, plan: next });
+    },
+
+    /** Settles when no layout of this conversation is running, whatever it came to. */
+    async whenPrepared(conversationId: string): Promise<void> {
+      for (let run = preparing.get(conversationId); run; run = preparing.get(conversationId)) {
+        await run.catch(() => undefined);
+      }
+    },
+
+    readDocumentText,
 
     inFlightIds(): ReadonlySet<string> {
       return inFlight;

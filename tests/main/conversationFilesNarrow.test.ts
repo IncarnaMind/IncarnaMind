@@ -1,0 +1,107 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
+
+const MANIFEST = ".incarnamind-library-manifest.json";
+const made: string[] = [];
+
+afterEach(async () => {
+  for (const dir of made.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+async function laidOut() {
+  const root = await mkdtemp(join(tmpdir(), "incarnamind-narrow-"));
+  made.push(root);
+  const folder = join(root, "conversation");
+  await mkdir(folder);
+  const store = createConversationFilesStore({
+    folderOf: () => folder,
+    conversationsRoot: () => root,
+    stateFile: join(root, "state.json"),
+  });
+  const item = (relPath: string, text: string) => ({
+    relPath,
+    contentKey: text,
+    readContent: () => text,
+  });
+  await store.sync(
+    "c1",
+    [
+      item("Alpha/Kept.txt", "kept text"),
+      item("Gamma/Walled.txt", "walled text"),
+      item("Gamma/Deep/Deleted.txt", "deleted text"),
+    ],
+    "index before",
+  );
+  return { store, folder, library: join(folder, "library") };
+}
+
+describe("removing a conversation's copies that left reach (#4392)", () => {
+  it("removes only the copies its record lists, empty Folders with them, and keeps the rest", async () => {
+    const { store, folder, library } = await laidOut();
+    const record = JSON.parse(await readFile(join(folder, MANIFEST), "utf8"));
+    await writeFile(join(folder, MANIFEST), JSON.stringify({ ...record, later: { kept: true } }));
+    await writeFile(join(library, "Gamma", "Not ours.txt"), "the User's own file");
+    let sizesSeen: string[] = [];
+
+    await store.remove?.(
+      "c1",
+      ["Gamma/Walled.txt", "Gamma/Deep/Deleted.txt", "Gamma/Not ours.txt"],
+      (sizes) => {
+        sizesSeen = [...sizes.keys()];
+        return "index after";
+      },
+      "library",
+    );
+
+    expect(existsSync(join(library, "Gamma", "Walled.txt"))).toBe(false);
+    expect(existsSync(join(library, "Gamma", "Deep"))).toBe(false);
+    expect(await readFile(join(library, "Gamma", "Not ours.txt"), "utf8")).toBe(
+      "the User's own file",
+    );
+    expect(await readFile(join(library, "Alpha", "Kept.txt"), "utf8")).toBe("kept text");
+    expect(await readFile(join(library, "INDEX.txt"), "utf8")).toBe("index after");
+    expect(sizesSeen).toEqual(["Alpha/Kept.txt"]);
+    const after = JSON.parse(await readFile(join(folder, MANIFEST), "utf8"));
+    expect(Object.keys(after.files)).toEqual(["Alpha/Kept.txt"]);
+    expect(after.later).toEqual({ kept: true });
+  });
+
+  it("leaves a folder put where a copy was, and a link there loses only itself", async () => {
+    const { store, library } = await laidOut();
+    const outside = join(library, "..", "..", "outside.txt");
+    await writeFile(outside, "outside text");
+    await rm(join(library, "Gamma", "Walled.txt"));
+    await mkdir(join(library, "Gamma", "Walled.txt"));
+    await writeFile(join(library, "Gamma", "Walled.txt", "inside.txt"), "the User's own file");
+    await rm(join(library, "Gamma", "Deep", "Deleted.txt"));
+    await symlink(outside, join(library, "Gamma", "Deep", "Deleted.txt"), "file");
+
+    await store.remove?.(
+      "c1",
+      ["Gamma/Walled.txt", "Gamma/Deep/Deleted.txt"],
+      () => "index after",
+      "library",
+    );
+
+    expect(await readFile(join(library, "Gamma", "Walled.txt", "inside.txt"), "utf8")).toBe(
+      "the User's own file",
+    );
+    expect(existsSync(join(library, "Gamma", "Deep"))).toBe(false);
+    expect(await readFile(outside, "utf8")).toBe("outside text");
+    expect(await readFile(join(library, "INDEX.txt"), "utf8")).toBe("index after");
+  });
+
+  it("refuses a folder whose record names another library folder", async () => {
+    const { store, folder } = await laidOut();
+    const record = JSON.parse(await readFile(join(folder, MANIFEST), "utf8"));
+    await writeFile(join(folder, MANIFEST), JSON.stringify({ ...record, libraryDir: "other" }));
+    await expect(
+      store.remove?.("c1", ["Gamma/Walled.txt"], () => "index", "library"),
+    ).rejects.toThrow();
+    expect(existsSync(join(folder, "library", "Gamma", "Walled.txt"))).toBe(true);
+  });
+});

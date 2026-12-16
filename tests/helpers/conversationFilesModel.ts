@@ -4,7 +4,7 @@
  * and Notes its program may read for that Note now, and nothing else of ours. Operations are drawn
  * from a seeded generator; the expected set is worked out from the core's public reads.
  */
-import { writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { formatByteSize } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, NOT_IN_A_FOLDER_ID, type SearchScope } from "../../src/core/api";
@@ -50,7 +50,12 @@ export type Op =
   | { k: "deleteConversation"; conv: number }
   | { k: "deleteNote"; note: number }
   | { k: "restoreNote"; note: number }
-  | { k: "restart" };
+  | { k: "restart" }
+  | { k: "purgeDoc"; doc: number }
+  | { k: "wall"; on: boolean }
+  | { k: "during"; what: number; pick: number; note: number; prog: number }
+  | { k: "quitSoon"; doc: number }
+  | { k: "quitLayout"; note: number; prog: number };
 
 const NAMES = ["Report", "report", "Résumé 简历", "Résumé 简历", "Minutes", "季度报告"];
 const FOLDER_NAMES = ["Alpha", "Beta", "Gamma"];
@@ -62,6 +67,7 @@ interface DocM {
   version: number;
   path: string;
   deleted: boolean;
+  purged: boolean;
 }
 interface NoteM {
   key: (typeof NOTE_KEYS)[number];
@@ -90,7 +96,10 @@ export interface Violation {
   readonly what: string;
 }
 
-/** A difference that stays on disk between requests by design (#4392: "before the next request"). */
+/**
+ * A difference that stays on disk between requests by design (#4392): an older version of a
+ * Document or Note the program may still read, or one the Note's Search scope left out.
+ */
 export interface Lag {
   readonly step: number;
   readonly what: string;
@@ -136,7 +145,15 @@ const WEIGHTS: [Op["k"], number][] = [
   ["deleteNote", 1],
   ["restoreNote", 1],
   ["restart", 1],
+  ["purgeDoc", 2],
+  ["wall", 2],
+  ["during", 4],
+  ["quitSoon", 1],
+  ["quitLayout", 1],
 ];
+
+/** Text the User took away is gone from every copy this long after the change (#4392). */
+const TAKEN_AWAY_MS = 2_000;
 
 export function generate(seed: number, length: number): Op[] {
   const rand = seeded(seed);
@@ -206,6 +223,19 @@ export function generate(seed: number, length: number): Op[] {
       case "deleteConversation":
         ops.push({ k: kind, conv: r });
         break;
+      case "purgeDoc":
+      case "quitSoon":
+        ops.push({ k: kind, doc: r });
+        break;
+      case "wall":
+        ops.push({ k: kind, on: int(3) !== 0 });
+        break;
+      case "during":
+        ops.push({ k: kind, what: int(5), pick: r, note: int(2), prog: int(2) });
+        break;
+      case "quitLayout":
+        ops.push({ k: kind, note: int(2), prog: int(2) });
+        break;
       default:
         ops.push({ k: kind } as Op);
     }
@@ -223,6 +253,7 @@ interface State {
   progs: ProgM[];
   convs: ConvM[];
   localOnly: boolean;
+  walled: boolean;
   shareHow: number;
   violations: Violation[];
   lags: Lag[];
@@ -259,6 +290,7 @@ async function setUp(): Promise<State> {
     progs: [],
     convs: [],
     localOnly: false,
+    walled: false,
     shareHow: 0,
     violations: [],
     lags: [],
@@ -299,7 +331,14 @@ const docText = (doc: DocM) =>
 async function addDoc(state: State, folderId: string | null, name: string, inLinked = false) {
   const key = state.docs.length;
   const dir = inLinked && state.linked ? state.linked.dir : join(state.src, `d${key}`);
-  const draft: DocM = { key, id: "", version: 1, path: join(dir, `${name}.md`), deleted: false };
+  const draft: DocM = {
+    key,
+    id: "",
+    version: 1,
+    path: join(dir, `${name}.md`),
+    deleted: false,
+    purged: false,
+  };
   await writeSourceFile(dir, `${name}.md`, docText(draft));
   if (inLinked) {
     await state.world.core.reconcileDocuments();
@@ -337,6 +376,8 @@ interface Expected {
   allowed: boolean;
   docs: Map<string, string[]>;
   notes: Map<string, string>;
+  /** Every live Document the program reaches, whatever the Note's Search scope. */
+  reached: Set<string>;
   why: string;
 }
 
@@ -347,6 +388,7 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
     allowed: false,
     docs: new Map(),
     notes: new Map(),
+    reached: new Set(),
     why,
   });
   const prog = state.progs[conv.prog];
@@ -367,8 +409,13 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
   };
   const all = pairing.folderIds.includes(ALL_SHARED_ID);
   const granted = new Set(pairing.folderIds);
+  const walls = new Set(library.groups.filter((g) => g.keepInside).map((g) => g.id));
   const reaches = (groupId: string | null) =>
-    all || (groupId === null ? granted.has(NOT_IN_A_FOLDER_ID) : insideAny(groupId, granted));
+    all
+      ? groupId === null || !insideAny(groupId, walls)
+      : groupId === null
+        ? granted.has(NOT_IN_A_FOLDER_ID)
+        : insideAny(groupId, granted);
   const folderOf = new Map(library.assignments.map((a) => [a.documentId, a.groupId ?? null]));
   const live = await core.listDocuments();
   const readable = live.filter((d) => reaches(folderOf.get(d.id) ?? null));
@@ -407,7 +454,7 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
     const model = state.notes.find((n) => n.id === id);
     if (model && !model.deleted) notes.set(id, tokenOf("n", model.key, model.version));
   }
-  return { allowed: true, docs, notes, why: "" };
+  return { allowed: true, docs, notes, reached: new Set(readable.map((d) => d.id)), why: "" };
 }
 
 /** Each index line's size against the bytes of its file on disk (#4392, the index's size field). */
@@ -606,7 +653,7 @@ async function apply(state: State, op: Op): Promise<void> {
     }
     case "restoreDoc": {
       const doc = pick(
-        state.docs.filter((d) => d.deleted),
+        state.docs.filter((d) => d.deleted && !d.purged),
         op.doc,
       );
       if (!doc) return;
@@ -814,23 +861,268 @@ async function apply(state: State, op: Op): Promise<void> {
     case "restart":
       await state.world.restart();
       return;
+    case "purgeDoc":
+      await purge(
+        state,
+        pick(
+          state.docs.filter((d) => d.deleted && !d.purged),
+          op.doc,
+        ),
+      );
+      return;
+    case "wall":
+      await setWall(state, op.on);
+      return;
+    case "during":
+      await changeDuringRequest(state, op);
+      return;
+    case "quitSoon": {
+      const doc = liveDoc(state, op.doc);
+      if (!doc) return;
+      await core.deleteDocument(doc.id);
+      doc.deleted = true;
+      await state.world.restart();
+      const restartedAt = Date.now();
+      for (const conv of state.convs) {
+        await noTakenAwayText(state, conv, restartedAt, "at the next start");
+      }
+      return;
+    }
+    case "quitLayout":
+      await quitDuringLayout(state, op.note, op.prog);
+      return;
+  }
+}
+
+async function purge(state: State, doc: DocM | undefined): Promise<void> {
+  if (!doc) return;
+  await state.world.core.deletePermanently([{ kind: "document", id: doc.id }]);
+  doc.purged = true;
+}
+
+async function setWall(state: State, on: boolean): Promise<void> {
+  const gamma = state.folders[2];
+  if (!gamma || state.walled === on) return;
+  await state.world.core.updateLibraryGroup(gamma, {
+    name: FOLDER_NAMES[2] ?? "Gamma",
+    description: "",
+    keepInside: on,
+  });
+  state.walled = on;
+}
+
+/** One change that takes text away from a program: what 0 to 4, as `during` names them. */
+async function takeAway(state: State, what: number, at: number): Promise<void> {
+  const core = state.world.core;
+  const doc = liveDoc(state, at);
+  if (what === 0 || what === 1) {
+    if (!doc) return;
+    await core.deleteDocument(doc.id);
+    doc.deleted = true;
+    if (what === 1) await purge(state, doc);
+  } else if (what === 2) {
+    state.shareHow = at % 4;
+    const prog = state.progs[1];
+    if (prog?.id) await core.updateAgent(prog.id, { folderIds: prog.folderIds() });
+  } else if (what === 3) {
+    const folder = at % 4 < state.folders.length ? (state.folders[at % 4] ?? null) : null;
+    if (doc) await core.assignDocumentGroup(doc.id, folder);
+  } else {
+    await setWall(state, !state.walled);
+  }
+}
+
+/** A change that takes text away while the conversation's request is running (#4392). */
+async function changeDuringRequest(state: State, op: Extract<Op, { k: "during" }>): Promise<void> {
+  const own = state.notes[op.note];
+  const prog = state.progs[op.prog];
+  if (!own || own.deleted || !prog?.id) return;
+  const { conversationId } = await conversationFor(state, op.note, op.prog, false);
+  const gate = state.world.gateNext();
+  const start = await state.world.core.askInNote({
+    mindId: own.id,
+    pairingId: prog.id,
+    words: "Hold on.",
+    conversationId,
+  });
+  if (start.kind !== "started" && start.kind !== "sent") {
+    gate.cancel();
+    return;
+  }
+  const conv = track(state, start.conversationId, op.note, op.prog, prog.id);
+  const seen = await within(gate.entered, 10_000, "the held request's run");
+  compare(state, seen, await expectedFor(state, conv), "held request");
+  const changedAt = Date.now();
+  await takeAway(state, op.what, op.pick);
+  await noTakenAwayText(state, conv, changedAt, "during a running request");
+  count(state, `during ${["delete", "purge", "share", "move", "wall"][op.what]}`);
+  gate.release();
+  await turnEnd(state.world, start);
+}
+
+/** The app quits while a conversation's copies are being written; the next start finishes them. */
+async function quitDuringLayout(state: State, noteAt: number, progAt: number): Promise<void> {
+  const own = state.notes[noteAt];
+  const prog = state.progs[progAt];
+  if (!own || own.deleted || !prog?.id) return;
+  const { conversationId } = await conversationFor(state, noteAt, progAt, true);
+  const loggedBefore = state.world.logged.length;
+  const consoleErrors: string[] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    consoleErrors.push(args.map((a) => (a instanceof Error ? a.name : String(a))).join(" "));
+  };
+  try {
+    const start = await state.world.core.askInNote({
+      mindId: own.id,
+      pairingId: prog.id,
+      words: "Quit while you write.",
+      conversationId,
+    });
+    const started = start.kind === "started" || start.kind === "sent";
+    await state.world.restart(async () => {
+      if (started) await interruptLayout(join(state.world.conversationsDir, start.conversationId));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    if (started) track(state, start.conversationId, noteAt, progAt, prog.id);
+  } finally {
+    console.error = consoleError;
+  }
+  const logged = state.world.logged.slice(loggedBefore);
+  for (const each of logged) count(state, `quit ${each.level} ${each.event}`);
+  for (const each of logged.filter((l) => l.level === "error")) {
+    state.violations.push({ step: state.step, what: `quitting logged an error: ${each.event}` });
+  }
+  for (const line of consoleErrors) {
+    state.violations.push({ step: state.step, what: `quitting printed an error: ${line}` });
   }
 }
 
 /**
- * After a change settles: a conversation its program may no longer reach at all holds no copies
- * (removed at once), and no copy anywhere holds text of a version the Library no longer has. Copies
- * of a Document that is still in the Library but left reach stay until the next request by design.
+ * Leaves a conversation's folder as a quit part-way through its first layout does: the record
+ * claims the folder with no copies, half the copies are written, and the index is not.
+ */
+async function interruptLayout(folder: string): Promise<void> {
+  const record = await readFile(join(folder, MANIFEST), "utf8").catch(() => null);
+  if (!record) return;
+  const { libraryDir } = JSON.parse(record) as { libraryDir: string };
+  await writeFile(join(folder, MANIFEST), JSON.stringify({ version: 1, libraryDir, files: {} }));
+  await rm(join(folder, libraryDir, "INDEX.txt"), { force: true });
+  const copies = [...(await filesUnder(folder, join(folder, libraryDir))).keys()];
+  for (const rel of copies.filter((_, at) => at % 2 === 0)) {
+    await rm(join(folder, rel), { force: true });
+  }
+}
+
+function track(
+  state: State,
+  conversationId: string,
+  noteAt: number,
+  progAt: number,
+  pairingId: string,
+): ConvM {
+  const known = state.convs.find((c) => c.id === conversationId);
+  if (known) return known;
+  const conv: ConvM = { id: conversationId, note: noteAt, prog: progAt, pairingId, deleted: false };
+  state.convs.push(conv);
+  return conv;
+}
+
+const MANIFEST = ".incarnamind-library-manifest.json";
+const OURS = /^(?:incarnamind-)?library(?:-\d+)?$/;
+
+/**
+ * What in a conversation's folder may not be there now: text of a Document or Note the User took
+ * away from the program (deleted, deleted permanently, or out of its reach), an index that does not
+ * list exactly the copies on disk, or a folder of ours without its index or record (#4392).
+ */
+async function takenAwayIn(state: State, conv: ConvM, expected: Expected): Promise<string[]> {
+  const folder = join(state.world.conversationsDir, conv.id);
+  const files = await filesUnder(folder, folder);
+  const lib = libraryOf(files);
+  const problems: string[] = [];
+  let names: string[] = [];
+  try {
+    names = await readdir(folder);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  for (const name of names) {
+    if (name === lib) continue;
+    if (name === MANIFEST ? !lib : OURS.test(name))
+      problems.push(`${name} is left without its copies`);
+  }
+  if (lib && !names.includes(MANIFEST)) problems.push(`${lib} has no record`);
+  if (!lib) return problems;
+  for (const [rel, text] of files) {
+    if (!rel.startsWith(`${lib}/`) || rel === `${lib}/INDEX.txt`) continue;
+    for (const token of tokensIn(text)) {
+      const why = whyTakenAway(state, expected, token);
+      if (why) problems.push(`${rel} holds ${token} of a ${why}`);
+    }
+  }
+  const index = files.get(`${lib}/INDEX.txt`) ?? "";
+  const listed = new Set([...index.matchAll(/^- ([^|]+?) \|/gm)].map((m) => m[1] ?? ""));
+  for (const rel of listed)
+    if (!files.has(rel)) problems.push(`the index lists ${rel} with no file`);
+  for (const rel of files.keys()) {
+    if (rel.startsWith(`${lib}/`) && rel !== `${lib}/INDEX.txt` && !listed.has(rel)) {
+      problems.push(`${rel} is not in the index`);
+    }
+  }
+  return problems;
+}
+
+function whyTakenAway(state: State, expected: Expected, token: string): string | null {
+  const match = token.match(/^q([dn])([0-9A-C]+)v\d+q$/);
+  if (match?.[1] === "d") {
+    const doc = state.docs[Number(match[2])];
+    if (!doc) return null;
+    if (doc.purged) return "Document deleted permanently";
+    if (doc.deleted) return "deleted Document";
+    return expected.reached.has(doc.id) ? null : "Document out of reach";
+  }
+  const each = state.notes.find((n) => n.key === match?.[2]);
+  if (!each) return null;
+  if (each.deleted) return "deleted Note";
+  return expected.notes.has(each.id) ? null : "Note out of reach";
+}
+
+/** Waits up to the settle time for taken-away text to go; what is left is a violation. */
+async function noTakenAwayText(
+  state: State,
+  conv: ConvM,
+  sinceMs: number,
+  when: string,
+): Promise<void> {
+  const expected = await expectedFor(state, conv);
+  if (!expected.allowed) return;
+  let problems = await takenAwayIn(state, conv, expected);
+  while (problems.length > 0 && Date.now() - sinceMs < TAKEN_AWAY_MS) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    problems = await takenAwayIn(state, conv, expected);
+  }
+  for (const what of problems) {
+    state.violations.push({
+      step: state.step,
+      what: `${conv.id.slice(0, 8)} ${when}: ${what}, ${Date.now() - sinceMs} ms after the change`,
+    });
+  }
+}
+
+/**
+ * After a change settles: a conversation its program may no longer reach at all holds no copies,
+ * and no copy holds text the User took away (deleted, or out of the program's reach) for longer
+ * than the settle time. An older version of a Document or Note the program may still read, or one
+ * the Note's Search scope left out, stays until the next request by design.
  */
 async function checkSettled(state: State, sinceMs: number): Promise<void> {
   for (const conv of state.convs) {
     const folder = join(state.world.conversationsDir, conv.id);
     const expected = await expectedFor(state, conv);
-    const files = await filesUnder(folder, folder);
-    const lib = libraryOf(files);
     if (!expected.allowed) {
       const deadline = Date.now() + 5_000;
-      let left = lib;
+      let left = libraryOf(await filesUnder(folder, folder));
       while (left && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 20));
         left = libraryOf(await filesUnder(folder, folder));
@@ -842,6 +1134,15 @@ async function checkSettled(state: State, sinceMs: number): Promise<void> {
         });
       }
       continue;
+    }
+    await noTakenAwayText(state, conv, sinceMs, "after the change settled");
+    // A copy is rewritten in place, so until the change settles its file can be caught part-written.
+    let files = await filesUnder(folder, folder);
+    let lib = libraryOf(files);
+    while (lib && indexSizeErrors(files, lib).length > 0 && Date.now() - sinceMs < TAKEN_AWAY_MS) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      files = await filesUnder(folder, folder);
+      lib = libraryOf(files);
     }
     if (!lib) continue;
     for (const error of indexSizeErrors(files, lib)) {

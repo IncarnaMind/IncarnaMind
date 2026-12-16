@@ -33,6 +33,7 @@ import {
   pruneUnexpected,
   writeOwnerFile,
 } from "./conversationFilesIo";
+import { removeConversationCopies } from "./conversationFilesNarrow";
 import {
   clearAllConversationFolders,
   evictUnrecordedRootFolders,
@@ -237,6 +238,33 @@ export function createConversationFilesStore(
         });
         return { libraryDir };
       });
+    },
+
+    remove(conversationKey, relPaths, renderIndex, libraryDir, nowMs) {
+      const genAtCall = generations.get(conversationKey) ?? 0;
+      return enqueue(conversationKey, async () => {
+        if ((generations.get(conversationKey) ?? 0) !== genAtCall) return;
+        const folder = await resolveFolder(conversationKey);
+        if (!folder) return;
+        await removeConversationCopies({
+          key: conversationKey,
+          folder,
+          root: await currentRoot(),
+          libraryDir,
+          relPaths,
+          renderIndex,
+          usedAt: nowMs,
+          state,
+        });
+      });
+    },
+
+    async laidOut() {
+      return (await state.all()).map(({ key, entry }) => ({
+        key,
+        ...(entry.lastUsedAt !== undefined && { lastUsedAt: entry.lastUsedAt }),
+        pendingClear: entry.pendingClear === true,
+      }));
     },
 
     markPendingClear(conversationKey: string) {

@@ -8338,7 +8338,13 @@ export function createCore(adapters: CoreAdapters): Core {
     minds,
     mindMarkdown: agentMarkdown,
     activeConversationIds: () => ownAiConversations.activeConversationIds(),
+    mayHoldFiles: (pairingId) =>
+      !embedding.localOnly() &&
+      agents
+        .settings()
+        .pairings.some((p) => p.id === pairingId && consent.allows("hosted-agents", serviceOf(p))),
     lifetime: lifetime.signal,
+    events,
   });
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
