@@ -671,5 +671,35 @@ describe("createElectronAnalysisRuntime bounded wait on slow job start (#4213)",
     expect(Math.round(performance.now() - startAt)).toBe(ANALYSIS_STUCK_START_MS);
     expect(entries.some((e) => e.event === "analysis.noStart")).toBe(true);
     runtimeHung.close();
+
+    // Subcase 3: a replacement window that sat idle 4 min 50 s after a 1 s boot still gets its
+    // full ANALYSIS_STUCK_START_MS - bootMs budget (299 s, not 10 s) when the next job arrives.
+    const runtimeIdle = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const stopFirst = new AbortController();
+    const firstCall = runtimeIdle.run(job, stopFirst.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { contents: c3 } = windowContents(2);
+    mockElectron.emitReady(c3, { ok: true });
+    await vi.advanceTimersByTimeAsync(500);
+    stopFirst.abort();
+    expect((await firstCall).end).toEqual({ kind: "stopped" });
+    // Replacement window boots in 1 s, then sits idle 4 min 50 s (below 5 min IDLE_MS).
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: winIdle, contents: cIdle } = windowContents(3);
+    mockElectron.emitReady(cIdle, { ok: true });
+    await vi.advanceTimersByTimeAsync(290_000);
+    expect(winIdle.destroyed).toBe(false);
+
+    // Next job loads extra packages for 20 s before started: must succeed, not no-start at 10 s.
+    const slowJobCall = runtimeIdle.run(job, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(0);
+    const reqIdle = cIdle.sent[0]?.payload as AnalysisRequest;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(winIdle.destroyed).toBe(false);
+    mockElectron.emitStarted(cIdle, reqIdle.id);
+    await vi.advanceTimersByTimeAsync(500);
+    mockElectron.emitDone(cIdle, { id: reqIdle.id, result: DONE_JSON });
+    expect((await slowJobCall).end).toEqual({ kind: "done" });
+    runtimeIdle.close();
   });
 });

@@ -95,7 +95,7 @@ interface Sandbox {
   contents: WebContents;
   ready: Promise<AnalysisReady>;
   readyDone: boolean;
-  openedAt: number;
+  bootMs: number;
   hasCompletedJob: boolean;
   cleaning: Promise<void> | null;
   replies: Map<number, (reply: AnalysisReply) => void>;
@@ -180,7 +180,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       contents,
       ready: Promise.resolve({ ok: false, message: "" }),
       readyDone: false,
-      openedAt: started,
+      bootMs: 0,
       hasCompletedJob: false,
       cleaning: null,
       replies: new Map(),
@@ -225,7 +225,8 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
     }).then((state) => {
       if (state.ok) {
         sandbox.readyDone = true;
-        log.info("analysis.started", { ms: Math.round(performance.now() - started) });
+        sandbox.bootMs = Math.round(performance.now() - started);
+        log.info("analysis.started", { ms: sandbox.bootMs });
       } else if (!closedByUs) {
         log.error("analysis.startFailed", { message: state.message });
       }
@@ -310,7 +311,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
     const request: AnalysisRequest = { id: ++nextId, job: jobJson };
     const stuckStartMs = sandbox.hasCompletedJob
       ? ANALYSIS_STUCK_START_MS
-      : Math.max(1, ANALYSIS_STUCK_START_MS - Math.round(performance.now() - sandbox.openedAt));
+      : Math.max(1, ANALYSIS_STUCK_START_MS - sandbox.bootMs);
     const pending = startPendingAnalysisJob({
       request,
       limitMs,
@@ -326,11 +327,15 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       send: (req) => sandbox.contents.send(ANALYSIS_CHANNELS.run, req),
       onAllAbandoned: () => {
         if (sandbox.pendingJob === pending) sandbox.pendingJob = null;
-        if (pending.settledOutcome() === null) {
+        const settled = pending.settledOutcome();
+        if (settled === null) {
           pending.abortExecution();
           pending.dispose();
           coordinator.replace(handle, true);
         } else {
+          if (settled.outcome.kind === "reply" && "result" in settled.outcome.reply) {
+            sandbox.hasCompletedJob = true;
+          }
           pending.dispose();
           void cleanSandboxStorage(sandbox);
           closeWhenIdle();
