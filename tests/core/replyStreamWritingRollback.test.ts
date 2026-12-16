@@ -15,7 +15,12 @@ import * as Y from "yjs";
 import type { Core } from "../../src/core";
 import type { OpenNoteEditor, OwnAiRunner } from "../../src/core/adapters";
 import { LANDING_DRAIN_MS, RECONCILE_SETTLE_MS } from "../../src/core/agents/replyWriting";
-import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
+import {
+  ALL_SHARED_ID,
+  GENERATED_MARK,
+  type NoteRequestStart,
+  type NoteTurnEvent,
+} from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { translate } from "../../src/shared/i18n";
 import { decideProposals, pendingProposals } from "../../src/shared/proposals";
@@ -113,6 +118,11 @@ function xmlTextOf(blocks: Y.XmlFragment, blockIndex: number): Y.XmlText {
     throw new Error(`Expected XmlText in block ${blockIndex}`);
   }
   return text;
+}
+
+/** Simulates User typing at `index`: clears `GENERATED_MARK` as the editor's `ownTyping` plugin does. */
+function insertUser(text: Y.XmlText, index: number, value: string): void {
+  text.insert(index, value, { [GENERATED_MARK]: null });
 }
 
 async function userEdit(client: MindClient, edit: () => void): Promise<void> {
@@ -368,7 +378,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
       writing,
       async editWhilePending({ client }) {
         await userEdit(client, () => {
-          xmlTextOf(client.blocks, 2).insert(8, "USER ");
+          insertUser(xmlTextOf(client.blocks, 2), 8, "USER ");
         });
       },
     });
@@ -400,7 +410,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
       writing,
       async editWhilePending({ client }) {
         await userEdit(client, () => {
-          xmlTextOf(client.blocks, 2).insert(0, "PREFIX ");
+          insertUser(xmlTextOf(client.blocks, 2), 0, "PREFIX ");
         });
       },
     });
@@ -424,7 +434,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
       async editWhilePending({ client }) {
         await userEdit(client, () => {
           const text = xmlTextOf(client.blocks, 2);
-          text.insert(text.length, " SUFFIX");
+          insertUser(text, text.length, " SUFFIX");
         });
       },
     });
@@ -447,14 +457,14 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
       writing,
       async editWhilePending({ client }) {
         await userEdit(client, () => {
-          xmlTextOf(client.blocks, 2).insert(0, "ONE ");
+          insertUser(xmlTextOf(client.blocks, 2), 0, "ONE ");
         });
         await userEdit(client, () => {
-          xmlTextOf(client.blocks, 2).insert(12, "TWO ");
+          insertUser(xmlTextOf(client.blocks, 2), 12, "TWO ");
         });
         await userEdit(client, () => {
           const text = xmlTextOf(client.blocks, 2);
-          text.insert(text.length, "THREE");
+          insertUser(text, text.length, "THREE");
         });
       },
     });
@@ -538,11 +548,11 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           // 2. Type "very " inside the pending "busy today" insertion
           await userEdit(client, () => {
             const cur = text.toString();
-            text.insert(cur.indexOf("today"), "very ");
+            insertUser(text, cur.indexOf("today"), "very ");
           });
           // 3. Type " now" after the period
           await userEdit(client, () => {
-            text.insert(text.length, " now");
+            insertUser(text, text.length, " now");
           });
           allowFinish.open();
         },
@@ -614,7 +624,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
         await userEdit(client, () => {
           const text = xmlTextOf(client.blocks, 2);
           text.delete(8, 6); // delete "ferry "
-          text.insert(8, "cargo ");
+          insertUser(text, 8, "cargo ");
         });
       },
     });
@@ -666,12 +676,12 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
         await secondWindow.settled();
         secondUndo = createUserUndo(secondWindow);
         await userEdit(client, () => {
-          xmlTextOf(client.blocks, 2).insert(8, "WIN1 ");
+          insertUser(xmlTextOf(client.blocks, 2), 8, "WIN1 ");
         });
         await secondWindow.settled();
         await userEdit(secondWindow, () => {
           const text = xmlTextOf(secondWindow.blocks, 2);
-          text.insert(text.length, " WIN2");
+          insertUser(text, text.length, " WIN2");
         });
       },
     });
@@ -704,7 +714,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
       writing,
       async editWhilePending({ client }) {
         await userEdit(client, () => {
-          xmlTextOf(client.blocks, 2).insert(8, "KEPT ");
+          insertUser(xmlTextOf(client.blocks, 2), 8, "KEPT ");
         });
       },
     });
@@ -763,7 +773,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           if (!client) throw new Error("Missing client");
           undo = createUserUndo(client);
           await userEdit(client, () => {
-            xmlTextOf(client.blocks, 2).insert(8, "STOP-KEPT ");
+            insertUser(xmlTextOf(client.blocks, 2), 8, "STOP-KEPT ");
           });
           vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
           await env.core.stopInNote(started.conversationId);
@@ -832,7 +842,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           if (!client) throw new Error("Missing client");
           undo = createUserUndo(client);
           await userEdit(client, () => {
-            xmlTextOf(client.blocks, 2).insert(8, "UNSHARE-KEPT ");
+            insertUser(xmlTextOf(client.blocks, 2), 8, "UNSHARE-KEPT ");
           });
           vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
           await env.core.updateAgent(env.pairing.id, { folderIds: [] });
@@ -1006,7 +1016,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           await enteredFirstAccept.at;
           await nextImmediate();
           await userEdit(client, () => {
-            xmlTextOf(client.blocks, 2).insert(6, "USER NOTE");
+            insertUser(xmlTextOf(client.blocks, 2), 6, "USER NOTE");
           });
           await vi.advanceTimersByTimeAsync(LANDING_DRAIN_MS);
           await vi.advanceTimersByTimeAsync(RECONCILE_SETTLE_MS);

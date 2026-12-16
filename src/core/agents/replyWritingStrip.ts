@@ -188,20 +188,23 @@ export function stripWrittenSegments(
   }
 
   const nextProseAfter: (string | null)[] = new Array(nonEmpty.length).fill(null);
-  const nextWritingAfter: (string | null)[] = new Array(nonEmpty.length).fill(null);
+  const nextWritingIdxAfter: number[] = new Array(nonEmpty.length).fill(-1);
   let upcomingProse: string | null = null;
-  let upcomingWriting: string | null = null;
+  let upcomingWritingIdx = -1;
   for (let i = nonEmpty.length - 1; i >= 0; i -= 1) {
     nextProseAfter[i] = upcomingProse;
-    nextWritingAfter[i] = upcomingWriting;
+    nextWritingIdxAfter[i] = upcomingWritingIdx;
     const seg = nonEmpty[i];
     if (seg?.kind === "prose") upcomingProse = seg.text;
-    else if (seg?.kind === "writing") upcomingWriting = seg.text;
+    else if (seg?.kind === "writing") upcomingWritingIdx = i;
   }
 
   const nextNonWs = buildNextNonWs(raw);
   const prevNonWsEnd = buildPrevNonWsEnd(raw);
   let pos = 0;
+  let cachedWritingIdx = -1;
+  let cachedWritingAt = -1;
+  let cachedWritingFrom = -1;
   const removals: { start: number; end: number }[] = [];
   for (let i = 0; i < nonEmpty.length; i += 1) {
     const seg = nonEmpty[i];
@@ -212,13 +215,32 @@ export function stripWrittenSegments(
         const nextPos = found + seg.text.length;
         // In a last-part-only final reply whose writing starts with the same sentence just said,
         // advancing past the prose match would skip the only copy of the writing (#4392).
-        const nextWriting = nextWritingAfter[i] ?? null;
-        if (
-          nextWriting === null ||
-          findSubstringFrom(nextWriting, raw, nextPos, nextNonWs, stats) !== -1 ||
-          findSubstringFrom(nextWriting, raw, pos, nextNonWs, stats) === -1
-        ) {
+        const writingIdx = nextWritingIdxAfter[i] ?? -1;
+        const nextWriting = writingIdx >= 0 ? (nonEmpty[writingIdx]?.text ?? null) : null;
+        if (nextWriting === null) {
           pos = nextPos;
+        } else {
+          const validCache = cachedWritingIdx === writingIdx && cachedWritingFrom <= nextPos;
+          if (validCache && (cachedWritingAt === -1 || cachedWritingAt >= nextPos)) {
+            pos = nextPos;
+          } else {
+            const afterNext = findSubstringFrom(nextWriting, raw, nextPos, nextNonWs, stats);
+            if (afterNext !== -1) {
+              cachedWritingIdx = writingIdx;
+              cachedWritingFrom = nextPos;
+              cachedWritingAt = afterNext;
+              pos = nextPos;
+            } else {
+              const fromPos =
+                validCache && cachedWritingFrom <= pos && cachedWritingAt >= pos
+                  ? cachedWritingAt
+                  : findSubstringFrom(nextWriting, raw, pos, nextNonWs, stats);
+              cachedWritingIdx = writingIdx;
+              cachedWritingFrom = pos;
+              cachedWritingAt = fromPos;
+              if (fromPos === -1) pos = nextPos;
+            }
+          }
         }
       }
       continue;

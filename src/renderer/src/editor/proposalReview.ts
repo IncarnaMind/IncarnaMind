@@ -48,6 +48,7 @@ import {
 import { nameOlderCitations } from "../../../shared/signOffs";
 import { iconMarkup } from "../components/icons";
 import { hasCardMarksPlugin } from "./changeStepperState";
+import { insertedRanges } from "./proposalTyping";
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -920,25 +921,9 @@ export const ProposalReview = Extension.create<{
         appendTransaction(transactions, before, after) {
           const review = proposalReviewKey.getState(before);
           if (!review || review.proposals.length + review.applied.length === 0) return null;
-          const typed = transactions.filter((tr) => tr.docChanged && !fromDocument(tr));
-          if (typed.length === 0) return null;
+          const ranges = insertedRanges(transactions);
+          if (ranges.length === 0) return null;
           const marks = proposalMarks(after);
-          const ranges: { from: number; to: number }[] = [];
-          for (const [index, tr] of transactions.entries()) {
-            if (!typed.includes(tr)) continue;
-            for (const map of tr.mapping.maps) {
-              map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
-                if (newEnd > newStart) ranges.push({ from: newStart, to: newEnd });
-              });
-            }
-            // Into the last document: through the transactions after this one.
-            for (const later of transactions.slice(index + 1)) {
-              for (const range of ranges) {
-                range.from = later.mapping.map(range.from, 1);
-                range.to = later.mapping.map(range.to, -1);
-              }
-            }
-          }
           let tr: Transaction | null = null;
           for (const range of ranges) {
             if (range.from >= range.to) continue;

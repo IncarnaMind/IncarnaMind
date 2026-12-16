@@ -641,4 +641,59 @@ describe("stripWrittenSegments linear work bound and prefix-shape parity (#4392)
       }
     }
   });
+
+  // protects=bounded-window direct matching in replyWritingSplice.ts (512-char window) and substring search in replyWritingMatch.ts (256-char window) find matches that cross the window boundary at every overlap offset, including the exact `scanEnd - targetLen + 1` seam; fails_when=an off-by-one in the window overlap misses a boundary-crossing writing or said part
+  it("finds matches crossing the 512-character direct-match window and 256-character substring window boundaries", () => {
+    const target = "Boundary writing body.";
+    const targetLen = target.length;
+    // Direct-match window starts at 512 chars (window 1: [0, 512), window 2: [512 - L + 1, ...)).
+    // Check every start offset across the first and second window boundaries (512 and 512 + 1024).
+    const directOffsets = [
+      512 - targetLen,
+      512 - targetLen + 1,
+      512 - targetLen + 2,
+      512 - 1,
+      512,
+      512 + 1,
+      512 - targetLen + 1 + 1024 - targetLen,
+      512 - targetLen + 1 + 1024 - targetLen + 1,
+    ];
+    for (const startIdx of directOffsets) {
+      // `startIdx - 1` is `\n` so the target begins on a line boundary; no prose segment before it so pos = 0.
+      const prefix = `${"x".repeat(startIdx - 1)}\n`;
+      const raw = `${prefix}${target}\n\nClosing line.`;
+      const segments: ReplySegment[] = [
+        { kind: "writing", text: target, parts: [{ text: target }] },
+        { kind: "prose", text: "Closing line." },
+      ];
+      const expected = referenceStripWrittenSegments(raw, segments);
+      expect(stripWrittenSegments(raw, segments), `direct offset ${startIdx}`).toBe(expected);
+      expect(
+        stripWrittenSegments(raw, segments, { comparisons: 0 }),
+        `direct offset ${startIdx} (counted)`,
+      ).toBe(expected);
+      expect(expected).not.toContain(target);
+      expect(expected).toContain("Closing line.");
+    }
+
+    // Substring search (`findSubstringFrom`) uses an initial 256-char window when `stats` is passed.
+    const prose = "Prose anchor crossing.";
+    const proseLen = prose.length;
+    const subOffsets = [256 - proseLen, 256 - proseLen + 1, 256 - proseLen + 2, 256 - 1, 256];
+    for (const startIdx of subOffsets) {
+      const filler = "y".repeat(startIdx);
+      const raw = `${filler}${prose}\n\nWritten tail.`;
+      const segments: ReplySegment[] = [
+        { kind: "prose", text: prose },
+        { kind: "writing", text: "Written tail.", parts: [{ text: "Written tail." }] },
+      ];
+      const expected = referenceStripWrittenSegments(raw, segments);
+      expect(stripWrittenSegments(raw, segments), `substring offset ${startIdx}`).toBe(expected);
+      expect(
+        stripWrittenSegments(raw, segments, { comparisons: 0 }),
+        `substring offset ${startIdx} (counted)`,
+      ).toBe(expected);
+      expect(expected).not.toContain("Written tail.");
+    }
+  });
 });

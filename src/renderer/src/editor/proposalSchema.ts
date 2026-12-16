@@ -1,7 +1,6 @@
 import { Extension, Mark } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
-import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
   CALCULATED_FIGURE_NODE,
   NOTE_BLOCK_TYPES,
@@ -13,6 +12,7 @@ import {
 } from "../../../core/api";
 import { ySyncOf } from "../../../shared/markKeys";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
+import { carryEscapedProposalText, isLocalEdit, ownProposalMarksPlugin } from "./proposalTyping";
 
 /**
  * The node types that can carry a `proposal` attribute: every Block of a Note, and a tab's start
@@ -112,9 +112,6 @@ const blank = (node: ProseMirrorNode): boolean =>
       node.childCount > 0 &&
       Array.from({ length: node.childCount }, (_, index) => node.child(index)).every(blank));
 
-/** The User's own edit, not a change that came from the Mind's document. */
-const typedHere = (tr: Transaction) => tr.docChanged && !tr.getMeta(ySyncPluginKey)?.isChangeOrigin;
-
 /** The `proposal` attribute of whole Blocks and inline nodes a Proposal adds or removes. */
 export const ProposalAttributes = Extension.create({
   name: "proposalAttributes",
@@ -139,12 +136,14 @@ export const ProposalAttributes = Extension.create({
 
   addProseMirrorPlugins() {
     return [
+      ownProposalMarksPlugin(),
       new Plugin({
         key: new PluginKey("proposalBlocksTyped"),
         // Enter at the end of a Block the assistant proposes makes an empty one that would carry
-        // its Proposal: it is the User's, as words typed beside a Proposal are (#202).
-        appendTransaction(transactions, _before, state) {
-          if (!transactions.some(typedHere)) return null;
+        // its Proposal: it is the User's, as words typed beside a Proposal are (#202). AI text
+        // moved out of a pending Block carries its Proposal mark so rollback drops it cleanly (#4392).
+        appendTransaction(transactions, before, state) {
+          if (!transactions.some(isLocalEdit)) return null;
           let tr: Transaction | null = null;
           state.doc.descendants((node, pos) => {
             if (!node.isBlock) return false;
@@ -154,7 +153,7 @@ export const ProposalAttributes = Extension.create({
             tr = (tr ?? state.tr).setNodeAttribute(pos, PROPOSAL_ATTRIBUTE, null);
             return false;
           });
-          return tr;
+          return carryEscapedProposalText(transactions, before, state, tr);
         },
       }),
     ];
