@@ -20,6 +20,7 @@ import {
   structured,
 } from "../helpers/checkInConversation";
 import { drawPastRuleParts } from "../helpers/checkRuleParts";
+import { fileCitation, filesFolderOf } from "../helpers/conversationFilesOn";
 
 const limits = vi.hoisted(() => new Map<string, number>());
 
@@ -39,8 +40,11 @@ const utf8 = new TextEncoder();
 const bytes = (text: string) => utf8.encode(text).length;
 const textOf = (prompt: OwnAiPrompt) => (typeof prompt === "function" ? prompt() : prompt);
 
-/** Checks the Note as a program given no check data does: each page drawn, searched, reported. */
-async function checkByTools(agent: Agent, mindId: string): Promise<number> {
+/**
+ * Checks the Note as a program given no check data does: each page drawn, each sentence found in
+ * the conversation's files when `folder` holds them (#4392) or else searched, then reported.
+ */
+async function checkByTools(agent: Agent, mindId: string, folder: string | null): Promise<number> {
   let draws = 0;
   const draw = async (task: string | undefined) => {
     draws += 1;
@@ -55,6 +59,12 @@ async function checkByTools(agent: Agent, mindId: string): Promise<number> {
   while (page.sentences.length > 0) {
     const results = [];
     for (const sentence of page.sentences) {
+      if (folder) {
+        const cite = await fileCitation(folder, sentence.text);
+        if (!cite) throw new Error(`No laid-out file holds “${sentence.text}”.`);
+        results.push({ n: sentence.n, verdict: "supported", cites: [cite] });
+        continue;
+      }
       const { passages } = structured<{ passages: { passageId: string }[] }>(
         await agent.callTool({ name: "search", arguments: { query: sentence.text } }),
       );
@@ -83,7 +93,7 @@ async function checkByTools(agent: Agent, mindId: string): Promise<number> {
  * A typed request running, then the Note's Check sent into it with Send now: the program takes the
  * Check and checks with the check data it was given, or through its Tools when it was given none.
  */
-async function sendNowCheck(most: number | undefined) {
+async function sendNowCheck(most: number | undefined, files: boolean) {
   if (most === undefined) limits.delete("antigravity");
   else limits.set("antigravity", most);
   const sent: string[] = [];
@@ -95,11 +105,11 @@ async function sendNowCheck(most: number | undefined) {
     sent.push(text);
     request.progress?.({ kind: "taken", id: next.id });
     const offer = offerInPrompt(text);
-    if (offer) await reportSupported(agent, offer);
-    else toolDraws = await checkByTools(agent, note.mindId);
+    if (offer) await reportSupported(agent, offer, request);
+    else toolDraws = await checkByTools(agent, note.mindId, filesFolderOf(request));
     return { kind: "finished", reply: "Both sentences are backed." };
   });
-  const core = await setup(run.adapter);
+  const core = await setup(run.adapter, { files });
   note.mindId = core.mindId;
   expect(
     (await core.core.askInNote({ mindId: core.mindId, words: "Summarise this note." })).kind,
@@ -116,8 +126,8 @@ async function sendNowCheck(most: number | undefined) {
 }
 
 /** The Send now request's size with its check data, and the size of that data, on no limit. */
-async function measured() {
-  const { sent } = await sendNowCheck(undefined);
+async function measured(files: boolean) {
+  const { sent } = await sendNowCheck(undefined, files);
   const text = sent[0] ?? "";
   const data = text.match(CHECK_DATA)?.[0] ?? "";
   expect(data).not.toBe("");
@@ -130,42 +140,50 @@ describe("a Check sent with Send now, under what its program takes whole (#4341)
   }, 60_000);
 
   // protects=a Check sent with Send now into a running conversation on a program whose request bound its check data would pass goes without it, under the bound, and still lands its marks through check_mind_yourself, with no record of check data that never went (#4341); fails_when=the Send now request carries check data past what the program takes whole, or the Check can't finish by the tool path
-  it("sends a Check with Send now without its check data when that would pass the limit", async () => {
-    const size = await measured();
-    const most = size.whole - Math.floor(size.data / 2);
-    try {
-      const { mindId, sent, ends, states, preloadRows } = await sendNowCheck(most);
-      const text = sent[0] ?? "";
-      expect(offerInPrompt(text)).toBeNull();
-      expect(bytes(text)).toBeLessThan(most);
-      expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
-      expect(await states()).toEqual(["checked 2/2"]);
-      expect(await preloadRows()).toBe(0);
-    } finally {
-      limits.clear();
-    }
-  }, 180_000);
+  it.each([false, true])(
+    "sends a Check with Send now without its check data when that would pass the limit, conversation files %s",
+    async (files) => {
+      const size = await measured(files);
+      const most = size.whole - Math.floor(size.data / 2);
+      try {
+        const { mindId, sent, ends, states, preloadRows } = await sendNowCheck(most, files);
+        const text = sent[0] ?? "";
+        expect(offerInPrompt(text)).toBeNull();
+        expect(bytes(text)).toBeLessThan(most);
+        expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
+        expect(await states()).toEqual(["checked 2/2"]);
+        expect(await preloadRows()).toBe(0);
+      } finally {
+        limits.clear();
+      }
+    },
+    180_000,
+  );
 
   // protects=a Check sent with Send now whose check data fits the program's request bound still carries it and lands 2/2 (#4341, #4343); fails_when=the bound leaves out check data that fits
-  it("still sends the check data with Send now when the request fits the limit", async () => {
-    const size = await measured();
-    const most = size.whole + Math.floor(size.data / 2);
-    try {
-      const { mindId, sent, ends, states, preloadRows } = await sendNowCheck(most);
-      const text = sent[0] ?? "";
-      expect(offerInPrompt(text)?.sentences).toHaveLength(2);
-      expect(bytes(text)).toBeLessThan(most);
-      expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
-      expect(await states()).toEqual(["checked 2/2"]);
-      expect(await preloadRows()).toBe(1);
-    } finally {
-      limits.clear();
-    }
-  }, 180_000);
+  it.each([false, true])(
+    "still sends the check data with Send now when the request fits the limit, conversation files %s",
+    async (files) => {
+      const size = await measured(files);
+      const most = size.whole + Math.floor(size.data / 2);
+      try {
+        const { mindId, sent, ends, states, preloadRows } = await sendNowCheck(most, files);
+        const text = sent[0] ?? "";
+        expect(offerInPrompt(text)?.sentences).toHaveLength(2);
+        expect(bytes(text)).toBeLessThan(most);
+        expect(ends[0]).toMatchObject({ mindId, outcome: "landed" });
+        expect(await states()).toEqual(["checked 2/2"]);
+        expect(await preloadRows()).toBe(1);
+      } finally {
+        limits.clear();
+      }
+    },
+    180_000,
+  );
 
   // protects=Stop after Send now takes back a Check whose request goes without its check data because of the program's bound, before the program takes it, and the typed request goes on (#4341, #4343); fails_when=Stop does nothing for such a request, or the queued request carries check data past the bound
   it("takes back with Stop a Check sent with Send now that goes without its check data", async () => {
-    const size = await measured();
+    const size = await measured(false);
     const most = size.whole - Math.floor(size.data / 2);
     limits.set("antigravity", most);
     try {

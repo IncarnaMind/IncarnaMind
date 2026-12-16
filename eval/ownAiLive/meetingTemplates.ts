@@ -36,6 +36,7 @@ import {
   summarizeWire,
 } from "./meetingNotesTurn";
 import { buildAcceptProposalsUpdate } from "./noteInspect";
+import { groundedFacts, type PlantedPhrases } from "./plantedFacts";
 import {
   buildRequestProfile,
   type RequestProfile,
@@ -72,6 +73,60 @@ export const USER_INLINE_SENTENCE = "Double-check with legal before sending the 
 export const USER_TABLE_CELL = "Rotterdam customs";
 export const USER_PICTURE_ALT = "Warehouse layout";
 export const USER_CODE_SNIPPET = "SELECT site, kwh FROM cold_storage;";
+
+/** One per seeded line, in the forms notes in English or Chinese write them (#4392). */
+const SEEDED_FACTS: readonly PlantedPhrases[] = [
+  { keyPhrases: ["18 percent", "18 per cent", "18%", "retrofit"] },
+  {
+    keyPhrases: ["November 18", "Nov 18", "Nov. 18", "18 November", "18 Nov", "11月18", "11/18"],
+  },
+  { keyPhrases: ["merchant onboarding", "Germany"] },
+  { keyPhrases: ["Maya"] },
+  { keyPhrases: ["24-hour", "24 hour", "24h", "24 小时", "24小时", "customs clearance"] },
+  {
+    keyPhrases: [
+      "service-level schedule",
+      "service level schedule",
+      "SLA schedule",
+      "5 PM",
+      "5pm",
+      "5 p.m",
+      "17:00",
+      "下午5点",
+      "下午 5 点",
+    ],
+  },
+  {
+    keyPhrases: [
+      "November 25",
+      "Nov 25",
+      "Nov. 25",
+      "25 November",
+      "25 Nov",
+      "11月25",
+      "11/25",
+      "Q1",
+    ],
+  },
+  { keyPhrases: ["Ben", "QA checklist"] },
+];
+
+const USER_TEXTS = [
+  USER_HEADING,
+  USER_HEADING_LINE,
+  USER_INLINE_SENTENCE,
+  USER_TABLE_CELL,
+  USER_PICTURE_ALT,
+  USER_CODE_SNIPPET,
+];
+
+/**
+ * How many of the seeded facts a Note's paragraphs carry outside the User's own blocks: on the
+ * conversation-files path that, not its Citations, shows it was written from the Transcript (#4392).
+ */
+export function groundedTemplateFacts(nonHeadingBlocks: readonly string[]): number {
+  return groundedFacts(nonHeadingBlocks, SEEDED_FACTS, USER_TEXTS).length;
+}
 export const CASE6_TYPED_LINE = "Confirm customs broker contact before Friday.";
 
 const PNG_1X1 =
@@ -165,7 +220,7 @@ function splitSentences(blockText: string): string[] {
   return parts.length > 0 ? parts : cleaned.length >= 12 ? [cleaned] : [];
 }
 
-export function inspectTemplateNote(snapshot: MindContentSnapshot): {
+export function inspectTemplateNote(snapshot: Pick<MindContentSnapshot, "state">): {
   headings: string[];
   citations: number;
   allText: string;
@@ -459,6 +514,8 @@ export async function runMeetingTemplates(options: {
   model?: string;
   mode?: LiveConversationMode;
   timeoutMs: number;
+  /** The conversation's files on (#4392): notes then carry no Citations until a Check. */
+  conversationFiles?: boolean;
 }): Promise<MeetingTemplatesReport> {
   const { host, programId, programTitle, hostKind, dryRun, runDataDir, wireOut, timeoutMs } =
     options;
@@ -637,7 +694,14 @@ export async function runMeetingTemplates(options: {
           hasUserPicture: false,
           hasUserCodeBlock: false,
         };
-    if (inspected.citations === 0) errors.push("No citations written into the Note.");
+    const grounded = options.conversationFiles
+      ? groundedTemplateFacts(inspected.nonHeadingBlocks) > 0
+      : inspected.citations > 0;
+    if (options.conversationFiles && !grounded) {
+      errors.push("No fact of the Transcript written into the Note.");
+    } else if (!grounded) {
+      errors.push("No citations written into the Note.");
+    }
 
     if (spec.id === "no-template" && snapshot) {
       case1Snapshot = snapshot;
@@ -761,7 +825,7 @@ export async function runMeetingTemplates(options: {
           wireEvents: turnWire,
           traceEvents: traceDetails.traceEvents,
           ...(noteAcceptMs !== undefined && { noteAcceptMs }),
-          noteSummary: inspected.citations > 0 ? "yes" : "no",
+          noteSummary: grounded ? "yes" : "no",
           checkCounts: null,
           errors,
         })

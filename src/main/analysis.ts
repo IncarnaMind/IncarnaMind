@@ -9,16 +9,14 @@
  * closes when idle. A job that runs past its time, is stopped or runs out of
  * memory, or a page that goes, ends the window, and another starts.
  */
-import { join } from "node:path";
 import {
   app,
-  BaseWindow,
+  type BrowserWindow,
   type CustomScheme,
   type IpcMainEvent,
   ipcMain,
   type Session,
   type WebContents,
-  WebContentsView,
 } from "electron";
 import type { AnalysisRuntime, Logger } from "../core";
 import { isRecord } from "../core/errors";
@@ -48,7 +46,7 @@ import {
   stillStartingAnalysisResult,
 } from "./analysisJobWait";
 import { sandboxOff } from "./analysisPaths";
-import { prepareAnalysisSession } from "./analysisSession";
+import { clearAnalysisSessionBeforeLoad, prepareAnalysisSession } from "./analysisSession";
 import {
   ANALYSIS_START_WAIT_MS,
   ANALYSIS_STUCK_START_MS,
@@ -56,6 +54,9 @@ import {
   analysisVersionsIn,
   createAnalysisStartCoordinator,
 } from "./analysisStart";
+import { createAnalysisSandboxWindow, isAnalysisWindow } from "./analysisWindow";
+
+export { isAnalysisWindow };
 
 /** Registered with the app's other privileged schemes, before it is ready (index.ts). */
 export const ANALYSIS_SCHEME_PRIVILEGES: CustomScheme = {
@@ -81,7 +82,7 @@ export interface ElectronAnalysisOptions {
 }
 
 interface Sandbox {
-  window: BaseWindow;
+  window: BrowserWindow;
   contents: WebContents;
   ready: Promise<AnalysisReady>;
   readyDone: boolean;
@@ -152,33 +153,8 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
   const open = (): Sandbox => {
     listen();
     analysisSession ??= prepareAnalysisSession(options);
-    const window = new BaseWindow({ show: false, width: 320, height: 240 });
-    const view = new WebContentsView({
-      webPreferences: {
-        preload: join(__dirname, "../preload/analysis.js"),
-        session: analysisSession,
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        nodeIntegrationInWorker: false,
-        nodeIntegrationInSubFrames: false,
-        webviewTag: false,
-        devTools: !app.isPackaged,
-        backgroundThrottling: false,
-        spellcheck: false,
-        disableDialogs: true,
-      },
-    });
-    window.contentView.addChildView(view);
-    const contents = view.webContents;
-    contents.setAudioMuted(true);
-    contents.setWindowOpenHandler(() => ({ action: "deny" }));
-    contents.on("will-navigate", (event) => event.preventDefault());
-    contents.on("will-redirect", (event) => event.preventDefault());
-    contents.on("will-attach-webview", (event) => event.preventDefault());
-    contents.on("will-frame-navigate", (event) => {
-      if (!event.url.startsWith(`${ANALYSIS_ORIGIN}/`)) event.preventDefault();
-    });
+    const window = createAnalysisSandboxWindow(analysisSession, app.isPackaged);
+    const contents = window.webContents;
 
     let markGone: (reason: string) => void = () => {};
     const gone = new Promise<string>((resolve) => {
@@ -240,14 +216,17 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       }
       return state;
     });
-    // A new window starts with nothing an earlier one left.
-    void clearStorage()
-      .then(() => contents.loadURL(`${ANALYSIS_ORIGIN}/analysis.html`))
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        log.error("analysis.pageFailed", { message });
-        failLoad(message);
-      });
+    const loadPage = () =>
+      contents.isDestroyed()
+        ? Promise.resolve()
+        : contents.loadURL(`${ANALYSIS_ORIGIN}/analysis.html`);
+    const wipe = clearAnalysisSessionBeforeLoad(analysisSession);
+    const load = wipe ? wipe.then(loadPage) : loadPage();
+    void load.catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      log.error("analysis.pageFailed", { message });
+      failLoad(message);
+    });
 
     return sandbox;
   };
