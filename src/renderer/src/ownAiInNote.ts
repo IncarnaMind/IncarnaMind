@@ -45,7 +45,7 @@ import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk
 import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
-import { selectedForRequest } from "./noteAskSelection";
+import { refuseLongSelection, selectedForRequest } from "./noteAskSelection";
 import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
@@ -1486,6 +1486,7 @@ export async function askFromSelection(
   }
   const selected = selectedForRequest(state);
   if (!selected) return "none";
+  if (refuseLongSelection(selected.quote, useAppStore.getState().reportError)) return "problem";
   // The core sends no request about words selected into a run: a run another window began
   // meanwhile makes it "busy", never "sent".
   try {

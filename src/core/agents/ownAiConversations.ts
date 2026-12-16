@@ -1900,13 +1900,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   }
 
   const { fixWordsFor, syncFixRequest, parseIncoming } = createNoteRequestSizing({
+    ...options,
     db,
-    now: options.now,
-    ...(options.agentClient && { agentClient: options.agentClient }),
-    agentName: options.agentName,
-    titleOf: options.titleOf,
-    ...(options.language && { language: options.language }),
-    ...(options.allowFixQuote && { allowFixQuote: options.allowFixQuote }),
     words,
     maxWords: MAX_WORDS,
     maxQuote: MAX_QUOTE,
@@ -1978,7 +1973,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       // By the time the AI takes a held request, the Check it was sent during may have ended.
       const checkAtSend = options.checkInProgress?.(heldMindId);
       const noteTitle = options.titleOf(heldMindId);
-      const turnRequest = requestFor(pairing, heldMindId, reviseProposal ? quote : "", "");
+      const hostCtx = {
+        isMeetingNotes: noteAskPurpose.isMeetingNotesPurpose(purpose),
+        meetingTemplate,
+        conversationId,
+      };
+      const turnRequest = requestFor(pairing, heldMindId, reviseProposal ? quote : "", "", hostCtx);
       insertTurn(
         turnId,
         conversationId,
@@ -2136,7 +2136,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         targetPairing.id,
         mindId,
         noteTitle,
-        requestFor(targetPairing, mindId, quote, caret),
+        requestFor(targetPairing, mindId, quote, caret, {
+          isMeetingNotes: noteAskPurpose.isMeetingNotesPurpose(purpose),
+          meetingTemplate,
+          conversationId: conversation.id,
+        }),
         quote,
         purposeJson,
         "working",
@@ -2305,7 +2309,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const noteTitle = options.titleOf(mindId);
     let turnRequest: string;
     try {
-      turnRequest = requestFor(pairing, mindId, quote, caret);
+      turnRequest = requestFor(pairing, mindId, quote, caret, {
+        isMeetingNotes: noteAskPurpose.isMeetingNotesPurpose(purpose),
+        meetingTemplate,
+        conversationId: conversation.id,
+      });
     } catch (error) {
       finishDiscovery();
       releaseCheckKeys();

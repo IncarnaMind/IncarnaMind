@@ -311,6 +311,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     // sending to that originating Note even if the run finishes moments before the core hears this.
     const targetMindId = going && footAsk?.mindId ? footAsk.mindId : mindId;
     const selected = whole || going ? null : selectedForRequest(editor.state);
+    if (selected && selected.quote.length > MAX_NOTE_ASK_CHARS) return;
     setNoteDraft(mindId, "");
     // The quote goes with the words, as they leave the input.
     setWhole(true);

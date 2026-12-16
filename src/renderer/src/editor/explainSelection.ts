@@ -6,7 +6,9 @@ import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { needsAnAi } from "../editWithAi";
 import { languageNow, translateNow } from "../i18n";
+import { refuseLongSelection } from "../noteAskSelection";
 import { askFromSelection, noteAskShownNow } from "../ownAiInNote";
+import { useAppStore } from "../store";
 import { selectionForEdit } from "./editSelection";
 import { closeSelectionMenu } from "./selectionDismissal";
 import { handSelectionToOwnAi } from "./selectionToOwnAi";
@@ -30,6 +32,10 @@ export async function explainSelection(editor: Editor, mindId: string): Promise<
       closeSelectionMenu(editor);
       return true;
     }
+  }
+  if (refuseLongSelection(selection.text, useAppStore.getState().reportError, true)) {
+    closeSelectionMenu(editor);
+    return true;
   }
   // With only their own AI, it explains in its reply there (#3612). As a change handed over
   // does, the selection closes at its end: nothing here answers over the words.

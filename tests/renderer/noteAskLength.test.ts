@@ -6,14 +6,16 @@
  * - Length and host-bound refusals show plain words once, lose nothing, and are never logged as
  *   uncaught window errors.
  */
-import { type Editor, getSchema } from "@tiptap/core";
+import { Editor, getSchema } from "@tiptap/core";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
 import {
   type AgentPairing,
   ALL_SHARED_ID,
+  MIND_SETTINGS_FIELD,
   type NoteRequestInput,
   type NoteRequestStart,
 } from "../../src/core/api";
@@ -21,6 +23,7 @@ import { InvalidInputError } from "../../src/core/errors";
 import { errorForWindow } from "../../src/shared/errorWording";
 import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
+import { writeVerification } from "../../src/shared/verification";
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
 Object.assign(page, { oninput: null });
@@ -48,6 +51,8 @@ const bridge = {
       turnId: "turn-1",
     };
   }),
+  askAgent: vi.fn(async () => ({ kind: "opened" as const })),
+  handedFileOf: vi.fn(async () => null as unknown),
   createMind: vi.fn(async () => {
     bridge.createdMinds += 1;
     return { id: `mind-new-${bridge.createdMinds}`, title: "", autoTitle: "" };
@@ -124,12 +129,16 @@ const { searchWebWithOwnAi, sendInNote } = await import("../../src/renderer/src/
 const { askFromSelection, selectedForRequest, useNoteAsks, useNoteColumns } = await import(
   "../../src/renderer/src/ownAiInNote"
 );
+const { explainSelection } = await import("../../src/renderer/src/editor/explainSelection");
+const { requestEdit } = await import("../../src/renderer/src/editWithAi");
+const { useHandedFile } = await import("../../src/renderer/src/handedFiles");
 const { useComposer } = await import("../../src/renderer/src/composer");
 const { sendCardFollowUp, useCardFollowUps } = await import(
   "../../src/renderer/src/editor/changeCardFollowUp"
 );
 const { meetingWriteNotesRequest } = await import("../../src/renderer/src/writeMeetingNotes");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
+const { ClaimChecks } = await import("../../src/renderer/src/editor/claimChecks");
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
 
 const noteAskInputPath = "../../src/renderer/src/components/noteAsk/NoteAskInput.tsx";
@@ -199,6 +208,27 @@ const {
   }>;
 } = await import(editFieldPath);
 const { useEditField } = await import("../../src/renderer/src/editor/useEditField");
+
+const askAgentAllPath = "../../src/renderer/src/editor/AskAgentAll.tsx";
+const {
+  AskAgentAllButton,
+  useAskAll,
+}: {
+  AskAgentAllButton: ComponentType<{
+    editor: Editor;
+    mindId: string;
+    ask: { agent: AgentPairing; count: number };
+    primary: boolean;
+    disabled: boolean;
+    onAsked(): void;
+  }>;
+  useAskAll(
+    editor: Editor,
+    mindId: string,
+    editable: boolean,
+    least?: number,
+  ): { agent: AgentPairing; count: number } | null;
+} = await import(askAgentAllPath);
 
 installErrorLog();
 
@@ -270,8 +300,11 @@ beforeEach(async () => {
     };
   });
   bridge.createMind.mockClear();
-  bridge.listNoteAgents.mockResolvedValue([claude]);
-  bridge.listAgentsToAsk.mockResolvedValue([claude]);
+  bridge.askAgent.mockReset().mockResolvedValue({ kind: "opened" });
+  bridge.handedFileOf.mockReset().mockResolvedValue(null);
+  bridge.ownAiRunsHere.mockReset().mockResolvedValue(["claude-code"]);
+  bridge.listNoteAgents.mockReset().mockResolvedValue([claude]);
+  bridge.listAgentsToAsk.mockReset().mockResolvedValue([claude]);
   logError.mockReset();
   useNotices.setState({ errors: [], confirmation: null });
   useCardFollowUps.setState({ byKey: {} });
@@ -745,4 +778,395 @@ describe("Length and host-bound refusals show plain words once and never log win
     expect(useNotices.getState().errors).toHaveLength(1);
     expect(logError).not.toHaveBeenCalled();
   });
+
+  // protects=errorLog only skips direct, causeless User-facing refusals at the 20,000 User limit and still logs internal max=200 checks, wrapped renderer errors, and refusals carrying a cause (#822); fails_when=any real failure is dropped from the error log
+  test("errorLog still logs internal max=200 refusals, renderer-wrapped refusals, and refusals with a cause", () => {
+    const report = (error: unknown) => useAppStore.getState().reportError(error);
+
+    report(ipcWrap(new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: 200 } })));
+    expect(logError).toHaveBeenCalledTimes(1);
+
+    const ipcRefusal = ipcWrap(
+      new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: 20_000 } }),
+    );
+    report(new Error(`Wrapped in renderer: ${ipcRefusal.message}`));
+    expect(logError).toHaveBeenCalledTimes(2);
+
+    report(
+      new InvalidInputError(
+        { key: "error.noteAsk.tooLong", values: { max: 20_000 } },
+        { cause: new Error("SQLITE_CORRUPT") },
+      ),
+    );
+    expect(logError).toHaveBeenCalledTimes(3);
+
+    const ipcWithCause = Object.assign(
+      ipcWrap(new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: 20_000 } })),
+      { cause: new Error("SQLITE_CORRUPT") },
+    );
+    report(ipcWithCause);
+    expect(logError).toHaveBeenCalledTimes(4);
+  });
+
+  // protects=sendCardFollowUp formats the 20,000 limit with the comma in both English and Chinese (#822); fails_when=the inline card message prints unformatted 20000
+  test("sendCardFollowUp formats 20,000 with comma in English and Chinese", async () => {
+    const over = "a".repeat(20_001);
+    setLanguage("en");
+    expect(
+      await sendCardFollowUp({
+        mindId: "mind-1",
+        card: { id: "card-en", ids: ["prop-1"], request: "req-1" },
+        summary: "Summary",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        typed: over,
+        t: tEn,
+      }),
+    ).toBe(false);
+    expect(useCardFollowUps.getState().byKey["mind-1:card-en"]?.problem).toContain("20,000");
+    expect(useCardFollowUps.getState().byKey["mind-1:card-en"]?.problem).not.toContain("20000");
+
+    setLanguage("zh-CN");
+    const tZh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("zh-CN", key, params);
+    expect(
+      await sendCardFollowUp({
+        mindId: "mind-1",
+        card: { id: "card-zh", ids: ["prop-1"], request: "req-1" },
+        summary: "摘要",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        typed: over,
+        t: tZh,
+      }),
+    ).toBe(false);
+    expect(useCardFollowUps.getState().byKey["mind-1:card-zh"]?.problem).toContain("20,000");
+    expect(useCardFollowUps.getState().byKey["mind-1:card-zh"]?.problem).not.toContain("20000");
+  });
+});
+
+describe("Fix all button count matches the path taken on a 132-sentence Note (#822)", () => {
+  function editorWithFlaggedSentences(count: number): Editor {
+    const content = {
+      type: "doc",
+      content: Array.from({ length: count }, (_, idx) => {
+        const sentence = `Flagged sentence ${idx + 1} with a revenue discrepancy.`;
+        return {
+          type: "paragraph",
+          attrs: { id: `p-${idx + 1}` },
+          content: [
+            {
+              type: "text",
+              text: sentence,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    id: `chk-${idx + 1}`,
+                    request: `req-${idx + 1}`,
+                    action: "check-against-documents",
+                    state: "contradicted",
+                    reason: null,
+                    detail: null,
+                    text: sentence,
+                    evidence: null,
+                    says: "Source differs.",
+                    calculation: null,
+                    scope: { folderId: null, widened: false },
+                    versions: [],
+                    excluded: [],
+                    checkedAt: "2026-12-15T00:00:00.000Z",
+                  },
+                },
+              ],
+            },
+          ],
+        };
+      }),
+    };
+    return new Editor({
+      extensions: [...noteExtensions(), ClaimChecks],
+      content,
+    });
+  }
+
+  // protects=Fix all button count equals the sentences actually sent: 132 on the Note conversation path, 30 when handed off by link or for a handed-over file (#822); fails_when=the button displays 132 while sending 30
+  test("button count equals arriving sentences on Note conversation (132), link hand-off (30), and handed-over file (30)", async () => {
+    const editor = editorWithFlaggedSentences(132);
+    const Harness = ({ mindId }: { mindId: string }) => {
+      const ask = useAskAll(editor, mindId, true);
+      if (!ask) return null;
+      return createElement(AskAgentAllButton, {
+        editor,
+        mindId,
+        ask,
+        primary: true,
+        disabled: false,
+        onAsked: () => undefined,
+      });
+    };
+
+    // 1. Note conversation path: button says 132, sends 132 into askInNote.
+    const convMount = await mount(createElement(Harness, { mindId: "mind-1" }));
+    try {
+      const btn = convMount.container.querySelector('[data-testid="badge-ask-agent-all"]');
+      expect(btn?.textContent).toContain("132");
+      await act(async () => {
+        (btn as HTMLElement).click();
+      });
+      expect(bridge.askInNote).toHaveBeenCalledTimes(1);
+      expect(bridge.asked[0]?.fix?.sentences).toHaveLength(132);
+      expect(bridge.askAgent).not.toHaveBeenCalled();
+    } finally {
+      await convMount.unmount();
+    }
+
+    // 2. Link-only path (no Note conversation agent): button says 30, hands 30 to askAgent.
+    bridge.askInNote.mockClear();
+    bridge.asked = [];
+    bridge.askAgent.mockClear();
+    bridge.listNoteAgents.mockResolvedValue([]);
+    bridge.listAgentsToAsk.mockResolvedValue([claude]);
+    await preloadAgentsToAsk("mind-link");
+    const linkMount = await mount(createElement(Harness, { mindId: "mind-link" }));
+    try {
+      const btn = linkMount.container.querySelector('[data-testid="badge-ask-agent-all"]');
+      expect(btn?.textContent).toContain("30");
+      expect(btn?.textContent).not.toContain("132");
+      await act(async () => {
+        (btn as HTMLElement).click();
+      });
+      expect(bridge.askInNote).not.toHaveBeenCalled();
+      expect(bridge.askAgent).toHaveBeenCalledTimes(1);
+      const sentArg = (
+        bridge.askAgent.mock.calls[0] as unknown as [
+          { ask: { kind: string; sentences: unknown[] } },
+        ]
+      )[0];
+      expect(sentArg.ask.kind).toBe("fix");
+      expect(sentArg.ask.sentences).toHaveLength(30);
+    } finally {
+      await linkMount.unmount();
+    }
+
+    // 3. Handed-over file path: button says 30, hands 30 to askAgent even with a Note agent present.
+    bridge.askInNote.mockClear();
+    bridge.asked = [];
+    bridge.askAgent.mockClear();
+    bridge.listNoteAgents.mockResolvedValue([claude]);
+    bridge.listAgentsToAsk.mockResolvedValue([claude]);
+    bridge.handedFileOf.mockResolvedValue({
+      file: { documentId: "doc-1", name: "Draft.docx" },
+      versions: [],
+    });
+    await preloadAgentsToAsk("mind-handed");
+    const ydoc = new Y.Doc();
+    writeVerification(ydoc.getMap(MIND_SETTINGS_FIELD), {
+      documentId: "doc-1",
+      documentName: "Draft.docx",
+      pages: {},
+      claims: null,
+      comments: false,
+    });
+    const HandedHarness = () => {
+      useHandedFile("mind-handed", ydoc);
+      const ask = useAskAll(editor, "mind-handed", true);
+      if (!ask) return null;
+      return createElement(AskAgentAllButton, {
+        editor,
+        mindId: "mind-handed",
+        ask,
+        primary: true,
+        disabled: false,
+        onAsked: () => undefined,
+      });
+    };
+    const handedMount = await mount(createElement(HandedHarness));
+    try {
+      const btn = handedMount.container.querySelector('[data-testid="badge-ask-agent-all"]');
+      expect(btn?.textContent).toContain("30");
+      expect(btn?.textContent).not.toContain("132");
+      await act(async () => {
+        (btn as HTMLElement).click();
+      });
+      expect(bridge.askInNote).not.toHaveBeenCalled();
+      expect(bridge.askAgent).toHaveBeenCalledTimes(1);
+      const sentArg = (
+        bridge.askAgent.mock.calls[0] as unknown as [
+          { ask: { kind: string; sentences: unknown[] } },
+        ]
+      )[0];
+      expect(sentArg.ask.kind).toBe("fix");
+      expect(sentArg.ask.sentences).toHaveLength(30);
+    } finally {
+      await handedMount.unmount();
+      ydoc.destroy();
+      editor.destroy();
+    }
+  });
+});
+
+describe("Selection over 20,000 characters is never sliced across all five entry points (#822)", () => {
+  function editorWithSelection(selectedText: string): Editor {
+    const schema = getSchema(noteExtensions());
+    const doc = schema.node("doc", null, [
+      schema.node("paragraph", { id: "p-1" }, [schema.text(selectedText)]),
+    ]);
+    let state = EditorState.create({
+      doc,
+      selection: TextSelection.create(doc, 1, 1 + selectedText.length),
+    });
+    const editor = {
+      get state() {
+        return state;
+      },
+      isDestroyed: false,
+      isEditable: true,
+      on: vi.fn(),
+      off: vi.fn(),
+      view: {
+        dispatch(tr: import("@tiptap/pm/state").Transaction) {
+          state = state.apply(tr);
+        },
+      },
+    } as unknown as Editor;
+    return editor;
+  }
+
+  // protects=Note's box allows 20,000-character selection whole, refuses 20,001 inline with selectionTooLong without slicing, and never splits an emoji at the boundary (#822); fails_when=selectedForRequest slices at 20,000 or NoteAskInput lets 20,001 send
+  test("Note's box: 20,000 sent whole, 20,001 refused inline without slicing, emoji at boundary never split", async () => {
+    const exact = `${"s".repeat(19_998)}😀`;
+    expect(exact.length).toBe(20_000);
+    const exactEditor = editorWithSelection(exact);
+    const exactSel = selectedForRequest(exactEditor.state);
+    expect(exactSel?.quote).toBe(exact);
+
+    const over = `${"s".repeat(19_999)}😀`;
+    expect(over.length).toBe(20_001);
+    const overEditor = editorWithSelection(over);
+    const overSel = selectedForRequest(overEditor.state);
+    expect(overSel?.quote).toBe(over);
+    expect(overSel?.quote.endsWith("\uD83D")).toBe(false);
+
+    const onSend = vi.fn();
+    const Harness = ({ quote }: { quote: string }) => {
+      const carry = useRef(null);
+      return createElement(NoteAskInput, {
+        mindId: "mind-1",
+        conversationId: null,
+        noteTitle: "Note",
+        workingMindId: null,
+        workingNoteTitle: "",
+        onOpenWorkingNote: () => undefined,
+        words: "Check this",
+        onWords: () => undefined,
+        quote,
+        onWholeNote: () => undefined,
+        working: false,
+        canStop: false,
+        onSend,
+        onStop: () => undefined,
+        onKeyDown: () => undefined,
+        carry,
+      });
+    };
+
+    const okMount = await mount(createElement(Harness, { quote: exact }));
+    try {
+      expect(okMount.container.querySelector('[data-testid="note-ask-too-long"]')).toBeNull();
+      const sendBtn = okMount.container.querySelector(
+        '[data-testid="note-ask-send"]',
+      ) as HTMLButtonElement | null;
+      expect(sendBtn?.disabled).toBe(false);
+    } finally {
+      await okMount.unmount();
+    }
+
+    const badMount = await mount(createElement(Harness, { quote: over }));
+    try {
+      const alert = badMount.container.querySelector('[data-testid="note-ask-too-long"]');
+      expect(alert?.textContent).toContain(translate("en", "error.agent.selectionTooLong"));
+      const sendBtn = badMount.container.querySelector(
+        '[data-testid="note-ask-send"]',
+      ) as HTMLButtonElement | null;
+      expect(sendBtn?.disabled).toBe(true);
+      expect(overEditor.state.selection.from).toBe(1);
+      expect(overEditor.state.selection.to).toBe(1 + over.length);
+    } finally {
+      await badMount.unmount();
+    }
+  });
+
+  // protects=Explain, Improve, Shorten, and Translate send 20,000-character selections whole, refuse 20,001 and emoji-straddling selections without sending or slicing, show selectionTooLong, and keep the selection selected (#822); fails_when=any entry point slices, sends 20,001, collapses the selection, or logs uncaught
+  test.each([
+    ["explain", (ed: Editor, _ydoc: Y.Doc) => explainSelection(ed, "mind-1")],
+    ["improve", (ed: Editor, ydoc: Y.Doc) => requestEdit(ed, "mind-1", ydoc, "improve")],
+    ["shorten", (ed: Editor, ydoc: Y.Doc) => requestEdit(ed, "mind-1", ydoc, "shorten")],
+    [
+      "translate",
+      (ed: Editor, ydoc: Y.Doc) => requestEdit(ed, "mind-1", ydoc, "translate", "French"),
+    ],
+  ] as const)(
+    "%s: 20,000 sent whole, 20,001 and emoji boundary refused with selection kept",
+    async (_name, run) => {
+      useAppStore.setState({
+        chatReadiness: {
+          ready: false,
+          reason: "no-provider",
+          ownAi: { connected: 1, readable: 1 },
+        } as never,
+      });
+      const ydoc = new Y.Doc();
+      try {
+        const exact = `${"w".repeat(19_998)}😀`;
+        expect(exact.length).toBe(20_000);
+        const exactEditor = editorWithSelection(exact);
+        await run(exactEditor, ydoc);
+        expect(bridge.askInNote).toHaveBeenCalledTimes(1);
+        expect(bridge.asked[0]?.quote).toBe(exact);
+
+        bridge.askInNote.mockClear();
+        bridge.asked = [];
+        bridge.askAgent.mockClear();
+        useNoteAsks.setState({
+          byConversation: {},
+          pendingByPairing: {},
+          endedByTurn: {},
+          lastByMind: {},
+        });
+        useNotices.setState({ errors: [], confirmation: null });
+        logError.mockReset();
+
+        const overPlain = "w".repeat(20_001);
+        const overEditor = editorWithSelection(overPlain);
+        await run(overEditor, ydoc);
+        expect(bridge.askInNote).not.toHaveBeenCalled();
+        expect(bridge.askAgent).not.toHaveBeenCalled();
+        expect(useNotices.getState().errors[0]?.wording?.key).toBe("error.agent.selectionTooLong");
+        expect(overEditor.state.selection.from).toBe(1);
+        expect(overEditor.state.selection.to).toBe(1 + overPlain.length);
+        expect(logError).not.toHaveBeenCalled();
+
+        useNoteAsks.setState({
+          byConversation: {},
+          pendingByPairing: {},
+          endedByTurn: {},
+          lastByMind: {},
+        });
+        useNotices.setState({ errors: [], confirmation: null });
+        const overEmoji = `${"w".repeat(19_999)}😀`;
+        expect(overEmoji.length).toBe(20_001);
+        const emojiEditor = editorWithSelection(overEmoji);
+        await run(emojiEditor, ydoc);
+        expect(bridge.askInNote).not.toHaveBeenCalled();
+        expect(bridge.askAgent).not.toHaveBeenCalled();
+        expect(useNotices.getState().errors[0]?.wording?.key).toBe("error.agent.selectionTooLong");
+        expect(emojiEditor.state.selection.from).toBe(1);
+        expect(emojiEditor.state.selection.to).toBe(1 + overEmoji.length);
+        expect(logError).not.toHaveBeenCalled();
+      } finally {
+        ydoc.destroy();
+      }
+    },
+  );
 });

@@ -4,10 +4,18 @@ import type { AgentPairing, AskedSentence, NoteComposedRequest, NoteFixRequest }
 import { InvalidInputError, isRecord } from "../errors";
 import type { Language } from "../language";
 import type { Database } from "../storage";
+import type { AgentNoteFolderParts } from "./access";
 import { formatAcpFirstPrompt } from "./acpFirstPrompt";
+import { isSealedCheckClient } from "./clients";
+import {
+  type ConversationFilesTurnHooks,
+  conversationInstructions,
+  conversationPrompt,
+} from "./conversationFilesReply";
 import { requestBytesFor } from "./hostResultLimits";
 import { formatFixRequest, parseFixRequest, syncFixRequestInDb } from "./noteAskFix";
-import { instructionsOf, promptOf } from "./noteRequestPrompt";
+import { type OwnAiLiveMeeting, withMeetingTemplate } from "./noteRequestPrompt";
+import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
 
 export type { NoteComposedRequest };
 
@@ -118,45 +126,42 @@ export function parseComposedRequest(
   }
 }
 
+const parseSelectionQuote = (value: unknown, max: number): string => {
+  if (typeof value !== "string") throw new InvalidInputError({ key: "error.agent.askRequest" });
+  const trimmed = value.trim();
+  if (trimmed.length > max) throw new InvalidInputError({ key: "error.agent.selectionTooLong" });
+  return trimmed;
+};
+
+export interface HostRequestContext {
+  readonly isMeetingNotes?: boolean;
+  readonly meetingTemplate?: OwnAiLiveMeeting["template"];
+  readonly conversationId?: string;
+}
+
 /**
- * Ensures the request fits inside what the connected AI program takes whole (`requestBytesFor`),
- * refusing before sending with plain words rather than cutting the request (#822).
+ * Ensures the full outgoing request (including folder, scope, meeting, and conversation-files
+ * parts) fits inside what the connected AI program takes whole (`requestBytesFor`), refusing
+ * before sending with plain words rather than cutting (#822).
  */
 export function assertFitsHostRequest(params: {
   client: string | null | undefined;
   agentName: string;
-  mindId: string;
-  noteTitle: string;
-  request: string;
-  quote: string;
-  caret: string;
-  languageName: string | null;
+  instructions: string;
+  prompts: readonly string[];
   fixAll?: boolean;
 }): void {
   const most = requestBytesFor(params.client);
   if (most === undefined) return;
-  const instructions = instructionsOf(params.languageName);
-  const prompt = promptOf(
-    params.noteTitle,
-    params.mindId,
-    params.request,
-    params.quote,
-    params.caret,
-    null,
-    params.languageName,
-    false,
-    null,
-    false,
-    false,
-  );
-  const bytes = utf8.encode(formatAcpFirstPrompt(instructions, prompt)).length;
-  if (bytes >= most) {
-    throw new InvalidInputError({
-      key: params.fixAll
-        ? "error.noteAsk.fixAllTooMuchForProgram"
-        : "error.noteAsk.tooMuchForProgram",
-      values: { agent: params.agentName },
-    });
+  for (const prompt of params.prompts) {
+    if (utf8.encode(formatAcpFirstPrompt(params.instructions, prompt)).length >= most) {
+      throw new InvalidInputError({
+        key: params.fixAll
+          ? "error.noteAsk.fixAllTooMuchForProgram"
+          : "error.noteAsk.tooMuchForProgram",
+        values: { agent: params.agentName },
+      });
+    }
   }
 }
 
@@ -171,6 +176,17 @@ export function createNoteRequestSizing(deps: {
   titleOf(mindId: string): string;
   language?(): string | null;
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
+  conversationFiles?: ConversationFilesTurnHooks;
+  noteSearchScope?: NoteSearchScopeReader;
+  noteFolderParts?(
+    pairingId: string,
+    mindId: string,
+    startedVersion?: string | null,
+    deliveryVerified?: boolean,
+  ): AgentNoteFolderParts | null;
+  liveMeeting?(mindId: string, withTranscript?: boolean): OwnAiLiveMeeting | null;
+  checksWritten?(): boolean;
+  noteEmpty?(mindId: string): boolean;
   words(value: unknown, max: number): string;
   maxWords: number;
   maxQuote: number;
@@ -182,16 +198,51 @@ export function createNoteRequestSizing(deps: {
     quoteText: string,
     caretText: string,
     fixAll = false,
+    ctx?: HostRequestContext,
   ): void => {
+    const client = deps.agentClient?.(pairing.id) ?? pairing.client;
+    if (requestBytesFor(client) === undefined) return;
+    const languageName = deps.language?.() ?? null;
+    const files = deps.conversationFiles;
+    const libraryDir =
+      files && ctx?.conversationId
+        ? (files.libraryDir(ctx.conversationId) ?? undefined)
+        : undefined;
+    const filesOpts = files && libraryDir ? { libraryDir } : undefined;
+    const instructions = conversationInstructions(languageName, files, filesOpts);
+    const meeting = withMeetingTemplate(
+      deps.liveMeeting?.(targetMindId, ctx?.isMeetingNotes ?? false) ?? null,
+      ctx?.meetingTemplate,
+    );
+    const checkAsItLands = deps.checksWritten?.() ?? false;
+    const empty = deps.noteEmpty?.(targetMindId) ?? false;
+    const sealed = isSealedCheckClient(client);
+    const noteTitle = deps.titleOf(targetMindId);
+    const prompts = ([true, false] as const).map((verified) => {
+      const s = resolvePromptScope(deps, pairing.id, targetMindId, {}, verified, !files);
+      return conversationPrompt(
+        files,
+        noteTitle,
+        targetMindId,
+        text,
+        quoteText,
+        caretText,
+        meeting,
+        languageName,
+        checkAsItLands,
+        s.folderParts,
+        empty,
+        sealed,
+        undefined,
+        s.searchScope,
+        filesOpts,
+      );
+    });
     assertFitsHostRequest({
-      client: deps.agentClient?.(pairing.id) ?? pairing.client,
+      client,
       agentName: deps.agentName(pairing.id),
-      mindId: targetMindId,
-      noteTitle: deps.titleOf(targetMindId),
-      request: text,
-      quote: quoteText,
-      caret: caretText,
-      languageName: deps.language?.() ?? null,
+      instructions,
+      prompts,
       fixAll,
     });
   };
@@ -200,12 +251,13 @@ export function createNoteRequestSizing(deps: {
     pairing: BoundPairing,
     targetMindId: string,
     fix: NoteFixRequest,
+    ctx?: HostRequestContext,
   ): string => {
     const formatted = formatFixRequest(
       fix,
       (each) => deps.allowFixQuote?.(pairing.id, targetMindId, each) === true,
     );
-    checkHostBound(pairing, targetMindId, formatted, "", "", fix.sentences.length > 1);
+    checkHostBound(pairing, targetMindId, formatted, "", "", fix.sentences.length > 1, ctx);
     return formatted;
   };
 
@@ -216,6 +268,7 @@ export function createNoteRequestSizing(deps: {
     pairing: BoundPairing,
     targetMindId: string,
     onlyWaiting = false,
+    ctx?: HostRequestContext,
   ): string =>
     fix
       ? syncFixRequestInDb(
@@ -223,7 +276,7 @@ export function createNoteRequestSizing(deps: {
           deps.now,
           id,
           currentWords,
-          fixWordsFor(pairing, targetMindId, fix),
+          fixWordsFor(pairing, targetMindId, fix, ctx),
           onlyWaiting,
         )
       : currentWords;
@@ -251,15 +304,16 @@ export function createNoteRequestSizing(deps: {
         ? composedInput.quote
         : input.quote === undefined
           ? ""
-          : deps.words(input.quote, deps.maxQuote);
+          : parseSelectionQuote(input.quote, deps.maxQuote);
     const requestFor = (
       pairing: BoundPairing,
       targetMindId: string,
       quoteText: string,
       caretText: string,
+      ctx?: HostRequestContext,
     ): string => {
-      if (fixInput) return fixWordsFor(pairing, targetMindId, fixInput);
-      checkHostBound(pairing, targetMindId, request, quoteText, caretText);
+      if (fixInput) return fixWordsFor(pairing, targetMindId, fixInput, ctx);
+      checkHostBound(pairing, targetMindId, request, quoteText, caretText, false, ctx);
       return request;
     };
     return { fixInput, request, quote, requestFor };

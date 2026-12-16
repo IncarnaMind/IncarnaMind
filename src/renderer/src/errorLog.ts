@@ -1,7 +1,8 @@
 import type { RendererErrorReport } from "../../shared/bridge";
+import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import type { PanelName } from "../../shared/panels";
 import { files } from "./core";
-import { useNotices } from "./notices";
+import { type ErrorNotice, useNotices } from "./notices";
 
 /** Chromium's notice that layout took two passes: harmless, and frequent. */
 const RESIZE_OBSERVER_NOTICE = /^ResizeObserver loop/;
@@ -34,12 +35,19 @@ export const logPanelFailure = (panel: PanelName, reason: unknown, componentStac
   report("error", reason, { panel, componentStack });
 
 /** Expected User-input refusals: shown where they happened, never logged as uncaught window errors (#822). */
-const USER_REFUSAL_KEYS: ReadonlySet<string> = new Set([
-  "error.noteAsk.tooLong",
+const PROGRAM_OR_SELECTION_REFUSAL_KEYS: ReadonlySet<string> = new Set([
   "error.noteAsk.tooMuchForProgram",
   "error.noteAsk.fixAllTooMuchForProgram",
   "error.agent.selectionTooLong",
 ]);
+
+function isExpectedUserRefusal(notice: ErrorNotice): boolean {
+  if (!notice.directInvalidInput || !notice.wording) return false;
+  if (notice.wording.key === "error.noteAsk.tooLong") {
+    return notice.wording.values?.max === MAX_NOTE_ASK_CHARS;
+  }
+  return PROGRAM_OR_SELECTION_REFUSAL_KEYS.has(notice.wording.key);
+}
 
 /**
  * Sends errors nothing in the window caught to the log in the data folder.
@@ -52,7 +60,7 @@ export function installErrorLog(): void {
   useNotices.subscribe((state, before) => {
     for (const notice of state.errors) {
       if (before.errors.includes(notice)) continue;
-      if (notice.wording && USER_REFUSAL_KEYS.has(notice.wording.key)) continue;
+      if (isExpectedUserRefusal(notice)) continue;
       report("error", new Error(notice.log));
     }
   });

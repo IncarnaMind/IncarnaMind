@@ -198,6 +198,21 @@ export function gateFixQuotes(
   });
 }
 
+export type FixAllPath = "conversation" | "link";
+
+/** Decides whether Fix all runs in the Note's conversation or by link; shared by count and send (#822). */
+export const fixAllPath = (noteAskShown: boolean, handedFile: boolean): FixAllPath =>
+  noteAskShown && !handedFile ? "conversation" : "link";
+
+/** The sentence limit Fix all sends on `path`: uncapped in a Note conversation, `MAX_ASKED_SENTENCES` by link (#822). */
+export const fixAllLimit = (path: FixAllPath): number | null =>
+  path === "conversation" ? null : MAX_ASKED_SENTENCES;
+
+const fixAllSentencesFor = <T>(sentences: readonly T[], path: FixAllPath): T[] => {
+  const limit = fixAllLimit(path);
+  return limit === null ? [...sentences] : sentences.slice(0, limit);
+};
+
 /** Asks the User's own AI to fix `sentences` of the Note shown in `state`. Whether it went. */
 export function askToFix(
   agent: AgentPairing,
@@ -206,11 +221,11 @@ export function askToFix(
   sentences: AskedSentence[],
 ): Promise<boolean> {
   // A Note that checks a handed-over file is fixed in that file, which only its own request names.
-  const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
-  const target = inNote ? (backgroundAgentNow(mindId) ?? agent) : agent;
+  const path = fixAllPath(noteAskShownNow(mindId), checksHandedFile(mindId));
+  const target = path === "conversation" ? (backgroundAgentNow(mindId) ?? agent) : agent;
   const gated = gateFixQuotes(mindId, state, sentences, target);
-  if (!inNote) {
-    return askAgent(agent, mindId, { kind: "fix", sentences: gated.slice(0, MAX_ASKED_SENTENCES) });
+  if (path === "link") {
+    return askAgent(agent, mindId, { kind: "fix", sentences: fixAllSentencesFor(gated, "link") });
   }
   const language = mindTextLanguageOf(state);
   const asked: NoteAsked = {
@@ -235,7 +250,7 @@ export function askToFix(
   return sendInNote(mindId, asked, () =>
     askAgent(agent, mindId, {
       kind: "fix",
-      sentences: gateFixQuotes(mindId, state, sentences, agent).slice(0, MAX_ASKED_SENTENCES),
+      sentences: fixAllSentencesFor(gateFixQuotes(mindId, state, sentences, agent), "link"),
     }),
   );
 }

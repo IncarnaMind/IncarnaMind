@@ -183,7 +183,9 @@ export async function sendCardFollowUp(params: {
       agent,
       words: trimmed,
       phase: "failed",
-      problem: t("error.noteAsk.tooLong", { max: MAX_NOTE_ASK_CHARS }),
+      problem: t("error.noteAsk.tooLong", {
+        max: new Intl.NumberFormat(languageNow()).format(MAX_NOTE_ASK_CHARS),
+      }),
     });
     return false;
   }

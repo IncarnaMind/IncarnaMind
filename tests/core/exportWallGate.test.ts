@@ -2441,8 +2441,8 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
     await client.settled();
 
     const { pairing } = await fx.core.connectAgent({
-      name: "Antigravity",
-      client: "antigravity",
+      name: "Claude Code",
+      client: "claude-code",
       folderIds: [openFolder.id],
       propose: true,
     });
@@ -2725,8 +2725,8 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
     }
   });
 
-  // protects=when a carried fix request grows past MAX_WORDS on reformatting during handOn (for example after unwalled quotes are re-included), handOn settles the carried turn to unsent and still runs subsequent held turns instead of stranding carried rows in waiting (#4059); fails_when=handOn throws and leaves carried rows stuck in waiting.
-  test("settles carried fix requests to unsent and advances nextHeld when reformatting exceeds MAX_WORDS", async () => {
+  // protects=when a carried fix request grows past the program's host request bound on reformatting during handOn (for example after unwalled quotes are re-included), handOn settles the carried turn to unsent and still runs subsequent held turns instead of stranding carried rows in waiting (#4059, #822); fails_when=handOn throws and leaves carried rows stuck in waiting.
+  test("settles carried fix requests to unsent and advances nextHeld when reformatting exceeds the program's bound", async () => {
     const prompts: string[] = [];
     const firstRun = Promise.withResolvers<void>();
     const runnerReady = Promise.withResolvers<void>();
@@ -2774,7 +2774,7 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
       documentIds: [fx.openDoc.id],
       folderId: openFolder.id,
     });
-    // Start with longDoc behind the wall so quotes are stripped at askInNote time (<= 4000 chars).
+    // Start with longDoc behind the wall so quotes are stripped at askInNote time (fits Antigravity's 160,000-byte bound).
     await fx.core.assignDocumentGroup(longDoc.id, vault.id);
 
     const sentences = Array.from({ length: 8 }, (_, idx) => ({
@@ -2817,7 +2817,7 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
     if (started.kind !== "started") return;
     await runnerReady.promise;
 
-    // Hold the fix request while longDoc is walled (fits MAX_WORDS without quotes), then click Send now
+    // Hold the fix request while longDoc is walled (fits Antigravity's host bound without quotes), then click Send now
     // without a meanwhile listener so it waits in `sent` to be carried by handOn().
     const carriedFix = await fx.core.askInNote({
       mindId: fx.mind.id,

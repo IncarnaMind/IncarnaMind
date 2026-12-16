@@ -47,7 +47,7 @@ import { languageNow, translateNow } from "./i18n";
 import type { Words } from "./lineNames";
 import { modelInUseOf } from "./modelInUse";
 import { shownModelNow } from "./modelNames";
-import { selectionEditRequest } from "./noteAskSelection";
+import { refuseLongSelection, selectionEditRequest } from "./noteAskSelection";
 import { askFromSelection, focusNoteAsk, noteAskShownNow } from "./ownAiInNote";
 import { ownAiNotReady, ownAiOnlyNow } from "./ownAiPanel";
 import { useAppStore } from "./store";
@@ -241,6 +241,7 @@ async function handOver(
 ): Promise<boolean> {
   const selection = selectionForEdit(editor.state, range);
   if (!selection || editor.isDestroyed) return false;
+  if (refuseLongSelection(selection.text, useAppStore.getState().reportError, true)) return false;
   set("problems", mindId, null);
   closeSelection(editor, selection.range);
   const asked = await handSelectionToOwnAi(

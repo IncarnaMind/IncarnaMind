@@ -10,12 +10,14 @@ import { describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
+import { formatAcpFirstPrompt } from "../../src/core/agents/acpFirstPrompt";
 import type { AskedSentence, NoteTurnEvent } from "../../src/core/api";
 import { InvalidInputError } from "../../src/core/errors";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, writeSourceFile } from "../helpers/documents";
 
-function instantRunner(prompts: string[]): OwnAiRunner {
+function instantRunner(prompts: string[], fullBytes?: number[]): OwnAiRunner {
   return {
     installed: async () => true,
     status: async () => ({ kind: "ready" }),
@@ -23,6 +25,12 @@ function instantRunner(prompts: string[]): OwnAiRunner {
     purge: async () => true,
     async run(request) {
       prompts.push(request.prompt);
+      if (fullBytes) {
+        fullBytes.push(
+          new TextEncoder().encode(formatAcpFirstPrompt(request.instructions, request.prompt))
+            .length,
+        );
+      }
       request.started?.();
       return { kind: "finished", reply: "Done." };
     },
@@ -32,8 +40,9 @@ function instantRunner(prompts: string[]): OwnAiRunner {
 async function setupCore(client: "claude-code" | "antigravity" = "claude-code") {
   const dataDir = await createTempDataFolder();
   const prompts: string[] = [];
+  const fullBytes: number[] = [];
   const core = startCore(dataDir, {
-    ownAi: instantRunner(prompts),
+    ownAi: instantRunner(prompts, fullBytes),
     agents: {
       socketPath: agentSocketPath(dataDir),
       launcher: { command: process.execPath, args: [] },
@@ -51,7 +60,7 @@ async function setupCore(client: "claude-code" | "antigravity" = "claude-code") 
   });
   await core.allowDataFlow("agents", `agent:${pairing.id}`);
   await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
-  return { core, pairing, mind, prompts };
+  return { core, dataDir, folder, pairing, mind, prompts, fullBytes };
 }
 
 async function askAndLand(core: Core, input: Parameters<Core["askInNote"]>[0]) {
@@ -264,12 +273,13 @@ describe("Note conversation request length limits (#822)", () => {
     }
   });
 
-  // protects=User-typed Note requests accept 20,000 characters whole and refuse 20,001 with error.noteAsk.tooLong (#822); fails_when=20,000 is refused or 20,001 is accepted
-  it("accepts 20,000 typed characters whole and refuses 20,001", async () => {
+  // protects=User-typed Note requests pin the literal 20,000-character limit (20,000 sent whole, 20,001 refused with error.noteAsk.tooLong max=20000) and selection quotes refuse 20,001 with error.agent.selectionTooLong (#822); fails_when=the limit reverts to 4,000, 20,000 is refused, or 20,001 is accepted
+  it("pins literal 20,000 limit: accepts 20,000 typed characters whole and refuses 20,001", async () => {
+    expect(MAX_NOTE_ASK_CHARS).toBe(20_000);
     const { core, mind, pairing, prompts } = await setupCore("claude-code");
     try {
-      const exact = `HEAD-${"a".repeat(MAX_NOTE_ASK_CHARS - 9)}-END`;
-      expect(exact.length).toBe(MAX_NOTE_ASK_CHARS);
+      const exact = `HEAD-${"a".repeat(19_991)}-END`;
+      expect(exact.length).toBe(20_000);
       await askAndLand(core, {
         mindId: mind.id,
         pairingId: pairing.id,
@@ -282,7 +292,7 @@ describe("Note conversation request length limits (#822)", () => {
         await core.askInNote({
           mindId: mind.id,
           pairingId: pairing.id,
-          words: "a".repeat(MAX_NOTE_ASK_CHARS + 1),
+          words: "a".repeat(20_001),
         });
       } catch (error) {
         caught = error;
@@ -290,7 +300,23 @@ describe("Note conversation request length limits (#822)", () => {
       expect(caught).toBeInstanceOf(InvalidInputError);
       expect((caught as InvalidInputError).wording).toEqual({
         key: "error.noteAsk.tooLong",
-        values: { max: MAX_NOTE_ASK_CHARS },
+        values: { max: 20_000 },
+      });
+
+      let quoteErr: unknown;
+      try {
+        await core.askInNote({
+          mindId: mind.id,
+          pairingId: pairing.id,
+          words: "Explain this.",
+          quote: "q".repeat(20_001),
+        });
+      } catch (error) {
+        quoteErr = error;
+      }
+      expect(quoteErr).toBeInstanceOf(InvalidInputError);
+      expect((quoteErr as InvalidInputError).wording).toEqual({
+        key: "error.agent.selectionTooLong",
       });
     } finally {
       core.close();
@@ -344,6 +370,74 @@ describe("Note conversation request length limits (#822)", () => {
       });
       expect(prompts).toHaveLength(0);
       expect(await core.noteTurnsForMind(mind.id)).toHaveLength(0);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=host request bound measures the actual prompt sent including Folder parts and Note Search scope so no accepted request crosses Antigravity's 160,000-byte bound (#822); fails_when=folder/scope lines push an accepted request past 160,000 bytes
+  it("measures folder and scope parts against Antigravity's 160,000-byte bound", async () => {
+    const { core, dataDir, folder, pairing, prompts, fullBytes } = await setupCore("antigravity");
+    try {
+      const [doc] = await addAndProcess(core, [
+        await writeSourceFile(
+          dataDir,
+          "Annual Financial Audit Schedule With Long Descriptive Title.txt",
+          "Audited annual consolidated revenue was $125.4 million in FY2025.",
+        ),
+      ]);
+      if (!doc) throw new Error("Expected processed Document");
+      await core.moveToFolder({ documentIds: [doc.id], mindIds: [], folderId: folder.id });
+      const scopedMind = await core.createMind({
+        title: "Scoped Audit Note",
+        folderId: folder.id,
+        scope: { folderIds: [folder.id], tagIds: [], documentIds: [doc.id] },
+      });
+
+      // Measure baseline overhead with a short request first, then build one that would fit
+      // without folder/scope (~159,900 B) yet crosses 160,000 B with them.
+      await askAndLand(core, {
+        mindId: scopedMind.id,
+        pairingId: pairing.id,
+        words: "",
+        composed: { kind: "web-search", sentence: "x", language: "en" },
+      });
+      const baseBytes = fullBytes[0] ?? 0;
+      expect(baseBytes).toBeGreaterThan(0);
+
+      // Exact ceiling: 1 byte under 160,000 must succeed and arrive strictly under 160,000 bytes.
+      const maxFittingLen = 160_000 - baseBytes;
+      await askAndLand(core, {
+        mindId: scopedMind.id,
+        pairingId: pairing.id,
+        words: "",
+        composed: { kind: "web-search", sentence: "x".repeat(maxFittingLen), language: "en" },
+      });
+      expect(fullBytes[1]).toBe(159_999);
+
+      // 1 byte over (would fit bare prompt without folder/scope) must refuse before sending.
+      const beforeCount = prompts.length;
+      let err: unknown;
+      try {
+        await core.askInNote({
+          mindId: scopedMind.id,
+          pairingId: pairing.id,
+          words: "",
+          composed: {
+            kind: "web-search",
+            sentence: "x".repeat(maxFittingLen + 1),
+            language: "en",
+          },
+        });
+      } catch (error) {
+        err = error;
+      }
+      expect(err).toBeInstanceOf(InvalidInputError);
+      expect((err as InvalidInputError).wording).toEqual({
+        key: "error.noteAsk.tooMuchForProgram",
+        values: { agent: "Antigravity" },
+      });
+      expect(prompts).toHaveLength(beforeCount);
     } finally {
       core.close();
     }

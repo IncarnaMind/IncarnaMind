@@ -111,6 +111,28 @@ describe("the chat box's Ask on a Note with its own input", () => {
     expect(update).not.toHaveBeenCalled();
     expect(dismiss).not.toHaveBeenCalled();
   });
+
+  // protects=a question of 20,000 characters goes into the Note's conversation whole, while 20,001 is not sent and keeps the typed text (#822); fails_when=20,000 is blocked or 20,001 is sent or cleared
+  test("sends 20,000 characters and blocks 20,001 while keeping the typed text", async () => {
+    const over = "q".repeat(20_001);
+    box.draft = { text: over, scope: null };
+    await press();
+    expect(send).not.toHaveBeenCalled();
+    expect(link).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(dismiss).not.toHaveBeenCalled();
+
+    const exact = "q".repeat(20_000);
+    box.draft = { text: exact, scope: null };
+    await press();
+    expect(send).toHaveBeenCalledWith(
+      "mind",
+      { words: exact, quote: "", selection: null },
+      expect.any(Function),
+    );
+    expect(update).toHaveBeenCalledWith("mind", { text: "" });
+    expect(dismiss).toHaveBeenCalled();
+  });
 });
 
 describe("the chat box's Ask with no Note input", () => {
