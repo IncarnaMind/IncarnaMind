@@ -26,8 +26,13 @@ export const messages = {
   "noteColumn.discard": "Discard",
   "noteColumn.discarded": "Discarded the message.",
   "noteColumn.discarded.alreadyBack": "That message is already back.",
+  "noteColumn.discarded.couldNotBringBack": "Couldn’t bring that message back: {reason}",
   "noteColumn.discarded.gone":
     "That conversation was deleted, so the message can’t be brought back.",
+  "noteColumn.discarded.tooLong":
+    "That message is longer than the {max}-character limit, so it can’t be brought back.",
+  "noteColumn.discarded.tooMuchForProgram":
+    "That message is too large for {agent} to take in one request, so it can’t be brought back.",
   "noteColumn.done.helper": "Had a helper do part of the work",
   "noteColumn.done.ownTool": "Used one of its own tools",
   "noteColumn.done.toolSearch": "Looked up the tools it needed",

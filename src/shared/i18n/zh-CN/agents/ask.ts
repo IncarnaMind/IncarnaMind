@@ -12,6 +12,8 @@ export const messages = {
   "agents.ask.copied": "已复制，粘贴到{agent}中即可。",
   "agents.ask.copiedDefaultTemplate":
     "已复制，粘贴到{agent}中即可。无法使用所选模板，笔记将按默认格式整理。",
+  "agents.ask.copiedPartialFix":
+    "已复制 {total} 句里的前 {sent} 句。粘贴到{agent}中发送，接受修订或保留原句后，再请求处理其余句子。",
   "agents.ask.deckEdit.currentText": "当前文字：{text}",
   "agents.ask.deckEdit.deck": "演示文稿：{name}（documentId：{id}）",
   "agents.ask.deckEdit.request": "要求：{instruction}",
@@ -75,6 +77,8 @@ export const messages = {
   "agents.ask.opened": "已打开{agent}，请求已填好，在那里发送即可。",
   "agents.ask.openedDefaultTemplate":
     "已打开{agent}，请求已填好。无法使用所选模板，笔记将按默认格式整理。",
+  "agents.ask.openedPartialFix":
+    "已打开{agent}，先填入 {total} 句里的前 {sent} 句。在那里发送，接受修订或保留原句后，再请求处理其余句子。",
   "agents.ask.organize.folder":
     "只整理直接放在文件夹 {folder} 里的文档。如果建议移动，只能移入这些子文件夹：{folders}，或按名称新建的子文件夹（会建在这个文件夹里）。没有合适的就留在原处。",
   "agents.ask.organize.loose": "只整理还没放进文件夹的文档（folderId 为 null）。",

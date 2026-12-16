@@ -14,6 +14,7 @@ import type {
   NoteAnswer,
   NoteChangeApplied,
   NoteCitation,
+  NoteComposedRequest,
   NoteFixRequest,
   NoteHeldEdit,
   NoteMode,
@@ -45,7 +46,7 @@ import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
 import * as missingProgram from "./noteAskMissing";
-import { caretOf, selectedForRequest } from "./noteAskSelection";
+import { caretOf, refuseLongSelection, selectedForRequest } from "./noteAskSelection";
 import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
@@ -77,6 +78,7 @@ import {
   patchDiscardedTurn,
   patchEndedTurn,
   patchHeldTurn,
+  restoreRefusalOf,
   turnApplied,
   unappliedWritingChanges,
 } from "./ownAiTurnApply";
@@ -113,6 +115,8 @@ export interface NoteAsked {
   fixAsk?: true;
   /** Structured fix request gated in the core against the actual pairing's reach and walls (#4059). */
   fix?: NoteFixRequest;
+  /** Structured app-composed request built whole in the core (#822). */
+  composed?: NoteComposedRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
   /** Explicit purpose carried from the control that sent the request (#4267). */
@@ -972,6 +976,7 @@ export async function askInNote(
       ...(asked.caret && !asked.selection && { caret: asked.caret }),
       ...(asked.fixAsk === true && { fixAsk: true }),
       ...(asked.fix !== undefined && { fix: asked.fix }),
+      ...(asked.composed !== undefined && { composed: asked.composed }),
       ...(asked.reviseProposal !== undefined && { reviseProposal: asked.reviseProposal }),
     });
   } catch (error) {
@@ -1186,11 +1191,20 @@ export async function discardUnsentInNote(
   )?.[0];
   try {
     if (!(await discardInNote(conversationId, turn.id))) return;
+    let retriedRestore = false;
     useUndo.getState().push({
       said: (t) => t("noteColumn.discarded"),
       name: (t) => t("undo.name.discardMessage"),
       undo: async () => {
-        const result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+        let result: Awaited<ReturnType<typeof core.restoreDiscardedInNote>>;
+        try {
+          result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+        } catch (error) {
+          const refusal = restoreRefusalOf(error, retriedRestore);
+          retriedRestore = true;
+          throw new UndoRefused(refusal.reason, null, refusal.keep);
+        }
+        retriedRestore = false;
         if (result === "already-restored") {
           readAgain();
           throw new UndoRefused((t) => t("noteColumn.discarded.alreadyBack"), null);
@@ -1203,6 +1217,7 @@ export async function discardUnsentInNote(
         readAgain();
       },
       redo: async () => {
+        retriedRestore = false;
         await discardInNote(conversationId, turn.id);
       },
     });
@@ -1489,6 +1504,7 @@ export async function askFromSelection(
   state: EditorState,
   mindId: string,
   words: string,
+  composed?: NoteComposedRequest,
 ): Promise<"started" | "problem" | "link" | "none" | "busy"> {
   const asks = useNoteAsks.getState();
   const agent = backgroundAgentNow(mindId) ?? missingProgram.missingPairingNow(mindId);
@@ -1508,21 +1524,28 @@ export async function askFromSelection(
   }
   const selected = selectedForRequest(state);
   if (!selected) return "none";
+  if (refuseLongSelection(selected.quote, useAppStore.getState().reportError)) return "problem";
   // The core sends no request about words selected into a run: a run another window began
   // meanwhile makes it "busy", never "sent".
-  const went = await askInNote(
-    mindId,
-    {
-      words,
-      quote: selected.quote,
-      selection: selected.selection,
-    },
-    {
-      ...(agent && cols.seeded[agent.id] && { conversationId: activeId }),
-      ...(agent && { pairingId: agent.id }),
-    },
-  );
-  return went === "sent" ? "busy" : went === "kept-unsent" ? "problem" : went;
+  try {
+    const went = await askInNote(
+      mindId,
+      {
+        words,
+        quote: selected.quote,
+        selection: selected.selection,
+        ...(composed !== undefined && { composed }),
+      },
+      {
+        ...(agent && cols.seeded[agent.id] && { conversationId: activeId }),
+        ...(agent && { pairingId: agent.id }),
+      },
+    );
+    return went === "sent" ? "busy" : went === "kept-unsent" ? "problem" : went;
+  } catch (error) {
+    useAppStore.getState().reportError(error);
+    return "problem";
+  }
 }
 
 /**

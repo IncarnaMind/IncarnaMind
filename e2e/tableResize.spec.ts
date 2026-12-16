@@ -1180,12 +1180,19 @@ test("double-click auto-fit works with 1 px and sub-pixel pointer jitter, and dr
     `click-2 1 px jitter double-click did not auto-fit (${narrowForClick2} -> ${afterClick2})`,
   ).toBeGreaterThan(narrowForClick2 + 10);
   expect(
+    subPxDeltas.some((d) => !Number.isInteger(d) && Math.abs(d) > 0 && Math.abs(d) < 1),
+    `expected a fractional sub-pixel pointermove delta, got ${JSON.stringify(subPxDeltas)}`,
+  ).toBe(true);
+  expect(
     afterSubPx,
     `click-2 sub-pixel jitter double-click did not auto-fit (${narrowForSubPx} -> ${afterSubPx}, deltas=${JSON.stringify(subPxDeltas)})`,
   ).toBeGreaterThan(narrowForSubPx + 10);
   expect(selectionsDuringDrag.every((s) => s.text === "")).toBe(true);
   expect(selectionAfterUp).toBe("");
-  expect(afterDragWidth - edge3.width).toBeGreaterThan(35);
+  expect(
+    Math.abs(afterDragWidth - edge3.width - 48),
+    `expected +48 px drag to widen column 0 by about 48 px, got ${afterDragWidth - edge3.width}`,
+  ).toBeLessThan(3);
 
   await app.close();
 });
