@@ -54,6 +54,7 @@ beforeEach(async () => {
       { ...documentOf("d3"), name: "Tide Table" },
     ],
     minds: [],
+    library: null,
     questionToStart: null,
     showNewMind: vi.fn(async () => true),
     reportError: vi.fn(),
@@ -149,5 +150,85 @@ describe("document.startMind opens via openNewNoteForScope (#822)", () => {
 
     createMindError = null;
     expect(await openNewNoteForScope(scope)).toBe("mind-1");
+  });
+
+  // protects=concurrent new-note commands for different scopes each create their own Note while a repeat of the same scope still deduplicates (#822); fails_when=a second command for a different scope returns the first Note instead of creating its own
+  test("two different new-note scopes fired concurrently each end with their own Note, while same-scope repeats deduplicate", async () => {
+    const { openNewNoteForScope } = await import("../../src/renderer/src/askScopeReach");
+    const releases: (() => void)[] = [];
+    createMindGate = () =>
+      new Promise<void>((resolve) => {
+        releases.push(resolve);
+      });
+
+    const scopeA: SearchScope = { folderIds: [], tagIds: [], documentIds: ["d1", "d2"] };
+    const scopeASame: SearchScope = { folderIds: [], tagIds: [], documentIds: ["d2", "d1"] };
+    const scopeB: SearchScope = { folderIds: [], tagIds: [], documentIds: ["d3"] };
+
+    const firstA = openNewNoteForScope(scopeA, { title: "First", folderId: null });
+    const dupA = openNewNoteForScope(scopeASame, { title: "First", folderId: null });
+    const firstB = openNewNoteForScope(scopeB, { title: "Second", folderId: null });
+
+    expect(createdInputs).toHaveLength(2);
+    for (const release of releases) release();
+    const [idA, idDupA, idB] = await Promise.all([firstA, dupA, firstB]);
+
+    expect(idA).toBe("mind-1");
+    expect(idDupA).toBe("mind-1");
+    expect(idB).toBe("mind-2");
+    expect(createdInputs.map((each) => each.scope)).toEqual([scopeA, scopeB]);
+  });
+
+  // protects=a Note opened from a walled Folder in the ask box scope picker files inside that Folder and keeps that Folder as its scope from creation (#822); fails_when=the created Note omits the walled Folder scope or folderId
+  test("startMindFrom for a walled Folder persists that Folder as the Note's scope from creation", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({
+      library: {
+        groups: [
+          {
+            id: "walled-1",
+            name: "Client Alpha",
+            description: "",
+            parentId: null,
+            keepInside: true,
+            countsOwnFiles: false,
+            boundFolderId: null,
+            createdAt: "",
+            updatedAt: "",
+          },
+        ],
+        assignments: [],
+        deletedGroups: [],
+        settings: {
+          classifier: { kind: "automatic" },
+          organizeWith: null,
+          automatic: false,
+          taggingStopped: [],
+        },
+        asksFor: [],
+        reviewCount: 0,
+      },
+    });
+    const scope: SearchScope = { folderIds: ["walled-1"], tagIds: [], documentIds: [] };
+    const createdId = await useAppStore.getState().startMindFrom({
+      kind: "folder",
+      scope,
+      count: 0,
+      title: "Client Alpha",
+    });
+
+    expect(createdId).toBe("mind-1");
+    expect(createdInputs).toEqual([
+      {
+        title: "Client Alpha",
+        headed: true,
+        folderId: "walled-1",
+        scope,
+      },
+    ]);
+    expect(useAppStore.getState().questionToStart).toEqual({
+      mindId: "mind-1",
+      scope,
+    });
   });
 });

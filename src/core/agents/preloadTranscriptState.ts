@@ -36,13 +36,13 @@ interface PreparedMeetingTranscript {
 
 const utf8 = new TextEncoder();
 
-/** Whether a Transcript's JSON, between its tags as the request carries it, stays under `most`. */
+/** Whether a Transcript's JSON, between its tags as the request carries it, stays strictly under `most`. */
 const fitsAsSent = (json: string, most: number | undefined) =>
   most === undefined || utf8.encode(taggedData(TRANSCRIPT_DATA_TAG, json).join("\n")).length < most;
 
 /**
- * Reads a Transcript whole, with `most`, the UTF-8 bytes it stays under as sent where the program
- * has a number (#4341).
+ * Reads a Transcript whole, with `most`, the exclusive UTF-8 byte limit it stays strictly under as
+ * sent where the program has a number (#4341).
  */
 export type ReadWhole = (
   documentId: string,

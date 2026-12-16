@@ -32,6 +32,7 @@ import { useT } from "../i18n";
 import { useTextSearch } from "../libraryTextSearch";
 import { blockedFrom, meetingChoices, type ScopeChoice, scopeChoices } from "../scope";
 import { useAppStore } from "../store";
+import { resolveDocPos } from "./docPos";
 import { inNoteText, listenForDocumentPickerKeys, takeTypedTrigger } from "./documentPicker";
 import { asOneStep } from "./editorUndo";
 
@@ -54,18 +55,18 @@ const GROUP_LABELS: Record<ScopeKind, MessageKey> = {
 };
 
 const isQuestion = (state: EditorState, pos: number) =>
-  state.doc.resolve(Math.min(pos, state.doc.content.size)).parent.type.name === QUESTION_BLOCK;
+  resolveDocPos(state.doc, pos)?.parent.type.name === QUESTION_BLOCK;
 
 /** The Search scope of the Question that holds position `pos`, or none outside a Question. */
 function scopeAt(state: EditorState, pos: number): SearchScope {
-  const { parent } = state.doc.resolve(Math.min(pos, state.doc.content.size));
-  return searchScopeOf(parent.type.name === QUESTION_BLOCK ? parent.attrs : {});
+  const parent = resolveDocPos(state.doc, pos)?.parent;
+  return searchScopeOf(parent?.type.name === QUESTION_BLOCK ? parent.attrs : {});
 }
 
 /** Whether an "@" typed here can name a Document: in the text of a Note, not in code or an Answer. */
-function inNote(state: EditorState, pos: number): boolean {
-  const $pos = state.doc.resolve(pos);
-  if (!$pos.parent.inlineContent || $pos.parent.type.spec.code) return false;
+export function inNote(state: EditorState, pos: number): boolean {
+  const $pos = resolveDocPos(state.doc, pos);
+  if (!$pos?.parent.inlineContent || $pos.parent.type.spec.code) return false;
   for (let depth = $pos.depth; depth > 0; depth--) {
     if ($pos.node(depth).type.name === ANSWER_BLOCK) return false;
   }
@@ -112,6 +113,9 @@ function addToScope(editor: Editor, range: Range, choice: ScopeChoice): void {
     .run();
 }
 
+export const scopePickerAllows = (editor: Editor, state: EditorState, pos: number): boolean =>
+  !editor.view.composing && (isQuestion(state, pos) || inNote(state, pos));
+
 /**
  * Typing `@` in a Question (at its start or after a space) opens a picker of
  * Folders, Tags and Documents, filtered by what is typed after it. Arrows
@@ -133,8 +137,7 @@ export const ScopePicker = Extension.create({
         char: "@",
         // In a Question, or in the text of a Note: in code or an Answer an "@" is just an "@".
         // Never while a Chinese input method is composing, whose "@" is the method's (#281).
-        allow: ({ editor, state, range }) =>
-          !editor.view.composing && (isQuestion(state, range.from) || inNote(state, range.from)),
+        allow: ({ editor, state, range }) => scopePickerAllows(editor, state, range.from),
         // The list reads the Folders, Tags and Documents from the app store itself.
         items: () => [],
         command: ({ editor, range, props: choice }) => addToScope(editor, range, choice),

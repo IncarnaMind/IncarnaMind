@@ -2589,4 +2589,52 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
       expect(editor.getText()).not.toContain(agentPara);
     },
   );
+
+  // protects=when cancelOpenNoteWrite arrives before acceptOpenNoteWrite (releasing the prepared token), acceptOpenNoteWrite returns "changed" rather than "not-open" and never applies (#4392); fails_when=pre-cancelled accept returns "not-open" and lets core fall back to core-accept
+  it("returns changed (not not-open) and skips applying when cancel arrives before accept", async () => {
+    const mindId = "mind-cancel-before-accept";
+    const request = "req-cancel-before-accept";
+    const original = "Original paragraph.";
+    const agentPara = "Must not be applied after cancel.";
+    const doc = new Y.Doc();
+    cleanups.push(() => doc.destroy());
+    const schema = new Editor({ element: null, extensions: noteExtensions() });
+    prosemirrorToYXmlFragment(
+      schema.schema.nodeFromJSON({
+        type: "doc",
+        content: [
+          { type: "paragraph", attrs: { id: "b1" }, content: [{ type: "text", text: original }] },
+        ],
+      }),
+      doc.getXmlFragment(MIND_CONTENT_FIELD),
+    );
+    schema.destroy();
+    const { editor } = mountEditor(mindId, [], doc);
+
+    const prep = await prepareOpenNoteWrite(mindId);
+    expect(prep.open).toBe(true);
+    if (!prep.open || prep.busy) throw new Error("Expected ready token.");
+
+    const sv = stageInsertedParagraphs(
+      doc,
+      [{ blockId: "b2", proposalId: "prop-pre-cancel", text: agentPara }],
+      request,
+    );
+
+    cancelOpenNoteWrite(mindId, request, prep.token);
+
+    const outcome = await acceptOpenNoteWrite({
+      mindId,
+      request,
+      token: prep.token,
+      stateVector: sv,
+      changed: 0,
+      added: 1,
+      tables: 0,
+    });
+    expect(outcome).toBe("changed");
+    expect(appliedLineIn(editor.state)).toBeNull();
+    expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toHaveLength(1);
+    expect(saveCheckpoint).not.toHaveBeenCalled();
+  });
 });

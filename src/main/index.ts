@@ -50,6 +50,7 @@ import { allowCanvases, CANVAS_SCHEME_PRIVILEGES, serveCanvases } from "./canvas
 import { DOCUMENT_SCHEME_PRIVILEGES, serveDocumentFiles } from "./documentProtocol";
 import { CHECK_ENGINES_SWITCH, engineCheckDataFolder, runEngineCheck } from "./engineCheck";
 import { serveFileActions } from "./files";
+import { notifyAnotherCopyInDev } from "./instanceNotice";
 import {
   failUpdate,
   prepareUpdate,
@@ -210,6 +211,7 @@ if (instance.kind === "update") {
   });
 } else if (!ownsDataFolder) {
   logger.info("app.anotherCopyRunning");
+  notifyAnotherCopyInDev(app.getPath("userData"), app.isPackaged, reportLock);
   // Not `quit`: its `app.quit` line in the log would read as the running copy's.
   app.exit(0);
 }
