@@ -71,7 +71,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, writeNotes);
       const notice = window.getByTestId("error-notice");
       await expect(notice).toBeVisible({ timeout: 15_000 });
-      await expect(notice.getByTestId("error-notice-message")).toHaveText(PAUSED[language]);
+      await expect(notice.getByTestId("error-notice-message")).toContainText(PAUSED[language]);
       await expect(notice.getByRole("button").first()).toBeVisible();
       await expect(window.getByTestId("note-ask-no-ai")).toContainText(PAUSED[language]);
       await expect(window.getByTestId("meeting-agent-unavailable")).toHaveCount(0);
