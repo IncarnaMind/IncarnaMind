@@ -19,7 +19,6 @@
  * asks for it.
  */
 import { parseCellRef, type TextUnit, type WorkbookFacts } from "../../../shared/units";
-import type { UnreadParts } from "../../api";
 import { cellName, ERROR_CODES, moveFormula, parseFormula } from "../../workbooks/parse";
 import { putWorkedValues } from "../../workbooks/worked";
 import { ExtractionError } from "./errors";
@@ -42,7 +41,14 @@ import {
   readDrawings,
   readNotes,
 } from "./xlsxDrawings";
-import { brokenPart, cutRows, setAsideRows, tableFilters, watchedChunks } from "./xlsxRows";
+import {
+  brokenPart,
+  cutRows,
+  setAsideRows,
+  tableFilters,
+  watchedChunks,
+  wordsKept,
+} from "./xlsxRows";
 import { readFont, readStyles, struckStyles, type WorkbookStyles } from "./xlsxStyles";
 import {
   child,
@@ -170,15 +176,17 @@ export async function readWorkbook(
   const shared: string[] = [];
   const sharedRuns = new Map<number, TextRun[]>();
   const sharedPart = partOfType(rels, "/sharedStrings", "xl/sharedStrings.xml");
+  let stringsCut = false;
   if (zip.has(sharedPart)) {
-    const chunks = zip.textChunks(sharedPart, MAX_STREAMED_BYTES);
-    for await (const si of streamElements(chunks, ["si"], /* lastMayBeCut (#3963) */ true)) {
+    const strings = watchedChunks(zip.textChunks(sharedPart, MAX_STREAMED_BYTES), "sst");
+    for await (const si of streamElements(strings.chunks, ["si"], /* lastMayBeCut */ true)) {
       if (looks) {
         const runs = stringRuns(si, looks);
         if (runs) sharedRuns.set(shared.length, runs);
       }
       shared.push(stringItem(si));
     }
+    stringsCut = !strings.whole();
   }
 
   const sheets: Sheet[] = [];
@@ -279,6 +287,7 @@ export async function readWorkbook(
           if (is(element, "drawing")) drawingIds[drawingIds.length - 1] = element.attrs["r:id"];
           continue;
         }
+        wordsKept(element, shared);
         rowNumber = element.attrs.r ? Number(element.attrs.r) : rowNumber + 1;
         if (look) readRow(element, rowNumber, look);
         const cells = elements(element).filter((each) => is(each, "c"));
@@ -384,6 +393,7 @@ export async function readWorkbook(
     damagedSheets: [...damaged.keys()],
     facts,
     unreadable: pkg.unreadable,
+    ...(stringsCut && { stringsCut: true as const }),
   };
   if (!looks) return read;
   const budget: ImageBudget = { left: MAX_WORKBOOK_IMAGE_BYTES };
@@ -618,21 +628,8 @@ export async function extractXlsx(
   if (noSheetRead(workbook))
     throw new ExtractionError("unreadable", "No sheet of the workbook could be read whole.");
   const units = gridUnits(workbook.sheets, true, 1, workbook.facts);
-  // Only the hidden sheets left unread are read again, so their formulas' values can be worked out.
-  const readAll = () => readWorkbook(bytes, limits, undefined, true);
-  await putWorkedValues(units, workbook.hiddenSheets, readAll);
+  await putWorkedValues(units, workbook, () => readWorkbook(bytes, limits, undefined, true));
   return { units, workbook };
-}
-
-/** The parts of the workbook that weren't read, for the unread list (#740); null when all of it was. */
-export function unreadPartsOf(workbook: Workbook): UnreadParts | null {
-  const { hiddenSheets, rowsCut, sheetsNotRead, damagedSheets = [] } = workbook;
-  return hiddenSheets.length === 0 &&
-    rowsCut.length === 0 &&
-    sheetsNotRead.length === 0 &&
-    damagedSheets.length === 0
-    ? null
-    : { hiddenSheets, rowsCut, sheetsNotRead, ...(damagedSheets.length > 0 && { damagedSheets }) };
 }
 
 /** Text a cell holds that its shown text alone would read as a number, TRUE or an error. */

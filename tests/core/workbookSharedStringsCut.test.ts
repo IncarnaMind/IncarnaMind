@@ -1,12 +1,15 @@
 /**
- * A workbook whose string table was cut short inside its last string (#3963): every sheet is still
- * read, and only the cells of that last string read blank, in English and Chinese.
+ * A workbook whose string table was cut short (#3963): every sheet is still read, each up to the
+ * row with a cell whose words were lost, which is named as not read whole rather than read blank,
+ * in English and Chinese; and no formula with no saved result is worked out.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { shownSheetRows } from "../../src/core/analysis/ranges";
 import { extractXlsx } from "../../src/core/documents/formats/xlsx";
-import { withParts } from "../helpers/workbookParts";
+import { unreadPartsOf } from "../../src/core/documents/formats/xlsxRows";
+import { withoutResults, withParts } from "../helpers/workbookParts";
 
 const FIXTURES = join(import.meta.dirname, "../fixtures");
 
@@ -25,8 +28,35 @@ test.each([
   expect(cut.workbook.sheets.map((sheet) => sheet.name)).toEqual(
     whole.workbook.sheets.map((sheet) => sheet.name),
   );
-  expect(cut.units.length).toBe(whole.units.length);
+  // The sheet whose cell lost its words is read up to that row and named as not read whole.
+  expect(unreadPartsOf(cut.workbook)?.damagedSheets?.length).toBeGreaterThan(0);
+  for (const sheet of cut.workbook.sheets) {
+    const read = shownSheetRows(cut.units, sheet.name);
+    const all = shownSheetRows(whole.units, sheet.name);
+    for (const [row, { shown }] of read)
+      expect(shown, `${sheet.name} row ${row}`).toEqual(all.get(row)?.shown);
+  }
   const firstText = whole.units[0]?.text.split("\n")[0] ?? "";
   expect(firstText).not.toBe("");
   expect(cut.units[0]?.text).toContain(firstText.split("\t")[0]);
 });
+
+test.each([
+  ["inside its last string", (xml: string) => xml.slice(0, xml.lastIndexOf("</si>") - 1)],
+  ["between two strings", (xml: string) => xml.slice(0, xml.lastIndexOf("<si>"))],
+])(
+  "with its string table cut %s, no formula with no saved result is worked out",
+  async (_, cut) => {
+    const bytes = withParts(readFileSync(join(FIXTURES, "formats/Regional Revenue.xlsx")), {
+      "xl/worksheets/sheet1.xml": withoutResults,
+    });
+    const whole = await extractXlsx(bytes);
+    const unsaved = whole.units.flatMap((unit) => Object.keys(unit.label?.worked ?? {}));
+    expect(unsaved.length).toBeGreaterThan(0);
+    const read = await extractXlsx(withParts(bytes, { "xl/sharedStrings.xml": cut }));
+    expect(read.units.flatMap((unit) => Object.keys(unit.label?.worked ?? {}))).toEqual([]);
+    const notWorked = read.units.flatMap((unit) => unit.label?.notWorked ?? []);
+    expect(notWorked.length).toBeGreaterThan(0);
+    for (const ref of notWorked) expect(unsaved).toContain(ref);
+  },
+);

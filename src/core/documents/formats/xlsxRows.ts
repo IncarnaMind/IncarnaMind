@@ -5,10 +5,11 @@
  * (#3963). All of them are read; each is named so the text says what the grid alone doesn't.
  */
 import { parseCellRef } from "../../../shared/units";
+import type { UnreadParts } from "../../api";
 import { ExtractionError } from "./errors";
-import type { Sheet } from "./grid";
+import type { Sheet, Workbook } from "./grid";
 import type { OfficePackage } from "./officePackage";
-import { child, descendants, parseXml, type XmlElement } from "./xml";
+import { child, descendants, elements, parseXml, textOf, type XmlElement } from "./xml";
 import { PartTooLargeError } from "./zip";
 
 /** A sheet part that won't inflate or parse: the file is damaged there, not over a limit. */
@@ -76,10 +77,13 @@ export async function tableFilters(pkg: OfficePackage, part: string): Promise<Xm
 }
 
 /**
- * A sheet part's text chunks, passed through, with whether the part ended as a whole worksheet
- * does: a part cut short, as a damaged file's is, ends inside its rows and loses the ones after.
+ * A part's text chunks, passed through, with whether the part ended with its `root` element closed:
+ * a part cut short, as a damaged file's is, ends inside its rows or strings and loses the rest.
  */
-export function watchedChunks(chunks: AsyncIterable<string>): {
+export function watchedChunks(
+  chunks: AsyncIterable<string>,
+  root = "worksheet",
+): {
   chunks: AsyncIterable<string>;
   whole: () => boolean;
 } {
@@ -91,7 +95,7 @@ export function watchedChunks(chunks: AsyncIterable<string>): {
         yield chunk;
       }
     })(),
-    whole: () => /<\/(?:[\w.-]+:)?worksheet>\s*$/.test(tail),
+    whole: () => new RegExp(`</(?:[\\w.-]+:)?${root}>\\s*$`).test(tail),
   };
 }
 
@@ -106,4 +110,26 @@ export function cutRows(
 ): { cut?: { sheet: string; from: number }[] } {
   const cut = [...rowsCut, ...[...damaged].map(([sheet, from]) => ({ sheet, from }))];
   return cut.length > 0 ? { cut } : {};
+}
+
+/** The parts of the workbook that weren't read, for the unread list (#740); null when all of it was. */
+export function unreadPartsOf(workbook: Workbook): UnreadParts | null {
+  const { hiddenSheets, rowsCut, sheetsNotRead, damagedSheets = [] } = workbook;
+  return hiddenSheets.length === 0 &&
+    rowsCut.length === 0 &&
+    sheetsNotRead.length === 0 &&
+    damagedSheets.length === 0
+    ? null
+    : { hiddenSheets, rowsCut, sheetsNotRead, ...(damagedSheets.length > 0 && { damagedSheets }) };
+}
+
+/**
+ * Throws as a broken part does where a cell of `row` holds a shared string past those read, from
+ * a string table cut short (#3963): the cell would read as blank, and a count over it be wrong.
+ */
+export function wordsKept(row: XmlElement, shared: readonly string[]): void {
+  const lost = elements(row).some(
+    (c) => c.attrs.t === "s" && Number(textOf(child(c, "v") ?? c)) >= shared.length,
+  );
+  if (lost) throw new ExtractionError("unreadable", "A cell's shared string was cut off.");
 }

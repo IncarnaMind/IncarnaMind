@@ -5,6 +5,7 @@ import { joinsUnspaced } from "../../../shared/transcriptTurns";
 import { parseCellRef } from "../../../shared/units";
 import { core } from "../core";
 import { useT } from "../i18n";
+import { useVersionContentHash } from "./useDocumentFile";
 
 /** What IncarnaMind worked out of a sheet's formulas the file saved no result for (#3963). */
 export interface SheetWorked {
@@ -19,11 +20,13 @@ export interface SheetWorked {
 
 /**
  * The values the core worked out when it read this version of a workbook, by sheet; null while
- * that version is still being read, and none when the version read isn't the one shown.
+ * that version is still being read, and none when the version read isn't the one shown, as an
+ * earlier version opened from its history isn't.
  */
 export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWorked> | null {
   const [worked, setWorked] = useState<ReadonlyMap<string, SheetWorked> | null>(null);
-  const { id, kind, contentHash, status } = document;
+  const { id, kind, status } = document;
+  const contentHash = useVersionContentHash() ?? document.contentHash;
   useEffect(() => {
     setWorked(kind === "xlsx" ? null : NONE);
     if (kind !== "xlsx" || status === "queued" || status === "extracting") return;

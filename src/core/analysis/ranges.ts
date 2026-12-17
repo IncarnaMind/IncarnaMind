@@ -1,6 +1,7 @@
 import type { AnalysisCell } from "../../shared/analysis";
 import { cellNumber, columnName, parseCellRef, type UnitText } from "../../shared/units";
 import { isWorkbookTextFigure } from "../../shared/workbookTable";
+import { NO_SAVED_VALUE } from "../answers/workedCells";
 import { MAX_CELLS, MAX_ROWS } from "../documents/formats/grid";
 import { readNumbers } from "./columnNumbers";
 
@@ -105,6 +106,29 @@ export function shownSheetRows(
   return rows;
 }
 
+const notWorkedSets = new WeakMap<object, ReadonlySet<string>>();
+const notWorkedIn = (label: NonNullable<UnitText["label"]>): ReadonlySet<string> => {
+  let set = notWorkedSets.get(label);
+  if (!set) {
+    set = new Set(label.notWorked ?? []);
+    notWorkedSets.set(label, set);
+  }
+  return set;
+};
+
+/**
+ * What a formula the file saved no result for worked out to (#3963): its number where it is one,
+ * as a stored cell gives its own; otherwise its text, never read as a number. One that couldn't
+ * be worked out says so, so a figure over it isn't taken for one over an empty cell.
+ */
+function workedCell(label: UnitText["label"], ref: string): AnalysisCell {
+  const number = label?.workedNumbers?.[ref];
+  if (number !== undefined) return number;
+  if (label && notWorkedIn(label).has(ref)) return NO_SAVED_VALUE;
+  const text = label?.worked?.[ref];
+  return text === undefined || text === "" ? null : text;
+}
+
 /** Each row of a sheet (or of a CSV, `sheet` null) in a Document version's Units, by its number, cells from column A. */
 export function sheetRows(
   units: readonly UnitText[],
@@ -115,10 +139,25 @@ export function sheetRows(
     const cells: AnalysisCell[] = new Array<AnalysisCell>(first).fill(null);
     shown.forEach((text, offset) => {
       const ref = `${columnName(first + offset)}${row}`;
-      // A formula the file saved no result for reads as what IncarnaMind worked it out to (#3963).
-      cells.push(cellOf(text === "" ? (label?.worked?.[ref] ?? "") : text, label, ref));
+      cells.push(cellOf(text, label, ref) ?? workedCell(label, ref));
     });
     rows.set(row, cells);
+  }
+  // A formula with no saved result holds nothing stored, so its row or column may be in no line.
+  for (const unit of units) {
+    if (unit.kind !== "rows" || (unit.label?.sheet ?? null) !== sheet) continue;
+    for (const ref of [
+      ...Object.keys(unit.label?.worked ?? {}),
+      ...(unit.label?.notWorked ?? []),
+    ]) {
+      const at = parseCellRef(ref);
+      if (!at) continue;
+      const cells = rows.get(at.row) ?? [];
+      if ((cells[at.column] ?? null) !== null) continue;
+      while (cells.length < at.column) cells.push(null);
+      cells[at.column] = workedCell(unit.label, ref);
+      rows.set(at.row, cells);
+    }
   }
   return rows;
 }

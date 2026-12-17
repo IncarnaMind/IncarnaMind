@@ -3,7 +3,7 @@ import type { MatchOptions } from "../../shared/quoteMatch";
 import type { PageText } from "../documents/passages";
 import { fromData } from "../promptData";
 import { withoutCellLabels } from "./wideRows";
-import { quoteWithoutWorkedValues } from "./workedCells";
+import { quoteWithoutWorkedValues } from "./workedQuotes";
 
 /**
  * A model's quote as these Units hold it: as written, else with the prompt tags its Passage was

@@ -8,10 +8,13 @@ import {
   dismissChatSetup,
   documentIdOf,
   launchApp,
+  motionSettled,
   openDocumentAt,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  stubClipboard,
 } from "./app";
 
 /*
@@ -19,8 +22,8 @@ import {
  * (#1514, #3963), shows what IncarnaMind worked them out to, from a hidden sheet too, never 0, and
  * says so once above the sheet's tabs; a formula it can't work out is a dash with "No saved value"
  * on hover, and the same line says how to get it.
- * A formula with a saved result, 0 too, shows it. Set INCARNAMIND_SCREENSHOTS to a folder to also
- * save a screenshot.
+ * A formula with a saved result, 0 too, shows it. Copied, a range gives what the sheet shows. Set
+ * INCARNAMIND_SCREENSHOTS to a folder to also save a screenshot.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -101,6 +104,20 @@ for (const [language, said, worked] of [
     await screenshot(window, `xlsx-no-value-${language === "en" ? "en" : "zh"}`);
     if (process.env.INCARNAMIND_KEEP_ARTIFACTS === "1")
       await window.screenshot({ path: test.info().outputPath(`worked-values-${language}.png`) });
+
+    const copied = await stubClipboard(window);
+    await motionSettled(window);
+    const from = await cell("A3").boundingBox();
+    const to = await cell("B4").boundingBox();
+    if (!from || !to) throw new Error("The cells to copy aren't in view.");
+    await window.mouse.move(from.x + 6, from.y + 6, { steps: 4 });
+    await window.mouse.down();
+    await window.mouse.move(to.x + to.width - 6, to.y + to.height - 6, { steps: 12 });
+    await window.mouse.up();
+    await pointAndClick(window, window.getByTestId("viewer-selection-copy"));
+    await expect
+      .poll(async () => (await copied())["text/plain"] ?? "")
+      .toContain("Total\t128400\nNet\t32200");
     await app.close();
   });
 }

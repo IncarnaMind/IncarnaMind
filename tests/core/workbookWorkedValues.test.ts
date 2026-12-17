@@ -30,8 +30,8 @@ interface Book {
   lines: string[];
   /** A quote with a worked-out value, as the file holds it, with a wrong value, and its row. */
   quote: { filled: string; stored: string; wrong: string; place: string };
-  /** A quote made only of worked-out values: the file holds nothing there. */
-  workedOnly?: string;
+  /** Quotes made only of worked-out values, one joined by "…": the file holds nothing there. */
+  workedOnly?: string[];
 }
 
 const BOOKS: Book[] = [
@@ -46,7 +46,7 @@ const BOOKS: Book[] = [
       wrong: "Fares\t1250\t750\t2001",
       place: "row 4",
     },
-    workedOnly: "125\t75\t200",
+    workedOnly: ["125\t75\t200"],
   },
   {
     name: "openpyxl 计划.xlsx",
@@ -59,7 +59,7 @@ const BOOKS: Book[] = [
       wrong: "净额\t1125\t675\t1900",
       place: "row 6",
     },
-    workedOnly: "1125\t675\t1800",
+    workedOnly: ["1125\t675\t1800"],
   },
   {
     // Excel's own file, its totals' results gone.
@@ -95,6 +95,7 @@ const BOOKS: Book[] = [
       wrong: "EBITDA\t\t231.0\t242.7",
       place: "row 5",
     },
+    workedOnly: ["1,000.0\t1,050.0\t1,102.5\t1,157.6 … 199.5\t209.5\t219.9\t230.9"],
   },
 ];
 
@@ -139,7 +140,7 @@ describe("formulas with no saved result read as worked out", { timeout: 180_000 
               book.quote.filled,
               book.quote.stored,
               book.quote.wrong,
-              ...(book.workedOnly ? [book.workedOnly] : []),
+              ...(book.workedOnly ?? []),
             ].map((quote) => ({
               passageId: passage?.passageId,
               quote,
@@ -147,7 +148,7 @@ describe("formulas with no saved result read as worked out", { timeout: 180_000 
           },
         }),
       );
-      const [withValues, asStored, wrong, workedOnly] = citations;
+      const [withValues, asStored, wrong, ...workedOnly] = citations;
       expect(asStored?.cite, book.name).not.toBeNull();
       expect(withValues?.cite, book.name).not.toBeNull();
       expect(withValues?.location, book.name).toBe(asStored?.location);
@@ -156,7 +157,7 @@ describe("formulas with no saved result read as worked out", { timeout: 180_000 
         book.quote.stored.replace(/\s+/g, " "),
       );
       expect(wrong?.cite, book.name).toBeNull();
-      if (book.workedOnly) expect(workedOnly?.cite, book.name).toBeNull();
+      for (const each of workedOnly) expect(each?.cite, book.name).toBeNull();
     }
 
     // A row quoted as it reads where a formula couldn't be worked out is found too.
@@ -241,6 +242,10 @@ describe("a quote copied with worked-out values", { timeout: 120_000 }, () => {
         book.quote.stored.replace(/\s+/g, " "),
       );
       expect(resolve(book.quote.wrong.replace(/\t+/g, " ")).kind, book.name).not.toBe("found");
+      for (const quote of book.workedOnly ?? [])
+        expect(resolve(quote.replace(/\t+/g, " ")).kind, `${book.name}: ${quote}`).not.toBe(
+          "found",
+        );
     }
     library.close();
   });

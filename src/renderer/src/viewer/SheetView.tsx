@@ -704,10 +704,16 @@ function Grid({
     () => (csv ? units : units.filter((unit) => (unit.label?.sheet ?? "") === sheet.name)),
     [units, csv, sheet.name],
   );
-  /** A cell's own text, as the Document stores it: what the range's Citation is checked against. */
+  /**
+   * A cell's text as the sheet shows it: what the file saved, or else what IncarnaMind worked out
+   * (#3963). The range's Citation is checked against its stored rows (`rangeParts`).
+   */
   const cellValue = useCallback(
-    (row: number, column: number) => model.cells.get(cellIndex(row, column))?.value ?? "",
-    [model],
+    (row: number, column: number) => {
+      const at = cellIndex(row, column);
+      return model.cells.get(at)?.value ?? worked?.get(at) ?? "";
+    },
+    [model, worked],
   );
   const activeRange = useMemo(
     () =>

@@ -119,6 +119,11 @@ export interface UnitLabel {
    * cell, as the cell would show it; given out beside the text, never part of it.
    */
   worked?: Record<string, string>;
+  /**
+   * rows of a workbook (#3963): the number each value in `worked` is, where it is one and not a
+   * date, as `values` holds a stored cell's ("B4": 1000000 for a cell showing "1").
+   */
+  workedNumbers?: Record<string, number>;
   /** rows of a workbook (#3963): the formulas the file saved no result for that couldn't be worked out. */
   notWorked?: string[];
   /**

@@ -85,7 +85,7 @@ test("a failure while working the values out leaves the workbook read, its formu
   const failed = Object.assign(new Error("The hidden sheet couldn't be read again."), {
     code: "EIO",
   });
-  await putWorkedValues(units, ["Rates"], () => Promise.reject(failed));
+  await putWorkedValues(units, { hiddenSheets: ["Rates"] }, () => Promise.reject(failed));
   const label = labelled(units, "D4");
   expect(label?.worked).toBeUndefined();
   expect(label?.notWorked).toEqual(

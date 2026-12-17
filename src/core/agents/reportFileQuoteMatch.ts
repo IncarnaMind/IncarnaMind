@@ -4,7 +4,7 @@ import { lostLigatures, type MatchOptions, type TextRange } from "../../shared/q
 import { findQuoteInWindows, foundOnce, runSteps } from "../../shared/quoteWindows";
 import { sameRun } from "../../shared/units";
 import { withoutCellLabels } from "../answers/wideRows";
-import { findFilledQuoteInWindows } from "../answers/workedCells";
+import { findFilledQuoteInWindows } from "../answers/workedQuotes";
 import { MAX_CITED_PAGES } from "../api";
 import type { PageText } from "../documents/passages";
 import { fromData } from "../promptData";
