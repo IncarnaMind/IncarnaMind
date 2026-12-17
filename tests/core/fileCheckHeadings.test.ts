@@ -16,7 +16,7 @@ import { MIND_SETTINGS_FIELD } from "../../src/core/api";
 import { readRecord } from "../../src/core/checkRecord/read";
 import type { Language } from "../../src/core/language";
 import { translate } from "../../src/shared/i18n";
-import { readMindCheck } from "../../src/shared/mindCheck";
+import { readMindCheck, sentenceKey } from "../../src/shared/mindCheck";
 import { readOpinionSentences } from "../../src/shared/opinions";
 
 vi.mock("../../src/renderer/src/core", () => ({
@@ -840,6 +840,10 @@ describe("headings in file Checks vs Notes (#4374)", () => {
         if (!rawDoc) throw new Error("Missing workbook check doc");
         const clone = new Y.Doc();
         Y.applyUpdate(clone, rawDoc.state);
+        const skipped = readMindCheck(clone.getMap(MIND_SETTINGS_FIELD))?.skipped ?? [];
+        expect(skipped).toContain(sentenceKey(each.sheet));
+        expect(skipped).not.toContain(sentenceKey(SKIP_NOTE));
+        expect(skipped).not.toContain(sentenceKey(ROW_LABEL));
         const texts: Y.XmlText[] = [];
         const collect = (node: Y.XmlFragment | Y.XmlElement) => {
           for (const child of node.toArray()) {
@@ -1461,6 +1465,10 @@ describe("headings in file Checks vs Notes (#4374)", () => {
     expect(readRun(stoppedDoc.state)?.stop).not.toBeNull();
     const stoppedEval = await evalFileNow(coreStop, doc1.id, doc1.contentHash, folder1.id, "en");
     expect(stoppedEval?.view.evaluation.wholeCheck).toBe(false);
+    expect(stoppedEval?.view.evaluation.health.toCheck).toHaveLength(2);
+    expect(stoppedEval?.view.marks.find((mark) => mark.text === HEADING_CLAIM)?.state).toBe(
+      "not-checked",
+    );
 
     // Lift cap and finish on second press (needsSort === false) -> MU4: stop cleared and wholeCheck becomes true.
     triggerCap = false;
