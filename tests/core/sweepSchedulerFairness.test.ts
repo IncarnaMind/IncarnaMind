@@ -45,35 +45,4 @@ describe("full sweeps share the idle budget (#4407)", () => {
     expect(Math.max(...gaps)).toBeLessThanOrEqual(300_000);
     expect(cpuMicros / 1000).toBeLessThanOrEqual(1_200_000 * 0.0045 + 350 + 980);
   });
-
-  test("uses the last sweep cost when folders have waited equally long", async () => {
-    vi.useFakeTimers();
-    let cpuMicros = 0;
-    vi.spyOn(process, "cpuUsage").mockImplementation((previous?: NodeJS.CpuUsage) => ({
-      user: cpuMicros - (previous?.user ?? 0),
-      system: 0,
-    }));
-    const scheduler = createSweepScheduler({ fullIdleCpuBudget: 1, fullIdleFloorMs: 0 });
-    const full: string[] = [];
-    const tasks = [
-      { name: "slow", cpu: 350_000 },
-      { name: "fast", cpu: 70_000 },
-    ].map(({ name, cpu }) => ({
-      minSweepMs: 150,
-      needsBaseline: () => false,
-      consumeActivity: () => false,
-      run: async (mode: SweepMode) => {
-        if (mode === "full") {
-          full.push(name);
-          cpuMicros += cpu;
-        }
-        return { changed: false };
-      },
-    }));
-    for (const task of tasks) scheduler.add(task);
-    scheduler.requestCheckNow();
-    await vi.advanceTimersByTimeAsync(400);
-    for (const task of tasks) scheduler.remove(task);
-    expect(full.slice(0, 3)).toEqual(["slow", "fast", "fast"]);
-  });
 });

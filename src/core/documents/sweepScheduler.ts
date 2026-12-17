@@ -58,7 +58,7 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
   let lightCursor = 0;
-  const fullHistory = new Map<ScheduledSweepTask, { at: number; cpuMs: number }>();
+  let fullCursor = 0;
   let idleRounds = 0;
   let turnsSinceRoundCheck = 0;
   let roundSawChange = false;
@@ -108,19 +108,6 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
     return Math.max(MIN_LIGHT_TURN_MS, Math.round(roundFloor / Math.max(1, tasks.length)));
   };
 
-  const recordFull = (task: ScheduledSweepTask, cpuMs: number): void => {
-    if (tasks.includes(task)) fullHistory.set(task, { at: performance.now(), cpuMs });
-  };
-
-  const nextFullTask = (): ScheduledSweepTask | undefined =>
-    tasks.reduce<ScheduledSweepTask | undefined>((chosen, task) => {
-      if (!chosen) return task;
-      const candidate = fullHistory.get(task);
-      const current = fullHistory.get(chosen);
-      if (!candidate || !current) return chosen;
-      return candidate.at + candidate.cpuMs < current.at + current.cpuMs ? task : chosen;
-    }, undefined);
-
   const runFocusRound = async (): Promise<void> => {
     if (focusRunning) return;
     focusRunning = true;
@@ -133,7 +120,6 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
         if (!tasks.includes(task)) continue;
         const measured = await measure(() => task.run("full"));
         roundCpuMs += measured.cpuMs;
-        recordFull(task, measured.cpuMs);
         if (measured.changed) anyChanged = true;
       }
     } finally {
@@ -167,7 +153,6 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
       const baseline = tasks.find((task) => task.needsBaseline());
       if (baseline) {
         const measured = await measure(() => baseline.run("full"));
-        recordFull(baseline, measured.cpuMs);
         const moreBaselines = tasks.some((task) => task.needsBaseline());
         if (moreBaselines) {
           nextDelay = 0;
@@ -197,7 +182,9 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
       let mode: SweepMode;
       if (doFull) {
         mode = "full";
-        task = nextFullTask();
+        fullCursor = fullCursor % tasks.length;
+        task = tasks[fullCursor];
+        fullCursor = (fullCursor + 1) % tasks.length;
       } else {
         mode = "light";
         lightCursor = lightCursor % tasks.length;
@@ -223,7 +210,6 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
       const activeMin = activeMinCadence();
       const turnFloor = perTurnFloor(activeMin);
       if (mode === "full") {
-        recordFull(task, measured.cpuMs);
         const fullFloor =
           idleRounds <= 0
             ? activeMin
@@ -251,7 +237,6 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
     add(task: ScheduledSweepTask): void {
       if (tasks.includes(task)) return;
       tasks.push(task);
-      fullHistory.set(task, { at: performance.now(), cpuMs: 0 });
       idleRounds = 0;
       if (!running) scheduleAfter(0);
     },
@@ -260,10 +245,10 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
       const idx = tasks.indexOf(task);
       if (idx === -1) return;
       tasks.splice(idx, 1);
-      fullHistory.delete(task);
       if (tasks.length === 0) {
         clearTimer();
         lightCursor = 0;
+        fullCursor = 0;
         idleRounds = 0;
         turnsSinceRoundCheck = 0;
         roundSawChange = false;
@@ -271,6 +256,7 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
         lastFocusFinishedAt = -Infinity;
       } else {
         lightCursor = lightCursor % tasks.length;
+        fullCursor = fullCursor % tasks.length;
       }
     },
 
