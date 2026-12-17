@@ -50,6 +50,12 @@ function addedBy(tr: Y.Transaction): DeleteSet {
   return added;
 }
 
+function addTo(ds: DeleteSet, struct: { id: Y.ID; length: number }): void {
+  const ranges = ds.clients.get(struct.id.client) ?? [];
+  ranges.push({ clock: struct.id.clock, len: struct.length });
+  ds.clients.set(struct.id.client, ranges);
+}
+
 function someItem(tr: Y.Transaction, ds: DeleteSet, test: (item: Y.Item) => boolean): boolean {
   let found = false;
   Y.iterateDeletedStructs(tr, ds, (struct) => {
@@ -72,13 +78,8 @@ function without(tr: Y.Transaction, ds: DeleteSet, drop: (item: Y.Item) => boole
   const kept = Y.createDeleteSet();
   let dropped = false;
   Y.iterateDeletedStructs(tr, ds, (struct) => {
-    if (struct instanceof Y.Item && drop(struct)) {
-      dropped = true;
-      return;
-    }
-    const ranges = kept.clients.get(struct.id.client) ?? [];
-    ranges.push({ clock: struct.id.clock, len: struct.length });
-    kept.clients.set(struct.id.client, ranges);
+    if (struct instanceof Y.Item && drop(struct)) dropped = true;
+    else addTo(kept, struct);
   });
   return dropped ? Y.mergeDeleteSets([kept]) : ds;
 }
@@ -98,9 +99,7 @@ function giveBack(tr: Y.Transaction, undo: Y.UndoManager, writing: Staged): void
     if (!(struct instanceof Y.Item) || !isText(struct)) return;
     if (struct.id.clock >= (writing.before.get(struct.id.client) ?? 0)) return;
     struct.keep = true;
-    const ranges = lost.clients.get(struct.id.client) ?? [];
-    ranges.push({ clock: struct.id.clock, len: struct.length });
-    lost.clients.set(struct.id.client, ranges);
+    addTo(lost, struct);
   });
   if (lost.clients.size > 0) step.deletions = Y.mergeDeleteSets([step.deletions, lost]);
 }
@@ -163,12 +162,13 @@ function watch(doc: Y.Doc, undo: Y.UndoManager): () => void {
 
 const watching = new WeakMap<Y.UndoManager, () => void>();
 
-function watchFrom(state: EditorState): Y.UndoManager | null {
+const undoOf = (state: EditorState): Y.UndoManager | undefined =>
+  yUndoPluginKey.getState(state)?.undoManager;
+
+function watchFrom(state: EditorState): void {
   const doc: Y.Doc | undefined = ySyncPluginKey.getState(state)?.binding?.doc;
-  const undo: Y.UndoManager | undefined = yUndoPluginKey.getState(state)?.undoManager;
-  if (!doc || !undo) return null;
-  if (!watching.has(undo)) watching.set(undo, watch(doc, undo));
-  return undo;
+  const undo = undoOf(state);
+  if (doc && undo && !watching.has(undo)) watching.set(undo, watch(doc, undo));
 }
 
 /** Keeps a stopped writing out of the editor's Undo and Redo (#4392). */
@@ -184,7 +184,7 @@ export function proposalRollbackUndoPlugin(): Plugin {
     },
     view: (view) => ({
       destroy: () => {
-        const undo = watchFrom(view.state);
+        const undo = undoOf(view.state);
         if (undo) watching.get(undo)?.();
       },
     }),
