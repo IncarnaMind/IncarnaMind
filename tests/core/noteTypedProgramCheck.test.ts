@@ -3,7 +3,7 @@
  * with conversation files off: the Send finds it checked or waits for the same check, and a failed
  * check says nothing until the Send, which reports it as it did before.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiClient, OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { createOwnAiPreflightCache } from "../../src/core/agents/ownAiPreflight";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
@@ -18,6 +18,7 @@ function programOf(script: { installed?: boolean; status?: OwnAiStatus } = {}) {
   const cache = createOwnAiPreflightCache<OwnAiClient>();
   const counts = { installed: 0, probes: 0, runs: 0, closedWarm: 0 };
   const warms: NonNullable<Warm>[] = [];
+  const runLeases: (string | undefined)[] = [];
   let hold: Promise<void> | null = null;
   const runner: OwnAiRunner = {
     installed: async () => {
@@ -39,6 +40,7 @@ function programOf(script: { installed?: boolean; status?: OwnAiStatus } = {}) {
     },
     async run(request) {
       counts.runs += 1;
+      runLeases.push(request.leaseKey);
       request.started?.();
       return { kind: "finished", reply: "Ready." };
     },
@@ -51,7 +53,7 @@ function programOf(script: { installed?: boolean; status?: OwnAiStatus } = {}) {
       held.resolve();
     };
   };
-  return { runner, counts, warms, holdChecks };
+  return { runner, counts, warms, runLeases, holdChecks };
 }
 
 async function openCore(runner: OwnAiRunner, consent: boolean, dataDir?: string) {
@@ -218,5 +220,41 @@ describe("the program checked at the first character typed (#4392)", { timeout: 
     expect(start.kind === "started" && start.conversationId).toBe(typedWarm?.conversationKey);
     expect(new Set(env.warms.map((each) => each.leaseKey))).toEqual(new Set([typedWarm?.leaseKey]));
     expect(env.counts.probes).toBe(1);
+  });
+
+  describe("a program started by typing and never sent to", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const leaseAfter = async (idleMs: number, sentFirst: boolean) => {
+      const env = await startProgram("opencode");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+      let started: string | undefined;
+      if (sentFirst) {
+        expect(await env.land(await env.ask())).toBe("landed");
+        started = env.runLeases.at(-1);
+      } else {
+        await env.core.typedInNote({ mindId: env.mind.id });
+        started = env.warms.at(-1)?.leaseKey;
+      }
+      vi.advanceTimersByTime(idleMs);
+      expect(await env.land(await env.ask())).toBe("landed");
+      return { started, used: env.runLeases.at(-1) };
+    };
+
+    it.each([
+      ["typed and never sent", false],
+      ["after a Send", true],
+    ])("%s: lives 65 s idle, then a Send starts a new one", async (_, sentFirst) => {
+      const alive = await leaseAfter(64_000, sentFirst);
+      expect(alive.started).toBeTruthy();
+      expect(alive.used).toBe(alive.started);
+
+      const ended = await leaseAfter(66_000, sentFirst);
+      expect(ended.started).toBeTruthy();
+      expect(ended.used).toBeTruthy();
+      expect(ended.used).not.toBe(ended.started);
+    });
   });
 });
