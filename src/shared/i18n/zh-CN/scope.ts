@@ -13,6 +13,8 @@ export const messages = {
   "scope.chip.count.items.one": "已选 1 项",
   "scope.chip.count.withDeleted": "{label} · {count} 项已删除",
   "scope.chip.count.withDeleted.one": "{label} · 1 项已删除",
+  "scope.chip.count.withNotRead": "{label} · {count} 个未读",
+  "scope.chip.notRead": "未读取：{names}",
   "scope.chip.deleted": "已删除，搜索时会跳过。",
   "scope.chip.deleted.document": "已删除的文档",
   "scope.chip.deleted.folder": "已删除的文件夹",

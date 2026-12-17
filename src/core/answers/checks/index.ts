@@ -117,6 +117,7 @@ import { lookResult } from "./answerLook";
 import { inCheck } from "./checkedText";
 import { checkingMark } from "./checkingMark";
 import { asPassage, checkSession, NO_DATE } from "./checkSetup";
+import { chosenMark, emptyInReach } from "./chosenScopeReach";
 import {
   type CheckedCitation,
   type ClaimCheckDependencies,
@@ -1145,11 +1146,11 @@ export function createChecks(given: ChecksOptions) {
     const folderId = oneFolderOf(wanted);
     const inChosen = chosen !== null && wanted !== null && (own === null || folderId !== own);
     // An own Folder that holds no Document searches everything, as "Search all Documents" does.
-    const marked: ClaimCheckScope = inChosen
-      ? { folderId: own, widened: false, chosen: wanted }
-      : { folderId: own, widened: walled ? false : allDocuments || own !== folderId };
     const leftOut = leftOutOf(mindId, checked);
     const resolved = options.scopeDocuments(wanted, mindId);
+    const marked: ClaimCheckScope = inChosen
+      ? chosenMark(own, wanted, resolved, searched)
+      : { folderId: own, widened: walled ? false : allDocuments || own !== folderId };
     const scope = options.evidence.scope(mindId, resolved, leftOut);
     const searchable = options.documents.searchableCount(scope.documentIds);
     // A Document not read yet has no Passages, so it counted as none (#3906).
@@ -2202,9 +2203,21 @@ export function createChecks(given: ChecksOptions) {
     /** Updates retained Document versions for any ClaimCheck marks currently in `mindId` (#3889). */
     retainEvidence,
 
-    /** Why the Note's Check would search no Document, a file's copies left out; null if it has one. */
-    emptyScope: (mindId: string, allDocuments: boolean): NoDocuments | null =>
-      scopeOf(mindId, allDocuments).empty,
+    /**
+     * Why the Note's Check would search no Document, a file's copies left out; null if it has one.
+     * `reach`: the Documents the AI that runs it may search, which a run admits (#4292).
+     */
+    emptyScope: (
+      mindId: string,
+      allDocuments: boolean,
+      reach?: ReadonlySet<string>,
+    ): NoDocuments | null => {
+      const { empty, check, folderId } = scopeOf(mindId, allDocuments);
+      if (empty || reach === undefined) return empty;
+      const none: NoDocuments = { kind: "no-documents", folderId };
+      const reading = (ids: readonly string[]) => options.documents.unsearchable(ids).reading;
+      return emptyInReach(check, reach, searched, allDocuments, none, reading);
+    },
 
     /** Built-in Note Checks running right now, for windows opening mid-check (#3937). */
     runningChecks(): RunningNoteCheck[] {

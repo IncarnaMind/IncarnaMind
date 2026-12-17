@@ -78,6 +78,27 @@ export function chosenScopeAccess(
   };
 }
 
+/**
+ * A check mark's scope in the User's chosen Search scope: `searched` without the chosen Documents it
+ * couldn't search, deleted, walled, blank or not read yet, so no record names them as searched
+ * (#4292). `resolved`: what the chosen scope resolves to now; null for every Document.
+ */
+export function chosenMark(
+  folderId: string | null,
+  chosen: SearchScope,
+  resolved: readonly string[] | null,
+  searchable: Searched,
+): ClaimCheckScope {
+  const mark = { folderId, widened: false, chosen };
+  if (chosen.documentIds.length === 0) return mark;
+  const inScope = resolved === null ? null : new Set(resolved);
+  const named = chosen.documentIds.filter((id) => inScope === null || inScope.has(id));
+  const read = new Set(searchable(named));
+  const documentIds = chosen.documentIds.filter((id) => read.has(id));
+  if (documentIds.length === chosen.documentIds.length) return mark;
+  return { ...mark, searched: { ...chosen, documentIds } };
+}
+
 /** Plain line telling the AI that chosen Documents in a Note's Search scope weren't searched (#4292). */
 export function omittedChosenNotices(
   omitted: OmittedChosenDocuments | undefined,
@@ -156,6 +177,25 @@ export function admitReachDocuments<
     documentIds: new Set(admitted),
     check: { ...check, scope: { ...scope, documentIds: admitted } },
   };
+}
+
+/**
+ * Why a run with `reach` would search no Document of this check, as `admitReachDocuments` refuses
+ * it, told before any request is spent (#4292); null when it would search one, or refuse otherwise.
+ */
+export function emptyInReach<TEmpty extends { kind: "no-documents" }>(
+  check: { scope: EvidenceScope; marked: ClaimCheckScope },
+  reach: ReadonlySet<string>,
+  searched: Searched,
+  allDocuments: boolean,
+  none: TEmpty,
+  reading: (documentIds: readonly string[]) => number,
+): TEmpty | (TEmpty & { unsearchable: "reading" }) | null {
+  const admitted = admitReachDocuments(check, reach, searched, allDocuments);
+  if (admitted.ok || admitted.reason !== "no-documents") return null;
+  const wanted = check.scope.documentIds;
+  const inReach = [...reach].filter((id) => wanted === null || wanted.includes(id));
+  return reading(inReach) > 0 ? { ...none, unsearchable: "reading" } : none;
 }
 
 /**

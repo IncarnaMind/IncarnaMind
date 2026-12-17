@@ -141,6 +141,14 @@ export function createConsent(
     }
   };
 
+  /** Whether a decision on the flow to the service was taken back (`revoke`). */
+  const revoked = (flowId: DataFlowId, serviceId: string) =>
+    db.get(
+      `SELECT 1 AS found FROM data_flow_consents
+       WHERE flow = ? AND service_id = ? AND deleted_at IS NOT NULL LIMIT 1`,
+      [flowId, serviceId],
+    ) !== undefined;
+
   /** The User's decision on a flow, and what it sends that they haven't accepted. */
   const statusOf = (flow: DataFlow) => {
     const row = find(flow.id, flow.service.id);
@@ -309,6 +317,7 @@ export function createConsent(
           chosen,
           ...(definition.byDefault?.(service.id) && { byDefault: true as const }),
           ...(grown && { added: [...missing] }),
+          ...(decidedAt === null && revoked(flow.id, service.id) && { takenBack: true as const }),
         };
       });
       result.push({ id: definition.id, sends: [...definition.sends], services });
@@ -359,14 +368,7 @@ export function createConsent(
      */
     takenBack(flowId: DataFlowId, service: ExternalService): boolean {
       const row = find(flowId, service.id);
-      if (row) return row.decision === "declined";
-      return (
-        db.get(
-          `SELECT 1 AS found FROM data_flow_consents
-           WHERE flow = ? AND service_id = ? AND deleted_at IS NOT NULL LIMIT 1`,
-          [flowId, service.id],
-        ) !== undefined
-      );
+      return row ? row.decision === "declined" : revoked(flowId, service.id);
     },
 
     /**

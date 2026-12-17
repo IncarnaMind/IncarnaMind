@@ -1,4 +1,4 @@
-import type { AgentPairing, MindCheckEarly, OwnAiCheckProblem } from "../api";
+import type { AgentPairing, MindCheckEarly, OwnAiCheckProblem, SearchScope } from "../api";
 
 /**
  * How a Check pressed with no model set up went to the User's own AI (ADR-0032): "started", in the
@@ -26,6 +26,8 @@ export type OwnAiCheckStart =
       problem: OwnAiCheckProblem;
       /** For "too-old": the version found and the lowest IncarnaMind needs. */
       versions?: { found: string; lowest: string };
+      /** For "no-documents": the Search scope the User chose for the Note, which holds none (#4292). */
+      chosen?: { scope: SearchScope; onlyLeftOut: boolean };
     };
 
 /**

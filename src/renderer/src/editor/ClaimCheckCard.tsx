@@ -116,7 +116,7 @@ import { useBackgroundAgent, useNoteAgentName } from "../ownAiInNote";
 import { ownAiOnlyNow } from "../ownAiPanel";
 import { acceptChange, changeToMake } from "../ownChange";
 import { useQuotedWordsOnPage } from "../quotedWordsOnPage";
-import { useScopeName } from "../scopeDocuments";
+import { useNotReadLine, useScopeName } from "../scopeDocuments";
 import { useAppStore } from "../store";
 import {
   applyDocumentWording,
@@ -1759,6 +1759,7 @@ export function ClaimCard({
     where !== null;
   const looked = useScopeName(checkedScope(check.scope));
   const lookedIn = looked?.name ?? t("composer.scope.all");
+  const notReadLine = useNotReadLine(check.scope);
   // A carried check that read only its sentence's Citations names their Documents, never the
   // scope its Answer's Question searched (#2809).
   const citedNames = check.citedOnly
@@ -2275,6 +2276,11 @@ export function ClaimCard({
               total: looked.more + 1,
             })
           : t("claim.checkedIn", { scope: lookedIn })}
+      </p>
+    ),
+    checkedIn && !nothingFound && !check.citedOnly && notReadLine && (
+      <p key="notRead" data-testid="claim-not-read" className="citation-card-note">
+        {notReadLine}
       </p>
     ),
     wholeRead && (

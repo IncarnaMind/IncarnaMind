@@ -8741,7 +8741,10 @@ export interface ClaimCheckScope {
   folderId: string | null;
   widened: boolean;
   chosen?: SearchScope;
-  /** Subset actually searched when an outside AI checked an unfiled, unscoped Note within its reach (#4292). */
+  /**
+   * What the check really searched when less than its scope (#4292): within an outside AI's reach
+   * for an unfiled, unscoped Note, or `chosen` without the Documents it couldn't search.
+   */
   searched?: SearchScope;
 }
 
@@ -10744,6 +10747,8 @@ export interface DataFlowStatus {
   byDefault?: true;
   /** What the flow sends now that the User's acceptance didn't cover, when it has grown since. */
   added?: DataKind[];
+  /** The User took their decision back in Settings › Privacy and hasn't decided since (#4292). */
+  takenBack?: true;
 }
 
 /** A registered external data flow, for the Privacy page: what it sends, and where. */
@@ -15220,8 +15225,10 @@ export interface CoreApi extends VersionsApi {
   /**
    * How many Documents a Search scope covers that can be searched now; for a
    * scope of none (null), every Document's. 0: the scope holds none (#748).
+   * `checkOf`: the Note or file whose Check this counts for, which searches only
+   * what the User's AI that runs it was given (#4292).
    */
-  countScopeDocuments(scope?: SearchScope | null): Promise<number>;
+  countScopeDocuments(scope?: SearchScope | null, checkOf?: string): Promise<number>;
   /** Stops an Answer of a conversation being written, keeping what it has, or the judgement of its sentences. */
   stopConversationAnswer(input: ConversationAnswerInput): Promise<void>;
   /**

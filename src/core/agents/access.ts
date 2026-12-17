@@ -9281,6 +9281,12 @@ export function createAgentAccess(
         const scopeMind = mindInScope(pairing, grant.reply.scopeMindId);
         return { ...scopeMind, id: grant.mindId };
       }
+      // The User pressed Check on a Note or file in no Folder: its sentences go to this run alone,
+      // never to `read_mind` or a conversation (#4292, ADR-0013).
+      const target =
+        deps.fileCheckTarget?.(grant.mindId) ??
+        deps.minds().find((each) => each.id === grant.mindId);
+      if (target?.folderId === null) return target;
       return checkTargetInScope(pairing, grant.mindId);
     }
     if (grant?.kind === "conversation" && mindId === grant.front.mindId) {

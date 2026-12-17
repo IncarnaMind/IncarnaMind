@@ -74,6 +74,8 @@ const MOST_RUNS = 4;
 /** How long a Note's check may take, all its runs together: as long as the User is told one may. */
 const CHECK_MS = 15 * 60_000;
 
+type HeldBack = "access" | "local-mode" | "taken-back";
+
 interface CheckRunGrant {
   launch: AgentLaunch;
   waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
@@ -84,8 +86,11 @@ interface CheckRunGrant {
 export interface OwnAiChecksOptions {
   runner: OwnAiRunner | undefined;
   requestTraces?: RequestTraceStore;
-  /** The agents the User can ask about this Note now, the one connected or used last first. */
-  askable(mindId: string): AgentPairing[];
+  /**
+   * The agents a Check of this target may run on now, the one connected or used last first: a
+   * Note's or file's own Check may go where asking may not (#4292).
+   */
+  askable(target: CheckTarget): AgentPairing[];
   /** `called`: each call the run's own connections make, and no other connection's (#3955). */
   checkGrant(
     pairingId: string,
@@ -122,9 +127,9 @@ export interface OwnAiChecksOptions {
    */
   consented(pairing: AgentPairing): Promise<boolean>;
   /** Why a run of the agent for the Note may no longer go on, or null while it may. */
-  heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
+  heldBack(pairing: AgentPairing, target: CheckTarget): HeldBack | null;
   /** Why the Note's check would search no Document, told before any request is spent (#4244). */
-  emptyScope(mindId: string, allDocuments: boolean): NoDocuments | null;
+  emptyScope(mindId: string, allDocuments: boolean, pairing: AgentPairing): NoDocuments | null;
   /** True when the Note was written by a newer IncarnaMind and cannot be edited (#4392). */
   mindReadOnly?(mindId: string): boolean;
   /** About how many of the Note's sentences hold no result yet. */
@@ -213,7 +218,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       target,
       pairingId,
       tried,
-      askable: options.askable(target.scopeMindId),
+      askable: options.askable(target),
       everInstalled,
       ...(options.isTickedOnly && { isTickedOnly: options.isTickedOnly }),
       consented: options.consented,
@@ -309,13 +314,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       // Nothing starts with no Document to search: a reply's Check doesn't wait for its Note's
       // Documents being read as the Note's Check does (#3906), and a file's copies are left out
       // of its own check (#4244).
-      const empty = options.emptyScope(
-        target.scopeMindId,
-        target.kind === "note" && target.narrow?.allDocuments === true,
-      );
+      const allDocuments = target.kind === "note" && target.narrow?.allDocuments === true;
+      const empty = options.emptyScope(target.scopeMindId, allDocuments, pairing);
       if (empty) {
         const problem = empty.unsearchable === "reading" ? "reading" : "no-documents";
-        return { kind: "problem", pairing, problem };
+        return { kind: "problem", pairing, problem, ...(empty.chosen && { chosen: empty.chosen }) };
       }
       if (options.ensureReachable) {
         try {
@@ -334,7 +337,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       }
       if (canceled.aborted) return { kind: "stopped" };
       // The consent can wait as long as the User does: what it found may no longer hold.
-      const held = options.heldBack(pairing, target.scopeMindId);
+      const held = options.heldBack(pairing, target);
       if (options.lifetime.aborted || held) {
         if (
           target.kind === "note" &&
@@ -496,7 +499,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       feedback?.onToolDone(call, runsFor);
     };
     const offReach = options.onReachChange(() => {
-      lost ??= options.heldBack(pairing, target.scopeMindId);
+      lost ??= options.heldBack(pairing, target);
       if (lost) stop.abort();
     });
     const prompt = checkPromptFor(target, options.titleOf(target.scopeMindId));

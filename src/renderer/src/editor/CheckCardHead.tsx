@@ -161,6 +161,7 @@ function useCheckedAgainst(doc: Y.Doc, mindId: string, shown: boolean): CheckedA
   const named = useScopeName(hasSearchScope(scope) ? scope : null);
   const documents = useScopeDocumentCount(shown && hasSearchScope(scope) ? scope : null, {
     everyDocument: shown,
+    checkOf: mindId,
   });
   return {
     scope: named

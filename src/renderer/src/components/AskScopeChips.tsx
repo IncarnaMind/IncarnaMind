@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { DocumentKind, SearchScope } from "../../../core/api";
 import { hasSearchScope, type ScopeKind, splitDocumentMiddle } from "../../../shared/searchScope";
+import { folderByDocumentMap } from "../askScopeReach";
+import { folderWallOf } from "../folders";
 import { useLanguage, useT } from "../i18n";
 import { folderName } from "../linkedFolders";
 import { useAppStore } from "../store";
@@ -16,6 +18,8 @@ interface ScopeChipItem {
   id: string;
   name: string;
   deleted: boolean;
+  /** A live Document a check can't search: unreadable, blank, its file gone, or behind another wall. */
+  notRead?: boolean;
   documentKind?: DocumentKind;
   walled: boolean;
   title: string;
@@ -41,6 +45,8 @@ function useResolvedScopeItems(
   const linkedFolders = useAppStore((state) => state.linkedFolders);
   const tags = useAppStore((state) => state.tags);
   const documents = useAppStore((state) => state.documents);
+  const assignments = useAppStore((state) => state.library?.assignments);
+  const folderByDocument = folderByDocumentMap(assignments);
 
   const items: ScopeChipItem[] = [];
   for (const id of scope.folderIds) {
@@ -81,14 +87,27 @@ function useResolvedScopeItems(
     const document = documents.find((each) => each.id === id);
     const deleted = !document;
     const name = document?.name ?? t("scope.chip.deleted.document");
+    const groupId = folderByDocument.get(id) ?? null;
+    const wall = groupId === null || !groups ? null : folderWallOf(groups, groupId);
+    const notRead =
+      document !== undefined &&
+      (document.status === "failed" ||
+        document.status === "no-text" ||
+        document.fileStatus === "missing" ||
+        (wall !== null && wall !== walledFolderId));
     items.push({
       kind: "document",
       id,
       name,
       deleted,
+      notRead,
       documentKind: document?.kind ?? "text",
       walled: false,
-      title: deleted ? t("scope.chip.deleted") : t("scope.chip.document", { name }),
+      title: deleted
+        ? t("scope.chip.deleted")
+        : notRead
+          ? t("scope.chip.notRead", { names: `“${name}”` })
+          : t("scope.chip.document", { name }),
     });
   }
   return items;
@@ -255,6 +274,9 @@ export function NoteScopeChip({
   const deletedCount = items.filter((each) => each.deleted).length;
   const allDeleted = deletedCount === items.length;
   const someDeleted = deletedCount > 0 && !allDeleted;
+  // One count for every cause once any is not a deletion: what the User does is the same (#4292).
+  const notRead = items.filter((each) => each.notRead);
+  const missingCount = deletedCount + notRead.length;
   const sep = language === "zh-CN" ? "、" : ", ";
   const baseLabel = only
     ? first.name
@@ -263,19 +285,32 @@ export function NoteScopeChip({
       : t("scope.chip.count.items", { count: items.length });
   const label = only
     ? baseLabel
-    : allDeleted
-      ? t(deletedCount === 1 ? "scope.chip.count.deleted.one" : "scope.chip.count.deleted", {
-          count: deletedCount,
-        })
-      : someDeleted
-        ? t(
-            deletedCount === 1
-              ? "scope.chip.count.withDeleted.one"
-              : "scope.chip.count.withDeleted",
-            { label: baseLabel, count: deletedCount },
-          )
-        : baseLabel;
-  const tooltip = only ? first.title : items.map((each) => each.name).join(sep);
+    : notRead.length > 0
+      ? missingCount === items.length
+        ? t("noteColumn.reading.untouched", { count: missingCount })
+        : t("scope.chip.count.withNotRead", { label: baseLabel, count: missingCount })
+      : allDeleted
+        ? t(deletedCount === 1 ? "scope.chip.count.deleted.one" : "scope.chip.count.deleted", {
+            count: deletedCount,
+          })
+        : someDeleted
+          ? t(
+              deletedCount === 1
+                ? "scope.chip.count.withDeleted.one"
+                : "scope.chip.count.withDeleted",
+              { label: baseLabel, count: deletedCount },
+            )
+          : baseLabel;
+  const missingNames = items
+    .filter((each) => each.deleted || each.notRead)
+    .map((each) => `“${each.name}”`)
+    .join(sep);
+  const names = items.map((each) => each.name).join(sep);
+  const tooltip = only
+    ? first.title
+    : notRead.length > 0
+      ? `${names}\n${t("scope.chip.notRead", { names: missingNames })}`
+      : names;
   const walled = only && first.walled;
   const removeLabel = only ? t("scope.chip.remove", { name: first.name }) : t("scope.chip.clear");
 

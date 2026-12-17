@@ -113,6 +113,7 @@ import {
 import { createFilesClosing } from "./agents/conversationFilesWork";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
+import { createHostedReach } from "./agents/hostedReach";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { classifyMeetingBlock } from "./agents/meetingNotesGuard";
 import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
@@ -8146,14 +8147,14 @@ export function createCore(adapters: CoreAdapters): Core {
       throw error;
     }
   };
-  const hostedHeldBack = (pairing: AgentPairing, mindId: string) => {
-    // Local mode pauses every pairing, so it comes before the reach it takes away.
-    if (embedding.localOnly()) return "local-mode" as const;
-    if (!agents.askable(mindId, undefined, { hosted: true }).some((each) => each.id === pairing.id))
-      return "access" as const;
-    // An acceptance from before the flow grew still counts for what was allowed then.
-    return consent.allows("hosted-agents", serviceOf(pairing)) ? null : ("taken-back" as const);
-  };
+  const hostedReach = createHostedReach({
+    agents,
+    minds,
+    checkTargets,
+    documents,
+    embedding,
+    consent,
+  });
   const onHostedReachChange = (listener: () => void) => {
     const off = (
       [
@@ -8210,18 +8211,18 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
-    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    askable: hostedReach.checkAskable,
     checkGrant: agents.checkGrant,
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: agents.replyCheckGrant,
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
-    heldBack: hostedHeldBack,
+    heldBack: hostedReach.checkHeldBack,
     mindReadOnly: (mindId) =>
       replyTurnIdOf(mindId) === null &&
       fileCheckIdOf(mindId) === null &&
       content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
-    ...ownCheckCoreFeedback(events, checks),
+    ...ownCheckCoreFeedback(events, checks, hostedReach.checkReach),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     started: (event) => {
@@ -8250,6 +8251,10 @@ export function createCore(adapters: CoreAdapters): Core {
   let acpNarrowChecks: ReturnType<typeof createAcpNarrowChecks> | undefined;
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
+  const noModelForChecks = async () => {
+    const readiness = await chat.readiness(undefined, "checks");
+    return !readiness.ready && readiness.reason === "no-provider";
+  };
   const checkItems = createCheckItems({
     fileChecks,
     document: (documentId) => documents.get(documentId),
@@ -8257,10 +8262,7 @@ export function createCore(adapters: CoreAdapters): Core {
     canvas: (canvasId) => canvases.get(canvasId),
     checkTarget: (request, signal) =>
       withWholeTableRelease(() => checks.checkTarget(request, { signal })),
-    noModelSetUp: async () => {
-      const readiness = await chat.readiness(undefined, "checks");
-      return !readiness.ready && readiness.reason === "no-provider";
-    },
+    noModelSetUp: noModelForChecks,
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
@@ -8412,7 +8414,7 @@ export function createCore(adapters: CoreAdapters): Core {
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
-    heldBack: hostedHeldBack,
+    heldBack: hostedReach.heldBack,
     onReachChange: onHostedReachChange,
     turned: (turn) => events.emit("agents.noteTurn", turn),
     drafted: (draft) => events.emit("agents.noteDraft", draft),
@@ -8990,9 +8992,11 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.meeting.callHelpAgentRetry" });
       return answers.regenerateInConversation(input);
     },
-    countScopeDocuments: async (scope) => {
+    countScopeDocuments: async (scope, checkOf) => {
       const wanted = parseSearchScope(scope);
-      return documents.searchableCount(scopeDocuments(wanted) ?? undefined);
+      const ids = scopeDocuments(wanted) ?? undefined;
+      const own = typeof checkOf === "string" && wanted === null && (await noModelForChecks());
+      return documents.searchableCount((own && hostedReach.searchedBy(checkOf, ids)) || ids);
     },
     stopConversationAnswer: async (input) => answers.stopInConversation(input),
     checkAnswerAgain: (input) => answers.checkAnswerAgain(input),

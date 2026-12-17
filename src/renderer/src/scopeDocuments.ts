@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { SearchScope } from "../../core/api";
+import type { ClaimCheckScope, SearchScope } from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
 import { type ScopeKind, scopeName } from "../../shared/searchScope";
 import { core } from "./core";
@@ -39,14 +39,20 @@ export function useScopeEmpty(scope: SearchScope | null): boolean {
 /**
  * How many Documents a Search scope holds that can be searched now; null scope: every Document,
  * unless `everyDocument` is false. Null until the core has answered, or for a scope not asked
- * about. Asked again when Documents come or change.
+ * about. Asked again when Documents come or change. `checkOf`: the Note whose Check this counts
+ * for, which searches only what its AI was given (#4292).
  */
 export function useScopeDocumentCount(
   scope: SearchScope | null,
-  { everyDocument = true }: { everyDocument?: boolean } = {},
+  { everyDocument = true, checkOf }: { everyDocument?: boolean; checkOf?: string } = {},
 ): number | null {
   // Kept with the scope it counts: another scope's count is never this one's while it is asked.
   const [counted, setCounted] = useState<{ wanted: string; count: number | null } | null>(null);
+  const [reach, setReach] = useState(0);
+  useEffect(() => {
+    if (checkOf === undefined) return;
+    return core.on("agents.changed", () => setReach((each) => each + 1));
+  }, [checkOf]);
   const wanted = scope ? JSON.stringify(scope) : everyDocument ? "null" : null;
   const state = useAppStore((store) =>
     [
@@ -58,7 +64,7 @@ export function useScopeDocumentCount(
       ...store.documents.map((each) => `${each.id}:${each.tags.length}:${each.folderId}`),
     ].join("|"),
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `state` is when to ask again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `state` and `reach` are when to ask again.
   useEffect(() => {
     if (wanted === null) {
       setCounted(null);
@@ -66,7 +72,7 @@ export function useScopeDocumentCount(
     }
     let current = true;
     core
-      .countScopeDocuments(JSON.parse(wanted) as SearchScope | null)
+      .countScopeDocuments(JSON.parse(wanted) as SearchScope | null, checkOf)
       .then((count) => {
         if (current) setCounted({ wanted, count });
       })
@@ -77,7 +83,7 @@ export function useScopeDocumentCount(
     return () => {
       current = false;
     };
-  }, [wanted, state]);
+  }, [wanted, state, checkOf, reach]);
   return counted !== null && counted.wanted === wanted ? counted.count : null;
 }
 
@@ -112,6 +118,22 @@ export function useScopeName(
       deleted: named.name === null,
     }
   );
+}
+
+/** The chosen Documents a landed check couldn't search, as one line under its scope (#4292). */
+export function useNotReadLine(scope: ClaimCheckScope): string | null {
+  const t = useT();
+  const documents = useAppStore((state) => state.documents);
+  if (!scope.chosen || !scope.searched) return null;
+  const searched = new Set(scope.searched.documentIds);
+  const left = scope.chosen.documentIds.filter((id) => !searched.has(id));
+  const first = left[0];
+  if (first === undefined) return null;
+  const name =
+    documents.find((each) => each.id === first)?.name ?? t("scope.chip.deleted.document");
+  return left.length === 1
+    ? t("claim.checkedIn.notRead", { name })
+    : t("claim.checkedIn.notRead.more", { name, count: left.length - 1, total: left.length });
 }
 
 const GONE: Record<ScopeKind, MessageKey> = {

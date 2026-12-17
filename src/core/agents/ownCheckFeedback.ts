@@ -182,7 +182,7 @@ export function ownCheckCoreFeedback(
     on(name: "mind.update", listener: (ev: { mindId: string }) => void): () => void;
   },
   checks: {
-    emptyScope(mindId: string, allDocuments: boolean): NoDocuments | null;
+    emptyScope(mindId: string, allDocuments: boolean, reach?: Set<string>): NoDocuments | null;
     toJudgeOutside(mindId: string): number;
     progressOutside(
       mindId: string,
@@ -191,9 +191,11 @@ export function ownCheckCoreFeedback(
     heldEarlyOutside(mindId: string, share: CheckShare): EarlyCheckSentence[];
     finalizeUnkeptOutside(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
   },
+  checkReach: (pairingId: string, mindId: string) => Set<string>,
 ) {
   return {
-    emptyScope: (mindId: string, allDocuments: boolean) => checks.emptyScope(mindId, allDocuments),
+    emptyScope: (mindId: string, allDocuments: boolean, pairing: { id: string }) =>
+      checks.emptyScope(mindId, allDocuments, checkReach(pairing.id, mindId)),
     toJudge: (mindId: string) => checks.toJudgeOutside(mindId),
     progress: (mindId: string, share: CheckShare) => checks.progressOutside(mindId, share),
     heldEarly: (mindId: string, share: CheckShare) => checks.heldEarlyOutside(mindId, share),

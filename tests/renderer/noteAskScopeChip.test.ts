@@ -237,6 +237,10 @@ async function setConversationFiles(enabled: boolean) {
 }
 
 async function mountBox(mindId: string, doc: Y.Doc, folderId: string | null) {
+  await mountBoxWith(createElement(BoxHarness, { mindId, doc, folderId }));
+}
+
+async function mountBoxWith(element: ReturnType<typeof createElement>) {
   if (root) {
     await act(async () => {
       root?.unmount();
@@ -248,7 +252,7 @@ async function mountBox(mindId: string, doc: Y.Doc, folderId: string | null) {
   page.body.appendChild(container);
   root = createRoot(container);
   await act(async () => {
-    root?.render(createElement(BoxHarness, { mindId, doc, folderId }));
+    root?.render(element);
     await Promise.resolve();
   });
   await act(async () => {
@@ -1625,6 +1629,60 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     const rule = css.match(/\.note-ask-scope-name\s*\{([^}]*)\}/);
     expect(rule?.[1]).toMatch(/white-space:\s*pre\b/);
     expect(rule?.[1]).not.toMatch(/white-space:\s*nowrap\b/);
+  });
+
+  // protects=a chosen Document no check can search is counted on the chip (#4292): "· N deleted" only while every missing one is deleted, otherwise "· N not read" for all, the title naming them; fails_when=a blank, unreadable or walled Document reads as searched
+  for (const language of ["en", "zh-CN"] as const) {
+    it(`counts chosen Documents a check can't search as not read in ${language} (#4292)`, async () => {
+      await setConversationFiles(false);
+      seedStore({ language, withWall: true });
+      const blank = makeDoc("doc-blank", "Blank.txt", { status: "no-text" });
+      useAppStore.setState((prev) => ({ documents: [...prev.documents, blank] }));
+      const chip = async (documentIds: string[]) => {
+        const ydoc = new Y.Doc();
+        setMindScope(ydoc, { folderIds: [], tagIds: [], documentIds });
+        await mountBox("mind-top", ydoc, null);
+        const el = host?.querySelector('[data-testid="note-ask-scope-chip"]');
+        return { label: el?.textContent ?? "", title: el?.getAttribute("title") ?? "" };
+      };
+      const zh = language === "zh-CN";
+      expect((await chip(["doc-a", "doc-gone"])).label).toMatch(
+        zh ? /· 1 项已删除$/ : /· 1 deleted$/,
+      );
+      const mixed = await chip(["doc-a", "doc-blank", "doc-wall", "doc-gone"]);
+      expect(mixed.label).toMatch(zh ? /· 3 个未读$/ : /· 3 not read$/);
+      expect(mixed.title).toContain(
+        zh
+          ? "未读取：“Blank.txt”、“WallBrief.txt”、“已删除的文档”"
+          : "Not read: “Blank.txt”, “WallBrief.txt”, “Deleted Document”",
+      );
+      expect((await chip(["doc-blank", "doc-gone"])).label).toBe(zh ? "2 个未读" : "2 not read");
+      expect((await chip(["doc-a", "doc-b"])).label).not.toMatch(/not read|未读/);
+    });
+  }
+
+  // protects=a landed check's card names the chosen Documents it couldn't search, in one line, and says nothing when it searched them all (#4292); fails_when=the line reads the User's choice instead of what was searched
+  it("names on a check's card the chosen Documents it couldn't search (#4292)", async () => {
+    seedStore({ language: "en", withWall: false });
+    const { useNotReadLine } = await import("../../src/renderer/src/scopeDocuments");
+    const chosen = { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b", "doc-gone"] };
+    const lineFor = async (searched: string[] | null) => {
+      let line: string | null = "unset";
+      function Probe() {
+        line = useNotReadLine({
+          folderId: null,
+          widened: false,
+          chosen,
+          ...(searched && { searched: { ...chosen, documentIds: searched } }),
+        });
+        return null;
+      }
+      await mountBoxWith(createElement(Probe));
+      return line;
+    };
+    expect(await lineFor(null)).toBeNull();
+    expect(await lineFor(["doc-a", "doc-gone"])).toBe("“BetaSpec.txt” wasn’t read");
+    expect(await lineFor(["doc-a"])).toBe("“BetaSpec.txt” and 1 more weren’t read");
   });
 
   // protects=useNoteAskUnderFit disconnects both ResizeObserver and MutationObserver when NoteAskInput unmounts; fails_when=unmount cleanup skips disconnecting either observer
