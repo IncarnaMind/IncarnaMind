@@ -101,9 +101,11 @@ function historyOf(editor: Editor): History | null {
     history.redo = [];
     useUndo.setState({ undone: [] });
   };
-  const cleared = () => {
-    history.undo = stack.undoStack.map((step, seq) => ({ seq, kind: "text", step }));
+  // A new edit clears only Redo (Yjs says so whenever Redo held something): the order stays.
+  const cleared = ({ undoStackCleared }: { undoStackCleared: boolean }) => {
     history.redo = [];
+    if (!undoStackCleared) return;
+    history.undo = stack.undoStack.map((step, seq) => ({ seq, kind: "text", step }));
     history.next = stack.undoStack.length;
   };
   stack.on("stack-item-added", added);
