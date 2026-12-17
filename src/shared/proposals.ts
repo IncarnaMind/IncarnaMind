@@ -36,12 +36,15 @@ import {
 import { originOf, restoreOrigins } from "./blockOrigins";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
+import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
 import {
   removeRejectedElement,
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollback";
 import { setTextOrigin } from "./textOrigins";
+
+export { followsOf };
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
@@ -171,7 +174,8 @@ export function holdsTarget(target: string, text: string, before: string): boole
  * are one in each row (#3958); a cell the User filled where an Accept would
  * take out a column's cells puts that change out of date (`cellsInColumnsOf`).
  * One drawn from a change out of date (`ProposalAttribute.follows`) is out
- * of date with it, as it can't be accepted without it (#3958).
+ * of date with it, as it can't be accepted without it (#3958); inside one Block, all
+ * linked that way are out of date together (#4392).
  * A Proposal that records no text (made before version 5) is never out of date.
  */
 export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
@@ -184,6 +188,7 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
     }
   }
   for (const [id, entry] of found) if (entry.follows.some((each) => stale.has(each))) stale.add(id);
+  staleWithinBlocks(blocks, stale, (value) => readProposalAttribute(value)?.id ?? null);
   return stale;
 }
 
@@ -485,19 +490,12 @@ const idOf = (element: Y.XmlElement): string | null => {
   return typeof id === "string" && id !== "" ? id : null;
 };
 
-/** The Proposals a Proposal's attribute says it follows (`ProposalAttribute.follows`). */
-export function followsOf(value: unknown): string[] {
-  const follows =
-    typeof value === "object" && value !== null
-      ? (value as Record<string, unknown>).follows
-      : undefined;
-  return Array.isArray(follows) ? follows.filter(isText) : [];
-}
-
 /**
  * What a decision of `picked` decides: with each Proposal that follows others
  * (`ProposalAttribute.follows`), them, and with them, it, so a chart drawn again from a table's
- * change never stands without that change, nor stays drawn from one rejected (#3958).
+ * change never stands without that change, nor stays drawn from one rejected (#3958), and a
+ * Citation a rewrite takes out never goes without the rewrite (#4392). Inside one Block, those
+ * linked that way are one change: deciding any of them decides them all (#4392).
  */
 function decidedWith(
   blocks: Y.XmlFragment,
@@ -505,7 +503,7 @@ function decidedWith(
   outcome: "accept" | "reject",
 ): (proposal: ProposalRef) => boolean {
   const follows = new Map<string, string[]>();
-  for (const child of blocks.toArray()) {
+  for (const child of blocks.createTreeWalker((type) => type instanceof Y.XmlElement)) {
     if (!(child instanceof Y.XmlElement)) continue;
     const value = child.getAttribute(PROPOSAL_ATTRIBUTE);
     const ref = readProposalAttribute(value);
@@ -519,6 +517,8 @@ function decidedWith(
   const chosen = new Set(
     waiting.filter((ref) => picked(ref) && !stale.has(ref.id)).map((ref) => ref.id),
   );
+  const refIdOf = (value: unknown) => readProposalAttribute(value)?.id ?? null;
+  decidedWithinBlocks(blocks, chosen, (id) => open.has(id) && !stale.has(id), refIdOf);
   const leftOf = (followed: readonly string[]) => followed.filter((id) => open.has(id));
   for (const [id, followed] of follows) {
     if (!chosen.has(id)) continue;

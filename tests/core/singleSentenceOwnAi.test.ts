@@ -22,6 +22,7 @@ import { readOpinionSentences, writeOpinionSentences } from "../../src/shared/op
 import { folderScope } from "../../src/shared/searchScope";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -89,12 +90,14 @@ async function setup({
   connectClaude = true,
   claudeFolders = "both",
   sentences = [SPRING],
+  files,
 }: {
   ownAi?: OwnAiRunner;
   modelSetUp?: boolean;
   connectClaude?: boolean;
   claudeFolders?: "both" | "coast";
   sentences?: readonly string[];
+  files?: boolean;
 }) {
   const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
   const modelCalls: unknown[] = [];
@@ -110,7 +113,11 @@ async function setup({
   );
   const started = await startAgentsCore(
     model,
-    { canvasFiles, ...(ownAi && { ownAi }) },
+    {
+      canvasFiles,
+      ...(ownAi && (files === undefined ? { ownAi } : await ownAiWithFiles(ownAi, files))),
+      ...(files !== undefined && { conversationFiles: files }),
+    },
     { modelSetUp },
   );
   const { core } = started;
@@ -739,180 +746,188 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
   });
 
   // protects=an ACP-only program (Antigravity, no sealedCheck) runs all four single-sentence actions via the narrowed preloaded check offer and lands code-confirmed marks without ever falling back to Connect your AI; fails_when=ACP programs return not-ready or receive more than the one requested sentence
-  it("runs all four single-sentence actions on an ACP-only program (Antigravity) using the narrowed preloaded offer", async () => {
-    const preloadedSentenceCounts: number[] = [];
-    const run = makeRunner(async (agent, request) => {
-      const effectivePrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
-      const match = effectivePrompt.match(
-        /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
-      );
-      expect(match?.[1], "Expected narrowed <preloaded-check-data> in ACP prompt").toBeTruthy();
-      const offer = JSON.parse(match?.[1] ?? "{}") as {
-        mindId: string;
-        task: string;
-        sentences: { n: number; text: string }[];
-        passages: { text: string }[];
-      };
-      preloadedSentenceCounts.push(offer.sentences.length);
-      const sentence = offer.sentences[0];
-      if (!sentence) throw new Error("Empty preloaded offer");
-      if (sentence.text === OPINION) {
-        const first = structured<{
-          marked: number;
-          unconfirmed: number[];
-          task?: string;
-          sentences?: { n: number; text: string }[];
-        }>(
-          await agent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: offer.mindId,
-              task: offer.task,
-              results: [{ n: sentence.n, verdict: "own view", explanation: "Opinion." }],
-            },
-          }),
+  it.each([false, true])(
+    "runs all four single-sentence actions on an ACP-only program (Antigravity) using the narrowed preloaded offer (conversation files %s)",
+    async (files) => {
+      const preloadedSentenceCounts: number[] = [];
+      const run = makeRunner(async (agent, request) => {
+        const effectivePrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        const match = effectivePrompt.match(
+          /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
         );
-        expect(first.marked).toBe(0);
-        expect(first.sentences).toHaveLength(1);
-        structured(
-          await agent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: offer.mindId,
-              task: first.task ?? offer.task,
-              results: [
-                {
-                  n: first.sentences?.[0]?.n ?? sentence.n,
-                  verdict: "not found",
-                  explanation: "Not mentioned in the Documents.",
-                },
-              ],
-            },
-          }),
-        );
-      } else {
-        const quote =
-          sentence.text === ALPINE
-            ? "Alpine glaciers retreat fastest"
-            : "Spring tides happen twice a month";
-        const query = sentence.text === ALPINE ? "Alpine glaciers" : "spring tides";
-        const cite = await citeIn(agent, query, quote);
-        structured(
-          await agent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: offer.mindId,
-              task: offer.task,
-              results: [{ n: sentence.n, verdict: "supported", cites: [cite] }],
-            },
-          }),
-        );
-      }
-      return { kind: "finished", reply: "Done." };
-    });
+        expect(match?.[1], "Expected narrowed <preloaded-check-data> in ACP prompt").toBeTruthy();
+        const offer = JSON.parse(match?.[1] ?? "{}") as {
+          mindId: string;
+          task: string;
+          sentences: { n: number; text: string }[];
+          passages: { text: string }[];
+        };
+        preloadedSentenceCounts.push(offer.sentences.length);
+        const sentence = offer.sentences[0];
+        if (!sentence) throw new Error("Empty preloaded offer");
+        if (sentence.text === OPINION) {
+          const first = structured<{
+            marked: number;
+            unconfirmed: number[];
+            task?: string;
+            sentences?: { n: number; text: string }[];
+          }>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: offer.mindId,
+                task: offer.task,
+                results: [{ n: sentence.n, verdict: "own view", explanation: "Opinion." }],
+              },
+            }),
+          );
+          expect(first.marked).toBe(0);
+          expect(first.sentences).toHaveLength(1);
+          structured(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: offer.mindId,
+                task: first.task ?? offer.task,
+                results: [
+                  {
+                    n: first.sentences?.[0]?.n ?? sentence.n,
+                    verdict: "not found",
+                    explanation: "Not mentioned in the Documents.",
+                  },
+                ],
+              },
+            }),
+          );
+        } else {
+          const quote =
+            sentence.text === ALPINE
+              ? "Alpine glaciers retreat fastest"
+              : "Spring tides happen twice a month";
+          const query = sentence.text === ALPINE ? "Alpine glaciers" : "spring tides";
+          const passage = offer.passages.find((item) => item.text.includes(quote));
+          const cite = files
+            ? passage?.text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\]/)?.[0]
+            : await citeIn(agent, query, quote);
+          if (!cite) throw new Error(`No Citation for ${quote}`);
+          structured(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: offer.mindId,
+                task: offer.task,
+                results: [{ n: sentence.n, verdict: "supported", cites: [cite] }],
+              },
+            }),
+          );
+        }
+        return { kind: "finished", reply: "Done." };
+      });
 
-    const { core, mindId, client, ids, spans } = await setup({
-      ownAi: run.adapter,
-      connectClaude: false,
-      sentences: [SPRING, ALPINE, OPINION, SPRING],
-    });
-    await core.setAgentsEnabled(false);
-    await core.setOwnAiProgram("antigravity", true);
-    await core.chooseNoteMode(mindId, null, "auto");
+      const { core, mindId, client, ids, spans } = await setup({
+        ownAi: run.adapter,
+        connectClaude: false,
+        sentences: [SPRING, ALPINE, OPINION, SPRING],
+        files,
+      });
+      await core.setAgentsEnabled(false);
+      await core.setOwnAiProgram("antigravity", true);
+      await core.chooseNoteMode(mindId, null, "auto");
 
-    const [b0, b1, b2, b3] = ids;
-    if (!b0 || !b1 || !b2 || !b3) throw new Error("Missing block ids.");
+      const [b0, b1, b2, b3] = ids;
+      if (!b0 || !b1 || !b2 || !b3) throw new Error("Missing block ids.");
 
-    // 1. Check on one unchecked sentence
-    const r1 = await core.checkSentences({
-      requestId: "acp-1",
-      mindId,
-      from: { blockId: b0, offset: 0 },
-      to: { blockId: b0, offset: SPRING.length },
-      action: "check-against-documents",
-    });
-    expect(r1).toMatchObject({ kind: "checked", checked: 1 });
+      // 1. Check on one unchecked sentence
+      const r1 = await core.checkSentences({
+        requestId: "acp-1",
+        mindId,
+        from: { blockId: b0, offset: 0 },
+        to: { blockId: b0, offset: SPRING.length },
+        action: "check-against-documents",
+      });
+      expect(r1).toMatchObject({ kind: "checked", checked: 1 });
 
-    // 2. Search all Documents (widened to Folder Ice's Glaciers.md)
-    const r2 = await core.checkSentences({
-      requestId: "acp-2",
-      mindId,
-      from: { blockId: b1, offset: 0 },
-      to: { blockId: b1, offset: ALPINE.length },
-      action: "check-against-documents",
-      allDocuments: true,
-    });
-    expect(r2).toMatchObject({ kind: "checked", checked: 1 });
+      // 2. Search all Documents (widened to Folder Ice's Glaciers.md)
+      const r2 = await core.checkSentences({
+        requestId: "acp-2",
+        mindId,
+        from: { blockId: b1, offset: 0 },
+        to: { blockId: b1, offset: ALPINE.length },
+        action: "check-against-documents",
+        allDocuments: true,
+      });
+      expect(r2).toMatchObject({ kind: "checked", checked: 1 });
 
-    // 3. Check anyway on an opinion (with first own-view refusal enforced)
-    writeOpinionSentences(client.doc, [
-      {
-        id: "acp-opinion-1",
-        blockId: b2,
-        text: OPINION,
-        occurrence: 0,
-        parts: [
-          {
-            span: { start: 0, end: OPINION.length },
-            kind: "opinion",
-            verdict: null,
-            evidence: [],
-            says: null,
-            unsupported: null,
-            calculation: null,
-            reason: null,
-            detail: null,
-            versions: [],
-            excluded: [],
-            citedCaseUnchecked: false,
-            citedCaseFound: false,
-          },
-        ],
-      },
-    ]);
-    await client.settled();
-    const r3 = await core.checkSentences({
-      requestId: "acp-3",
-      mindId,
-      part: { id: "acp-opinion-1", span: { start: 0, end: OPINION.length } },
-      from: { blockId: b2, offset: 0 },
-      to: { blockId: b2, offset: OPINION.length },
-      action: "check-against-documents",
-    });
-    expect(r3).toMatchObject({ kind: "checked", checked: 1 });
-
-    // 4. Re-check after wording edit
-    const r4 = await core.checkSentences({
-      requestId: "acp-4",
-      mindId,
-      from: { blockId: b3, offset: 0 },
-      to: { blockId: b3, offset: SPRING.length },
-      action: "check-against-documents",
-    });
-    expect(r4).toMatchObject({ kind: "checked", checked: 1 });
-
-    expect(preloadedSentenceCounts).toEqual([1, 1, 1, 1]);
-    expect(run.runs.map((r) => r.modes?.start)).toEqual(["auto", "auto", "auto", "auto"]);
-    expect(run.runs.map((r) => r.client)).toEqual([
-      "antigravity",
-      "antigravity",
-      "antigravity",
-      "antigravity",
-    ]);
-    expect(mindCheckOf(client.doc)).toBeNull();
-    const allSpans = await spans();
-    expect(allSpans).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ text: ALPINE, state: "supported", widened: true }),
-        expect.objectContaining({
+      // 3. Check anyway on an opinion (with first own-view refusal enforced)
+      writeOpinionSentences(client.doc, [
+        {
           id: "acp-opinion-1",
+          blockId: b2,
           text: OPINION,
-          state: "unsupported",
-          unsupportedWord: "not-found",
-        }),
-      ]),
-    );
-  });
+          occurrence: 0,
+          parts: [
+            {
+              span: { start: 0, end: OPINION.length },
+              kind: "opinion",
+              verdict: null,
+              evidence: [],
+              says: null,
+              unsupported: null,
+              calculation: null,
+              reason: null,
+              detail: null,
+              versions: [],
+              excluded: [],
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+            },
+          ],
+        },
+      ]);
+      await client.settled();
+      const r3 = await core.checkSentences({
+        requestId: "acp-3",
+        mindId,
+        part: { id: "acp-opinion-1", span: { start: 0, end: OPINION.length } },
+        from: { blockId: b2, offset: 0 },
+        to: { blockId: b2, offset: OPINION.length },
+        action: "check-against-documents",
+      });
+      expect(r3).toMatchObject({ kind: "checked", checked: 1 });
+
+      // 4. Re-check after wording edit
+      const r4 = await core.checkSentences({
+        requestId: "acp-4",
+        mindId,
+        from: { blockId: b3, offset: 0 },
+        to: { blockId: b3, offset: SPRING.length },
+        action: "check-against-documents",
+      });
+      expect(r4).toMatchObject({ kind: "checked", checked: 1 });
+
+      expect(preloadedSentenceCounts).toEqual([1, 1, 1, 1]);
+      expect(run.runs.map((r) => r.modes?.start)).toEqual(["auto", "auto", "auto", "auto"]);
+      expect(run.runs.map((r) => r.client)).toEqual([
+        "antigravity",
+        "antigravity",
+        "antigravity",
+        "antigravity",
+      ]);
+      expect(mindCheckOf(client.doc)).toBeNull();
+      const allSpans = await spans();
+      expect(allSpans).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ text: ALPINE, state: "supported", widened: true }),
+          expect.objectContaining({
+            id: "acp-opinion-1",
+            text: OPINION,
+            state: "unsupported",
+            unsupportedWord: "not-found",
+          }),
+        ]),
+      );
+    },
+  );
 
   // protects=refactoring ownRun.ts for narrowed checks leaves the whole-Note check's system prompt, user prompt, and first check_mind_yourself task matching the recorded fixture; fails_when=any character of the whole-Note check's instructions, user prompt, or first task drifts unexpectedly from wholeNoteOwnAiMain.json
   it("keeps whole-Note Check system prompt, user prompt, and first task matching the recorded fixture", async () => {

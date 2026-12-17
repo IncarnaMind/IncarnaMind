@@ -203,6 +203,10 @@ export function createOutsideAiUsageTracker(options: {
       if (info.tool === "check_mind_yourself" || info.tool === "report_check") {
         if (info.mindId === null) return;
         const key = checkKey(info.pairingId, info.mindId);
+        if (info.outcome === "failed" && info.checkReport?.stopped) {
+          if (checks.has(key)) finishCheck(key, "stopped", now, info.checkReport.unkept);
+          return;
+        }
         if (info.tool === "check_mind_yourself") {
           if (info.outcome !== "done") return;
           const existing = checks.get(key);

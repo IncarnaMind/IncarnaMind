@@ -1,6 +1,6 @@
 import type { OwnAiFailure } from "../adapters";
-import type { NoteTurnProblem, OwnAiCheckProblem } from "../api";
-import type { RunCall } from "./askedChecks";
+import type { NoteTurnProblem, OwnAiCheckEnd, OwnAiCheckProblem } from "../api";
+import type { CheckRefusalCause, RunCall } from "./askedChecks";
 
 export const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   "signed-out": "signed-out",
@@ -55,8 +55,55 @@ export function toCheckProblem(problem: NoteTurnProblem | null | undefined): Own
     case "missing":
     case "unreachable":
     case "no-marks":
+    case "newer-version":
       return problem;
     default:
       return "failed";
   }
+}
+
+export interface OwnCheckOutcomeState {
+  lost: OwnAiCheckProblem | null;
+  stoppedNewerVersion: boolean;
+  aborted: boolean;
+  outOfTime: boolean;
+  landed: boolean;
+  marks: boolean;
+  sharedStillHeld: boolean;
+  judgedAll: boolean;
+  failed: OwnAiFailure | null;
+  anyRefused: boolean;
+  refusedProblem: CheckRefusalCause | null;
+  unkept: number;
+  notChecked: number;
+}
+
+export function resolveOwnCheckOutcome(
+  state: OwnCheckOutcomeState,
+): Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked"> {
+  const marked = state.marks ? { marked: true as const } : {};
+  if (state.lost) return { outcome: "failed", problem: state.lost };
+  if (state.stoppedNewerVersion) {
+    return state.landed || state.marks
+      ? { outcome: "stopped", problem: "newer-version", ...marked }
+      : { outcome: "failed", problem: "newer-version" };
+  }
+  if (state.aborted && !state.outOfTime) return { outcome: "stopped", problem: null };
+  if ((state.landed || state.sharedStillHeld) && state.judgedAll) {
+    return { outcome: "landed", problem: null, ...(state.unkept > 0 && { unkept: state.unkept }) };
+  }
+  if (state.outOfTime) return { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked };
+  if (state.failed) return { outcome: "failed", problem: PROBLEM_OF[state.failed], ...marked };
+  if (state.landed && state.anyRefused) {
+    return {
+      outcome: "failed",
+      problem: "partly-checked",
+      ...(state.notChecked > 0 && { unkept: state.notChecked }),
+    };
+  }
+  if (state.landed || state.sharedStillHeld) {
+    return { outcome: "landed", problem: null, ...(state.unkept > 0 && { unkept: state.unkept }) };
+  }
+  if (state.anyRefused) return { outcome: "failed", problem: state.refusedProblem ?? "failed" };
+  return { outcome: "failed", problem: "no-marks" };
 }
