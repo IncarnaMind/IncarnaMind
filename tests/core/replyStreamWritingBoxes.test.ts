@@ -25,6 +25,7 @@ import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createSourceFolder } from "../helpers/documents";
+import { measureStringWork } from "../helpers/measureStringWork";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 
@@ -851,7 +852,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     }
   }, 30_000);
 
-  // protects=Box 10 (#4392): streaming with explicit delta over growing concatenated strings stays linear across 4x size (no V8 ConsString flattening per chunk); fails_when=streaming cost grows superlinearly with text length
+  // protects=Box 10 (#4392): streaming with explicit delta over growing concatenated strings stays linear across 4x size (no per-chunk full-string scan or V8 ConsString flattening); fails_when=streaming scans or emits superlinear work in text length
   it("Box 10: streaming with delta stays linear across concatenated 30,000-char vs 4x7,500-char writings", async () => {
     const unit = "Ferries carried 212,000 passengers across the harbour in May. ";
     const makeText = (length: number) =>
@@ -861,11 +862,12 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     const chunkSize = 24;
 
     let nextRun: { target: string; count: number } = { target: smallText, count: 1 };
-    let lastMs = 0;
+    let lastWork = { scannedChars: 0, ops: 0 };
     const env = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       const { target, count } = nextRun;
-      let ms = 0;
+      let scannedChars = 0;
+      let ops = 0;
       for (let r = 0; r < count; r++) {
         const read =
           r === 0
@@ -883,20 +885,32 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
           }),
         );
         let acc = "";
-        const startAt = performance.now();
         for (let i = 0; i < target.length; i += chunkSize) {
           const delta = target.slice(i, i + chunkSize);
           acc = `${acc}${delta}`;
-          request.progress?.({ kind: "said", text: acc, ...(i > 0 && { delta }) });
+          const step = { kind: "said" as const, text: acc, ...(i > 0 && { delta }) };
+          const chunk = measureStringWork(() => {
+            request.progress?.(step);
+          });
+          scannedChars += chunk.scannedChars;
+          ops += chunk.ops;
         }
-        ms += performance.now() - startAt;
       }
-      lastMs = ms;
+      lastWork = { scannedChars, ops };
       return { kind: "finished", reply: target };
     });
 
-    const runSize = async (size: number, count: number): Promise<number> => {
+    let emittedDraftChars = 0;
+    env.core.on("agents.noteDraft", (event) => {
+      if (event.kind !== "delta") return;
+      for (const part of event.parts) {
+        if (part.textDelta) emittedDraftChars += part.textDelta.length;
+      }
+    });
+
+    const runSize = async (size: number, count: number) => {
       nextRun = { target: size === 7_500 ? smallText : largeText, count };
+      emittedDraftChars = 0;
       const mind = await env.core.createMind({
         title: `Delta ${size}x${count}`,
         folderId: env.folder.id,
@@ -909,27 +923,22 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
         }),
       );
       expect(end.state).toBe("landed");
-      return lastMs;
+      const landedChars = (await readNoteLines(env.core, mind.id)).join("").length;
+      return { ...lastWork, emittedDraftChars, landedChars };
     };
 
-    const median = (values: number[]) => {
-      const sorted = [...values].sort((a, b) => a - b);
-      return sorted[Math.floor(sorted.length / 2)] ?? 0;
-    };
+    const small = await runSize(7_500, 4);
+    const large = await runSize(30_000, 1);
 
-    await runSize(7_500, 1);
-    const small: number[] = [];
-    const large: number[] = [];
-    for (let round = 0; round < 3; round++) {
-      small.push(await runSize(7_500, 4));
-      large.push(await runSize(30_000, 1));
-    }
-    const smallMedian = median(small);
-    const largeMedian = median(large);
+    expect(small.landedChars).toBe(smallText.length * 4);
+    expect(large.landedChars).toBe(largeText.length);
+    expect(small.emittedDraftChars).toBe(smallText.length * 4);
+    expect(large.emittedDraftChars).toBe(largeText.length);
+    // Counted work must stay within 1.5x (a quadratic scan over 1x30k vs 4x7.5k is ~4x).
     expect(
-      largeMedian,
-      `delta 1x30k median (${largeMedian.toFixed(2)} ms) vs 4x7.5k median (${smallMedian.toFixed(2)} ms)`,
-    ).toBeLessThan(Math.max(smallMedian * 2.2, smallMedian + 5));
+      large.scannedChars,
+      `1x30k scanned ${large.scannedChars} chars (${large.ops} ops) vs 4x7.5k scanned ${small.scannedChars} chars (${small.ops} ops)`,
+    ).toBeLessThanOrEqual(Math.max(small.scannedChars * 1.5, largeText.length));
   });
 
   // protects=Review 1 (#4392): when a writing clashes and is kept in the reply (fallbackReplies) and a later Tool call informs the AI, pre-writing prose stays in the reply even when the runner's final reply holds only the last part (ACP shape); fails_when=pre-writing or mid-turn prose is dropped because fallbackReplies does not set landingFailed

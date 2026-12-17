@@ -3,8 +3,19 @@
  */
 import type { HeardWord } from "../../shared/wordTimes";
 import { MEETING_SAMPLE_RATE } from "../adapters";
+import { toldTokens } from "./context";
 import { repeatedTail } from "./speechText";
 import { spokenUnits } from "./spokenLanguage";
+
+/**
+ * Qwen3-ASR's limits, sherpa-onnx's own defaults set here so the log can say when a reading
+ * reaches one (#1031).
+ */
+export const MAX_NEW_TOKENS = 128;
+export const MAX_TOTAL_TOKENS = 512;
+const HEADER_TOKENS = 3;
+const PROMPT_TOKENS = 15;
+const AUDIO_TOKENS_PER_SECOND = 13;
 
 /** Minimum stretch length checked for a skipped leading or trailing span of speech. */
 const MIN_SKIP_STRETCH_MS = 6_000;
@@ -100,6 +111,16 @@ export function skippedSpeechSpan(
       break;
     }
   }
+  if (startIndex >= 0) {
+    const startMs = heardTokens[startIndex]?.ms ?? 0;
+    if (
+      startMs >= MIN_SKIP_SPEECH_MS &&
+      activeSpeechMs(samples, 0, startMs) >= MIN_SKIP_SPEECH_MS
+    ) {
+      return true;
+    }
+  }
+
   const lastPair = [textTokens.at(-2), textTokens.at(-1)];
   let endIndex = -1;
   for (let i = heardTokens.length - 1; i >= 1; i--) {
@@ -108,26 +129,41 @@ export function skippedSpeechSpan(
       break;
     }
   }
-  if (startIndex < 0 || endIndex <= startIndex) return false;
-
-  const startMs = heardTokens[startIndex]?.ms ?? 0;
-  const endMs = heardTokens[endIndex]?.ms ?? durationMs;
-  if (startMs >= MIN_SKIP_SPEECH_MS && activeSpeechMs(samples, 0, startMs) >= MIN_SKIP_SPEECH_MS) {
-    return true;
-  }
-  if (
-    durationMs - endMs >= MIN_SKIP_SPEECH_MS &&
-    activeSpeechMs(samples, endMs, durationMs) >= MIN_SKIP_SPEECH_MS
-  ) {
-    return true;
+  if (endIndex >= 0) {
+    const endMs = heardTokens[endIndex]?.ms ?? durationMs;
+    if (
+      durationMs - endMs >= MIN_SKIP_SPEECH_MS &&
+      activeSpeechMs(samples, endMs, durationMs) >= MIN_SKIP_SPEECH_MS
+    ) {
+      return true;
+    }
   }
   return false;
 }
 
+/** Whether `parts` keeps enough of `plain`'s own words to be a recovery rather than a rewrite. */
+function sharesWordsWithFirst(plain: string, parts: string): boolean {
+  const plainTokens = tokensOf(plain);
+  if (plainTokens.length === 0) return false;
+  const counts = new Map<string, number>();
+  for (const token of tokensOf(parts)) counts.set(token, (counts.get(token) ?? 0) + 1);
+  let shared = 0;
+  for (const token of plainTokens) {
+    const left = counts.get(token) ?? 0;
+    if (left > 0) {
+      shared++;
+      counts.set(token, left - 1);
+    }
+  }
+  const needed = Math.min(plainTokens.length, Math.max(2, Math.ceil(plainTokens.length / 2)));
+  return shared >= needed;
+}
+
 /** Whether a two-part retry recovered substantial real speech over `plain`. */
 export function shouldKeepPartsRecovery(plain: string, parts: string): boolean {
-  if (!parts.trim() || replacementOnly(parts) || repeatedTail(parts)) return false;
-  return spokenUnits(parts) >= spokenUnits(plain) + MIN_RECOVERED_UNITS;
+  if (!parts.trim() || parts.includes("\uFFFD") || repeatedTail(parts)) return false;
+  if (spokenUnits(parts) < spokenUnits(plain) + MIN_RECOVERED_UNITS) return false;
+  return sharesWordsWithFirst(plain, parts);
 }
 
 /**
@@ -136,4 +172,48 @@ export function shouldKeepPartsRecovery(plain: string, parts: string): boolean {
  */
 export function transcriptionThreads(cores: number): number {
   return Math.max(1, Math.min(4, cores <= 3 ? cores - 1 : cores - 2));
+}
+
+/**
+ * Whether a reading reached one of Qwen3-ASR's limits, its words cut short, and says so in the log:
+ * counted from the `tokens` its words took and the audio it read, erring high. None of its words
+ * are logged.
+ */
+export function atLimit(
+  samples: Float32Array,
+  words: readonly string[],
+  tokens: number,
+  newTokens: number,
+): boolean {
+  const written = tokens + HEADER_TOKENS;
+  const seconds = samples.length / MEETING_SAMPLE_RATE;
+  const total =
+    PROMPT_TOKENS + toldTokens(words) + Math.ceil(seconds * AUDIO_TOKENS_PER_SECOND) + written;
+  if (written < newTokens && total < MAX_TOTAL_TOKENS) return false;
+  // The process has no logger of its own: its output goes to the app's log.
+  console.warn(
+    "A reading of the speech model reached its token limit; its words may be cut short.",
+    {
+      limit: written >= newTokens ? newTokens : MAX_TOTAL_TOKENS,
+      seconds: Math.round(seconds * 10) / 10,
+      written,
+      total,
+    },
+  );
+  return true;
+}
+
+/** Logs the distinct outcome of a skipped-speech two-part retry without logging spoken words (#1741). */
+export function logSkippedSpanRetry(
+  outcome: "kept" | "rejected",
+  seconds: number,
+  cutAt: number,
+  reason?: string,
+): void {
+  console.warn("A stretch that skipped live speech was retried in two parts.", {
+    outcome,
+    ...(reason && { reason }),
+    seconds,
+    cutAt,
+  });
 }

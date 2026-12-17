@@ -12,6 +12,16 @@ describe("A test's wait for a state (#3000)", () => {
     } finally {
       clearTimeout(later);
     }
+
+    let polled = false;
+    const laterPoll = setTimeout(() => {
+      polled = true;
+    }, 1_300);
+    try {
+      await expect.poll(() => polled).toBe(true);
+    } finally {
+      clearTimeout(laterPoll);
+    }
   });
 
   // protects=a limit a test names is the one its wait gets, as options or as a number, and an interval named alone keeps the suite's limit; fails_when=the setup overrides a named limit, so a wait meant to end soon runs on; no_claim=waits made by helpers, which name their own.
@@ -21,6 +31,9 @@ describe("A test's wait for a state (#3000)", () => {
     };
     await expect(vi.waitFor(never, { timeout: 60, interval: 10 })).rejects.toThrow("not reached");
     await expect(vi.waitFor(never, 60)).rejects.toThrow("not reached");
+    await expect(
+      expect.poll(() => false, { timeout: 60, interval: 10 }).toBe(true),
+    ).rejects.toThrow();
     let calls = 0;
     await vi.waitFor(
       () => {

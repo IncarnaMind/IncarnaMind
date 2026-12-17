@@ -607,4 +607,106 @@ describe("traceProgram ACP & stderr hygiene (#4213)", () => {
         .map((e) => e.fields?.name),
     ).toEqual(["mcpToolCall"]);
   });
+
+  // protects=ACP program trace identifies our own MCP server only by structured server/tool/callId fields and never by free-text title, so a program step whose title starts with incarnamind_ is logged as request.program while real our-server calls across ACP programs are skipped (#4213); fails_when=title starting with incarnamind_ is dropped from request.program or real Gemini/Qwen/Goose server calls leak into request.program
+  it("tells our ACP server by server/tool identity and still logs program steps whose title starts with incarnamind_", () => {
+    const entries: Array<{ event: string; fields?: Record<string, unknown> }> = [];
+    const log: Logger = {
+      info(event, fields) {
+        entries.push({ event, fields });
+      },
+      warn() {},
+      error() {},
+    };
+    const channel = createRequestTraceChannel(
+      { log, conversationId: "conv-title", program: "antigravity", mode: "default" },
+      "turn-title",
+      new AbortController().signal,
+    );
+    const program = traceProgram("acp", channel);
+    program?.send({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: {} });
+
+    // Program steps whose title starts with incarnamind_ or Run mcp_incarnamind_note_ (no server identity) MUST log.
+    const externalSteps = [
+      { toolCallId: "ext-read", kind: "read", title: "incarnamind_notes.md" },
+      { toolCallId: "ext-exec", kind: "execute", title: "incarnamind_export.py" },
+      { toolCallId: "ext-other", title: "Run mcp_incarnamind_note_search" },
+    ];
+    for (const step of externalSteps) {
+      program?.receive({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-1",
+          update: { sessionUpdate: "tool_call", ...step, status: "in_progress" },
+        },
+      });
+      program?.receive({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-1",
+          update: { sessionUpdate: "tool_call_update", ...step, status: "completed" },
+        },
+      });
+    }
+    // None of those external steps should have fired request.firstTool yet.
+    expect(entries.filter((e) => e.event === "request.firstTool")).toHaveLength(0);
+
+    // Real our-server calls across ACP programs (Antigravity, Qwen, Gemini CLI, Goose) — including
+    // a follow-up tool_call_update that omits `name` — must NOT log request.program.
+    const ourCalls = [
+      {
+        start: { toolCallId: "our-ag", name: "mcp__incarnamind_note__run_analysis" },
+        end: { toolCallId: "our-ag" },
+      },
+      {
+        start: { toolCallId: "our-qwen", name: "mcp__incarnamind-note__search" },
+        end: { toolCallId: "our-qwen" },
+      },
+      {
+        start: {
+          toolCallId:
+            "mcp_incarnamind_note_read_mind__mcp_incarnamind_note_read_mind_1796667182015_0",
+          title: "read_mind(mindId: m-1)",
+        },
+        end: {
+          toolCallId:
+            "mcp_incarnamind_note_read_mind__mcp_incarnamind_note_read_mind_1796667182015_0",
+        },
+      },
+      {
+        start: {
+          toolCallId: "our-goose",
+          _meta: { goose: { toolCall: { extensionName: "incarnamind_note", toolName: "search" } } },
+        },
+        end: { toolCallId: "our-goose" },
+      },
+    ];
+    for (const call of ourCalls) {
+      program?.receive({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-1",
+          update: { sessionUpdate: "tool_call", ...call.start, status: "in_progress" },
+        },
+      });
+      program?.receive({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-1",
+          update: { sessionUpdate: "tool_call_update", ...call.end, status: "completed" },
+        },
+      });
+    }
+    channel.close("landed");
+
+    expect(entries.filter((e) => e.event === "request.firstTool")).toHaveLength(1);
+    expect(entries.filter((e) => e.event === "request.program").map((e) => e.fields?.name)).toEqual(
+      ["read", "execute", "other"],
+    );
+    expect(JSON.stringify(entries)).not.toContain("incarnamind_notes.md");
+  });
 });

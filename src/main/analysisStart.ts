@@ -32,9 +32,8 @@ export const ANALYSIS_START_WAIT_MS = 45_000;
 
 /**
  * Upper bound before a start or job-take that never answers is treated as wedged and cleaned up
- * (5 min = 300 s). Grounded in packaged macOS measurements (4–9 s idle cold start, up to 44 s
- * starved start + 107 s spare/extra-package prep, 156–174 s worst passing Nightly runs, and
- * `engineCheck.ts`'s 4 min retry bound) (#4213).
+ * (5 min = 300 s). Shared by the start coordinator, first/spare job-take cleanup, and
+ * `runAnalysisUntilStarted` (engine check) (#4213).
  */
 export const ANALYSIS_STUCK_START_MS = 5 * 60_000;
 
@@ -63,6 +62,15 @@ export type AnalysisAcquireResult<T> =
   | { kind: "failed"; message: string }
   | { kind: "stopped" };
 
+export const acquireFailureEnd = <T>(
+  acquired: Exclude<AnalysisAcquireResult<T>, { kind: "ready" }>,
+): AnalysisEnd =>
+  acquired.kind === "stopped"
+    ? { kind: "stopped" }
+    : acquired.kind === "still-starting"
+      ? { kind: "unavailable", reason: "starting", detail: "Python is still starting." }
+      : { kind: "unavailable", reason: "start", detail: acquired.message };
+
 export interface AnalysisStartCoordinatorOptions<T> {
   start(): AnalysisStartHandle<T>;
   log: Pick<Logger, "info" | "error">;
@@ -76,7 +84,11 @@ export interface AnalysisStartCoordinatorOptions<T> {
 }
 
 export interface AnalysisStartCoordinator<T> {
-  acquire(signal: AbortSignal, onStarting?: () => void): Promise<AnalysisAcquireResult<T>>;
+  acquire(
+    signal: AbortSignal,
+    onStarting?: () => void,
+    waitLimitMsOverride?: number,
+  ): Promise<AnalysisAcquireResult<T>>;
   /** Closes `handle` if it is still current, and starts a replacement immediately when `again` is true. */
   replace(handle: AnalysisStartHandle<T>, again: boolean): void;
   /** Closes the current handle if idle (only when already ready, never mid-start). */
@@ -148,13 +160,19 @@ export function createAnalysisStartCoordinator<T>(
   };
 
   return {
-    async acquire(signal, onStarting) {
+    async acquire(signal, onStarting, waitLimitMsOverride) {
       if (closed || signal.aborted) return { kind: "stopped" };
       const entry = current ?? beginStart();
       if (entry.handle.isReady) {
         return { kind: "ready", sandbox: entry.handle.value, handle: entry.handle };
       }
       onStarting?.();
+      const effectiveWaitMs = waitLimitMsOverride ?? waitLimitMs;
+      if (effectiveWaitMs <= 0) {
+        const elapsedMs = Math.max(0, Math.round(clock() - entry.startedAt));
+        options.log.info("analysis.stillStarting", { waitLimitMs: 0, elapsedMs });
+        return { kind: "still-starting", elapsedMs, waitLimitMs: 0 };
+      }
       return new Promise<AnalysisAcquireResult<T>>((resolve) => {
         let settled = false;
         const finish = (result: AnalysisAcquireResult<T>) => {
@@ -171,9 +189,9 @@ export function createAnalysisStartCoordinator<T>(
         const onStuck = (message: string) => finish({ kind: "failed", message });
         const timer = setTimer(() => {
           const elapsedMs = Math.max(0, Math.round(clock() - entry.startedAt));
-          options.log.info("analysis.stillStarting", { waitLimitMs, elapsedMs });
-          finish({ kind: "still-starting", elapsedMs, waitLimitMs });
-        }, waitLimitMs);
+          options.log.info("analysis.stillStarting", { waitLimitMs: effectiveWaitMs, elapsedMs });
+          finish({ kind: "still-starting", elapsedMs, waitLimitMs: effectiveWaitMs });
+        }, effectiveWaitMs);
         signal.addEventListener("abort", onAbort, { once: true });
         onCloseWaiters.add(onClose);
         entry.stuckWaiters.add(onStuck);
@@ -307,7 +325,7 @@ export async function runAnalysisUntilStarted(
   runtime: Pick<AnalysisRuntime, "run">,
   job: AnalysisJob,
   signal: AbortSignal,
-  maxWaitMs = 4 * 60_000,
+  maxWaitMs = ANALYSIS_STUCK_START_MS,
   clock: () => number = () => performance.now(),
 ): Promise<AnalysisResult> {
   const deadline = clock() + maxWaitMs;
