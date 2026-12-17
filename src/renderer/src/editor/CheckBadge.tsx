@@ -276,16 +276,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       })}
       // A problem lands in a card that opened with less, as a Check pressed with it open leaves
       // one: the card takes its height again then, so the line is not left below its fold (#3533).
-      // So does the end of a check pressed with the card open: its rows have all landed (#4292).
-      holdKey={
-        problem
-          ? "problem"
-          : shownAsked
-            ? "asked"
-            : stage?.kind === "done" || stage?.kind === "clean"
-              ? "ended"
-              : "plain"
-      }
+      holdKey={problem ? "problem" : shownAsked ? "asked" : "plain"}
       onCheck={checkNote}
       onStop={running || backgroundRun ? () => void stopItemCheck({ kind: "note", mindId }) : null}
       actions={
