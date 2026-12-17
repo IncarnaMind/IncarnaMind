@@ -65,7 +65,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await writeNote(window, "Harbour Note", [{ text: "Boats wait at low water." }]);
       const ids = await (await coreOf(window)).evaluate(async (core) => {
         const harbour = await core.createTag({ name: "Harbour", colour: "teal" });
-        const tides = await core.createTag({ name: "Tides", colour: "amber" });
+        const tides = await core.createTag({ name: "Tides", colour: "yellow" });
         await core.createTag({ name: "Unused" });
         const documents = await core.listDocuments();
         const id = (name: string) => documents.find((each) => each.name.startsWith(name))?.id ?? "";
