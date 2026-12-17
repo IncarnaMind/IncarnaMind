@@ -102,57 +102,62 @@ const placeOf = (window: Page) =>
 const backAndForth = (places: readonly string[]) =>
   places.filter((place, at) => at > 1 && place === places[at - 2] && place !== places[at - 1]);
 
+/** The User's own AI stand-in connected, and a long Note open, with a way to propose to it. */
+async function openHarbourLog(window: Page) {
+  await acceptPlainTextKeys(window);
+  await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
+  await mindWrittenBefore(window, "Harbour log", [
+    { heading: "Harbour log" },
+    ...Array.from({ length: PARAGRAPHS }, (_, at) => ({
+      note: `Paragraph ${at + 1}. The harbour office posts the tide tables by the quay, and the pilots read them before each sailing out past the breakwater.`,
+    })),
+  ]);
+  await openFromAll(window, "Harbour log", false);
+  const editor = frontMind(window).getByTestId("mind-editor");
+  await expect(editor).toContainText(`Paragraph ${PARAGRAPHS}.`);
+  const input = window
+    .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]')
+    .first();
+  /** The Note's input grown to its tallest: lines go in until it stops growing. */
+  const growInput = async () => {
+    await pointAndClick(window, input);
+    await input.fill("");
+    let tall = 0;
+    for (let line = 0; line < 30; line += 1) {
+      await window.keyboard.type(`Line ${line + 1}`);
+      await window.keyboard.press("Shift+Enter");
+      const now = (await boxOf(input)).height;
+      if (line > 3 && now === tall) break;
+      tall = now;
+    }
+  };
+  // Asked with words selected, a change outside them waits for the User's answer.
+  const propose = async (...changes: { paragraph: string; text: string }[]) => {
+    await writeOwnAiScenario(scenarioDir, { mode: "propose-existing", changes });
+    await editor.evaluate((board) => board.closest(".mind-scroller")?.scrollTo({ top: 0 }));
+    await pointAndClick(window, editor.getByText("Paragraph 3.", { exact: false }));
+    await window.waitForTimeout(600);
+    await slideSelect(window, editor.locator("p", { hasText: "Paragraph 1." }), "Paragraph 1");
+    await window.waitForTimeout(400);
+    await askNoteOwnAi(window, "Change the log");
+    await expect(editor.locator("[data-proposal-id]").first()).toBeAttached({
+      timeout: 20_000,
+    });
+    await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
+    await growInput();
+  };
+  return { editor, input, growInput, propose };
+}
+
 test("a waiting change's card stays clear of its words and the Note's input", async () => {
-  test.setTimeout(400_000);
+  test.setTimeout(600_000);
   const { app, window } = await launchWithOwnAi(dataDir, {
     home: homeDir,
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
   try {
-    await acceptPlainTextKeys(window);
-    await dismissChatSetup(window);
-    await connectOwnAiStandIn(window);
-    await mindWrittenBefore(window, "Harbour log", [
-      { heading: "Harbour log" },
-      ...Array.from({ length: PARAGRAPHS }, (_, at) => ({
-        note: `Paragraph ${at + 1}. The harbour office posts the tide tables by the quay, and the pilots read them before each sailing out past the breakwater.`,
-      })),
-    ]);
-    await openFromAll(window, "Harbour log", false);
-    const editor = frontMind(window).getByTestId("mind-editor");
-    await expect(editor).toContainText(`Paragraph ${PARAGRAPHS}.`);
-    const input = window
-      .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]')
-      .first();
-    /** The Note's input grown to its tallest: lines go in until it stops growing. */
-    const growInput = async () => {
-      await pointAndClick(window, input);
-      await input.fill("");
-      let tall = 0;
-      for (let line = 0; line < 30; line += 1) {
-        await window.keyboard.type(`Line ${line + 1}`);
-        await window.keyboard.press("Shift+Enter");
-        const now = (await boxOf(input)).height;
-        if (line > 3 && now === tall) break;
-        tall = now;
-      }
-    };
-    // Asked with words selected, a change outside them waits for the User's answer.
-    const propose = async (...changes: { paragraph: string; text: string }[]) => {
-      await writeOwnAiScenario(scenarioDir, { mode: "propose-existing", changes });
-      await editor.evaluate((board) => board.closest(".mind-scroller")?.scrollTo({ top: 0 }));
-      await pointAndClick(window, editor.getByText("Paragraph 3.", { exact: false }));
-      await window.waitForTimeout(600);
-      await slideSelect(window, editor.locator("p", { hasText: "Paragraph 1." }), "Paragraph 1");
-      await window.waitForTimeout(400);
-      await askNoteOwnAi(window, "Change the log");
-      await expect(editor.locator("[data-proposal-id]").first()).toBeAttached({
-        timeout: 20_000,
-      });
-      await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
-      await growInput();
-    };
-
+    const { editor, input, growInput, propose } = await openHarbourLog(window);
     for (const each of WINDOWS) {
       await setWindowSize(app, window, each.width, 900);
       await setLanguage(window, each.language);
@@ -353,9 +358,19 @@ test("a waiting change's card stays clear of its words and the Note's input", as
       await pointAndClick(window, window.getByTestId("change-reject").first());
       await expect(editor.locator("[data-proposal-id]")).toHaveCount(0);
     }
+  } finally {
+    await app.close();
+  }
+});
 
-    // Two changes waiting at the smallest window: the card of the one that fills the page docks
-    // clear of the bulk bar, whose every control still takes a click.
+test("at the smallest window, a card docked over a change that fills the page leaves the bulk bar's controls a click", async () => {
+  test.setTimeout(180_000);
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home: homeDir,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  try {
+    const { editor, propose } = await openHarbourLog(window);
     await setWindowSize(app, window, 900, 560);
     await setLanguage(window, "en");
     await propose(
