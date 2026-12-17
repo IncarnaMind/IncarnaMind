@@ -189,25 +189,23 @@ export function createConversationFilesReachWatch(deps: {
   };
 
   /**
-   * One conversation at a time, the conversation in use first: one with a request running or
-   * being laid out, then the most recently used, so its copies go before the rest's (#4392). A
-   * conversation still being laid out is not waited for; its pass follows its layout.
+   * A conversation in use, with a request running or being laid out, is passed over at once, so
+   * its copies never wait behind a pass over the rest; the rest go one at a time, the most recently
+   * used first (#4392). A conversation being laid out has its pass after its layout.
    */
   const passInOrder = (ids: readonly string[]) => {
     const active = deps.activeConversationIds?.() ?? new Set<string>();
     const inFlight = sync.inFlightIds();
     const inUse = (id: string) => active.has(id) || inFlight.has(id);
-    const ordered = [...ids].sort(
-      (a, b) =>
-        Number(inUse(b)) - Number(inUse(a)) ||
-        (sync.saved(b)?.usedAt ?? 0) - (sync.saved(a)?.usedAt ?? 0),
-    );
+    for (const id of ids) if (inUse(id)) void schedule(id);
+    const rest = ids
+      .filter((id) => !inUse(id))
+      .sort((a, b) => (sync.saved(b)?.usedAt ?? 0) - (sync.saved(a)?.usedAt ?? 0));
     lane = lane
       .then(async () => {
-        for (const id of ordered) {
+        for (const id of rest) {
           if (lifetime.aborted) return;
-          const run = schedule(id);
-          if (!inFlight.has(id)) await run;
+          await schedule(id);
         }
       })
       .catch((error: unknown) => {

@@ -413,6 +413,8 @@ interface Expected {
   notes: Map<string, string>;
   /** Every live Document the program reaches, whatever the Note's Search scope. */
   reached: Set<string>;
+  /** Every other Note the program reaches, whatever the Note's Search scope. */
+  reachedNotes: Set<string>;
   why: string;
 }
 
@@ -424,6 +426,7 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
     docs: new Map(),
     notes: new Map(),
     reached: new Set(),
+    reachedNotes: new Set(),
     why,
   });
   const prog = state.progs[conv.prog];
@@ -530,12 +533,17 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
   // Other Notes follow the same effective scope as Documents: Folder scopes include Notes in
   // those Folders and sub-Folders; Document-only scopes include no other Notes; All includes all.
   const noteFolders = effectiveScope === null ? null : new Set(effectiveScope.folderIds);
+  const reachedNotes = new Set(
+    minds
+      .filter((m) => m.id !== own.id)
+      .filter((m) => (m.folderId === null ? all : reaches(m.folderId)))
+      .map((m) => m.id),
+  );
   const otherIds =
     noteFolders !== null && noteFolders.size === 0
       ? []
       : minds
-          .filter((m) => m.id !== own.id)
-          .filter((m) => (m.folderId === null ? all : reaches(m.folderId)))
+          .filter((m) => reachedNotes.has(m.id))
           .filter(
             (m) =>
               noteFolders === null || (m.folderId !== null && insideAny(m.folderId, noteFolders)),
@@ -545,7 +553,14 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
     const model = state.notes.find((n) => n.id === id);
     if (model && !model.deleted) notes.set(id, tokenOf("n", model.key, model.version));
   }
-  return { allowed: true, docs, notes, reached: new Set(readable.map((d) => d.id)), why: "" };
+  return {
+    allowed: true,
+    docs,
+    notes,
+    reached: new Set(readable.map((d) => d.id)),
+    reachedNotes,
+    why: "",
+  };
 }
 
 /** A conversation's index files: INDEX.txt and, once it is split by Folder, each Folder's own. */
@@ -1285,7 +1300,10 @@ function whyTakenAway(state: State, expected: Expected, token: string): string |
   const each = state.notes.find((n) => n.key === match?.[2]);
   if (!each) return null;
   if (each.deleted) return "deleted Note";
-  return expected.notes.has(each.id) ? null : "Note out of reach";
+  // A change of the Note's scope, or of what its Folder holds, takes effect at the next request's
+  // layout, for Notes as for Documents; copies go within 2 s only when the program may no longer
+  // read them (#4392).
+  return expected.reachedNotes.has(each.id) ? null : "Note out of reach";
 }
 
 /** Waits up to the settle time for taken-away text to go; what is left is a violation. */

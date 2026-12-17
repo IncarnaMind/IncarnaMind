@@ -58,6 +58,8 @@ export interface World {
     dropMarks: boolean;
     /** The next layout waits at its write until `releaseSync`. */
     holdNextSync: boolean;
+    /** Each removal of copies waits this long before it starts, as on a slow disk. */
+    removeDelayMs: number;
   };
   /** How many clears are waiting under `holdClears`. */
   heldClears(): number;
@@ -155,7 +157,7 @@ export async function startWorld(
         },
       };
     },
-    faults: { holdClears: false, dropMarks: false, holdNextSync: false },
+    faults: { holdClears: false, dropMarks: false, holdNextSync: false, removeDelayMs: 0 },
     heldClears: () => held.length,
     syncHeld: () => heldSync !== null,
     releaseSync() {
@@ -258,7 +260,13 @@ export async function startWorld(
       ...(real.remove && {
         remove: (...args: Parameters<NonNullable<typeof real.remove>>) => {
           world.removed.push(args[0]);
-          return tracked(real.remove?.(...args) ?? Promise.resolve());
+          const delayMs = world.faults.removeDelayMs;
+          return tracked(
+            (delayMs > 0
+              ? new Promise((resolve) => setTimeout(resolve, delayMs))
+              : Promise.resolve()
+            ).then(() => real.remove?.(...args)),
+          );
         },
       }),
     };
