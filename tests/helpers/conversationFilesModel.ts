@@ -30,7 +30,7 @@ import { note, readMind, writeMind } from "./minds";
 
 export type Op =
   | { k: "addDoc"; folder: number; name: number }
-  | { k: "bulk"; folder: number }
+  | { k: "bulk"; folder: number; count?: number }
   | { k: "changeText"; doc: number }
   | { k: "rename"; doc: number; name: number }
   | { k: "deleteDoc"; doc: number }
@@ -180,7 +180,7 @@ export function generate(seed: number, length: number): Op[] {
   const ops: Op[] = [];
   if (seed % 2 === 0 && length >= 3) {
     ops.push(
-      { k: "bulk", folder: 3 },
+      { k: "bulk", folder: 3, count: 130 },
       { k: "rename", doc: int(20), name: NAMES.length - 1 },
       { k: "ask", note: 0, prog: 0, fresh: false },
     );
@@ -402,9 +402,9 @@ async function addDoc(state: State, folderId: string | null, name: string, inLin
   return draft;
 }
 
-async function addMany(state: State, folderId: string | null) {
+async function addMany(state: State, folderId: string | null, count = BULK) {
   const drafts: DocM[] = [];
-  for (let n = 0; n < BULK; n += 1) {
+  for (let n = 0; n < count; n += 1) {
     const key = state.docs.length + n;
     const name = `${NAMES[n % (NAMES.length - 1)] ?? "Doc"}.md`;
     const draft: DocM = { key, id: "", version: 1, path: "", deleted: false, purged: false };
@@ -871,7 +871,7 @@ async function apply(state: State, op: Op): Promise<void> {
       await addDoc(state, folderAt(op.folder), NAMES[op.name] ?? "Doc");
       return;
     case "bulk":
-      await addMany(state, folderAt(op.folder));
+      await addMany(state, folderAt(op.folder), op.count);
       return;
     case "changeText": {
       const doc = liveDoc(state, op.doc);
