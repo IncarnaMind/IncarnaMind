@@ -89,6 +89,7 @@ import {
   queryDocumentsUnder,
   suggestLayout,
 } from "./libraryHelpers";
+import { createFolderAccess } from "./folderAccess";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
@@ -410,6 +411,7 @@ export function createLibrary(options: LibraryOptions) {
       path: row.path,
       folderId: folderIdFor(row.id, ""),
       status: statusOf(row),
+      ...access.of(row.id, row.path),
       layout: row.layout === "flat" ? "flat" : "tree",
       progress: {
         files: (counts?.files ?? 0) + (pendingNew.get(row.id) ?? 0),
@@ -507,6 +509,7 @@ export function createLibrary(options: LibraryOptions) {
   // --- Watching -------------------------------------------------------------
 
   const unreadableLog = createUnreadableLogger();
+  const access = createFolderAccess();
   const folderWatchers = createLibraryWatchers({
     db,
     dataDir: options.dataDir,
@@ -1177,6 +1180,7 @@ export function createLibrary(options: LibraryOptions) {
       if (parts.length === 0) continue;
       const probed = await probeFolder(row.path);
       if (closed) return;
+      access.root(row.id, probed === "ok" || probed === "gone" ? null : probed.unreadable);
       if (probed !== "ok") {
         if (probed !== "gone") unreadableLog.log(row.id, probed.unreadable);
         unreachable(row, changes);
@@ -1215,7 +1219,11 @@ export function createLibrary(options: LibraryOptions) {
         scanned,
         onUnreadable: unreadableLog.log,
         onReadable: unreadableLog.clear,
-        onRootUnreachable: () => unreachable(row, changes),
+        onRootUnreachable: (code) => {
+          access.root(row.id, code);
+          unreachable(row, changes);
+        },
+        onWalked: (part, unreadable) => access.walked(row.id, part, unreadable),
         settling: (path) => folderWatchers.settling(row.id, path),
       });
       if (closed) return;
@@ -1685,6 +1693,7 @@ export function createLibrary(options: LibraryOptions) {
       });
       if (kept.length > 0) hooks.moved(kept.map((each) => each.id));
       statuses.delete(row.id);
+      access.forget(row.id);
       onlineOnly.delete(row.id);
       unsupported.delete(row.id);
       downloading.delete(row.id);

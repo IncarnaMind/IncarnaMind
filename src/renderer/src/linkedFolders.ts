@@ -12,6 +12,7 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
 
 /**
  * What a Linked folder's row says at its end, the most pressing first:
+ * - "no-access": it is there, but IncarnaMind isn't allowed to read it.
  * - "unavailable": it can't be reached (an unplugged drive).
  * - "paused": the User paused its indexing.
  * - "downloading": its online-only files are being downloaded to be indexed.
@@ -22,6 +23,7 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
  * - "idle": up to date; the row says nothing.
  */
 export type LinkedFolderRowState =
+  | { kind: "no-access" }
   | { kind: "unavailable" }
   | { kind: "paused"; indexed: number; files: number }
   | { kind: "downloading"; files: number }
@@ -36,11 +38,12 @@ export type LinkedFolderRowState =
  * has anything to list inside it (sub-Folders or Documents).
  */
 export function linkedFolderRowState(
-  linked: Pick<LinkedFolder, "status" | "progress" | "onlineOnly">,
+  linked: Pick<LinkedFolder, "status" | "progress" | "onlineOnly" | "noAccess">,
   hasContents: boolean,
 ): LinkedFolderRowState {
   const { status, progress, onlineOnly } = linked;
-  if (status === "unavailable") return { kind: "unavailable" };
+  if (status === "unavailable")
+    return linked.noAccess ? { kind: "no-access" } : { kind: "unavailable" };
   if (status === "paused") return { kind: "paused", ...progress };
   if (onlineOnly.downloading) return { kind: "downloading", files: onlineOnly.files };
   if (progress.indexed < progress.files) return { kind: "indexing", ...progress };
@@ -105,6 +108,8 @@ export function rowStateLabel(
   const n = (count: number) => formatCount(count, language);
   const same = (short: string, full: string) => ({ short, compact: short, full });
   switch (state.kind) {
+    case "no-access":
+      return same(t("linkedFolders.state.noAccess"), t("linkedFolders.state.noAccess.full"));
     case "unavailable":
       return same(t("linkedFolders.state.unavailable"), t("linkedFolders.state.unavailable.full"));
     case "paused":

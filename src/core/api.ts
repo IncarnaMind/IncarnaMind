@@ -6179,6 +6179,12 @@ export type LinkedFolderLayout = "tree" | "flat";
 export type LinkedFolderStatus = "scanning" | "watching" | "paused" | "unavailable";
 
 /**
+ * Why the system won't let IncarnaMind read a folder that is there: "system", a rule of the system's
+ * own (macOS privacy settings, Files and Folders); "permissions", the folder's own file permissions.
+ */
+export type LinkedFolderNoAccess = "system" | "permissions";
+
+/**
  * The groups that have an example Mind (onboarding, see src/core/examples.ts):
  * "credit", a credit committee paper, is the first-run default (#802); the
  * others are closer to a kind of work (papers, reports, contracts, meetings),
@@ -6250,6 +6256,10 @@ export interface LinkedFolder {
   /** Its own Folder, the root of its Folders. */
   folderId: string;
   status: LinkedFolderStatus;
+  /** While it is "unavailable" because IncarnaMind isn't allowed to read it: why. */
+  noAccess?: LinkedFolderNoAccess;
+  /** Folders inside it IncarnaMind isn't allowed to read: the first's path in it, and how many. */
+  unreadableFolders?: { first: string; count: number };
   layout: LinkedFolderLayout;
   progress: {
     /** Supported files in it that are or will be Documents (missing ones and online-only files not counted). */

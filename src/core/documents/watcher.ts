@@ -166,9 +166,12 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       if (mode === "full") baselineAttempted = true;
       if (scanned.kind === "unreadable") {
         // Keep the prior snapshot intact: a failed listing never implies files were deleted.
+        const newly = !rootUnreadable;
         rootUnreadable = true;
         osWatch.clearRetry();
         options.onUnreadable?.(scanned.code);
+        // The library looks once, to say the folder can't be read; its Documents are kept.
+        if (newly) listener.onChange([root]);
         return { changed: false };
       }
       if (scanned.kind === "unchanged") {
