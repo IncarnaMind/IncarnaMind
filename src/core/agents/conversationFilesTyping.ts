@@ -12,9 +12,9 @@ const idOf = (value: unknown): string => {
 
 /**
  * Lays out a Note conversation's files when the User starts typing a request, so a Send rarely
- * waits for them (#4392). It sends nothing, and checks the program as the Send's preflight would. A conversation that has only
- * been typed into has no row yet: its id is reserved for the Note, and the conversation a Send
- * creates takes it over, so both use one layout.
+ * waits for them (#4392). It sends nothing, and checks the program as the Send's preflight would.
+ * A conversation that has only been typed into has no row yet: its id is reserved for the Note,
+ * and the conversation a Send creates takes it over, so both use one layout.
  */
 export function createConversationFilesTyping(
   db: Database,
@@ -56,16 +56,9 @@ export function createConversationFilesTyping(
     await files.warm(conversationId, pairing.id, mindId, allowed);
   };
   // The program is checked with the switch off too (#4392).
-  const checkAndLayOut = async (
-    mindId: string,
-    conversationId: string,
-    pairing: AgentPairing | null | undefined,
-    kept: () => boolean,
-  ): Promise<void> => {
-    await Promise.all([
-      pairing && own.check(pairing, conversationId, mindId),
-      layOut(mindId, conversationId, pairing, kept),
-    ]);
+  const checkAndLayOut = async (...args: Parameters<typeof layOut>): Promise<void> => {
+    const [mindId, conversationId, pairing] = args;
+    await Promise.all([pairing && own.check(pairing, conversationId, mindId), layOut(...args)]);
   };
 
   async function typed(input: NoteTypedInput): Promise<void> {

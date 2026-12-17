@@ -5699,7 +5699,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
   const filesCleanup = convFiles.conversationFilesCleanup(db, options);
   // The first character typed checks the program a Send would use, so the Send finds it checked or
-  // joins the check under way (#4392). The same steps as the Send's preflight, in its order. A
+  // joins the check under way (#4392): the Send's preflight, without anything it asks the User. A
   // failed check says nothing; the Send reports it.
   const checkTyped = async (pairing: AgentPairing, conversationId: string, mindId: string) => {
     const client = clientOf(pairing);
@@ -5709,13 +5709,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (options.heldBack(pairing, mindId) !== null || !(await runner.installed(client))) return;
     if (options.lifetime.aborted) return;
     // The Send reports a socket it can't reach when it asks for it.
-    const reachable = await (options.ensureReachable?.() ?? Promise.resolve()).then(
-      () => true,
-      () => false,
-    );
-    const prewarm = reachable
-      ? getOrCreatePrewarmLease(pairing.id, client, conversationId, mindId)
-      : null;
+    const unreachable = await options.ensureReachable?.().catch(() => true);
+    const prewarm = unreachable
+      ? null
+      : getOrCreatePrewarmLease(pairing.id, client, conversationId, mindId);
     const status = await runner.status(
       client,
       prewarm

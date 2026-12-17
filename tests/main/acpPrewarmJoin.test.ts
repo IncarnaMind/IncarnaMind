@@ -64,18 +64,21 @@ describe("a prewarm joining one already starting (#4392)", () => {
     ["its environment", { server: { command: "node", args: ["mcp.js"], env: { SHARED: "b" } } }],
     ["its folder", { cwd: "/elsewhere" }],
     ["what it shares", { instructions: "Read the other files." }],
-  ])("with %s changed, the Send starts its own server and the older one closes", async (_, changed) => {
-    const { pool, starts } = scriptedPool();
-    const typed = pool.prewarm(request(new AbortController().signal));
-    const send = pool.prewarm(request(new AbortController().signal, changed));
-    starts[1]?.finish(READY);
+  ])(
+    "with %s changed, the Send starts its own server and the older one closes",
+    async (_, changed) => {
+      const { pool, starts } = scriptedPool();
+      const typed = pool.prewarm(request(new AbortController().signal));
+      const send = pool.prewarm(request(new AbortController().signal, changed));
+      starts[1]?.finish(READY);
 
-    expect(await send).toEqual(READY);
-    expect(await typed).toEqual({ kind: "failed" });
-    expect(starts).toHaveLength(2);
-    expect(starts[0]?.alive).toBe(false);
-    expect(starts[1]?.alive).toBe(true);
-  });
+      expect(await send).toEqual(READY);
+      expect(await typed).toEqual({ kind: "failed" });
+      expect(starts).toHaveLength(2);
+      expect(starts[0]?.alive).toBe(false);
+      expect(starts[1]?.alive).toBe(true);
+    },
+  );
 
   it("the typed check ending never ends the Send's start; the last to leave stops it", async () => {
     const { pool, starts } = scriptedPool();
