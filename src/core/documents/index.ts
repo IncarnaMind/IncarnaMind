@@ -169,7 +169,12 @@ import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapsho
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
-import { readUnitsInPages, type UnitsInPages, type UnitsReadPace } from "./unitsInPages";
+import {
+  readUnitsInPages,
+  type UnitsInPages,
+  type UnitsReadPace,
+  versionNow,
+} from "./unitsInPages";
 import { findUnreadDocuments } from "./unread";
 import { unreadMessage } from "./unreadMessage";
 import { createVectorIndex } from "./vectors";
@@ -3339,6 +3344,9 @@ export function createDocuments(options: DocumentsOptions) {
     readUnitsInPages(idInput: unknown, pace: UnitsReadPace): Promise<UnitsInPages> {
       return readUnitsInPages(db, parseId(idInput), toUnitText, pace);
     },
+
+    /** A live Document's version now; null once it is deleted. */
+    versionNow: (documentId: string): string | null => versionNow(db, documentId),
 
     /**
      * The text kept of one version of a live Document, its Units `pageFrom`

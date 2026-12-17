@@ -9,21 +9,19 @@ import * as Y from "yjs";
 import type { OwnAiCheckEnd } from "../../src/core/api";
 import { buildAgentShim } from "../helpers/agents";
 import {
-  type Agent,
   acceptAsTheWindow,
   acceptWaiting,
   editNote,
   type MeetingCore,
+  nameOf,
   noteXml,
-  ownAi,
+  press,
   rejectWaiting,
+  scriptedAi,
   stoppedOwnAiMeeting,
-  turnsOf,
   typeInto,
+  type Write,
 } from "../helpers/meetingOwnAi";
-
-type Note = { markdown: string; version: string };
-type Write = (propose: (changes: unknown[]) => Promise<void>, note: Note) => Promise<void>;
 
 const textOf = (xml: string) => xml.replace(/<[^>]+>/g, "");
 
@@ -33,15 +31,6 @@ const textNodes = (parent: Y.XmlFragment | Y.XmlElement): Y.XmlText[] =>
     .flatMap((child) =>
       child instanceof Y.XmlText ? [child] : child instanceof Y.XmlElement ? textNodes(child) : [],
     );
-
-const WRITE_NOTES = { kind: "meeting-notes", templateId: null } as const;
-
-const nameOf = (note: Note, words: string) => {
-  const line = note.markdown.split("\n").find((each) => each.includes(words));
-  const name = line?.match(/¶\d+/)?.[0];
-  if (!name) throw new Error(`No paragraph reads “${words}”:\n${note.markdown}`);
-  return name;
-};
 
 /** Writing again as a careful AI does: the paragraphs read_mind leaves unmarked, replaced. */
 const writeAgain: Write = async (propose, note) => {
@@ -57,55 +46,6 @@ const writeAgain: Write = async (propose, note) => {
     ...rest.map((paragraph) => ({ paragraph, remove: true })),
   ]);
 };
-
-/** The User's own AI: each press writes as `next` says; a Check marks the budget line Not found. */
-function scriptedAi() {
-  const state: { next: Write[] } = { next: [] };
-  const runner = ownAi(async (agent: Agent, request) => {
-    const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
-    if (request.tools?.includes("report_check")) {
-      const given = (await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }))
-        .structuredContent as { task: string; sentences: { n: number; text: string }[] };
-      await agent.callTool({
-        name: "report_check",
-        arguments: {
-          mindId,
-          task: given.task,
-          results: given.sentences.map((each) => ({
-            n: each.n,
-            verdict: each.text.includes("budget") ? "not found" : "nothing to check",
-          })),
-        },
-      });
-      return { kind: "finished", reply: "" } as const;
-    }
-    const write = state.next.shift();
-    if (!write) throw new Error("No press expected.");
-    const read = await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } });
-    const note = read.structuredContent as Note;
-    await write(async (changes) => {
-      const wrote = await agent.callTool({
-        name: "propose_changes",
-        arguments: { mindId, version: note.version, changes },
-      });
-      expect(wrote.isError ?? false, wrote.content?.[0]?.text).toBe(false);
-    }, note);
-    return { kind: "finished", reply: "Done." } as const;
-  });
-  return Object.assign(state, { runner });
-}
-
-/** A press of Write notes; what it wrote applied at once unless it `waits` for Accept. */
-async function press(core: MeetingCore, mindId: string, waits = false, templateId?: string) {
-  const watch = turnsOf(core);
-  const purpose = templateId ? { kind: "meeting-notes" as const, templateId } : WRITE_NOTES;
-  const started = await core.askInNote({ mindId, words: "Write the notes", purpose });
-  if (started.kind !== "started") throw new Error(`Not started: ${started.kind}`);
-  const end = await watch.ended(started.turnId);
-  expect(end.state).toBe("landed");
-  const requests = [...new Set(end.applied.map((each) => each.request))];
-  if (!waits) await core.applyAskedChanges({ answerId: end.turnId, mindId, requests });
-}
 
 describe("what writing the notes again replaces (#4319)", { timeout: 60_000 }, () => {
   beforeAll(async () => {
