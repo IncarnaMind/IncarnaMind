@@ -595,8 +595,8 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
     }
   });
 
-  // protects=core owns writeupTemplateId across landing, Stop-after-propose, failed+Try again, queued turns, and multi-step Undo/Redo without renderer tracking (#4270); fails_when=control disagrees with the Note after any of these endings
-  test("Point 1: core moves writeupTemplateId on landing, Stop-after-propose, Try again, and multi-step Undo/Redo", async () => {
+  // protects=core owns writeupTemplateId across landing, Stop-after-propose, failed+Try again, queued turns, and multi-step Undo/Redo without renderer tracking (#4270), and moves it only once the Note shows the new notes (#4319); fails_when=control disagrees with the Note after any of these endings
+  test("Point 1: core moves writeupTemplateId once the notes apply, after landing, Stop-after-propose, Try again, and multi-step Undo/Redo", async () => {
     let behavior: "write-a" | "write-b-then-stop" | "fail" | "write-b" = "write-a";
     let stopMidTurn: (() => Promise<void>) | null = null;
 
@@ -680,7 +680,8 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
       expect(beforeLand.fill?.state).toBe("own-ai");
       expect(beforeLand.writeupTemplateId).toBeUndefined();
 
-      // 2. Landing template A moves writeupTemplateId to A; core accepts the proposal.
+      // 2. Template A's notes landing wait in the Note (a window reloaded, nobody applied them yet):
+      // the control stays as it was; applying them moves it to A.
       const t1Watcher = turnsOf(started.core);
       const s1 = await started.core.askInNote({
         mindId: started.meeting.mindId,
@@ -690,7 +691,7 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
       expect(s1).toMatchObject({ kind: "started" });
       const e1 = await t1Watcher.ended(s1.kind === "started" ? s1.turnId : undefined);
       expect(e1.state).toBe("landed");
-      expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBe(tplA.skill.id);
+      expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBeUndefined();
       const app1 = await started.core.applyAskedChanges({
         answerId: e1.turnId,
         mindId: started.meeting.mindId,
@@ -699,7 +700,7 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
       expect(app1?.held).toBe(false);
       expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBe(tplA.skill.id);
 
-      // 3. Failed refill with template B leaves writeupTemplateId on A; Try again lands B and moves to B!
+      // 3. Failed refill with template B leaves writeupTemplateId on A; Try again lands B, which moves to B once applied.
       behavior = "fail";
       const tFailWatcher = turnsOf(started.core);
       const sFail = await started.core.askInNote({
@@ -724,13 +725,14 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
         sRetry.kind === "started" ? sRetry.turnId : undefined,
       );
       expect(eRetry.state).toBe("landed");
-      expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBe(tplB.skill.id);
+      expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBe(tplA.skill.id);
       const app2 = await started.core.applyAskedChanges({
         answerId: eRetry.turnId,
         mindId: started.meeting.mindId,
         requests: eRetry.applied.map((a) => a.request),
       });
       expect(app2?.held).toBe(false);
+      expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBe(tplB.skill.id);
 
       // 4. Undo B -> core automatically restores writeupTemplateId to A; Redo B -> back to B!
       if (!app2) throw new Error("Expected app2");
@@ -745,7 +747,7 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
       await started.core.undoAskedChanges(app2.undoId);
       expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBe(tplA.skill.id);
 
-      // 5. Stop AFTER propose_changes wrote: turn ends "stopped" with changed > 0 -> control moves to B!
+      // 5. Stop AFTER propose_changes wrote: turn ends "stopped" with changed > 0; the control moves to B once they apply.
       behavior = "write-b-then-stop";
       const tStopWatcher = turnsOf(started.core);
       const sStop = await started.core.askInNote({
@@ -760,13 +762,19 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
       const eStop = await tStopWatcher.ended(sStop.turnId);
       expect(eStop.state).toBe("stopped");
       expect(eStop.applied.length).toBeGreaterThan(0);
+      expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBe(tplA.skill.id);
+      await started.core.applyAskedChanges({
+        answerId: eStop.turnId,
+        mindId: started.meeting.mindId,
+        requests: eStop.applied.map((a) => a.request),
+      });
       expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBe(tplB.skill.id);
     } finally {
       started.core.close();
     }
   });
 
-  // protects=a held meeting-notes turn leaves writeupTemplateId on the earlier template until applied, drops cleanly on Discard, and moves on Apply (#4270); fails_when=Discard leaves the new template on the control or Apply fails to move it
+  // protects=a held meeting-notes turn leaves writeupTemplateId on the earlier template until applied, stays off the control on Discard, and moves on Apply (#4270); fails_when=Discard leaves the new template on the control or Apply fails to move it
   test("Point 1b: held meeting-notes turn stays on old template on Discard and moves on Apply", () => {
     const doc = new Y.Doc();
     try {
@@ -804,7 +812,7 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
       const afterDiscard = syncOwnAiTemplateWithBlocks(recorded?.fill ?? null, "tpl-a", blocks);
       expect(afterDiscard).not.toBeNull();
       expect(afterDiscard?.templateId).toBeUndefined();
-      expect(afterDiscard?.fill.ownAiTemplates).toBeUndefined();
+      expect(afterDiscard?.fill.ownAiTemplates).toMatchObject([{ state: "undone" }]);
 
       // Applying a held proposal strips PROPOSAL_ATTRIBUTE and moves writeupTemplateId to tpl-b.
       const heldId2 = randomUUID();

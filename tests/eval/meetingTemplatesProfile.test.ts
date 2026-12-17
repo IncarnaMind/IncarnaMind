@@ -145,6 +145,7 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
         userPictureKept: true,
         userCodeBlockKept: true,
         staleEarlierHeadings: [],
+        earlierBlocksLeft: 0,
         duplicateSentences: [],
         templateHeadingsInOrder: true,
       });
@@ -160,6 +161,7 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
         userPictureKept: true,
         userCodeBlockKept: true,
         staleEarlierHeadings: [],
+        earlierBlocksLeft: 0,
         duplicateSentences: [],
         templateHeadingsInOrder: null,
       });
@@ -238,6 +240,7 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
         userPictureKept: true,
         userCodeBlockKept: true,
         staleEarlierHeadings: [],
+        earlierBlocksLeft: 0,
         duplicateSentences: [],
         templateHeadingsInOrder: true,
       });
@@ -249,6 +252,7 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
         userPictureKept: true,
         userCodeBlockKept: true,
         staleEarlierHeadings: [],
+        earlierBlocksLeft: 0,
         duplicateSentences: [],
         templateHeadingsInOrder: null,
       });

@@ -224,6 +224,10 @@ describe("One version list UI components", () => {
     expect(container.querySelector('[data-testid="version-check-badge"]')?.textContent).toBe(
       "Checked",
     );
+    const aiMeta = container.querySelector('[data-version-id="v-ai"] .version-row-meta');
+    expect(aiMeta?.querySelector(".version-row-actor")?.textContent).toContain("Add covenants");
+    expect(aiMeta?.querySelector(".version-row-time")?.textContent).toMatch(/^ · /);
+    expect(aiMeta?.getAttribute("title")).toBe(aiMeta?.textContent);
 
     // Clicking the fold toggle reveals both folded autosaves.
     await act(async () => {

@@ -1249,6 +1249,10 @@ describe("Documents' files", { timeout: 30_000 }, () => {
     // A missing file can't be opened or shown.
     await rm(path);
     await core.reconcileDocuments();
+    // A pass leaves a path its watcher still waits on; the watcher reports it gone (#4407).
+    await waitForDocuments(core, (documents) =>
+      expect(documents.map((each) => each.fileStatus)).toEqual(["missing"]),
+    );
     await expect(core.openDocumentInApp(document.id)).rejects.toThrow(NotFoundError);
     await expect(core.showDocumentInFolder(document.id)).rejects.toThrow(NotFoundError);
     expect(opened).toHaveLength(1);

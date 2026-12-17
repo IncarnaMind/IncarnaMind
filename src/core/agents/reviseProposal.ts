@@ -12,6 +12,7 @@ import type { ProposalSummary } from "../../shared/changeSummary";
 import { decideProposals, pendingProposals, type ResolvedProposal } from "../../shared/proposals";
 import { MIND_SETTINGS_FIELD, type NoteReviseProposal } from "../api";
 import { InvalidInputError } from "../errors";
+import type { EarlierNotes } from "../meetings/earlierNotes";
 
 const MAX_REVISE_IDS = 64;
 
@@ -165,18 +166,38 @@ export function removalNeighborsOf(
   return neighbors;
 }
 
+/** Where `namedOptionsFor` learns which Notes are meetings', and what their earlier notes are. */
+export interface MeetingNotes {
+  /** Every live Transcript that belongs to a Note (#2528). */
+  noteTranscripts(): readonly { mindId: string }[];
+  /** What writing a stopped meeting's notes again may replace in its Note (#4319). */
+  earlierMeetingNotes?(mindId: string): EarlierNotes | null;
+}
+
 /** Builds `NamedOptions` for `access.ts` while keeping captured-absence semantics intact. */
 export const namedOptionsFor = (
   own: boolean,
   base: ReadonlySet<string>,
-  grant: Parameters<typeof reviseTargetFor>[0],
+  grant:
+    | {
+        kind: "conversation";
+        front: { mindId: string; reviseProposal?: NoteReviseProposal; meetingNotes?: boolean };
+      }
+    | { kind: string }
+    | undefined,
   mindId: string | undefined,
   captured: NoteReviseProposal | null | undefined,
-  t: (key: "agents.mind.usersWrote" | "agents.mind.usersChanged") => string,
-  noteTranscripts?: readonly { mindId: string }[],
+  t: (
+    key: "agents.mind.usersWrote" | "agents.mind.usersChanged" | "agents.mind.othersWrote",
+  ) => string,
+  meetings?: MeetingNotes,
 ) => {
   const meetingNote =
-    mindId !== undefined && noteTranscripts?.some((each) => each.mindId === mindId);
+    mindId !== undefined && meetings?.noteTranscripts().some((each) => each.mindId === mindId);
+  // Only while this run writes this Note's meeting notes (#4319).
+  const writing =
+    grant && "front" in grant && grant.front.mindId === mindId && grant.front.meetingNotes;
+  const earlier = meetingNote && writing ? meetings?.earlierMeetingNotes?.(mindId) : null;
   return {
     title: true,
     ownPending: ownPendingFor(base, grant, mindId, captured),
@@ -185,6 +206,7 @@ export const namedOptionsFor = (
         wrote: t("agents.mind.usersWrote"),
         changed: t("agents.mind.usersChanged"),
         ...(meetingNote && { allBlocks: true as const }),
+        ...(meetingNote && earlier && { earlier, others: t("agents.mind.othersWrote") }),
       },
     }),
   };

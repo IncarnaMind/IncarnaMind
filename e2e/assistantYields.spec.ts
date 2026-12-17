@@ -103,7 +103,9 @@ async function unfoldBesidePage(window: Page): Promise<void> {
     })
     .toBeLessThan(folded.note + folded.page - 100);
   await motionSettled(window);
-  await expect(window.getByTestId("viewer-keep")).toBeVisible();
+  await pointAndClick(window, window.getByTestId("document-file-menu"));
+  await expect(window.getByTestId("viewer-menu-keep")).toBeVisible();
+  await window.keyboard.press("Escape");
   await expect.poll(() => menuWhole(window)).toBe(true);
   const split = await splitOf(window);
   expect(split.note).toBeGreaterThanOrEqual(split.page - 2);

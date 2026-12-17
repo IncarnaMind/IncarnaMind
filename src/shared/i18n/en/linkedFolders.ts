@@ -12,7 +12,7 @@ export const messages = {
   "linkedFolders.pick.title": "Choose a folder to link",
   "linkedFolders.preview.already": "“{name}” is already linked, so its files are in IncarnaMind.",
   "linkedFolders.preview.becomesFolder":
-    "Its files go in a Folder of the same name, and new files join them as they arrive. IncarnaMind never moves or deletes the files already there, and changes a file only when you edit it by hand or confirm a change your AI proposes, and you can put it back in one step.",
+    "Your files stay where they are, and new ones join as they arrive. A file changes only when you edit it or accept a change from your AI, and you can put it back.",
   "linkedFolders.preview.cancel": "Cancel",
   "linkedFolders.preview.close": "Close",
   "linkedFolders.preview.confirm": "Link folder",
@@ -29,7 +29,7 @@ export const messages = {
   "linkedFolders.preview.noFiles": "No supported files yet. Files added later are read.",
   "linkedFolders.preview.onlineOnly.one": "1 online-only file is skipped for now.",
   "linkedFolders.preview.onlineOnly.other": "{count} online-only files are skipped for now.",
-  "linkedFolders.preview.time": "Reading takes {time}, newest first.",
+  "linkedFolders.preview.time": "{time} to read",
   "linkedFolders.preview.title": "Link this folder?",
   "linkedFolders.preview.titleLinked": "Already in IncarnaMind",
   "linkedFolders.resume": "Resume reading",

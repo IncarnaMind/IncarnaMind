@@ -14,6 +14,8 @@ import { fileStatusLabel, folderName } from "../linkedFolders";
 import { useRequests } from "../requests";
 import { hasRowsOfTheirOwn, useAppStore } from "../store";
 import { deleteTag } from "../tagChanges";
+import { citationHandle } from "./handles";
+import { openDocument } from "./openDocument";
 import { type Command, type CommandContext, needsHere } from "./registry";
 import { documentsOf, everyDocument, idsOf, liveObjectMindId, onlyOne } from "./targets";
 
@@ -379,9 +381,7 @@ export const documentCommands: readonly Command[] = [
     // Its file isn't where it was: the item says why.
     enabled: fileReason,
     reversible: true,
-    run(ctx) {
-      for (const id of idsOf(ctx, "document")) files.openDocumentExternally(id).catch(reportError);
-    },
+    run: (ctx) => openDocument(ctx, "document.openExternally", idsOf(ctx, "document")),
   },
   {
     id: "document.showInFolder",
@@ -808,11 +808,21 @@ export const answerCommands: readonly Command[] = [
   },
   {
     id: "answer.regenerate",
-    label: "answer.regenerate",
+    label: (ctx, t) =>
+      t(
+        ctx.focus?.kind === "citation" || (ctx.surface === "palette" && citationHandle.current)
+          ? "citation.regenerate"
+          : "answer.regenerate",
+      ),
     group: "main",
-    appliesTo: ["answer"],
     reversible: true,
-    ...needsHere("answer.regenerate"),
+    when: (ctx) =>
+      !!ctx.here?.["answer.regenerate"] ||
+      (ctx.surface === "palette" && !!citationHandle.current?.here()?.["answer.regenerate"]),
+    run: (ctx) =>
+      (
+        ctx.here?.["answer.regenerate"] ?? citationHandle.current?.here()?.["answer.regenerate"]
+      )?.(),
   },
 ];
 

@@ -1239,6 +1239,12 @@ async function overlapLayouts(
     words: "Sent while the typed layout writes.",
     conversationId: conv.id,
   });
+  if (start.kind !== "started" && start.kind !== "sent") {
+    world.releaseSync();
+    await typing;
+    count(state, "overlapping layouts: the request was refused");
+    return;
+  }
   // Long enough for the request's own layout to finish and its run to start, if it did not wait.
   const waited = Date.now();
   while (world.seen.length === seenBefore && Date.now() - waited < 1_000) {
@@ -1247,7 +1253,13 @@ async function overlapLayouts(
   world.releaseSync();
   await typing;
   await turnEnd(world, start);
-  for (const seen of world.seen.slice(seenBefore)) pin(seen.files, "request over a typed layout");
+  const overlapSeen = world.seen.slice(seenBefore);
+  for (const seen of overlapSeen) pin(seen.files, "request over a typed layout");
+  const secondToken = tokenOf("d", second.key, second.version);
+  if (!overlapSeen.some((seen) => [...seen.files.values()].some((t) => t.includes(secondToken)))) {
+    count(state, "overlapping layouts: no run saw the second copy");
+    return;
+  }
 
   await world.core.deleteDocument(second.id);
   second.deleted = true;

@@ -38,6 +38,7 @@ export type VersionActor =
       kind: "restore";
       fromNumber: number | null;
       fromName: string | null;
+      fromAutosaveAt?: string | null;
     }
   | { kind: "original" }
   | { kind: "disk"; citedCount: number }

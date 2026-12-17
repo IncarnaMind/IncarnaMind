@@ -1380,9 +1380,11 @@
     /*
      * The band above the first line is part of the 64px top margin: the page doesn't grow for it.
      * At its end, 160px above whatever stands over the Note's foot (`--note-ask-over`, the
-     * conversation open upward), so a change's bar docks between the last line and it.
+     * conversation open upward), so a change's bar docks between the last line and it; more
+     * while a narrow window's change card docks there (`--change-card-room`).
      */
-    padding-block: calc(64px - var(--mind-band)) calc(var(--note-ask-over, 0px) + 160px);
+    padding-block: calc(64px - var(--mind-band))
+      calc(var(--note-ask-over, 0px) + max(160px, var(--change-card-room, 0px)));
   }
   /*
    * The one line above a Mind, in the page's own top margin: the assistant's "Writing…" and the

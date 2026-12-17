@@ -14060,9 +14060,9 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     expect(shownWithChanges(client)).toEqual([PEOPLE, TENTH, TIMETABLE, LAST_BOAT]);
   });
 
-  // protects=a follow-up built on what the agent was told before the User typed in the Note, gave it a title line or undid its change, is still refused, naming the User, and the User's words stay (#3917); fails_when=the stale change lands over the User's words, or is refused as the agent's own change
+  // protects=a follow-up built on what the agent was told before the User typed in the paragraph it rewrites is refused, naming the User; before the User gave the Note a title line or undid its change to another paragraph, it lands on the paragraph it named, and the User's words stay (#3917, #4392); fails_when=the stale change lands over the User's words, is refused as the agent's own change, or is refused for an edit elsewhere
   it.each(["typed", "retitled", "undid"] as const)(
-    "refuses a follow-up built before the User %s, naming the User",
+    "takes a follow-up built before the User %s only where its paragraph is as it read it",
     async (did) => {
       let told = "";
       const said: unknown[] = [];
@@ -14099,13 +14099,14 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       }
 
       await core.askInNote({ mindId, words: "say people" });
-      await ended(2);
-      expect(refusal(said[0])).toBe(USERS);
+      await applyEnd(core, client, mindId, await ended(2));
+      if (did === "typed") expect(refusal(said[0])).toBe(USERS);
+      else expect(structured<Proposed>(said[0]).status).toBe("waiting");
       expect(shownWithChanges(client)).toEqual(
         {
           typed: [`${FERRY} Mine.`, TENTH],
-          retitled: ["Ferry year", FERRY, TENTH],
-          undid: [FERRY, FARES],
+          retitled: ["Ferry year", `[-${FERRY}-]{+${PEOPLE}+}`, TENTH],
+          undid: [`[-${FERRY}-]{+${PEOPLE}+}`, FARES],
         }[did],
       );
     },
@@ -14310,8 +14311,8 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     expect(shownWithChanges(client)).toEqual([FERRY, FARES, "Dogs ride on deck.", ...LATER]);
   });
 
-  // protects=a follow-up built on what the agent was told while its change was held is refused, naming the User, once the User discarded that change (#3917); fails_when=the follow-up lands as if the discarded change were in the Note, or the refusal blames the agent
-  it("refuses a follow-up built on a held change the User then discarded, naming the User", async () => {
+  // protects=a follow-up built on what the agent was told while its change was held, adding after a paragraph the User then put back by Discard, lands after that paragraph as it is now (#3917, #4392); fails_when=the follow-up lands as if the discarded change were in the Note, or is refused though the paragraph it adds after is still there
+  it("adds a follow-up built on a held change the User then discarded after the paragraph as it is now", async () => {
     let told = "";
     const said: unknown[] = [];
     const run = runner(async (agent, request) => {
@@ -14344,9 +14345,9 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     await client.settled();
 
     await core.askInNote({ mindId, words: "add the timetable" });
-    await ended(2);
-    expect(refusal(said[0])).toBe(USERS);
-    expect(shownWithChanges(client)).toEqual([FERRY, FARES]);
+    await applyEnd(core, client, mindId, await ended(2));
+    expect(structured<Proposed>(said[0]).status).toBe("applied");
+    expect(shownWithChanges(client)).toEqual([FERRY, FARES, TIMETABLE]);
   });
 
   // protects=a change asked from a window that has since closed, or whose page started again, is told it waits for the User, as no window is left to apply it (#3917); fails_when=it is told applied though nothing will apply it

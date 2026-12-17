@@ -322,6 +322,12 @@ export interface LaunchOptions {
    */
   sandboxNotice?: "switch" | "environment" | "on";
   /**
+   * The stubbed updater's release (#1042): its check finds `version`, which downloads at once where
+   * the copy `installable`, and its install leaves `update-installed` in the data folder. Without
+   * it a test build checks for nothing.
+   */
+  update?: { version: string; installable: boolean };
+  /**
    * The engines the app runs for real instead of as stand-ins (every other one stays one): for a
    * check by hand, a nightly run or a recording of the app as the User runs it, never a smoke spec.
    * The model of a real engine is in the data folder already, or downloads into it from its
@@ -463,6 +469,7 @@ export async function launchApp(
     contradictionWatchDelayMs,
     sandboxed = false,
     sandboxNotice,
+    update,
     real = [],
     jev,
     decisions,
@@ -501,6 +508,7 @@ export async function launchApp(
     INCARNAMIND_TEST_OLLAMA_APP: ollamaApp,
     INCARNAMIND_TEST_LOCAL_SERVERS: localServers && JSON.stringify(localServers),
     INCARNAMIND_TEST_SANDBOX_NOTICE: sandboxNotice && "1",
+    INCARNAMIND_TEST_UPDATE: update && JSON.stringify(update),
     ELECTRON_DISABLE_SANDBOX: sandboxNotice === "environment" ? "1" : undefined,
     INCARNAMIND_TEST_AUDIO: noAudioEngine ? "none" : "fake",
     INCARNAMIND_TEST_AUDIO_SYSTEM: computerSound,
@@ -1939,6 +1947,11 @@ export async function openDocumentTags(item: Locator): Promise<Locator> {
   await expect(menu).toBeVisible();
   // The Tags it has, in the picker's field.
   return menu.getByTestId("tag-token");
+}
+
+export async function openViewerVersions(window: Page, viewer: Locator): Promise<void> {
+  await pointAndClick(window, viewer.getByTestId("document-file-menu"));
+  await pointAndClick(window, window.getByTestId("document-versions"));
 }
 
 /**

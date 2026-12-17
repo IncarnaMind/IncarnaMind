@@ -14,27 +14,12 @@ import { useT } from "../i18n";
 /** Viewer widths (matching `viewer.css` `@container viewer`) where tools fold into the `⋯` menu. */
 export const TOOLS_FOLD_WIDTH = { check: 500, plain: 460 } as const;
 export const ZOOM_FOLD_WIDTH = { check: 410, plain: 325 } as const;
-export const KEEP_FOLD_WIDTH = { check: 355, plain: 300 } as const;
-
-export function hasNarrowHeaderTools(
-  width: number,
-  hasCheck: boolean,
-  preview: boolean,
-  hasArea: boolean,
-): boolean {
-  return (
-    (preview && width < (hasCheck ? KEEP_FOLD_WIDTH.check : KEEP_FOLD_WIDTH.plain)) ||
-    (hasArea && width < (hasCheck ? TOOLS_FOLD_WIDTH.check : TOOLS_FOLD_WIDTH.plain))
-  );
-}
 
 export function hasPdfNarrowTools(width: number, hasCheck: boolean): boolean {
   return width < (hasCheck ? TOOLS_FOLD_WIDTH.check : TOOLS_FOLD_WIDTH.plain);
 }
 
-export function narrowMenuTools({
-  width,
-  hasCheck,
+export function viewerMenuTools({
   preview,
   keep,
   areaActive,
@@ -42,8 +27,6 @@ export function narrowMenuTools({
   extra,
   close,
 }: {
-  width: number;
-  hasCheck: boolean;
   preview: boolean;
   keep(): void;
   areaActive?: boolean;
@@ -51,14 +34,12 @@ export function narrowMenuTools({
   extra: ReactNode;
   close(): void;
 }): ReactNode {
-  const shared = hasNarrowHeaderTools(width, hasCheck, preview, onToggleArea !== undefined);
+  const shared = preview || onToggleArea !== undefined;
   if (!shared && extra === null) return null;
   return (
     <>
       {shared && (
-        <NarrowHeaderTools
-          width={width}
-          hasCheck={hasCheck}
+        <ViewerMenuTools
           preview={preview}
           keep={keep}
           areaActive={areaActive}
@@ -71,18 +52,14 @@ export function narrowMenuTools({
   );
 }
 
-/** Shared viewer header tools (`Keep open`, `Select area`) offered in `⋯` when narrow hides them. */
-export function NarrowHeaderTools({
-  width,
-  hasCheck,
+/** Shared viewer tools offered in the Document's menu. */
+function ViewerMenuTools({
   preview,
   keep,
   areaActive,
   onToggleArea,
   close,
 }: {
-  width: number;
-  hasCheck: boolean;
   preview: boolean;
   keep(): void;
   areaActive?: boolean;
@@ -90,14 +67,10 @@ export function NarrowHeaderTools({
   close(): void;
 }) {
   const t = useT();
-  const keepFolded = preview && width < (hasCheck ? KEEP_FOLD_WIDTH.check : KEEP_FOLD_WIDTH.plain);
-  const areaFolded =
-    onToggleArea !== undefined &&
-    width < (hasCheck ? TOOLS_FOLD_WIDTH.check : TOOLS_FOLD_WIDTH.plain);
-  if (!keepFolded && !areaFolded) return null;
+  if (!preview && !onToggleArea) return null;
   return (
     <>
-      {keepFolded && (
+      {preview && (
         <button
           type="button"
           role="menuitem"
@@ -111,7 +84,7 @@ export function NarrowHeaderTools({
           <MenuItemParts icon={PinLineIcon} label={t("viewer.keep")} />
         </button>
       )}
-      {areaFolded && (
+      {onToggleArea && (
         <button
           type="button"
           role="menuitem"

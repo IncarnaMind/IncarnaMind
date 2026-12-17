@@ -393,17 +393,15 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
     const workingReplacedClaim = checked.claims.find(
       (c) => c.sentence === "Spring and neap tides together rise 4 metres at the harbour.",
     );
-    expect(workingReplacedClaim).toMatchObject({
-      result: "supported",
-      says: replacedNote,
-    });
+    // A standing connection's reads are never known, so no agent sees its reasons (#4080).
+    expect(workingReplacedClaim).toMatchObject({ result: "supported", says: null });
 
     const contradictedClaim = checked.claims.find(
       (c) => c.sentence === "Neap tides have the largest range of the month.",
     );
     expect(contradictedClaim).toMatchObject({
       result: "contradicted",
-      says: "The Document states spring tides have the largest range.",
+      says: "The range of a spring tide is the largest of the month.",
     });
 
     // Direct-quote supported with a replaced note stores and shows it; wrong-language explanation is sent back.
@@ -459,10 +457,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
     );
     expect(
       replacedChecked.claims.find((c) => c.sentence === "Spring tides happen twice a month."),
-    ).toMatchObject({
-      result: "supported",
-      says: replacedNote,
-    });
+    ).toMatchObject({ result: "supported", says: null });
   });
 
   // protects=re-reading a Document between cited search and report_check invalidates the handle and surfaces the changed-document notice, and notCited still refuses a cited-search handle (#3970); fails_when=stale or notCited handles are confirmed as supported
