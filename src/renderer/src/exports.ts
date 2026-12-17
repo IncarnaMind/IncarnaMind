@@ -172,24 +172,29 @@ export const useExports = create<{
   dismiss: () => set({ result: null }),
 }));
 
+type Settle = ((next: ExportResult | null) => void) & {
+  /**
+   * The step before saving was cancelled: the line shows again what it showed before, so a
+   * failure whose folder picker was cancelled stays, with its action (#1258).
+   */
+  back(): void;
+};
+
 // Null while the same Mind is still exporting, so a held ⇧⌘E makes one file; a newer export or a
 // dismissal wins over a late answer.
-function begin(
-  mindId: string,
-  kind: ExportKind,
-  tableId?: string,
-): ((next: ExportResult | null) => void) | null {
+function begin(mindId: string, kind: ExportKind, tableId?: string): Settle | null {
   const { result } = useExports.getState();
   if (result?.mindId === mindId && result.state === "saving") return null;
   useExports.setState({
     result: { mindId, state: "saving", format: kind, ...(tableId && { tableId }) },
   });
-  return (next) => {
+  const settle = (next: ExportResult | null) => {
     const current = useExports.getState().result;
     if (current?.mindId === mindId && current.state === "saving") {
       useExports.setState({ result: next });
     }
   };
+  return Object.assign(settle, { back: () => settle(result) });
 }
 
 async function keep(update: (preferences: ExportPreferences) => ExportPreferences) {
@@ -505,7 +510,7 @@ export async function exportMind(
       }
     }
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     const saved = await core.saveMindExport(mindId, options);
@@ -527,7 +532,7 @@ export async function exportCheckRecord(
   if (!settle) return;
   try {
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     settle(savedResult(mindId, "check-record", await core.saveCheckRecord(mindId)));
@@ -549,7 +554,7 @@ export async function exportComparison(
   if (!settle) return;
   try {
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     const saved = savedResult(
@@ -583,7 +588,7 @@ export async function exportComparisonCsv(
   if (!settle) return;
   try {
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     const saved = savedResult(
@@ -615,7 +620,7 @@ export async function exportFigureSchedule(
   if (!settle) return;
   try {
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     settle(savedResult(mindId, FIGURE_SCHEDULE_EXCEL, await core.saveFigureScheduleExport(mindId)));

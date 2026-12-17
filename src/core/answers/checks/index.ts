@@ -129,6 +129,7 @@ import { enrichOutsideResult } from "./excludedOutside";
 import { createFastPaths } from "./fastPaths";
 import { routeCheckContent, withFileChecks } from "./fileChecks";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
+import { byTheUser, checkWrites } from "./keptApplied";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
@@ -737,7 +738,10 @@ function chooseInput(value: unknown): ChooseRecordCiteSourceInput {
 
 export function createChecks(given: ChecksOptions) {
   const files = given.fileTarget?.content;
-  const options = files ? { ...given, content: withFileChecks(given.content, files) } : given;
+  const options = {
+    ...given,
+    content: checkWrites(files ? withFileChecks(given.content, files) : given.content),
+  };
   const { content, chat } = options;
   /** A Note's own title; an Answer's sentences have none. */
   const titleOf = (targetId: string) =>
@@ -2161,7 +2165,7 @@ export function createChecks(given: ChecksOptions) {
       if (!final?.location) throw new InvalidInputError({ key: "error.recordCite.unresolved" });
       const alias = parsed.status === "parsed" ? recordCiteChoiceAlias(parsed) : null;
       let replaced = false;
-      content.edit(input.mindId, (blocks) =>
+      byTheUser(content).edit(input.mindId, (blocks) =>
         updateCheck(blocks, input.checkId, (check) => {
           if (check.text !== stored.check.text) return check;
           const recordCites = (check.recordCites ?? []).map((each) => {
