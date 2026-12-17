@@ -4,7 +4,7 @@
  * iCloud drives) without turning unreadable folders into false deletions (#4407).
  */
 import type { Dirent, Stats } from "node:fs";
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, opendir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errorCodeOf, isGone, isInside, relativePath } from "./files";
 
@@ -45,7 +45,10 @@ const fileSignature = (info: Stats) => `f:${info.size}:${info.mtimeMs}`;
 async function probeRoot(root: string): Promise<Stats | "gone" | { unreadable: string }> {
   try {
     const info = await lstat(root);
-    return info.isDirectory() ? info : "gone";
+    if (!info.isDirectory()) return "gone";
+    // Its permissions, or the system's privacy settings, can close it and leave its times alone.
+    await (await opendir(root)).close();
+    return info;
   } catch (error) {
     return isGone(error) ? "gone" : { unreadable: errorCodeOf(error) };
   }

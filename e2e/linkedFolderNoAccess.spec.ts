@@ -142,7 +142,7 @@ test("a Linked folder IncarnaMind may not read says so on its page with Show in 
     await chmod(ledgers, 0o755);
     await backToTheApp(app);
     await expect(notice).toHaveCount(0, { timeout: 15_000 });
-    await expect(status).not.toHaveText("No access");
+    await expect(status).toHaveCount(0, { timeout: 15_000 });
     await expect(documentsInAll(window)).toHaveCount(5);
   } finally {
     await app.close();
