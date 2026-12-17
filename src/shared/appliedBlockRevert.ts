@@ -36,7 +36,25 @@ export interface AppliedBlockRevertEntry {
   nextBlockId: string | null;
 }
 
-const MAX_REVERT_JSON = 524_288;
+/** Largest revert kept on a record, in UTF-8 bytes: a Chinese character is three. */
+export const MAX_REVERT_BYTES = 524_288;
+
+/** Whether `text` takes more than `limit` bytes as UTF-8, stopping as soon as it does. */
+export function utf8Over(text: string, limit: number): boolean {
+  if (text.length > limit) return true;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+    if (bytes > limit) return true;
+  }
+  return false;
+}
 
 const isOptionalId = (value: unknown): value is string | null =>
   value === null || (typeof value === "string" && value !== "");
@@ -151,7 +169,7 @@ export function diffFragmentSnapshots(
     });
   }
   if (entries.length === 0) return undefined;
-  if (JSON.stringify(entries).length > MAX_REVERT_JSON) return undefined;
+  if (utf8Over(JSON.stringify(entries), MAX_REVERT_BYTES)) return undefined;
   return entries;
 }
 

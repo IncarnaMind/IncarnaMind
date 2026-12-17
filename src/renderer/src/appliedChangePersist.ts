@@ -5,7 +5,12 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type * as Y from "yjs";
-import { type AgentNoteChange, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../core/api";
+import {
+  type AgentNoteChange,
+  type ItemVersion,
+  MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
+} from "../../core/api";
 import {
   type AppliedBlockRevertEntry,
   applyExactRevertBlocks,
@@ -211,6 +216,19 @@ export function appliedRecordUndoState(
   return canExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), record.revert)
     ? "undoable"
     : "edited-since";
+}
+
+/** Whether the version list holds a version of the Note from before `record`'s change. */
+export function hasVersionFromBefore(
+  versions: readonly Pick<ItemVersion, "id" | "current" | "canPutBack" | "createdAt">[],
+  record: Pick<AppliedChangeRecord, "checkpointId" | "appliedAt">,
+): boolean {
+  return versions.some(
+    (version) =>
+      !version.current &&
+      version.canPutBack &&
+      (version.id === record.checkpointId || version.createdAt <= record.appliedAt),
+  );
 }
 
 /** Whether `record` can be undone exactly (either via its live Undo step or exact block revert). */

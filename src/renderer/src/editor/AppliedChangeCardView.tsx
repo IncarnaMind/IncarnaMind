@@ -12,6 +12,7 @@ import { appliedRecordUndoState } from "../appliedChangePersist";
 import { dismissAppliedChange, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { CheckLineIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
+import { AppliedNoUndoLine } from "./AppliedNoUndoLine";
 import { describeAppliedChange } from "./changeCards";
 
 const repeated = (event: MouseEvent) => event.detail > 1;
@@ -101,12 +102,8 @@ export function AppliedChangeCardView({
       <p data-testid="applied-card-summary" className="change-card-summary" title={summary}>
         {summary}
       </p>
-      {undoState === "edited-since" && (
-        <p data-testid="applied-card-edited-since" className="change-card-notes change-card-note">
-          {t("proposal.applied.editedSince")}
-        </p>
-      )}
       <div className="change-card-actions">
+        {!canUndo && <AppliedNoUndoLine mindId={mindId} record={record} />}
         <span className="change-bar-actions">
           {canUndo && (
             <button

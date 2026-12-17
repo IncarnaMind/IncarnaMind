@@ -342,6 +342,33 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
     const appliedCard = second.window.getByTestId("applied-change-card");
     await expect(appliedCard).toBeVisible();
 
+    // Words typed into the changed paragraph take the card's Undo: one quiet line says where the
+    // note from before it is (#4200).
+    await pointAndClick(second.window, editor.locator(":scope > p").first());
+    await second.window.keyboard.press("End");
+    await second.window.keyboard.type(" Mind the gap.");
+    await expect(appliedCard.getByTestId("applied-card-undo")).toHaveCount(0);
+    const noUndo = appliedCard.getByTestId("applied-card-no-undo");
+    await expect(noUndo).toHaveText(
+      "Can’t undo this here. The version list has the note from before it.",
+    );
+    await settle(second.window);
+    await shot(second.window, "change-card-no-undo-en-light-1440");
+    await setLanguage(second.window, "zh-CN");
+    await expect(noUndo).toHaveText("无法在这里撤销。版本列表里有这次修改前的笔记。");
+    await settle(second.window);
+    await shot(second.window, "change-card-no-undo-zh-light-1440");
+    await setLanguage(second.window, "en");
+    await pointAndClick(second.window, appliedCard.getByTestId("applied-card-version-list"));
+    await expect(second.window.getByTestId("version-list-popover")).toBeVisible();
+    await second.window.keyboard.press("Escape");
+    await expect(second.window.getByTestId("version-list-popover")).toHaveCount(0);
+    await pointAndClick(second.window, editor.locator(":scope > p").first());
+    await second.window.keyboard.press("ControlOrMeta+z");
+    await expect(editor.locator(":scope > p").first()).toHaveText(
+      "Tides rise TWICE a day along the pier.",
+    );
+
     // Clicking Undo reverses ONLY the AI edit in paragraph 1 and preserves " Updated." in paragraph 2!
     await pointAndClick(second.window, appliedCard.getByTestId("applied-card-undo"));
     await expect(editor.locator(":scope > p").first()).toHaveText(P1, { timeout: 15_000 });

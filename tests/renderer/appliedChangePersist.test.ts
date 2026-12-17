@@ -78,6 +78,7 @@ import { setProposal } from "../../src/core/proposals/write";
 import {
   appliedRecordUndoState,
   canUndoAppliedRecord,
+  hasVersionFromBefore,
   persistAppliedChange,
   undoPersistedAppliedChange,
 } from "../../src/renderer/src/appliedChangePersist";
@@ -963,5 +964,32 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       "Tides rise twice a day.",
       "Harbour staff post the schedule.",
     ]);
+  });
+
+  test("points to the version list only when it holds the note from before the change (#4200)", () => {
+    const record = { appliedAt: "2026-12-17T10:00:00.000Z", checkpointId: null };
+    const version = (id: string, createdAt: string, current = false) => ({
+      id,
+      createdAt,
+      current,
+      canPutBack: !current,
+    });
+    expect(hasVersionFromBefore([], record)).toBe(false);
+    expect(
+      hasVersionFromBefore([version("current", "2026-12-17T09:00:00.000Z", true)], record),
+    ).toBe(false);
+    expect(hasVersionFromBefore([version("after", "2026-12-17T10:00:01.000Z")], record)).toBe(
+      false,
+    );
+    expect(hasVersionFromBefore([version("before", "2026-12-17T09:59:59.000Z")], record)).toBe(
+      true,
+    );
+    // The Checkpoint saved for the change itself can be stamped a moment after it.
+    expect(
+      hasVersionFromBefore([version("cp-accept", "2026-12-17T10:00:00.040Z")], {
+        ...record,
+        checkpointId: "cp-accept",
+      }),
+    ).toBe(true);
   });
 });
