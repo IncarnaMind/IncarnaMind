@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Document } from "../../../core/api";
 import { cellIndex } from "../../../core/documents/formats/sheetLayout";
+import { joinsUnspaced } from "../../../shared/transcriptTurns";
 import { parseCellRef } from "../../../shared/units";
 import { core } from "../core";
 import { useT } from "../i18n";
@@ -94,9 +95,11 @@ export function WorkedValuesNotice({ worked }: { worked: SheetWorked | undefined
         : "viewer.sheet.worked.other",
     { count: count.toLocaleString(), names },
   );
+  const also = worked.notWorked > 0 ? t("viewer.sheet.notWorked.also", notWorked) : "";
+  const between = also === "" || joinsUnspaced(said, also) ? "" : " ";
   return (
     <p data-testid="viewer-sheet-worked" className="viewer-sheet-notice">
-      {worked.notWorked > 0 ? `${said} ${t("viewer.sheet.notWorked.also", notWorked)}` : said}
+      {`${said}${between}${also}`}
     </p>
   );
 }
