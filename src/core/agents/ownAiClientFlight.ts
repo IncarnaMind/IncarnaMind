@@ -89,12 +89,18 @@ export async function resolveUnverifiedClientStatus(input: {
       if (input.verifying.get(input.client) === flight) input.verifying.delete(input.client);
       flight.settle(outcome);
     };
+    // A stopped leader gives up the flight at once, so a request sent after the Stop checks for
+    // itself rather than waiting on a check nobody needs (#4113).
+    const onStop = () => release({ kind: "aborted" });
+    input.stopped.addEventListener("abort", onStop, { once: true });
     let checked: AskStatusCheckResult;
     try {
       checked = await input.checkStatus();
     } catch (error) {
       release({ kind: "aborted" });
       throw error;
+    } finally {
+      input.stopped.removeEventListener("abort", onStop);
     }
     if (input.stopped.aborted) {
       release({ kind: "aborted" });
