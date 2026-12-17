@@ -15,27 +15,41 @@ const page = new DOMParser().parseFromString(
   "text/html",
 );
 const view = page.defaultView;
-class NoopObserver {
-  observe() {}
+const observers = new Set<() => void>();
+class FakeObserver {
+  constructor(private readonly changed: () => void) {}
+  observe() {
+    observers.add(this.changed);
+  }
   unobserve() {}
-  disconnect() {}
+  disconnect() {
+    observers.delete(this.changed);
+  }
 }
+/** What ResizeObserver does once it observes, and on any resize after. */
+const observersRun = () =>
+  act(() => {
+    for (const changed of observers) changed();
+  });
 for (const [key, value] of Object.entries({
   document: page,
   window: view,
   HTMLElement: view.HTMLElement,
   Element: view.Element,
   Node: view.Node,
-  ResizeObserver: NoopObserver,
+  ResizeObserver: FakeObserver,
   IS_REACT_ACT_ENVIRONMENT: true,
 })) {
   Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 }
 
 const moves: { from: number; to: number }[] = [];
+/** Where a spring still shows the text, as its transform does, until it comes to rest. */
+const spring: { at: number | null } = { at: null };
 vi.mock("../../src/renderer/src/motion", () => ({
   move: (_element: HTMLElement, from: { left: number }, to: { left: number }) => {
     moves.push({ from: from.left, to: to.left });
+    spring.at = from.left;
   },
 }));
 
@@ -67,8 +81,9 @@ function notePage(columnRight = COLUMN.right) {
   document.body.append(tabPage);
   const shift = () =>
     Number.parseFloat(tabPage.style.getPropertyValue("--change-card-shift") || "0") || 0;
+  const laidLeft = () => Math.max(40, TEXT_LEFT - shift());
   const textBox = () => {
-    const left = Math.max(40, TEXT_LEFT - shift());
+    const left = spring.at ?? laidLeft();
     return { left, right: left + TEXT_WIDTH, top: 0, bottom: 600, width: TEXT_WIDTH, height: 600 };
   };
   const columnBox = {
@@ -80,6 +95,12 @@ function notePage(columnRight = COLUMN.right) {
     height: 600,
   };
   Object.defineProperty(column, "getBoundingClientRect", { value: () => columnBox });
+  Object.defineProperty(column, "offsetLeft", { get: () => 0 });
+  Object.defineProperty(column, "offsetWidth", { get: () => columnRight });
+  Object.defineProperty(column, "offsetParent", { get: () => null });
+  Object.defineProperty(frame, "offsetLeft", { get: laidLeft });
+  Object.defineProperty(frame, "offsetWidth", { get: () => TEXT_WIDTH });
+  Object.defineProperty(frame, "offsetParent", { get: () => null });
   Object.defineProperty(frame, "getBoundingClientRect", { value: textBox });
   Object.defineProperty(measure, "getBoundingClientRect", { value: textBox });
   const editor = { view: { dom } } as unknown as Editor;
@@ -119,6 +140,8 @@ const layoutOf = (groups: { id: string; tabs: LayoutTab[]; active: string }[], f
 
 beforeEach(() => {
   moves.length = 0;
+  spring.at = null;
+  observers.clear();
   useCardRoom.setState({ kept: {}, waiting: [] });
 });
 afterEach(() => {
@@ -159,6 +182,20 @@ describe("the room for change cards beside a Note (#4291)", () => {
 
     draw({ editor: note.editor, tabId: "t1", cards: false });
     draw({ editor: note.editor, tabId: "t1", cards: true });
+    expect(note.shift()).toBe(WIDE_SHIFT);
+    expect(moves).toHaveLength(1);
+  });
+
+  // protects=a measure while the text is still springing over takes where it is laid out, not where the spring shows it, as in a second window on the Note that sent nothing (#4291); fails_when=the spring's displacement counts as more shortage and the text settles past the room the cards need
+  test("a measure during the spring keeps the room the cards need, no more", () => {
+    const note = notePage();
+    draw({ editor: note.editor, tabId: "t1", cards: false });
+    draw({ editor: note.editor, tabId: "t1", cards: true });
+    expect(spring.at).toBe(TEXT_LEFT);
+    observersRun();
+    expect(note.shift()).toBe(WIDE_SHIFT);
+    spring.at = null;
+    observersRun();
     expect(note.shift()).toBe(WIDE_SHIFT);
     expect(moves).toHaveLength(1);
   });

@@ -65,6 +65,18 @@ export function useAppliedChangeRecord(doc: Y.Doc): AppliedChangeRecord | null {
 }
 
 /**
+ * Where `element` stands in the page's layout, untouched by a spring's transform on it or an
+ * ancestor: measured from the moving box, the text's own glide reads as more shortage (#4291).
+ */
+function laidOut(element: HTMLElement): { left: number; right: number } {
+  let left = element.offsetLeft;
+  for (let at = element.offsetParent; at instanceof HTMLElement; at = at.offsetParent) {
+    left += at.offsetLeft + at.clientLeft;
+  }
+  return { left, right: left + element.offsetWidth };
+}
+
+/**
  * Measures whether the Note column has room for margin Change Cards clear of `.margin-checks`.
  * `glide`: the room comes for a card that arrived with none kept, so the text springs there once
  * (#4291); the first measure, a resize and a room kept are placed at once.
@@ -97,10 +109,10 @@ export function useRoomBeside(editor: Editor, wanted: boolean, glide = false): b
       const commentShift =
         Number.parseFloat(shifted.style.getPropertyValue("--comment-shift") || "0") || 0;
       const applied = Math.max(cardShift, commentShift);
-      const columnRect = column.getBoundingClientRect();
-      const frameRect = frame.getBoundingClientRect();
-      const natural = columnRect.right - frameRect.right - applied;
-      const leftRoom = Math.max(0, frameRect.left - columnRect.left + applied - LEFT_EDGE);
+      const columnBox = laidOut(column);
+      const frameBox = laidOut(frame);
+      const natural = columnBox.right - frameBox.right - applied;
+      const leftRoom = Math.max(0, frameBox.left - columnBox.left + applied - LEFT_EDGE);
       const shift = Math.max(0, Math.min(CARD_MOST_SHIFT, leftRoom, needed - natural));
       const fits = natural + shift >= needed - 0.5;
       const movers = springs ? [...shifted.querySelectorAll<HTMLElement>(".mind-measure")] : [];
