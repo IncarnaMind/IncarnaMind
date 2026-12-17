@@ -8,7 +8,13 @@ import { join } from "node:path";
 import { DOMParser } from "linkedom";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
-import type { CanvasPageText, CheckItem } from "../../src/core/api";
+import type {
+  AgentPairing,
+  CanvasPageText,
+  CheckItem,
+  CheckItemStart,
+  OwnAiCheckProblem,
+} from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -18,6 +24,7 @@ import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { docxOf, xlsxOf } from "../helpers/office";
+import { runner } from "../helpers/ownRunShared";
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
 Object.defineProperty(page, "styleSheets", { value: [] });
@@ -216,4 +223,169 @@ describe("a file's Check with only a conversation program ticked (#4371)", () =>
     expect(asked).toEqual([]);
     expect(run.runs).toEqual([]);
   }, 90_000);
+});
+
+describe("a file with nothing to check it against, on the User's own AI (#4244)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=a Word file whose Folder holds only a copy of it, checked on the User's own Claude Code, keeps the Check pill and says in its card that Folder has nothing to check it against, offering Add Documents into that Folder, walled or not, with a Document outside it or not, in English and Chinese, and nothing is run; fails_when=the press shows "Check failed", the card adds to the Library where the next Check won't look, or the AI is started
+  test.each([
+    ["an open Folder", false],
+    ["a walled Folder with a Document outside it", true],
+  ])(
+    "in %s, says so in the card and keeps the Check pill",
+    async (_, walled) => {
+      const own = runner(async () => ({ kind: "finished", reply: "" }));
+      const { core } = await startAgentsCore(
+        checkingModel({}),
+        { ownAi: own.adapter },
+        { modelSetUp: false },
+      );
+      const sources = await createSourceFolder();
+      const report = docxOf([{ text: OFFICE }]);
+      const [word, copy, outside] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Office hours.docx", report),
+        await writeSourceFile(sources, "Office hours (2).docx", report),
+        ...(walled ? [await writeSourceFile(sources, "Harbour log.md", OFFICE)] : []),
+      ]);
+      if (!word || !copy) throw new Error("The Word files were not added.");
+      const bay = await core.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      for (const each of [word, copy]) await core.assignDocumentGroup(each.id, bay.id);
+      if (walled) {
+        expect(outside).toBeDefined();
+        await core.updateLibraryGroup(bay.id, {
+          name: bay.name,
+          description: "",
+          keepInside: true,
+        });
+      }
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({ name: "Claude Code", client: "claude-code", folderIds: [bay.id] });
+      current = core;
+      const shown = await pressedInWindow({ kind: "file", documentId: word.id });
+      expect(shown("en")).toEqual({
+        card: {
+          words: "Nothing to check against: add Documents to this Folder.",
+          next: "add-documents",
+          folderId: bay.id,
+        },
+        button: "check",
+      });
+      expect(shown("zh-CN")).toEqual({
+        card: {
+          words: "没有可核对的文档：请在这个文件夹中添加文档。",
+          next: "add-documents",
+          folderId: bay.id,
+        },
+        button: "check",
+      });
+      expect(own.runs).toEqual([]);
+    },
+    90_000,
+  );
+});
+
+describe("a file's Check the User's own AI refuses before it runs (#4244)", () => {
+  const claude: AgentPairing = {
+    id: "pairing-claude",
+    name: "Claude Code",
+    folderIds: [],
+    client: "claude-code",
+    propose: false,
+    lastUsedAt: null,
+    createdAt: "2026-12-17T09:00:00.000Z",
+  };
+  const item: CheckItem = { kind: "file", documentId: "doc-report", contentHash: "hash-report" };
+  /** The window's press, the core answering that Claude Code refused with `problem`. */
+  const refusedWith = (problem: OwnAiCheckProblem, more: { unsearchable?: "unreadable" } = {}) => {
+    const start: CheckItemStart = {
+      kind: "own-ai",
+      targetId: "file:check-report",
+      start: {
+        kind: "problem",
+        pairing: claude,
+        problem,
+        ...(problem === "too-old" && { versions: { found: "1.0.0", lowest: "2.1.0" } }),
+        ...more,
+      },
+    };
+    current = { checkItem: async () => start, readCheckDoc: async () => null } as unknown as Core;
+    return pressedInWindow(item);
+  };
+
+  // protects=each answer the User's own AI gives before it runs on a file keeps the Check pill and opens the card with what the User can do, in the built-in check's sentence where it has one, in English and Chinese, never calling the file a note; fails_when=a refusal shows Check failed, leaves the card empty, or says "note"
+  test.each([
+    [
+      "no-documents",
+      "Nothing to check against: add Documents first.",
+      "没有可核对的文档：请先添加文档。",
+      "add-documents",
+    ],
+    [
+      "reading",
+      "Nothing to check against yet: the Documents are still being read.",
+      "还没有可核对的文档：文档仍在读取中。",
+      "again",
+    ],
+    ["missing", "Claude Code isn’t installed on this computer.", null, "settings"],
+    ["signed-out", "Claude Code isn’t signed in on this computer.", null, "again"],
+    [
+      "too-old",
+      "Claude Code 1.0.0 is too old: update to 2.1.0 or later, then Check again.",
+      null,
+      "again",
+    ],
+    ["settings-unreadable", null, null, "again"],
+    ["settings-invalid", null, null, "again"],
+    ["bad-config", null, null, "again"],
+    ["unreachable", null, null, "again"],
+    ["no-answer", null, null, "again"],
+    [
+      "check-unsupported",
+      "This version of Claude Code can’t run background checks. Ask it in Claude Code instead.",
+      null,
+      "again",
+    ],
+    [
+      "managed-settings",
+      "Settings here keep Claude Code from background checks. Ask it in Claude Code instead.",
+      null,
+      "again",
+    ],
+  ] as const)("%s keeps the Check pill and says so in the card", async (problem, en, zh, next) => {
+    const shown = await refusedWith(problem);
+    for (const [language, words] of [
+      ["en", en],
+      ["zh-CN", zh],
+    ] as const) {
+      const { card, button } = shown(language);
+      expect(button, language).toBe("check");
+      expect(card?.next, language).toBe(next);
+      if (words) expect(card?.words, language).toBe(words);
+      expect(card?.words, language).not.toMatch(/\bnotes?\b|笔记|\{/i);
+    }
+  });
+
+  // protects=Documents the User's own AI found but couldn't read are named so, with Try again, in the built-in check's words, not "add Documents"; fails_when=the card tells the User to add Documents they already have
+  test("Documents that couldn't be read say so, with Try again", async () => {
+    const shown = await refusedWith("no-documents", { unsearchable: "unreadable" });
+    expect(shown("en")).toEqual({
+      card: { words: "Nothing to check against: the Documents couldn’t be read.", next: "again" },
+      button: "check",
+    });
+    expect(shown("zh-CN")).toEqual({
+      card: { words: "没有可核对的文档：无法读取这些文档。", next: "again" },
+      button: "check",
+    });
+  });
+
+  // protects=a run that started and broke still shows Check failed, not a card of its own; fails_when=a breakdown is shown as a refusal with the Check pill
+  test.each(["failed", "timeout", "stalled", "plan-limit"] as const)(
+    "%s is no refusal: the card is left to the failed check",
+    async (problem) => {
+      await expect(refusedWith(problem)).rejects.toThrow("The press left the card empty.");
+    },
+  );
 });

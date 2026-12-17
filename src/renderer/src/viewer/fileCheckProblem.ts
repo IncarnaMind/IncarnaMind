@@ -1,18 +1,21 @@
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { listOf } from "../../../shared/i18n/join";
+import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
 import type { FileCheckOutcome } from "../itemCheck";
 import type { NoteState } from "../noteState";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
+export type FileCheckNext = "again" | "settings" | "connect" | "add-documents";
+
 /** What a file's check that gave nothing says, and what helps: null when its results say it all. */
 export function fileCheckProblem(
   outcome: FileCheckOutcome,
   t: Translate,
   language: Language,
-): { words: string; next: "again" | "settings" | "connect" } | null {
+): { words: string; next: FileCheckNext; folderId?: string } | null {
   switch (outcome.kind) {
     case "checked":
       return null;
@@ -29,14 +32,32 @@ export function fileCheckProblem(
     case "busy":
       return { words: t("checks.file.busy"), next: "again" };
     case "no-folder":
-    case "only-cited":
       return { words: t("verify.noDocuments.folder"), next: "again" };
-    case "no-documents":
+    case "only-cited":
       return {
-        words: outcome.unsearchable
-          ? t(`checks.problem.no-documents.${outcome.unsearchable}`)
-          : t(outcome.folderId === null ? "verify.noDocuments.all" : "verify.noDocuments.folder"),
-        next: "again",
+        words: t("verify.noDocuments.folder"),
+        next: "add-documents",
+        folderId: outcome.folderId,
+      };
+    case "no-documents":
+      if (outcome.unsearchable) {
+        return { words: t(`checks.problem.no-documents.${outcome.unsearchable}`), next: "again" };
+      }
+      return outcome.folderId === null
+        ? { words: t("verify.noDocuments.all"), next: "add-documents" }
+        : {
+            words: t("verify.noDocuments.folder"),
+            next: "add-documents",
+            folderId: outcome.folderId,
+          };
+    case "own-ai-refused":
+      return {
+        words: t(ownCheckProblemKey(outcome.problem, outcome.client, { item: true }), {
+          agent: outcome.agent,
+          found: outcome.versions?.found ?? "",
+          lowest: outcome.versions?.lowest ?? "",
+        }),
+        next: outcome.problem === "missing" ? "settings" : "again",
       };
     case "not-asked":
       switch (outcome.reason) {
@@ -49,7 +70,7 @@ export function fileCheckProblem(
         case "beyond-reach":
           return { words: t("checks.file.beyondReach"), next: "settings" };
         case "no-documents":
-          return { words: t("verify.noDocuments.all"), next: "again" };
+          return { words: t("verify.noDocuments.all"), next: "add-documents" };
         case "conversation-only": {
           const names = listOf(outcome.can, language, "disjunction");
           const key = outcome.installed

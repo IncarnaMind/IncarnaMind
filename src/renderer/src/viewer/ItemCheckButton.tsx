@@ -27,6 +27,7 @@ import {
   useItemTarget,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
+import { cardAfterPress, cardShown, useCardWanted } from "../itemCard";
 import {
   dismissItemOutcome,
   itemKey,
@@ -173,10 +174,9 @@ export function ItemCheckButton({
         return;
       }
       const started = await pressCheck(item, undefined, page);
-      const nextOutcome = useItemChecks.getState().outcomes[key];
-      if (nextOutcome) {
+      if (useItemChecks.getState().outcomes[key]) {
         autoOpenOnEnd.current = false;
-        if (nextOutcome.kind !== "nothing" && anchor.current) setOpen(true);
+        if (cardAfterPress(item) && anchor.current) setOpen(true);
       } else if (!started) {
         autoOpenOnEnd.current = false;
       }
@@ -184,9 +184,18 @@ export function ItemCheckButton({
   };
   const onPress = (from: HTMLElement) => {
     anchor.current = from;
-    if (view.kind === "check" && !problem) runCheck();
+    if (view.kind === "check" && outcome?.kind !== "nothing") runCheck();
     else setOpen((was) => !was);
   };
+  const pill = useRef<HTMLButtonElement>(null);
+  const cardWanted = useCardWanted(key);
+  useEffect(() => {
+    if (!cardWanted || !pill.current) return;
+    cardShown(key);
+    if (!cardAfterPress(item)) return;
+    anchor.current = pill.current;
+    setOpen(true);
+  }, [cardWanted, key, item]);
   const shownAt = (page: number | null, quote: string) => {
     setOpen(false);
     goTo(page, quote);
@@ -207,25 +216,39 @@ export function ItemCheckButton({
     ? {
         text: problem.words,
         action:
-          problem.next !== "again"
+          problem.next === "again"
             ? {
-                label: t(
-                  problem.next === "connect"
-                    ? "agents.install.connectYourAi"
-                    : "agents.ownCheck.openSettings",
-                ),
-                testId:
-                  problem.next === "connect" ? "checks-connect-ai" : "file-check-open-settings",
-                onClick: () => {
-                  setOpen(false);
-                  useAppStore.getState().openSettings("ai");
-                },
-              }
-            : {
                 label: t("checks.tryAgain"),
                 testId: "file-check-try-again",
                 onClick: readProblem ? retryRead : runCheck,
-              },
+              }
+            : problem.next === "add-documents"
+              ? {
+                  label: t("sidebar.plus.addDocuments"),
+                  testId: "file-check-add-documents",
+                  onClick: () => {
+                    dismissItemOutcome(item);
+                    setOpen(false);
+                    const { folderId } = problem;
+                    const store = useAppStore.getState();
+                    void (folderId
+                      ? store.pickDocumentsIntoFolder(folderId)
+                      : store.pickDocuments());
+                  },
+                }
+              : {
+                  label: t(
+                    problem.next === "connect"
+                      ? "agents.install.connectYourAi"
+                      : "agents.ownCheck.openSettings",
+                  ),
+                  testId:
+                    problem.next === "connect" ? "checks-connect-ai" : "file-check-open-settings",
+                  onClick: () => {
+                    setOpen(false);
+                    useAppStore.getState().openSettings("ai");
+                  },
+                },
         onClose: () => {
           dismissItemOutcome(item);
           setOpen(false);
@@ -258,6 +281,7 @@ export function ItemCheckButton({
         view={view}
         open={open}
         place="strip"
+        pill={pill}
         onPress={onPress}
         onStop={running && !retryingRead ? () => void stopItemCheck(item) : null}
       />

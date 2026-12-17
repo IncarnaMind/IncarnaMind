@@ -1,14 +1,25 @@
 import type { JSONContent } from "@tiptap/core";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
+import * as Y from "yjs";
 import type {
   ClaimCheckAttributes,
   CoreAdapters,
   Document,
   RecordCiteResult,
 } from "../../src/core";
+import { MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core/api";
 import { TranslatableError } from "../../src/core/errors";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import {
+  canExactRevertBlocks,
+  snapshotHash,
+  snapshotXmlElement,
+} from "../../src/shared/appliedBlockRevert";
+import {
+  appliedChangeRecordOf,
+  writeAppliedChangeRecord,
+} from "../../src/shared/appliedChangeRecord";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import {
   readRecordCiteChoices,
@@ -183,6 +194,44 @@ async function setUpTime() {
 }
 
 describe("record-cite choices through the core", () => {
+  // protects=choosing a source is the User's own edit, so it takes away the Undo of an AI change the sentence came from, as typing in it does (#4319); fails_when=the choice goes through the Check's writes, which keep the change's Undo
+  test("choosing a source takes away the Undo of the AI change the sentence came from", async () => {
+    const setup = await setUp();
+    await setup.check();
+    const blocks = setup.client.doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const written = blocks.get(0);
+    const snapshot = written instanceof Y.XmlElement ? snapshotXmlElement(written) : null;
+    if (!snapshot) throw new Error("Expected the sentence's Block.");
+    const entry = {
+      id: "record-cite-choice",
+      before: null,
+      afterHash: snapshotHash(snapshot),
+      prevBlockId: null,
+      nextBlockId: null,
+    };
+    setup.client.doc.transact(() =>
+      writeAppliedChangeRecord(setup.client.doc.getMap<unknown>(MIND_SETTINGS_FIELD), {
+        id: crypto.randomUUID(),
+        agent: "Codex",
+        appliedAt: new Date().toISOString(),
+        blockIds: [entry.id],
+        changed: 0,
+        added: 1,
+        tables: 0,
+        checkpointId: null,
+        revert: [entry],
+      }),
+    );
+    await setup.client.settled();
+    expect(canExactRevertBlocks(blocks, [entry])).toBe(true);
+
+    await chooseSecond(setup);
+    await setup.client.settled();
+    const revert = appliedChangeRecordOf(setup.client.doc)?.revert;
+    expect(revert).toHaveLength(1);
+    expect(canExactRevertBlocks(blocks, revert)).toBe(false);
+  });
+
   test("lists both candidates, remembers the stable Document id, and keeps the sentence verdict", async () => {
     const setup = await setUp();
     await setup.check();

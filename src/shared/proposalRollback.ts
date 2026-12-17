@@ -11,6 +11,7 @@ import {
   type ProposalAttribute,
   type ProposalRef,
 } from "../core/api";
+import { LIST_ITEMS } from "./emptiedLists";
 import {
   collectStagedOrAiSpans,
   diffStateVectors,
@@ -34,8 +35,6 @@ export function recordStaging(doc: Y.Doc | null): () => StagedClockRanges | unde
   const before = vectorOf();
   return () => diffStateVectors(before, vectorOf());
 }
-
-const LIST_ITEMS: ReadonlySet<string> = new Set(["listItem", "taskItem"]);
 
 const CONTAINER_ELEMENTS: ReadonlySet<string> = new Set([
   "paragraph",

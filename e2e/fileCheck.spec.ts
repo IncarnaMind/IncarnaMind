@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { unzip } from "../tests/helpers/docx";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -11,9 +12,11 @@ import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
+  interceptOpenDialog,
   launchApp,
   motionSettled,
   pointAndClick,
+  releaseReading,
   removeDataFolder,
   setLanguage,
   useOutputLocation as setOutputLocation,
@@ -260,3 +263,84 @@ test("a workbook: its formulas are worked out again, and its typed-in numbers ch
     await app.close();
   }
 });
+
+const NOTHING_TO_CHECK_AGAINST = {
+  en: "Nothing to check against: add Documents first.",
+  "zh-CN": "没有可核对的文档：请先添加文档。",
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a Word file that is the only Document (${language}): the card says there is nothing to check it against and offers Add Documents`, async () => {
+    const { app, window } = await launch({ "Harbour report.docx": WORD_REPORT }, language);
+    try {
+      const check = await openFile(window, "Harbour report");
+      await pointAndClick(window, check);
+      const card = window.getByTestId("file-check-card");
+      await expect(card).toContainText(NOTHING_TO_CHECK_AGAINST[language], { timeout: 30_000 });
+      await expect(card).not.toContainText(language === "en" ? /\bnotes?\b/i : /笔记/);
+      await expect(card.getByTestId("file-check-try-again")).toHaveCount(0);
+      await expect(check).toHaveAttribute("data-state", "check");
+      await expect(card).toHaveCSS("opacity", "1");
+      await screenshot(window, `4244-nothing-to-check-against-${language}`);
+      await window.screenshot({ path: test.info().outputPath(`card-${language}.png`) });
+
+      await writeFile(join(sources, "Tides.pdf"), TIDES);
+      await interceptOpenDialog(app, join(sources, "Tides.pdf"));
+      await pointAndClick(window, card.getByTestId("file-check-add-documents"));
+      await expect(card).toHaveCount(0);
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listDocuments()).length;
+          }),
+        )
+        .toBe(2);
+      await expect(check).toHaveAttribute("data-state", "check");
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+const STILL_BEING_READ = {
+  en: "Nothing to check against yet: the Documents are still being read.",
+  "zh-CN": "还没有可核对的文档：文档仍在读取中。",
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a Word file whose other Document is still being read (${language}): the card says so and keeps the Check pill`, async () => {
+    const first = await launch({ "Harbour report.docx": WORD_REPORT }, language);
+    await first.app.close();
+    await writeFile(join(sources, "Tides.pdf"), TIDES);
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: await installOwnAiDriverShim(ownBin),
+      holdReading: true,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      // Added while reading is held: listed, never read.
+      await window.getByTestId("add-documents-input").setInputFiles(join(sources, "Tides.pdf"));
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listDocuments()).map((each) => each.status);
+          }),
+        )
+        .toHaveLength(2);
+      const check = await openFile(window, "Harbour report");
+      await pointAndClick(window, check);
+      const card = window.getByTestId("file-check-card");
+      await expect(card).toContainText(STILL_BEING_READ[language], { timeout: 30_000 });
+      await expect(card.getByTestId("file-check-try-again")).toBeVisible();
+      await expect(check).toHaveAttribute("data-state", "check");
+      await expect(card).toHaveCSS("opacity", "1");
+      await screenshot(window, `4244-still-being-read-${language}`);
+      await releaseReading(app);
+    } finally {
+      await app.close();
+    }
+  });
+}
