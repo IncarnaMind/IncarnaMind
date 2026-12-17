@@ -8,18 +8,20 @@ const FIND_CURRENT = "viewer-find-current";
 
 const shown = new Map<string, { all: readonly Range[]; current: Range | null }>();
 
+// Ranges are added one at a time: spreading a one-letter query's 100,000 matches into a call
+// overflows the stack.
 function draw(): void {
   const highlights = globalThis.CSS?.highlights;
   if (!highlights) return;
-  const all: Range[] = [];
-  const current: Range[] = [];
+  const all = new Highlight();
+  const current = new Highlight();
   for (const entry of shown.values()) {
-    all.push(...entry.all);
-    if (entry.current) current.push(entry.current);
+    for (const range of entry.all) all.add(range);
+    if (entry.current) current.add(entry.current);
   }
-  if (all.length > 0) highlights.set(FIND_ALL, new Highlight(...all));
+  if (all.size > 0) highlights.set(FIND_ALL, all);
   else highlights.delete(FIND_ALL);
-  if (current.length > 0) highlights.set(FIND_CURRENT, new Highlight(...current));
+  if (current.size > 0) highlights.set(FIND_CURRENT, current);
   else highlights.delete(FIND_CURRENT);
 }
 
