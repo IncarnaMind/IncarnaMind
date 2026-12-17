@@ -1,5 +1,6 @@
 import type { OwnAiRunner } from "../adapters";
 import type { AgentPairing, Mind } from "../api";
+import type { createEventHub } from "../events";
 import { type Agents, serviceOf } from "./index";
 import { type CheckTarget, ownAiClientOf } from "./ownRunPrompts";
 
@@ -14,7 +15,18 @@ export interface HostedReachDeps {
   documents: { searchableBySize(documentIds?: readonly string[]): readonly { id: string }[] };
   embedding: { localOnly(): boolean };
   consent: { allows(flowId: "hosted-agents", service: ReturnType<typeof serviceOf>): boolean };
+  events: Pick<ReturnType<typeof createEventHub>, "on">;
 }
+
+const REACH_EVENTS = [
+  "agents.changed",
+  "privacy.changed",
+  "settings.changed",
+  "dataFlows.changed",
+  "minds.changed",
+  "library.changed",
+  "library.assignments",
+] as const;
 
 /** What a program IncarnaMind starts may reach in a Note or a check, and why it must stop. */
 export function createHostedReach(deps: HostedReachDeps) {
@@ -58,6 +70,14 @@ export function createHostedReach(deps: HostedReachDeps) {
 
   return {
     heldBack,
+
+    /** Calls `listener` whenever what a program may reach, or whether it may run, can have changed. */
+    onReachChange: (listener: () => void) => {
+      const off = REACH_EVENTS.map((event) => deps.events.on(event, listener));
+      return () => {
+        for (const each of off) each();
+      };
+    },
 
     /** The programs a Check of this target may run on now, the one connected or used last first. */
     checkAskable: (target: CheckTarget) =>

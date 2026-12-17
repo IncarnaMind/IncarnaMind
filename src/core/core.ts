@@ -8154,23 +8154,8 @@ export function createCore(adapters: CoreAdapters): Core {
     embedding,
     consent,
     ownAi,
+    events,
   });
-  const onHostedReachChange = (listener: () => void) => {
-    const off = (
-      [
-        "agents.changed",
-        "privacy.changed",
-        "settings.changed",
-        "dataFlows.changed",
-        "minds.changed",
-        "library.changed",
-        "library.assignments",
-      ] as const
-    ).map((event) => events.on(event, listener));
-    return () => {
-      for (const each of off) each();
-    };
-  };
   const hostedTitleOf = (mindId: string) => {
     if (fileCheckIdOf(mindId) !== null) return checkTargets.title(mindId);
     const mind = minds.list().find((each) => each.id === mindId);
@@ -8224,7 +8209,7 @@ export function createCore(adapters: CoreAdapters): Core {
       content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
     ...ownCheckCoreFeedback(events, checks, hosted.checkReach),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
-    onReachChange: onHostedReachChange,
+    onReachChange: hosted.onReachChange,
     started: (event) => {
       activeOwnChecks.add(event.mindId);
       events.emit("agents.ownCheckStarted", event);
@@ -8416,7 +8401,7 @@ export function createCore(adapters: CoreAdapters): Core {
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hosted.heldBack,
     linkable: (mindId) => agents.askable(mindId).length > 0,
-    onReachChange: onHostedReachChange,
+    onReachChange: hosted.onReachChange,
     turned(turn) {
       events.emit("agents.noteTurn", turn);
       notesReady.turned(turn);
