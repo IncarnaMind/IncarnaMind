@@ -18,7 +18,7 @@ import {
   type ConversationFilePlan,
   planConversationFiles,
 } from "./conversationFilesPlan";
-import type { ConversationFilesRegistry } from "./conversationFilesRegistry";
+import type { ConversationFilesRegistry, RunningLayout } from "./conversationFilesRegistry";
 
 export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   readonly store: ConversationFilesAdapter;
@@ -103,6 +103,23 @@ export function createConversationLayOut(
     }
   };
 
+  /**
+   * Which files of a stopped layout its program may still read, as the removal that stopped it
+   * says when asked: a copy it wrote of what was taken away is not left for the run after (#4392).
+   */
+  const readableOf = (run: RunningLayout, plan: ConversationFilePlan) => {
+    const keep = run.stoppedBy?.readable(run);
+    if (!keep) return () => true;
+    const entries = new Map(plan.entries.map((entry) => [entry.relPath, entry]));
+    return (relPath: string) => {
+      const entry = entries.get(relPath);
+      if (!entry) return true;
+      return keep(
+        entry.kind === "document" ? { documentId: entry.documentId } : { mindId: entry.mindId },
+      );
+    };
+  };
+
   const layOut = async (
     request: LayoutRequest,
   ): Promise<{ libraryDir: string; documentCount: number } | null | typeof LAYOUT_STOPPED> => {
@@ -143,8 +160,7 @@ export function createConversationLayOut(
       const { reach, folders, documents, unreadyDocuments, notes, noteTexts, liveTexts } = inputs;
       run.documentIds = new Set([...documents, ...unreadyDocuments].map((each) => each.id));
       run.mindIds = new Set(notes.map((each) => each.id));
-      if (run.recheck?.(run)) run.stopped = true;
-      run.recheck = null;
+      registry.stopIfTaken(conversationId, run);
       const inputsKey = conversationFilesInputsKey(inputs, libraryDir);
       const warmedNow = warmed.get(conversationId);
       warmed.delete(conversationId);
@@ -209,7 +225,7 @@ export function createConversationLayOut(
           plannedDir,
           usedAt,
           bindingsToRecord(nextBindings),
-          { stopped: () => run.stopped },
+          { stopped: () => run.stopped, readable: () => readableOf(run, plan) },
         );
         if (synced === undefined) {
           // Stopped, the copies last published stay with their plan, for the removal to narrow.

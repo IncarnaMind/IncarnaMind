@@ -10,7 +10,7 @@ import {
   type HeldLayout,
   LAYOUT_STOPPED,
 } from "./conversationFilesPublish";
-import { createConversationFilesRegistry, type RunningLayout } from "./conversationFilesRegistry";
+import { createConversationFilesRegistry, type WaitingRemoval } from "./conversationFilesRegistry";
 import { savedFileOf } from "./conversationFilesSaved";
 
 export type {
@@ -123,6 +123,12 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     });
   };
 
+  /** Asks the layout running again, for removals already waiting: what they take may have grown. */
+  const changedMeanwhile = (conversationId: string): void => {
+    const layout = registry.running(conversationId);
+    if (layout) registry.stopIfTaken(conversationId, layout);
+  };
+
   return {
     /** Lays out for a Send, after every layout already asked for this conversation has finished. */
     prepare(
@@ -220,15 +226,17 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     },
 
     /**
-     * Stops the layout running in the conversation when `takesAway` says the change takes away
-     * something it lays out; one still gathering its inputs checks once it has them (#4392).
+     * A removal waits for its turn in the lane: each layout ahead of it, the one running and each
+     * that starts before the removal's turn, stops at its next step if the removal takes from it,
+     * and runs again behind it (#4392). Returns what ends the wait, once the removal's turn comes.
      */
-    stopLayout(conversationId: string, takesAway: (layout: RunningLayout) => boolean): void {
-      const layout = registry.running(conversationId);
-      if (!layout || layout.stopped) return;
-      if (layout.documentIds === null) layout.recheck = takesAway;
-      else if (takesAway(layout)) layout.stopped = true;
+    removalWaits(conversationId: string, removal: WaitingRemoval): () => void {
+      const release = registry.removalWaits(conversationId, removal);
+      changedMeanwhile(conversationId);
+      return release;
     },
+
+    changedMeanwhile,
 
     /** Runs `job` in the conversation's lane, after every layout and clear asked for before it. */
     inLane: <T>(conversationId: string, job: () => Promise<T>): Promise<T> =>

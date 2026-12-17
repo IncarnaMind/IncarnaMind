@@ -33,12 +33,9 @@ import {
   markUnfinishedPendingClear,
 } from "./conversationFilesRootSweep";
 import { createConversationFilesState, removeLeftoverTemps } from "./conversationFilesState";
+import { keepStoppedWrite } from "./conversationFilesStopped";
 import type { ConversationFilesStoreOptions } from "./conversationFilesStoreOptions";
-import {
-  finalizeSyncManifest,
-  keepStoppedWrite,
-  removeStaleWrite,
-} from "./conversationFilesSyncDir";
+import { finalizeSyncManifest, removeStaleWrite } from "./conversationFilesSyncDir";
 import { targetOfFolder } from "./conversationFilesTarget";
 import { canonicalFolderKey, createKeyedQueue } from "./conversationFilesVerify";
 
@@ -111,7 +108,7 @@ export function createConversationFilesStore(
       requestedDir?: string,
       nowMs?: number,
       bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
-      write?: { readonly stopped?: () => boolean },
+      write?: Parameters<ConversationFilesAdapter["sync"]>[6],
     ) {
       if (closed) return Promise.resolve(undefined);
       knownKeys.add(conversationKey);
@@ -198,7 +195,7 @@ export function createConversationFilesStore(
           }
 
           if (await abortIfStale()) return;
-          const kept = { prevManifest, nextFiles, wantedFiles };
+          const kept = { prevManifest, nextFiles, wantedFiles, readable: write?.readable };
           if (stopped()) return void (await keepStoppedWrite({ ...written, ...kept }));
           await maybeYield();
 
