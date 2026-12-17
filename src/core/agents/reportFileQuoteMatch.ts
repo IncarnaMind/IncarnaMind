@@ -4,7 +4,7 @@ import { lostLigatures, type MatchOptions, type TextRange } from "../../shared/q
 import { findQuoteInWindows, runSteps } from "../../shared/quoteWindows";
 import { sameRun } from "../../shared/units";
 import { withoutCellLabels } from "../answers/wideRows";
-import { filledJoined, storedReading } from "../answers/workedCells";
+import { findFilledQuoteInWindows } from "../answers/workedCells";
 import { MAX_CITED_PAGES } from "../api";
 import type { PageText } from "../documents/passages";
 import { fromData } from "../promptData";
@@ -168,22 +168,13 @@ export function* findQuoteOnceInWindows(
     const found = yield* findQuoteInWindows(text, unlabelled, matchOpts);
     if (found) return { quote: unlabelled, ranges: found };
   }
-  const filled = filledJoined(units);
-  if (!filled) return null;
-  const filledOpts: MatchOptions = {
-    ...options,
-    ...(rejectedStarts.length > 0 && {
-      acceptMatch: (ranges: readonly TextRange[]) =>
-        !rejectedStarts.includes(filled.stored(ranges[0]?.start ?? -1)),
-    }),
-  };
-  for (const reading of new Set([cleaned, unlabelled])) {
-    if (reading === "") continue;
-    const found = yield* findQuoteInWindows(filled.text, reading, filledOpts);
-    const stored = found && storedReading(filled, text, found);
-    if (stored) return stored;
-  }
-  return null;
+  return yield* findFilledQuoteInWindows(
+    text,
+    units,
+    [cleaned, unlabelled],
+    options,
+    rejectedStarts,
+  );
 }
 
 const coversPage = (passage: ReportFilePassage, page: number | null): boolean =>

@@ -7,7 +7,9 @@
  * blank (`storedReading`).
  */
 import { joinUnits, numbersIn } from "../../shared/locations";
-import { findQuote, type MatchOptions } from "../../shared/quoteMatch";
+import { findQuote, type MatchOptions, type TextRange } from "../../shared/quoteMatch";
+import type { Steps } from "../../shared/quoteWindowScan";
+import { findQuoteInWindows } from "../../shared/quoteWindows";
 import { parseCellRef, type UnitText } from "../../shared/units";
 import { laidOut } from "../documents/passages";
 
@@ -302,4 +304,34 @@ export function quoteWithoutWorkedValues(
   if (!filled) return null;
   const ranges = findQuote(filled.text, quote, { ...options, numbers: numbersIn(units) });
   return ranges ? (storedReading(filled, joinUnits(units).text, ranges)?.quote ?? null) : null;
+}
+
+/**
+ * The first of `readings` found in `text`, the text of `units` joined, with their blank formula
+ * cells filled, a window at a time (`findQuoteInWindows`), and read back as `text` holds it; a
+ * place in `rejectedStarts`, of `text`, is passed over.
+ */
+export function* findFilledQuoteInWindows(
+  text: string,
+  units: readonly UnitText[],
+  readings: readonly string[],
+  options: Pick<MatchOptions, "lostLigatures" | "numbers">,
+  rejectedStarts: readonly number[],
+): Steps<{ quote: string; ranges: TextRange[] } | null> {
+  const filled = filledJoined(units);
+  if (!filled) return null;
+  const opts: MatchOptions = {
+    ...options,
+    ...(rejectedStarts.length > 0 && {
+      acceptMatch: (ranges: readonly TextRange[]) =>
+        !rejectedStarts.includes(filled.stored(ranges[0]?.start ?? -1)),
+    }),
+  };
+  for (const reading of new Set(readings)) {
+    if (reading === "") continue;
+    const found = yield* findQuoteInWindows(filled.text, reading, opts);
+    const stored = found && storedReading(filled, text, found);
+    if (stored) return stored;
+  }
+  return null;
 }
