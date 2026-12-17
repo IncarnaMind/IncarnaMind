@@ -876,6 +876,58 @@ describe("A new version of a Document in the Folder", { timeout: 30_000 }, () =>
     const runs = calls.filter((call) => sentenceOf(call) === YEARLY && call.results.length === 1);
     expect(runs).toHaveLength(1);
   });
+
+  // protects=quit while a new version's scanned pages are read, the next start still watches it once they land (#3289); fails_when=the start counts the version as seen and its landing starts nothing; no_claim=the Document's name in the run, which the quit forgets.
+  test("still being read at a quit, is watched once its scanned pages are read after the start", async () => {
+    const dataDir = await createTempDataFolder();
+    const calls: ModelCall[] = [];
+    const fake = createFakeTextRecognizer({
+      script: { pages: { 2: { lines: [OFFICE.contents.split("\n\n")[1]?.trim() ?? ""] } } },
+    });
+    const holding: TextRecognizer = {
+      load: (files) => fake.load(files),
+      read: () => new Promise(() => {}),
+      readFile: (file, page) => fake.readFile(file, page),
+      close: () => fake.close(),
+    };
+    const adapters = (textRecognizer: TextRecognizer) => ({
+      createChatModel: scriptedModels(checkingModel(PLANS, calls)).createChatModel,
+      contradictionWatch: { delayMs: 0 },
+      textRecognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
+    });
+    const core = startCore(dataDir, adapters(holding));
+    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const sources = await createTempDataFolder();
+    const cover: PdfPage = {
+      lines: ["Harbour office", "The harbour office opens at nine in the morning."],
+    };
+    const [tides, office] = (await addAndProcess(core, [
+      await writeSourceFile(sources, TIDES.name, TIDES.contents),
+      await writeSourceFile(sources, "Harbour office.pdf", buildPdf([cover])),
+    ])) as [Document, Document];
+    const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
+    await core.moveToFolder({ documentIds: [tides.id, office.id], folderId: folder.id });
+    const { mind } = await mindCiting(core, tides, folder.id);
+    await writeFile(office.path, buildPdf([cover, { scan: SCANNED }]));
+    await core.reconcileDocuments();
+    await vi.waitFor(
+      async () =>
+        expect(
+          (await core.listDocuments()).find((each) => each.id === office.id)?.stillReading,
+        ).toBeDefined(),
+      { timeout: 10_000 },
+    );
+    core.close();
+
+    const again = startCore(dataDir, adapters(fake));
+    const client = await connectToMind(again, mind.id);
+    await vi.waitFor(
+      () => expect(contradictionWatchOf(client.doc)).toMatchObject({ contradicted: 1 }),
+      { timeout: 10_000 },
+    );
+    again.close();
+  });
 });
 
 describe("A User who allowed checks before they sent more", { timeout: 30_000 }, () => {

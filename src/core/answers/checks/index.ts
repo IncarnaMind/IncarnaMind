@@ -1595,6 +1595,7 @@ export function createChecks(given: ChecksOptions) {
         leftOutOf(mindId, { documentIds: [...citedIds] }),
       ),
     searchableCount: (documentIds) => options.documents.searchableCount(documentIds),
+    stillReading: () => options.documents.stillReading(),
     prepare,
     waitsForRemovedModel: (own) => options.chat.waitsForRemovedModel(own),
     prepareQuietly: (choice) => prepareQuietly(choice, WATCH_SENDS),
