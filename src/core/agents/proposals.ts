@@ -91,6 +91,7 @@ import {
   unescapeOpening,
 } from "../edits/prompt";
 import { codeFence, PICTURE_IN_NOTE } from "../exports/markdown";
+import type { EarlierNotes } from "../meetings/earlierNotes";
 import type { MindContent } from "../mindContent";
 import { createChanges, refusalOf, type WriteReport, type Wrote } from "../proposals/apply";
 import {
@@ -114,7 +115,7 @@ import {
 } from "../proposals/write";
 import { addedColumnLook, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
-import { blockUsersFor, classifyMeetingBlock, whoseRun } from "./meetingNotesGuard";
+import { blockUsersFor, meetingUsersOf, whoseRun } from "./meetingNotesGuard";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
 import {
@@ -158,7 +159,7 @@ export interface NamedParagraph {
   /** Why it can't be changed now: changes wait in it, or an Answer is being written there. */
   held: "waiting" | "busy" | null;
   /** Words the User wrote in it: all of them, some, or none that can be told (`NamedOptions.users`). */
-  users: "wrote" | "changed" | null;
+  users: "wrote" | "changed" | "others" | null;
   /** A picture or a chart (#3429): its rewrite replaces it whole. */
   visual?: true;
   /** A code block, display formula, or horizontal rule (#4033): its rewrite replaces it whole. */
@@ -245,7 +246,15 @@ export interface NamedOptions {
    * text mark, which the User's typing never carries. A title line is never marked: the one a Note
    * is made with from its name carries no mark, whoever named it.
    */
-  users?: { wrote: string; changed: string; allBlocks?: true };
+  users?: {
+    wrote: string;
+    changed: string;
+    /** Before a Block another request wrote, which writing meeting notes keeps (#4319). */
+    others?: string;
+    allBlocks?: true;
+    /** What writing meeting notes again may replace: every other Block is kept (#4319). */
+    earlier?: EarlierNotes;
+  };
   /**
    * The requests of this run whose changes apply in the Note once the request ends, as the window
    * that asked applies them (ADR-0034): read with their words in and what they add named in its
@@ -807,7 +816,8 @@ export function namedNote(
       blockId,
       text: "",
       held: others ? "waiting" : null,
-      users: options.users?.allBlocks && !added ? classifyMeetingBlock(table) : null,
+      users:
+        options.users?.allBlocks && !added ? meetingUsersOf(table, options.users.earlier) : null,
       table: true,
       content: table
         .toArray()
@@ -838,7 +848,10 @@ export function namedNote(
         blockId,
         text: whole,
         held: busy ? "busy" : waits && !taken ? "waiting" : null,
-        users: options.users?.allBlocks && !added ? classifyMeetingBlock(element) : null,
+        users:
+          options.users?.allBlocks && !added
+            ? meetingUsersOf(element, options.users.earlier)
+            : null,
         ...(isVisual ? { visual: true as const } : { whole: true as const }),
         content: wholeBlockContent(element),
         ...(added && { yours: "added" as const }),
@@ -931,9 +944,13 @@ export function namedNote(
       ...tabs.map((tab) => `${NOTE_TAB_NODE}\u0000${tab.at}\u0000${tab.text}`),
     ].join("\u0001"),
   );
-  const labels = [words.waiting, words.busy, options.users?.wrote, options.users?.changed].filter(
-    (label): label is string => typeof label === "string" && label !== "",
-  );
+  const labels = [
+    words.waiting,
+    words.busy,
+    options.users?.wrote,
+    options.users?.changed,
+    options.users?.others,
+  ].filter((label): label is string => typeof label === "string" && label !== "");
   const emittedTables = new Set<Y.XmlElement>();
   const shown: { at: number; text: string }[] = [];
   const outlineItems: { at: number; blockId: string; kind: "heading" | "table"; line: string }[] =

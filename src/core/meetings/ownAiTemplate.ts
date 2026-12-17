@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { pendingProposals, readProposalAttribute } from "../../shared/proposals";
 import { BLOCK_ID_ATTRIBUTE, type Meeting, PROPOSAL_ATTRIBUTE } from "../api";
 import type { MindContent } from "../mindContent";
+import { type EarlierNotes, earlierNotes, landedFingerprints } from "./earlierNotes";
 import { type FillVersion, fillFingerprint, type Refill } from "./refill";
 
 /**
@@ -19,7 +20,22 @@ export interface OwnAiTemplateEntry {
   /** Request IDs created by this turn (used to see whether a held change is still pending). */
   requests: string[];
   state: "pending-apply" | "held" | "applied" | "undone";
+  /**
+   * What it wrote as it landed, by Block id (`landedFingerprints`): null until all of it has, and
+   * absent on turns recorded before #4319.
+   */
+  written?: Record<string, string> | null;
 }
+
+/** The entry in `state`, with what it wrote taken once all of it has landed. */
+const landed = (
+  entry: OwnAiTemplateEntry,
+  state: OwnAiTemplateEntry["state"],
+  blocks: Y.XmlFragment,
+): OwnAiTemplateEntry =>
+  state === "applied" && entry.written === null
+    ? { ...entry, state, written: landedFingerprints(entry, blocks) }
+    : { ...entry, state };
 
 export type StoredMeetingFill = FillVersion & {
   unwritten?: true;
@@ -134,11 +150,12 @@ export function recordOwnAiTemplateTurn(
     ...(rewritten && { rewrittenBefore: rewritten }),
     requests: [...new Set(requests)],
     state: "pending-apply",
+    written: null,
   };
   const acceptedNow = isEntryAcceptedInBlocks(draft, blocks);
   const state: OwnAiTemplateEntry["state"] =
     turn.changedCount > 0 ? (acceptedNow ? "applied" : "pending-apply") : "held";
-  const entry: OwnAiTemplateEntry = { ...draft, state };
+  const entry = landed(draft, state, blocks);
   const ownAiTemplates = [...activeHistory, entry];
   const fill: StoredMeetingFill = { ...base, ownAiTemplates };
   if (turn.changedCount > 0) {
@@ -166,7 +183,7 @@ export function syncOwnAiTemplateWithBlocks(
       if (hasPendingRequests(entry, blocks)) {
         next.push(entry);
       } else if (accepted) {
-        next.push({ ...entry, state: "applied" });
+        next.push(landed(entry, "applied", blocks));
         dirty = true;
       } else {
         // Discarded without ever applying: drop silently.
@@ -176,7 +193,7 @@ export function syncOwnAiTemplateWithBlocks(
     }
     if (entry.state === "pending-apply") {
       if (accepted) {
-        next.push({ ...entry, state: "applied" });
+        next.push(landed(entry, "applied", blocks));
         dirty = true;
       } else if (entry.requests.length === 0 || hasPendingRequests(entry, blocks)) {
         next.push(entry);
@@ -191,8 +208,14 @@ export function syncOwnAiTemplateWithBlocks(
       continue;
     }
     if (entry.state === "undone" && accepted) {
-      next.push({ ...entry, state: "applied" });
+      next.push(landed(entry, "applied", blocks));
       dirty = true;
+      continue;
+    }
+    if (entry.state === "applied" && entry.written === null) {
+      const written = landedFingerprints(entry, blocks);
+      next.push(written ? { ...entry, written } : entry);
+      if (written) dirty = true;
       continue;
     }
     next.push(entry);
@@ -239,6 +262,15 @@ export function createOwnAiTemplateTracker(
       if (!next) return;
       if (next.templateId !== undefined) meetings.setFill(meeting.id, next.fill, next.templateId);
       else meetings.setFill(meeting.id, next.fill);
+    },
+
+    /** What writing this meeting's notes again may replace (#4319); null for a Note of no stopped meeting. */
+    earlierNotes(
+      mindId: string,
+      wholeAiText: (element: Y.XmlElement) => boolean,
+    ): EarlierNotes | null {
+      const meeting = stoppedMeetingOf(mindId);
+      return meeting ? earlierNotes(meetings.storedFill(meeting.id), wholeAiText) : null;
     },
 
     syncOwnAiTemplate(mindId: string): void {

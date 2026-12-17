@@ -87,9 +87,9 @@ export const messages = {
   "agents.propose.lost":
     "In {name}, a Citation sits where it can’t stay one, such as in a formula or a link’s address: write it after the words it cites.",
   "agents.propose.meetingKeepUser.one":
-    "Nothing was written: {name} is the User’s and can’t be removed or replaced when writing meeting notes. Keep {name} intact and resend only changes to earlier AI-written notes or additions.",
+    "Nothing was written: {name} isn’t part of the earlier meeting notes (it is the User’s, or another request wrote it) and can’t be removed or replaced when writing meeting notes. Keep {name} intact and resend only changes to the earlier notes, the paragraphs with no such mark, or additions.",
   "agents.propose.meetingKeepUser.other":
-    "Nothing was written: {names} are the User’s and can’t be removed or replaced when writing meeting notes. Keep them intact and resend only changes to earlier AI-written notes or additions.",
+    "Nothing was written: {names} aren’t part of the earlier meeting notes (they are the User’s, or another request wrote them) and can’t be removed or replaced when writing meeting notes. Keep them intact and resend only changes to the earlier notes, the paragraphs with no such mark, or additions.",
   "agents.propose.meetingKeepUserTable":
     "Nothing was written: the changes to {names} would also take out or write over the User’s writing in the table {table}, in a row, column or cell they replace, which can’t be removed when writing meeting notes. Keep what the User wrote there: change only the AI-written cells’ own words, or add rows, and resend.",
   "agents.propose.misnamed":

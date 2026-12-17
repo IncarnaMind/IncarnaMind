@@ -12,6 +12,7 @@ import type { ProposalSummary } from "../../shared/changeSummary";
 import { decideProposals, pendingProposals, type ResolvedProposal } from "../../shared/proposals";
 import { MIND_SETTINGS_FIELD, type NoteReviseProposal } from "../api";
 import { InvalidInputError } from "../errors";
+import type { EarlierNotes } from "../meetings/earlierNotes";
 
 const MAX_REVISE_IDS = 64;
 
@@ -172,8 +173,11 @@ export const namedOptionsFor = (
   grant: Parameters<typeof reviseTargetFor>[0],
   mindId: string | undefined,
   captured: NoteReviseProposal | null | undefined,
-  t: (key: "agents.mind.usersWrote" | "agents.mind.usersChanged") => string,
+  t: (
+    key: "agents.mind.usersWrote" | "agents.mind.usersChanged" | "agents.mind.othersWrote",
+  ) => string,
   noteTranscripts?: readonly { mindId: string }[],
+  earlier?: EarlierNotes | null,
 ) => {
   const meetingNote =
     mindId !== undefined && noteTranscripts?.some((each) => each.mindId === mindId);
@@ -185,6 +189,7 @@ export const namedOptionsFor = (
         wrote: t("agents.mind.usersWrote"),
         changed: t("agents.mind.usersChanged"),
         ...(meetingNote && { allBlocks: true as const }),
+        ...(meetingNote && earlier && { earlier, others: t("agents.mind.othersWrote") }),
       },
     }),
   };

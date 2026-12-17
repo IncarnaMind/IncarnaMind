@@ -13,6 +13,7 @@ import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_INSERT_MARK,
 } from "../api";
+import type { EarlierNotes } from "../meetings/earlierNotes";
 import { fillFingerprint } from "../meetings/refill";
 import { layout, textBlocksOf } from "../proposals/write";
 import type { CallHears } from "./askedChecks";
@@ -125,6 +126,20 @@ export function classifyMeetingBlock(element: Y.XmlElement): "wrote" | "changed"
   return ai > 0 ? null : "wrote";
 }
 
+/**
+ * Whose a Block is as a request writing meeting notes reads it (#4319): with the earlier notes
+ * known, a Block of theirs is the AI's to replace, and any other is the User's or another
+ * request's ("others"), which it keeps.
+ */
+export function meetingUsersOf(
+  element: Y.XmlElement,
+  earlier: EarlierNotes | undefined,
+): NamedParagraph["users"] {
+  if (!earlier) return classifyMeetingBlock(element);
+  if (earlier(element)) return null;
+  return classifyMeetingBlock(element) ?? "others";
+}
+
 /** Whether any of a table's parts holds the User's writing: text, a code block or a figure. */
 const holdsYours = (parts: readonly Y.XmlElement[]): boolean =>
   parts.some((part) => {
@@ -140,6 +155,7 @@ export function protectedMeetingBlocks(
   blocks: Y.XmlFragment,
   note: NamedNote,
   changes: readonly NamedChange[],
+  earlier?: EarlierNotes,
 ): string[] {
   const seen = new Set<string>();
   const blocked: string[] = [];
@@ -149,7 +165,7 @@ export function protectedMeetingBlocks(
     if (!paragraph || paragraph.yours === "added" || seen.has(paragraph.name)) continue;
     const element = findElementById(blocks, paragraph.blockId);
     if (!element) continue;
-    if (classifyMeetingBlock(element) !== null) {
+    if (earlier ? !earlier(element) : classifyMeetingBlock(element) !== null) {
       seen.add(paragraph.name);
       blocked.push(paragraph.name);
     }
@@ -221,11 +237,11 @@ export const blockUsersFor = (
   added: boolean,
   title: boolean,
 ): NamedParagraph["users"] =>
-  users && !title
+  users && (!title || users.earlier)
     ? users.allBlocks
       ? added
         ? null
-        : classifyMeetingBlock(element)
+        : meetingUsersOf(element, users.earlier)
       : usersWordsIn(element)
     : null;
 
@@ -236,9 +252,10 @@ export function prepareMeetingWrite(
   note: NamedNote,
   placed: readonly NamedChange[],
   t: (key: MessageKey, params?: MessageParams) => string,
+  earlier?: EarlierNotes,
 ): Record<string, string> | undefined {
   if (!meetingNotes) return undefined;
-  const blocked = protectedMeetingBlocks(blocks, note, placed);
+  const blocked = protectedMeetingBlocks(blocks, note, placed, earlier);
   if (blocked.length > 0) throw meetingProtectedError(t, blocked);
   const taken = tablePartsTaken(blocks, note, placed).find((each) => holdsYours(each.parts));
   if (taken) {

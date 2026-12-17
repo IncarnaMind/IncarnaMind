@@ -113,6 +113,7 @@ import { createFilesClosing } from "./agents/conversationFilesWork";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { classifyMeetingBlock } from "./agents/meetingNotesGuard";
 import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
@@ -7577,6 +7578,8 @@ export function createCore(adapters: CoreAdapters): Core {
         allOpenSearchableCount: () => documents.allOpenSearchableCount(),
       }),
       noteTranscripts: () => noteTranscripts(db),
+      earlierMeetingNotes: (mindId) =>
+        meetingFill.earlierNotes(mindId, (element) => classifyMeetingBlock(element) === null),
       transcriptKeyNow: (documentId) =>
         transcriptTextKey(
           documentTextOf(

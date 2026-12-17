@@ -159,6 +159,7 @@ import { isRecord, MindReadOnlyError } from "../errors";
 import type { WordMade, WordSaved, WordSource } from "../exports/agentWordFiles";
 import type { Language } from "../language";
 import { type LibraryLists, libraryVersion } from "../library/lists";
+import type { EarlierNotes } from "../meetings/earlierNotes";
 import type { NoteTranscript } from "../meetings/oneItem";
 import { isKnownKind } from "../mindAccess";
 import { contentVersionOf } from "../mindContent";
@@ -1810,6 +1811,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   allOpenDocumentCount?(): number | null;
   /** Every live Transcript that belongs to a Note (#2528). */
   noteTranscripts(): readonly NoteTranscript[];
+  /** What writing a stopped meeting's notes again may replace in its Note (#4319). */
+  earlierMeetingNotes?(mindId: string): EarlierNotes | null;
   /** Quoted text kept from unlinked Linked folders so Citations still stand (#4256). */
   keptCitationTexts?(): readonly KeptCitationText[];
   /** Indexes confirmed words in these live Meeting Transcripts, returning any whose text changed; undefined when none are live. */
@@ -9646,12 +9649,29 @@ export function createAgentAccess(
    * How a Note is named for an agent: its title as ¶0, and in a Note the agent wrote, what the
    * User wrote there marked as theirs (#3371).
    */
+  /** The earlier notes, while this run writes the meeting notes of `mindId` (#4319). */
+  const earlierNotesOf = (mindId: string | undefined) =>
+    mindId !== undefined &&
+    grant?.kind === "conversation" &&
+    grant.front.mindId === mindId &&
+    grant.front.meetingNotes
+      ? (deps.earlierMeetingNotes?.(mindId) ?? undefined)
+      : undefined;
   const namingOf = (
     own: boolean,
     mindId?: string,
     rev?: Parameters<typeof revise.withReviseTarget>[1],
   ): NamedOptions =>
-    revise.namedOptionsFor(own, ownPending, grant, mindId, rev, t, deps.noteTranscripts());
+    revise.namedOptionsFor(
+      own,
+      ownPending,
+      grant,
+      mindId,
+      rev,
+      t,
+      deps.noteTranscripts(),
+      earlierNotesOf(mindId),
+    );
 
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 
@@ -13436,7 +13456,14 @@ export function createAgentAccess(
           return {
             note,
             placed,
-            rewrittenBefore: prepareMeetingWrite(madeFor?.meetingNotes, blocks, note, placed, t),
+            rewrittenBefore: prepareMeetingWrite(
+              madeFor?.meetingNotes,
+              blocks,
+              note,
+              placed,
+              t,
+              earlierNotesOf(mind.id),
+            ),
             read,
             prevKnown,
             prevMovedFrom,
