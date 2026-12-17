@@ -4,6 +4,7 @@ import { isRecord } from "../shared/record";
 import { CONTENT_SCHEMA_VERSION_KEY, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "./api";
 import { parseWindowId } from "./layout";
 import { parseIds } from "./minds";
+import { noteUsedInStore } from "./noteUsedInStore";
 import type { Database } from "./storage";
 
 /** The parts of the core it reads and changes, passed as the core has them. */
@@ -40,23 +41,6 @@ function outsideBlocks(blocks: Y.XmlFragment): string {
 }
 
 /**
- * Whatever the store keeps beside the Note's Yjs document that says it was used: a Checkpoint in
- * its History, a Meeting, a calendar event, a conversation with the User's own AI.
- */
-function usedInStore(db: Database, mindId: string): boolean {
-  return (
-    db.get(
-      `SELECT 1 AS one WHERE
-         EXISTS (SELECT 1 FROM mind_checkpoints WHERE mind_id = ? AND deleted_at IS NULL)
-         OR EXISTS (SELECT 1 FROM meetings WHERE mind_id = ?)
-         OR EXISTS (SELECT 1 FROM calendar_event_notes WHERE mind_id = ?)
-         OR EXISTS (SELECT 1 FROM own_ai_conversations WHERE mind_id = ? AND deleted_at IS NULL)`,
-      [mindId, mindId, mindId, mindId],
-    ) !== undefined
-  );
-}
-
-/**
  * Notes made by New note that are still as they were made when their last tab closes: discarded,
  * never listed again and purged at the next start, as an empty tab goes (#1337). Anything that
  * might be worth keeping keeps one: what is checked is in `leftEmpty`. `drafting` lists the Notes
@@ -70,7 +54,7 @@ export function createLeftEmptyNotes(
   const made = new Map<string, { folderId: string | null; outside: string }>();
   /** Those discarded this session, as `made` had them, until reopening a tab brings one back. */
   const discarded = new Map<string, { folderId: string | null; outside: string }>();
-  /** By window, the Notes whose box holds words or that wait on a request there. */
+  /** By window, the Notes whose box holds words or a choice for the next Question. */
   const inUse = new Map<string, ReadonlySet<string>>();
 
   const held = (mindId: string) => [...inUse.values()].some((ids) => ids.has(mindId));
@@ -83,7 +67,7 @@ export function createLeftEmptyNotes(
     );
     if (!as || !row) return false;
     if (row.title !== "" || row.auto_title !== "" || row.folder_id !== as.folderId) return false;
-    if (held(mindId) || usedInStore(parts.db, mindId)) return false;
+    if (held(mindId) || noteUsedInStore(parts.db, mindId)) return false;
     if (drafting().some((draft) => draft.mindId === mindId)) return false;
     return parts.content.peek(
       mindId,
@@ -130,7 +114,29 @@ export function createLeftEmptyNotes(
       return true;
     },
 
-    /** The Notes whose box holds words, or that wait on a request, in a window. */
+    /**
+     * A change is about to reach the Note, applied in the same turn: one discarded this session
+     * comes back, since a keystroke can arrive just after its tab closed or its window went, and
+     * is judged again once the change is in. Returns `mindId`.
+     */
+    written(mindId: string): string {
+      const as = discarded.get(mindId);
+      if (!as) return mindId;
+      parts.recentlyDeleted.restore([{ kind: "mind", id: mindId }]);
+      discarded.delete(mindId);
+      made.set(mindId, as);
+      queueMicrotask(() => {
+        try {
+          settle(mindId, false);
+        } catch (error) {
+          // Kept, then.
+          console.error("Judging a Note written after its tab closed failed.", error);
+        }
+      });
+      return mindId;
+    },
+
+    /** The Notes whose box holds words or a choice for the next Question, in a window. */
     setInUse(windowId: unknown, mindIds: unknown): void {
       inUse.set(parseWindowId(windowId), new Set(parseIds(mindIds, "The Notes in use")));
     },

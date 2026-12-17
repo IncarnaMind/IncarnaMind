@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import type { Core, WindowLayout } from "../../src/core";
 import { MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { appendParagraph, connectToMind } from "../helpers/mindClient";
 
@@ -106,6 +107,51 @@ describe("A Note New note made and left empty", () => {
       }
     },
   );
+
+  // protects=a keystroke that reaches the core just after its tab closed or its window went is kept, and so is its Note (#1337); fails_when=the late keystroke is refused or the Note is gone after a restart; no_claim=a keystroke the window never sent.
+  test.each(["tab", "window"] as const)(
+    "comes back, kept, when a keystroke reaches it after it went (%s)",
+    async (how) => {
+      const dataDir = await createTempDataFolder();
+      const core = startCore(dataDir);
+      const { mind, tabId } = await newNote(core);
+      const client = await connectToMind(core, mind.id);
+      if (how === "tab") await close(core, tabId);
+      else core.dropLayout("main");
+      expect(await listed(core, mind.id)).toEqual({ minds: false, deleted: false });
+
+      appendParagraph(client, "x");
+      await client.settled();
+      expect(await listed(core, mind.id)).toEqual({ minds: true, deleted: false });
+      core.close();
+
+      const again = startCore(dataDir);
+      try {
+        const kept = (await again.listMinds()).find((each) => each.id === mind.id);
+        expect(kept?.autoTitle).toBe("x");
+      } finally {
+        again.close();
+      }
+    },
+  );
+
+  // protects=a change that leaves it empty, as a closing editor may send, doesn't keep it (#1337); fails_when=it is listed again after such a change; no_claim=none beyond protects.
+  test("stays discarded when a change that leaves it empty reaches it after it went", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const { mind, tabId } = await newNote(core);
+      const client = await connectToMind(core, mind.id);
+      await close(core, tabId);
+      client.doc.transact(() => {
+        client.blocks.delete(0, client.blocks.length);
+        client.blocks.push([new Y.XmlElement("paragraph")]);
+      });
+      await client.settled();
+      expect(await listed(core, mind.id)).toEqual({ minds: false, deleted: false });
+    } finally {
+      core.close();
+    }
+  });
 });
 
 describe("A Note New note made is kept when", () => {
@@ -143,6 +189,10 @@ describe("A Note New note made is kept when", () => {
     ],
     ["its box holds words", (core, mindId) => core.setNotesInUse("main", [mindId])],
     [
+      "a meeting is made in it",
+      (core, mindId) => core.createMeeting({ mindId }).then(() => undefined),
+    ],
+    [
       "its tab was pinned",
       async (core, mindId) => {
         const tabId = tabOf(await core.getLayout("main"), mindId).id;
@@ -163,7 +213,9 @@ describe("A Note New note made is kept when", () => {
 
   // protects=each way a Note is used keeps it when its tab closes (#1337); fails_when=a Note with any of them is discarded; no_claim=the renderer's own reasons, which reach the core as `setNotesInUse`.
   test.each(keptWhen)("%s", async (_what, use) => {
-    const core = startCore(await createTempDataFolder());
+    const core = startCore(await createTempDataFolder(), {
+      audioCapture: createFakeCapture({ now: () => Date.now() }),
+    });
     try {
       const { mind, tabId } = await newNote(core);
       await use(core, mind.id);

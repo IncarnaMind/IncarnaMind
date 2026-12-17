@@ -48,6 +48,15 @@ describe("The Notes a window holds words for", () => {
     expect(last()).toEqual(["a", "b"]);
   });
 
+  test.each([
+    ["Research…", { research: true }],
+    ["Analyse data…", { analyse: true }],
+    ["Tell it…", { tell: "task" }],
+  ] as const)("%s chosen for the next Question holds its Note", (_what, change) => {
+    useComposer.getState().update("a", change);
+    expect(last()).toEqual(["a"]);
+  });
+
   test("the box with no Note in front holds none", () => {
     useComposer.getState().update("assistant", { text: "Hello" });
     expect(last()).toEqual([]);

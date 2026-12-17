@@ -162,7 +162,9 @@ export function TabStrip({
         data-testid="new-tab"
         aria-label={t("tabs.new", { shortcut: shortcutLabel("mind.new") })}
         title={t("tabs.new.about", { shortcut: shortcutLabel("mind.new") })}
-        onClick={() => void createMind({ titled: true, groupId: group.id, discardIfLeftEmpty: true })}
+        onClick={() =>
+          void createMind({ titled: true, groupId: group.id, discardIfLeftEmpty: true })
+        }
         className="tab-new"
       >
         <PlusLineIcon />

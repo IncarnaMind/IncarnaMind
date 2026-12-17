@@ -29,6 +29,15 @@ const frontId = async (window: Page): Promise<string> => {
   return id;
 };
 
+const firstLines = (window: Page): Promise<Record<string, string>> =>
+  window.evaluate(async () =>
+    Object.fromEntries(
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMinds()).map(
+        (mind) => [mind.id, mind.autoTitle],
+      ),
+    ),
+  );
+
 const noteIds = (window: Page): Promise<string[]> =>
   window.evaluate(async () =>
     (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMinds()).map(
@@ -87,5 +96,34 @@ test("an empty New note goes away when its tab closes, and ⇧⌘T brings it bac
   window = second.window;
   await expect.poll(() => noteIds(window)).toContain(kept);
   expect(await noteIds(window)).not.toContain(empty);
+  await second.app.close();
+});
+
+// protects=the fastest hands: one character typed and the tab closed or the app quit at once keeps the Note and the character, and so does one character in its box (#1337); fails_when=the close outruns the keystroke and the Note is discarded, or the character is lost after a restart; no_claim=what the box held, which a restart doesn't keep.
+test("one character and an instant close or quit keeps the Note", async () => {
+  const first = await launchApp(dataDir);
+  let window = first.window;
+  await dismissChatSetup(window);
+
+  await newMind(window);
+  await window.keyboard.type("a");
+  const closed = await frontId(window);
+  await window.keyboard.press("ControlOrMeta+w");
+
+  await newMind(window);
+  const boxed = await frontId(window);
+  await window.locator(`[data-note-ask-input="${boxed}"]`).click();
+  await window.keyboard.type("b");
+  await window.keyboard.press("ControlOrMeta+w");
+
+  await newMind(window);
+  await window.keyboard.type("c");
+  const quit = await frontId(window);
+  await first.app.close();
+
+  const second = await launchApp(dataDir);
+  window = second.window;
+  await expect.poll(() => firstLines(window)).toMatchObject({ [closed]: "a", [quit]: "c" });
+  expect(await noteIds(window)).toContain(boxed);
   await second.app.close();
 });

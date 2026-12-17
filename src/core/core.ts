@@ -8948,7 +8948,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return { mind, access: prepared.access, state: content.state(mind.id) };
     },
     applyMindUpdate: async (mindId, update) => {
-      const id = writableMind(mindId).id;
+      const id = writableMind(leftEmptyNotes.written(mindId)).id;
       const apply = () => content.apply(id, update);
       const applied = () =>
         ownAiConversations.noteChanged(

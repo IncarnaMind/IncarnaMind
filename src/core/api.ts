@@ -15376,8 +15376,8 @@ export interface CoreApi extends VersionsApi {
    */
   changeLayout(windowId: string, change: LayoutChange): Promise<WindowLayout>;
   /**
-   * The Notes whose box holds words, or that wait on a request, in a window, all of them each
-   * time: a Note made by New note is never discarded while one is (#1337).
+   * The Notes whose box holds words or a choice for the next Question, in a window, all of them
+   * each time: a Note made by New note is never discarded while one is (#1337).
    */
   setNotesInUse(windowId: string, mindIds: string[]): Promise<void>;
   /**
