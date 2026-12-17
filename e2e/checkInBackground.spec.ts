@@ -398,7 +398,7 @@ test("with no model, a press checks the Note on the User's own Codex in the back
     await nextRun("config-read-fail");
     await checkNote(window);
     await expect(asked).toHaveText(
-      "Codex’s settings couldn’t be read, so the check didn’t start. Try again.",
+      "The settings of Codex couldn’t be read, so the check didn’t start. Try again.",
     );
     await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("Try again");
     await test.info().attach("codex-settings-unreadable-en", {

@@ -204,7 +204,7 @@ describe("public-interface Check on OpenCode and Codex", () => {
     [
       "en",
       "settings-unreadable",
-      "Codex’s settings couldn’t be read, so the check didn’t start. Try again.",
+      "The settings of Codex couldn’t be read, so the check didn’t start. Try again.",
     ],
     ["zh-CN", "settings-unreadable", "无法读取 Codex 的设置，核对没有开始。再试一次。"],
     [

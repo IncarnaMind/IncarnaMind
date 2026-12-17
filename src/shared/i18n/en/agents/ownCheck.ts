@@ -39,7 +39,7 @@ export const messages = {
   "agents.ownCheck.problem.managed-settings.item":
     "Settings here keep {agent} from background checks. Ask it in {agent} instead.",
   "agents.ownCheck.problem.settings-unreadable":
-    "{agent}’s settings couldn’t be read, so the check didn’t start. Try again.",
+    "The settings of {agent} couldn’t be read, so the check didn’t start. Try again.",
   "agents.ownCheck.problem.settings-invalid":
     "{agent} can’t start with its current settings. Fix them in {agent}, then try again.",
   "agents.ownCheck.problem.missing":
