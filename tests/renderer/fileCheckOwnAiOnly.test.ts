@@ -252,11 +252,11 @@ describe("a file with nothing to check it against, on the User's own AI (#4244)"
     current = core;
     const shown = await pressedInWindow({ kind: "file", documentId: word.id });
     expect(shown("en")).toEqual({
-      card: { words: "Nothing to check against: add Documents first", next: "again" },
+      card: { words: "Nothing to check against: add Documents first.", next: "add-documents" },
       button: "check",
     });
     expect(shown("zh-CN")).toEqual({
-      card: { words: "没有可核对的文档：请先添加文档", next: "again" },
+      card: { words: "没有可核对的文档：请先添加文档。", next: "add-documents" },
       button: "check",
     });
     expect(own.runs).toEqual([]);
@@ -294,9 +294,9 @@ describe("a file's Check the User's own AI refuses before it runs (#4244)", () =
   test.each([
     [
       "no-documents",
-      "Nothing to check against: add Documents first",
-      "没有可核对的文档：请先添加文档",
-      "again",
+      "Nothing to check against: add Documents first.",
+      "没有可核对的文档：请先添加文档。",
+      "add-documents",
     ],
     [
       "reading",

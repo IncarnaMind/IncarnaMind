@@ -8,12 +8,14 @@ import type { NoteState } from "../noteState";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
+export type FileCheckNext = "again" | "settings" | "connect" | "add-documents";
+
 /** What a file's check that gave nothing says, and what helps: null when its results say it all. */
 export function fileCheckProblem(
   outcome: FileCheckOutcome,
   t: Translate,
   language: Language,
-): { words: string; next: "again" | "settings" | "connect" } | null {
+): { words: string; next: FileCheckNext } | null {
   switch (outcome.kind) {
     case "checked":
       return null;
@@ -33,12 +35,12 @@ export function fileCheckProblem(
     case "only-cited":
       return { words: t("verify.noDocuments.folder"), next: "again" };
     case "no-documents":
-      return {
-        words: outcome.unsearchable
-          ? t(`checks.problem.no-documents.${outcome.unsearchable}`)
-          : t(outcome.folderId === null ? "verify.noDocuments.all" : "verify.noDocuments.folder"),
-        next: "again",
-      };
+      if (outcome.unsearchable) {
+        return { words: t(`checks.problem.no-documents.${outcome.unsearchable}`), next: "again" };
+      }
+      return outcome.folderId === null
+        ? { words: t("verify.noDocuments.all"), next: "add-documents" }
+        : { words: t("verify.noDocuments.folder"), next: "again" };
     case "own-ai-refused":
       return {
         words: t(ownCheckProblemKey(outcome.problem, outcome.client, { item: true }), {
@@ -59,7 +61,7 @@ export function fileCheckProblem(
         case "beyond-reach":
           return { words: t("checks.file.beyondReach"), next: "settings" };
         case "no-documents":
-          return { words: t("verify.noDocuments.all"), next: "again" };
+          return { words: t("verify.noDocuments.all"), next: "add-documents" };
         case "conversation-only": {
           const names = listOf(outcome.can, language, "disjunction");
           const key = outcome.installed

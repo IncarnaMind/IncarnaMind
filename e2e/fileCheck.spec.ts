@@ -12,6 +12,7 @@ import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
+  interceptOpenDialog,
   launchApp,
   motionSettled,
   pointAndClick,
@@ -264,26 +265,38 @@ test("a workbook: its formulas are worked out again, and its typed-in numbers ch
 });
 
 const NOTHING_TO_CHECK_AGAINST = {
-  en: "Nothing to check against: add Documents first",
-  "zh-CN": "没有可核对的文档：请先添加文档",
+  en: "Nothing to check against: add Documents first.",
+  "zh-CN": "没有可核对的文档：请先添加文档。",
 } as const;
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`a Word file whose only other Document is a copy of it (${language}): the card says there is nothing to check it against`, async () => {
-    const { app, window } = await launch(
-      { "Harbour report.docx": WORD_REPORT, "Report backup.docx": WORD_REPORT },
-      language,
-    );
+  test(`a Word file that is the only Document (${language}): the card says there is nothing to check it against and offers Add Documents`, async () => {
+    const { app, window } = await launch({ "Harbour report.docx": WORD_REPORT }, language);
     try {
       const check = await openFile(window, "Harbour report");
       await pointAndClick(window, check);
       const card = window.getByTestId("file-check-card");
       await expect(card).toContainText(NOTHING_TO_CHECK_AGAINST[language], { timeout: 30_000 });
       await expect(card).not.toContainText(language === "en" ? /\bnotes?\b/i : /笔记/);
-      await expect(card.getByTestId("file-check-try-again")).toBeVisible();
+      await expect(card.getByTestId("file-check-try-again")).toHaveCount(0);
       await expect(check).toHaveAttribute("data-state", "check");
       await expect(card).toHaveCSS("opacity", "1");
       await screenshot(window, `4244-nothing-to-check-against-${language}`);
+      await window.screenshot({ path: test.info().outputPath(`card-${language}.png`) });
+
+      await writeFile(join(sources, "Tides.pdf"), TIDES);
+      await interceptOpenDialog(app, join(sources, "Tides.pdf"));
+      await pointAndClick(window, card.getByTestId("file-check-add-documents"));
+      await expect(card).toHaveCount(0);
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listDocuments()).length;
+          }),
+        )
+        .toBe(2);
+      await expect(check).toHaveAttribute("data-state", "check");
     } finally {
       await app.close();
     }

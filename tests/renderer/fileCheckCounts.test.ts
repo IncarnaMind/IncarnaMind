@@ -690,6 +690,61 @@ describe("file check counts at start and end (#4374)", () => {
     }
   });
 
+  const NOTHING_TO_CHECK_AGAINST = {
+    en: ["Nothing to check against: add Documents first.", "Add Documents…"],
+    "zh-CN": ["没有可核对的文档：请先添加文档。", "添加文档…"],
+  } as const;
+  for (const by of ["app", "own-ai"] as const) {
+    for (const language of ["en", "zh-CN"] as const) {
+      // protects=#4244: a file with no Document to check it against offers Add Documents, the app's own picker, not a Try again that can only fail again, on the built-in check and the User's own AI alike; the pill stays Check for the next press; fails_when=the card offers Try again, Add Documents opens nothing, or the card stays on its old answer
+      test(`a file with nothing to check it against offers Add Documents (${by}, ${language})`, async () => {
+        const doc = docxDocument(`doc-none-${by}-${language}`, `hash-none-${by}-${language}`);
+        const targetId = `file:none-${by}-${language}`;
+        let presses = 0;
+        readCheckDocImpl = () => Promise.resolve(null);
+        checkItemImpl = async () => {
+          presses += 1;
+          return by === "app"
+            ? { kind: "app", targetId, result: { kind: "no-documents", folderId: null } }
+            : {
+                kind: "own-ai",
+                targetId,
+                start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: "no-documents" },
+              };
+        };
+        const { useAppStore } = await import("../../src/renderer/src/store");
+        const pickDocuments = vi.fn(async () => undefined);
+        const original = useAppStore.getState().pickDocuments;
+        useAppStore.setState({ pickDocuments });
+        try {
+          const ui = await mountButton(language, doc);
+          await act(() => ui.button()?.click());
+          await flushMicrotasks();
+          const [words, add] = NOTHING_TO_CHECK_AGAINST[language];
+          const problem = ui.card()?.querySelector('[data-testid="file-check-problem"]');
+          expect(problem?.textContent).toContain(words);
+          expect(ui.card()?.querySelector('[data-testid="file-check-try-again"]')).toBeNull();
+          const adding = ui
+            .card()
+            ?.querySelector<HTMLButtonElement>('[data-testid="file-check-add-documents"]');
+          expect(adding?.textContent).toBe(add);
+          expect(ui.button()?.getAttribute("data-state")).toBe("check");
+          await act(() => adding?.click());
+          await flushMicrotasks();
+          expect(pickDocuments).toHaveBeenCalledTimes(1);
+          expect(ui.card()).toBeNull();
+          expect(ui.button()?.getAttribute("data-state")).toBe("check");
+          await act(() => ui.button()?.click());
+          await flushMicrotasks();
+          expect(presses).toBe(2);
+          ui.stop();
+        } finally {
+          useAppStore.setState({ pickDocuments: original });
+        }
+      });
+    }
+  }
+
   // protects=stopping an own-AI file Check reads landed marks before clearing checking and does not auto-open the card (#4374); fails_when=forced final read is skipped, button stays checking, or card auto-opens on stopped
   test("stopping an own-AI file Check lands partial counts at once without opening the card", async () => {
     const doc = docxDocument("doc-stop", "hash-stop");

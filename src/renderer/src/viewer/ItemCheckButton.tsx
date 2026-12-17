@@ -207,25 +207,35 @@ export function ItemCheckButton({
     ? {
         text: problem.words,
         action:
-          problem.next !== "again"
+          problem.next === "again"
             ? {
-                label: t(
-                  problem.next === "connect"
-                    ? "agents.install.connectYourAi"
-                    : "agents.ownCheck.openSettings",
-                ),
-                testId:
-                  problem.next === "connect" ? "checks-connect-ai" : "file-check-open-settings",
-                onClick: () => {
-                  setOpen(false);
-                  useAppStore.getState().openSettings("ai");
-                },
-              }
-            : {
                 label: t("checks.tryAgain"),
                 testId: "file-check-try-again",
                 onClick: readProblem ? retryRead : runCheck,
-              },
+              }
+            : problem.next === "add-documents"
+              ? {
+                  label: t("sidebar.plus.addDocuments"),
+                  testId: "file-check-add-documents",
+                  onClick: () => {
+                    dismissItemOutcome(item);
+                    setOpen(false);
+                    void useAppStore.getState().pickDocuments();
+                  },
+                }
+              : {
+                  label: t(
+                    problem.next === "connect"
+                      ? "agents.install.connectYourAi"
+                      : "agents.ownCheck.openSettings",
+                  ),
+                  testId:
+                    problem.next === "connect" ? "checks-connect-ai" : "file-check-open-settings",
+                  onClick: () => {
+                    setOpen(false);
+                    useAppStore.getState().openSettings("ai");
+                  },
+                },
         onClose: () => {
           dismissItemOutcome(item);
           setOpen(false);
