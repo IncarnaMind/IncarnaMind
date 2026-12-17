@@ -8402,6 +8402,7 @@ export function createCore(adapters: CoreAdapters): Core {
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hosted.heldBack,
+    linkable: (mindId) => agents.askable(mindId).length > 0,
     onReachChange: onHostedReachChange,
     turned(turn) {
       events.emit("agents.noteTurn", turn);

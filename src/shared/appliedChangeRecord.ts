@@ -14,6 +14,9 @@ import {
 
 export const APPLIED_CHANGE_KEY = "appliedChange";
 
+/** Most Block ids a record keeps; a change over it keeps the first ones and no Undo. */
+export const MAX_APPLIED_BLOCK_IDS = 2_000;
+
 export interface AppliedChangeRecord {
   id: string;
   /** Who made the change (outside agent name), or null for the built-in Assistant. */
@@ -33,6 +36,8 @@ export interface AppliedChangeRecord {
   checkpointId: string | null;
   /** Exact before/after snapshots of only the Blocks this change touched, for safe in-place Undo. */
   revert?: AppliedBlockRevertEntry[];
+  /** The requests it accepted: its Undo puts back the origins they gave Blocks (`restoreOrigins`). */
+  requests?: string[];
 }
 
 const isNonEmptyString = (value: unknown): value is string =>
@@ -62,6 +67,7 @@ export function readAppliedChangeRecord(
     return null;
   }
   const blockIds = rec.blockIds.filter(isNonEmptyString);
+  const requests = Array.isArray(rec.requests) ? rec.requests.filter(isNonEmptyString) : [];
   const revert =
     Array.isArray(rec.revert) && rec.revert.every(isAppliedBlockRevertEntry)
       ? rec.revert
@@ -80,6 +86,7 @@ export function readAppliedChangeRecord(
     ...(typeof rec.namedAdded === "boolean" && { namedAdded: rec.namedAdded }),
     checkpointId: rec.checkpointId,
     ...(revert && revert.length > 0 && { revert }),
+    ...(requests.length > 0 && { requests }),
   };
 }
 
@@ -96,11 +103,12 @@ export function writeAppliedChangeRecord(
     if (settings.has(APPLIED_CHANGE_KEY)) settings.delete(APPLIED_CHANGE_KEY);
     return;
   }
+  const overCap = record.blockIds.length > MAX_APPLIED_BLOCK_IDS;
   settings.set(APPLIED_CHANGE_KEY, {
     id: record.id,
     agent: record.agent,
     appliedAt: record.appliedAt,
-    blockIds: [...record.blockIds],
+    blockIds: record.blockIds.slice(0, MAX_APPLIED_BLOCK_IDS),
     changed: record.changed,
     added: record.added,
     tables: record.tables,
@@ -109,7 +117,8 @@ export function writeAppliedChangeRecord(
     ...(record.namedStart !== undefined && { namedStart: record.namedStart }),
     ...(record.namedAdded !== undefined && { namedAdded: record.namedAdded }),
     checkpointId: record.checkpointId,
-    ...(record.revert && record.revert.length > 0 && { revert: record.revert }),
+    ...(!overCap && record.revert && record.revert.length > 0 && { revert: record.revert }),
+    ...(record.requests && record.requests.length > 0 && { requests: [...record.requests] }),
   });
 }
 

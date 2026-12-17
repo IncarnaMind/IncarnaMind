@@ -80,11 +80,12 @@ function isEntryAcceptedInBlocks(
     const element = findBlockById(blocks, id);
     if (!element || isPendingInsert(element)) return false;
     const wrote = landing ? entry.written?.[id] : undefined;
+    if (wrote === undefined) return fillFingerprint(element) !== before;
+    const own = new Set(entry.requests);
+    if (pendingProposals(element).some((ref) => own.has(ref.request))) return false;
     const accepted = () =>
       entry.requests.some((request) => blocks.doc && decisionsOn(blocks.doc, request).accepted > 0);
-    return wrote !== undefined
-      ? rewriteLanded(element, wrote, entry.words?.[id], accepted)
-      : fillFingerprint(element) !== before;
+    return rewriteLanded(element, wrote, entry.words?.[id], accepted);
   });
 }
 
@@ -214,7 +215,8 @@ export function syncOwnAiTemplateWithBlocks(
       continue;
     }
     if (entry.state === "pending-apply") {
-      if (!accepted && (entry.requests.length === 0 || hasPendingRequests(entry, blocks))) {
+      // A rewrite of several Blocks moves the control once the last of its changes is decided.
+      if (hasPendingRequests(entry, blocks) || (!accepted && entry.requests.length === 0)) {
         next.push(entry);
       } else {
         next.push({ ...entry, state: accepted ? "applied" : "undone" });
