@@ -8,9 +8,9 @@
  *   is replaced. Hosting `fs.watch` in this unref'd worker isolates the core process and tears down
  *   only the faulting folder's watcher so sibling folders keep their live watch.
  */
-import { type FSWatcher, realpathSync, watch } from "node:fs";
+import { type FSWatcher, openSync, readSync, realpathSync, watch } from "node:fs";
 import { resolve, sep } from "node:path";
-import { parentPort } from "node:worker_threads";
+import { parentPort, workerData } from "node:worker_threads";
 
 export type WatchWorkerRequest =
   | { kind: "add"; id: number; root: string; recursive: boolean }
@@ -126,6 +126,8 @@ port.on("message", (request: WatchWorkerRequest) => {
     }
     watchers.clear();
     port.close();
+    const stall: unknown = (workerData as { closeStall?: unknown } | null)?.closeStall;
+    if (typeof stall === "string") readSync(openSync(stall, "r"), Buffer.alloc(1));
     return;
   }
   if (request.kind === "remove") {
