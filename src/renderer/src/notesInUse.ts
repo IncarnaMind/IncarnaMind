@@ -17,12 +17,14 @@ const holds = (draft: Draft): boolean =>
 export function notesInUse(
   drafts: Readonly<Record<string, Draft>>,
   noteDrafts: Readonly<Record<string, string>>,
+  pickedAi: Readonly<Record<string, string>> = {},
 ): string[] {
   const ids = new Set<string>();
   for (const [mindId, draft] of Object.entries(drafts))
     if (mindId !== NO_MIND && holds(draft)) ids.add(mindId);
   for (const [mindId, words] of Object.entries(noteDrafts))
     if (words.trim() !== "") ids.add(mindId);
+  for (const mindId of Object.keys(pickedAi)) ids.add(mindId);
   return [...ids].sort();
 }
 
@@ -30,7 +32,8 @@ export function notesInUse(
 export function installNotesInUse(): void {
   let told = "";
   const tell = () => {
-    const ids = notesInUse(useComposer.getState().drafts, useNoteColumns.getState().draftByMind);
+    const { draftByMind, selectedPairingByMind } = useNoteColumns.getState();
+    const ids = notesInUse(useComposer.getState().drafts, draftByMind, selectedPairingByMind);
     const key = ids.join(",");
     if (key === told) return;
     told = key;
@@ -43,7 +46,11 @@ export function installNotesInUse(): void {
     if (state.drafts !== previous.drafts) tell();
   });
   useNoteColumns.subscribe((state, previous) => {
-    if (state.draftByMind !== previous.draftByMind) tell();
+    if (
+      state.draftByMind !== previous.draftByMind ||
+      state.selectedPairingByMind !== previous.selectedPairingByMind
+    )
+      tell();
   });
   tell();
 }

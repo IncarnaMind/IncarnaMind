@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
 import type { Core } from "../../src/core";
-import type { OwnAiRunner } from "../../src/core/adapters";
+import type { OwnAiModel, OwnAiRunner } from "../../src/core/adapters";
 import { ALL_SHARED_ID } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -18,6 +18,13 @@ type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
 type Agent = {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
+};
+
+const HAIKU: OwnAiModel = {
+  value: "haiku",
+  resolvedModel: "claude-haiku-5-5",
+  displayName: "Haiku 5.5",
+  description: "Fast",
 };
 
 const gate = () => {
@@ -106,11 +113,20 @@ describe("A New note the User's own AI works in is kept when its tab closes (#13
     expect(await listed(core, mindId)).toBe(true);
   });
 
-  // protects=a permission mode chosen in a blank Note's box, kept only in the core's memory, keeps the Note; fails_when=choosing Auto and closing the tab discards it; no_claim=none beyond protects.
-  test("a mode is chosen in its box", async () => {
-    const { core, pairingId } = await ownAiCore(async () => ({ kind: "finished", reply: "" }));
+  // protects=a permission mode or a model chosen in a blank Note's box, kept only in the core's memory, keeps the Note; fails_when=choosing Auto or a model and closing the tab discards it; no_claim=none beyond protects.
+  test.each(["mode", "model"] as const)("a %s is chosen in its box", async (what) => {
+    const listedModels = gate();
+    const { core, pairingId } = await ownAiCore(async (_agent, request) => {
+      if (request.listModels) request.progress?.({ kind: "models", models: [HAIKU] });
+      listedModels.reached();
+      return { kind: "finished", reply: "Ready." };
+    });
+    const other = await core.createMind({ title: "Tides" });
+    await core.askInNote({ mindId: other.id, pairingId, words: "Ready?" });
+    await listedModels.at;
     const { mindId, tabId } = await newNote(core);
-    await core.chooseNoteMode(mindId, null, "auto", pairingId);
+    if (what === "mode") await core.chooseNoteMode(mindId, null, "auto", pairingId);
+    else await core.chooseNoteModel(mindId, null, HAIKU.value, pairingId);
     await core.changeLayout("main", { type: "close", tabId });
     expect(await listed(core, mindId)).toBe(true);
   });

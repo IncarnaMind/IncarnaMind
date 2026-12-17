@@ -16,7 +16,9 @@ vi.mock("../../src/renderer/src/core", () => ({
 vi.mock("../../src/renderer/src/layoutSlice", () => ({ WINDOW_ID: "main" }));
 
 const { useComposer } = await import("../../src/renderer/src/composer");
-const { setNoteDraft } = await import("../../src/renderer/src/noteConversations");
+const { setNoteDraft, setSelectedPairingForMind, useNoteColumns } = await import(
+  "../../src/renderer/src/noteConversations"
+);
 const { installNotesInUse } = await import("../../src/renderer/src/notesInUse");
 
 installNotesInUse();
@@ -26,6 +28,7 @@ describe("The Notes a window holds words for", () => {
   beforeEach(() => {
     useComposer.setState({ drafts: {} });
     for (const mindId of ["a", "b"]) setNoteDraft(mindId, "");
+    useNoteColumns.setState({ selectedPairingByMind: {} });
   });
 
   // protects=words typed in a Note's box and not sent keep the Note when its tab closes; fails_when=the core never hears of them and discards the Note with them (#1337).
@@ -55,6 +58,12 @@ describe("The Notes a window holds words for", () => {
   ] as const)("%s chosen for the next Question holds its Note", (_what, change) => {
     useComposer.getState().update("a", change);
     expect(last()).toEqual(["a"]);
+  });
+
+  // protects=an AI picked in a Note's box, which only the window knows, keeps the Note; fails_when=picking another connected AI and closing the tab discards it (#1337).
+  test("an AI picked in a Note's box holds its Note", () => {
+    setSelectedPairingForMind("b", "codex-pairing");
+    expect(last()).toEqual(["b"]);
   });
 
   test("the box with no Note in front holds none", () => {
