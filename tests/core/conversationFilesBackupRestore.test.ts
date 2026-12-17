@@ -565,7 +565,9 @@ describe("conversation files after backup restore, new Mac migration, or metadat
       CONVERSATION_LIBRARY_FALLBACK_DIR,
       CONVERSATION_LIBRARY_DIR,
     ]);
-    await store.clear("conv-no-manifest");
+    await expect(store.clear("conv-no-manifest")).rejects.toMatchObject({
+      folderPath: join(restoredRoot, "conv-no-manifest"),
+    });
     expect(
       existsSync(join(restoredRoot, "conv-no-manifest", CONVERSATION_LIBRARY_FALLBACK_DIR)),
     ).toBe(false);
@@ -785,7 +787,7 @@ describe("conversation files after backup restore, new Mac migration, or metadat
       log,
     });
     expect(await store.evict?.({ nowMs: 500_000, idleMs: 1_000 })).toBe(0);
-    await store.clearAll();
+    await expect(store.clearAll()).rejects.toMatchObject({ folderPath: convDir });
     expect(
       await readFile(join(convDir, CONVERSATION_LIBRARY_DIR, CONVERSATION_INDEX_FILE), "utf8"),
     ).toBe("User's own index without IncarnaMind header\n");

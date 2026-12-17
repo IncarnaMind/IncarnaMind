@@ -221,6 +221,7 @@ import {
   recordReplyCitations,
   unverifiedReplyCitation,
 } from "./citedPlaces";
+import { findReportableInlineTags } from "./codeSpanReports";
 import { conversationFilesAccessFields } from "./conversationFilesPrompt";
 import { allDocumentsOfGrant } from "./conversationFilesSession";
 import {
@@ -8717,7 +8718,7 @@ export function createAgentAccess(
   } => {
     const { byKey, failedReports, mintedFiles, read } = files;
     const scanOptions = codeSpanHandleOptions(pairing, inScope);
-    const foundTags = findInlineQuoteTags(texts, scanOptions);
+    const foundTags = findReportableInlineTags(texts, scanOptions, pairing.id, passageCites);
     const extraReportSources = new Map<
       AgentCheckedCitation,
       { documentId?: string; pendingAdvice?: PendingAdvice }
