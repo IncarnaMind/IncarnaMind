@@ -243,19 +243,26 @@ test("Fit width draws a wider page smaller so it fits, and the rest keep the fir
     await motionSettled(window);
     await expectFitted(window);
     await goToPage(window, 5);
-    const top = async () => {
-      const page = await pageOf(window, 5).boundingBox();
-      const view = await window.getByTestId("pdf-scroller").boundingBox();
-      return (page?.y ?? Number.NaN) - (view?.y ?? 0);
-    };
-    const before = await top();
-    await window.getByTestId("sidebar-toggle").click();
+    const scroller = window.getByTestId("pdf-scroller");
+    await scroller.evaluate((element) => {
+      element.scrollTop += 200;
+    });
+    /** The point of page 5 at the top of the view, as a fraction of its height. */
+    const placeOnPage = () =>
+      scroller.evaluate((element) => {
+        const page = element.querySelector<HTMLElement>('[data-page-number="5"]');
+        return page ? (element.scrollTop - page.offsetTop) / page.offsetHeight : Number.NaN;
+      });
     await motionSettled(window);
-    await expect(window.getByTestId("pdf-page-number")).toHaveValue("5");
-    expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2);
-    await window.getByTestId("sidebar-toggle").click();
-    await motionSettled(window);
-    await expect(window.getByTestId("pdf-page-number")).toHaveValue("5");
+    const before = await placeOnPage();
+    for (let toggle = 0; toggle < 2; toggle++) {
+      const width = await widthOf(scroller);
+      await window.getByTestId("sidebar-toggle").click();
+      await expect.poll(() => widthOf(scroller)).not.toBe(width);
+      await motionSettled(window);
+      await expect(window.getByTestId("pdf-page-number")).toHaveValue("5");
+      expect(Math.abs((await placeOnPage()) - before)).toBeLessThan(0.005);
+    }
   } finally {
     await app.close();
   }
@@ -271,11 +278,7 @@ test("the wide page fits at 1440 and 900 px, in English and Chinese", async () =
         await motionSettled(window);
         await goToPage(window, 4);
         await expect.poll(() => fitsAcross(window, 4)).toBe(true);
-        await window.getByTestId("pdf-scroller").evaluate((scroller) => {
-          const wide = scroller.querySelector<HTMLElement>('[data-page-number="4"]');
-          if (wide) scroller.scrollTop = wide.offsetTop - wide.offsetHeight * 0.4;
-        });
-        await expect(pageOf(window, 3)).toHaveAttribute("data-drawn", "true");
+        await expect(pageOf(window, 4)).toBeInViewport({ ratio: 1 });
         await capture(window, `pdf-fit-wide-${language}-${width}`);
       }
     }
