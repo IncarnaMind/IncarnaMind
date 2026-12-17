@@ -384,7 +384,7 @@
   "src/renderer/src/noteDrafts.ts": 368,
   "src/renderer/src/noteState.ts": 587,
   "src/renderer/src/organizeReview.ts": 468,
-  "src/renderer/src/ownAiInNote.ts": 1346,
+  "src/renderer/src/ownAiInNote.ts": 1316,
   "src/renderer/src/palette.ts": 595,
   "src/renderer/src/scope.ts": 335,
   "src/renderer/src/store.ts": 2097,

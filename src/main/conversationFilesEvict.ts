@@ -37,6 +37,7 @@ export async function clearOneConversationFolder(
     readonly keepRecordOnSkip?: boolean;
     readonly logAmbiguousOrphans?: boolean;
     readonly onSkippedFolder?: (folderPath: string) => void;
+    readonly onLeft?: (folder: string) => void;
   },
 ): Promise<MirrorRemovalResult> {
   if (options?.shouldAbort?.()) return "skipped";
@@ -78,6 +79,7 @@ export async function clearOneConversationFolder(
     loggedUnverifiedFolders: deps.loggedUnverifiedFolders,
     logAmbiguousOrphans: options?.logAmbiguousOrphans ?? deps.logAmbiguousOrphans,
     log: deps.log,
+    onLeft: options?.onLeft,
   };
   if (recorded && !sameFolder) options?.attemptedFolders?.add(recorded.folder);
   if (ownFolder) options?.attemptedFolders?.add(ownFolder);

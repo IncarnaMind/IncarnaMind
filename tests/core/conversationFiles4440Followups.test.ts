@@ -4,7 +4,7 @@
  *    (link to folder inside root, link to folder outside root, link to file, dangling link,
  *    TOCTOU link swap between check and remove, real folder holding a link — each with
  *    record intact, missing, and tampered) plus link to another tracked conversation and switch-off.
- * 2. Unverified old copy tells the User once per folder per run, in plain words with its path,
+ * 2. Unverified old copy tells the User on every clear, in plain words with its path,
  *    both via `agents.filesClearLeftBehind` (for the active window / Settings notice) and in
  *    `files-clear-failed` Activity, without leaking parent paths in logs and silent when switch off.
  * 3. Chinese Note and Document `INDEX.txt` byte sizes reflect actual UTF-8 byte counts on disk
@@ -986,8 +986,8 @@ describe("PR #4440 review follow-ups (#4392)", () => {
     });
   });
 
-  describe("Item 2: tells the User once per unverified folder per run with its path", () => {
-    it("emits agents.filesClearLeftBehind once and records one files-clear-failed Activity carrying the folder path across repeated Local mode and Revoke clears, while switch off changes nothing", async () => {
+  describe("Item 2: tells the User of an unverified folder with its path on every clear", () => {
+    it("emits agents.filesClearLeftBehind on each Local mode and Revoke clear and records one files-clear-failed Activity carrying the folder path, while switch off changes nothing", async () => {
       const base = await makeTempDir("im-4440-item2-");
       const oldRoot = join(base, "old-convs");
       const newRoot = join(base, "new-convs");
@@ -1033,17 +1033,19 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         );
         activeRoot = newRoot;
 
-        // First Local mode toggle asks to clear -> reports folder path ONCE via event and Activity.
+        // Each clear says the folder is still there; the Activity records it once (#4392).
         await env.core.setLocalOnly(true);
-        // Second toggle off + on, plus Revoke consent -> must NOT repeat the same folder path!
         await env.core.setLocalOnly(false);
         await env.core.setLocalOnly(true);
         await env.core.revokeConsent("hosted-agents", `agent:${env.pairing.id}`);
-        await waitUntil(async () =>
-          warnings.some((w) => w.event === "agents.conversationFiles.clearOnRevokeFailed"),
+        // Revoke's clear tells after its retries, so wait for the notice itself.
+        await waitUntil(
+          async () =>
+            leftBehind.length >= 3 &&
+            warnings.some((w) => w.event === "agents.conversationFiles.clearOnRevokeFailed"),
         );
 
-        expect(leftBehind).toEqual([oldConvDir]);
+        expect(leftBehind).toEqual([oldConvDir, oldConvDir, oldConvDir]);
         const activity = await env.core.listAgentActivity(env.pairing.id);
         const clearFails = activity.filter((a) => a.problem === "files-clear-failed");
         expect(clearFails).toHaveLength(1);
@@ -1071,7 +1073,7 @@ describe("PR #4440 review follow-ups (#4392)", () => {
       }
     });
 
-    it("emits agents.filesClearLeftBehind once with the target folder (not the link) in both EN and zh-CN when a link points outside root and clear is triggered by deleting a Note or disconnecting the agent", async () => {
+    it("emits agents.filesClearLeftBehind on each clear with the target folder (not the link) in both EN and zh-CN when a link points outside root and clear is triggered by deleting a Note or disconnecting the agent", async () => {
       const base = await makeTempDir("im-4440-item2-delete-disconnect-");
       const convRoot = join(base, "conversations");
       const outside = join(base, "outside");
@@ -1118,9 +1120,9 @@ describe("PR #4440 review follow-ups (#4392)", () => {
           expect(zhText).toContain(convLinkPath);
         }
 
-        // Disconnecting the agent triggers another clear of the same folder -> still emitted once total.
+        // Disconnecting the agent clears again and says again what is left (#4392).
         await env.core.disconnectAgent(env.pairing.id);
-        expect(leftBehind).toEqual([convLinkPath]);
+        expect(leftBehind).toEqual([convLinkPath, convLinkPath]);
       } finally {
         await env.core.close();
       }
