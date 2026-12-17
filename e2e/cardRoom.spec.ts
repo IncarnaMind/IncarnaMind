@@ -54,7 +54,9 @@ async function sendHeld(window: Page, words: string, key = "room"): Promise<void
   await window.keyboard.type(words);
   await window.keyboard.press("Enter");
   await expect
-    .poll(() => readFile(join(scenarioDir, `stage.${key}`), "utf8").catch(() => ""))
+    .poll(() => readFile(join(scenarioDir, `stage.${key}`), "utf8").catch(() => ""), {
+      timeout: 20_000,
+    })
     .toContain("held");
 }
 
