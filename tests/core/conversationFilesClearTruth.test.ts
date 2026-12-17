@@ -11,6 +11,7 @@ import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_INDEX_HEADER,
   CONVERSATION_LIBRARY_DIR,
+  CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../../src/core/agents/conversationFilesFormat";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
@@ -74,10 +75,11 @@ async function run(
     await store.evict?.({ nowMs: 10_000_000, idleMs: 1 });
     return null;
   }
-  // After a restart only recorded conversations are cleared, each through clear (#4467).
+  // After a restart only recorded conversations are cleared, each through clear (#4467); the core
+  // logs what that clear answers and tells the User nothing (removeTypedOnlyAtStart).
   const restarted = open();
-  if (!((await restarted.recorded?.()) ?? []).includes(KEY)) return null;
-  return told(restarted.clear(KEY));
+  if (((await restarted.recorded?.()) ?? []).includes(KEY)) await told(restarted.clear(KEY));
+  return null;
 }
 
 describe("Clear truth: each clear says what is left and where (#4392)", () => {
@@ -166,6 +168,38 @@ describe("Clear truth: each clear says what is left and where (#4392)", () => {
       }
       expect(await readFile(join(library, "Docs/Report.txt"), "utf8")).toBe(REPORT);
       expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(USER_TEXT);
+    });
+
+    it(`a recorded library beside one shown ours by its manifest only: ${column} removes the first and says where on each press`, async () => {
+      const { root, stateFile, open } = await place("im-truth-mixed-restore-");
+      await layOut(open());
+      const olderState = await readFile(stateFile, "utf8");
+      const folder = join(root, KEY);
+      // Laid out again with the record and manifest gone: the store leaves library/ alone and
+      // lays out a second library with a manifest of its own.
+      await rm(stateFile, { force: true });
+      await rm(join(folder, MANIFEST_FILE));
+      await layOut(open());
+      const second = join(folder, CONVERSATION_LIBRARY_FALLBACK_DIR);
+      expect(existsSync(join(second, "Docs/Report.txt"))).toBe(true);
+      await rm(join(second, CONVERSATION_INDEX_FILE));
+      await writeFile(join(second, "my-notes.txt"), USER_TEXT, "utf8");
+      // An older backup of the app's data brings back the record of library/.
+      await writeFile(stateFile, olderState, "utf8");
+      const store = open();
+
+      for (let press = 1; press <= 3; press += 1) {
+        const told = await run(column, open, store);
+        if (asked(column)) {
+          expect(told, `press ${press}`).toBeInstanceOf(UnverifiedConversationFolderError);
+          expect(told).toMatchObject({ folderPath: folder });
+        } else {
+          expect(told).toBeNull();
+        }
+      }
+      expect(existsSync(join(folder, CONVERSATION_LIBRARY_DIR))).toBe(false);
+      expect(await readFile(join(second, "Docs/Report.txt"), "utf8")).toBe(REPORT);
+      expect(await readFile(join(second, "my-notes.txt"), "utf8")).toBe(USER_TEXT);
     });
 
     it(`only our index left, no copy: ${column} says where on each press`, async () => {

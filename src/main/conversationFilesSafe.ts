@@ -271,7 +271,21 @@ export async function removeMirroredFolder(
       }
     }
   }
-  if (!manifestRemovedByVerified && !anySkipped && (anyRemoved || manifestOwned !== null)) {
+  // The manifest is what shows a library it names is ours: it stays while that library does, so
+  // the next clear still says where it is (#4392).
+  const namesKept =
+    manifest.kind === "ok" &&
+    !visited.has(manifest.libraryDir) &&
+    (await lstat(join(folder, manifest.libraryDir)).then(
+      () => true,
+      () => false,
+    ));
+  if (
+    !manifestRemovedByVerified &&
+    !anySkipped &&
+    !namesKept &&
+    (anyRemoved || manifestOwned !== null)
+  ) {
     await removeManifestFile(folder);
   }
   if (sawUnverified && logs) {
