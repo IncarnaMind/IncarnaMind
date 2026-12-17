@@ -50,12 +50,7 @@ import { formatFullDateTime } from "../../shared/dates";
 import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
 import { gap, unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
-import {
-  isLibraryDocumentId,
-  LIBRARY_FACTS,
-  libraryRow,
-  sourceWords,
-} from "../../shared/libraryFacts";
+import { LIBRARY_FACTS, libraryRow, sourceWords } from "../../shared/libraryFacts";
 import { isListedMind } from "../../shared/listedMinds";
 import { mindName } from "../../shared/naming";
 import type { CheckRow } from "../../shared/noteHealth";
@@ -195,7 +190,7 @@ import {
   type RulesDeliveryOutcome,
   type RulesWay,
 } from "./checkRulesPaging";
-import { type CheckRunReads, checkRunReads } from "./checkRunReads";
+import { sessionReadsOf } from "./checkRunReads";
 import {
   extractNearMalformedInner,
   formatNearCitationAdvice,
@@ -3570,24 +3565,9 @@ export function createAgentAccess(
     "publish_canvas",
     "update_canvas",
   ]);
-  // Exact session read tracking exists only where IncarnaMind started the session (#4050): a
-  // check run starts empty and known, a Note's conversation tracks per conversation session, and
-  // any standing connection opened by the User's own AI app is always unknown.
-  const runReads: CheckRunReads =
-    grant?.kind === "check" ? checkRunReads(grant) : { known: false, ids: new Set() };
-  const noteSessionRead = (ids: readonly string[]) => {
-    const nonLib = ids.filter((id) => id !== "" && !isLibraryDocumentId(id));
-    if (nonLib.length === 0) return;
-    if (grant?.kind === "check") {
-      for (const id of nonLib) runReads.ids.add(id);
-    } else if (grant?.kind === "conversation") {
-      grant.noteDocumentsRead?.(nonLib);
-    }
-  };
-  const markSessionUnknown = () => {
-    runReads.known = false;
-    if (grant?.kind === "conversation") grant.markReadsUnknown?.();
-  };
+  const sessionReads = sessionReadsOf(grant);
+  const noteSessionRead = sessionReads.note;
+  const markSessionUnknown = sessionReads.markUnknown;
   const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
   const internalProposeInputs = new WeakMap<AgentProposeInput, ReplyWritingLandControl | null>();
   const rulesTracker = createCheckRulesTracker({
@@ -15104,34 +15084,7 @@ export function createAgentAccess(
           const changedDocIds = [...resolvedCites.values()].flatMap((each) =>
             each.kind === "changed" && each.documentId ? [each.documentId] : [],
           );
-          // Rule 1 (#4050): an exact read list exists only where IncarnaMind started the session
-          // (a sealed check run or a Note's conversation); standing connections are always unknown.
-          let reportedReadIds: string[] | null;
-          if (!grant) {
-            reportedReadIds = null;
-          } else if (grant.kind === "check") {
-            reportedReadIds = runReads.known
-              ? [
-                  ...new Set(
-                    [...runReads.ids, ...reportDocIds, ...changedDocIds].filter(
-                      (id) => id !== "" && !isLibraryDocumentId(id),
-                    ),
-                  ),
-                ]
-              : null;
-          } else {
-            const convReads = grant.sessionReads?.() ?? null;
-            reportedReadIds =
-              convReads === null
-                ? null
-                : [
-                    ...new Set(
-                      [...convReads, ...reportDocIds, ...changedDocIds].filter(
-                        (id) => id !== "" && !isLibraryDocumentId(id),
-                      ),
-                    ),
-                  ];
-          }
+          const reportedReadIds = sessionReads.reported([...reportDocIds, ...changedDocIds]);
           const held =
             share || grant?.kind === "conversation"
               ? undefined

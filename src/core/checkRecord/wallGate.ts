@@ -92,10 +92,10 @@ export interface WallGate {
   readonly hasWall: boolean;
   readonly seesAllDocuments: boolean;
   /**
-   * The reader is limited to some Documents, so one deleted since may have been out of its reach:
-   * a reason judged from an unknown set of Documents can never be shown to it (#4080).
+   * A reason judged from an unknown set of Documents is withheld: the reader doesn't see every
+   * Document, or is limited to some, so one deleted since may have been out of its reach (#4080).
    */
-  readonly reachLimited: boolean;
+  readonly hidesUnknownReads: boolean;
   keptInside(id: string): string | null;
   checkId(id: string, contentHash?: string): WallCheckOutcome;
   checkCitation(citation: Partial<CitationAttributes>): WallCheckOutcome & { hasIdentity: boolean };
@@ -186,8 +186,8 @@ export function createWallGate(sources: WallGateSources): WallGate {
     };
   };
 
-  const reachLimited = sources.reach != null;
-  return { hasWall, seesAllDocuments, reachLimited, keptInside, checkId, checkCitation };
+  const hidesUnknownReads = !seesAllDocuments || sources.reach != null;
+  return { hasWall, seesAllDocuments, hidesUnknownReads, keptInside, checkId, checkCitation };
 }
 
 export function addRef(
@@ -384,11 +384,10 @@ export function evaluateSentenceMarkWall(
     reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
   const outsideReadRefs: ExtraReadRef[] =
     reportedReadIds !== null ? reportedReadIds.map((id) => ({ id })) : [];
-  const unknownHidden = !gate.seesAllDocuments || gate.reachLimited;
   const outsideUnproven =
-    reportedOutside && !fixedNoReading && reportedReadIds === null && unknownHidden;
+    reportedOutside && !fixedNoReading && reportedReadIds === null && gate.hidesUnknownReads;
   const fromAnswerUnproven =
-    check.fromAnswer !== undefined && check.readBeyondEvidence === undefined && unknownHidden;
+    gate.hidesUnknownReads && check.fromAnswer !== undefined && !check.readBeyondEvidence;
   const unproven = outsideUnproven || fromAnswerUnproven;
   const checkLevelExtraRefs: ExtraReadRef[] = [...checkLevelReadRefs(check), ...outsideReadRefs];
   const markExtraRefs: ExtraReadRef[] = [
@@ -485,22 +484,19 @@ export function markReadSet(
   const reportedOutside = isReportedOutside(check);
   const outsideIds = reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
   const outsideUnknown = reportedOutside && !fixedNoReading && outsideIds === null;
-  const fromAnswerUnknown =
-    check.fromAnswer !== undefined && check.readBeyondEvidence === undefined;
+  const fromAnswerUnknown = check.fromAnswer !== undefined && !check.readBeyondEvidence;
   const ids = new Set<string>();
   let unresolved = false;
   const recordId = (rawId: string | null | undefined, contentHash?: string | null) => {
     const id = typeof rawId === "string" ? rawId : "";
-    if (isLibraryDocumentId(id)) return;
     const hash = typeof contentHash === "string" && contentHash !== "" ? contentHash : undefined;
-    if (id === "" && !hash) return;
+    if (isLibraryDocumentId(id) || (id === "" && !hash)) return;
     const live = liveDocumentOf(
       { documentId: id, ...(hash ? { contentHash: hash } : {}) },
       documents,
     );
-    if (live) ids.add(live.id);
-    else if (id !== "") ids.add(id);
     // Named by its bytes alone, and no Document has them: which one it was is not known (#4080).
+    if (live || id !== "") ids.add(live?.id ?? id);
     else unresolved = true;
   };
   if (check.evidence) recordId(check.evidence.documentId, check.evidence.contentHash);
@@ -510,10 +506,7 @@ export function markReadSet(
     for (const ref of extraReadRefs(part)) recordId(ref.id, ref.contentHash);
   }
   for (const id of outsideIds ?? []) recordId(id);
-  return {
-    documentIds: [...ids],
-    unknown: outsideUnknown || fromAnswerUnknown || unresolved,
-  };
+  return { documentIds: [...ids], unknown: outsideUnknown || fromAnswerUnknown || unresolved };
 }
 
 /** Shared wording for a walled source Document when the reader has no `reach` restriction (#4050). */
