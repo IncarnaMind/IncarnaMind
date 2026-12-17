@@ -249,7 +249,7 @@ function firstWordWidth(after: PrintedLine): number {
  * character of the line, and elsewhere the page may wrap before a whole word, so a break that
  * could be a wrap keeps the text rule's join.
  */
-function endedByPage(before: PrintedLine, after: PrintedLine, measure: number | undefined) {
+function endedByPage(before: PrintedLine, after: PrintedLine, measure: number | undefined, apart = false) {
   if (!sameSize(before.size, after.size)) return true;
   const ends = lastVisible(before.text);
   const starts = firstVisible(after.text);
@@ -257,8 +257,31 @@ function endedByPage(before: PrintedLine, after: PrintedLine, measure: number | 
   if (measure !== undefined && placed(before)) {
     return shortOf(before, measure, firstWordWidth(after));
   }
+  if (apart && process.env.PROBE_GAP && !centred(before, after)) return true;
   if (!isSpaceless(ends) || !isSpaceless(starts)) return false;
   return after.right > before.right + Math.max(before.size, after.size);
+}
+
+const centred = (a: PrintedLine, b: PrintedLine): boolean =>
+  placed(a) && placed(b) && Math.abs(a.left - b.left) > SAME_LEFT * a.size &&
+  Math.abs((a.left + a.right) / 2 - (b.left + b.right) / 2) <= a.size;
+
+function setApart(lines: readonly PrintedLine[]): Set<PrintedLine> {
+  const apart = new Set<PrintedLine>();
+  for (const [index, line] of lines.entries()) {
+    const before = lines[index - 1];
+    if (!before) continue;
+    const step = stepDown(before, line);
+    const near = (a?: PrintedLine, b?: PrintedLine) => {
+      if (!a || !b || !sameSize(a.size, before.size) || !sameSize(b.size, before.size)) return [];
+      const s = stepDown(a, b);
+      return s !== null && s > 0 && s <= LINE_STEP * before.size ? [s] : [];
+    };
+    const around = [...near(lines[index - 2], before), ...near(line, lines[index + 1])];
+    const usual = process.env.PROBE_GAP === "local" ? (around.length ? Math.min(...around) : undefined) : usualStep(lines, before.size);
+    if (step !== null && usual !== undefined && sameSize(before.size, line.size) && step > usual * BLOCK_GAP && step <= LINE_STEP * before.size) apart.add(line);
+  }
+  return apart;
 }
 
 /** Whether `line` stops short of `measure` by more than the page leaves where it wraps, `room` more. */
@@ -293,6 +316,7 @@ export function joinPrintedLines(
   measured: readonly (number | undefined)[] = pageMeasures(lines),
 ): PrintedText {
   const kept = new Set<number>();
+  const apart = setApart(lines);
   let text = "";
   for (const [index, line] of lines.entries()) {
     const before = lines[index - 1];
@@ -300,7 +324,7 @@ export function joinPrintedLines(
       text = line.text;
       continue;
     }
-    if (endedByPage(before, line, measured[index - 1])) {
+    if (endedByPage(before, line, measured[index - 1], apart.has(line))) {
       if (lastVisible(before.text) !== "" && firstVisible(line.text) !== "") kept.add(text.length);
       text += `\n${line.text}`;
       continue;

@@ -476,7 +476,13 @@ function printedLines(items: readonly object[]): PrintedLine[] {
 }
 
 function readPageText(items: readonly object[]): PrintedText {
-  return joinPrintedLines(printedLines(items));
+  const lines = printedLines(items);
+  const probe = process.env.PROBE_LINES;
+  if (probe) {
+    const measures = pageMeasures(lines);
+    createRequire(import.meta.url)("node:fs").appendFileSync(probe, JSON.stringify(lines.map((l, i) => ({ ...l, m: measures[i] }))) + "\n");
+  }
+  return joinPrintedLines(lines);
 }
 
 // Lines inside a paragraph of CJK text: a PDF breaks them anywhere, and the break isn't a space.
