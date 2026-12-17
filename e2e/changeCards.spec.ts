@@ -840,6 +840,16 @@ for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string]
         await setWindowSize(app, window, width, 820);
         const bar = window.getByTestId("changes-foot-bar");
         await expect(bar).toBeVisible();
+        // The text column glides beside the cards; the stills wait for it to stand still.
+        await expect
+          .poll(() =>
+            window.evaluate(() =>
+              [...document.querySelectorAll(".mind-measure")].some(
+                (each) => getComputedStyle(each).transform !== "none",
+              ),
+            ),
+          )
+          .toBe(false);
         await settle(window);
         const placed = await window.evaluate(() => {
           const box = (el: Element | null | undefined) => {
@@ -849,22 +859,8 @@ for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string]
           const page = [...document.querySelectorAll(".mind-tab-page")].find(
             (each) => each.getClientRects().length > 0,
           );
-          const barEl = document.querySelector<HTMLElement>('[data-testid="changes-foot-bar"]');
-          const holders: string[] = [];
-          for (let el = barEl?.parentElement; el; el = el.parentElement) {
-            const css = getComputedStyle(el);
-            const odd = [
-              css.transform !== "none" && `transform ${css.transform}`,
-              css.contain !== "none" && `contain ${css.contain}`,
-              css.containerType !== "normal" && `container ${css.containerType}`,
-              css.filter !== "none" && `filter ${css.filter}`,
-              css.willChange !== "auto" && `will-change ${css.willChange}`,
-            ].filter(Boolean);
-            if (odd.length > 0) holders.push(`${el.className}: ${odd.join(", ")}`);
-          }
           return {
-            said: `left ${barEl?.style.left} top ${barEl?.style.top} max ${barEl?.style.maxWidth}; ${holders.join(" | ")}`,
-            bar: box(barEl),
+            bar: box(document.querySelector('[data-testid="changes-foot-bar"]')),
             page: box(page),
             column: box(page?.querySelector(".note-ask-foot > .mind-measure")),
             cards: [
@@ -877,7 +873,6 @@ for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string]
         await shot(window, `change-foot-bar-${foot}-en-light-${width}`);
         const { bar: barBox, page, column } = placed;
         if (!barBox || !page || !column) throw new Error(`Nothing measured at ${width}.`);
-        console.log(`${foot} ${width}: ${JSON.stringify({ barBox, page, column })} ${placed.said}`);
         expect(barBox.left, `inside the page at ${width}`).toBeGreaterThanOrEqual(page.left);
         expect(barBox.right, `inside the page at ${width}`).toBeLessThanOrEqual(page.right);
         expect(barBox.bottom, `inside the page at ${width}`).toBeLessThanOrEqual(page.bottom);
