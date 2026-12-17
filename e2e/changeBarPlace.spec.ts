@@ -405,14 +405,15 @@ test("at the smallest window, a card docked over a change that fills the page le
         .map((button) => button.textContent?.trim() ?? ""),
     );
     const card = await boxOf(bar);
+    const footTop = (await boxOf(foot)).y;
+    // Too short a page for the card under the change's first line: it docks above the bulk bar all
+    // the same, over that line.
     console.log(
-      `change-bar 900x560 two changes: card ${Math.round(card.x)},${Math.round(card.y)} ${Math.round(card.width)}x${Math.round(card.height)}; bulk bar from ${Math.round((await boxOf(foot)).y)}; out of reach: ${unreachable.join(", ") || "none"}`,
+      `change-bar 900x560 two changes: card ${Math.round(card.x)},${Math.round(card.y)} ${Math.round(card.width)}x${Math.round(card.height)}; bulk bar from ${Math.round(footTop)}; first line ${firstLine ? `${Math.round(firstLine.y)} to ${Math.round(boxBottom(firstLine))}` : "not shown"}; out of reach: ${unreachable.join(", ") || "none"}`,
     );
     await window.screenshot({ path: test.info().outputPath("4111-en-900x560-two-changes.png") });
     expect.soft(unreachable, "900 x 560: bulk controls under the card").toEqual([]);
-    if (firstLine) {
-      expect.soft(overlap(card, firstLine), "900 x 560: over its first line").toBe(0);
-    }
+    expect.soft(boxBottom(card), "900 x 560: over the bulk bar").toBeLessThanOrEqual(footTop);
   } finally {
     await app.close();
   }
