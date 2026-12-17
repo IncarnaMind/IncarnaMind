@@ -435,7 +435,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await editor.click();
     await window.keyboard.insertText(chosen.line);
     await checkNote(window);
-    const mark = editor.getByTestId("claim-mark");
+    const mark = window.getByTestId("claim-mark");
     await expect(mark).toHaveAttribute("data-check", "not-checked", { timeout: 60_000 });
 
     // Not checked for the word, with the verdict the Check gave kept for the User's look.
