@@ -636,6 +636,86 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
   }
 });
 
+/** From now, a line for every change to the page: the time, the rows drawn, `key`'s row and the undo line. */
+const traceFrom = (window: Page, key: string) =>
+  window.evaluate((key) => {
+    const trace: string[] = [];
+    const started = performance.now();
+    const holder = globalThis as unknown as {
+      trace2000: string[];
+      observer2000?: MutationObserver;
+    };
+    holder.trace2000 = trace;
+    let last = "";
+    const note = (why: string) => {
+      const row = document.querySelector(`[data-item="${key}"]`);
+      const state = `rows ${
+        document.querySelectorAll('[data-testid="all-row"][data-item^="document:"]').length
+      }, row ${row ? (row.querySelector('[data-testid="all-folder"]')?.textContent ?? "shown") : "absent"}, line ${
+        document.querySelector('[data-testid="undo-line"]')?.textContent?.slice(0, 48) ?? ""
+      }`;
+      if (why === "mutation" && state === last) return;
+      last = state;
+      trace.push(`${(performance.now() - started).toFixed(0)} ms ${why}: ${state}`);
+    };
+    for (const type of ["keydown", "pointerdown"]) {
+      globalThis.addEventListener(
+        type,
+        (event) => note(`${type} ${(event as KeyboardEvent).key ?? ""}`),
+        {
+          capture: true,
+        },
+      );
+    }
+    holder.observer2000?.disconnect();
+    holder.observer2000 = new MutationObserver(() => note("mutation"));
+    holder.observer2000.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  }, key);
+
+test("Move, delete and Undo of fifty, traced", async () => {
+  const dataDir = await createDataFolder();
+  const root = await createDataFolder();
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    const { folders } = await fillLibrary(window, root);
+    await openAll(window);
+    await showAllAs(window, "list");
+    await expect(documentsInAll(window).first()).toBeVisible();
+    for (let turn = 0; turn < 3; turn++) {
+      const seen = await selectFifty(window, turn * 3);
+      await traceFrom(window, seen);
+      const folder = folders[(turn + 1) % folders.length] as string;
+      await window.getByTestId("all-selection-move").click();
+      const picker = window.getByTestId("move-to-picker");
+      await picker.getByTestId("move-to-option").filter({ hasText: folder }).first().click();
+      await expect(byKey(window, seen).getByTestId("all-folder")).toHaveText(folder);
+      const gone = await selectFifty(window, turn * 3);
+      await window.getByTestId("all-selection-delete").click();
+      await expect(byKey(window, gone)).toHaveCount(0);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(byKey(window, gone)).toHaveCount(1, { timeout: 30_000 });
+      await window.waitForTimeout(1500);
+      const trace = await window.evaluate(
+        () => (globalThis as unknown as { trace2000: string[] }).trace2000,
+      );
+      console.log(
+        `fifty ${turn + 1}, ${process.platform}, same row ${gone === seen}:\n${trace.slice(0, 80).join("\n")}`,
+      );
+      await window.keyboard.press("Escape");
+    }
+  } finally {
+    await app.close();
+    await removeDataFolder(dataDir);
+    await removeDataFolder(root);
+  }
+});
+
 test("Undo of deleting fifty, traced", async () => {
   const dataDir = await createDataFolder();
   const root = await createDataFolder();
