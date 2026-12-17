@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  CITATION_NODE,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
@@ -89,6 +90,7 @@ import {
   undoAppliedChange,
 } from "../../src/renderer/src/appliedEdits";
 import { AppliedEditLine, setAppliedLine } from "../../src/renderer/src/editor/appliedEditLine";
+import { undoStateOnce } from "../../src/renderer/src/editor/appliedUndoState";
 import { useCardFollowUps } from "../../src/renderer/src/editor/changeCardFollowUp";
 import { undoStackOf } from "../../src/renderer/src/editor/editorUndo";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
@@ -991,5 +993,96 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         checkpointId: "cp-accept",
       }),
     ).toBe(true);
+  });
+
+  test("naming older Citations before the change is no step of its own: one Cmd+Z takes the change back, the next what the User did before it (#4200)", async () => {
+    const { editor, doc } = createEditor([
+      { id: "blk-1", text: "Tides rise twice a day." },
+      { id: "blk-2", text: "Harbour staff post the schedule." },
+    ]);
+    const second = doc.getXmlFragment(MIND_CONTENT_FIELD).get(1) as Y.XmlElement;
+    const older = new Y.XmlElement(CITATION_NODE);
+    for (const [key, value] of Object.entries({
+      passageId: "passage-tides",
+      documentId: "tides",
+      documentName: "Tides",
+      contentHash: "hash-tides",
+      quote: "Tides rise twice a day.",
+      check: "found",
+    })) {
+      older.setAttribute(key, value);
+    }
+    doc.transact(() => second.insert(1, [older]));
+    expect(older.getAttribute("id")).toBeUndefined();
+    const stack = undoStackOf(editor);
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, " Mine.");
+    stack?.stopCapturing();
+    expect(paragraphTexts(editor)[1]).toBe("Harbour staff post the schedule. Mine.");
+    addProposalOnFirstBlock(doc, "req-c", "Tides rise twice a day.", "Tides rise TWICE a day.");
+
+    expect(
+      applyArrived(
+        editor,
+        "mind-1",
+        new Set(["req-c"]),
+        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { holds: false },
+      ),
+    ).toBe("applied");
+    await Promise.resolve();
+    expect(paragraphTexts(editor)[0]).toBe("Tides rise TWICE a day.");
+    expect(older.getAttribute("id")).toEqual(expect.any(String));
+    expect(appliedChangeRecordOf(doc)?.revert).toBeDefined();
+
+    stack?.undo();
+    expect(paragraphTexts(editor)).toEqual([
+      "Tides rise twice a day.",
+      "Harbour staff post the schedule. Mine.",
+    ]);
+    stack?.undo();
+    expect(paragraphTexts(editor)).toEqual([
+      "Tides rise twice a day.",
+      "Harbour staff post the schedule.",
+    ]);
+  });
+
+  test("the card's Undo state is worked out again only when a Block its Undo reads changes (#4200)", async () => {
+    const { editor, doc } = createEditor([
+      { id: "blk-1", text: "Tides rise twice a day." },
+      { id: "blk-2", text: "Harbour staff post the schedule." },
+      { id: "blk-3", text: "Ferries leave at noon." },
+    ]);
+    addProposalOnFirstBlock(doc, "req-s", "Tides rise twice a day.", "Tides rise TWICE a day.");
+    expect(
+      applyArrived(
+        editor,
+        "mind-1",
+        new Set(["req-s"]),
+        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { holds: false },
+      ),
+    ).toBe("applied");
+    await Promise.resolve();
+    const record = appliedChangeRecordOf(doc);
+    if (!record) throw new Error("No applied change.");
+    const work = vi.fn(appliedRecordUndoState);
+    const stateOf = undoStateOnce(work);
+    const end = (index: number) => {
+      let at = 0;
+      editor.state.doc.forEach((node, offset, each) => {
+        if (each === index) at = offset + node.nodeSize - 1;
+      });
+      return at;
+    };
+
+    expect(stateOf(doc, editor.state.doc, record, false)).toBe("undoable");
+    editor.commands.insertContentAt(end(2), " Late.");
+    editor.commands.insertContentAt(end(1), " Weekly.");
+    expect(stateOf(doc, editor.state.doc, record, false)).toBe("undoable");
+    expect(work).toHaveBeenCalledTimes(1);
+
+    editor.commands.insertContentAt(end(0), " Mostly.");
+    expect(stateOf(doc, editor.state.doc, record, false)).toBe("edited-since");
+    expect(work).toHaveBeenCalledTimes(2);
   });
 });

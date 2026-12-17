@@ -4,15 +4,15 @@
  */
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
-import { type MouseEvent as ReactMouseEvent, useState } from "react";
+import { type MouseEvent as ReactMouseEvent, useMemo, useState } from "react";
 import type * as Y from "yjs";
 import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
 import { formatDateTime } from "../../../shared/dates";
-import { appliedRecordUndoState } from "../appliedChangePersist";
 import { dismissAppliedChange, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { CheckLineIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
 import { AppliedNoUndoLine } from "./AppliedNoUndoLine";
+import { undoStateOnce } from "./appliedUndoState";
 import { describeAppliedChange } from "./changeCards";
 
 const repeated = (event: MouseEvent) => event.detail > 1;
@@ -36,10 +36,11 @@ export function AppliedChangeCardView({
   const author = record.agent ?? t("proposal.byAssistant");
   const when = formatDateTime(record.appliedAt, language) || null;
   const summary = describeAppliedChange(record, t);
+  const undoStateOf = useMemo(() => undoStateOnce(), []);
   const undoState = useEditorState({
     editor,
     selector: ({ editor: current }) =>
-      appliedRecordUndoState(doc, record, hasLiveUndoForRecord(current, record.id)),
+      undoStateOf(doc, current.state.doc, record, hasLiveUndoForRecord(current, record.id)),
   });
   const canUndo = undoState === "undoable";
 
