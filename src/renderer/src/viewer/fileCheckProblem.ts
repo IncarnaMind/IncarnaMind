@@ -15,7 +15,7 @@ export function fileCheckProblem(
   outcome: FileCheckOutcome,
   t: Translate,
   language: Language,
-): { words: string; next: FileCheckNext } | null {
+): { words: string; next: FileCheckNext; folderId?: string } | null {
   switch (outcome.kind) {
     case "checked":
       return null;
@@ -32,15 +32,24 @@ export function fileCheckProblem(
     case "busy":
       return { words: t("checks.file.busy"), next: "again" };
     case "no-folder":
-    case "only-cited":
       return { words: t("verify.noDocuments.folder"), next: "again" };
+    case "only-cited":
+      return {
+        words: t("verify.noDocuments.folder"),
+        next: "add-documents",
+        folderId: outcome.folderId,
+      };
     case "no-documents":
       if (outcome.unsearchable) {
         return { words: t(`checks.problem.no-documents.${outcome.unsearchable}`), next: "again" };
       }
       return outcome.folderId === null
         ? { words: t("verify.noDocuments.all"), next: "add-documents" }
-        : { words: t("verify.noDocuments.folder"), next: "again" };
+        : {
+            words: t("verify.noDocuments.folder"),
+            next: "add-documents",
+            folderId: outcome.folderId,
+          };
     case "own-ai-refused":
       return {
         words: t(ownCheckProblemKey(outcome.problem, outcome.client, { item: true }), {

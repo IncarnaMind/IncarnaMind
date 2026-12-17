@@ -220,7 +220,11 @@ export function ItemCheckButton({
                   onClick: () => {
                     dismissItemOutcome(item);
                     setOpen(false);
-                    void useAppStore.getState().pickDocuments();
+                    const { folderId } = problem;
+                    const store = useAppStore.getState();
+                    void (folderId
+                      ? store.pickDocumentsIntoFolder(folderId)
+                      : store.pickDocuments());
                   },
                 }
               : {

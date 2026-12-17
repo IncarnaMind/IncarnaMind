@@ -690,48 +690,87 @@ describe("file check counts at start and end (#4374)", () => {
     }
   });
 
+  const ADD_DOCUMENTS = { en: "Add Documents…", "zh-CN": "添加文档…" } as const;
   const NOTHING_TO_CHECK_AGAINST = {
-    en: ["Nothing to check against: add Documents first.", "Add Documents…"],
-    "zh-CN": ["没有可核对的文档：请先添加文档。", "添加文档…"],
+    all: {
+      en: "Nothing to check against: add Documents first.",
+      "zh-CN": "没有可核对的文档：请先添加文档。",
+    },
+    folder: {
+      en: "Nothing to check against: add Documents to this Folder.",
+      "zh-CN": "没有可核对的文档：请在这个文件夹中添加文档。",
+    },
   } as const;
-  for (const by of ["app", "own-ai"] as const) {
+  const nothingAnswers = [
+    {
+      by: "app",
+      words: "all",
+      folderId: null,
+      result: { kind: "no-documents", folderId: null },
+    },
+    {
+      by: "own-ai",
+      words: "all",
+      folderId: null,
+      problem: "no-documents",
+    },
+    {
+      by: "app, a Folder with no Document",
+      words: "folder",
+      folderId: "folder-bay",
+      result: { kind: "no-documents", folderId: "folder-bay" },
+    },
+    {
+      by: "app, a Folder holding only cited Documents",
+      words: "folder",
+      folderId: "folder-bay",
+      result: { kind: "only-cited", folderId: "folder-bay" },
+    },
+  ] as const;
+  for (const answer of nothingAnswers) {
     for (const language of ["en", "zh-CN"] as const) {
-      // protects=#4244: a file with no Document to check it against offers Add Documents, the app's own picker, not a Try again that can only fail again, on the built-in check and the User's own AI alike; the pill stays Check for the next press; fails_when=the card offers Try again, Add Documents opens nothing, or the card stays on its old answer
-      test(`a file with nothing to check it against offers Add Documents (${by}, ${language})`, async () => {
-        const doc = docxDocument(`doc-none-${by}-${language}`, `hash-none-${by}-${language}`);
-        const targetId = `file:none-${by}-${language}`;
+      // protects=#4244: a file with no Document to check it against offers Add Documents, the app's own picker, adding into the Folder the check searched when it names one, not a Try again that can only fail again, on the built-in check and the User's own AI alike; the pill stays Check for the next press; fails_when=the card offers Try again, Add Documents opens nothing or adds outside that Folder, or the card stays on its old answer
+      test(`a file with nothing to check it against offers Add Documents (${answer.by}, ${language})`, async () => {
+        const doc = docxDocument(`doc-none-${language}`, `hash-none-${language}`);
+        const targetId = `file:none-${language}`;
         let presses = 0;
         readCheckDocImpl = () => Promise.resolve(null);
         checkItemImpl = async () => {
           presses += 1;
-          return by === "app"
-            ? { kind: "app", targetId, result: { kind: "no-documents", folderId: null } }
+          return "result" in answer
+            ? { kind: "app", targetId, result: answer.result }
             : {
                 kind: "own-ai",
                 targetId,
-                start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: "no-documents" },
+                start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: answer.problem },
               };
         };
         const { useAppStore } = await import("../../src/renderer/src/store");
         const pickDocuments = vi.fn(async () => undefined);
-        const original = useAppStore.getState().pickDocuments;
-        useAppStore.setState({ pickDocuments });
+        const pickDocumentsIntoFolder = vi.fn(async (_folderId: string) => undefined);
+        const original = useAppStore.getState();
+        useAppStore.setState({ pickDocuments, pickDocumentsIntoFolder });
         try {
           const ui = await mountButton(language, doc);
           await act(() => ui.button()?.click());
           await flushMicrotasks();
-          const [words, add] = NOTHING_TO_CHECK_AGAINST[language];
           const problem = ui.card()?.querySelector('[data-testid="file-check-problem"]');
-          expect(problem?.textContent).toContain(words);
+          expect(problem?.textContent).toContain(NOTHING_TO_CHECK_AGAINST[answer.words][language]);
           expect(ui.card()?.querySelector('[data-testid="file-check-try-again"]')).toBeNull();
           const adding = ui
             .card()
             ?.querySelector<HTMLButtonElement>('[data-testid="file-check-add-documents"]');
-          expect(adding?.textContent).toBe(add);
+          expect(adding?.textContent).toBe(ADD_DOCUMENTS[language]);
           expect(ui.button()?.getAttribute("data-state")).toBe("check");
           await act(() => adding?.click());
           await flushMicrotasks();
-          expect(pickDocuments).toHaveBeenCalledTimes(1);
+          if (answer.folderId) {
+            expect(pickDocumentsIntoFolder.mock.calls).toEqual([[answer.folderId]]);
+            expect(pickDocuments).not.toHaveBeenCalled();
+          } else {
+            expect(pickDocuments).toHaveBeenCalledTimes(1);
+            expect(pickDocumentsIntoFolder).not.toHaveBeenCalled();
+          }
           expect(ui.card()).toBeNull();
           expect(ui.button()?.getAttribute("data-state")).toBe("check");
           await act(() => ui.button()?.click());
@@ -739,11 +778,32 @@ describe("file check counts at start and end (#4374)", () => {
           expect(presses).toBe(2);
           ui.stop();
         } finally {
-          useAppStore.setState({ pickDocuments: original });
+          useAppStore.setState({
+            pickDocuments: original.pickDocuments,
+            pickDocumentsIntoFolder: original.pickDocumentsIntoFolder,
+          });
         }
       });
     }
   }
+
+  // protects=#4244: a file in no Folder has no Folder to add into, so its card keeps Try again; fails_when=the card offers an Add Documents that adds nowhere useful
+  test("a file in no Folder keeps Try again", async () => {
+    const doc = docxDocument("doc-no-folder", "hash-no-folder");
+    readCheckDocImpl = () => Promise.resolve(null);
+    checkItemImpl = async () => ({
+      kind: "app",
+      targetId: "file:no-folder",
+      result: { kind: "no-folder" },
+    });
+    const ui = await mountButton("en", doc);
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    expect(ui.card()?.querySelector('[data-testid="file-check-try-again"]')).not.toBeNull();
+    expect(ui.card()?.querySelector('[data-testid="file-check-add-documents"]')).toBeNull();
+    expect(ui.button()?.getAttribute("data-state")).toBe("check");
+    ui.stop();
+  });
 
   // protects=stopping an own-AI file Check reads landed marks before clearing checking and does not auto-open the card (#4374); fails_when=forced final read is skipped, button stays checking, or card auto-opens on stopped
   test("stopping an own-AI file Check lands partial counts at once without opening the card", async () => {
