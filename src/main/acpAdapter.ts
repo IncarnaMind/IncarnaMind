@@ -1641,7 +1641,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         stopGraceTimer = undefined;
         abortHard();
       }, run.stopGraceMs ?? DEFAULT_ACP_STOP_GRACE_MS);
-      onHardStop(run.hardStop, clearStopGrace, abortHard);
+      // Reach taken away ends the wait at once, the restore of the program's mode too.
+      onHardStop(run.hardStop, clearStopGrace, () => hardStop.abort(abortReason()));
     };
     if (run.signal.aborted) hardStop.abort(abortReason());
     else run.signal.addEventListener("abort", onRunAbort, { once: true });

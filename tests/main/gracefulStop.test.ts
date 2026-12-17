@@ -735,6 +735,10 @@ describe("protocol-native graceful Stop on warm Note sessions", () => {
           signal: AbortSignal.any([user.signal, hard.signal]),
           stops: { stopSignal: user.signal, hardStop: hard.signal },
         });
+        const ended = run.then(
+          () => "finished",
+          () => "rejected",
+        );
         const asked = () =>
           readEvents().then((events) =>
             events.some(
@@ -748,8 +752,8 @@ describe("protocol-native graceful Stop on warm Note sessions", () => {
         const pid = (await readEvents()).find((e) => e.event === "spawn")?.pid ?? 0;
         expect(isPidAlive(pid)).toBe(true);
         hard.abort();
-        await waitUntilDead(pid, 1_500);
-        await expect(run).rejects.toThrow();
+        await waitUntilDead(pid, 1_000);
+        expect(await ended).toBe("rejected");
       } finally {
         await runner.closeWarm?.();
       }
