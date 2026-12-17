@@ -19,14 +19,27 @@ export interface ReadCursor {
   replay?: NotePartRead;
 }
 
-/** A part read's cursor: its first Document's next cursor, and its part to read again whole. */
-export function partReadCursor(result: {
-  plan: string;
-  part: number;
-  documents: readonly { next?: string }[];
-}): ReadCursor {
+/**
+ * A part read's cursor: its first Document's next cursor, and its part to read again whole with
+ * every argument the call narrowed it by.
+ */
+export function partReadCursor(
+  result: { plan: string; part: number; documents: readonly { next?: string }[] },
+  asked: Omit<NotePartRead, "plan" | "part">,
+): ReadCursor {
   const next = result.documents.find((each) => each.next !== undefined)?.next;
-  return { ...(next !== undefined && { next }), replay: { plan: result.plan, part: result.part } };
+  const { folderId, documentIds, documentId, cited } = asked;
+  return {
+    ...(next !== undefined && { next }),
+    replay: {
+      plan: result.plan,
+      part: result.part,
+      ...(folderId !== undefined && { folderId }),
+      ...(documentIds !== undefined && { documentIds: [...documentIds] }),
+      ...(documentId !== undefined && { documentId }),
+      ...(cited !== undefined && { cited }),
+    },
+  };
 }
 
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */

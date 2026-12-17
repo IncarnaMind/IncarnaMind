@@ -10831,7 +10831,7 @@ export function createAgentAccess(
             ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
             summary: named.summary,
             ...(named.readBatch && { readBatch: named.readBatch }),
-            readCursor: partReadCursor(result),
+            readCursor: partReadCursor(result, input),
             ...(reads.length > 0 && { reads }),
             ...(declared && { declared }),
           };

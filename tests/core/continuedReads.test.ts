@@ -28,6 +28,7 @@ interface Harbour {
   pairingId: string;
   folders: Record<"harbour" | "docks" | "elsewhere" | "legal", string>;
   docs: { id: string; name: string }[];
+  turns: NoteTurnEvent[];
 }
 
 const SENTENCE =
@@ -101,7 +102,7 @@ async function harbourRun(
   const mind = await core.createMind({ title: "Harbour notes", folderId: folders.harbour });
   const turns: NoteTurnEvent[] = [];
   core.on("agents.noteTurn", (turn) => turns.push(turn));
-  harbour = { core, sources, pairingId: pairing.id, folders, docs };
+  harbour = { core, sources, pairingId: pairing.id, folders, docs, turns };
   const asked = await core.askInNote({ mindId: mind.id, words: "Read every Harbour log" });
   if (asked.kind !== "started") throw new Error("The request didn't start.");
   await expect
@@ -271,5 +272,99 @@ describe("a part read the program cut, read again (#4132)", () => {
       [...text.matchAll(/MARKER-ALPHA-(\d+)/g)].map(([, at]) => Number(at));
     const last = Math.max(...markers(again.documents[0]?.text ?? ""));
     expect(markers(onward)[0]).toBe(last + 1);
+  });
+
+  // protects=a cut part read the call narrowed to one Document of the part records that Document, and every other argument of the call that narrows a part read, in its replay target, so reading it again gives that Document alone; fails_when=the replay target keeps only the plan and part, reading the cut call again gives the part's other Documents too, or an argument of read_passages is neither recorded nor refused in a part read
+  it("keeps a narrowed part read narrowed when it is read again", async () => {
+    let replayed: PartOut | undefined;
+    let replay: Record<string, unknown> | undefined;
+    let argumentsOf: string[] = [];
+    const small = (name: string) => ({
+      name: `${name}.md`,
+      body: `# ${name}\n\nMARKER-${name}: ${SENTENCE}`,
+    });
+    await harbourRun(
+      [small("Charlie log"), small("Delta log")],
+      async (agent, request, harbour) => {
+        const read = async (args: Record<string, unknown>) => {
+          const { refused, out } = outOf(
+            await agent.callTool({ name: "read_passages", arguments: args }),
+          );
+          expect(refused).toBeNull();
+          return out;
+        };
+        const tools = await agent.listTools();
+        const schema = tools.tools.find((tool) => tool.name === "read_passages")?.inputSchema;
+        argumentsOf = Object.keys(schema?.properties ?? {});
+        const delta = harbour.docs[1]?.id;
+        request.onPartDelivery?.(true);
+        const { plan, documents } = await read({
+          folderId: harbour.folders.harbour,
+          part: 1,
+          cited: true,
+        });
+        expect(documents.map((doc) => doc.document)).toEqual(["Charlie log", "Delta log"]);
+        request.onDeliverySettled?.();
+        await read({ plan, part: 1, documentId: delta, cited: true });
+        request.onOutputTruncated?.();
+        await expect
+          .poll(() => {
+            const steps = harbour.turns.filter((turn) => turn.steps).at(-1)?.steps ?? [];
+            const last = steps.filter((step) => step.kind === "call").at(-1);
+            replay =
+              last?.kind === "call"
+                ? (last.replay as Record<string, unknown> | undefined)
+                : undefined;
+            return replay;
+          })
+          .toBeDefined();
+        replayed = await read({ ...replay });
+      },
+    );
+    expect(replay).toMatchObject({ part: 1, cited: true });
+    expect(replayed?.documents.map((doc) => doc.document)).toEqual(["Delta log"]);
+    const refusedInParts = ["passageId", "passageIds", "from"];
+    const aroundOnePassage = ["before", "after"];
+    const recorded = ["plan", "part", "folderId", "documentIds", "documentId", "cited"];
+    expect(argumentsOf.sort()).toEqual(
+      [...recorded, ...refusedInParts, ...aroundOnePassage].sort(),
+    );
+  });
+
+  // protects=a Document named by its own id in a part read is given while it is in the conversation's reach, also after it moved to another shared Folder, and refused once it is out of reach or behind a wall; fails_when=a Document out of reach or walled is read through the plan that once counted it, or one moved to another shared Folder is refused
+  it("reads a Document named by its id while it is in reach, and refuses it once it isn't", async () => {
+    const outcomes: Record<string, { refused: boolean; given: string[] }> = {};
+    const small = (name: string) => ({
+      name: `${name}.md`,
+      body: `# ${name}\n\nMARKER-${name}: ${SENTENCE}`,
+    });
+    await harbourRun(
+      [small("Charlie log"), small("Delta log")],
+      async (agent, _request, harbour) => {
+        const read = async (args: Record<string, unknown>) =>
+          outOf(
+            await agent.callTool({ name: "read_passages", arguments: { cited: true, ...args } }),
+          );
+        const delta = harbour.docs[1]?.id ?? "";
+        const { plan } = (await read({ folderId: harbour.folders.harbour, part: 1 })).out;
+        for (const [where, folder] of [
+          ["docks", harbour.folders.docks],
+          ["elsewhere", harbour.folders.elsewhere],
+          ["legal", harbour.folders.legal],
+        ] as const) {
+          await harbour.core.assignDocumentGroup(delta, folder);
+          const { refused, out } = await read({ plan, part: 1, documentId: delta });
+          outcomes[where] = {
+            refused: refused !== null,
+            given: refused === null ? out.documents.map((doc) => doc.document) : [],
+          };
+        }
+      },
+    );
+    expect(outcomes).toEqual({
+      docks: { refused: false, given: ["Delta log"] },
+      elsewhere: { refused: true, given: [] },
+      legal: { refused: true, given: [] },
+    });
   });
 });
