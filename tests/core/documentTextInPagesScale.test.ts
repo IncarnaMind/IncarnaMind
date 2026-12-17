@@ -1,8 +1,9 @@
 /**
  * A large Document's copy read a part at a time (#4392): no stretch of its reading holds the main
  * thread for 50 ms, its memory peak is no higher than one read of it, and an ordinary Library of
- * 2,000 Documents reads no slower than with one read each. Three runs of each, the two ways
- * taking turns; the clock numbers are printed for the pull request's table.
+ * 2,000 Documents reads no slower than with one read each. Three runs of the first and six pairs
+ * of the second, the two ways taking turns; the clock numbers are printed for the pull request's
+ * table.
  */
 import { createHash } from "node:crypto";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -20,6 +21,8 @@ const collect = runInNewContext("gc") as () => void;
 
 const MB30 = 30 * 1024 * 1024;
 const RUNS = 3;
+/** Pairs of the 2,000-Document read, the two ways taking turns, so one slow run reads as load. */
+const PAIRS = 6;
 
 const memory = () => {
   const now = process.memoryUsage();
@@ -144,7 +147,7 @@ it("reads an ordinary Library of 2,000 Documents no slower", { timeout: 600_000 
     };
     const whole: number[] = [];
     const paged: number[] = [];
-    for (let run = 0; run < RUNS; run += 1) {
+    for (let run = 0; run < PAIRS; run += 1) {
       const arms = run % 2 === 0 ? [wholeRun, pagedRun] : [pagedRun, wholeRun];
       for (const arm of arms) {
         collect();
