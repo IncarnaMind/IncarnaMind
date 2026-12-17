@@ -72,9 +72,13 @@ export function createQuitWait(
       event.preventDefault();
       if (!quitting) {
         quitting = true;
-        void pending.finally(() => {
-          if (!exitOwned) quit();
-        });
+        // In a turn of its own: a wait that ends at once would ask while Electron still handles the
+        // `will-quit` held here, which it ignores, and the app ran on with no window (#1741).
+        void pending.finally(() =>
+          setTimeout(() => {
+            if (!exitOwned) quit();
+          }, 0),
+        );
       }
       return true;
     },
