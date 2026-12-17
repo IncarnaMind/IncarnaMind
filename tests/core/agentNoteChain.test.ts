@@ -482,7 +482,7 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
           arguments: {
             mindId: mind.id,
             version: staleVersion,
-            changes: [{ paragraph: "¶end+", text: "Should refuse." }],
+            changes: [{ paragraph: "¶4", text: "Should refuse." }],
           },
         }),
       ),
@@ -2464,7 +2464,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
         arguments: {
           mindId: ctx.mind.id,
           version: vB,
-          changes: [{ paragraph: "¶2+", text: "Added by Agent B." }],
+          changes: [{ paragraph: "¶1", text: "Rewritten by Agent B." }],
         },
       }),
     );
@@ -2808,7 +2808,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
         arguments: {
           mindId: mind.id,
           version: vB0,
-          changes: [{ paragraph: "¶3+", text: "Agent B appended while A waits." }],
+          changes: [{ paragraph: "¶3", text: "Agent B rewrote this while A waits." }],
         },
       }),
     );
@@ -2837,7 +2837,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
         arguments: {
           mindId: mind.id,
           version: vB1,
-          changes: [{ paragraph: "¶4+", text: "Agent B appended after A accepted." }],
+          changes: [{ paragraph: "¶1", text: "Agent B rewrote this after A accepted." }],
         },
       }),
     );
@@ -3147,6 +3147,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
           n: Number(p.name.slice(1)),
           text: p.text,
           held: p.held,
+          id: p.blockId,
         }));
 
       const stripStatusPrefix = (raw: string) =>
@@ -3271,6 +3272,8 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
         const agentB = makeAccess("pairing-b");
 
         const shownByVersion = new Map<string, Map<number, string>>();
+        // Which Block each name stood for at a version: a write follows it wherever it is now (#4392).
+        const idsByVersion = new Map<string, Map<number, string>>();
         let acceptedWaitingShown: Map<number, string> | null = null;
         const pendingWaitRewrites = new Map<number, string>();
         let currentVersion = "";
@@ -3304,6 +3307,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
             knownGuesses.add(n);
           }
           shownByVersion.set(v, existing);
+          idsByVersion.set(v, new Map(readLive(fragment).map((p) => [p.n, p.id])));
           acceptedWaitingShown = null;
           currentVersion = v;
           lastExternalChange = "none";
@@ -3335,7 +3339,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
           prevVersion: string,
           nextVersion: string,
           beforeTexts: readonly { n: number; text: string }[],
-          afterTexts: readonly { n: number; text: string }[],
+          afterTexts: readonly { n: number; text: string; id: string }[],
           wrote: string | undefined,
           outline: readonly string[] | undefined,
           wasNoRecord: boolean,
@@ -3376,6 +3380,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
             }
           }
           shownByVersion.set(nextVersion, nextShown);
+          idsByVersion.set(nextVersion, new Map(afterTexts.map((p) => [p.n, p.id])));
         };
 
         await doWholeRead();
@@ -3585,8 +3590,8 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
 
           const verifyLanding = (
             stepLabel: string,
-            before: readonly { n: number; text: string }[],
-            after: readonly { n: number; text: string }[],
+            before: readonly { n: number; text: string; id: string }[],
+            after: readonly { n: number; text: string; id: string }[],
             targetText: string | null,
             placed: string | undefined,
           ) => {
@@ -3594,11 +3599,19 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
             const afterTexts = after.map((p) => p.text);
             if (explicitTargetN !== null && targetText !== null) {
               const directIdx = before.findIndex((p) => p.n === explicitTargetN);
+              const shownId = idsByVersion.get(currentVersion)?.get(explicitTargetN);
+              const byId = before.findIndex((p) => p.id === shownId);
               const targetIdx =
-                acceptedWaitingShown !== null && before[directIdx]?.text !== targetText
-                  ? before.findIndex((p) => p.text === targetText)
-                  : directIdx;
-              if (targetIdx === -1 || before[targetIdx]?.text !== targetText) {
+                byId !== -1
+                  ? byId
+                  : acceptedWaitingShown !== null && before[directIdx]?.text !== targetText
+                    ? before.findIndex((p) => p.text === targetText)
+                    : directIdx;
+              // Adding after a paragraph needs only that paragraph, whatever its words now.
+              if (
+                targetIdx === -1 ||
+                (act !== "addAfter" && before[targetIdx]?.text !== targetText)
+              ) {
                 fail(
                   stepLabel,
                   `target ¶${explicitTargetN} text "${before[directIdx]?.text}" !== shown "${targetText}"`,
@@ -3618,7 +3631,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
                 }
               } else if (act === "addAfter") {
                 if (
-                  afterTexts[targetIdx] !== targetText ||
+                  after[targetIdx]?.id !== before[targetIdx]?.id ||
                   afterTexts[targetIdx + 1] !== addedFirstText
                 ) {
                   fail(
@@ -3654,7 +3667,12 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
                 }
               } else if (expectedBare.kind === "afterText") {
                 const landedIdx = afterTexts.indexOf(addedFirstText);
-                if (landedIdx <= 0 || afterTexts[landedIdx - 1] !== expectedBare.text) {
+                // Another writer may have changed the words of the paragraph it goes on after.
+                const anchorKept = beforeTexts.includes(expectedBare.text);
+                if (
+                  landedIdx <= 0 ||
+                  (anchorKept && afterTexts[landedIdx - 1] !== expectedBare.text)
+                ) {
                   fail(
                     stepLabel,
                     `bare ¶+ landed after "${afterTexts[landedIdx - 1] ?? "TOP"}" instead of "${expectedBare.text}"`,
@@ -3798,6 +3816,11 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
                   ...(toMatch?.[1] !== undefined && { to: `¶${toMatch[1]}` }),
                 });
                 recordReadResult(r);
+                // Beside other edits the paragraph to read is named as the Note is now (#4392).
+                if (fromMatch[1] === toMatch?.[1] && msg.includes("haven’t read")) {
+                  explicitTargetN = Number(fromMatch[1]);
+                  change = { ...change, paragraph: change.paragraph.replace(/\d+/, fromMatch[1]) };
+                }
               } else {
                 await doWholeRead();
               }

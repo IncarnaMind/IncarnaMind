@@ -62,6 +62,9 @@ export const messages = {
   "agents.propose.doneApplied": "修改已写入笔记。如果没有其他要求，用简短一句话回复，或无需多写。",
   "agents.propose.doneWaiting":
     "修改已在笔记中等待用户确认。如果没有其他要求，用简短一句话回复，或无需多写。",
+  "agents.propose.elsewhere.agent":
+    "你读取这篇笔记后，另一个 AI 修改了其他部分；如需用到，请重新读取。",
+  "agents.propose.elsewhere.user": "你读取这篇笔记后，用户修改了其他部分；如需用到，请重新读取。",
   "agents.propose.emptyTab":
     "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
   "agents.propose.figureHandle":

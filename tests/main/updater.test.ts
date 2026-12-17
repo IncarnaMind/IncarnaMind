@@ -2,9 +2,13 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { ScheduleClock } from "../../src/main/updateSchedule";
+import { CHECK_EVERY_MS, CHECK_SPREAD_MS } from "../../src/main/updateSchedule";
+import { fakeClock } from "../helpers/scheduleClock";
 
 const fixture = vi.hoisted(() => ({
   checkForUpdates: vi.fn(),
+  downloadUpdate: vi.fn(),
   quitAndInstall: vi.fn(),
   showMessageBox: vi.fn(),
   releaseSingleInstanceLock: vi.fn(),
@@ -65,7 +69,11 @@ beforeEach(async () => {
       () => fixture.quitAndInstall(),
       "0.1.0-test",
     ),
-    { checkForUpdates: fixture.checkForUpdates, quitAndInstall: fixture.quitAndInstall },
+    {
+      checkForUpdates: fixture.checkForUpdates,
+      downloadUpdate: fixture.downloadUpdate,
+      quitAndInstall: fixture.quitAndInstall,
+    },
   );
   vi.doMock("../../src/main/autoUpdater", () => ({
     autoUpdater: sdk,
@@ -84,16 +92,19 @@ beforeEach(async () => {
     fixture.autoInstallAtCheck = sdk.autoInstallOnAppQuit;
     fixture.quitListenersAtCheck = app.listenerCount("quit");
     fixture.checked.resolve();
-    const downloadPromise = fixture.wrapperDownload.then(async () => {
-      await sdk.completeFixtureDownload();
-      if (fixture.prepareNative) queueMicrotask(() => native.emit("update-downloaded"));
-    });
     return {
       isUpdateAvailable: true,
       updateInfo: { version: fixture.checkVersion },
-      downloadPromise,
+      downloadPromise: null,
     };
   });
+  fixture.downloadUpdate.mockImplementation(() =>
+    fixture.wrapperDownload.then(async () => {
+      await sdk.completeFixtureDownload();
+      if (fixture.prepareNative) queueMicrotask(() => native.emit("update-downloaded"));
+      return [];
+    }),
+  );
 });
 afterEach(async () => {
   const { app, autoUpdater: native } = await import("electron");
@@ -110,11 +121,13 @@ afterEach(async () => {
 async function start(
   options: {
     response?: number;
-    settles?: boolean;
-    privacy?: boolean;
+    settles?: boolean | Promise<boolean>;
+    /** Read at each look, so a test can switch automatic checks off part way. */
+    privacy?: boolean | (() => boolean);
     install?: () => void;
     prepare?: (version: string, reopens: boolean) => void;
     settings?: Promise<{ language: "en" | "zh-CN" }>;
+    clock?: ScheduleClock;
   } = {},
 ) {
   const asked = Promise.withResolvers<void>();
@@ -122,10 +135,13 @@ async function start(
   const settled = Promise.withResolvers<void>();
   const failure = Promise.withResolvers<void>();
   const order: string[] = [];
-  fixture.showMessageBox.mockImplementation(async () => {
-    order.push("ready");
+  let updates: { restart(version: string): Promise<void> } | null = null;
+  // The card shows as the dialog did; `response` 0 presses its Restart at once.
+  const offer = vi.fn((shown: { kind: "ready" | "download"; version: string } | null) => {
+    if (!shown) return;
+    order.push(shown.kind);
     asked.resolve();
-    return { response: options.response ?? 1, checkboxChecked: false };
+    if (shown.kind === "ready" && options.response === 0) void updates?.restart(shown.version);
   });
   fixture.quitAndInstall.mockImplementation(() => {
     order.push("install");
@@ -135,12 +151,15 @@ async function start(
   const updater = await import("../../src/main/updater");
   const core = {
     getSettings: vi.fn(async () => options.settings ?? { language: "en" as const }),
-    getPrivacySettings: vi.fn(async () => ({ automaticUpdateChecks: options.privacy ?? true })),
+    getPrivacySettings: vi.fn(async () => ({
+      automaticUpdateChecks:
+        typeof options.privacy === "function" ? options.privacy() : (options.privacy ?? true),
+    })),
   };
   const settleQuit = vi.fn(async () => {
     order.push("settle");
     settled.resolve();
-    return options.settles ?? true;
+    return await (options.settles ?? true);
   });
   const failed = vi.fn((_error: unknown, _language: string, _reopens: boolean) =>
     failure.resolve(),
@@ -150,8 +169,18 @@ async function start(
     order.push(`prepare:${reopens}`);
     options.prepare?.(version, reopens);
   });
-  updater.startAutoUpdates(core, settleQuit, failed, started, prepared);
+  updates = updater.startAutoUpdates(
+    core,
+    settleQuit,
+    failed,
+    started,
+    prepared,
+    offer,
+    options.clock && { clock: options.clock },
+  );
   return {
+    offer,
+    updates,
     updater,
     core,
     settleQuit,
@@ -269,7 +298,7 @@ test("pending native preparation offers no Restart, leaves quitting uncommitted 
   download.resolve();
   await download.promise;
   await checkpoint();
-  expect(fixture.showMessageBox).not.toHaveBeenCalled();
+  expect(run.offer).not.toHaveBeenCalled();
   expect(run.core.getSettings).toHaveBeenCalledOnce();
   expect(run.settleQuit).not.toHaveBeenCalled();
   expect(run.started).not.toHaveBeenCalled();
@@ -293,13 +322,8 @@ test("native preparation releases Ready before settling quitting and invoking th
   native.emit("update-downloaded");
   await run.installed;
   expect(run.order).toEqual(["ready", "settle", "prepare:true", "install"]);
-  expect(fixture.showMessageBox).toHaveBeenCalledWith(
-    null,
-    expect.objectContaining({
-      message: "IncarnaMind 0.1.0-test is ready to install",
-      buttons: ["Restart now", "Later"],
-    }),
-  );
+  expect(run.offer).toHaveBeenCalledExactlyOnceWith({ kind: "ready", version: "0.1.0-test" });
+  expect(fixture.showMessageBox).not.toHaveBeenCalled();
   expect(run.settleQuit).toHaveBeenCalledOnce();
   expect(native.listenerCount("update-downloaded")).toBe(0);
   expect(native.listenerCount("error")).toBe(0);
@@ -324,7 +348,7 @@ test("a native preparation error is reported in the background and leaves the or
   await background.promise;
   expect(warn).toHaveBeenCalledExactlyOnceWith("The update check failed:", error);
   expect(sdk.autoInstallOnAppQuit).toBe(true);
-  expect(fixture.showMessageBox).not.toHaveBeenCalled();
+  expect(run.offer).not.toHaveBeenCalled();
   expect(run.settleQuit).not.toHaveBeenCalled();
   expect(run.failed).not.toHaveBeenCalled();
   expect(run.started).not.toHaveBeenCalled();
@@ -343,13 +367,9 @@ test("an unsigned Mac offers its download without waiting for native preparation
   const run = await downloaded(1);
   const { autoUpdater: native } = await import("electron");
   const { autoUpdater: sdk } = await import("../../src/main/autoUpdater");
-  expect(fixture.showMessageBox).toHaveBeenCalledWith(
-    null,
-    expect.objectContaining({
-      message: "IncarnaMind 0.1.0-test is available",
-      buttons: ["Download", "Later"],
-    }),
-  );
+  expect(run.offer).toHaveBeenCalledExactlyOnceWith({ kind: "download", version: "0.1.0-test" });
+  expect(fixture.showMessageBox).not.toHaveBeenCalled();
+  expect(fixture.downloadUpdate).not.toHaveBeenCalled();
   expect(sdk.autoDownload).toBe(false);
   expect(sdk.autoInstallOnAppQuit).toBe(true);
   expect(native.listenerCount("update-downloaded")).toBe(0);
@@ -368,7 +388,7 @@ test("turning automatic checks off never waits for native preparation or starts 
   expect(fixture.checkForUpdates).not.toHaveBeenCalled();
   expect(native.listenerCount("update-downloaded")).toBe(0);
   expect(native.listenerCount("error")).toBe(0);
-  expect(fixture.showMessageBox).not.toHaveBeenCalled();
+  expect(run.offer).not.toHaveBeenCalled();
   expect(run.settleQuit).not.toHaveBeenCalled();
   expect(run.prepared).not.toHaveBeenCalled();
   expect(fixture.quitAndInstall).not.toHaveBeenCalled();
@@ -500,7 +520,7 @@ test("the update check stays off when the updater cannot strip its install ID", 
   await checkpoint();
   expect(fixture.checkForUpdates).not.toHaveBeenCalled();
   expect(run.started).not.toHaveBeenCalled();
-  expect(fixture.showMessageBox).not.toHaveBeenCalled();
+  expect(run.offer).not.toHaveBeenCalled();
 });
 
 test("Restart persists and displays the completed download’s target, not earlier check metadata", async () => {
@@ -508,8 +528,162 @@ test("Restart persists and displays the completed download’s target, not earli
   const run = await downloaded(0);
   await run.installed;
   expect(run.prepared).toHaveBeenCalledExactlyOnceWith("0.1.0-test", true);
-  expect(fixture.showMessageBox).toHaveBeenCalledWith(
-    null,
-    expect.objectContaining({ message: "IncarnaMind 0.1.0-test is ready to install" }),
-  );
+  expect(run.offer).toHaveBeenCalledWith({ kind: "ready", version: "0.1.0-test" });
+});
+
+test("a later check finding the version already downloaded downloads nothing again", async () => {
+  const time = fakeClock();
+  const run = await start({ response: 1, clock: time.clock });
+  await run.asked;
+  await checkpoint();
+  await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
+  await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
+  expect(fixture.checkForUpdates).toHaveBeenCalledTimes(3);
+  expect(fixture.downloadUpdate).toHaveBeenCalledOnce();
+  expect(run.offer).toHaveBeenCalledExactlyOnceWith({ kind: "ready", version: "0.1.0-test" });
+});
+
+test("a newer version found while one waits replaces it, and Restart installs the newer", async () => {
+  const time = fakeClock();
+  const run = await start({ response: 1, clock: time.clock });
+  await run.asked;
+  await checkpoint();
+  const { autoUpdater: sdk } = await import("../../src/main/autoUpdater");
+  fixture.checkVersion = "0.2.0-test";
+  fixture.downloadUpdate.mockImplementation(async () => {
+    sdk.emit("update-downloaded", {
+      version: "0.2.0-test",
+      releaseDate: "2026-12-17T00:00:00.000Z",
+      files: [],
+      path: "fixture.exe",
+      sha512: "",
+      downloadedFile: "fixture.exe",
+    });
+    return [];
+  });
+  await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
+  expect(run.offer.mock.calls).toEqual([
+    [{ kind: "ready", version: "0.1.0-test" }],
+    [null],
+    [{ kind: "ready", version: "0.2.0-test" }],
+  ]);
+  await run.updates?.restart("0.2.0-test");
+  await run.installed;
+  expect(run.prepared).toHaveBeenCalledExactlyOnceWith("0.2.0-test", true);
+});
+
+test("switching automatic checks off while the settings and the updater load sends no request", async () => {
+  const settings = Promise.withResolvers<{ language: "en" | "zh-CN" }>();
+  let on = true;
+  const run = await start({ privacy: () => on, settings: settings.promise });
+  await checkpoint();
+  on = false;
+  settings.resolve({ language: "en" });
+  await checkpoint();
+  await checkpoint();
+  expect(fixture.checkForUpdates).not.toHaveBeenCalled();
+  expect(run.offer).not.toHaveBeenCalled();
+});
+
+test("switching automatic checks off while the first request is out downloads nothing", async () => {
+  const answer = Promise.withResolvers<void>();
+  const asked = fixture.checkForUpdates.getMockImplementation();
+  fixture.checkForUpdates.mockImplementation(async () => {
+    await answer.promise;
+    return asked?.();
+  });
+  let on = true;
+  const run = await start({ privacy: () => on });
+  await vi.waitFor(() => expect(fixture.checkForUpdates).toHaveBeenCalledOnce());
+  on = false;
+  answer.resolve();
+  await checkpoint();
+  await checkpoint();
+  expect(fixture.downloadUpdate).not.toHaveBeenCalled();
+  expect(run.offer).not.toHaveBeenCalled();
+});
+
+test("two presses of Restart before the User answers quit once", async () => {
+  const answer = Promise.withResolvers<boolean>();
+  const run = await start({ response: 1, settles: answer.promise });
+  await run.asked;
+  const first = run.updates?.restart("0.1.0-test");
+  const second = run.updates?.restart("0.1.0-test");
+  answer.resolve(true);
+  await Promise.all([first, second]);
+  expect(run.settleQuit).toHaveBeenCalledOnce();
+  expect(fixture.quitAndInstall).toHaveBeenCalledOnce();
+});
+
+test("Restart works again after the User keeps the app open", async () => {
+  let answer = false;
+  const run = await start({ response: 1, settles: Promise.resolve().then(() => answer) });
+  await run.asked;
+  await run.updates?.restart("0.1.0-test");
+  expect(fixture.quitAndInstall).not.toHaveBeenCalled();
+  answer = true;
+  run.settleQuit.mockImplementation(async () => answer);
+  await run.updates?.restart("0.1.0-test");
+  expect(fixture.quitAndInstall).toHaveBeenCalledOnce();
+});
+
+test("a newer version found while Restart waits for the User's answer isn't downloaded, and the version on the card installs", async () => {
+  const time = fakeClock();
+  const answer = Promise.withResolvers<boolean>();
+  const run = await start({ response: 1, settles: answer.promise, clock: time.clock });
+  await run.asked;
+  await checkpoint();
+  const { autoUpdater: sdk } = await import("../../src/main/autoUpdater");
+  const found = Promise.withResolvers<void>();
+  fixture.checkForUpdates.mockImplementation(async () => {
+    await found.promise;
+    return {
+      isUpdateAvailable: true,
+      updateInfo: { version: "0.2.0-test" },
+      downloadPromise: null,
+    };
+  });
+  fixture.downloadUpdate.mockImplementation(async () => {
+    sdk.emit("update-downloaded", {
+      version: "0.2.0-test",
+      releaseDate: "2026-12-17T00:00:00.000Z",
+      files: [],
+      path: "fixture.exe",
+      sha512: "",
+      downloadedFile: "fixture.exe",
+    });
+    return [];
+  });
+  await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
+  const restarting = run.updates?.restart("0.1.0-test");
+  await run.settled;
+  // The check's answer comes back, and a download would finish, while the question is open.
+  found.resolve();
+  await checkpoint();
+  await checkpoint();
+  answer.resolve(true);
+  await restarting;
+  expect(fixture.downloadUpdate).toHaveBeenCalledOnce();
+  expect(run.offer.mock.calls).toEqual([[{ kind: "ready", version: "0.1.0-test" }]]);
+  expect(run.prepared).toHaveBeenCalledExactlyOnceWith("0.1.0-test", true);
+  expect(fixture.quitAndInstall).toHaveBeenCalledOnce();
+});
+
+test("after the User keeps the app open, the checks go on as before", async () => {
+  const time = fakeClock();
+  const run = await start({ response: 1, settles: false, clock: time.clock });
+  await run.asked;
+  await checkpoint();
+  await run.updates?.restart("0.1.0-test");
+  await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
+  expect(fixture.checkForUpdates).toHaveBeenCalledTimes(2);
+  expect(fixture.quitAndInstall).not.toHaveBeenCalled();
+});
+
+test("Restart pressed for a version that isn't the one ready restarts nothing", async () => {
+  const run = await start({ response: 1 });
+  await run.asked;
+  await run.updates?.restart("0.0.9-test");
+  expect(run.settleQuit).not.toHaveBeenCalled();
+  expect(fixture.quitAndInstall).not.toHaveBeenCalled();
 });
