@@ -247,17 +247,29 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         await expect(parts).toHaveCount(0);
       }
 
-      // Typing in the Note below a waiting change doesn't move its card.
+      // Typing in the Note below a waiting change doesn't move its card from its change.
       await propose("¶6", "Tide tables now come out every week.");
-      await editor.evaluate((board) =>
-        board.querySelector("[data-proposal-id]")?.scrollIntoView({ block: "center" }),
-      );
       const bar = window.getByTestId("change-bar");
-      if (!(await bar.isVisible())) {
-        const line = (await changeLines(window))[0];
-        if (line) await window.mouse.click(line.x + 4, line.y + line.height / 2);
-      }
-      await expect(bar).toBeVisible();
+      /** The change scrolled to the middle of the page, and its card shown. */
+      const showCard = async () => {
+        await editor.evaluate((board) => {
+          const first = [...board.querySelectorAll("[data-proposal-id]")].find(
+            (part) => part.getClientRects().length > 0,
+          );
+          const scroller = board.closest<HTMLElement>(".mind-scroller");
+          if (!first || !scroller) return;
+          const view = scroller.getBoundingClientRect();
+          const at = first.getBoundingClientRect();
+          scroller.scrollTop += at.top - (view.top + view.height / 3);
+        });
+        await window.waitForTimeout(300);
+        if (!(await bar.isVisible())) {
+          const line = (await changeLines(window))[0];
+          if (line) await window.mouse.click(line.x + 4, line.y + line.height / 2);
+        }
+        await expect(bar).toBeVisible();
+      };
+      await showCard();
       await pointAndClick(window, editor.getByText("Paragraph 9.", { exact: false }));
       await window.keyboard.press("End");
       const places = new Set<string>();
@@ -266,7 +278,8 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         await window.waitForTimeout(120);
         if (!(await bar.isVisible())) continue;
         const now = await boxOf(bar);
-        places.add(`${Math.round(now.x)},${Math.round(now.y)}`);
+        const from = Math.min(...(await changeLines(window)).map((line) => line.y));
+        places.add(`${Math.round(now.x)},${Math.round(now.y - from)}`);
       }
       console.log(`change-bar ${each.width} ${each.language} typing: ${[...places].join(" ")}`);
       expect
@@ -274,8 +287,7 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         .toBeLessThanOrEqual(1);
 
       // Typing in the Note's input, which grows under the card, doesn't flip it either.
-      const line = (await changeLines(window))[0];
-      if (line) await window.mouse.click(line.x + 4, line.y + line.height / 2);
+      await showCard();
       await pointAndClick(window, input);
       await input.fill("");
       const kinds: string[] = [];
@@ -294,12 +306,8 @@ test("a waiting change's card stays clear of its words and the Note's input", as
           `${each.width} ${each.language}: flips while typing in the input`,
         )
         .toEqual([]);
-      const reject = window.getByTestId("change-reject").first();
-      if (!(await reject.isVisible())) {
-        const line = (await changeLines(window))[0];
-        if (line) await window.mouse.click(line.x + 4, line.y + line.height / 2);
-      }
-      await pointAndClick(window, reject);
+      await showCard();
+      await pointAndClick(window, window.getByTestId("change-reject").first());
       await expect(editor.locator("[data-proposal-id]")).toHaveCount(0);
     }
   } finally {
