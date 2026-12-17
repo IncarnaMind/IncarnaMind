@@ -43,6 +43,7 @@ import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/s
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
+import { workbookCellLines } from "../../../shared/workbookCell";
 import {
   labelsItsRow,
   onlyLabelsItsRow,
@@ -82,6 +83,7 @@ import {
 } from "./figureOccurrences";
 import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
 import type { WorkbookCells } from "./verifyTables";
+import { cellAround, cellTree } from "./workbookCellTree";
 
 const BREAK = "hardBreak";
 
@@ -413,7 +415,7 @@ const citationsIn = (element: Y.XmlElement, from: number, to: number) =>
   citationNodesIn(element, from, to).map(citationAttributesOf);
 
 const isTableCellParagraph = (element: Y.XmlElement): boolean =>
-  element.parent instanceof Y.XmlElement && element.parent.nodeName === "tableCell";
+  cellAround(element)?.nodeName === "tableCell";
 
 function perCellWorkbookReader(doc: Y.Doc | null): () => boolean {
   let cached: boolean | undefined;
@@ -801,7 +803,7 @@ function completeParts(raw: unknown, check: ClaimCheckAttributes): boolean {
   return parts == null || readClaimParts(parts, check.text, check.state) !== null;
 }
 
-/** A table cell's first paragraph: the cell's words as a workbook's check reads them. */
+/** A table cell's first paragraph: the one a workbook's record knows the cell by. */
 export const paragraphOf = (cell: unknown): Y.XmlElement | null => {
   const paragraph = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
   return paragraph instanceof Y.XmlElement ? paragraph : null;
@@ -837,12 +839,9 @@ export function rowCellsOf(
     const isFormula = isIn(each, workbook?.formulas);
     const isTyped = isIn(each, workbook?.typed);
     const left = workbook?.typed === null && isFormula;
-    const paragraph = left ? null : paragraphOf(each);
-    return {
-      text: paragraph ? wordsOf(paragraph).trim() : "",
-      isFormula,
-      isTyped,
-    };
+    const lines =
+      left || !(each instanceof Y.XmlElement) ? null : workbookCellLines(each, cellTree);
+    return { text: lines?.text ?? "", head: lines?.head, isFormula, isTyped };
   });
   if (kept) {
     rows ??= new WeakMap();

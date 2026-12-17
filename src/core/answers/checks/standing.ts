@@ -13,6 +13,7 @@ import {
   type NoteFooting,
 } from "../../../shared/claimChecks";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
+import { workbookCellLines } from "../../../shared/workbookCell";
 import {
   importedSheetPages,
   liveWorkbookSheets,
@@ -22,7 +23,6 @@ import {
   type WorkbookRowInput,
   type WorkbookTableInput,
   workbookCellRowNumber,
-  workbookCellSpans,
   workbookFramingSheets,
   workbookItemKey,
   workbookReadBy,
@@ -59,6 +59,7 @@ import {
 } from "./sentences";
 import { cachedPerVerification } from "./standingCache";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
+import { cellBlockIdOf, cellTree } from "./workbookCellTree";
 
 // A total's footing is worked out, never a model's check of it: what a run sends reads each total's
 // own check alone, so one that couldn't be made is sent whether a cell out in another check holds
@@ -107,10 +108,11 @@ export const workbookTablesFromBlocks = cachedPerVerification(
         return firstCell instanceof Y.XmlElement && firstCell.nodeName === "tableHeader";
       });
       const headings = headerRowEl
-        ? headerRowEl.toArray().map((cell) => {
-            const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
-            return para instanceof Y.XmlElement ? wordsOf(para).trim() : "";
-          })
+        ? headerRowEl
+            .toArray()
+            .map((cell) =>
+              cell instanceof Y.XmlElement ? workbookCellLines(cell, cellTree).text : "",
+            )
         : [];
       const rows: WorkbookRowInput[] = [];
       for (const rowEl of rowEls) {
@@ -121,9 +123,8 @@ export const workbookTablesFromBlocks = cachedPerVerification(
         const cells: WorkbookCellInput[] = [];
         for (const cellEl of rowEl.toArray()) {
           if (cellEl instanceof Y.XmlElement && cellEl.nodeName === "tableHeader") isHeader = true;
-          const para = cellEl instanceof Y.XmlElement ? cellEl.toArray()[0] : null;
-          const rawId = para instanceof Y.XmlElement ? para.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-          const blockId = typeof rawId === "string" ? rawId : "";
+          const lines = cellEl instanceof Y.XmlElement ? workbookCellLines(cellEl, cellTree) : null;
+          const blockId = lines?.blockId ?? "";
           if (blockId !== "") {
             if (sheetPage === null) {
               const page = verification.pages[blockId];
@@ -134,28 +135,17 @@ export const workbookTablesFromBlocks = cachedPerVerification(
               if (ref) excelRow = workbookCellRowNumber(ref);
             }
           }
-          const rawText = para instanceof Y.XmlElement ? wordsOf(para) : "";
-          const text = rawText.trim();
           const isFormula = blockId !== "" && workbook?.formulas.has(blockId) === true;
           const isTyped = blockId !== "" && workbook?.typed?.has(blockId) === true;
           const cellRef = blockId !== "" ? cellsMap?.[blockId] : undefined;
-          const sentences: { blockId: string; occurrence: number; text: string }[] = [];
-          if (!isHeader && blockId !== "") {
-            const occurrences = new Map<string, number>();
-            for (const span of workbookCellSpans(rawText)) {
-              const sentenceText = rawText.slice(span.from, span.to);
-              const occurrence = occurrences.get(sentenceText) ?? 0;
-              occurrences.set(sentenceText, occurrence + 1);
-              sentences.push({ blockId, occurrence, text: sentenceText });
-            }
-          }
           cells.push({
             blockId,
-            text,
+            text: lines?.text ?? "",
+            ...(lines?.head !== undefined && { head: lines.head }),
             isFormula,
             isTyped,
             ...(cellRef && { cellRef }),
-            sentences,
+            sentences: !isHeader && lines && blockId !== "" ? lines.sentences() : [],
           });
         }
         rows.push({ excelRow, sheetPage, isHeader, cells });
@@ -471,8 +461,10 @@ export function fileCheckLines(
   const doc = blocks.doc;
   if (!doc) return [];
   const workbook = workbookCellsOf(verification);
+  const perCell = isPerCellWorkbook(verification);
   return (sentences ?? everySentence(blocks, { headings: true })).flatMap((sentence) => {
-    if (!isVerifiedBlock(doc, verification, sentence.blockId)) return [];
+    const knownBy = perCell ? cellBlockIdOf(sentence.element) : sentence.blockId;
+    if (!isVerifiedBlock(doc, verification, knownBy)) return [];
     const row = tableClaim(sentence, workbook, tableCache);
     if (row === "not-a-claim") return [];
     const said = row ? row.claim : claimTextOf(sentence);

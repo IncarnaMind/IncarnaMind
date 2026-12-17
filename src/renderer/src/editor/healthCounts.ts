@@ -75,7 +75,7 @@ import {
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { skippedOn } from "./referenceBlocks";
-import { cellWords, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
+import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
 
@@ -439,7 +439,7 @@ function eachSentence(
   ): void => {
     const descend = () => {
       const nextTable = table || node.type.name === "table";
-      const nextCellPos = node.type.name === "tableCell" ? pos : null;
+      const nextCellPos = node.type.name === "tableCell" ? pos : cellPos;
       node.forEach((child, offset) => {
         walk(child, pos + 1 + offset, blockId, nextTable, nextCellPos);
       });
@@ -461,8 +461,7 @@ function eachSentence(
         tableHeadings = [];
         if (firstRow?.firstChild?.type.name === "tableHeader") {
           firstRow.forEach((headerCell) => {
-            const para = headerCell.firstChild;
-            tableHeadings.push(para ? cellWords(para) : "");
+            tableHeadings.push(cellText(headerCell));
           });
         }
         descend();
@@ -512,8 +511,9 @@ function eachSentence(
             for (const c of cells.slice(anchorIndex + 1)) skippedCells.add(c.from);
           }
         }
-        const rowCells: WorkbookRowCell[] = cells.map(({ text, isFormula, isTyped }) => ({
+        const rowCells: WorkbookRowCell[] = cells.map(({ text, head, isFormula, isTyped }) => ({
           text,
+          head,
           isFormula,
           isTyped,
         }));

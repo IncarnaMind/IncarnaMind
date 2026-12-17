@@ -135,6 +135,7 @@ import {
 } from "./standing";
 import type { MindCheckScope } from "./verify";
 import { createTableCache, type TableCache, workbookCellHeadings } from "./verifyTables";
+import { cellAround } from "./workbookCellTree";
 
 export type JudgedVerdict =
   | "supported"
@@ -860,9 +861,8 @@ function linesOf(
       // Once the check has sorted the file, a line it found no claim in is no check's.
       .filter((line) => claims === null || matchesClaim(line, claims))
       .map((line) => {
-        const parent = line.element.parent;
         const inWorkbookCell =
-          perCellWorkbook && parent instanceof Y.XmlElement && parent.nodeName === "tableCell";
+          perCellWorkbook && cellAround(line.element)?.nodeName === "tableCell";
         return {
           ...line,
           key: sentenceKey(line.said),
