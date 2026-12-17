@@ -90,7 +90,9 @@ export function inspectNoteVersion(input: {
   if (!then) return { ok: false, reason: "conflict", kept, then, settled };
   const moved = note.version !== version && then.settled !== settled.version;
   // Built before its own later write, a call may be a retry that already landed: it stays refused.
-  if (moved && kept?.told.slice(kept.told.indexOf(then) + 1).some((each) => each.act !== "read")) {
+  const since = kept?.told.slice(kept.told.indexOf(then) + 1) ?? [];
+  const wroteSince = since.some((each) => each.act !== "read" || each.settled === kept?.wrote);
+  if (moved && then.settled !== kept?.wrote && wroteSince) {
     return { ok: false, reason: "conflict", kept, then, settled };
   }
   // A write lands beside the User's edits: what it names is checked Block by Block (#4392).
