@@ -41,7 +41,7 @@
   }
 
   .version-popover {
-    width: min(352px, calc(100vw - 24px));
+    width: min(376px, calc(100vw - 24px));
     max-height: min(460px, calc(100vh - 88px));
     display: flex;
     flex-direction: column;

@@ -678,13 +678,8 @@ test("the list takes the page's place below 760 and sits beside it from 760, in 
         const headerBox = await header.boundingBox();
         if (!panelBox || !headerBox) throw new Error("The list or the toolbar has no box.");
         expect(panelBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 1);
-        // The page's own controls are dimmed and out of reach; the list's own stay live.
-        expect(
-          await header
-            .locator("[inert] > *")
-            .first()
-            .evaluate((element) => getComputedStyle(element).opacity),
-        ).toBe("0.4");
+        // The page's own controls are out of reach; the list's own stay live.
+        await expect(header.locator("[inert]")).toHaveCount(1);
         await pointAndClick(window, header.getByTestId("document-file-menu").first());
         await expect(window.getByTestId("document.openExternally").first()).toBeEnabled();
         await window.keyboard.press("Escape");

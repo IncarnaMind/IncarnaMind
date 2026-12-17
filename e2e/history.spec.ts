@@ -532,7 +532,7 @@ for (const language of ["en", "zh-CN"] as const) {
           const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
           const id = (await bridge.listMinds())[0]?.id ?? "";
           const checkpoint = await bridge.saveCheckpoint(id, "idle");
-          return { id, checkpoint: checkpoint.id, createdAt: checkpoint.createdAt };
+          return { id, checkpoint: checkpoint.id };
         });
         await editor.click();
         await window.keyboard.press("Enter");
@@ -541,20 +541,19 @@ for (const language of ["en", "zh-CN"] as const) {
           const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
           await bridge.saveCheckpoint(id, "idle");
         }, first.id);
-        let sourceAt = first.createdAt;
-        if (differentDay) {
-          const yesterday = new Date();
-          yesterday.setDate(yesterday.getDate() - 1);
-          sourceAt = yesterday.toISOString();
-          const db = openDatabase(join(dataDir, "incarnamind.db"));
-          try {
-            db.run("UPDATE mind_checkpoints SET created_at = ? WHERE id = ?", [
-              sourceAt,
-              first.checkpoint,
-            ]);
-          } finally {
-            db.close();
-          }
+        // Among the widest times a day has, whenever the spec runs: 12:48 am.
+        const source = new Date();
+        if (differentDay) source.setDate(source.getDate() - 1);
+        source.setHours(0, 48, 0, 0);
+        const sourceAt = source.toISOString();
+        const sourceDb = openDatabase(join(dataDir, "incarnamind.db"));
+        try {
+          sourceDb.run("UPDATE mind_checkpoints SET created_at = ? WHERE id = ?", [
+            sourceAt,
+            first.checkpoint,
+          ]);
+        } finally {
+          sourceDb.close();
         }
         await editor.click();
         await window.keyboard.press("Enter");
