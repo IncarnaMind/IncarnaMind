@@ -56,4 +56,3 @@ export function serializeCodexProviderConfig(userProvider: CodexUserProvider): s
   }
   return `${lines.join("\n")}\n`;
 }
-
