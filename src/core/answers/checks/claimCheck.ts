@@ -24,12 +24,9 @@ import { isClaim } from "../../../shared/sentences";
 import type { AnalysisRuntime } from "../../adapters";
 import type { AnalysisToolOptions } from "../../analysis/tool";
 import type {
-  AnswerAnalysis,
   CheckFigure,
-  CheckWorking,
   Citation,
   CitationLocation,
-  ClaimCheckFailure,
   ClaimCheckResult,
   ClaimCorrection,
   DataKind,
@@ -51,6 +48,7 @@ import type { RecordCitePlace } from "../../recordCites/referents";
 import type { AnswerDocuments, matchingOf } from "../citations";
 import type { AnswerEngine, DocumentLanguage } from "../engine";
 import type { TurnCheck } from "../turnChecks";
+import { endedAs, rowsOf, workingOf } from "./analysisWorking";
 import { createCheckResults, uniqueCitations } from "./checkResults";
 import {
   citedOutsideScope,
@@ -60,7 +58,6 @@ import {
   setUpRun,
   withoutDocumentLeftOut,
 } from "./checkSetup";
-import { cantCheckOf, fallbackOf, notCheckedFallback } from "./evidenceFallback";
 import { explainedIn } from "./explanations";
 import {
   checkInstructions,
@@ -69,7 +66,7 @@ import {
   readsAsRefusal,
   readVerdict,
 } from "./prompt";
-import { keepScanQuotes, withScanQuotes } from "./scanQuotes";
+import { keepScanQuotes, withUncheckedQuotes } from "./scanQuotes";
 import type { BatchCall } from "./sentenceBatch";
 
 export interface ClaimCheckDependencies {
@@ -169,29 +166,6 @@ export interface ClaimCheckRequest {
   about?: ReadonlyMap<string, number>;
   signal: AbortSignal;
 }
-
-/** The rows of each sheet or CSV file an Analysis read. */
-export const rowsOf = (run: AnswerAnalysis) =>
-  run.inputs.flatMap((input) => (input.kind === "range" ? [input] : []));
-
-/** Why a sentence whose working didn't finish isn't checked. */
-export const endedAs = ({ end }: AnswerAnalysis): ClaimCheckFailure =>
-  end.kind === "timed-out"
-    ? "rows-run-timed-out"
-    : end.kind === "unavailable"
-      ? "rows-unavailable"
-      : "rows-run-failed";
-
-/** The most of a working's code, in characters, that a check keeps for its card. */
-const CODE_KEPT = 4_000;
-
-/** What a check keeps of the Analysis its verdict rests on. */
-export const workingOf = (run: AnswerAnalysis): CheckWorking => ({
-  title: run.title,
-  code: run.code.slice(0, CODE_KEPT),
-  rows: rowsOf(run).map(({ citation, range, rows }) => ({ citation, range, count: rows })),
-  ranAt: run.ranAt,
-});
 
 /**
  * Where `line` stands in `units`, from only the Units it covers: a page range never spans the whole
@@ -496,16 +470,6 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   const quotes =
     named.length > 0 ? named : found(Array.from({ length: MARKERS_READ }, (_, at) => at + 1));
   const [quoted] = quotes;
-  // The quotes it gave that the Citation check couldn't check: a scan's unsure word, a page with
-  // no text (#4346).
-  const unchecked = cantCheckOf(
-    uniqueCitations(
-      (read.evidence?.length ? read.evidence : fallbackMarkers).flatMap((marker) => {
-        const citation = session.finalCitation(marker);
-        return citation?.check === "cant-check" ? [citation] : [];
-      }),
-    ),
-  );
   const recordedQuotes = () =>
     found(Array.from({ length: MARKERS_READ }, (_, at) => at + 1)).map((each) => each.quote);
   // A verdict with no quote of its own rests on the working, where the model worked the figure
@@ -541,10 +505,6 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   const working = worked && { ...workingOf(worked), ...(lists && { library: lists.read }) };
   const readDocs = readDocumentIds();
   const readBeyond = readDocs.length > 0 ? { readBeyondEvidence: readDocs } : {};
-  const lineOfWorking =
-    read.working && workingAddsUp(read.working, recordedQuotes()) !== false
-      ? read.working
-      : undefined;
   /** The verdict as it reads on `quotes`: those the Citation check found, or those it gives. */
   const judgedOn = (quotes: readonly Citation[]): Judged => {
     const [quoted, ...more] = quotes;
@@ -630,32 +590,21 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       calculation: null,
       ...(working && { working }),
       // A line of working shows only where its arithmetic adds up over the quotes' numbers (#3393).
-      ...(lineOfWorking && { workedOut: lineOfWorking }),
+      ...(read.working &&
+        workingAddsUp(read.working, recordedQuotes()) !== false && { workedOut: read.working }),
       ...court.citedCase(evidence ?? null),
       ...facts(),
       ...readBeyond,
       ...(more.length > 0 && { more }),
     };
   };
-  const onFound = judgedOn(quotes);
-  const unsure = unchecked?.unsureQuotes ?? [];
-  const word = read.verdict === "unsupported" ? read.word : read.verdict;
-  const fallback =
-    onFound.verdict === "not-checked" && onFound.reason === "no-evidence" && word
-      ? fallbackOf(
-          word,
-          unchecked,
-          [],
-          () => true,
-          () => false,
-        )
-      : undefined;
-  const result = withScanQuotes(fallback ? notCheckedFallback(fallback) : onFound, {
+  const result = withUncheckedQuotes(judgedOn, {
     sentence: request.claim,
-    asGiven: unsure.length > 0 && quotes.length === 0 ? judgedOn(unsure) : onFound,
+    verdict: read.verdict === "unsupported" ? read.word : read.verdict,
     found: quotes,
-    unsure,
-    ...(lineOfWorking && { workedOut: lineOfWorking }),
+    given: (read.evidence?.length ? read.evidence : fallbackMarkers).flatMap(
+      (marker) => session.finalCitation(marker) ?? [],
+    ),
   });
   return leftOut ? withoutDocumentLeftOut(result, leftOut.name, leftOut.id) : result;
 

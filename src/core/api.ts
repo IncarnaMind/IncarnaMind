@@ -12,6 +12,7 @@ import type { NoteActionLibrary, NoteStep } from "./agents/noteStep";
 import type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
+import type { ClaimChange, ClaimCorrection, GivenVerdict } from "./answers/checks/verdictWords";
 import type {
   ClaimPartJudgmentKey,
   FigureScheduleModel,
@@ -56,6 +57,12 @@ import type { VersionsApi, VersionTarget } from "./versions/types";
 export type { AgentSettings } from "./agents/agentSettingsTypes";
 export type * from "./agents/noteAskOptions";
 export type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
+export type {
+  ClaimChange,
+  ClaimCorrection,
+  ClaimCorrectionChoice,
+  GivenVerdict,
+} from "./answers/checks/verdictWords";
 export type * from "./versions/types";
 
 import type { Localized } from "./providers/catalog/types";
@@ -8255,24 +8262,6 @@ export interface ClaimCalculation {
   agrees: boolean;
 }
 
-/** One Document's wording that can replace the contradicted part of a sentence. */
-export interface ClaimCorrectionChoice {
-  wording: string;
-  evidence: CitationAttributes;
-}
-
-/** A confirmed contradiction's exact old substring and the Document wording choices for it. */
-export interface ClaimCorrection {
-  from: string;
-  choices: ClaimCorrectionChoice[];
-}
-
-/** Words of a checked sentence and what to write in their place. */
-export interface ClaimChange {
-  replace: string;
-  with: string;
-}
-
 /** UTF-16 offsets into the checked sentence; end is exclusive. */
 export interface ClaimPartSpan {
   start: number;
@@ -8459,23 +8448,6 @@ export interface RecordCiteResult {
 }
 
 /** What one claim check found: the claim-check function's result (`checkClaim`). */
-/**
- * The verdict a Check gave on a quote its scan was unsure of a word of (#4346), kept on the Not
- * checked mark it stays until the User says the quote matches the page (`pageChecked` on each of
- * those quotes). `found`: the quotes it gave that the Citation check found, beside them.
- */
-export interface GivenVerdict {
-  verdict: ClaimVerdict;
-  says: string | null;
-  unsupported: UnsupportedReason | null;
-  calculation: ClaimCalculation | null;
-  /** The words the Check gave in place of the sentence's, for a verdict that needs a look. */
-  change?: ClaimChange;
-  /** A contradiction's wording from the Document, offered in place of the sentence's. */
-  correction?: ClaimCorrection;
-  found: CitationAttributes[];
-}
-
 export type ClaimJudgment =
   | {
       verdict: ClaimVerdict;

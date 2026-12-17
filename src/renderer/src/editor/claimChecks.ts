@@ -28,6 +28,7 @@ import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures"
 import { chartCheckText, chartPoints, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
 import { asCitedNow } from "../../../shared/citedNow";
+import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import {
   analysisFigureShown,
   type ClaimCheckNow,
@@ -725,7 +726,7 @@ function shownClaim(
   if (shown.state === "kept") return "kept";
   return {
     shown,
-    reads: asCitedNow(span.check, citations, span.sentence.text),
+    reads: asCitedNow(withPageConfirmed(span.check), citations, span.sentence.text),
     citations,
     ...(holdsWithItsText !== null && {
       holdsWithItsText:

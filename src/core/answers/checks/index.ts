@@ -140,6 +140,7 @@ import {
 import { recordUnreadForBlocks as recordUnread } from "./recordOutsideMeta";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
 import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
+import { markWithScanQuotes } from "./scanQuotes";
 import type { BatchCall } from "./sentenceBatch";
 import {
   markedSentences as allMarks,
@@ -566,32 +567,6 @@ function withResult(
   sourceText = check.text,
   priorParts: readonly ClaimCheckPart[] = check.parts ?? [],
 ): ClaimCheckAttributes {
-  const {
-    given: _given,
-    scanQuotes: _scanQuotes,
-    ...mark
-  } = resultMark(check, result, at, sourceText, priorParts);
-  // A mark's parts don't carry them: the verdict a scan's unsure quote holds back, and those quotes.
-  const given =
-    result.verdict === "not-checked" &&
-    result.reason === "unsure-word" &&
-    mark.state === "not-checked"
-      ? result.given
-      : undefined;
-  return {
-    ...mark,
-    ...(given && { given }),
-    ...(result.scanQuotes?.length && { scanQuotes: result.scanQuotes }),
-  };
-}
-
-function resultMark(
-  check: ClaimCheckAttributes,
-  result: ClaimCheckResult,
-  at: string,
-  sourceText: string,
-  priorParts: readonly ClaimCheckPart[],
-): ClaimCheckAttributes {
   // Every result is its sentence's one part, a run's own too (a limit, a stop, a time limit): a
   // mark's state is read from its parts, so one left from an earlier check would show that check's.
   if (!result.parts && sourceText.length > 0)
@@ -838,12 +813,9 @@ export function createChecks(given: ChecksOptions) {
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
-    return withResult(
-      carried ? judgedAs(check, carried) : check,
+    return markWithScanQuotes(
+      withResult(carried ? judgedAs(check, carried) : check, result, at, sourceText, priorParts),
       result,
-      at,
-      sourceText,
-      priorParts,
     );
   }
   /** The requests running, by id: how to stop each, and its Mind. */

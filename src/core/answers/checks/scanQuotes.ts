@@ -3,14 +3,20 @@
  * and the built-in one alike.
  */
 import { verdictBackedBy } from "../../../shared/scanBacked";
+import { keepScanFields } from "../../../shared/scanConfirmed";
 import { unsureStretches, unsureWordsDetail } from "../../../shared/unsureWords";
 import type {
   CheckedVersion,
   Citation,
   ClaimChange,
+  ClaimCheckAttributes,
+  ClaimCheckBasis,
   ClaimCheckResult,
   GivenVerdict,
 } from "../../api";
+import { uniqueCitations } from "./checkResults";
+import { cantCheckOf, fallbackOf, notCheckedFallback } from "./evidenceFallback";
+import type { JudgedVerdict } from "./judgedOutside";
 
 export interface ScanQuotesInput {
   /** The sentence as checked. */
@@ -95,4 +101,57 @@ export function keepScanQuotes(
   const given =
     result.verdict === "not-checked" && whole.reason === "unsure-word" ? result.given : undefined;
   return { ...whole, ...beside, ...(given && { given }) };
+}
+
+/** `mark` with what `result` keeps of its scan's unsure quotes: a mark's parts carry neither. */
+export function markWithScanQuotes(
+  mark: ClaimCheckAttributes,
+  result: ClaimCheckResult,
+): ClaimCheckAttributes {
+  const { given: _given, scanQuotes: _beside, ...rest } = mark;
+  return { ...rest, ...keepScanFields(rest, scanFieldsOf(result)) };
+}
+
+/** What `result` keeps of its scan's unsure quotes (#4346), for its mark. */
+const scanFieldsOf = (result: ClaimCheckResult): Pick<ClaimCheckBasis, "given" | "scanQuotes"> => ({
+  ...(result.verdict === "not-checked" && result.given && { given: result.given }),
+  ...(result.scanQuotes?.length && { scanQuotes: result.scanQuotes }),
+});
+
+/**
+ * The built-in Check's result with the quotes it gave that the Citation check couldn't check: a
+ * verdict with none found takes their reason, and one on a scan's unsure quote is held back as the
+ * User's own AI's is (`withScanQuotes`). `judgedOn` reads the verdict on the quotes it is given.
+ */
+export function withUncheckedQuotes(
+  judgedOn: (quotes: readonly Citation[]) => ClaimCheckResult,
+  input: {
+    sentence: string;
+    /** The verdict in the words of `report_check`; none for an Unsupported that named no reason. */
+    verdict: JudgedVerdict | undefined;
+    found: readonly Citation[];
+    /** Every quote it gave, as the Citation check left it. */
+    given: readonly Citation[];
+  },
+): ClaimCheckResult {
+  const onFound = judgedOn(input.found);
+  const unchecked = cantCheckOf(uniqueCitations(input.given));
+  const unsure = unchecked?.unsureQuotes ?? [];
+  const fallback =
+    onFound.verdict === "not-checked" && onFound.reason === "no-evidence" && input.verdict
+      ? fallbackOf(
+          input.verdict,
+          unchecked,
+          [],
+          () => true,
+          () => false,
+        )
+      : undefined;
+  return withScanQuotes(fallback ? notCheckedFallback(fallback) : onFound, {
+    sentence: input.sentence,
+    asGiven: unsure.length > 0 && input.found.length === 0 ? judgedOn(unsure) : onFound,
+    found: input.found,
+    unsure,
+    ...(onFound.verdict !== "not-checked" && onFound.workedOut && { workedOut: onFound.workedOut }),
+  });
 }

@@ -243,12 +243,8 @@ export function withShownName<T extends Named>(
  * word of it may have been misread. It stands only for the check it was given for: a later check
  * that isn't that one isn't found by it.
  */
-export const pageConfirmed = (
-  attributes: Pick<Partial<CitationAttributes>, "pageChecked" | "check" | "checkReason">,
-): boolean =>
-  attributes.pageChecked === true &&
-  attributes.check === "cant-check" &&
-  attributes.checkReason === "unsure-word";
+export const pageConfirmed = (cited: Partial<CitationAttributes>): boolean =>
+  cited.pageChecked === true && cited.check === "cant-check" && cited.checkReason === "unsure-word";
 
 /**
  * The badge state of a Citation, given the User's live Documents (null while

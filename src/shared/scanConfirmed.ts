@@ -3,10 +3,69 @@ import type {
   ClaimCheckAttributes,
   ClaimCheckBasis,
   ClaimCheckResult,
+  GivenVerdict,
 } from "../core/api";
 import { pageConfirmed } from "./citations";
-import { partWithResult, planOf } from "./claimParts";
+import { readClaimChange } from "./claimChange";
+import {
+  partWithResult,
+  planOf,
+  readClaimCalculation,
+  readClaimCorrection,
+  readUnsupportedReason,
+} from "./claimParts";
+import { isRecord } from "./record";
 import { verdictBackedBy } from "./scanBacked";
+
+type ScanFields = Pick<ClaimCheckBasis, "given" | "scanQuotes">;
+
+const citationList = (value: unknown): CitationAttributes[] =>
+  Array.isArray(value)
+    ? value.filter(
+        (item): item is CitationAttributes => isRecord(item) && typeof item.documentId === "string",
+      )
+    : [];
+
+/** The verdict a Check gave on a quote its scan was unsure of (#4346); null when it isn't one. */
+function readGivenVerdict(value: unknown): GivenVerdict | null {
+  if (!isRecord(value)) return null;
+  const verdict = (["supported", "unsupported", "contradicted"] as const).find(
+    (each) => each === value.verdict,
+  );
+  if (!verdict) return null;
+  const change = readClaimChange(value.change);
+  const correction = verdict === "contradicted" ? readClaimCorrection(value.correction) : null;
+  return {
+    verdict,
+    says: typeof value.says === "string" ? value.says : null,
+    unsupported: readUnsupportedReason(value.unsupported),
+    calculation: readClaimCalculation(value.calculation),
+    ...(change && { change }),
+    ...(correction && { correction }),
+    found: citationList(value.found),
+  };
+}
+
+/** What a mark stores of its scan's unsure quotes (#4346), read safely. */
+export function readScanFields(value: Record<string, unknown>): ScanFields {
+  const given = readGivenVerdict(value.given);
+  const scanQuotes = citationList(value.scanQuotes);
+  return { ...(given && { given }), ...(scanQuotes.length > 0 && { scanQuotes }) };
+}
+
+/**
+ * Of `fields`, those a check as it reads now keeps: the verdict held back only while it is Not
+ * checked for the word, the quotes beside it once it has a result. A mark's parts carry neither.
+ */
+export function keepScanFields(
+  check: { state: unknown; reason?: unknown },
+  { given, scanQuotes }: ScanFields,
+): ScanFields {
+  return {
+    ...(given && check.state === "not-checked" && check.reason === "unsure-word" && { given }),
+    ...(scanQuotes && check.state !== "checking" && { scanQuotes }),
+  };
+}
 
 const samePlace = (a: CitationAttributes, b: CitationAttributes): boolean =>
   a.documentId === b.documentId &&

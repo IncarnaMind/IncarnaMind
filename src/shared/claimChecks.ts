@@ -19,7 +19,6 @@ import {
   claimCheckActions,
   type FigureCheckAttributes,
   type FigureFootingNow,
-  type GivenVerdict,
   type JudgedWith,
   type JudgedWithKind,
   type RecordCiteResult,
@@ -58,7 +57,7 @@ import {
   readLibraryVersion,
 } from "./libraryFacts";
 import { parseLocation } from "./locations";
-import { withPageConfirmed } from "./scanConfirmed";
+import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
 import { comparableCheckSentence, comparableSentence, isClaim } from "./sentences";
 
@@ -248,33 +247,6 @@ export const sameJudgedWith = (
     !!b &&
     (Object.keys({ ...a, ...b }) as JudgedWithKind[]).every((kind) => a[kind] === b[kind]));
 
-const citationList = (value: unknown): CitationAttributes[] =>
-  Array.isArray(value)
-    ? value.filter(
-        (item): item is CitationAttributes => isRecord(item) && typeof item.documentId === "string",
-      )
-    : [];
-
-/** The verdict a Check gave on a quote its scan was unsure of (#4346); null when it isn't one. */
-function readGivenVerdict(value: unknown): GivenVerdict | null {
-  if (!isRecord(value)) return null;
-  const verdict = (["supported", "unsupported", "contradicted"] as const).find(
-    (each) => each === value.verdict,
-  );
-  if (!verdict) return null;
-  const change = readClaimChange(value.change);
-  const correction = verdict === "contradicted" ? readClaimCorrection(value.correction) : null;
-  return {
-    verdict,
-    says: text(value.says),
-    unsupported: readUnsupportedReason(value.unsupported),
-    calculation: readClaimCalculation(value.calculation),
-    ...(change && { change }),
-    ...(correction && { correction }),
-    found: citationList(value.found),
-  };
-}
-
 /** A check's attributes as a mark holds them, or null when they aren't one's. Unknown values read safely. */
 function readCheckBasis(value: unknown): ClaimCheckBasis | null {
   if (!isRecord(value)) return null;
@@ -295,8 +267,6 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
         (item): item is CitationAttributes => isRecord(item) && typeof item.documentId === "string",
       )
     : [];
-  const scanQuotes = citationList(value.scanQuotes);
-  const given = readGivenVerdict(value.given);
   const judgedWith = readJudgedWith(value.judgedWith);
   const judgedRows = text(value.judgedRows);
   const readBeyondEvidence =
@@ -323,8 +293,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(change && { change }),
     ...(otherwise.length > 0 && { otherwise }),
     ...(replaced.length > 0 && { replaced }),
-    ...(scanQuotes.length > 0 && { scanQuotes }),
-    ...(given && state === "not-checked" && value.reason === "unsure-word" && { given }),
+    ...keepScanFields({ state, reason: value.reason }, readScanFields(value)),
     says: text(value.says),
     unsupported: readUnsupportedReason(value.unsupported),
     calculation: readClaimCalculation(value.calculation),
@@ -408,16 +377,7 @@ export function readClaimCheck(value: unknown): ClaimCheckAttributes | null {
     const { recordCites, ...check } = basis;
     if (check.kept) return keepRecordCites(keepCheckAsView(check), recordCites);
     const read = checkWithParts(check, check.parts ?? []);
-    // A mark's parts don't carry them: the verdict a scan's unsure quote holds back, and those quotes.
-    const { given, scanQuotes } = check;
-    return keepRecordCites(
-      {
-        ...read,
-        ...(given && read.state === "not-checked" && read.reason === "unsure-word" && { given }),
-        ...(scanQuotes && read.state !== "checking" && { scanQuotes }),
-      },
-      recordCites,
-    );
+    return keepRecordCites({ ...read, ...keepScanFields(read, check) }, recordCites);
   }
   const figures: FigureCheckAttributes[] = [];
   if (value.figures != null) {
