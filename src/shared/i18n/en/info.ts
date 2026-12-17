@@ -19,6 +19,7 @@ export const messages = {
   "info.from.own": "Other Documents",
   "info.get": "Get info",
   "info.get.other": "Get info",
+  "info.hiddenSheetsRead": "Read with its hidden sheets",
   "info.importedAs": "Imported as a note",
   "info.inLibrary": "In your Library",
   "info.label": "Info about {name}",
