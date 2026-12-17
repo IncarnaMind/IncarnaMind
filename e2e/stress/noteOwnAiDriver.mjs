@@ -325,6 +325,12 @@ async function runTurn(message) {
       },
     });
     const res = await agent.callTool({ name, arguments: toolArgs });
+    if (res.isError && scenarioDir) {
+      appendFileSync(
+        join(scenarioDir, "tool-refusals.jsonl"),
+        `${JSON.stringify({ name, text: String(res.content?.[0]?.text ?? ""), args: JSON.stringify(toolArgs).slice(0, 800) })}\n`,
+      );
+    }
     say({
       type: "user",
       message: {

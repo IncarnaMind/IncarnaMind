@@ -63,7 +63,7 @@ interface Day {
   rows: Row[];
   blocks: { ms: number; phase: string }[];
   /** How late the main process ran a 50 ms timer, past 100 ms: it routes every click and key. */
-  mainLags: { ms: number; phase: string }[];
+  mainLags: { ms: number; phase: string; at?: string }[];
   app: ElectronApplication | null;
   started: number;
 }
@@ -96,7 +96,7 @@ async function watchBlocks(window: Page): Promise<void> {
 async function watchMain(app: ElectronApplication): Promise<void> {
   await app.evaluate(() => {
     const at = globalThis as unknown as {
-      dayMainLags?: { ms: number; phase: string }[];
+      dayMainLags?: { ms: number; phase: string; at?: string }[];
       dayPhase?: string;
     };
     if (at.dayMainLags) return;
@@ -104,7 +104,12 @@ async function watchMain(app: ElectronApplication): Promise<void> {
     let due = Date.now() + 50;
     setInterval(() => {
       const late = Date.now() - due;
-      if (late > 100) at.dayMainLags?.push({ ms: late, phase: at.dayPhase ?? "" });
+      if (late > 100)
+        at.dayMainLags?.push({
+          ms: late,
+          phase: at.dayPhase ?? "",
+          at: new Date().toISOString().slice(11, 19),
+        });
       due = Date.now() + 50;
     }, 50);
   });
@@ -117,6 +122,54 @@ async function phase(window: Page, name: string, app: ElectronApplication | null
   await app?.evaluate((_electron, value) => {
     (globalThis as unknown as { dayPhase?: string }).dayPhase = value;
   }, name);
+}
+
+type Profiling = { post(method: string, params?: object): Promise<{ profile?: unknown }> };
+
+/** Samples the main process every 10 ms until `stopMainProfile`, to name what holds it. */
+async function startMainProfile(app: ElectronApplication): Promise<void> {
+  await app.evaluate(async () => {
+    const inspector = (
+      process as unknown as { getBuiltinModule(id: string): typeof import("node:inspector") }
+    ).getBuiltinModule("node:inspector");
+    const session = new inspector.Session();
+    session.connect();
+    const post = (method: string, params: object = {}) =>
+      new Promise<{ profile?: unknown }>((done, fail) =>
+        session.post(method, params, (error, result) =>
+          error ? fail(error) : done(result as { profile?: unknown }),
+        ),
+      );
+    await post("Profiler.enable");
+    await post("Profiler.setSamplingInterval", { interval: 10_000 });
+    await post("Profiler.start");
+    (
+      globalThis as unknown as { dayProfiling?: Profiling & { session: typeof session } }
+    ).dayProfiling = {
+      post,
+      session,
+    };
+  });
+}
+
+async function stopMainProfile(app: ElectronApplication, path: string): Promise<void> {
+  const profile = await app
+    .evaluate(async () => {
+      const at = globalThis as unknown as {
+        dayProfiling?: Profiling & { session: { disconnect(): void } };
+      };
+      const running = at.dayProfiling;
+      if (!running) return null;
+      delete at.dayProfiling;
+      const { profile } = await running.post("Profiler.stop");
+      running.session.disconnect();
+      return JSON.stringify(profile);
+    })
+    .catch(() => null);
+  if (profile) {
+    writeFileSync(path, profile);
+    await test.info().attach("main.cpuprofile", { path, contentType: "application/json" });
+  }
 }
 
 async function collectMain(app: ElectronApplication, day: Day): Promise<void> {
@@ -181,6 +234,11 @@ async function part(
         .catch(() => undefined);
     if (picture)
       await test.info().attach(`${name}.png`, { body: picture, contentType: "image/png" });
+    const refusals = join(day.scenarios, "tool-refusals.jsonl");
+    if (existsSync(refusals)) {
+      const lines = readFileSync(refusals, "utf8").trim().split("\n");
+      console.log(`DAY-REFUSALS ${name} ${lines.length}\n${lines.slice(0, 12).join("\n")}`);
+    }
     const turns = join(day.scenarios, "turns.log");
     if (existsSync(turns))
       happened += ` [turns: ${readFileSync(turns, "utf8").trim().split("\n").slice(-6).join(", ")}]`;
@@ -311,6 +369,21 @@ async function sendInNote(window: Page, words: string): Promise<void> {
   await expect
     .poll(turns, { message: `the request in ${mindId} started`, timeout: 30_000 })
     .toBeGreaterThan(before);
+}
+
+/**
+ * Starts a new conversation in the Note in front when its box would go on with one from before,
+ * which may be another Note's and still running: returns whether it had to.
+ */
+async function freshConversation(window: Page): Promise<boolean> {
+  const group = window.locator('[data-testid="tab-group"][data-focused]');
+  const panel = group.getByTestId("note-ask-panel");
+  if (!(await panel.isVisible()))
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+  const button = panel.getByTestId("conversation-new-button");
+  if (!(await button.isVisible()) || !(await button.isEnabled())) return false;
+  await pointAndClick(window, button);
+  return true;
 }
 
 /** Opens a Note by its name from the search, as a person does in a Library too long to scroll. */
@@ -661,6 +734,9 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         return Date.now() - at;
       };
       const idleTypingMs = await typeTimed("Questions for the dispatch desk", " Noted.");
+      await startMainProfile(app).catch((error) =>
+        console.log(`DAY-PROFILE not started: ${error}`),
+      );
 
       await startCheck();
       const scansReading =
@@ -687,6 +763,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       await window.waitForTimeout(30_000);
       const thirdAt = await progress();
       await stopCheck();
+      await stopMainProfile(app, join(day.output, "part3-main.cpuprofile"));
       const saved = await readSavedNoteFingerprint(window, reportId);
       for (const line of typed) expect.soft(saved.fullText).toContain(line);
       expect.soft(saved.citations.length).toBe(citationsSent);
@@ -764,20 +841,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         await writeFile(join(day.scenarios, `step.${name.replace(" ", "")}`), "0");
         // The box at a new Note's foot may go on with the conversation of the Note before it; a
         // person who wants this Note asked on its own starts a new one.
-        const before = await core(
-          window,
-          async (bridge, mindId) => bridge.latestNoteConversation(mindId),
-          id,
-        );
-        if (before) {
-          carried.push(name);
-          const group = window.locator('[data-testid="tab-group"][data-focused]');
-          const panel = group.getByTestId("note-ask-panel");
-          if (!(await panel.isVisible())) {
-            await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-          }
-          await pointAndClick(window, panel.getByTestId("conversation-new-button"));
-        }
+        if (await freshConversation(window)) carried.push(name);
         await sendInNote(window, `Write the ${name} line.`);
       }
       const [a, b] = ids as [string, string];
@@ -814,7 +878,8 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       mkdirSync(out, { recursive: true });
       await useOutputLocation(window, out);
       await openNote(window, "Ask B");
-      await enterContent(window);
+      // A Note already open keeps the focus where it was, as in its box: click into its text.
+      await pointAndClick(window, frontMind(window).getByTestId("mind-editor"));
       await window.keyboard.press("ControlOrMeta+End");
       await window.keyboard.press("Enter");
       await window.keyboard.insertText("| Quay | Berths |\n");
@@ -874,6 +939,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const quitId = await frontId(window);
       await writeOwnAiScenario(day.scenarios, { mode: "gate-mid-write", key: "quit" }, quitId);
       await writeFile(join(day.scenarios, "step.quit"), "0");
+      await freshConversation(window);
       await sendInNote(window, "Draft two paragraphs about the quay.");
       await expect
         .poll(() => readFile(join(day.scenarios, "stage.quit"), "utf8").catch(() => ""), {
@@ -952,6 +1018,12 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       ),
       memory,
       log,
+      toolRefusals: existsSync(join(day.scenarios, "tool-refusals.jsonl"))
+        ? readFileSync(join(day.scenarios, "tool-refusals.jsonl"), "utf8")
+            .trim()
+            .split("\n")
+            .slice(0, 20)
+        : [],
       minutes: ((Date.now() - day.started) / 60_000).toFixed(1),
     };
     writeFileSync(join(day.output, "day.json"), JSON.stringify(report, null, 2));
