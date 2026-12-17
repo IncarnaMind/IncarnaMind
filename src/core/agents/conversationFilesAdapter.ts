@@ -10,9 +10,10 @@ export interface ConversationFileSyncItem {
   readContent(): string;
   /**
    * `readContent` a part at a time with a yield between parts, for a Document's copy (#4392):
-   * null when no copy of it is to be written, because its Document went or the write stopped.
+   * null when no copy of it is to be written, because its Document went or the write stopped;
+   * undefined when it is read at once with `readContent`, as a copy that fits one part is.
    */
-  readContentInPages?(pace: UnitsReadPace): Promise<string | null>;
+  readContentInPages?(pace: UnitsReadPace): Promise<string | null | undefined>;
   /**
    * A Folder's own INDEX.txt: rendered after every other file is laid out, from their sizes on
    * disk keyed by `relPath`, in place of `readContent` (#4392).

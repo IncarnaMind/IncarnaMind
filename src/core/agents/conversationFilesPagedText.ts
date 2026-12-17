@@ -38,6 +38,7 @@ const READS_OF_A_CHANGING_DOCUMENT = 3;
  * `documentTextOf`, its Units read a part at a time with a yield between parts (#4392): the same
  * text, read again from the start when another version was kept meanwhile, and null when the
  * Document went, the reading was stopped, or it kept changing: then no copy of it is written.
+ * Undefined when all of it fits one part, for `documentTextOf` to read it at once.
  */
 export async function documentTextInPages(
   source: DocumentTextSource & {
@@ -46,7 +47,7 @@ export async function documentTextInPages(
   documentId: string,
   notRead: string | undefined,
   pace: UnitsReadPace,
-): Promise<string | null> {
+): Promise<string | null | undefined> {
   for (let read = 0; read < READS_OF_A_CHANGING_DOCUMENT; read += 1) {
     let units: UnitsInPages;
     try {
@@ -56,7 +57,29 @@ export async function documentTextInPages(
       throw error;
     }
     if (units.kind === "stopped") return null;
+    if (units.kind === "one part") return undefined;
     if (units.kind === "read") return copyTextOf(source, documentId, units.units, notRead);
   }
   return null;
+}
+
+/**
+ * A copy's text a part at a time, for `syncItemsOf`: undefined where it is read at once as before,
+ * because it fits one part or the source reads no Units in parts.
+ */
+export function copyTextInPages(
+  source: DocumentTextSource & {
+    readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
+  },
+  entry: { readonly documentId: string; readonly notRead?: string },
+  pace: UnitsReadPace,
+): Promise<string | null | undefined> {
+  const { readUnitsInPages } = source;
+  if (!readUnitsInPages) return Promise.resolve(undefined);
+  return documentTextInPages(
+    { ...source, readUnitsInPages },
+    entry.documentId,
+    entry.notRead,
+    pace,
+  );
 }

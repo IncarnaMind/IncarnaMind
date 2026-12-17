@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { documentTextOf } from "../../src/core/agents/conversationFilesGather";
 import { documentTextInPages } from "../../src/core/agents/conversationFilesPagedText";
+import { UNITS_READ_BYTES } from "../../src/core/documents/unitsInPages";
 import type { Database } from "../../src/core/storage";
 import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
@@ -77,17 +78,22 @@ describe("a Document's copy read a part at a time (#4392)", () => {
         const whole = documentTextOf(library.source, id);
         const notRead = documentTextOf(library.source, id, "pages 3–4 (too large to read)");
         expect(whole.length).toBeGreaterThan(0);
+        const bytes = textBytes(library.db, id);
         for (const partBytes of [1, 2, 3, 5, 64, 4096, undefined]) {
+          // A Document that fits one part is left to one read of it, as before.
+          const fits = bytes <= (partBytes ?? UNITS_READ_BYTES);
           const pace = paceOf(partBytes);
           const paged = await documentTextInPages(library.source, id, undefined, pace);
-          expect(paged, `${id} in parts of ${partBytes}`).toBe(whole);
+          expect(paged, `${id} in parts of ${partBytes}`).toBe(fits ? undefined : whole);
           expect(
             await documentTextInPages(library.source, id, "pages 3–4 (too large to read)", pace),
-          ).toBe(notRead);
-          if (partBytes !== undefined && partBytes <= 5) expect(pace.yields).toBeGreaterThan(1);
+          ).toBe(fits ? undefined : notRead);
+          if (!fits) expect(pace.yields).toBeGreaterThan(1);
           // The Units themselves, their places included, as one read gives them.
           const units = await library.documents.readUnitsInPages(id, paceOf(partBytes));
-          expect(units).toEqual({ kind: "read", ...library.documents.readUnits(id) });
+          expect(units).toEqual(
+            fits ? { kind: "one part" } : { kind: "read", ...library.documents.readUnits(id) },
+          );
         }
       }
       expect(documentTextOf(library.source, transcriptId)).toContain("Ana Silva");
@@ -102,9 +108,10 @@ describe("a Document's copy read a part at a time (#4392)", () => {
       const fromPassages = documentTextOf(library.source, mixedId, "part of it");
       expect(fromPassages).toContain("[Not read: part of it]");
       expect(fromPassages).toContain("收入增长了");
-      expect(await documentTextInPages(library.source, mixedId, "part of it", paceOf(3))).toBe(
-        fromPassages,
-      );
+      // No Units fits one part: its copy is read at once, from its Passages, as before.
+      expect(
+        await documentTextInPages(library.source, mixedId, "part of it", paceOf(3)),
+      ).toBeUndefined();
     } finally {
       library.close();
     }
@@ -124,7 +131,7 @@ describe("a Document's copy read a part at a time (#4392)", () => {
         const id = library.ids[0] ?? "";
         const reads = countReads(library.source);
         const pace = paceOf(16_000, (count) => {
-          if (count === 3) editDocument(library.db, id, "The edited text.");
+          if (count === 3) editDocument(library.db, id, "The edited text. ".repeat(300));
         });
         const paged = await documentTextInPages(reads.source, id, undefined, pace);
         expect(paged).toBe(documentTextOf(library.source, id));
@@ -305,4 +312,16 @@ function readAgain(
       db.run("UPDATE document_pages SET deleted_at = ? WHERE id = ?", [nowIso, row.id]);
     }
   });
+}
+
+/** The bytes of a Document's current text, as the reading in parts counts them. */
+function textBytes(db: Database, id: string): number {
+  return (
+    db.get<{ bytes: number }>(
+      `SELECT coalesce(sum(octet_length(p.text)), 0) AS bytes FROM documents d
+       JOIN document_pages p ON p.document_id = d.id AND p.content_hash = d.content_hash
+       WHERE d.id = ? AND p.deleted_at IS NULL`,
+      [id],
+    )?.bytes ?? 0
+  );
 }

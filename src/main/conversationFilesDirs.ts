@@ -179,6 +179,7 @@ export async function syncFilesSliced(params: {
   readonly ensured: Set<string>;
   readonly isStale: () => boolean;
   readonly maybeYield: () => Promise<void>;
+  readonly readable?: () => (relPath: string) => boolean;
 }): Promise<{ readonly nextFiles: Record<string, ManifestEntry>; readonly dirty: boolean }> {
   const nextFiles: Record<string, ManifestEntry> = {};
   const toWrite: Array<{
@@ -217,10 +218,7 @@ export async function syncFilesSliced(params: {
     for (const entry of batch) {
       await params.maybeYield();
       if (params.isStale()) return { nextFiles, dirty };
-      const text = await textToWrite(entry, {
-        yieldNow: params.maybeYield,
-        stopped: params.isStale,
-      });
+      const text = await textToWrite(entry, params);
       if (params.isStale()) return { nextFiles, dirty };
       if (text === null) continue;
       prepared.push({

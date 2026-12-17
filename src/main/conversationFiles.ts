@@ -179,6 +179,7 @@ export function createConversationFilesStore(
             ensured,
             isStale: halted,
             maybeYield,
+            readable: write?.readable,
           });
           if (syncedFiles.dirty) dirty = true;
           const nextFiles = syncedFiles.nextFiles;

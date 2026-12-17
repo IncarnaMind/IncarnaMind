@@ -11,7 +11,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { documentTextOf } from "../../src/core/agents/conversationFilesGather";
-import { documentTextInPages } from "../../src/core/agents/conversationFilesPagedText";
+import { copyTextOf, documentTextInPages } from "../../src/core/agents/conversationFilesPagedText";
 import { createSliceYielder } from "../../src/main/conversationFilesDirs";
 import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
 import { libraryOf, oneUnit } from "../helpers/documentText";
@@ -34,6 +34,36 @@ const median = (values: readonly number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
+/**
+ * The most memory held at once, both ways: the Units and the copy's text together, garbage
+ * collected first, so what is compared is what each way keeps, not when the collector ran.
+ */
+async function livePeaks(library: Awaited<ReturnType<typeof libraryOf>>, id: string) {
+  collect();
+  let base = memory();
+  const units = library.documents.readUnits(id).units;
+  const whole = copyTextOf(library.source, id, units);
+  collect();
+  const wholePeak = memory() - base;
+  expect(whole.length + units.length).toBeGreaterThan(0);
+
+  collect();
+  base = memory();
+  let pagedPeak = 0;
+  const read = await library.documents.readUnitsInPages(id, {
+    yieldNow: async () => {
+      collect();
+      pagedPeak = Math.max(pagedPeak, memory() - base);
+    },
+  });
+  if (read.kind !== "read") throw new Error(`Expected the Units, got ${read.kind}`);
+  const paged = copyTextOf(library.source, id, read.units);
+  collect();
+  pagedPeak = Math.max(pagedPeak, memory() - base);
+  expect(paged.length + read.units.length).toBeGreaterThan(0);
+  return { wholePeak, pagedPeak };
+}
+
 it("reads a 30 MB Document in stretches under 50 ms, with no more memory", {
   timeout: 600_000,
 }, async () => {
@@ -44,7 +74,6 @@ it("reads a 30 MB Document in stretches under 50 ms, with no more memory", {
   try {
     const [pages = "", long = ""] = library.ids;
     oneUnit(library.db, long);
-    const rows: Record<string, unknown>[] = [];
     for (const [shape, id] of [
       ["7,500 pages", pages],
       ["one Unit", long],
@@ -53,11 +82,9 @@ it("reads a 30 MB Document in stretches under 50 ms, with no more memory", {
       const pagedPeaks: number[] = [];
       for (let run = 0; run < RUNS; run += 1) {
         collect();
-        let base = memory();
         let started = performance.now();
         let whole: string | null = documentTextOf(library.source, id);
         const wholeMs = performance.now() - started;
-        const wholePeak = memory() - base;
         started = performance.now();
         const bytes = Buffer.from(whole, "utf8");
         const encodeMs = performance.now() - started;
@@ -68,15 +95,12 @@ it("reads a 30 MB Document in stretches under 50 ms, with no more memory", {
         whole = null;
         collect();
 
-        base = memory();
-        let pagedPeak = 0;
         let longest = 0;
         let parts = 0;
         let last = performance.now();
         const pace = {
           yieldNow: async () => {
             longest = Math.max(longest, performance.now() - last);
-            pagedPeak = Math.max(pagedPeak, memory() - base);
             parts += 1;
             await nextTurn();
             last = performance.now();
@@ -84,12 +108,12 @@ it("reads a 30 MB Document in stretches under 50 ms, with no more memory", {
         };
         started = performance.now();
         const paged = await documentTextInPages(library.source, id, undefined, pace);
+        if (paged === undefined) throw new Error("A 30 MB Document is more than one part");
         const pagedMs = performance.now() - started;
         longest = Math.max(longest, performance.now() - last);
-        pagedPeak = Math.max(pagedPeak, memory() - base);
-        expect(paged === null ? null : sha(paged)).toBe(wholeSha);
-        expect(parts).toBeGreaterThanOrEqual(30);
-        rows.push({
+        const pagedSha = paged === null ? null : sha(paged);
+        const { wholePeak, pagedPeak } = await livePeaks(library, id);
+        const row = {
           shape,
           run,
           wholeBlockMs: ms(wholeMs),
@@ -100,15 +124,20 @@ it("reads a 30 MB Document in stretches under 50 ms, with no more memory", {
           sha256Ms: ms(hashMs),
           wholePeakMb: mb(wholePeak),
           pagedPeakMb: mb(pagedPeak),
-        });
+        };
+        console.log(
+          `[document-text-in-pages] ${JSON.stringify({ platform: process.platform, ...row })}`,
+        );
+        expect(pagedSha).toBe(wholeSha);
+        expect(parts).toBeGreaterThanOrEqual(30);
         expect(longest).toBeLessThan(50);
         wholePeaks.push(wholePeak);
         pagedPeaks.push(pagedPeak);
         collect();
       }
-      expect(median(pagedPeaks)).toBeLessThanOrEqual(median(wholePeaks) * 1.05 + 2 * 1024 * 1024);
+      // A part or two more at most: the part being read while the Units before it are kept.
+      expect(median(pagedPeaks)).toBeLessThanOrEqual(median(wholePeaks) + 4 * 1024 * 1024);
     }
-    console.log(`[document-text-in-pages] ${JSON.stringify({ platform: process.platform, rows })}`);
   } finally {
     library.close();
   }
@@ -138,10 +167,11 @@ it("reads an ordinary Library of 2,000 Documents no slower", { timeout: 600_000 
       let bytes = 0;
       for (const id of library.ids) {
         await maybeYield();
+        // As the write does: one that fits one part is read at once.
         const text = await documentTextInPages(library.source, id, undefined, {
           yieldNow: maybeYield,
         });
-        bytes += text?.length ?? 0;
+        bytes += (text === undefined ? documentTextOf(library.source, id) : text)?.length ?? 0;
       }
       return { ms: performance.now() - started, bytes };
     };

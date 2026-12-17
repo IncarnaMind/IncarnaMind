@@ -29,6 +29,8 @@ export interface UnitsReadPace {
 
 export type UnitsInPages =
   | { kind: "read"; contentHash: string; units: UnitText[] }
+  /** All of it fits one part: not read, for one read of it as `readUnits` does. */
+  | { kind: "one part" }
   /** The Document went, or another version of its text was kept, while it was read. */
   | { kind: "changed" }
   | { kind: "stopped" };
@@ -41,14 +43,11 @@ const HEAD = `SELECT content_hash AS contentHash,
    WHERE document_id = documents.id AND content_hash = documents.content_hash
    AND deleted_at IS NULL) AS bytes
   FROM documents WHERE id = ? AND deleted_at IS NULL`;
-const WHOLE = `SELECT id, page, text, kind, label, anchors FROM document_pages
-  WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
 
 /**
  * A Document's current Units as `readUnits` gives them, read a part at a time with a yield
  * between parts, so a large Document never holds the main process for one long query (#4392).
- * A Document whose text fits one part is read in one statement, as `readUnits` reads it. Else
- * the Units read are those of the version kept when the reading began: its rows are listed then,
+ * A Document whose text fits one part is left to one read of it (`one part`). Else the Units read are those of the version kept when the reading began: its rows are listed then,
  * each part first finds that version still the Document's and reads only those rows, and the list
  * is read again at the end; any difference, or the Document gone, is `changed`, never Units of two
  * versions.
@@ -64,14 +63,7 @@ export async function readUnitsInPages(
   const { contentHash } = head;
   const most = pace.partBytes ?? UNITS_READ_BYTES;
   if (pace.stopped?.()) return { kind: "stopped" };
-  if (head.bytes <= most) {
-    // All of it in one part, as most Documents are: one statement reads it, as `readUnits` does.
-    return {
-      kind: "read",
-      contentHash,
-      units: db.all<StoredUnit>(WHOLE, [documentId, contentHash]).map(toUnit),
-    };
-  }
+  if (head.bytes <= most) return { kind: "one part" };
   const current = () =>
     db.get<{ content_hash: string }>(
       "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL",

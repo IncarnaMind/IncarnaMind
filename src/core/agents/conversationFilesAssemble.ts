@@ -215,11 +215,11 @@ export function assemblePlan(input: {
 export function syncItemsOf(
   plan: ConversationFilePlan,
   readEntry: (entry: ConversationFileEntry) => string,
-  /** A Document's text a part at a time (#4392); undefined where `readEntry` gives it whole. */
+  /** A Document's text a part at a time (#4392), as `readContentInPages` gives it. */
   readDocumentInPages?: (
     entry: Extract<ConversationFileEntry, { kind: "document" }>,
     pace: UnitsReadPace,
-  ) => Promise<string | null> | undefined,
+  ) => Promise<string | null | undefined>,
 ): ConversationFileSyncItem[] {
   return [
     ...plan.entries.map((entry) => ({
@@ -228,8 +228,7 @@ export function syncItemsOf(
       readContent: () => readEntry(entry),
       ...(readDocumentInPages &&
         entry.kind === "document" && {
-          readContentInPages: (pace: UnitsReadPace) =>
-            readDocumentInPages(entry, pace) ?? Promise.resolve(readEntry(entry)),
+          readContentInPages: (pace: UnitsReadPace) => readDocumentInPages(entry, pace),
         }),
     })),
     ...plan.listings.map((listing) => ({

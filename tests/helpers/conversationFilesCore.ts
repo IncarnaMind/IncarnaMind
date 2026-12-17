@@ -4,11 +4,13 @@ import { join } from "node:path";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type {
+  ConversationFileSyncItem,
   ConversationFilesAdapter,
   ConversationFilesBounds,
 } from "../../src/core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
+import type { UnitsReadPace } from "../../src/core/documents/unitsInPages";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { CONVERSATION_KEY } from "../../src/main/conversationsFolder";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -47,6 +49,8 @@ export interface ConversationFilesHooks {
   beforeRecorded?: () => Promise<void>;
   /** As a layout reads a file's text to write it, by its path in the conversation's library. */
   onRead?: (relPath: string) => void;
+  /** Before each part of a Document's copy read a part at a time, by its path (#4392). */
+  onPart?: (relPath: string) => void;
 }
 
 /**
@@ -124,19 +128,44 @@ export async function startConversationFilesCore(
           typeof renderIndex === "string" ? renderIndex : renderIndex(new Map()),
           () => write?.stopped?.() === true,
         );
-        let counted = items.map((item) => ({
-          ...item,
-          readContent: () => {
-            counts.reads += 1;
-            hooks.onRead?.(item.relPath);
-            return item.readContent();
-          },
-        }));
+        let counted: ConversationFileSyncItem[] = items.map((item) => {
+          const paged = item.readContentInPages;
+          return {
+            ...item,
+            readContent: () => {
+              counts.reads += 1;
+              hooks.onRead?.(item.relPath);
+              return item.readContent();
+            },
+            ...(paged && {
+              readContentInPages: async (pace: UnitsReadPace) => {
+                const text = await paged({
+                  ...pace,
+                  yieldNow: async () => {
+                    hooks.onPart?.(item.relPath);
+                    await pace.yieldNow();
+                  },
+                });
+                // One that fits one part is read with `readContent`, which counts it.
+                if (text !== undefined) {
+                  counts.reads += 1;
+                  hooks.onRead?.(item.relPath);
+                }
+                return text;
+              },
+            }),
+          };
+        });
         if (hooks.beforeWrite) {
-          counted = counted.map((item) => {
-            const text = item.listing ? null : item.readContent();
-            return text === null ? item : { ...item, readContent: () => text };
-          });
+          counted = await Promise.all(
+            counted.map(async (item) => {
+              if (item.listing) return item;
+              const { readContentInPages, ...whole } = item;
+              const paged = await readContentInPages?.({ yieldNow: async () => {} });
+              const text = paged === undefined ? item.readContent() : paged;
+              return text === null ? item : { ...whole, readContent: () => text };
+            }),
+          );
           await hooks.beforeWrite(key);
         }
         const written = await base.sync(key, counted, renderIndex, dir, nowMs, bindings, write);
