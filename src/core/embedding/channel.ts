@@ -11,8 +11,8 @@
  * most the Passage in progress.
  */
 import type { Embedder, EmbeddingModelFiles } from "../adapters";
-import { ChannelClosedError, channelRequests } from "../channelRequests";
 import { channelStops } from "../channelStop";
+import { createModelChannel, serveModelChannel } from "../modelChannel";
 
 export type EmbedderCommand =
   | { type: "load"; files: EmbeddingModelFiles }
@@ -43,73 +43,32 @@ export interface EmbedderChannel {
  * it fails, and the core's next `load` opens a new one.
  */
 export function createChannelEmbedder(start: () => EmbedderChannel): Embedder {
-  let channel: EmbedderChannel | undefined;
-  /** The files the open channel has loaded. */
-  let loadedKey: string | undefined;
-  let loading: { key: string; done: Promise<void> } | undefined;
   const stops = channelStops<EmbedderChannel>();
-  const requests = channelRequests<EmbedderChannel, EmbedderResponse>();
-
-  function open(): EmbedderChannel {
-    const started = start();
-    started.onResponse((response) => {
-      requests.answer(response.id, response);
-      stops.answered(started, response.id);
-    });
-    started.onExit((code) => {
-      requests.rejectAll(started, new Error(`The embedding process stopped (exit code ${code}).`));
-      if (channel !== started) return;
-      channel = undefined;
-      loadedKey = undefined;
-    });
-    return started;
-  }
-
-  function request(command: EmbedderCommand): Promise<EmbedderResponse> {
-    channel ??= open();
-    const target = channel;
-    return requests
-      .add(target, (id) => target.send({ ...command, id }))
-      .then((response) => {
-        if (response.error !== undefined) throw new Error(response.error);
-        return response;
-      });
-  }
-
-  async function loadFiles(files: EmbeddingModelFiles, key: string): Promise<void> {
-    await request({ type: "load", files });
-    loadedKey = key;
-  }
-
+  const channel = createModelChannel<
+    EmbedderCommand,
+    EmbedderResponse,
+    EmbeddingModelFiles,
+    void,
+    EmbedderChannel
+  >({
+    start,
+    stopped: (code) => `The embedding process stopped (exit code ${code}).`,
+    closed: "The embedding model was stopped.",
+    loadCommand: (files) => ({ type: "load", files }),
+    readLoad: () => {},
+  });
+  channel.onAnswer(stops.answered);
   return {
-    async load(files) {
-      const key = JSON.stringify(files);
-      if (channel && loadedKey === key) return;
-      if (loading?.key !== key) {
-        const done = loadFiles(files, key).finally(() => {
-          if (loading?.done === done) loading = undefined;
-        });
-        loading = { key, done };
-      }
-      await loading.done;
-    },
-
+    load: channel.load,
     async embed(text) {
-      if (!channel || loadedKey === undefined) throw new Error("The embedding model isn't loaded.");
-      const { vector } = await request({ type: "embed", text });
+      if (!channel.isLoaded()) throw new Error("The embedding model isn't loaded.");
+      const { vector } = await channel.request({ type: "embed", text });
       if (!vector) throw new Error("The embedding process returned no vector.");
       return new Float32Array(vector);
     },
-
     close() {
-      const stopping = channel;
-      channel = undefined;
-      loadedKey = undefined;
-      loading = undefined;
-      if (!stopping) return;
-      const inFlight = new Set(requests.out(stopping));
-      requests.rejectAll(stopping, new ChannelClosedError("The embedding model was stopped."));
-      stops.close(stopping, inFlight);
+      const stopped = channel.close();
+      if (stopped) stops.close(stopped.channel, stopped.ids);
     },
   };
 }
@@ -122,20 +81,11 @@ export interface EmbedderPort {
 
 /** Serves `embedder` over `port`: one request at a time, in the order they came. */
 export function serveEmbedder(embedder: Embedder, port: EmbedderPort): void {
-  async function handle(request: EmbedderRequest): Promise<EmbedderResponse> {
-    try {
-      if (request.type === "load") {
-        await embedder.load(request.files);
-        return { id: request.id };
-      }
-      return { id: request.id, vector: await embedder.embed(request.text) };
-    } catch (error) {
-      return { id: request.id, error: error instanceof Error ? error.message : String(error) };
+  serveModelChannel(port, async (request): Promise<EmbedderResponse> => {
+    if (request.type === "load") {
+      await embedder.load(request.files);
+      return { id: request.id };
     }
-  }
-
-  let queue = Promise.resolve();
-  port.onRequest((request) => {
-    queue = queue.then(async () => port.respond(await handle(request)));
+    return { id: request.id, vector: await embedder.embed(request.text) };
   });
 }

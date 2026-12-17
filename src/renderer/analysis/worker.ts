@@ -6,8 +6,11 @@
  * only when its code uses them, so a job that needs only pandas starts as fast
  * as it did without them (ADR-0025); so is the font its plots draw Chinese with.
  */
+
 import { PLOT_FONT, PYTHON_PATH } from "../../shared/analysisWindow";
+import { messageOf } from "../../shared/errorMessage";
 import helper from "../../shared/incarnamind.py?raw";
+import { isRecord } from "../../shared/record";
 import { loadPython } from "./loadPyodide";
 
 const HELPER_FOLDER = "/incarnamind";
@@ -16,11 +19,6 @@ const BASE_PACKAGES = ["numpy", "pandas"];
 
 type Python = Awaited<ReturnType<typeof loadPython>>;
 type Run = (job: string, started: () => void) => Promise<string>;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 async function load(pyodide: Python, packages: string[]): Promise<void> {
   const failed: string[] = [];

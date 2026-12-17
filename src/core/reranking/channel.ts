@@ -10,8 +10,8 @@
  * or { id, error }, taking one request at a time, in order.
  */
 import type { CrossEncoder, RerankingDevice, RerankingModelFiles } from "../adapters";
-import { ChannelClosedError, channelRequests } from "../channelRequests";
 import { channelStops } from "../channelStop";
+import { createModelChannel, serveModelChannel } from "../modelChannel";
 
 export type CrossEncoderCommand =
   | { type: "load"; files: RerankingModelFiles }
@@ -43,77 +43,37 @@ export interface CrossEncoderChannel {
  * the next `load` opens a new one.
  */
 export function createChannelCrossEncoder(start: () => CrossEncoderChannel): CrossEncoder {
-  let channel: CrossEncoderChannel | undefined;
-  let loaded: { key: string; device: RerankingDevice } | undefined;
-  let loading: { key: string; done: Promise<RerankingDevice> } | undefined;
   const stops = channelStops<CrossEncoderChannel>();
-  const requests = channelRequests<CrossEncoderChannel, CrossEncoderResponse>();
-
-  function open(): CrossEncoderChannel {
-    const started = start();
-    started.onResponse((response) => {
-      requests.answer(response.id, response);
-      stops.answered(started, response.id);
-    });
-    started.onExit((code) => {
-      requests.rejectAll(started, new Error(`The reranking process stopped (exit code ${code}).`));
-      if (channel !== started) return;
-      channel = undefined;
-      loaded = undefined;
-    });
-    return started;
-  }
-
-  function request(command: CrossEncoderCommand): Promise<CrossEncoderResponse> {
-    channel ??= open();
-    const target = channel;
-    return requests
-      .add(target, (id) => target.send({ ...command, id }))
-      .then((response) => {
-        if (response.error !== undefined) throw new Error(response.error);
-        return response;
-      });
-  }
-
-  return {
-    async load(files) {
-      const key = JSON.stringify(files);
-      if (channel && loaded?.key === key) return loaded.device;
-      if (loading?.key !== key) {
-        const done = request({ type: "load", files })
-          .then(({ device }) => {
-            if (!device) throw new Error("The reranking process didn't say where the model runs.");
-            loaded = { key, device };
-            return device;
-          })
-          .finally(() => {
-            if (loading?.done === done) loading = undefined;
-          });
-        loading = { key, done };
-      }
-      return loading.done;
+  const channel = createModelChannel<
+    CrossEncoderCommand,
+    CrossEncoderResponse,
+    RerankingModelFiles,
+    RerankingDevice,
+    CrossEncoderChannel
+  >({
+    start,
+    stopped: (code) => `The reranking process stopped (exit code ${code}).`,
+    closed: "The reranking model was stopped.",
+    loadCommand: (files) => ({ type: "load", files }),
+    readLoad: ({ device }) => {
+      if (!device) throw new Error("The reranking process didn't say where the model runs.");
+      return device;
     },
-
+  });
+  channel.onAnswer(stops.answered);
+  return {
+    load: channel.load,
     async score(query, texts) {
-      if (!channel || loaded === undefined) {
-        throw new Error("The reranking model isn't loaded.");
-      }
-      const { scores } = await request({ type: "score", query, texts: [...texts] });
+      if (!channel.isLoaded()) throw new Error("The reranking model isn't loaded.");
+      const { scores } = await channel.request({ type: "score", query, texts: [...texts] });
       if (!scores || scores.length !== texts.length) {
         throw new Error("The reranking process returned no scores.");
       }
       return scores;
     },
-
     close() {
-      const stopping = channel;
-      channel = undefined;
-      loaded = undefined;
-      loading = undefined;
-      if (!stopping) return;
-      const inFlight = new Set(requests.out(stopping));
-      requests.rejectAll(stopping, new ChannelClosedError("The reranking model was stopped."));
-      stops.close(stopping, inFlight);
+      const stopped = channel.close();
+      if (stopped) stops.close(stopped.channel, stopped.ids);
     },
   };
 }
@@ -126,19 +86,10 @@ export interface CrossEncoderPort {
 
 /** Serves `crossEncoder` over `port`: one request at a time, in the order they came. */
 export function serveCrossEncoder(crossEncoder: CrossEncoder, port: CrossEncoderPort): void {
-  async function handle(request: CrossEncoderRequest): Promise<CrossEncoderResponse> {
-    try {
-      if (request.type === "load") {
-        return { id: request.id, device: await crossEncoder.load(request.files) };
-      }
-      return { id: request.id, scores: await crossEncoder.score(request.query, request.texts) };
-    } catch (error) {
-      return { id: request.id, error: error instanceof Error ? error.message : String(error) };
+  serveModelChannel(port, async (request): Promise<CrossEncoderResponse> => {
+    if (request.type === "load") {
+      return { id: request.id, device: await crossEncoder.load(request.files) };
     }
-  }
-
-  let queue = Promise.resolve();
-  port.onRequest((request) => {
-    queue = queue.then(async () => port.respond(await handle(request)));
+    return { id: request.id, scores: await crossEncoder.score(request.query, request.texts) };
   });
 }

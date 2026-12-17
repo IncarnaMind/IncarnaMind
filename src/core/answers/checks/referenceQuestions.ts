@@ -4,14 +4,25 @@
  * toward the check's progress while the model is yet to say what it is.
  */
 import { blockLineKey, readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
-import { leftOutKeys, namedWhole, type ReferenceProposal } from "../../../shared/referenceEntries";
+import {
+  forgetReferenceAnswers,
+  leftOutKeys,
+  namedWhole,
+  type ReferenceProposal,
+  writeReferenceAnswers,
+} from "../../../shared/referenceEntries";
 import type { MindContent } from "../../mindContent";
 import type { CheckShare } from "./judgedOutside";
 import {
+  answered,
+  lookupBlock,
+  lookupEntries,
   namedOf,
   numberedAsks,
   type OfferedBlock,
   type OfferedEntry,
+  partsOf,
+  type ReferenceAsk,
   type ReferenceAsked,
   referenceOfferIn,
 } from "./referenceEntries";
@@ -100,6 +111,51 @@ export interface ReferenceQuestionsApi {
    * given back, to be checked as sentences.
    */
   answerReferences(mindId: string, share: CheckShare, task: string, answer: unknown): void;
+  /**
+   * What a page of a check no share holds, a program's in its own app, asks about the list for the
+   * lookup alone (#4382): the first Block of every entry the reference check may send that isn't
+   * in `asked`, numbered from 1. None of its lines waits, and none is left out on the answer.
+   */
+  lookupAsks(mindId: string, asked: ReadonlySet<string>): ReferenceAsk[];
+  /** Keeps the model's answer about `asks` for the lookup alone (#4382). */
+  answerLookup(mindId: string, asks: readonly ReferenceAsk[], answer: unknown): void;
+}
+
+/** Keeps an answer about the Blocks of `asks` the model was shown as they still read. */
+function keepAnswer(
+  content: Pick<MindContent, "editSettings">,
+  mindId: string,
+  proposal: ReferenceProposal | null,
+  asks: readonly ReferenceAsk[],
+  answer: unknown,
+): ReadonlySet<string> {
+  if (!proposal) return new Set();
+  const parts = (of: readonly ReferenceAsk[]) => of.flatMap(partsOf);
+  // No answer leaves the Blocks the page asked about to their shape alone for the lookup, whatever
+  // an earlier page said of them; one about Blocks since changed leaves those so.
+  if (!answered(asks, answer)) {
+    const asked = new Set(parts(asks).map(({ blockId }) => blockId));
+    if (asked.size > 0)
+      content.editSettings(mindId, (settings) => forgetReferenceAnswers(settings, asked));
+    return new Set();
+  }
+  const seen = asks.filter((each) =>
+    partsOf(each).every(({ blockId, full }) => proposal.texts.get(blockId) === full),
+  );
+  const shown = new Set(seen.map(({ blockId }) => blockId));
+  const named = new Set([...namedOf(asks, answer)].filter((blockId) => shown.has(blockId)));
+  if (seen.length > 0) {
+    const namedParts = parts(seen.filter(({ blockId }) => named.has(blockId)));
+    content.editSettings(mindId, (settings) =>
+      writeReferenceAnswers(
+        settings,
+        parts(seen),
+        new Set(namedParts.map(({ blockId }) => blockId)),
+        proposal.texts,
+      ),
+    );
+  }
+  return named;
 }
 
 export function referenceQuestionsOf<L extends ListLine>(
@@ -133,6 +189,19 @@ export function referenceQuestionsOf<L extends ListLine>(
       return asks.map(({ b, text }) => ({ b, text }));
     },
 
+    lookupAsks(mindId, asked) {
+      const { proposal } = listOf(mindId);
+      if (!proposal) return [];
+      const entries = lookupEntries(proposal).filter(
+        ({ blockIds: [first] }) => !asked.has(first ?? ""),
+      );
+      return numberedAsks(entries.map((entry) => [lookupBlock(proposal, entry)]));
+    },
+
+    answerLookup(mindId, asks, answer) {
+      keepAnswer(content, mindId, listOf(mindId).proposal, asks, answer);
+    },
+
     answerReferences(mindId, share, task, answer) {
       const ask = share.references?.byTask.get(task);
       if (!ask) return;
@@ -144,10 +213,8 @@ export function referenceQuestionsOf<L extends ListLine>(
         );
       // A Block the User changed while the model answered was never shown as it is: its entry is
       // checked whole.
-      const seen = ask.filter((each) => proposal?.texts.get(each.blockId) === each.full);
-      const leaving = proposal
-        ? namedWhole(proposal, namedOf(seen, answer), out)
-        : new Set<string>();
+      const named = keepAnswer(content, mindId, proposal, ask, answer);
+      const leaving = proposal ? namedWhole(proposal, named, out) : new Set<string>();
       const leaves = (line: L) => leaving.has(line.blockId);
       let recorded = false;
       if (proposal && lines.some(leaves)) {

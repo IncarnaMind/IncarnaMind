@@ -1,6 +1,7 @@
 /**
  * Portable Yjs XML element snapshots, canonical hashing, and reconstruction for exact block revert.
  */
+
 import * as Y from "yjs";
 import {
   PROPOSAL_ATTRIBUTE,
@@ -10,6 +11,7 @@ import {
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
 import { readProposalAttribute, readProposalRef } from "./proposals";
+import { isRecord } from "./record";
 import { canonicalize, stableJson } from "./stableJson";
 
 export interface XmlTextRunSnapshot {
@@ -26,9 +28,6 @@ export interface XmlElementSnapshot {
 export type ProposalMatch = (ref: ProposalRef) => boolean;
 
 const MASK_64 = 0xffff_ffff_ffff_ffffn;
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function hash64(text: string, seed: bigint, prime: bigint): string {
   let h = seed;

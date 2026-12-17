@@ -204,6 +204,7 @@ import {
   traceQuestion,
 } from "./requestTrace";
 import { liveReviseProposal, parseReviseProposal } from "./reviseProposal";
+import { RunStop, USER_STOP } from "./runStop";
 import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
@@ -216,7 +217,6 @@ import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts
 const CONTROL = /\p{Cc}/u;
 
 const MAX_WORDS = MAX_NOTE_ASK_CHARS;
-const USER_STOP = Symbol("User stopped the conversation");
 /** How often the windows hear what a run is doing at most, as its words come a few at a time. */
 const TELL_EVERY_MS = 200;
 /** Faster coalescing cadence for live streamed chat reply text, with immediate leading-edge flush. */
@@ -245,6 +245,8 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   unsupported: "failed",
   "check-unsupported": "failed",
   "managed-settings": "failed",
+  "settings-unreadable": "failed",
+  "settings-invalid": "failed",
   "unsafe-settings": "unsafe-settings",
   "standing-server": "standing-server",
   "restricted-mode": "restricted-mode",
@@ -2902,7 +2904,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     checkAtSend?: OwnAiNoteCheck;
   }): Running {
     const { mindId, pairing, conversation } = first;
-    const stop = new AbortController();
+    const stop = new RunStop();
     if (first.aborted) stop.abort();
     const startedAt = options.now();
     let initialTracked = options.usageEnabled?.() ?? true;
@@ -3201,7 +3203,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     purpose?: NoteRequestPurpose;
     narrow?: SingleSentenceCheckScope;
     checkAtSend: OwnAiNoteCheck | undefined;
-    stop: AbortController;
+    stop: RunStop;
     live: Live;
     trace: ReturnType<typeof createRequestTraceChannel> | undefined;
   }): Promise<void> {
@@ -3888,7 +3890,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             before,
             syntheticEnd,
             (effective, used, cleanlyLanded) =>
-              used
+              used || signal.aborted
                 ? endedTurnOutcome(
                     lost,
                     signal.aborted,
@@ -3897,7 +3899,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                     cleanlyLanded,
                   )
                 : outcomeOf(before, effective),
-            () => "",
+            // Taken while a Stop lets the turn end: what it wrote stays, as at any Stop (#4144).
+            () => (signal.aborted ? before.written.trim() : ""),
           );
           close(before, outcome, reply);
         };
@@ -3954,7 +3957,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           error: error instanceof Error ? error.name : "unknown",
         });
       }
-      tell(event(current, { state: "working" }));
+      if (!signal.aborted) tell(event(current, { state: "working" }));
     };
     /** What was sent meanwhile and never taken: the run is over, so it didn't reach its AI. */
     const unsent = (): boolean => {
@@ -4122,7 +4125,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         sessions.markUnknown(conversation.id);
       }
       if (!over && BEGUN[step.kind]) begun();
-      if (signal.aborted || over) return;
+      // One its program took while a Stop let its turn end was sent, so it isn't handed on (#4144).
+      const takenInStop = step.kind === "taken" && !options.lifetime.aborted;
+      if (over || (signal.aborted && !takenInStop)) return;
       heard();
       if (step.kind === "heard" || step.kind === "outside") return;
       if (step.kind === "taken") {
@@ -5433,6 +5438,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               ...(wantModels && { listModels: true }),
               progress,
               signal: runSignal,
+              stops: stop.stops,
             })
             .then((result) => {
               if (staleModelDetected) return { kind: "failed" as const, reason: "other" as const };
@@ -6473,7 +6479,7 @@ interface Running {
   conversationId: string;
   /** The Note the running turn started on: mid-run follow-ups stay on it (#3731). */
   mindId: string;
-  stop: AbortController;
+  stop: RunStop;
   ended: Promise<void>;
   live: Live;
 }

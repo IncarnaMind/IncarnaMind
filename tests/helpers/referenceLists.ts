@@ -9,10 +9,16 @@ import { expect } from "vitest";
 import type * as Y from "yjs";
 import type { UsageDataSender, UsageEventMessage } from "../../src/core/adapters";
 import { MIND_SETTINGS_FIELD, type NoteTurnEvent, type OwnAiCheckEnd } from "../../src/core/api";
+import { listBlocksOf } from "../../src/core/referenceChecks/list";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { sentencesToCheck } from "../../src/renderer/src/editor/healthCounts";
 import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
 import { mindCheckOf } from "../../src/shared/mindCheck";
+import {
+  readReferenceAnswers,
+  referenceCandidatesOf,
+  referencesToSend,
+} from "../../src/shared/referenceEntries";
 import { writeVerification } from "../../src/shared/verification";
 import { startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
@@ -21,6 +27,7 @@ import { connectToFileCheck } from "./fileChecks";
 import { connectToMind, type MindClient } from "./mindClient";
 import { readMind, writeMind } from "./minds";
 import { type Agent, type RunRequest, runner } from "./ownRunShared";
+import { startReferenceServices } from "./referenceServices";
 import { shapeOf } from "./transcript";
 
 export interface Asked {
@@ -150,7 +157,10 @@ async function harbour(
     reply = "",
     modelSetUp = false,
     usage,
+    lookup,
   }: {
+    /** The base URL the reference check's services answer at: the local stand-in. */
+    lookup?: string | undefined;
     apart?: number;
     unanswered?: Unanswered | undefined;
     propose?: boolean;
@@ -189,7 +199,11 @@ async function harbour(
   };
   const { core } = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi: own.adapter, ...(usageData && { usageData }) },
+    {
+      ownAi: own.adapter,
+      ...(usageData && { usageData }),
+      ...(lookup && { referenceLookup: { crossref: lookup, arxiv: lookup, openalex: lookup } }),
+    },
     { modelSetUp },
   );
   if (usage) await core.updatePrivacySettings({ usageData: true });
@@ -218,6 +232,11 @@ function countsOf(client: Pick<MindClient, "doc" | "blocks">) {
   const skipped = mindCheckOf(client.doc)?.skipped ?? [];
   return {
     leftOut: referencesLeftOutOf(root, skipped),
+    /** The lines the card says may be references and aren't sent: those the model didn't answer about. */
+    withheld: referencesToSend(
+      referenceCandidatesOf(listBlocksOf(client.blocks)),
+      readReferenceAnswers(client.doc),
+    ).withheld,
     /** The sentences the card counts, those the check left out aside, with no mark shown. */
     counted: sentencesToCheck(EditorState.create({ doc: root }), new Set(skipped)).map(
       ({ text }) => text,
@@ -229,16 +248,23 @@ function countsOf(client: Pick<MindClient, "doc" | "blocks">) {
 /**
  * Checks a file of `paragraphs` on the User's own AI, answering each page's question with `answer`;
  * with `apart`, each run after the first starts that many milliseconds late, and with `leave`, the
- * first run walks away after its first page.
+ * first run walks away after its first page. With `lookUp`, the User then presses Check references,
+ * the services the local stand-in, which knows no work.
  */
 export async function checkFile(
   paragraphs: readonly string[],
   answer: Answer = reader,
-  { apart = 0, leave = false }: { apart?: number; leave?: boolean } = {},
+  {
+    apart = 0,
+    leave = false,
+    lookUp = false,
+  }: { apart?: number; leave?: boolean; lookUp?: boolean } = {},
 ) {
+  const services = lookUp ? await startReferenceServices({ works: [] }) : null;
   const { core, coast, sources, seen, own } = await harbour(answer, {
     apart,
     ...(leave && { unanswered: "leave" as const }),
+    lookup: services?.url,
   });
   const [report] = await addAndProcess(core, [
     await writeSourceFile(sources, "Report.md", `${paragraphs.join("\n\n")}\n`),
@@ -254,7 +280,8 @@ export async function checkFile(
     await expect.poll(() => ends.length, { timeout: 30_000 }).toBeGreaterThan(0);
     const client = await connectToFileCheck(core, report.id);
     await client.settled();
-    const { leftOut, counted, marked } = countsOf(client);
+    const { leftOut, counted, marked, withheld } = countsOf(client);
+    const looked = services ? await core.checkReferences(ends[0]?.mindId ?? "") : null;
     /** The paragraphs, headings aside, a sentence of which the model judged or carries a mark. */
     const judged = (texts: readonly string[]) =>
       paragraphs.filter(
@@ -271,9 +298,18 @@ export async function checkFile(
       marked: judged(marked),
       leftOut,
       counted,
+      withheld,
+      /** The entries the reference check listed, as the User sees them. */
+      lookedUp:
+        looked?.kind === "checked" ? looked.references.map(({ reference }) => reference) : [],
+      /** Every request the services received, its words decoded. */
+      sent: (services?.requests ?? []).map(({ path }) =>
+        decodeURIComponent(path.replace(/\+/g, " ")),
+      ),
     };
   } finally {
     core.close();
+    await services?.close();
   }
 }
 

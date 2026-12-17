@@ -13,7 +13,13 @@ import {
   gatherConversationFiles,
 } from "./conversationFilesGather";
 import { createCoreSliceYielder } from "./conversationFilesLayout";
-import { bindingsToRecord, type ConversationBindingsMap } from "./conversationFilesPaths";
+import { copyTextInPages } from "./conversationFilesPagedText";
+import {
+  bindingsToRecord,
+  bindingsWithEarlier,
+  type ConversationBindingsMap,
+  foldFileKey,
+} from "./conversationFilesPaths";
 import {
   CONVERSATION_LIBRARY_DIR,
   type ConversationFilePlan,
@@ -26,7 +32,9 @@ export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   readonly store: ConversationFilesAdapter;
   readUnits(documentId: string): readonly UnitText[];
   speakersOf?(documentId: string): TranscriptSpeakers | null;
-  readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
+  readFallbackPassages?(
+    documentId: string,
+  ): readonly { page?: number | null; text: string; contentHash?: string }[];
   nowMs?(): number;
   afterLayout?(conversationId: string): Promise<void>;
   /** Aborted once the files start closing: a layout under way stops at its next step (#1741). */
@@ -66,6 +74,8 @@ export interface HeldLayout {
   readonly scope: SearchScope | undefined;
   readonly usedAt: number | undefined;
   readonly bindings: ConversationBindingsMap;
+  /** Copies whose earlier version stayed on disk, by folded path: theirs is in `bindings`. */
+  readonly earlier?: ReadonlySet<string>;
 }
 
 /**
@@ -215,11 +225,19 @@ export function createConversationLayOut(
         await maybeYield();
         if (abandoned() || refused()) return ended();
         const nextBindings = bindings.next(plan.entries);
-        const items = syncItemsOf(plan, (entry) =>
-          entry.kind === "document"
-            ? (liveTexts.get(entry.documentId) ??
-              documentTextOf(deps, entry.documentId, entry.notRead))
-            : (noteTexts.get(entry.mindId) ?? ""),
+        const items = syncItemsOf(
+          plan,
+          (entry) =>
+            entry.kind === "document"
+              ? (liveTexts.get(entry.documentId) ??
+                documentTextOf(deps, entry.documentId, entry.notRead))
+              : (noteTexts.get(entry.mindId) ?? ""),
+          (entry, pace) =>
+            liveTexts.has(entry.documentId)
+              ? Promise.resolve(undefined)
+              : copyTextInPages(deps, entry, pace, () => {
+                  run.stopped = true;
+                }),
         );
         // Taken away while this was planned: never written, laid out again with the reach now.
         if (leftReach(plan.entries, reach, reachNow())) {
@@ -255,7 +273,8 @@ export function createConversationLayOut(
         // A clear since it was asked for may have run before anything was written, so this
         // removes what it wrote, as it does once it is no longer allowed.
         if (!isStale() && !refused()) {
-          kept.keep(conversationId, nextBindings, bindings.reserved);
+          const laidBindings = bindingsWithEarlier(nextBindings, bindings.merged, synced.kept);
+          kept.keep(conversationId, laidBindings, bindings.reserved);
           plans.set(conversationId, {
             plan,
             libraryDir: synced.libraryDir,
@@ -264,7 +283,12 @@ export function createConversationLayOut(
             mindId,
             scope,
             usedAt,
-            bindings: nextBindings,
+            bindings: laidBindings,
+            ...(synced.kept?.length && {
+              earlier: new Set(
+                synced.kept.map((each) => foldFileKey(`${synced.libraryDir}/${each}`)),
+              ),
+            }),
           });
           await deps.afterLayout?.(conversationId);
         }

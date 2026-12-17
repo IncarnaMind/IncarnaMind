@@ -1,10 +1,18 @@
 /**
  * Which Blocks of a file's reference list code confirms as entries (#4244), for its Check to leave
- * out the ones its model names too, and how many entries are left out as the file stands. Read by
- * the core to ask and to judge, and by the window to count, so both read the same entries.
+ * out the ones its model names too, and how many entries are left out as the file stands; and which
+ * of its entries the reference check sends, those the model named (#4382). Read by the core to ask,
+ * to judge and to look up, and by the window to count, so both read the same entries.
  */
+import type * as Y from "yjs";
+import { MIND_SETTINGS_FIELD } from "../core/api";
 import { blockLineKey, blockTextKey } from "./mindCheck";
-import { type ListBlock, type ParsedReference, parsedReferences } from "./referenceList";
+import {
+  type ListBlock,
+  type ListedReference,
+  type ParsedReference,
+  parsedReferences,
+} from "./referenceList";
 
 /** Fewer entries side by side than this, and none is proposed: one alone may be a sentence. */
 const LEAST_RUN = 2;
@@ -17,6 +25,8 @@ export const shownCharacters = (text: string): string[] => [...text.replace(/\s+
 export interface ReferenceProposal {
   /** The entries proposed, in order, each with all its Blocks. */
   entries: readonly ParsedReference[];
+  /** Every entry the reference check may look up, in order: the model is asked about each. */
+  candidates: readonly ParsedReference[];
   /** Their Blocks: what would be left out were every one of them named. */
   proposed: ReadonlySet<string>;
   /** Each Block's text, by id. */
@@ -75,7 +85,10 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
     at = Math.max(end, at + 1);
   }
   const proposed = new Set(kept.flatMap(({ blockIds }) => blockIds));
-  return proposed.size > 0 ? { entries: kept, proposed, texts } : null;
+  const candidates = entries.filter((entry) => entry.checkable);
+  return proposed.size > 0 || candidates.length > 0
+    ? { entries: kept, candidates, proposed, texts }
+    : null;
 }
 
 /**
@@ -136,4 +149,98 @@ export function namedWhole(
       .filter(({ blockIds }) => blockIds.every((id) => named.has(id) || out(id)))
       .flatMap(({ blockIds }) => blockIds.filter((id) => named.has(id))),
   );
+}
+
+/** Where a check keeps the model's answers about which reference-list Blocks are entries (#4382). */
+const ANSWERS_KEY = "referenceAnswers";
+
+/** The model's answers, by `blockTextKey`: the Blocks it was asked about, and those it named. */
+export interface ReferenceAnswers {
+  answered: ReadonlySet<string>;
+  named: ReadonlySet<string>;
+}
+
+const keysIn = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((each): each is string => typeof each === "string") : [];
+
+export function readReferenceAnswers(doc: Y.Doc | null | undefined): ReferenceAnswers {
+  const value = doc?.getMap(MIND_SETTINGS_FIELD).get(ANSWERS_KEY);
+  const record =
+    typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  return { answered: new Set(keysIn(record.answered)), named: new Set(keysIn(record.named)) };
+}
+
+/**
+ * Keeps the model's answer about `asked`, Blocks by their id and the words it was shown, `named`
+ * those it called entries, over any earlier answer about the same words; an answer about words a
+ * Block no longer says (`now`, each Block's words by id) is dropped.
+ */
+export function writeReferenceAnswers(
+  settings: Y.Map<unknown>,
+  asked: readonly { blockId: string; full: string }[],
+  named: ReadonlySet<string>,
+  now: ReadonlyMap<string, string>,
+): void {
+  const before = readReferenceAnswers(settings.doc);
+  const standing = new Set([...now].map(([id, text]) => blockTextKey(id, text)));
+  const answered = new Set([...before.answered].filter((key) => standing.has(key)));
+  const namedNow = new Set([...before.named].filter((key) => standing.has(key)));
+  for (const { blockId, full } of asked) {
+    const key = blockTextKey(blockId, full);
+    answered.add(key);
+    if (named.has(blockId)) namedNow.add(key);
+    else namedNow.delete(key);
+  }
+  settings.set(ANSWERS_KEY, { answered: [...answered], named: [...namedNow] });
+}
+
+/**
+ * Drops every answer about `blockIds`, for the lookup to read them by their shape alone: a page
+ * whose answer about them was no answer (#4382).
+ */
+export function forgetReferenceAnswers(
+  settings: Y.Map<unknown>,
+  blockIds: ReadonlySet<string>,
+): void {
+  const before = readReferenceAnswers(settings.doc);
+  const kept = (keys: ReadonlySet<string>) =>
+    [...keys].filter((key) => !blockIds.has(key.slice(0, key.lastIndexOf("="))));
+  settings.set(ANSWERS_KEY, { answered: kept(before.answered), named: kept(before.named) });
+}
+
+/** An entry the reference check may send, with the keys its model's answer is kept by. */
+export interface ReferenceCandidate extends ListedReference {
+  /** Each of its Blocks' `blockTextKey` as it reads now. */
+  keys: readonly string[];
+  shaped: boolean;
+}
+
+/** Every entry of `blocks`' reference lists the reference check may send, in order. */
+export function referenceCandidatesOf(blocks: readonly ListBlock[]): ReferenceCandidate[] {
+  const texts = new Map(blocks.map((block) => [block.id, block.text]));
+  return parsedReferences(blocks).entries.flatMap(({ blockIds, text, checkable, shaped }) => {
+    const [blockId] = blockIds;
+    const keys = blockIds.map((id) => blockTextKey(id, texts.get(id) ?? ""));
+    return checkable && blockId !== undefined ? [{ blockId, text, shaped, keys }] : [];
+  });
+}
+
+/**
+ * The entries the reference check sends (#4382): each the model named, every one of its Blocks by
+ * the words it was shown; where the model has no answer about all of them as they read, each whose
+ * shape is an entry's, so no line goes out by its place alone. `withheld`: how many of those with
+ * no answer it doesn't send, any of which may be an entry.
+ */
+export function referencesToSend(
+  candidates: readonly ReferenceCandidate[],
+  answers: ReferenceAnswers,
+): { references: ListedReference[]; withheld: number } {
+  const all = (keys: readonly string[], of: ReadonlySet<string>) => keys.every((k) => of.has(k));
+  let withheld = 0;
+  const sent = candidates.filter(({ keys, shaped }) => {
+    if (all(keys, answers.answered)) return all(keys, answers.named);
+    if (!shaped) withheld += 1;
+    return shaped;
+  });
+  return { references: sent.map(({ blockId, text }) => ({ blockId, text })), withheld };
 }
