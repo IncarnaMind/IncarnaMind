@@ -7,6 +7,7 @@ import type { NoteTurnEvent } from "../../src/core/api";
 import { hashBytes } from "../../src/core/documents/files";
 import { openDatabase } from "../../src/core/storage";
 import * as mindQueries from "../../src/core/versions/mindQueries";
+import * as proposalMerge from "../../src/core/proposals/merge";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder, startCore, tickingClock } from "../helpers/core";
@@ -365,6 +366,7 @@ describe("version-list follow-ups", () => {
   }, 30_000);
 
   test("an AI turn leaves an unchanged autosave alone and keeps the changed state without an extra checkpoint", async () => {
+    let now = Date.parse("2026-10-06T09:00:00.000Z");
     let change = false;
     const ownAi: OwnAiRunner = {
       installed: async () => true,
@@ -406,7 +408,7 @@ describe("version-list follow-ups", () => {
     };
     const started = await startAgentsCore(
       checkingModel({}, []),
-      { ownAi, conversationFiles: false },
+      { ownAi, conversationFiles: false, now: () => new Date(now++) },
       { modelSetUp: false },
     );
     const { core } = started;
@@ -459,11 +461,14 @@ describe("version-list follow-ups", () => {
     expect((await core.listCheckpoints(mind.id)).checkpoints.map((v) => v.id)).toEqual([
       autosave.id,
     ]);
+    const decoded = vi.spyOn(proposalMerge, "docOf");
     await core.applyAskedChanges({
       answerId: completed.turnId,
       mindId: mind.id,
       requests: completed.applied.map((each) => each.request),
     });
+    console.info("Documents decoded during accept:", decoded.mock.calls.length);
+    decoded.mockRestore();
     await client.settled();
     expect(readMind(client).textContent).toContain("leave late");
     expect((await core.listCheckpoints(mind.id)).checkpoints.map((v) => v.id)).toEqual([
@@ -503,5 +508,17 @@ describe("version-list follow-ups", () => {
     if (!savedBefore) throw new Error("The unsaved change was not kept");
     await core.putBackVersion({ kind: "mind", id: mind.id }, savedBefore.id);
     expect(readMind(client).textContent).toContain("under rain");
+    now += 5 * 60 * 1000;
+    writeMind(client, [note("A later autosave in the same hour.")]);
+    await client.settled();
+    await core.saveCheckpoint(mind.id, "idle");
+    now += 100 * 24 * 60 * 60 * 1000;
+    writeMind(client, [note("A much later autosave.")]);
+    await client.settled();
+    await core.saveCheckpoint(mind.id, "idle");
+    versions = await core.listVersions({ kind: "mind", id: mind.id });
+    expect(versions.versions.find((v) => v.id === autosave.id)?.actor.kind).toBe("user");
+    await core.putBackVersion({ kind: "mind", id: mind.id }, autosave.id);
+    expect(readMind(client).textContent).toContain("leave early");
   }, 30_000);
 });
