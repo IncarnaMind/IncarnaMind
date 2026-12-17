@@ -58,6 +58,8 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   scopeKey(pairingId: string, mindId: string, scope?: SearchScope, allDocuments?: boolean): string;
   /** Where a Document's current version is laid out for the conversation, once prepared. */
   fileOf?(conversationId: string, documentId: string): string | null;
+  /** Every Document the conversation has had laid out (#4392). */
+  documentsLaidOut?(conversationId: string): readonly { documentId: string; name: string }[];
   recordFileRead(pairingId: string, documentId: string, name: string): void;
 }
 
