@@ -72,12 +72,13 @@ async function stoppedMeeting(own: ReturnType<typeof program>) {
     const turns = conversationId ? await core.noteConversation(conversationId) : [];
     return turns.map((turn) => [turn.request.split("\n")[0], turn.outcome, turn.problem ?? null]);
   };
-  return { core, ask, lines };
+  return { core, pairingId: started.pairing.id, ask, lines };
 }
 
 const PRESS = "Write the notes from the call";
 
 describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, () => {
+  type Meeting = Awaited<ReturnType<typeof stoppedMeeting>>;
   test.each([
     [
       "the program isn't installed and never was",
@@ -86,9 +87,9 @@ describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, (
       },
     ],
     [
-      "the User doesn't allow it",
-      (own: ReturnType<typeof program>) => {
-        own.state.consent = false;
+      "the User took back sending to it",
+      async (_own: ReturnType<typeof program>, meeting: Meeting) => {
+        await meeting.core.revokeConsent("hosted-agents", `agent:${meeting.pairingId}`);
       },
     ],
     [
@@ -105,8 +106,9 @@ describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, (
     ],
   ])("a press handed over by its link leaves no line when %s", async (_why, handOver) => {
     const own = program();
-    handOver(own);
-    const { ask, lines } = await stoppedMeeting(own);
+    const meeting = await stoppedMeeting(own);
+    await handOver(own, meeting);
+    const { ask, lines } = meeting;
     expect(await ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "link" });
     expect(await ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "link" });
     expect(await lines()).toEqual([]);

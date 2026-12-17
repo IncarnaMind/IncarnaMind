@@ -209,6 +209,7 @@ import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sent
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
+import { settleUnsentWriteNotes } from "./unsentWriteNotes";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -2546,6 +2547,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             turnId,
           ],
         );
+        settleUnsentWriteNotes(db, { turnId, refused: problem !== null, at: now });
       } finally {
         tellEndAgain(
           preflightEvent(preflight, {
