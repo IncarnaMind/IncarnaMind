@@ -17,6 +17,8 @@ const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "unsupported",
   "check-unsupported",
   "bad-config",
+  "settings-invalid",
+  "settings-unreadable",
   "restricted-mode",
   "unreadable",
   "missing",
@@ -38,6 +40,8 @@ export type OwnAiCheckPreflightProblem =
   | "no-answer"
   | "too-old"
   | "check-unsupported"
+  | "settings-invalid"
+  | "settings-unreadable"
   | "failed";
 
 export type OwnAiPreflightDecision<TProblem extends string> =
@@ -79,6 +83,9 @@ export function decideOwnAiPreflight(
     return wasPreviouslyKnown ? { kind: "problem", problem: "missing" } : { kind: "link" };
   }
   if (!status || status.kind === "ready") return { kind: "ready" };
+  if (status.kind === "settings-invalid" || status.kind === "settings-unreadable") {
+    return mode === "check" ? { kind: "problem", problem: status.kind } : { kind: "link" };
+  }
   if (status.kind === "missing") {
     const stillOnDisk = input.stillInstalled ?? installed;
     if (stillOnDisk) return { kind: "problem", problem: "unreachable" };
