@@ -239,4 +239,8 @@ export async function* streamElements(
     }
     buffer = buffer.slice(consumed);
   }
+  open.lastIndex = 0;
+  // A part that ends inside an element asked for lost the rest of it (#3963).
+  const unclosed = open.exec(buffer);
+  if (unclosed) throw broken(`${unclosed[0]}> isn't closed`);
 }

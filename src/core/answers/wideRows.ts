@@ -120,7 +120,7 @@ function wideLines(units: readonly UnitText[]): Map<number, WideLine> {
 
 /** Stands in for a repeated header's line until the rows' other marks are placed, then goes. */
 const DROPPED = "\u0000";
-const PREFIX = /^(…?)((?:\[[^\]\n]*\] +)*)/;
+const PREFIX = /^(…?)((?:\[[^\]\n\t]*\] +)*)/;
 
 /**
  * `shown`, a part of a sheet's Passage `text` from `start` on as an agent reads it, with each of

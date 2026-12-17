@@ -85,6 +85,9 @@ export const brokenRow =
   (xml) =>
     xml.replace(new RegExp(`(<row [^>]*?r="${row}"[^>]*>)`), "$1<c><v></c>");
 
+/** The part's last row left without its closing tag, the part otherwise whole. */
+export const lastRowUnclosed: PartChange = (xml) => xml.replace(/<\/row>(?![\s\S]*<\/row>)/, "");
+
 /** The part left out, as a copy that lost it. */
 export const gone: PartChange = () => null;
 

@@ -88,21 +88,14 @@ export function watchedChunks(chunks: AsyncIterable<string>): {
 }
 
 /**
- * The rows a workbook's formulas can't read: those past a limit, and each damaged sheet's past
- * the last row read, so a formula that reads further names the sheet as not read rather than
- * working with blanks (#3963).
+ * The rows a workbook's formulas can't read: those past a limit, and each damaged sheet's from
+ * the first row not read whole, so a formula that reads them names the sheet as not read rather
+ * than working with blanks (#3963).
  */
 export function cutRows(
   rowsCut: readonly { sheet: string; from: number }[],
-  sheets: readonly Sheet[],
-  damaged: readonly string[],
+  damaged: ReadonlyMap<string, number>,
 ): { cut?: { sheet: string; from: number }[] } {
-  const cut = [
-    ...rowsCut,
-    ...damaged.flatMap((name) => {
-      const sheet = sheets.find((each) => each.name === name);
-      return sheet ? [{ sheet: name, from: sheet.rowCount + 1 }] : [];
-    }),
-  ];
+  const cut = [...rowsCut, ...[...damaged].map(([sheet, from]) => ({ sheet, from }))];
   return cut.length > 0 ? { cut } : {};
 }

@@ -28,7 +28,15 @@ import {
 } from "../helpers/documents";
 import { structured } from "../helpers/handedFiles";
 import { replyingModel } from "../helpers/models";
-import { brokenRow, corrupted, cutAfterRow, gone, withParts } from "../helpers/workbookParts";
+import {
+  brokenRow,
+  corrupted,
+  cutAfterRow,
+  gone,
+  lastRowUnclosed,
+  sheetsHidden,
+  withParts,
+} from "../helpers/workbookParts";
 
 const FIXTURES = join(import.meta.dirname, "../fixtures");
 const fixture = (path: string) => readFileSync(join(FIXTURES, path));
@@ -44,6 +52,7 @@ const BOOKS = {
   "台账，工作表损坏.xlsx": corrupted(ledgerZh, SHEET2),
   "DCF, cut short.xlsx": withParts(dcf, { [SHEET2]: cutAfterRow(3) }),
   "DCF, a broken row.xlsx": withParts(dcf, { [SHEET2]: brokenRow(4) }),
+  "DCF, an unclosed row.xlsx": withParts(dcf, { [SHEET2]: lastRowUnclosed }),
   "Cedar, damaged.xlsx": corrupted(cedar, SHEET1),
   "ledger, no sheets.xlsx": withParts(ledger, { [SHEET1]: gone, [SHEET2]: gone }),
 };
@@ -103,6 +112,15 @@ test("a damaged sheet is named where the Library and an agent say what wasn't re
   const kept = (await core.readDocumentText(brokenAt.id)).pages.map((page) => page.text).join("\n");
   expect(kept).toContain("DCF ($m)");
   expect(kept).not.toContain("EBITDA\t");
+
+  // The last row left open in a part that otherwise ends whole: the rows before it kept, the sheet named.
+  const unclosed = byName("DCF, an unclosed row.xlsx");
+  expect(unclosed.status).toBe("ready");
+  expect(unclosed.unreadParts?.damagedSheets).toEqual(["DCF"]);
+  const before = (await core.readDocumentText(unclosed.id)).pages
+    .map((page) => page.text)
+    .join("\n");
+  expect(before).toContain("EBITDA\t");
 
   // Excel's file of one sheet that won't inflate, and a file with no sheet parts: damaged files.
   for (const name of ["Cedar, damaged.xlsx", "ledger, no sheets.xlsx"]) {
@@ -218,4 +236,41 @@ test("a workbook read before, its sheet cut short, is read again from the same b
     unreadParts: expect.objectContaining({ damagedSheets: ["DCF"] }),
   });
   second.close();
+});
+
+test("turning off the reading of hidden sheets takes their text out of search, a sheet newly damaged too", {
+  timeout: 120_000,
+}, async () => {
+  const { core } = await startAgentsCore(replyingModel("ok"));
+  const library = await createSourceFolder();
+  const hidden = { "xl/workbook.xml": sheetsHidden(["Assumptions"]) };
+  const path = await writeSourceFile(library, "DCF.xlsx", withParts(dcf, hidden));
+  const [doc] = await linkAndProcess(core, library);
+  if (!doc) throw new Error("Nothing was linked.");
+  const found = async () =>
+    (await core.searchPassages("Shares outstanding", { mode: "keyword" })).some(
+      (hit) => hit.documentId === doc.id,
+    );
+  expect(await found()).toBe(false);
+  await core.readHiddenSheets(doc.id, true);
+  await waitForProcessing(core, [doc.id]);
+  expect(await found()).toBe(true);
+
+  // The file changes, its DCF sheet now broken at row 4: that version replaces nothing.
+  const damaged = withParts(dcf, { ...hidden, [SHEET2]: brokenRow(4) });
+  await writeFile(path, damaged);
+  await core.reconcileDocuments();
+  const [kept] = await waitForProcessing(core, [doc.id]);
+  expect(kept).toMatchObject({ status: "failed", contentHash: sha256(withParts(dcf, hidden)) });
+
+  // The User takes the hidden sheets back: their text goes, damaged file or not.
+  await core.readHiddenSheets(doc.id, false);
+  const [read] = await waitForProcessing(core, [doc.id]);
+  expect(read).toMatchObject({
+    status: "ready",
+    contentHash: sha256(damaged),
+    unreadParts: expect.objectContaining({ hiddenSheets: ["Assumptions"], damagedSheets: ["DCF"] }),
+  });
+  expect(await found()).toBe(false);
+  core.close();
 });

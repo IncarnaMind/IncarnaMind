@@ -289,6 +289,31 @@ test("a wide row hidden by hand reads marked hidden before its labels, in the To
   library.close();
 });
 
+test("a wide row whose first cell opens a bracket a later cell closes keeps each cell under its label", {
+  timeout: 120_000,
+}, async () => {
+  const grid = english.map((row) => [...row]);
+  (grid[5] as (string | number)[])[0] = "[draft";
+  (grid[5] as (string | number)[])[1] = "final] 7";
+  const bytes = withParts(fixture("comparisons/Cedar Q3 2026 final.xlsx"), {
+    [SHEET1]: (xml) => gridOf(grid)(xml) ?? xml,
+  });
+  const { core } = await startAgentsCore(replyingModel("ok"));
+  const sources = await createSourceFolder();
+  const [doc] = await addAndProcess(core, [await writeSourceFile(sources, "Brackets.xlsx", bytes)]);
+  const folder = await core.createLibraryGroup({ name: "Books", description: "" });
+  await core.assignDocumentGroup(doc?.id ?? "", folder.id);
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({ name: "Claude Code", folderIds: [folder.id] });
+  const agent = await connectLegacyAgent(launch);
+  const text = (await readAll(agent, folder.id))
+    .flatMap((part) => part.documents.flatMap((each) => each.passages))
+    .map((passage) => passage.text)
+    .join("\n");
+  expect(text).toContain("[Item] [draft [Month 1] final] 7 [Month 2] ");
+  core.close();
+});
+
 /** Rows of words, each cell's words naming its row and column; row 3's 15th column 5,000 characters long. */
 function wordGrid(): string[][] {
   const word = (r: number, c: number, k: number) => `r${r}c${c}w${String(k).padStart(4, "0")}`;

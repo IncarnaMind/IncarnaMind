@@ -112,9 +112,12 @@ import type { PictureProblem } from "./web/pictures";
  * Passage's non-overlapping words are also indexed in `passages_own_fts`, see
  * `OWN_INDEX_CURRENT_SINCE`; Passages and Units themselves are unchanged). 36:
  * #3963 (a workbook's rows Units name the rows a filter or a collapsed group hides, and a sheet
- * whose part is missing or broken is named in `unread_parts`).
+ * whose part is missing or broken is named in `unread_parts`). 37: #3963 (a
+ * workbook's formula cells carry the value Excel saved or the one worked out
+ * from its inputs, a sheet whose part ends inside a row is named damaged, and
+ * a damaged sheet is cut after the last row read whole).
  */
-export const PROCESSING_VERSION = 36;
+export const PROCESSING_VERSION = 37;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this

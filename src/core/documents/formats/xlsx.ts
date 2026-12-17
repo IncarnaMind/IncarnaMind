@@ -193,7 +193,7 @@ export async function readWorkbook(
   const hiddenSheets: string[] = [];
   const rowsCut: { sheet: string; from: number }[] = [];
   const sheetsNotRead: string[] = [];
-  const damagedSheets: string[] = [];
+  const damaged = new Map<string, number>();
   const entries = descendants(workbook, "sheet");
   const ordered = readHidden
     ? [...entries.filter((entry) => !isHiddenSheet(entry)), ...entries.filter(isHiddenSheet)]
@@ -217,7 +217,7 @@ export async function readWorkbook(
       continue;
     }
     if (!part || !zip.has(part)) {
-      damagedSheets.push(name);
+      damaged.set(name, 1);
       continue;
     }
     // The hidden sheets' pass: the visible pass's cut is kept, and the limits start again, so
@@ -262,7 +262,7 @@ export async function readWorkbook(
     const partlyStruck = new Map<number, number[]>();
     const struckColumns = new Map<number, number[]>();
     const stream = watchedChunks(zip.textChunks(part, MAX_STREAMED_BYTES));
-    let ended: "whole" | "cut" | "broken" = "whole";
+    let stopped = false;
     try {
       for await (const element of streamElements(
         stream.chunks,
@@ -293,7 +293,7 @@ export async function readWorkbook(
             sheetsNotRead.push(name);
           else rowsCut.push({ sheet: name, from: rowNumber });
           truncated = true;
-          ended = "cut";
+          stopped = true;
           break;
         }
         rowsLeft--;
@@ -337,10 +337,10 @@ export async function readWorkbook(
       }
     } catch (error) {
       if (!brokenPart(error)) throw error;
-      ended = "broken";
+      damaged.set(name, rowNumber + 1);
     }
     // A damaged sheet keeps the rows read before the damage, so a Citation of them still holds.
-    if (ended === "broken" || (ended === "whole" && !stream.whole())) damagedSheets.push(name);
+    if (!stopped && !stream.whole()) damaged.set(name, rowNumber + 1);
     setAsideRows(sheet, {
       hidden: hiddenRows,
       partlyStruck,
@@ -372,9 +372,9 @@ export async function readWorkbook(
     ...(date1904 ? { date1904: true as const } : {}),
     ...(["1", "true"].includes(calc.iterate ?? "") ? { iterate: true as const } : {}),
     ...(calc.calcMode === "manual" ? { manual: true as const } : {}),
-    ...cutRows(rowsCut, sheets, damagedSheets),
-    ...(hiddenSheets.length + sheetsNotRead.length + damagedSheets.length > 0
-      ? { unread: [...hiddenSheets, ...sheetsNotRead, ...damagedSheets] }
+    ...cutRows(rowsCut, damaged),
+    ...(hiddenSheets.length + sheetsNotRead.length + damaged.size > 0
+      ? { unread: [...hiddenSheets, ...sheetsNotRead, ...damaged.keys()] }
       : {}),
     ...(sheetList.length > 0 ? { sheets: sheetList } : {}),
   };
@@ -386,7 +386,7 @@ export async function readWorkbook(
     hiddenSheets,
     rowsCut,
     sheetsNotRead,
-    damagedSheets,
+    damagedSheets: [...damaged.keys()],
     facts,
     unreadable: pkg.unreadable,
   };

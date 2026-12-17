@@ -311,6 +311,19 @@ export const sheetRowsUnread = (parts: UnreadParts | null | undefined, sheet: st
   (parts?.rowsCut.some((each) => each.sheet === sheet) ?? false) ||
   (parts?.damagedSheets?.includes(sheet) ?? false);
 
+/**
+ * The sheets a run must read whole for a workbook to count as read in full: each with rows, and
+ * each damaged one, empty or gone, which never is (#3963). `[""]` for a file with no sheets.
+ */
+export function requiredSheetsOf(
+  sheets: readonly { name: string; empty?: true }[],
+  parts: UnreadParts | null | undefined,
+): string[] {
+  if (sheets.length === 0) return [""];
+  const withRows = sheets.filter((each) => !each.empty).map((each) => each.name);
+  return [...new Set([...withRows, ...(parts?.damagedSheets ?? [])])];
+}
+
 /** Whether a Document said some of it wasn't read (#740, #4032). */
 export const unreadOfParts = (parts: UnreadParts): boolean =>
   sheetsUnreadOf(parts) ||
