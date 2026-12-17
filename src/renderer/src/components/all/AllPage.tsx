@@ -9,6 +9,7 @@ import {
 import {
   type AllKind,
   filterFolders,
+  filterTags,
   foldersWithin,
   isUnfiled,
   NO_FOLDER_FILTER,
@@ -113,6 +114,7 @@ export function AllPage() {
   const unread = useUnreadFiles(null);
   const unbound = useUnboundLinked();
   const disk = useAppStore((state) => state.folders);
+  const allTags = useAppStore((state) => state.tags);
 
   const folders = useMemo(() => {
     const collator = new Intl.Collator(language, { numeric: true, sensitivity: "base" });
@@ -134,6 +136,10 @@ export function AllPage() {
       collator.compare(kindWords(a, false, t), kindWords(b, false, t)),
     );
   }, [items, language, t]);
+  const tags = useMemo(
+    () => filterTags(allTags, items, view.tagIds),
+    [allTags, items, view.tagIds],
+  );
   const within = useMemo(
     () => foldersWithin(view.folderIds, [...groups, ...disk]),
     [view.folderIds, groups, disk],
@@ -145,13 +151,14 @@ export function AllPage() {
           filter: view.filter,
           folderIds: within,
           kinds: view.kinds,
+          tagIds: view.tagIds,
           search: view.search,
         }),
         view.sort,
         opened,
         language,
       ),
-    [items, view.filter, within, view.kinds, view.search, view.sort, opened, language],
+    [items, view.filter, within, view.kinds, view.tagIds, view.search, view.sort, opened, language],
   );
   const hasUnfiled = useMemo(() => items.some(isUnfiled), [items]);
   const [onlyFolder] = view.folderIds.size === 1 ? view.folderIds : [];
@@ -164,11 +171,14 @@ export function AllPage() {
       : undefined,
   );
   const emptyLinked = useLinkedFolderEmptyState(linkedShown?.linked ?? folderLinked);
-  const extraFilter = view.filter !== "all" || view.search.trim() !== "" || view.kinds.size > 0;
+  const extraFilter =
+    view.filter !== "all" || view.search.trim() !== "" || view.kinds.size + view.tagIds.size > 0;
   useForgetGoneFolders(folders);
   useFocusKept(shown, scroller);
   const narrowed =
-    view.filter !== "all" || view.search !== "" || view.folderIds.size + view.kinds.size > 0;
+    view.filter !== "all" ||
+    view.search !== "" ||
+    view.folderIds.size + view.kinds.size + view.tagIds.size > 0;
 
   return (
     <main
@@ -178,7 +188,7 @@ export function AllPage() {
       onPaste={(event) => pasteLinks(event, folder?.id ?? null)}
       className="@container/all flex min-h-0 min-w-0 flex-1 flex-col bg-sheet"
     >
-      <AllHeader folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} />
+      <AllHeader folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} tags={tags} />
       <div
         ref={setScroller}
         data-testid="all-scroller"

@@ -75,8 +75,12 @@ function note(): { doc: Y.Doc; blocks: Y.XmlFragment } {
   return { doc, blocks };
 }
 
+type Change = (at: (start: string) => number) => NamedChange;
+
 /** The agent's changes, `at` a paragraph by the words it starts with, as propose_changes writes. */
-function named(...changes: ((at: (start: string) => number) => NamedChange)[]) {
+const named = (...changes: Change[]) => namedBy(REQUEST, ...changes);
+
+function namedBy(request: string, ...changes: Change[]) {
   return (blocks: Y.XmlFragment) => {
     const read = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
     const at = (start: string) => {
@@ -89,7 +93,7 @@ function named(...changes: ((at: (start: string) => number) => NamedChange)[]) {
       blocks,
       read,
       changes.map((change) => change(at)),
-      optionsWith(() => `ai-${++ids}`),
+      { ...optionsWith(() => `${request}-${++ids}`), request },
     );
   };
 }
@@ -176,6 +180,12 @@ const SHAPES: Record<string, (blocks: Y.XmlFragment) => void> = {
 };
 
 const TYPED_WHILE_WAITING = "a Block the User typed in while it waited";
+const ANOTHER_WAITING = "another request waiting in the Block before it";
+const another = namedBy("another-request", (at) => ({
+  kind: "rewrite",
+  at: at("Tides rise"),
+  text: "Tides rise and fall twice each day along the pier.",
+}));
 
 /** Copies of one Note with the change of `shape` waiting in it. */
 function waiting(shape: string): () => { doc: Y.Doc; blocks: Y.XmlFragment } {
@@ -184,6 +194,10 @@ function waiting(shape: string): () => { doc: Y.Doc; blocks: Y.XmlFragment } {
   if (!write) throw new Error(`No shape ${shape}.`);
   made.doc.transact(() => write(made.blocks));
   if (shape === TYPED_WHILE_WAITING) made.doc.transact(() => typeIn(made.blocks, "moon", " Mine."));
+  if (shape === ANOTHER_WAITING) {
+    made.doc.transact(() => another(made.blocks));
+    if (!made.blocks.toJSON().includes("another-request")) throw new Error("Nothing else waits.");
+  }
   const state = Y.encodeStateAsUpdate(made.doc);
   return () => {
     const doc = new Y.Doc();
@@ -199,7 +213,7 @@ afterEach(() => {
 });
 
 describe("the Undo an applied change keeps (#4200)", () => {
-  test.each([...Object.keys(SHAPES), TYPED_WHILE_WAITING])(
+  test.each([...Object.keys(SHAPES), TYPED_WHILE_WAITING, ANOTHER_WAITING])(
     "%s: the same as from the whole Note, and kept",
     (shape) => {
       const copy = waiting(shape);

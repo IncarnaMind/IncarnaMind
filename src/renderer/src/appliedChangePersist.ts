@@ -272,11 +272,11 @@ export async function undoPersistedAppliedChange(
     doc.transact(() => {
       ok = applyExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), revert);
       if (!ok) return;
-      const blockIds = revert.map((entry) => entry.id);
-      // Newest first: each request kept the origin it found, which the one before it had given.
-      for (const request of [...(record.requests ?? [])].reverse()) {
-        restoreOrigins(doc, request, blockIds);
-      }
+      restoreOrigins(
+        doc,
+        record.requests ?? [],
+        revert.map((entry) => entry.id),
+      );
     }, new RevertingAppliedChange());
     return ok;
   });

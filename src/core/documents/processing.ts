@@ -12,7 +12,6 @@ import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { messageOf } from "../../shared/errorMessage";
-import { pageScale } from "../../shared/figures";
 import type { TextUnit } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
 import {
@@ -35,10 +34,8 @@ import {
   webPageReference,
   xmpProperties,
 } from "../referenceRecords/read";
-import { BOILERPLATE_PARAMETERS, stripBoilerplate } from "./boilerplate";
 import { creationDate, ownDate, pdfDate, sheetYearText, w3cDate } from "./creationDate";
 import { isBinary } from "./decode";
-import { addDepositionAnchors, hasPrintedLines } from "./deposition";
 import { ExtractionError, extractText, type PageReading, pdfMetadata } from "./extract";
 import { readableText } from "./fileProperties";
 import { officeProperties } from "./formats/coreProperties";
@@ -47,13 +44,12 @@ import { htmlTitleOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { isPackageKind } from "./formats/zip";
-import { joinCjkLineWraps } from "./lineWrap";
-import { buildPassagesWithKeywords, keywordRows } from "./ownText";
-import { type BuiltPassage, buildPassages } from "./passages";
+import { headOf, ownText, processedOf } from "./laidOut";
+import { keywordRows } from "./ownText";
+import type { BuiltPassage } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { finishReadStamp, refuseTooLargePackage, startReadStamp } from "./readFreshness";
 import { documentTitle } from "./title";
-import { unreadMessage } from "./unreadMessage";
 import type { PictureProblem } from "./web/pictures";
 
 /**
@@ -295,7 +291,7 @@ export const PICTURES_CURRENT_SINCE = 10;
 export const METADATA_VERSION = 5;
 
 /** How many of a PDF's first pages a DOI or an arXiv id is looked for in (#286). */
-const REFERENCE_PAGES = 2;
+export const REFERENCE_PAGES = 2;
 
 /** Extracts a Document's text into Passages and Units, and reads its creation date. */
 export interface ProcessingJob {
@@ -328,6 +324,8 @@ export interface ScanJob {
    * (`DocumentHead`), before the pages after them (#2308).
    */
   head?: { pages: number; passages: number };
+  /** A version already stored while its scanned pages are read: not stored early again (#3289). */
+  earlyStored?: string;
 }
 
 /**
@@ -410,7 +408,7 @@ export interface ProcessedPassage extends BuiltPassage {
 }
 
 /** What became of the file's text. */
-type Processed =
+export type Processed =
   | {
       outcome: "ready";
       pageCount: number | null;
@@ -535,6 +533,8 @@ export interface ReadingChannel {
   progress(contentHash: string, read: number, of: number, unit: TextUnit | null): void;
   /** The version's first pages are read (`ScanJob.head`). */
   head(head: DocumentHead): void;
+  /** The version as it can be used while its scanned pages are read (`PageReading.early`). */
+  early?(result: ProcessingResult): void;
   signal: AbortSignal;
 }
 
@@ -567,6 +567,7 @@ export type WorkerResponse =
       progress: { contentHash: string; read: number; of: number; unit: TextUnit | null };
     }
   | { id: number; head: DocumentHead }
+  | { id: number; early: ProcessingResult }
   | { id: number; request: number; page: number; picture: PagePicture }
   | { id: number; request: number; page: number; file: Uint8Array }
   | { id: number; log: { event: string; fields: LogFields } };
@@ -696,6 +697,23 @@ export async function processFile(
               ? job.scan.keep.units.map((unit) => [unit.page, unit])
               : [],
           ),
+          ...(job.kind === "pdf" &&
+            job.scan.earlyStored !== version.contentHash && {
+              early: async (extracted) => {
+                const { processed, firstPages } = processedOf(job.kind, extracted);
+                // A scan with no text of its own waits to be read, as it always has.
+                if (processed.outcome !== "ready" || !processed.pages.some(ownText)) return;
+                const firstUnit = processed.pages[0]?.text ?? null;
+                const metadata = await readMetadataOf(
+                  job.kind,
+                  bytes,
+                  firstUnit,
+                  firstPages,
+                  password,
+                );
+                channel.early?.({ ...processed, ...version, ...metadata });
+              },
+            }),
           ...(head &&
             job.kind === "pdf" && {
               head: {
@@ -899,35 +917,7 @@ async function processBytes(
       readPicture,
       readHiddenSheets,
     );
-    const firstPages = extracted.units.slice(0, REFERENCE_PAGES).map((unit) => unit.text);
-    const pages = laidOutPages(kind, extracted.units, extracted.keptBreaks);
-    const { pageCount, unread, parts, unreadable = [] } = extracted;
-    const passages = buildPassagesWithKeywords(pages);
-    if (passages.length === 0) {
-      // A scan none of whose pages could be read: it has text to find, once they can be.
-      const processed: Processed = unread
-        ? {
-            outcome: "failed",
-            reason: unread.forms ? "forms-unread" : "pages-unread",
-            message: unreadMessage(unread),
-          }
-        : { outcome: "no-text", pageCount, parts };
-      return { processed, firstPages, unreadable };
-    }
-    return {
-      processed: {
-        outcome: "ready",
-        pageCount,
-        passages,
-        pages,
-        unread,
-        parts,
-        ...(extracted.textEncoding !== undefined && { textEncoding: extracted.textEncoding }),
-        ...(extracted.fileAnnotations && { fileAnnotations: extracted.fileAnnotations }),
-      },
-      firstPages,
-      unreadable,
-    };
+    return processedOf(kind, extracted);
   } catch (error) {
     const processed: Processed =
       error instanceof ExtractionError
@@ -941,69 +931,4 @@ async function processBytes(
         : { outcome: "failed", reason: "processing-error", message: messageOf(error) };
     return { processed, firstPages: [], unreadable: [] };
   }
-}
-
-/** The extracted Units as Passages are built from them, and as they are stored. */
-function laidOutPages(
-  kind: DocumentKind,
-  units: readonly TextUnit[],
-  keptBreaks: ReadonlyMap<number, ReadonlySet<number>> | undefined,
-) {
-  // The running headers go while a page's lines are the ones extraction joined as they
-  // always were; the wider join comes after, where it reaches the model.
-  const starts: number[] = [];
-  const stripped =
-    kind === "pdf"
-      ? stripBoilerplate(addDepositionAnchors(units), BOILERPLATE_PARAMETERS, starts)
-      : units;
-  // Only a page pdf.js read has lines that break a sentence; a scanned page's rows are its
-  // layout, as a transcript's numbered lines are, and joining two of them would merge a
-  // table's rows or a deposition's lines (and move their anchors).
-  const laid =
-    kind === "pdf"
-      ? stripped.map((unit, index) => {
-          if (unit.label?.scan || hasPrintedLines(unit)) return unit;
-          const kept = unit.page === null ? undefined : keptBreaks?.get(unit.page);
-          return { ...unit, text: joinCjkLineWraps(unit.text, moved(kept, starts[index] ?? 0)) };
-        })
-      : stripped;
-  // The running header a page had before it was stripped, or a Word section's header or footer,
-  // kept as its scale marker: a page that wrote "(£'000)" there scaled its amounts, which the
-  // stored text doesn't show (#1001, #2365).
-  const markerOf = (written: string) => pageScale(written) ?? "";
-  return laid.map(({ runningText, ...unit }, index) => {
-    const scaleMarker = markerOf(runningText ?? "") || markerOf(units[index]?.text ?? "");
-    return { ...unit, scaleMarker };
-  });
-}
-
-/**
- * A PDF's first pages as the Library reads them (`DocumentHead`). Its first `passages` Passages
- * are given only once a further one shows they are whole, or the first pages are all of it.
- */
-function headOf(
-  contentHash: string,
-  units: readonly TextUnit[],
-  keptBreaks: ReadonlyMap<number, ReadonlySet<number>>,
-  passages: number,
-  pageCount: number,
-): DocumentHead {
-  const pages = laidOutPages("pdf", units, keptBreaks);
-  const built = buildPassages(pages);
-  const whole = built.length > passages || pages.length >= pageCount;
-  return {
-    contentHash,
-    pageCount,
-    passages: whole ? built.slice(0, passages).map((passage) => passage.text) : [],
-    units: pages.map(({ page, kind, label, text }) => ({ page, kind, label, text })),
-  };
-}
-
-/** The page's kept newlines after the text before them was cut off: the ones cut away are gone. */
-function moved(
-  kept: ReadonlySet<number> | undefined,
-  cut: number,
-): ReadonlySet<number> | undefined {
-  if (kept === undefined || cut === 0) return kept;
-  return new Set([...kept].map((at) => at - cut).filter((at) => at >= 0));
 }

@@ -5,6 +5,7 @@
  * could be read fails as a damaged file.
  */
 import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, expect, test } from "vitest";
 import type { Document } from "../../src/core/api";
@@ -12,7 +13,15 @@ import { documentFix } from "../../src/renderer/src/documentFix";
 import { translate } from "../../src/shared/i18n";
 import { unreadPartsText } from "../../src/shared/unreadFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import {
+  addAndProcess,
+  createSourceFolder,
+  documentAt,
+  linkAndProcess,
+  sha256,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
 import { structured } from "../helpers/handedFiles";
 import { replyingModel } from "../helpers/models";
 import { brokenRow, corrupted, cutAfterRow, gone, withParts } from "../helpers/workbookParts";
@@ -118,5 +127,46 @@ test("a damaged sheet is named where the Library and an agent say what wasn't re
   expect(read.notRead).toBe(
     `Read in part: "ledger, a sheet gone" (The sheet "Filtered" couldn't be read whole: the file may be damaged).`,
   );
+  core.close();
+});
+
+test("a changed workbook whose new version has a newly damaged sheet keeps its last good version searched", {
+  timeout: 120_000,
+}, async () => {
+  const { core } = await startAgentsCore(replyingModel("ok"));
+  const library = await createSourceFolder();
+  const goodPath = await writeSourceFile(library, "DCF.xlsx", dcf);
+  const brokenBefore = withParts(dcf, { [SHEET2]: brokenRow(4) });
+  const brokenPath = await writeSourceFile(library, "DCF, broken before.xlsx", brokenBefore);
+  const linked = await linkAndProcess(core, library);
+  const good = documentAt(linked, goodPath);
+  const damaged = documentAt(linked, brokenPath);
+  expect(good).toMatchObject({ status: "ready", contentHash: sha256(dcf) });
+
+  // The good file's DCF sheet now breaks at row 4: its rows after that, EBITDA among them, would go.
+  await writeFile(goodPath, withParts(dcf, { [SHEET2]: brokenRow(4) }));
+  // The file damaged before changes, its damage in the same sheet: that version is read.
+  const brokenLater = withParts(dcf, { [SHEET2]: brokenRow(6) });
+  await writeFile(brokenPath, brokenLater);
+  await core.reconcileDocuments();
+  const after = await waitForProcessing(core, [good.id, damaged.id]);
+
+  const kept = after.find((each) => each.id === good.id);
+  expect(kept).toMatchObject({
+    status: "failed",
+    failure: { reason: "unreadable" },
+    contentHash: sha256(dcf),
+  });
+  expect(kept && documentFix(kept)?.reason).toBe("library.fix.damaged");
+  const keptText = (await core.readDocumentText(good.id)).pages.map((page) => page.text).join("\n");
+  expect(keptText).toContain("EBITDA\t");
+  const found = await core.searchPassages("EBITDA", { mode: "keyword" });
+  expect(found.some((hit) => hit.documentId === good.id)).toBe(true);
+
+  expect(after.find((each) => each.id === damaged.id)).toMatchObject({
+    status: "ready",
+    contentHash: sha256(brokenLater),
+    unreadParts: expect.objectContaining({ damagedSheets: ["DCF"] }),
+  });
   core.close();
 });

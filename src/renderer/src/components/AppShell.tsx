@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { WINDOW_ID } from "../layoutSlice";
 import { PlusMenuPlaceholder, SidebarHeader } from "./SidebarHeader";
+import { sidebarFrameClass } from "./ui";
 
 /** The sidebar's width as last shown for this window, for the shell. */
 const SIDEBAR_WIDTH_KEY = "incarnamind.sidebarWidth";
@@ -51,10 +52,7 @@ export function AppShell() {
       className="relative flex h-screen overflow-hidden bg-frame"
     >
       <div aria-hidden="true" className="title-bar absolute inset-x-0 top-0 h-2" />
-      <div
-        className="flex min-w-[165px] shrink flex-col bg-frame"
-        style={{ flexBasis: rememberedSidebarWidth() }}
-      >
+      <div className={sidebarFrameClass} style={{ flexBasis: rememberedSidebarWidth() }}>
         <SidebarHeader>
           <PlusMenuPlaceholder />
         </SidebarHeader>

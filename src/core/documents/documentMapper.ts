@@ -71,6 +71,7 @@ export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   statusOf(row: TRow): DocumentStatus;
   progressOf(row: TRow): Document["progress"];
   scanProgressOf(documentId: string): Document["scan"];
+  stillReadingOf(row: TRow): Document["stillReading"] | null;
   failureOfStored(stored: string | null): Pick<DocumentFailure, "reason" | "contentKind">;
   unreadPages(row: TRow): number[];
   ownFileOf(row: TRow): Document["ownFile"];
@@ -117,6 +118,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
     const tagging = deps.taggingOf(row.status, row.tagging_status, deps.hasHead(row));
     const status = deps.statusOf(row);
     const failed = status === "failed";
+    const stillReading = deps.stillReadingOf(row);
     return {
       id: row.id,
       name: row.name,
@@ -130,7 +132,11 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       pageCount: row.page_count,
       status,
       progress: status === "embedding" ? deps.progressOf(row) : null,
-      scan: status === "extracting" || status === "queued" ? deps.scanProgressOf(row.id) : null,
+      scan:
+        status === "extracting" || status === "queued" || stillReading
+          ? deps.scanProgressOf(row.id)
+          : null,
+      ...(stillReading && { stillReading }),
       failure: failed
         ? {
             ...deps.failureOfStored(row.failure_reason),

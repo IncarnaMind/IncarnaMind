@@ -29,7 +29,7 @@ import {
   setUpWithDocuments,
 } from "../helpers/citations";
 import { startCore } from "../helpers/core";
-import { checkWellFormed, footnotesOf, paragraphsOf, part, textOf, unzip } from "../helpers/docx";
+import { checkWellFormed, paragraphsOf, part, textOf, unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, question, readMind, writeMind } from "../helpers/minds";
 import { promptOf } from "../helpers/models";
@@ -205,13 +205,12 @@ describe("a chart from a cited table", { timeout: 30_000 }, () => {
     expect(context).not.toContain("[Acme, p.");
   });
 
-  test("Markdown writes its caption, its values as a table, and its sources as footnotes", async () => {
+  test("Markdown writes its caption, its values as a table, and its sources named under it, with no number (#2412)", async () => {
     const model = figuresModel();
     const { core, client, mind } = await setUpWithDocuments(model, [
       { name: "Acme.pdf", contents: REPORT },
     ]);
     await askAndFinish(core, client, mind.id, "Revenue by quarter? Answer as a table.");
-    // Only the chart, so its footnotes are the export's only ones.
     const chart = chartOfFirstTable(client);
     writeMind(client, [chartBlock(chart)]);
     await client.settled();
@@ -228,10 +227,7 @@ describe("a chart from a cited table", { timeout: 30_000 }, () => {
         "| Q3 | 309.8 | 377.9 |",
         "| Q4 | 330.6 | 401.2 |",
         "",
-        "Source: [^1][^2] 1 value has no Citation.",
-        "",
-        "[^1]: Acme, p. 1",
-        "[^2]: Acme, p. 2",
+        "Source: Acme, p. 1; Acme, p. 2. 1 value has no Citation.",
         "",
       ].join("\n"),
     );
@@ -244,7 +240,7 @@ describe("a chart from a cited table", { timeout: 30_000 }, () => {
       (await core.exportMind(mind.id, { format: "markdown" })).data,
     );
     expect(chinese).toContain("*图表：Revenue by quarter*");
-    expect(chinese).toContain("数据来源：[^1][^2] 1 个数值没有引用。");
+    expect(chinese).toContain("数据来源：Acme，第 1 页；Acme，第 2 页。 1 个数值没有引用。");
   });
 
   test("a pie's export covers the one column it draws, its sources too (#503)", async () => {
@@ -268,15 +264,13 @@ describe("a chart from a cited table", { timeout: 30_000 }, () => {
         "| Q3 | 377.9 |",
         "| Q4 | 401.2 |",
         "",
-        "Source: [^1] 1 value has no Citation.",
-        "",
-        "[^1]: Acme, p. 2",
+        "Source: Acme, p. 2. 1 value has no Citation.",
         "",
       ].join("\n"),
     );
   });
 
-  test("Word has its picture, its caption, and its sources as real footnotes; with no picture, its table", async () => {
+  test("Word has its picture, its caption, and its sources named under it with no footnote; with no picture, its table (#2412)", async () => {
     const model = figuresModel();
     const pictures = fakePictures();
     const { core, client, mind } = await setUpWithDocuments(
@@ -307,17 +301,13 @@ describe("a chart from a cited table", { timeout: 30_000 }, () => {
     expect(part(files, "word/_rels/document.xml.rels")).toContain('Target="media/image1.png"');
     expect(part(files, "[Content_Types].xml")).toContain('Extension="png"');
 
-    // Under it, its caption and its sources, each a footnote Word numbers with the rest, set apart
-    // by a comma as the printed Note sets them: side by side, Word shows 1 and 2 as 12 (#3466).
+    // Under it, its caption and its sources by name, which take no footnote.
     const captions = paragraphsOf(document).filter((paragraph) => paragraph.style === "Caption");
     expect(captions.map((paragraph) => paragraph.text)).toEqual([
       "Chart: Revenue by quarter",
-      "Source: [1],[2] 1 value has no Citation.",
+      "Source: Acme, p. 1; Acme, p. 2. 1 value has no Citation.",
     ]);
-    expect(footnotesOf(part(files, "word/footnotes.xml"))).toMatchObject({
-      "1": "Acme, p. 1",
-      "2": "Acme, p. 2",
-    });
+    expect(exported.footnotes).toBe(0);
 
     // A host that can't draw pictures: the table of its values instead.
     const plain = await setUpWithDocuments(figuresModel(), [
@@ -331,7 +321,7 @@ describe("a chart from a cited table", { timeout: 30_000 }, () => {
     expect(textOf(part(tableOnly, "word/document.xml"))).toContain("Q3309.8377.9");
   });
 
-  test("a PDF has the same picture and caption, and its sources as numbered footnotes; with no picture, its table", async () => {
+  test("a PDF has the same picture and caption, and its sources named with no number; with no picture, its table (#2412)", async () => {
     const pictures = fakePictures();
     const { printed, printer } = fakePrinter();
     const { core, client, mind } = await setUpWithDocuments(
@@ -352,19 +342,18 @@ describe("a chart from a cited table", { timeout: 30_000 }, () => {
     expect(body).not.toContain("<table>");
     expect(body).toContain(
       '<p class="caption keep-next">Chart: Revenue by quarter</p>' +
-        '<p class="caption chart-sources">Source: <sup class="note-ref" data-note="1">1</sup>' +
-        '<sup class="note-ref" data-note="2">,2</sup> 1 value has no Citation.</p>',
+        '<p class="caption chart-sources">Source: Acme, p. 1; Acme, p. 2. 1 value has no Citation.</p>',
     );
-    expect(printed[0]?.notes).toEqual(["Acme, p. 1", "Acme, p. 2"]);
+    expect(printed[0]?.notes).toEqual([]);
 
-    // In the Mind's citation style, the sources side by side are one note, as a style cites them.
+    // In the Mind's citation style, the sources side by side are one source as the style names
+    // it, and still take no number: one Document cited twice is one source with both its pages.
     await core.setMindCitationStyle(mind.id, "chicago-notes");
     await core.exportMind(mind.id, { format: "pdf" });
     expect(printed[1]?.body).toContain(
-      '<p class="caption chart-sources">Source: <sup class="note-ref" data-note="1">1</sup> 1 value',
+      '<p class="caption chart-sources">Source: “Acme,” n.d., 1, 2. 1 value has no Citation.</p>',
     );
-    // One Document cited twice in the cluster is one source with both its pages.
-    expect(printed[1]?.notes).toEqual(["“Acme,” n.d., 1, 2."]);
+    expect(printed[1]?.notes).toEqual([]);
 
     // A host that can't draw pictures: the table of its values instead.
     const plain = fakePrinter();
@@ -487,7 +476,7 @@ describe("the versions a chart's Citations quote", () => {
 });
 
 describe("a chart of calculated figures (#2307)", { timeout: 30_000 }, () => {
-  test("an export says its values are calculated and footnotes each Input, never one cell as their source", async () => {
+  test("an export says its values are calculated and names each Input, never one cell as their source", async () => {
     const model = figuresModel();
     const { core, client, mind } = await setUpWithDocuments(model, [
       { name: "Acme.pdf", contents: REPORT },
@@ -498,12 +487,13 @@ describe("a chart of calculated figures (#2307)", { timeout: 30_000 }, () => {
     const markdown = new TextDecoder().decode(
       (await core.exportMind(mind.id, { format: "markdown" })).data,
     );
-    const footnotes = markdown.split("\n").filter((line) => line.startsWith("[^"));
-    expect(footnotes.map((line) => line.replace(/^\[\^\d+\]: /, ""))).toEqual([
+    const caption = markdown.split("\n").find((line) => line.startsWith("Source: ")) ?? "";
+    expect(caption.slice("Source: ".length).split("; ")).toEqual([
       expect.stringMatching(/^Regional sales 2026, Q1 2026, row 5/),
       expect.stringMatching(/^Regional sales 2026, Q2 2026, row 5/),
       expect.stringMatching(/^Regional sales 2026, Q3 2026, row 5/),
     ]);
+    expect(markdown).not.toContain("[^");
     expect(markdown).toContain("2 values are calculated.");
     expect(markdown).not.toContain("no Citation");
 

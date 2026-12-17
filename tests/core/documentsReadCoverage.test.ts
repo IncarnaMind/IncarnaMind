@@ -37,6 +37,7 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { connectToMind } from "../helpers/mindClient";
 import { encryptedOfficeFile, xlsxOf } from "../helpers/office";
 import { plainDeck } from "../helpers/pptx";
+import { brokenRow, withParts } from "../helpers/workbookParts";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
@@ -916,6 +917,46 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
   );
 
   // protects=Documents whose read Tool reports undecoded/unread text (notRead) never count as read in full in single-Document, multi-Document, or passageId reads; fails_when=a Document with notRead is reported as read in full
+  // protects=run_analysis over a sheet read only up to damage in its part never counts the workbook as read in full (#3963); fails_when=a damaged sheet's rows before the damage count as the whole sheet
+  it("never counts a damaged sheet that run_analysis read as read in full", async () => {
+    const dcf = withParts(
+      await readFile(join(import.meta.dirname, "../fixtures/workbooks/dcf.xlsx")),
+      {
+        "xl/worksheets/sheet2.xml": brokenRow(4),
+      },
+    );
+    const ctx = await setupFolder(
+      async (agent) => {
+        for (const sheet of ["Assumptions", "DCF"]) {
+          await agent.callTool({
+            name: "run_analysis",
+            arguments: {
+              title: `Sum ${sheet}`,
+              inputs: [{ name: "rows", documentId: ctx.docIds[0] ?? "", sheet }],
+              code: "print(len(inputs['rows']))",
+            },
+          });
+        }
+        return { kind: "finished", reply: "Checked both sheets." };
+      },
+      { docs: [{ name: "DCF.xlsx", content: dcf }], analysis: () => ({}) },
+    );
+    try {
+      const started = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "check both sheets",
+        pairingId: ctx.pairing.id,
+      });
+      const ended = await waitTurnEnded(ctx.core, started, ctx.events);
+      expect(ended.reading?.documents.find((d) => d.name === "DCF")).toMatchObject({
+        state: "partial",
+        via: "code",
+      });
+    } finally {
+      await ctx.core.close();
+    }
+  });
+
   it("never counts a Document with undecoded text (notRead) as read in full (switch off)", async () => {
     const damagedBytes = new Uint8Array(
       new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),

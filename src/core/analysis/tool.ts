@@ -1,6 +1,7 @@
 import { type AnalysisInput, noAnalysisOutput } from "../../shared/analysis";
 import { DOCUMENT_KINDS } from "../../shared/libraryFacts";
 import type { UnitText } from "../../shared/units";
+import { sheetRowsUnread } from "../../shared/unreadFiles";
 import type { AnalysisRuntime } from "../adapters";
 import { setAsideRowsOf } from "../answers/sheetRows";
 import type {
@@ -731,9 +732,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
               read.workbook.sheets.length > 0
                 ? read.workbook.sheets.filter((each) => !each.empty).map((each) => each.name)
                 : [""];
-            const sheetRowsCut =
-              read.record.cut ||
-              (read.workbook.unread?.rowsCut.some((each) => each.sheet === sheetKey) ?? false);
+            const sheetRowsCut = read.record.cut || sheetRowsUnread(read.workbook.unread, sheetKey);
             const wholeSheet =
               usable &&
               !read.workbook.ranged &&

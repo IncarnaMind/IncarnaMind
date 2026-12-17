@@ -141,6 +141,11 @@ export interface TaggerOptions {
   head?(id: string): { pageCount: number; passages: readonly string[] } | null;
   /** The Documents whose first pages are read while the rest is. */
   headIds?(): readonly string[];
+  /**
+   * Its text is stored while its scanned pages are still read (../documents, `stillReading`): it
+   * is tagged from its first pages, as a scan still being read is, or once it is read (#3289).
+   */
+  stillReading?(id: string): boolean;
 }
 
 /** A Document in these states has its text stored, embedded or not. */
@@ -223,22 +228,20 @@ export function createTagger(options: TaggerOptions) {
 
   /** Its text is read, or its first pages are while the rest is. */
   const hasText = (id: string, row: DocumentRow) =>
-    TEXT_STATES.includes(row.status) || !!options.head?.(id);
+    (TEXT_STATES.includes(row.status) && !options.stillReading?.(id)) || !!options.head?.(id);
 
   function excerptOf(id: string, row: DocumentRow): DocumentExcerpt {
-    const stored = db
-      .all<{ text: string }>(
-        `SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL
-         ORDER BY position LIMIT ?`,
-        [id, BigInt(EXCERPT_ROWS)],
-      )
-      .map((passage) => passage.text);
-    const head = stored.length === 0 ? options.head?.(id) : null;
+    const stored = db.all<{ text: string }>(
+      `SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL
+       ORDER BY position LIMIT ?`,
+      [id, BigInt(EXCERPT_ROWS)],
+    );
+    const head = stored.length === 0 || options.stillReading?.(id) ? options.head?.(id) : null;
     return {
       name: row.name,
       kind: row.kind as DocumentKind,
       pageCount: row.page_count ?? head?.pageCount ?? null,
-      text: excerptFromPassages(head ? head.passages : stored),
+      text: excerptFromPassages(head ? head.passages : stored.map((passage) => passage.text)),
     };
   }
 

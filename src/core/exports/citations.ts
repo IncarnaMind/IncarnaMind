@@ -13,6 +13,7 @@ import type { Translate } from "../../shared/locations";
 import { type SourceContext, sourceEntry, sourceKeyOf, sourcesOf } from "../../shared/sources";
 import type { CitationFormatRequest, CitedWork, FormattedCitations, StyledRun } from "../api";
 import { type Block, type Inline, NO_MARKS, type Pendings, trimTrailingSpace } from "../mindText";
+import { formatChartsApart } from "./chartClusters";
 import {
   type FigureInline,
   type FigureWriting,
@@ -21,35 +22,7 @@ import {
   figureWithheldText,
   figureWithNote,
 } from "./figures";
-
-/** Every run of inline content in the Blocks, in order, mapped by `map`. */
-function mapInlines(blocks: readonly Block[], map: (content: Inline[]) => Inline[]): Block[] {
-  const visit = (block: Block): Block => {
-    switch (block.kind) {
-      case "paragraph":
-      case "heading":
-      case "question":
-        return { ...block, content: map(block.content) };
-      case "list":
-        return { ...block, items: block.items.map((item) => item.map(visit)) };
-      case "quote":
-        return { ...block, content: block.content.map(visit) };
-      case "table":
-        return {
-          ...block,
-          rows: block.rows.map((row) =>
-            row.map((cell) => ({ ...cell, content: cell.content.map(visit) })),
-          ),
-        };
-      // A chart's sources, side by side, are one cluster: "Source: (Acme, 2025, p. 4; …)".
-      case "chart":
-        return { ...block, sources: map(block.sources) };
-      default:
-        return block;
-    }
-  };
-  return blocks.map(visit);
-}
+import { mapInlines, mapProse } from "./inlineRuns";
 
 /** Where a cluster starts in its content, how far it reaches, and its Citations. */
 interface Cluster {
@@ -164,7 +137,8 @@ function runsOf(runs: FormattedCitations["clusters"][number]["runs"]): StyledRun
  * core's `formatCitations`. A calculated figure's inputs are a cluster of their own, after its
  * text (./figures), as the editor shows them. An entry too thin to cite is written with the
  * details it has, never a placeholder the User would send (#1910); the Saved line counts them
- * instead. Blocks with no Citation come back as they were.
+ * instead. Blocks with no Citation come back as they were. A numeric style leaves a Chart's
+ * sources out, as the Note numbers none of them: the caption names them (#2412).
  */
 export async function styleCitations(
   blocks: readonly Block[],
@@ -173,10 +147,12 @@ export async function styleCitations(
   figures: FigureWriting,
 ): Promise<Block[]> {
   const works: CitedWork[][] = [];
+  const charted = new Set<number>();
   const checkedOf = new Map<string, Set<string>>();
+  const walk = style.format === "numeric" ? mapProse : mapInlines;
   // A figure whose Analysis record is lost has no work to format, but still writes its note (#2378).
   let lostFigure = false;
-  mapInlines(blocks, (content) => {
+  walk(blocks, (content, inChart) => {
     for (const cited of citedIn(content, figures)) {
       if ("figure" in cited) {
         if (figureWithheldText(cited.figure, figures) !== null) {
@@ -188,6 +164,7 @@ export async function styleCitations(
         else lostFigure = true;
         continue;
       }
+      if (inChart) charted.add(works.length);
       works.push(cited.citations.map((citation) => citation.work));
       for (const { work, footnote } of cited.citations) {
         if (!work.documentId || !footnote.checked) continue;
@@ -202,10 +179,7 @@ export async function styleCitations(
 
   const formatted =
     works.length > 0
-      ? await format({
-          style: style.id,
-          clusters: works.map((each) => ({ works: each })),
-        })
+      ? await formatChartsApart(format, style.id, works, charted)
       : {
           style: style.id,
           form: style.form,
@@ -214,7 +188,7 @@ export async function styleCitations(
           hangingIndent: false,
         };
   let next = 0;
-  const styled = mapInlines(blocks, (content) => {
+  const styled = walk(blocks, (content) => {
     const clusters = citedIn(content, figures);
     if (clusters.length === 0) return content;
     const out: Inline[] = [];
@@ -329,8 +303,9 @@ export function withholdWalledTextFigures(
  * The Blocks with a Bibliography at the end (#102), for a Numbered Mind that shows one: each
  * Document its Citations cite, once, with the Locations cited. A Citation a pending change
  * adds isn't in the Blocks of a read that leaves pending changes out, so it isn't counted; a
- * Word export, whose Blocks show them as tracked changes, counts it. Blocks with no Citation
- * come back as they were.
+ * Word export, whose Blocks show them as tracked changes, counts it. A Chart's sources are
+ * named in its caption and left out, as the Note's References leaves them out (#2412). Blocks
+ * with no Citation come back as they were.
  */
 export function addSources(
   blocks: readonly Block[],
@@ -338,7 +313,7 @@ export function addSources(
   heading: string,
 ): Block[] {
   const cited: Parameters<typeof sourcesOf>[0][number][] = [];
-  mapInlines(blocks, (content) => {
+  mapProse(blocks, (content) => {
     for (const inline of content) {
       if (inline.kind === "citation") cited.push(inline.work);
     }
@@ -368,8 +343,8 @@ export function addSources(
  * Bibliography's entries, and is written whether the Mind shows its Bibliography or not. A
  * Location whose quote wasn't found keeps the `unverified` mark. A Citation a change still
  * waiting adds is in the Blocks of a Word export, as a tracked insertion, so it is numbered and
- * listed with the rest; a PDF's Blocks leave it out. Blocks with no Citation come back as they
- * were.
+ * listed with the rest; a PDF's Blocks leave it out. A Chart's sources take no number, as in
+ * the Note: its caption names them (#2412). Blocks with no Citation come back as they were.
  */
 export function listCitations(
   blocks: readonly Block[],
@@ -378,7 +353,7 @@ export function listCitations(
   unverified: string,
 ): Block[] {
   const cited: Extract<Inline, { kind: "citation" }>[] = [];
-  mapInlines(blocks, (content) => {
+  mapProse(blocks, (content) => {
     for (const inline of content) if (inline.kind === "citation") cited.push(inline);
     return content;
   });
@@ -398,7 +373,7 @@ export function listCitations(
   };
   for (const citation of cited) numberOf(citation);
 
-  const styled = mapInlines(blocks, (content) => {
+  const styled = mapProse(blocks, (content) => {
     const clusters = clustersIn(content);
     if (clusters.length === 0) return content;
     const out: Inline[] = [];

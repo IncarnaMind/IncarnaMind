@@ -86,3 +86,17 @@ export function watchedChunks(chunks: AsyncIterable<string>): {
     whole: () => /<\/(?:[\w.-]+:)?worksheet>\s*$/.test(tail),
   };
 }
+
+/**
+ * Where each damaged sheet's rows stop being known: past the last row read, so a formula that
+ * reads further names the sheet as not read rather than working with blanks (#3963).
+ */
+export function damagedCut(
+  sheets: readonly Sheet[],
+  damaged: readonly string[],
+): { sheet: string; from: number }[] {
+  return damaged.flatMap((name) => {
+    const sheet = sheets.find((each) => each.name === name);
+    return sheet ? [{ sheet: name, from: sheet.rowCount + 1 }] : [];
+  });
+}

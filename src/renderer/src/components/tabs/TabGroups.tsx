@@ -18,17 +18,12 @@ import { useShareDialog } from "../../shareDialog";
 import { useAppStore } from "../../store";
 import { forgetTabCloseFocus, resumeTabCloseFocus } from "../../tabFocus";
 import { useGroupsMerged } from "../../useWindowWidth";
-import { AllPage } from "../all/AllPage";
-import { CanvasTab } from "../canvases/CanvasTab";
 import { ExportDialog } from "../ExportDialog";
-import { FigureScheduleTab } from "../figures/FigureScheduleTab";
-import { HomePane } from "../home/HomePane";
 import { ResizeRod } from "../ResizeRod";
 import { ShareDialog } from "../ShareDialog";
-import { DocumentTab } from "./DocumentTab";
-import { MindTab, NoTabOpen } from "./MindTab";
+import { NoTabOpen } from "./MindTab";
+import { TabContent } from "./TabContent";
 import { TabStrip } from "./TabStrip";
-import { TabPlaceContext } from "./tabItems";
 import { type DropTarget, type TabDrag, useTabDrag } from "./useTabDrag";
 import {
   COLUMN_DEFAULT,
@@ -369,26 +364,7 @@ function TabGroup({
           "aria-labelledby": `tab-${tab.id}`,
         })}
       >
-        {!tab ? (
-          <NoTabOpen />
-        ) : (
-          <TabPlaceContext.Provider value={{ tabId: tab.id, groupId: group.id }}>
-            {tab.item.kind === "mind" ? (
-              // Keyed, so another Mind starts a fresh title field and editor.
-              <MindTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
-            ) : tab.item.kind === "figures" ? (
-              <FigureScheduleTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
-            ) : tab.item.kind === "library" ? (
-              <AllPage />
-            ) : tab.item.kind === "home" ? (
-              <HomePane />
-            ) : tab.item.kind === "canvas" ? (
-              <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
-            ) : (
-              <DocumentTab key={tab.id} tab={tab} />
-            )}
-          </TabPlaceContext.Provider>
-        )}
+        {!tab ? <NoTabOpen /> : <TabContent tab={tab} groupId={group.id} />}
       </div>
     </section>
   );

@@ -78,7 +78,14 @@ export type ClaimCheckFailure =
   /** Cited place has no text, e.g. a scan (#4346). */
   | "no-text"
   /** Cited Document has been deleted (#4346). */
-  | "document-removed";
+  | "document-removed"
+  /**
+   * No Passage backs it yet, and the scanned pages of the Document it rests on, named in its
+   * detail, are still being read (#3289). Checked when the User checks again.
+   */
+  | "pages-reading"
+  /** As "pages-reading", of more than one Document: its detail is how many. */
+  | "pages-reading-many";
 
 /** Lookup reasons on an agent's cites when a quote could not be confirmed (`unsure-word`, `no-text`, `document-removed`, #4346). */
 export interface CantCheckCites {

@@ -301,6 +301,16 @@ export const sheetsUnreadOf = (parts: UnreadParts): boolean =>
   parts.sheetsNotRead.length > 0 ||
   (parts.damagedSheets?.length ?? 0) > 0;
 
+/** A Document's unread parts once an earlier reading's text is kept: no encoding, its characters unsure (#4032). */
+export function keptReadingParts({ encoding: _encoding, ...parts }: UnreadParts): UnreadParts {
+  return { ...parts, characters: true };
+}
+
+/** Whether a sheet's rows weren't all read: some past a limit, or past damage (#3963). */
+export const sheetRowsUnread = (parts: UnreadParts | null | undefined, sheet: string): boolean =>
+  (parts?.rowsCut.some((each) => each.sheet === sheet) ?? false) ||
+  (parts?.damagedSheets?.includes(sheet) ?? false);
+
 /** Whether a Document said some of it wasn't read (#740, #4032). */
 export const unreadOfParts = (parts: UnreadParts): boolean =>
   sheetsUnreadOf(parts) ||

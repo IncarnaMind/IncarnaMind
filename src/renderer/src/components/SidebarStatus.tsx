@@ -481,7 +481,11 @@ function useStatuses(): Status[] {
           if (item.linkedFolderId === null || !paused.has(item.linkedFolderId)) {
             processing++;
             if (item.scan?.of === "scanned-pages") {
-              if (item.status === "extracting") scansReading++;
+              // Usable while its pages are read (#3289), it says itself whether they wait.
+              const read = item.stillReading
+                ? !item.stillReading.waiting
+                : item.status === "extracting";
+              if (read) scansReading++;
               else scansWaiting++;
             }
           }

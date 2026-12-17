@@ -928,6 +928,13 @@ export const MIND_REVISIONS_FIELD = "revisions";
 export const MIND_REPLACED_ORIGINS_FIELD = "replacedOrigins";
 
 /**
+ * The name of the Y.Map, beside a Mind's Blocks, that keeps by request the origin its change gave
+ * Blocks (`setOriginsOf`), so an Undo of several requests at once walks a Block back to the origin
+ * it had before all of them, whatever order they stand in (#4612).
+ */
+export const MIND_GIVEN_ORIGINS_FIELD = "givenOrigins";
+
+/**
  * What a change the assistant made in a Mind was (#880, #1559): text changed
  * ("make it longer") or written ("write a summary page"); such a change applies
  * at once, with Undo. Absent: one that waits for the User, such as a revision
@@ -5051,6 +5058,12 @@ export interface Document {
    * other Documents (#1502): how many there are. Null otherwise.
    */
   scan: DocumentScanProgress | null;
+  /**
+   * While it can be used and its scanned pages are still read (#3289): the pages left, and
+   * `waiting` when none is being read now (the reader isn't ready, its Linked folder is paused, or
+   * other scans are read first). Absent otherwise; `scan` says how far the reading is.
+   */
+  stillReading?: { pages: number[]; waiting: boolean };
   /** Set when `status` is "failed": why the latest version read failed. */
   failure: DocumentFailure | null;
   /**
@@ -13872,10 +13885,10 @@ export type NoteTurnProblem =
       | "evidence-unkept"
       | "check-unsupported"
       | "managed-settings"
-      | "settings-unreadable"
-      | "settings-invalid"
     >
   | "read-only"
+  /** The User said no to sending it to their own AI, and no AI could take it by its link (#4319). */
+  | "declined"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"
   /** It ended with no words and nothing changed (#3897). */
