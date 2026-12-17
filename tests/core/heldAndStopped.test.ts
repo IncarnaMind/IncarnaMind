@@ -79,7 +79,7 @@ describe("how a run is stopped (#4144)", () => {
         request.signal.addEventListener(
           "abort",
           () => {
-            userStopped = request.userStop?.aborted;
+            userStopped = request.stops?.stopSignal.aborted;
           },
           { once: true },
         );
@@ -105,13 +105,46 @@ describe("how a run is stopped (#4144)", () => {
   });
 });
 
+describe("a Stop the User pressed, then the Note leaving reach (#4144)", () => {
+  // protects=a Note leaving the program's reach while the User's Stop still lets its turn end stops the program at once; fails_when=the later stop is lost, and the program goes on in a Note it no longer reaches through the grace period
+  it("tells the program to stop at once when its Note leaves reach during the User's Stop", async () => {
+    const hard = Promise.withResolvers<boolean>();
+    const env = await setup([
+      async (request) => {
+        await untilStopped(request);
+        const stops = request.stops;
+        if (!stops) throw new Error("no stops");
+        hard.resolve(stops.hardStop.aborted);
+        await new Promise<void>((resolve) =>
+          stops.hardStop.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return { kind: "failed", reason: "other" };
+      },
+    ]);
+    try {
+      const first = await started(env.core, { mindId: env.mindId, words: "Sum up the ferry plan" });
+      await expect.poll(() => env.runs.length).toBe(1);
+      await env.core.stopInNote(first.conversationId);
+      expect(await hard.promise).toBe(false);
+      expect(env.runs[0]?.stops?.stopSignal.aborted).toBe(true);
+      const elsewhere = await env.core.createLibraryGroup({ name: "Kept", description: "" });
+      await env.core.moveToFolder({ mindIds: [env.mindId], folderId: elsewhere.id });
+      await expect.poll(() => env.runs[0]?.stops?.hardStop.aborted).toBe(true);
+      await expect.poll(() => env.ends.get(first.turnId)?.state).toBeDefined();
+    } finally {
+      env.core.close();
+    }
+  });
+});
+
 describe("a message sent into a run that is stopped (#4144)", () => {
-  // protects=a message Codex took while a Stop let its turn end is sent once, and the window, showing Stopping, isn't told it is working; fails_when=the taken message goes to the program a second time in the next turn, or the window shows the stopped conversation working again
+  // protects=a message Codex took while a Stop let its turn end is sent once, the turn before keeps what it wrote, and the window, showing Stopping, isn't told it is working; fails_when=the taken message goes to the program a second time in the next turn, the turn before loses its words, or the window shows the stopped conversation working again
   it("sends a message the program took during Stop once", async () => {
     const delivered = Promise.withResolvers<string>();
     const env = await setup([
       async (request) => {
         request.own?.meanwhile?.((id) => delivered.resolve(id));
+        request.progress?.({ kind: "said", text: "The ferry runs twice a day." });
         await untilStopped(request);
         request.progress?.({ kind: "taken", id: await delivered.promise });
         return { kind: "failed", reason: "other" };
@@ -141,6 +174,7 @@ describe("a message sent into a run that is stopped (#4144)", () => {
         ["the ferry plan", "stopped"],
         ["And the costs?", "stopped"],
       ]);
+      expect(turns[0]?.reply).toBe("The ferry runs twice a day.");
     } finally {
       env.core.close();
     }

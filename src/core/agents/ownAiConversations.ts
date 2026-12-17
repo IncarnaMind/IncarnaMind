@@ -204,6 +204,7 @@ import {
   traceQuestion,
 } from "./requestTrace";
 import { liveReviseProposal, parseReviseProposal } from "./reviseProposal";
+import { RunStop, USER_STOP } from "./runStop";
 import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
@@ -216,7 +217,6 @@ import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts
 const CONTROL = /\p{Cc}/u;
 
 const MAX_WORDS = MAX_NOTE_ASK_CHARS;
-const USER_STOP = Symbol("User stopped the conversation");
 /** How often the windows hear what a run is doing at most, as its words come a few at a time. */
 const TELL_EVERY_MS = 200;
 /** Faster coalescing cadence for live streamed chat reply text, with immediate leading-edge flush. */
@@ -2902,7 +2902,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     checkAtSend?: OwnAiNoteCheck;
   }): Running {
     const { mindId, pairing, conversation } = first;
-    const stop = new AbortController();
+    const stop = new RunStop();
     if (first.aborted) stop.abort();
     const startedAt = options.now();
     let initialTracked = options.usageEnabled?.() ?? true;
@@ -3201,7 +3201,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     purpose?: NoteRequestPurpose;
     narrow?: SingleSentenceCheckScope;
     checkAtSend: OwnAiNoteCheck | undefined;
-    stop: AbortController;
+    stop: RunStop;
     live: Live;
     trace: ReturnType<typeof createRequestTraceChannel> | undefined;
   }): Promise<void> {
@@ -3209,11 +3209,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // `ask` runs only a pairing it has a client for.
     const client = clientOf(pairing) ?? "claude-code";
     const signal = AbortSignal.any([options.lifetime, stop.signal]);
-    // Only the User's own Stop may let the program end its turn gracefully (#4144).
-    const userStop = new AbortController();
-    stop.signal.addEventListener("abort", () => {
-      if (stop.signal.reason === USER_STOP) userStop.abort();
-    });
     const checkRunPrefix = `conv-${++checkRunSeq}:`;
     const newTurnChecks = () =>
       createTurnChecks({
@@ -3902,7 +3897,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                     cleanlyLanded,
                   )
                 : outcomeOf(before, effective),
-            () => "",
+            // Taken while a Stop lets the turn end: what it wrote stays, as at any Stop (#4144).
+            () => (signal.aborted ? before.written.trim() : ""),
           );
           close(before, outcome, reply);
         };
@@ -5439,7 +5435,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               ...(wantModels && { listModels: true }),
               progress,
               signal: runSignal,
-              userStop: userStop.signal,
+              stops: stop.stops,
             })
             .then((result) => {
               if (staleModelDetected) return { kind: "failed" as const, reason: "other" as const };
@@ -6445,7 +6441,7 @@ interface Running {
   conversationId: string;
   /** The Note the running turn started on: mid-run follow-ups stay on it (#3731). */
   mindId: string;
-  stop: AbortController;
+  stop: RunStop;
   ended: Promise<void>;
   live: Live;
 }

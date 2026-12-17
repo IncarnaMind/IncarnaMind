@@ -812,7 +812,7 @@ export function createOwnAi({
         resetTime: resetTimeFor,
         ...(request.started && { started: request.started }),
         signal,
-        stopSignal: request.userStop ?? request.signal,
+        ...(request.stops ?? { stopSignal: request.signal }),
         maxBytes: maxRunBytes,
         stallMs,
         ...(noted && { processes: noted }),
@@ -1141,7 +1141,7 @@ export function createOwnAi({
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
         signal,
-        stopSignal: request.userStop ?? request.signal,
+        ...(request.stops ?? { stopSignal: request.signal }),
         maxBytes: maxRunBytes,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
@@ -2547,7 +2547,7 @@ export function createOwnAi({
           conversation !== undefined
             ? await warmClaude.run({
                 ...sharedTurn,
-                stopSignal: request.userStop ?? request.signal,
+                ...(request.stops ?? { stopSignal: request.signal }),
                 conversationKey: conversation.key,
                 leaseKey: request.leaseKey,
                 serverLaunch: request.server,

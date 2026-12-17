@@ -67,6 +67,7 @@ import {
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
 import { acpStrayCall, bareNames, StrayRunError, shown } from "./sealedRunCalls";
+import { onHardStop } from "./stopGrace";
 import { createStreamedPart } from "./streamedPartText";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
@@ -175,6 +176,8 @@ export interface AcpConversationRun {
   signal: AbortSignal;
   /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
   stopSignal?: AbortSignal;
+  /** Any other stop, even during the User's Stop's grace: it ends the turn at once (#4144). */
+  hardStop?: AbortSignal;
   /** Bounded grace window for protocol-native `session/cancel` before forcing tree termination. */
   stopGraceMs?: number;
   maxBytes: number;
@@ -1638,6 +1641,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         stopGraceTimer = undefined;
         abortHard();
       }, run.stopGraceMs ?? DEFAULT_ACP_STOP_GRACE_MS);
+      onHardStop(run.hardStop, clearStopGrace, abortHard);
     };
     if (run.signal.aborted) hardStop.abort(abortReason());
     else run.signal.addEventListener("abort", onRunAbort, { once: true });
