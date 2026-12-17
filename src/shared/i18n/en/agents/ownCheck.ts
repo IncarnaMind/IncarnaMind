@@ -38,6 +38,10 @@ export const messages = {
     "Settings here limit {agent} to note conversations. Ask for a check in this note’s conversation.",
   "agents.ownCheck.problem.managed-settings.item":
     "Settings here keep {agent} from background checks. Ask it in {agent} instead.",
+  "agents.ownCheck.problem.settings-unreadable":
+    "{agent}’s settings couldn’t be read, so the check didn’t start. Try again.",
+  "agents.ownCheck.problem.settings-invalid":
+    "{agent} can’t start with its current settings. Fix them in {agent}, then try again.",
   "agents.ownCheck.problem.missing":
     "{agent} isn’t installed on this computer. Install it or choose another AI in Settings › AI.",
   "agents.ownCheck.problem.newer-version":

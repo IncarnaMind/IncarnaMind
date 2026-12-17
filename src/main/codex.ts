@@ -383,7 +383,9 @@ async function prepareProviderLaunch(
   userProvider: CodexUserProvider,
   environment: Readonly<Record<string, string | undefined>>,
   folder: Folder,
-): Promise<ProviderLaunch | null> {
+  path: string,
+  signal: AbortSignal,
+): Promise<ProviderLaunch | "managed-settings" | "settings-invalid" | "check-unsupported"> {
   if (!needsProviderConfigFile(userProvider)) {
     return {
       args: userProvider.model ? ["-c", `model=${toml(userProvider.model)}`] : [],
@@ -394,10 +396,11 @@ async function prepareProviderLaunch(
   // which is absent from the Check's isolated temp CODEX_HOME; fail closed rather than putting
   // provider settings in argv or falling back to OpenAI.
   if (userProvider.provider?.requires_openai_auth === true && !environment.OPENAI_API_KEY) {
+    const login = await short(path, ["login", "status"], { signal });
     console.info(
       "Codex custom provider requires OpenAI account sign-in and cannot run in an isolated temp CODEX_HOME.",
     );
-    return null;
+    return login.kind === "exited" && login.code === 0 ? "managed-settings" : "settings-invalid";
   }
   if (
     userProvider.provider?.env_key &&
@@ -405,18 +408,18 @@ async function prepareProviderLaunch(
     !userProvider.provider.experimental_bearer_token
   ) {
     console.info("Codex custom provider API key is missing; the check did not start.");
-    return null;
+    return "settings-invalid";
   }
   const tomlConfig = serializeCodexProviderConfig(userProvider);
   if (tomlConfig === null) {
     console.info("Codex custom provider configuration could not be serialized safely.");
-    return null;
+    return "settings-invalid";
   }
   try {
     await writeFile(join(folder.codexHome, "config.toml"), tomlConfig, { mode: 0o600 });
   } catch (error) {
     console.info("Could not write temporary Codex provider config:", errorCode(error));
-    return null;
+    return "check-unsupported";
   }
   return { args: [], useTempCodexHome: true };
 }
@@ -493,6 +496,26 @@ export async function codexStatus(
   if (auth === "account" || auth === "custom-provider") {
     onAuthMode?.(auth);
     return { kind: "ready" };
+  }
+  if (auth === "signed-out") {
+    const [userProvider, environment] = await Promise.all([
+      readCodexUserProvider(path),
+      processes.environment(),
+    ]);
+    if (userProvider === null) return { kind: "settings-unreadable" };
+    const provider = userProvider.provider;
+    if (userProvider.providerInvalid) {
+      console.info("Codex custom provider definition is invalid; the check did not start.");
+      return { kind: "settings-invalid" };
+    }
+    if (provider?.env_key && !environment[provider.env_key] && !provider.experimental_bearer_token) {
+      console.info("Codex custom provider API key is missing; the check did not start.");
+      return { kind: "settings-invalid" };
+    }
+    if (provider?.requires_openai_auth === true && !environment.OPENAI_API_KEY) {
+      console.info("Codex custom provider needs an account sign-in; the check did not start.");
+      return { kind: "settings-invalid" };
+    }
   }
   console.info("Codex isn't signed in here, or didn't say; the check goes by its link.");
   return { kind: "unsupported" };
@@ -839,13 +862,13 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
     run.signal.throwIfAborted();
     if (userProvider === null) {
       console.info("Could not read Codex provider configuration; the check did not start.");
-      return { kind: "failed", reason: "check-unsupported" };
+      return { kind: "failed", reason: "settings-unreadable" };
     }
     const customProvider = isCustomProviderConfigured(userProvider, environment);
-    const providerLaunch = await prepareProviderLaunch(userProvider, environment, folder);
+    const providerLaunch = await prepareProviderLaunch(userProvider, environment, folder, run.path, run.signal);
     run.signal.throwIfAborted();
-    if (providerLaunch === null) {
-      return { kind: "failed", reason: "check-unsupported" };
+    if (typeof providerLaunch === "string") {
+      return { kind: "failed", reason: providerLaunch };
     }
     const defaults = await writeCatalog(models, folder, userProvider, customProvider);
     run.signal.throwIfAborted();

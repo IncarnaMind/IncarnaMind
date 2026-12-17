@@ -450,7 +450,7 @@ async function prepareOpenCodeSealedCheck(
         "OpenCode check stopped: installed OpenCode could not be isolated to a temporary config home.",
       );
       await cleanup();
-      return { kind: "failed", reason: "check-unsupported" };
+      return { kind: "failed", reason: "managed-settings" };
     }
 
     const verified = await verifyOpenCodeSealedPermissions(

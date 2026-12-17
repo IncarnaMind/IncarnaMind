@@ -13674,6 +13674,8 @@ export type OwnAiCheckProblem =
   | "check-unsupported"
   /** Managed system settings on this computer limit this program to Note conversations only (#4049). */
   | "managed-settings"
+  | "settings-unreadable"
+  | "settings-invalid"
   | "bad-config"
   | "missing"
   /** The program is on disk, but its version or status probe failed (#4260). */
@@ -13859,6 +13861,8 @@ export type NoteTurnProblem =
       | "evidence-unkept"
       | "check-unsupported"
       | "managed-settings"
+      | "settings-unreadable"
+      | "settings-invalid"
     >
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */

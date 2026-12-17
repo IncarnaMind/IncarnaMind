@@ -37,6 +37,10 @@ export const messages = {
     "这台电脑上的设置使 {agent} 只能用于笔记对话。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.problem.managed-settings.item":
     "这台电脑上的设置不允许 {agent} 运行后台核对。请改在 {agent} 中让它核对。",
+  "agents.ownCheck.problem.settings-unreadable":
+    "无法读取 {agent} 的设置，核对没有开始。再试一次。",
+  "agents.ownCheck.problem.settings-invalid":
+    "{agent} 无法用当前的设置启动。在 {agent} 中修正后再试一次。",
   "agents.ownCheck.problem.missing":
     "这台电脑上没有安装 {agent}。安装它，或在“设置 › AI”中改用另一个 AI。",
   "agents.ownCheck.problem.newer-version":
