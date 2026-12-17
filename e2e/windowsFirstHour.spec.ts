@@ -330,3 +330,49 @@ for (const language of ["en", "zh-CN"] as const) {
     console.log(`STEP ${JSON.stringify({ name: "log", detail: logTail(dataDir) })}`);
   });
 }
+
+test("a file another program holds open past the wait, then lets go", async () => {
+  test.skip(process.platform !== "win32", "Holding a file open with no sharing is Windows only.");
+  test.setTimeout(900_000);
+  const folder = join(sources, "Held");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "Free.md"), `# Free\n\n${sentence(500)}\n`);
+  const held = join(folder, "Held by Word.md");
+  await writeFile(held, `# Held\n\n${sentence(501)}\n`);
+  holder = holdOpen(held);
+  step("held open", performance.now(), await heldState(held));
+
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  let started = performance.now();
+  await linkFolderFromSidebar(app, window, folder);
+  const heldDocument = async () =>
+    (await documentsOf(window)).find((each) => each.name === "Held by Word") ?? null;
+  await expect.poll(heldDocument, { timeout: 400_000, intervals: [5_000] }).not.toBeNull();
+  step("held file shown", started, await heldDocument());
+  await expect
+    .poll(async () => (await heldDocument())?.status, { timeout: 120_000 })
+    .not.toMatch(/queued|extracting|embedding/);
+  step("held file settled", started, await heldDocument());
+  await window.screenshot({ path: test.info().outputPath("held-open.png") });
+
+  holder?.kill();
+  holder = null;
+  started = performance.now();
+  let last = await heldDocument();
+  try {
+    await expect
+      .poll(
+        async () => {
+          last = await heldDocument();
+          return last?.status;
+        },
+        { timeout: 120_000, intervals: [2_000] },
+      )
+      .toBe("ready");
+  } finally {
+    step("after the other program lets go", started, last);
+    console.log(`STEP ${JSON.stringify({ name: "log", detail: logTail(dataDir) })}`);
+  }
+  await app.close();
+});
