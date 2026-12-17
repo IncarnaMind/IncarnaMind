@@ -125,6 +125,7 @@ const {
   discardUnsentInNote,
   editRequest,
   firstWordsOf,
+  isGoing,
   keepInInput,
   seedConversationFor,
   seedRunning,
@@ -1132,6 +1133,46 @@ describe("a change made while the request runs (#3885)", () => {
     expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
     tell(event({ conversationId: "c-second", turnId: "t-second", pairingId: claude.id }));
     expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+  });
+
+  // protects=a request sent from the box whose conversation is deleted before the core has answered leaves nothing working, and the next request from the box goes to the core (#4213); fails_when=the deleted request shows as working with nothing to stop it, or the box holds the next request behind it
+  test.each([
+    "its end heard first",
+    "the answer heard first",
+  ])("a request whose conversation is deleted before the core answers leaves the box free, %s", async (order) => {
+    const answered = Promise.withResolvers<NoteRequestStart>();
+    const before = bridge.askInNote;
+    bridge.askInNote = async (input) => {
+      bridge.asked.push(input);
+      return answered.promise;
+    };
+    try {
+      const sent = askInNote(
+        "m1",
+        { words: "first", quote: "", selection: null },
+        { pairingId: claude.id, conversationId: "c-gone" },
+      );
+      await new Promise((r) => setTimeout(r, 0));
+      const deleting = deleteNoteConversation("c-gone");
+      const ended = () => tell(event({ conversationId: "c-gone", turnId: "t-gone", state: "stopped" }));
+      if (order === "its end heard first") ended();
+      answered.resolve({
+        kind: "started",
+        pairing: claude,
+        conversationId: "c-gone",
+        turnId: "t-gone",
+      });
+      await sent;
+      if (order === "the answer heard first") ended();
+      await deleting;
+    } finally {
+      bridge.askInNote = before;
+    }
+    expect(Object.values(useNoteAsks.getState().byConversation).filter(isGoing)).toEqual([]);
+    expect(Object.values(useNoteAsks.getState().pendingByPairing).filter(isGoing)).toEqual([]);
+    bridge.start = { kind: "started", pairing: claude, conversationId: "c-next", turnId: "t-next" };
+    expect(await askInNote("m1", { words: "second", quote: "", selection: null })).toBe("started");
+    expect(bridge.asked.at(-1)?.words).toBe("second");
   });
 
   test("holds landed writes until turn end while allowing Accept/Reject/typing/queuing during the closing turn (#4272)", async () => {

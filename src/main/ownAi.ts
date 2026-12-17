@@ -2339,6 +2339,7 @@ export function createOwnAi({
           ...(request.model && { model: request.model }),
           ...((request.listModels || own) && {
             onModels: (answer: Record<string, unknown>) => {
+              progress?.({ kind: "heard" });
               if (request.listModels) {
                 progress?.({ kind: "models", models: modelsIn(answer) });
               }

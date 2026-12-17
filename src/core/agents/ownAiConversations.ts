@@ -158,6 +158,7 @@ import {
   recordProposeChangesCall,
 } from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import { createStartLimit, START_MS } from "./startLimit";
 import { hydrateTurnRows, type TurnRow } from "./ownAiTurnHydrate";
 import {
   discardTurn,
@@ -3430,7 +3431,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let calls = 0;
     let compacting = false;
     let quiet = false;
+    const startLimit = createStartLimit(START_MS, () => {
+      lost ??= "no-answer";
+      stop.abort();
+    });
     const heard = () => {
+      startLimit.alive();
       heardAt = performance.now();
       if (!quiet) return;
       quiet = false;
@@ -5236,6 +5242,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         };
       }
       turnFiles.markReadable(latest, Boolean(options.runner));
+      startLimit.begin();
       return options.runner
         ? options.runner
             .run({
@@ -5472,6 +5479,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       over = true;
+      startLimit.end();
       drafts.clearConversation(conversation.id);
       callStop.abort();
       signal.removeEventListener("abort", onStopUnbind);
