@@ -10,13 +10,12 @@
  */
 import { targetHash } from "../../shared/proposals";
 import type { Database } from "../storage";
-import { CITE_ALPHABET, isEditDistanceOne, randomCiteCode } from "./citations";
+import { CITE_ALPHABET, randomCiteCode } from "./citations";
 import {
   MAX_SHORT_HANDLE_SENTENCES,
   passageCheckSeed,
   SHORT_CITE_BIGRAM_SET,
   SHORT_NUMBER_STAND_IN,
-  sentenceFromShortCheck,
   shortCiteCheck,
   shortCiteCheckFromSeed,
   shortSentenceTag,
@@ -126,17 +125,6 @@ export interface PassageHandleInfo {
   textHash: string;
   sentenceCount: number;
   place?: PassagePlace;
-}
-
-export interface NearSentenceRef {
-  handle: string;
-  index: number;
-}
-
-export interface NearShortSentenceRef {
-  passageNumber: number;
-  index: number;
-  check: string;
 }
 
 export interface PassageCiteStorage {
@@ -870,121 +858,6 @@ export function createPassageCiteRegistry(options?: {
     return shortCiteCheck(entry.pairingId, entry.passageId, entry.contentHash, index) === check;
   };
 
-  const POSITIVE_INDEX = /^[1-9]\d{0,4}$/;
-  const LEADING_INDEX = /^([1-9]\d{0,3})/;
-  const TRANSPOSED_RIGHT = /^([1-9]?\d{0,2})([a-z])(\d)([a-z])$/;
-
-  /**
-   * Sentence refs (`handle.index`) owned by `pairingId` whose string form is at edit distance 1
-   * from `rawInner` (excluding exact-handle index mismatches, which `inspectHandle` reports as
-   * out-of-range) (#4033).
-   */
-  const nearSentenceRefs = (pairingId: string, rawInner: string): NearSentenceRef[] => {
-    if (rawInner.length < 4) return [];
-    const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
-    if (!store) return [];
-    const dot = rawInner.indexOf(".");
-    const singleDot = dot !== -1 && rawInner.indexOf(".", dot + 1) === -1;
-    const left = singleDot ? rawInner.slice(0, dot) : "";
-    const right = singleDot ? rawInner.slice(dot + 1) : "";
-    const rightIndex = singleDot && POSITIVE_INDEX.test(right) ? Number(right) : null;
-    const found: NearSentenceRef[] = [];
-    const seen = new Set<string>();
-    const add = (handle: string, index: number) => {
-      const tag = `${handle}.${index}`;
-      if (seen.has(tag) || !isEditDistanceOne(tag, rawInner)) return;
-      seen.add(tag);
-      found.push({ handle, index });
-    };
-    for (const handle of store.byHandle.keys()) {
-      const hLen = handle.length;
-      if (rawInner.length < hLen + 1) continue;
-      if (singleDot) {
-        if (rightIndex !== null && isEditDistanceOne(handle, left)) {
-          add(handle, rightIndex);
-        }
-        // Adjacent transposition of the last handle character and the dot (`k3x9a.22` vs `k3x9a2.2`).
-        if (left === handle.slice(0, -1) && right.startsWith(handle[hLen - 1] ?? "")) {
-          const rest = right.slice(1);
-          if (POSITIVE_INDEX.test(rest)) add(handle, Number(rest));
-        }
-      } else if (dot === -1 && rawInner.startsWith(handle)) {
-        const droppedDot = rawInner.slice(hLen);
-        if (POSITIVE_INDEX.test(droppedDot)) add(handle, Number(droppedDot));
-        if (rawInner.length >= hLen + 2) {
-          const wrongSep = rawInner.slice(hLen + 1);
-          if (POSITIVE_INDEX.test(wrongSep)) add(handle, Number(wrongSep));
-        }
-      }
-    }
-    return found;
-  };
-
-  /**
-   * Short sentence refs (`P.Sxx`) owned by `pairingId` whose inner form is at edit distance 1 from
-   * `rawInner` (without `[:` and `]`), covering single-char typos in `P`, `S`, `.`, or `xx` (#4033, #4065).
-   */
-  const nearShortSentenceRefs = (pairingId: string, rawInner: string): NearShortSentenceRef[] => {
-    if (rawInner.length < 3) return [];
-    const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
-    if (!store) return [];
-    const dot = rawInner.indexOf(".");
-    const singleDot = dot !== -1 && rawInner.indexOf(".", dot + 1) === -1;
-    const right = singleDot ? rawInner.slice(dot + 1) : "";
-    const tail2 = rawInner.slice(-2);
-    const hasTailBigram = SHORT_CITE_BIGRAM_SET.has(tail2);
-    const rightLeading = singleDot ? LEADING_INDEX.exec(right) : null;
-    const rightLeadNum = rightLeading ? Number(rightLeading[1]) : null;
-    const rightTransposed = singleDot ? TRANSPOSED_RIGHT.exec(right) : null;
-    const rightTransNum = rightTransposed
-      ? Number(`${rightTransposed[1] ?? ""}${rightTransposed[3] ?? ""}`)
-      : null;
-
-    const found: NearShortSentenceRef[] = [];
-    const seen = new Set<string>();
-    for (const [passageNumber, entry] of store.byNumber.entries()) {
-      const pStr = String(passageNumber);
-      if (rawInner.length < Math.max(3, pStr.length + 2) || rawInner.length > pStr.length + 8) {
-        continue;
-      }
-      const seed = passageCheckSeed(entry.pairingId, entry.passageId, entry.contentHash);
-      const candidates = new Set<number>();
-      if (hasTailBigram) {
-        const fromBigram = sentenceFromShortCheck(seed, tail2);
-        if (fromBigram !== null) candidates.add(fromBigram);
-      }
-      if (
-        rightLeadNum !== null &&
-        rightLeadNum >= 1 &&
-        rightLeadNum <= MAX_SHORT_HANDLE_SENTENCES
-      ) {
-        candidates.add(rightLeadNum);
-      }
-      if (
-        rightTransNum !== null &&
-        rightTransNum >= 1 &&
-        rightTransNum <= MAX_SHORT_HANDLE_SENTENCES
-      ) {
-        candidates.add(rightTransNum);
-      }
-      if (dot === -1 && rawInner.startsWith(pStr)) {
-        for (const offset of [pStr.length, pStr.length + 1]) {
-          const lead = LEADING_INDEX.exec(rawInner.slice(offset));
-          const n = lead ? Number(lead[1]) : null;
-          if (n !== null && n >= 1 && n <= MAX_SHORT_HANDLE_SENTENCES) candidates.add(n);
-        }
-      }
-      for (const index of candidates) {
-        const check = shortCiteCheckFromSeed(seed, index);
-        const tag = `${passageNumber}.${index}${check}`;
-        if (tag === rawInner || seen.has(tag) || !isEditDistanceOne(tag, rawInner)) continue;
-        seen.add(tag);
-        found.push({ passageNumber, index, check });
-      }
-    }
-    return found;
-  };
-
   return {
     runPrefix,
 
@@ -1053,10 +926,6 @@ export function createPassageCiteRegistry(options?: {
     inspectNumber,
 
     ownsExactShortHandle,
-
-    nearSentenceRefs,
-
-    nearShortSentenceRefs,
 
     /**
      * Widest stand-in Passage number for measuring a result before indexing up to `pending` new

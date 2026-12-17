@@ -16,6 +16,9 @@ export const messages = {
     "IncarnaMind can’t find the paragraph where your last change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddWaiting":
     "Your last change on this note is still waiting for the User, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.citationClosest":
+    "Not attached: {typed} isn’t a handle given here. Closest given: {closest}. Put the right one in its place; no search is needed.",
+  "agents.propose.citationClosestItem": "{cite} (“{quote}”, “{document}”)",
   "agents.propose.citationCantCheck":
     "Not attached: this quote couldn’t be checked in that passage. Copy a longer exact phrase from the passage below and update the note:",
   "agents.propose.citationCantCheckShort":
