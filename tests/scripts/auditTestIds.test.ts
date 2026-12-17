@@ -64,6 +64,8 @@ function inTheApp(id: string): boolean {
   if (id in BUILT_FROM_PARTS) {
     return BUILT_FROM_PARTS[id]?.every((part) => rendererText.includes(part)) ?? false;
   }
+  // A menu's row has its command's id as its test id.
+  if (id.includes(".")) return rendererText.includes(`id: "${id}"`);
   const sample = id.replace(/\$\{[^}]*\}/g, "x");
   return known.has(id) || templates.some((pattern) => pattern.test(sample));
 }
@@ -106,6 +108,8 @@ describe("the UI audit's test ids", () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: an id as a script writes it.
     expect(inTheApp("settings-nav-${page}")).toBe(true);
     expect(inTheApp("document-tab")).toBe(true);
+    expect(inTheApp("document.tags")).toBe(true);
+    expect(inTheApp("document.noSuchCommand")).toBe(false);
     expect(inTheApp("no-such-test-id-anywhere")).toBe(false);
   });
 });
