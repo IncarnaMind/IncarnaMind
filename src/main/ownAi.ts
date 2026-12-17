@@ -2337,9 +2337,9 @@ export function createOwnAi({
             session: { id: conversation.sessionId, resume: conversation.resume },
           }),
           ...(request.model && { model: request.model }),
+          alive: () => progress?.({ kind: "heard" }),
           ...((request.listModels || own) && {
             onModels: (answer: Record<string, unknown>) => {
-              progress?.({ kind: "heard" });
               if (request.listModels) {
                 progress?.({ kind: "models", models: modelsIn(answer) });
               }
