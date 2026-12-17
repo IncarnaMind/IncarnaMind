@@ -8,11 +8,15 @@ import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, expect, test } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
 import type { Document } from "../../src/core/api";
+import { PROCESSING_VERSION } from "../../src/core/documents/processing";
+import { openDatabase } from "../../src/core/storage";
 import { documentFix } from "../../src/renderer/src/documentFix";
 import { translate } from "../../src/shared/i18n";
 import { unreadPartsText } from "../../src/shared/unreadFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -138,18 +142,24 @@ test("a changed workbook whose new version has a newly damaged sheet keeps its l
   const goodPath = await writeSourceFile(library, "DCF.xlsx", dcf);
   const brokenBefore = withParts(dcf, { [SHEET2]: brokenRow(4) });
   const brokenPath = await writeSourceFile(library, "DCF, broken before.xlsx", brokenBefore);
+  const noSheets = withParts(dcf, { [SHEET1]: gone, [SHEET2]: gone });
+  const failedPath = await writeSourceFile(library, "DCF, failed before.xlsx", noSheets);
   const linked = await linkAndProcess(core, library);
   const good = documentAt(linked, goodPath);
   const damaged = documentAt(linked, brokenPath);
+  const failed = documentAt(linked, failedPath);
   expect(good).toMatchObject({ status: "ready", contentHash: sha256(dcf) });
+  expect(failed).toMatchObject({ status: "failed", failure: { reason: "unreadable" } });
 
   // The good file's DCF sheet now breaks at row 4: its rows after that, EBITDA among them, would go.
   await writeFile(goodPath, withParts(dcf, { [SHEET2]: brokenRow(4) }));
   // The file damaged before changes, its damage in the same sheet: that version is read.
   const brokenLater = withParts(dcf, { [SHEET2]: brokenRow(6) });
   await writeFile(brokenPath, brokenLater);
+  // The file no version of which was read gets one with a damaged sheet: that version is read.
+  await writeFile(failedPath, brokenBefore);
   await core.reconcileDocuments();
-  const after = await waitForProcessing(core, [good.id, damaged.id]);
+  const after = await waitForProcessing(core, [good.id, damaged.id, failed.id]);
 
   const kept = after.find((each) => each.id === good.id);
   expect(kept).toMatchObject({
@@ -168,5 +178,44 @@ test("a changed workbook whose new version has a newly damaged sheet keeps its l
     contentHash: sha256(brokenLater),
     unreadParts: expect.objectContaining({ damagedSheets: ["DCF"] }),
   });
+  expect(after.find((each) => each.id === failed.id)).toMatchObject({
+    status: "ready",
+    contentHash: sha256(brokenBefore),
+    unreadParts: expect.objectContaining({ damagedSheets: ["DCF"] }),
+  });
   core.close();
+});
+
+test("a workbook read before, its sheet cut short, is read again from the same bytes and keeps its text", {
+  timeout: 120_000,
+}, async () => {
+  const dataDir = await createTempDataFolder();
+  const first = startCore(dataDir);
+  const sources = await createSourceFolder();
+  const cut = withParts(dcf, { [SHEET2]: cutAfterRow(3) });
+  const [book] = await addAndProcess(first, [
+    await writeSourceFile(sources, "DCF, cut short.xlsx", cut),
+  ]);
+  if (!book) throw new Error("Nothing was added.");
+  first.close();
+  // As an older version left it: ready, the sheet cut short not named.
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    db.run("UPDATE documents SET processing_version = ?, unread_parts = NULL WHERE id = ?", [
+      BigInt(PROCESSING_VERSION - 1),
+      book.id,
+    ]);
+  } finally {
+    db.close();
+  }
+
+  const second = startCore(dataDir);
+  const [read] = await waitForProcessing(second, [book.id]);
+  expect(read).toMatchObject({
+    status: "ready",
+    failure: null,
+    contentHash: sha256(cut),
+    unreadParts: expect.objectContaining({ damagedSheets: ["DCF"] }),
+  });
+  second.close();
 });

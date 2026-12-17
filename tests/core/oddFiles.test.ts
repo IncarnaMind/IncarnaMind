@@ -684,6 +684,9 @@ describe("A library an older version read is put right at the next start (#4032)
     expect(kept?.status).toBe("ready");
     // Stored Passages stay, and text_encoding stays NULL so the viewer decodes as main did.
     expect(kept?.textEncoding).toBeNull();
+    // The kept text was read under no encoding, so none is named: its characters may be wrong.
+    expect(kept?.unreadParts).toMatchObject({ characters: true });
+    expect(kept?.unreadParts?.encoding).toBeUndefined();
     expect(before).toHaveLength(1);
     expect(await searchedFor(second, "1200", document.id)).toEqual(before);
     const [unread] = await second.listUnreadFiles(null);
