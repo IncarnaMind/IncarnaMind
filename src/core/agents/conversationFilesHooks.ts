@@ -262,14 +262,11 @@ export function createCoreConversationFiles(
   },
 ) {
   const nowMs = () => (deps.adapters.now?.() ?? new Date()).getTime();
-  const reportedLeftBehind = new Set<string>();
+  // Told on every clear, so none says all is gone while a folder still holds files of ours (#4392).
   const reportClearLeftBehind = (folderPaths: readonly string[]): void => {
     if (deps.adapters.conversationFiles !== true || deps.lifetime.aborted) return;
-    for (const raw of folderPaths) {
-      const path = raw.trim();
-      if (!path || reportedLeftBehind.has(path)) continue;
-      reportedLeftBehind.add(path);
-      deps.onClearLeftBehind?.(path);
+    for (const path of new Set(folderPaths.map((raw) => raw.trim()))) {
+      if (path) deps.onClearLeftBehind?.(path);
     }
   };
   const recordClearFailed = (pairingId: string, folderPaths?: readonly string[]): void => {
