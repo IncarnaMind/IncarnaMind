@@ -1,11 +1,14 @@
 /**
- * A large Document's copy read a part at a time (#4392): no stretch of its reading holds the main
- * thread for 50 ms, its memory peak is no higher than one read of it, and an ordinary Library of
+ * A large Document's copy read and written a part at a time (#4392): no stretch of its reading or
+ * writing holds the main thread for 50 ms, it holds at most twice its text, and an ordinary Library of
  * 2,000 Documents reads no slower than with one read each. Three runs of the first and six pairs
  * of the second, the two ways taking turns; the clock numbers are printed for the pull request's
  * table.
  */
 import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -13,6 +16,7 @@ import { expect, it } from "vitest";
 import { documentTextOf } from "../../src/core/agents/conversationFilesGather";
 import { copyTextOf, documentTextInPages } from "../../src/core/agents/conversationFilesPagedText";
 import { createSliceYielder } from "../../src/main/conversationFilesDirs";
+import { writeOwnerFile } from "../../src/main/conversationFilesIo";
 import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
 import { libraryOf, oneUnit } from "../helpers/documentText";
 
@@ -33,6 +37,25 @@ const ms = (value: number) => Math.round(value * 10) / 10;
 const median = (values: readonly number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** The longest stretch of writing `text` as the store writes a copy, between its turns. */
+async function writeStretches(text: string) {
+  const dir = await mkdtemp(join(tmpdir(), "incarnamind-write-scale-"));
+  try {
+    let longest = 0;
+    let last = performance.now();
+    const started = last;
+    const entry = await writeOwnerFile(join(dir, "copy.txt"), text, "k", async () => {
+      longest = Math.max(longest, performance.now() - last);
+      await nextTurn();
+      last = performance.now();
+    });
+    const totalMs = performance.now() - started;
+    return { longest: Math.max(longest, performance.now() - last), totalMs, sha256: entry.sha256 };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 /**
  * The most memory held at once, both ways: the Units and the copy's text together, garbage
@@ -81,6 +104,7 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
       const pagedPeaks: number[] = [];
       const wholeBlocks: number[] = [];
       const longestParts: number[] = [];
+      const writeLongest: number[] = [];
       let textBytes = 0;
       for (let run = 0; run < RUNS; run += 1) {
         collect();
@@ -115,6 +139,7 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
         const pagedMs = performance.now() - started;
         longest = Math.max(longest, performance.now() - last);
         const pagedSha = paged === null ? null : sha(paged);
+        const write = await writeStretches(paged ?? "");
         const { wholePeak, pagedPeak } = await livePeaks(library, id);
         const row = {
           shape,
@@ -124,6 +149,8 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
           pagedTotalMs: ms(pagedMs),
           parts,
           encodeMs: ms(encodeMs),
+          writeLongestMs: ms(write.longest),
+          writeTotalMs: ms(write.totalMs),
           sha256Ms: ms(hashMs),
           wholePeakMb: mb(wholePeak),
           pagedPeakMb: mb(pagedPeak),
@@ -133,6 +160,8 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
         );
         expect(pagedSha).toBe(wholeSha);
         expect(parts).toBeGreaterThanOrEqual(30);
+        expect(write.sha256).toBe(wholeSha);
+        writeLongest.push(write.longest);
         wholeBlocks.push(wholeMs);
         longestParts.push(longest);
         pagedPeaks.push(pagedPeak);
@@ -143,6 +172,8 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
       // A single Unit's slice loads the whole value in SQLite each time, so it is judged against
       // the one read's own block on the same runner.
       else expect(median(longestParts)).toBeLessThan(median(wholeBlocks) / 2);
+      // Encoding and hashing the copy as it is written: each piece's share of the budget.
+      expect(median(writeLongest)).toBeLessThan(50);
       // The text and the parts it is joined from, and a part or two more.
       expect(median(pagedPeaks)).toBeLessThanOrEqual(2 * textBytes + 4 * 1024 * 1024);
     }

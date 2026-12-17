@@ -220,6 +220,7 @@ export async function syncFilesSliced(params: {
           entry.absPath,
           entry.text,
           entry.contentKey,
+          params.maybeYield,
         );
       }),
     );
