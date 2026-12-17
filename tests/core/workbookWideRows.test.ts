@@ -165,16 +165,28 @@ describe("a wide sheet's rows read with their labels", { timeout: 180_000 }, () 
       expect(result?.text, book.name).toContain(figure(book));
       expect(result?.text.length, book.name).toBeLessThanOrEqual(1202);
 
-      // A quote copied as the result reads, labels and all, is found.
-      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+      // A quote copied as the result reads, labels and all, is found where the same cells quoted
+      // as stored are, as a Citation made before the labels holds them, and keeps no label.
+      const labelled = `[${book.before}] ${BEFORE} ${figure(book)}`;
+      const { citations } = structured<{
+        citations: { cite: string | null; quote: string; location: string | null }[];
+      }>(
         await agent.callTool({
           name: "cite",
           arguments: {
-            citations: [{ passageId: result?.passageId, quote: figure(book) }],
+            citations: [labelled, `${BEFORE}\t424242`].map((quote) => ({
+              passageId: result?.passageId,
+              quote,
+            })),
           },
         }),
       );
-      expect(citations[0]?.cite, book.name).not.toBeNull();
+      const [withLabels, asStored] = citations;
+      expect(asStored?.cite, book.name).not.toBeNull();
+      expect(withLabels?.cite, book.name).not.toBeNull();
+      expect(withLabels?.location, book.name).toBe(asStored?.location);
+      expect(withLabels?.location, book.name).toMatch(/9/);
+      expect(withLabels?.quote, book.name).toBe(`${BEFORE} 424242`);
     }
     core.close();
   });

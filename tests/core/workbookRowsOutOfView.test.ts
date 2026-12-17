@@ -244,6 +244,9 @@ test("a workbook read before is read again once: its Citation is still found, in
   const quote = { documentId: book.id, quote: "Nets\t889", pageFrom: 1, pageTo: 1, mindId: null };
   const before = checkedResult(await first.recheckCitation(quote));
   expect(before.check).toBe("found");
+  const hidden = { ...quote, quote: "Fuel (old)\t777" };
+  const hiddenBefore = checkedResult(await first.recheckCitation(hidden));
+  expect(hiddenBefore.check).toBe("found");
   first.close();
 
   // As version 35 left it: rows a filter or a group hides not named.
@@ -276,6 +279,11 @@ test("a workbook read before is read again once: its Citation is still found, in
   // Its text and Passages come out as they were: the same quote is found in the same place.
   expect(checkedResult(await second.recheckCitation(quote))).toEqual({
     ...before,
+    passageId: expect.any(String),
+  });
+  // A Citation of the row hidden by hand, too.
+  expect(checkedResult(await second.recheckCitation(hidden))).toEqual({
+    ...hiddenBefore,
     passageId: expect.any(String),
   });
   second.close();
