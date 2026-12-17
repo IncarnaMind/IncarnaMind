@@ -13,6 +13,7 @@ import type { NoteWriteProblem } from "./agents/noteWriteProblems";
 import type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
+import type { ClaimChange, ClaimCorrection, GivenVerdict } from "./answers/checks/verdictWords";
 import type {
   ClaimPartJudgmentKey,
   FigureScheduleModel,
@@ -58,6 +59,12 @@ export type { AgentSettings } from "./agents/agentSettingsTypes";
 export type * from "./agents/noteAskOptions";
 export { NOTE_WRITE_PROBLEMS, type NoteWriteProblem } from "./agents/noteWriteProblems";
 export type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
+export type {
+  ClaimChange,
+  ClaimCorrection,
+  ClaimCorrectionChoice,
+  GivenVerdict,
+} from "./answers/checks/verdictWords";
 export type * from "./versions/types";
 
 import type { Localized } from "./providers/catalog/types";
@@ -8257,24 +8264,6 @@ export interface ClaimCalculation {
   agrees: boolean;
 }
 
-/** One Document's wording that can replace the contradicted part of a sentence. */
-export interface ClaimCorrectionChoice {
-  wording: string;
-  evidence: CitationAttributes;
-}
-
-/** A confirmed contradiction's exact old substring and the Document wording choices for it. */
-export interface ClaimCorrection {
-  from: string;
-  choices: ClaimCorrectionChoice[];
-}
-
-/** Words of a checked sentence and what to write in their place. */
-export interface ClaimChange {
-  replace: string;
-  with: string;
-}
-
 /** UTF-16 offsets into the checked sentence; end is exclusive. */
 export interface ClaimPartSpan {
   start: number;
@@ -8505,6 +8494,8 @@ export type ClaimJudgment =
       readDocuments?: readonly ClaimReadDocument[];
       /** Document ids of Passages read and found for this judgment beyond its stored evidence (#4050). */
       readBeyondEvidence?: readonly string[];
+      /** Quotes it also gave that its scan was unsure of a word of, shown beside it (#4346). */
+      scanQuotes?: CitationAttributes[];
     }
   | {
       verdict: "not-checked";
@@ -8517,6 +8508,10 @@ export type ClaimJudgment =
       detailDocumentId?: string;
       /** Located quote or page for an `unsure-word` or `no-text` check (#4346). */
       evidence?: Citation | null;
+      /** `unsure-word`: the verdict given on the quotes, shown once the User confirms the page. */
+      given?: GivenVerdict;
+      /** `unsure-word`: the other quotes the scan was unsure of a word of, beside `evidence`. */
+      scanQuotes?: CitationAttributes[];
       versions: CheckedVersion[];
       excluded: LeftOutDocument[];
       recordCites?: RecordCiteResult[];
@@ -8793,6 +8788,13 @@ export interface ClaimCheckBasis {
    * (#4376). Absent where none were confirmed.
    */
   replaced?: CitationAttributes[];
+  /** "not-checked" for `unsure-word`: the verdict given, shown once the User confirms the page (#4346). */
+  given?: GivenVerdict;
+  /**
+   * Quotes the scan was unsure of a word of (#4346): beside `evidence` on an `unsure-word` mark,
+   * and beside the quotes a verdict stands on when those back it alone.
+   */
+  scanQuotes?: CitationAttributes[];
   /** "supported" and "contradicted": what the Document says, in one plain sentence. */
   says: string | null;
   /** "unsupported": why. */

@@ -26,6 +26,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { generateText, NoObjectGeneratedError, Output } from "ai";
+import { numbersBacked } from "../../shared/numbersBacked";
 import type { Citing, FoundPassage } from "../answers/citing";
 import { replyJson } from "../answers/judge";
 import { createWindowBudget } from "../answers/window";
@@ -51,7 +52,6 @@ import { outputTokens } from "../providers/outputLimits";
 import type { WorkWall } from "../workWall";
 import {
   continuationOf,
-  numbersBacked,
   readReply,
   SUGGESTION_INSTRUCTIONS,
   suggestionPrompt,

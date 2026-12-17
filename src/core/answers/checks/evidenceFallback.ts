@@ -3,7 +3,8 @@
  */
 import { unsureStretches, unsureWordsDetail } from "../../../shared/unsureWords";
 import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } from "../../api";
-import type { JudgedSentence } from "./judgedOutside";
+import type { CantCheckCites } from "./claimFailureTypes";
+import type { JudgedSentence, JudgedVerdict } from "./judgedOutside";
 
 export interface EvidenceFallback {
   readonly reason: ClaimCheckFailure;
@@ -19,6 +20,24 @@ export interface EvidenceFallback {
  * `unsure-word` or `no-text`; `supported` and `contradicted` also report `document-removed` and
  * `outside-scope` (for Library Documents, never path-cited files).
  */
+/** Whether a quote of an outside verdict is in the Note's scope, or a file the sentence cites. */
+export function inScopeCiteOf(
+  scopeDocumentIds: ReadonlySet<string>,
+  scopeAllDocumentIds: readonly string[] | null,
+  citesItself: ReadonlySet<string | undefined>,
+  citedOutside: (documentId: string) => boolean,
+): (citation: Citation) => boolean {
+  // A no-text Document has no Passages so `scopeDocumentIds` omits it even when it sits in scope.
+  const inNoteScope = (documentId: string) =>
+    scopeDocumentIds.has(documentId) ||
+    (scopeAllDocumentIds === null
+      ? !citedOutside(documentId)
+      : scopeAllDocumentIds.includes(documentId));
+  return (citation) =>
+    inNoteScope(citation.documentId) ||
+    (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
+}
+
 export function evidenceFallbackFor(
   item: JudgedSentence,
   inScopeEvidence: readonly Citation[],
@@ -28,16 +47,43 @@ export function evidenceFallbackFor(
   citedOutside: (documentId: string) => boolean,
 ): EvidenceFallback | undefined {
   if (inScopeEvidence.length > 0) return undefined;
-  const { verdict, cantCheckCites } = item;
-  // A no-text Document has no Passages so `scopeDocumentIds` omits it even when it sits in scope.
-  const inNoteScope = (documentId: string) =>
-    scopeDocumentIds.has(documentId) ||
-    (scopeAllDocumentIds === null
-      ? !citedOutside(documentId)
-      : scopeAllDocumentIds.includes(documentId));
-  const inScopeCite = (citation: Citation) =>
-    inNoteScope(citation.documentId) ||
-    (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
+  return fallbackOf(
+    item.verdict,
+    item.cantCheckCites,
+    item.evidence,
+    inScopeCiteOf(scopeDocumentIds, scopeAllDocumentIds, citesItself, citedOutside),
+    citedOutside,
+  );
+}
+
+/**
+ * The quotes a verdict gave that the Citation check couldn't check, by why (#4346): what the
+ * built-in Check reads off its own Citations, as `report_check` reads them off an agent's cites.
+ */
+export function cantCheckOf(citations: readonly Citation[]): CantCheckCites | undefined {
+  const why = (citation: Citation) =>
+    citation.check === "cant-check" ? (citation.checkReason ?? null) : null;
+  const unsureQuotes = citations.filter((citation) => why(citation) === "unsure-word");
+  const noTextQuotes = citations.filter(
+    (citation) => why(citation) === "no-text" || why(citation) === "picture",
+  );
+  const documentRemoved = citations.some((citation) => why(citation) === "document-removed");
+  if (unsureQuotes.length === 0 && noTextQuotes.length === 0 && !documentRemoved) return undefined;
+  return {
+    ...(unsureQuotes.length > 0 && { unsureQuotes }),
+    ...(noTextQuotes.length > 0 && { noTextQuotes }),
+    ...(documentRemoved && { documentRemoved: true }),
+  };
+}
+
+/** The Not checked reason a verdict with no found quote takes from the quotes it gave (#4346). */
+export function fallbackOf(
+  verdict: JudgedVerdict,
+  cantCheckCites: CantCheckCites | undefined,
+  cited: readonly Citation[],
+  inScopeCite: (citation: Citation) => boolean,
+  citedOutside: (documentId: string) => boolean,
+): EvidenceFallback | undefined {
   const inScopeUnsure = (cantCheckCites?.unsureQuotes ?? []).filter(inScopeCite);
   const inScopeNoText = (cantCheckCites?.noTextQuotes ?? []).filter(inScopeCite);
 
@@ -73,7 +119,7 @@ export function evidenceFallbackFor(
     return { reason: "document-removed", detail: null, versions: [] };
   }
   const outOfScope = [
-    ...item.evidence,
+    ...cited,
     ...(cantCheckCites?.unsureQuotes ?? []),
     ...(cantCheckCites?.noTextQuotes ?? []),
   ].find((citation) => !inScopeCite(citation) && !citedOutside(citation.documentId));

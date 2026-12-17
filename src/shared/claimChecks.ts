@@ -57,6 +57,7 @@ import {
   readLibraryVersion,
 } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
 import { comparableCheckSentence, comparableSentence, isClaim } from "./sentences";
 
@@ -292,6 +293,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(change && { change }),
     ...(otherwise.length > 0 && { otherwise }),
     ...(replaced.length > 0 && { replaced }),
+    ...keepScanFields({ state, reason: value.reason }, readScanFields(value)),
     says: text(value.says),
     unsupported: readUnsupportedReason(value.unsupported),
     calculation: readClaimCalculation(value.calculation),
@@ -373,10 +375,9 @@ export function readClaimCheck(value: unknown): ClaimCheckAttributes | null {
   if (!basis || !isRecord(value)) return null;
   if (basis.parts) {
     const { recordCites, ...check } = basis;
-    return keepRecordCites(
-      check.kept ? keepCheckAsView(check) : checkWithParts(check, check.parts ?? []),
-      recordCites,
-    );
+    if (check.kept) return keepRecordCites(keepCheckAsView(check), recordCites);
+    const read = checkWithParts(check, check.parts ?? []);
+    return keepRecordCites({ ...read, ...keepScanFields(read, check) }, recordCites);
   }
   const figures: FigureCheckAttributes[] = [];
   if (value.figures != null) {
@@ -405,6 +406,7 @@ export {
   checkJudges,
   inheritJudgeIdentity,
 } from "./claimCheckJudges";
+export { withPageConfirmed } from "./scanConfirmed";
 
 /**
  * Why a check no longer holds: its sentence was edited (an accepted change
@@ -709,6 +711,8 @@ export function restsOn(check: ClaimCheckAttributes): (CitationAttributes | Cita
   const inputs = check.calculation ? citedInputs(check.calculation.figure) : [];
   return [
     check.evidence,
+    ...(check.scanQuotes ?? []),
+    ...(check.given?.found ?? []),
     ...(check.correction?.choices.map((choice) => choice.evidence) ?? []),
     check.unsupported?.quoted ?? null,
     ...inputs.flatMap((input) => [input.citation, input.unitStatement?.citation ?? null]),
@@ -1101,7 +1105,7 @@ export function judgedShown(
 
 function shownNow(check: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckShown {
   if (!check.figures?.length || check.kept) {
-    return basisShown(asCitedNow(check, now.citations ?? [], now.text), now);
+    return basisShown(asCitedNow(withPageConfirmed(check), now.citations ?? [], now.text), now);
   }
   if (
     comparableCheckSentence(now.text) === comparableCheckSentence(check.text) &&
