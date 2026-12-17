@@ -1,4 +1,9 @@
-import type { AskedSentence } from "../core/api";
+import type {
+  AskedSentence,
+  NoteComposedRequest,
+  NoteFixRequest,
+  NoteQuoteCheck,
+} from "../core/api";
 import type { Language } from "../core/language";
 import { translate } from "./i18n";
 import { quotedName } from "./naming";
@@ -47,4 +52,26 @@ export function updateCitationRequestWords(
         document: quotedName(documentName),
         sentence: quotedName(sentence),
       });
+}
+
+/** Quote-gating record preserved when a held Fix or update-citation request is edited in place (#822). */
+export function quoteCheckAfterEdit(prior: {
+  fix?: NoteFixRequest;
+  composed?: NoteComposedRequest;
+  quoteCheck?: NoteQuoteCheck;
+}): NoteQuoteCheck | undefined {
+  if (prior.quoteCheck) return prior.quoteCheck;
+  if (prior.fix) {
+    const quoted = prior.fix.sentences.filter((each) => Boolean(each.quote?.trim()));
+    if (quoted.length > 0) return { kind: "fix", sentences: quoted };
+  }
+  if (
+    prior.composed?.kind === "update-citation" &&
+    (prior.composed.newQuote?.trim() ?? "") !== ""
+  ) {
+    return prior.composed.documentId
+      ? { kind: "document", documentId: prior.composed.documentId }
+      : { kind: "unverifiable" };
+  }
+  return undefined;
 }

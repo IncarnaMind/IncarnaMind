@@ -9,6 +9,10 @@ export interface SentRequest {
   checkTask?: string | null;
   /** A fix request's structure, its words written only as it goes (#4059). */
   fix?: unknown;
+  /** An app-composed request whose quotes re-check at delivery (#822). */
+  composed?: { kind: string };
+  /** Quote-gating record kept after editing a held Fix or reading a damaged/legacy row (#822). */
+  quoteCheck?: unknown;
 }
 
 type DeliverCheck = (drawn: string, record?: boolean) => string | null;
@@ -44,7 +48,12 @@ function sentPrompt<E extends SentRequest>(
     // Sent into the running session: no instructions are wrapped into it.
     return fittingRequest(client, "", prepared, request, true, undefined).prompt;
   };
-  return entry.fix || entry.checkTask ? build : build();
+  return entry.fix ||
+    entry.composed?.kind === "update-citation" ||
+    entry.quoteCheck ||
+    entry.checkTask
+    ? build
+    : build();
 }
 
 /**
@@ -66,6 +75,8 @@ export function createSentHanding<E extends SentRequest>(deps: {
   drawCheck(again: boolean): Promise<string | null>;
   /** Whether it is of the run's own Note. */
   goesHere(entry: E): boolean;
+  /** Optional sync gate run before handing a steered entry to `write`; returning false drops it. */
+  canSend?(entry: E): boolean;
   /** Optional async step run right before a steered request is delivered; returning false defers it. */
   beforeSend?(entry: E): Promise<boolean>;
   /** Called when `beforeSend` throws so the request goes ahead with an unavailable notice (#4392). */
@@ -111,7 +122,7 @@ export function createSentHanding<E extends SentRequest>(deps: {
 
   function flush(): void {
     if (!write) return;
-    for (const entry of deps.sent) {
+    for (const entry of [...deps.sent]) {
       if (handed.has(entry)) continue;
       if (!deps.goesHere(entry)) return;
       const { purpose } = entry;
@@ -128,6 +139,11 @@ export function createSentHanding<E extends SentRequest>(deps: {
           void runBeforeSend(entry);
         }
         return;
+      }
+      if (deps.canSend && !deps.canSend(entry)) {
+        const at = deps.sent.indexOf(entry);
+        if (at !== -1) deps.sent.splice(at, 1);
+        continue;
       }
       handed.add(entry);
       write(entry.turnId, sentPrompt(deps.client, entry, deps.deliverCheck, deps.prepare));

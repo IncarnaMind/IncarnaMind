@@ -41,6 +41,7 @@ import helper from "../shared/incarnamind.py?raw";
 import {
   acquireSandboxWithinBudgets,
   awaitTaskWithAbort,
+  createPhaseEmitter,
   createWaitBudgets,
   earlyPendingResult,
   resolveAnalysisOutcome,
@@ -98,6 +99,7 @@ interface Sandbox {
   bootMs: number;
   hasCompletedJob: boolean;
   cleaning: Promise<void> | null;
+  cancelCleaning: (() => void) | null;
   replies: Map<number, (reply: AnalysisReply) => void>;
   /** The job waiting for its interpreter to take it. */
   starts: Map<number, () => void>;
@@ -134,6 +136,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
   let idle: ReturnType<typeof setTimeout> | undefined;
   let nextId = 0;
   let listening = false;
+  let runtimeClosed = false;
   const finalizedJobs = new WeakMap<PendingAnalysisJob, Promise<AnalysisResult>>();
 
   const sandboxOf = (event: IpcMainEvent) =>
@@ -183,12 +186,14 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       bootMs: 0,
       hasCompletedJob: false,
       cleaning: null,
+      cancelCleaning: null,
       replies: new Map(),
       starts: new Map(),
       gone,
       pendingJob: null,
       end(reason) {
         markGone(reason);
+        sandbox.cancelCleaning?.();
         sandbox.pendingJob?.dispose();
         sandbox.pendingJob = null;
         if (!contents.isDestroyed()) contents.close();
@@ -249,6 +254,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
 
   const closeWhenIdle = () => {
     clearTimeout(idle);
+    if (runtimeClosed) return;
     idle = setTimeout(() => {
       if (activeSandbox?.cleaning) return;
       if (activeSandbox?.pendingJob && !activeSandbox.pendingJob.settledOutcome()) return;
@@ -380,7 +386,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       });
       if (replace !== "none") {
         coordinator.replace(handle, replace === "restart");
-      } else {
+      } else if (!runtimeClosed && !(outcome.kind === "gone" && outcome.reason === "closed")) {
         await cleanSandboxStorage(sandbox, handle);
       }
       closeWhenIdle();
@@ -397,32 +403,26 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
   ): Promise<AnalysisResult> => {
     const problem = unavailable();
     if (problem) return endedBefore(problem);
-    if (signal.aborted) return endedBefore({ kind: "stopped" });
+    if (runtimeClosed || signal.aborted) return endedBefore({ kind: "stopped" });
     clearTimeout(idle);
-    let lastPhase: "starting" | "running" | null = null;
-    const emitPhase = onPhase
-      ? (phase: "starting" | "running") => {
-          if (phase === lastPhase) return;
-          lastPhase = phase;
-          onPhase(phase);
-        }
-      : undefined;
+    const phase = createPhaseEmitter(onPhase);
     const budgets = createWaitBudgets(START_LIMIT_MS, ANALYSIS_STUCK_START_MS);
     const limitMs = job.timeLimitMs ?? ANALYSIS_TIME_LIMIT_MS;
     const jobJson = JSON.stringify({ code: job.code, inputs: job.inputs, limits: ANALYSIS_LIMITS });
 
     while (true) {
-      if (signal.aborted) return endedBefore({ kind: "stopped" });
+      if (runtimeClosed || signal.aborted) return endedBefore({ kind: "stopped" });
       const acquired = await acquireSandboxWithinBudgets(
         (sig, onStart, waitMs) => coordinator.acquire(sig, onStart, waitMs),
         signal,
         budgets,
-        emitPhase,
+        phase.emit,
       );
       if (acquired.kind === "result") return acquired.result;
       const { sandbox, handle } = acquired;
 
       if (sandbox.cleaning) {
+        phase.leaveStarting();
         const stop = await waitForSandboxCleaning(
           sandbox.cleaning,
           signal,
@@ -439,7 +439,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
         pending = existing;
         alreadyWaiting = true;
       } else if (existing) {
-        if (lastPhase === "starting") emitPhase?.("running");
+        phase.leaveStarting();
         const stop = await waitBehindPendingJob({
           existing,
           budgets,
@@ -469,10 +469,11 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
         signal,
         alreadyWaiting,
         isOwner: true,
-        onPhase: emitPhase,
+        onPhase: phase.emit,
         log,
       });
       if (waited.kind !== "done") return earlyPendingResult(waited);
+      phase.leaveStarting();
       const fin = await awaitTaskWithAbort(
         finalizePending(sandbox, handle, pending, waited.outcome, waited.ms),
         signal,
@@ -498,6 +499,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
       );
     },
     close() {
+      runtimeClosed = true;
       clearTimeout(idle);
       coordinator.close();
     },

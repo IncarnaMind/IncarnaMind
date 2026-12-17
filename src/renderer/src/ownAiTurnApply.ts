@@ -254,34 +254,13 @@ export function patchDiscardedTurn<
 
 /**
  * Turns a failed `restoreDiscardedInNote` error into Undo's own wording and keep policy (#822):
- * size refusals drop the Undo step immediately so Undo is never stuck; transient non-size errors
- * keep the step for at most one retry.
+ * keeps the step for at most one retry so Undo is never stuck behind a persistent storage failure.
  */
 export function restoreRefusalOf(
   error: unknown,
   retried: boolean,
 ): { reason: Words; keep: boolean } {
   const { message, wording } = describeError(error);
-  const key = wording?.key;
-  if (
-    key === "error.noteAsk.tooMuchForProgram" ||
-    key === "error.noteAsk.fixAllTooMuchForProgram"
-  ) {
-    const agent = String(wording?.values?.agent ?? "");
-    return {
-      keep: false,
-      reason: (t) => t("noteColumn.discarded.tooMuchForProgram", { agent }),
-    };
-  }
-  if (key === "error.noteAsk.tooLong") {
-    const raw = wording?.values?.max;
-    const max =
-      typeof raw === "number" ? new Intl.NumberFormat("en").format(raw) : String(raw ?? "");
-    return {
-      keep: false,
-      reason: (t) => t("noteColumn.discarded.tooLong", { max }),
-    };
-  }
   return {
     keep: !retried,
     reason: (t) =>

@@ -195,6 +195,8 @@ export const messages = {
     "{agent} stopped: the account it signs in with can’t be billed. Check its billing, then try again.",
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
+  "noteAsk.problem.document-not-shared":
+    "That Document isn’t shared with {agent} now, so nothing was sent.",
   "noteAsk.problem.failed": "{agent} stopped before it finished.",
   "noteAsk.problem.files-unavailable":
     "IncarnaMind couldn’t place the Documents for this conversation, so {agent} answered without them.",
@@ -234,6 +236,10 @@ export const messages = {
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",
   "noteAsk.problem.too-long":
     "{agent} stopped: too much text for its model. Narrow what you ask, or pick a model that reads more.",
+  "noteAsk.problem.too-much-for-program":
+    "This is too much for {agent} to take in one request. Make it smaller, then send it again.",
+  "noteAsk.problem.fix-too-much-for-program":
+    "This is too much for {agent} to take in one request. Fix some sentences first, then fix the rest.",
   // A request that kept more than a run may, or one that stopped after its work landed (#3955).
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
