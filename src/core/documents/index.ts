@@ -90,6 +90,7 @@ import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
 import { checkKeywordSearch } from "./checkSearch";
 import { isPlaceholderDate } from "./creationDate";
+import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
 import { storedFileProperties } from "./fileProperties";
@@ -1288,11 +1289,20 @@ export function createDocuments(options: DocumentsOptions) {
    * indexed fails outright. Nothing is written if the Document was deleted
    * or queued again meanwhile. Returns what it wrote, if it did.
    */
-  function record(job: ProcessingJob, result: ProcessingResult): Recorded | undefined {
-    if (result.outcome === "stopped") return undefined;
+  function record(job: ProcessingJob, read: ProcessingResult): Recorded | undefined {
+    if (read.outcome === "stopped") return undefined;
+    let result = read;
     const recorded = db.transaction((): Recorded | undefined => {
       const row = find(job.documentId);
       if (row?.status !== "extracting") return undefined;
+      result = withNewDamage(
+        {
+          contentHash: row.content_hash,
+          unreadParts: row.unread_parts,
+          indexed: indexedStatus(row) !== null,
+        },
+        read,
+      );
       indexName(row.id, row.name);
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a

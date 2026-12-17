@@ -301,6 +301,11 @@ export const sheetsUnreadOf = (parts: UnreadParts): boolean =>
   parts.sheetsNotRead.length > 0 ||
   (parts.damagedSheets?.length ?? 0) > 0;
 
+/** Whether a sheet's rows weren't all read: some past a limit, or past damage (#3963). */
+export const sheetRowsUnread = (parts: UnreadParts | null | undefined, sheet: string): boolean =>
+  (parts?.rowsCut.some((each) => each.sheet === sheet) ?? false) ||
+  (parts?.damagedSheets?.includes(sheet) ?? false);
+
 /** Whether a Document said some of it wasn't read (#740, #4032). */
 export const unreadOfParts = (parts: UnreadParts): boolean =>
   sheetsUnreadOf(parts) ||
