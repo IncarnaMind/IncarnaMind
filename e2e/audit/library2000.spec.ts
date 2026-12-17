@@ -313,6 +313,9 @@ async function singles(window: Page, label: string, times: number, folders: read
 }
 
 async function selectFifty(window: Page, from: number): Promise<string[]> {
+  const bar = window.getByTestId("all-selection");
+  if (await bar.isVisible()) await bar.getByTestId("all-selection-clear").click();
+  await expect(bar).toHaveCount(0);
   const { row } = await documentRow(window, from);
   await row.locator("[data-row-main]").focus();
   for (let step = 1; step < FIFTY; step++) await window.keyboard.press("Shift+ArrowDown");
