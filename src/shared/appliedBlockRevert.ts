@@ -175,8 +175,8 @@ function deletedInsertIndex(blocks: Y.XmlFragment, entry: AppliedBlockRevertEntr
     const nextIdx = findBlockIndex(blocks, entry.nextBlockId);
     if (nextIdx >= 0) return nextIdx;
   }
-  if (entry.prevBlockId === null && entry.nextBlockId === null && blocks.length === 0) return 0;
-  return -1;
+  // It was the Note's first Block: it goes back first, though every Block after it was written over (#4319).
+  return entry.prevBlockId === null ? 0 : -1;
 }
 
 function anchorsResolvable(
@@ -202,7 +202,7 @@ function anchorsResolvable(
       const anchored =
         (entry.prevBlockId !== null && present.has(entry.prevBlockId)) ||
         (entry.nextBlockId !== null && present.has(entry.nextBlockId)) ||
-        (entry.prevBlockId === null && entry.nextBlockId === null && present.size === 0);
+        entry.prevBlockId === null;
       if (anchored) {
         present.add(entry.id);
         progress = true;

@@ -34,6 +34,7 @@ import {
   type TouchedParagraphs,
 } from "../core/api";
 import { originOf, restoreOrigins } from "./blockOrigins";
+import { dropEmptied, LISTS } from "./emptiedLists";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
 import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
@@ -667,6 +668,7 @@ function resolveExactly(
 
   visit(blocks, null, null);
   for (const item of deepestFirst(items)) liftNested(item);
+  for (const element of narrowed) if (!removedFromNote(element)) dropEmptied(element);
   for (const element of narrowed) joinTexts(element);
   const restored = settleRevisions(
     blocks,
@@ -697,8 +699,6 @@ function resolveExactly(
   return order.reverse().map((id) => resolved.get(id) as ResolvedProposal);
 }
 
-const LISTS: ReadonlySet<string> = new Set(["bulletList", "orderedList", "taskList"]);
-
 /**
  * A list item whose own paragraph was taken out, its nested lists' items put in its place, at its
  * depth and in order. The editor drops an item that doesn't start with a paragraph, and every item
@@ -719,11 +719,10 @@ function liftNested(item: Y.XmlElement): void {
     lifted.push(...nested.map((each) => each.clone()));
     lists++;
   }
-  const at = list.toArray().indexOf(item);
   if (lists > 0) item.delete(0, lists);
-  if (item.length === 0) list.delete(at, 1);
+  if (lifted.length > 0) list.insert(list.toArray().indexOf(item), lifted);
+  if (item.length === 0) dropEmptied(item);
   else if (!leads(item.get(0))) item.insert(0, [new Y.XmlElement("paragraph")]);
-  if (lifted.length > 0) list.insert(at, lifted);
 }
 
 /**

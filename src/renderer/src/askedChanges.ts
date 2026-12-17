@@ -654,8 +654,9 @@ export async function applyTurn(
       currentTabOf(useAppStore.getState().layout)?.item ?? null,
       askedFrom,
     );
-    const behind = askedTabId !== undefined || (made && (!created || !stillThere));
-    if (!(await openBeside(row.mindId, behind))) return;
+    const behind = made && (!created || !stillThere);
+    // A tab the User closed stays closed: the changes wait there, with their Undo (#4319).
+    if (askedTabId !== undefined || !(await openBeside(row.mindId, behind))) return;
     const opened = behind ? mindEditor(row.mindId) : await whenMindEditor(row.mindId, OPEN_WAIT_MS);
     // Undone on the card while the Note opened, and that Undo's entry gone since with a newer
     // change: nothing is left to hold this apply back (#2302).
