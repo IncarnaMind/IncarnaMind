@@ -226,6 +226,11 @@ export const messages = {
   "noteAsk.problem.refused": "{agent} stopped because the same report couldn’t be accepted.",
   "noteAsk.problem.restricted-mode":
     "{agent} can’t start: GEMINI_RESTRICTED_MODE=true is set. Unset it and restart IncarnaMind.",
+  "noteAsk.problem.declined": "You declined sending data to {agent}, so nothing was sent.",
+  "noteAsk.problem.settings-invalid":
+    "{agent} can’t start with its current settings. Fix them in {agent}, then send it again.",
+  "noteAsk.problem.settings-unreadable":
+    "The settings of {agent} couldn’t be read, so nothing was sent. Try again.",
   "noteAsk.problem.service": "{agent} stopped before it finished.",
   "noteAsk.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "noteAsk.problem.signed-out.custom":

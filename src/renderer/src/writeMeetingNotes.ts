@@ -130,7 +130,7 @@ export async function writeMeetingNotes(
         byLink = await askAgent(chosen, mindId, linkAsk);
         return byLink;
       }
-      byLink = (await askFirstAgent(mindId, linkAsk)) === "asked";
+      byLink = (await askFirstAgent(mindId, linkAsk, { reportNone: true })) === "asked";
       return byLink;
     }
     // Held behind a reply running, it went: the conversation shows it, and it runs once that ends.

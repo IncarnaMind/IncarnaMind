@@ -218,7 +218,7 @@ describe("Write notes", () => {
     expect(reportError).toHaveBeenCalledWith(failure);
   });
 
-  // protects=an AI that can't run the request here gets it by its link, as the Note's input sends one, with the meeting, and no Check runs; the press is sent only when the link was asked (#3762); fails_when=Write notes says nothing while the User's AI could take it by its link, or loses the meeting it is for
+  // protects=an AI that can't run the request here gets it by its link, as the Note's input sends one, with the meeting, and no Check runs; the press is sent only when the link was asked (#3762); with no AI to take it at all, the notice says why, for its state (#4319); fails_when=Write notes says nothing while the User's AI could take it by its link, ends in silence with none, or loses the meeting it is for
   test.each([
     ["asked", true],
     ["none", false],
@@ -226,7 +226,11 @@ describe("Write notes", () => {
     ask.mockResolvedValue("link");
     link.mockResolvedValue(answer);
     expect(await writeMeetingNotes(meeting, WORDS)).toBe(sent);
-    expect(link).toHaveBeenCalledWith(meeting.mindId, { kind: "meeting", meetingId: meeting.id });
+    expect(link).toHaveBeenCalledWith(
+      meeting.mindId,
+      { kind: "meeting", meetingId: meeting.id },
+      { reportNone: true },
+    );
     expect(check).not.toHaveBeenCalled();
   });
 
@@ -399,11 +403,11 @@ describe("Write notes", () => {
     });
 
     expect(await writeMeetingNotes(meeting, WORDS, null, { templateId: null })).toBe(true);
-    expect(link).toHaveBeenCalledWith(meeting.mindId, {
-      kind: "meeting",
-      meetingId: meeting.id,
-      templateId: null,
-    });
+    expect(link).toHaveBeenCalledWith(
+      meeting.mindId,
+      { kind: "meeting", meetingId: meeting.id, templateId: null },
+      { reportNone: true },
+    );
   });
 
   // protects=a template picked while no AI was connected is carried into writeMeetingNotes when Try again moves the meeting onto the User's own AI (#4319); fails_when=Try again drops the chosen template

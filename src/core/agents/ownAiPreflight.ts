@@ -109,6 +109,16 @@ export function decideOwnAiPreflight(
   };
 }
 
+/** Why an Ask that goes by the link for `status` couldn't run here, in the words of its line (#4319). */
+export function linkReasonOf(
+  status: OwnAiStatus,
+): "settings-invalid" | "settings-unreadable" | "update" | "missing" {
+  if (status.kind === "settings-invalid" || status.kind === "settings-unreadable") {
+    return status.kind;
+  }
+  return status.kind === "unsupported" ? "update" : "missing";
+}
+
 /** Returns which `clients` are currently installed and remembers each found client in `everInstalled`. */
 export async function probeOwnAiRunsHere<T extends OwnAiClient>(
   runner: OwnAiRunner | undefined,
