@@ -9,6 +9,7 @@ import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
+import { checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
 import { type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
 import { checkRows } from "../editor/healthCounts";
@@ -21,6 +22,7 @@ import {
   checkedItemKey,
   getItemTarget,
   onOwnCheckSettled,
+  useCheckDocUnreadable,
   useItemTarget,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
@@ -74,6 +76,7 @@ export function ItemCheckButton({
   const outcomeHash = useItemChecks((state) => state.outcomeHashes[key]);
   const outcome = version && outcomeHash && outcomeHash !== version ? undefined : rawOutcome;
   const knownTargetId = useItemTarget(versionedItem);
+  const unreadable = useCheckDocUnreadable(versionedItem);
   const targetId = file?.checkDoc.targetId ?? knownTargetId;
   const asked = useAskedAgent(targetId ? { kind: "check", mindId: targetId } : null, {
     item: true,
@@ -110,9 +113,14 @@ export function ItemCheckButton({
     : backgroundRun && asked
       ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
       : null;
-  const problem = outcome && !appRunning ? fileCheckProblem(outcome, t, language) : null;
+  const readProblem = unreadable && progress === null;
+  const problem = readProblem
+    ? { words: t("checks.resultsUnreadable"), next: "again" as const }
+    : outcome && !appRunning
+      ? fileCheckProblem(outcome, t, language)
+      : null;
   const shownAsked = asked !== null && !backgroundRun;
-  const view = itemCheckButtonView(
+  const normalView = itemCheckButtonView(
     {
       state: evaluation?.state ?? null,
       wholeCheck: evaluation?.wholeCheck ?? false,
@@ -127,6 +135,25 @@ export function ItemCheckButton({
     t,
     language,
   );
+  const failedView = readProblem
+    ? checkButtonOf(
+        {
+          state: null,
+          running: null,
+          asked: null,
+          failed: problem?.words,
+          waiting: true,
+          justChecked: false,
+          wholeCheck: false,
+        },
+        t,
+        language,
+      )
+    : null;
+  const view =
+    failedView && problem
+      ? { ...failedView, words: problem.words, short: problem.words }
+      : normalView;
 
   const runCheck = () => {
     setOpen(false);
@@ -158,15 +185,16 @@ export function ItemCheckButton({
   };
 
   const health = evaluation?.health ?? null;
-  const stage = health
-    ? cardStageOf({
-        progress,
-        state: evaluation?.state ?? null,
-        wholeCheck: evaluation?.wholeCheck ?? false,
-        health,
-        problem: problem !== null || askedFailed,
-      })
-    : null;
+  const stage =
+    health && !readProblem
+      ? cardStageOf({
+          progress,
+          state: evaluation?.state ?? null,
+          wholeCheck: evaluation?.wholeCheck ?? false,
+          health,
+          problem: problem !== null || askedFailed,
+        })
+      : null;
   const cardProblem: CardProblem | null = problem
     ? {
         text: problem.words,
@@ -235,27 +263,27 @@ export function ItemCheckButton({
             testId="file"
             stage={stage}
             more={!running && more ? more(() => setOpen(false)) : undefined}
-            rows={health ? checkRows(health) : []}
+            rows={health && !readProblem ? checkRows(health) : []}
             onRow={listKind ? null : (_row, places) => firstOf(places)}
             problem={cardProblem}
-            everyResult={file && file.marks.length > 0 ? key : null}
+            everyResult={!readProblem && file && file.marks.length > 0 ? key : null}
             onAgain={!running && !cardProblem ? runCheck : null}
           >
-            {note}
-            {file && file.referencesLeftOut > 0 && (
+            {!readProblem && note}
+            {!readProblem && file && file.referencesLeftOut > 0 && (
               <p data-testid="file-check-references-left-out" className="check-card-note">
                 {t(file.referencesLeftOut === 1 ? "references.leftOut.one" : "references.leftOut", {
                   count: new Intl.NumberFormat(language).format(file.referencesLeftOut),
                 })}
               </p>
             )}
-            {listKind && file && (
+            {!readProblem && listKind && file && (
               <FileCheckList kind={listKind} file={file} everyResult={everyResult} goTo={shownAt} />
             )}
-            {file && !running && (
+            {!readProblem && file && !running && (
               <FileAskAll file={file} place={place} onAsked={() => setOpen(false)} />
             )}
-            {file && (
+            {!readProblem && file && (
               <ReferencesLine
                 mindId={file.checkDoc.targetId}
                 count={file.references.length}
