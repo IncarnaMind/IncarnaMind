@@ -78,7 +78,7 @@ const changeLines = (window: Page) =>
   frontMind(window)
     .getByTestId("mind-editor")
     .evaluate((editor) => {
-      const page = editor.closest(".mind-tab-page")?.getBoundingClientRect();
+      const page = editor.closest(".mind-scroller")?.getBoundingClientRect();
       const lines: { x: number; y: number; width: number; height: number }[] = [];
       for (const part of editor.querySelectorAll("[data-proposal-id]")) {
         for (const rect of part.getClientRects()) {
@@ -131,7 +131,7 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         mode: "propose-existing",
         changes: [{ paragraph, text }],
       });
-      await editor.evaluate((board) => board.closest(".mind-tab-page")?.scrollTo({ top: 0 }));
+      await editor.evaluate((board) => board.closest(".mind-scroller")?.scrollTo({ top: 0 }));
       await pointAndClick(window, editor.getByText("Paragraph 3.", { exact: false }));
       await window.waitForTimeout(600);
       await slideSelect(window, editor.locator("p", { hasText: "Paragraph 1." }), "Paragraph 1");
@@ -159,9 +159,13 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         await editor.evaluate((board, scroll) => {
           const first = board.querySelector("[data-proposal-id]");
           const block = first?.closest("p, table, h1, h2, h3, li, div[data-type]") ?? first;
-          const page = board.closest(".mind-tab-page");
-          if (scroll === "bottom" && page) page.scrollTop = page.scrollHeight;
-          else block?.scrollIntoView({ block: scroll === "top" ? "start" : "center" });
+          const scroller = board.closest<HTMLElement>(".mind-scroller");
+          if (!scroller || !block) return;
+          const view = scroller.getBoundingClientRect();
+          const at = block.getBoundingClientRect();
+          if (scroll === "bottom") scroller.scrollTop = scroller.scrollHeight;
+          else if (scroll === "top") scroller.scrollTop += at.top - view.top - 24;
+          else scroller.scrollTop += at.top + at.height / 2 - (view.top + view.height / 2);
         }, change.scroll);
         await window.waitForTimeout(600);
         const bar = window.getByTestId("change-bar");
@@ -176,7 +180,7 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         const card = await boxOf(bar);
         const lines = await changeLines(window);
         const input = await boxOf(askBox);
-        const page = await boxOf(window.locator(".mind-tab-page:visible").first());
+        const page = await boxOf(window.locator(".mind-scroller:visible").first());
         const text = await boxOf(frontMind(window).locator(".mind-editor-frame").first());
         const overWords = lines.reduce((sum, line) => sum + overlap(card, line), 0);
         const overInput = overlap(card, input);
@@ -193,6 +197,15 @@ test("a waiting change's card stays clear of its words and the Note's input", as
             `${where}: card on the page with its change`,
           )
           .toBe(true);
+        const why = await editor.evaluate((board) => {
+          const slot = document.querySelector<HTMLElement>('[data-testid="change-card"]');
+          const frame = slot?.parentElement?.parentElement?.getBoundingClientRect();
+          const parts = [...board.querySelectorAll("[data-proposal-id]")].map((part) =>
+            part.getBoundingClientRect(),
+          );
+          return `anchor ${slot?.dataset.anchorTop} top ${slot?.style.top} frame ${Math.round(frame?.top ?? 0)}; parts ${parts.length} ${Math.round(Math.min(...parts.map((r) => r.top)))} to ${Math.round(Math.max(...parts.map((r) => r.bottom)))}; scrolled ${board.closest(".mind-scroller")?.scrollTop}`;
+        });
+        console.log(`change-bar ${where}: ${why}`);
         await window.screenshot({
           path: test.info().outputPath(`4111-${each.language}-${each.width}-${change.name}.png`),
         });
