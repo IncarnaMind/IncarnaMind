@@ -91,6 +91,11 @@ export interface GatedRecordCite {
 export interface WallGate {
   readonly hasWall: boolean;
   readonly seesAllDocuments: boolean;
+  /**
+   * The reader is limited to some Documents, so one deleted since may have been out of its reach:
+   * a reason judged from an unknown set of Documents can never be shown to it (#4080).
+   */
+  readonly reachLimited: boolean;
   keptInside(id: string): string | null;
   checkId(id: string, contentHash?: string): WallCheckOutcome;
   checkCitation(citation: Partial<CitationAttributes>): WallCheckOutcome & { hasIdentity: boolean };
@@ -181,7 +186,8 @@ export function createWallGate(sources: WallGateSources): WallGate {
     };
   };
 
-  return { hasWall, seesAllDocuments, keptInside, checkId, checkCitation };
+  const reachLimited = sources.reach != null;
+  return { hasWall, seesAllDocuments, reachLimited, keptInside, checkId, checkCitation };
 }
 
 export function addRef(
@@ -378,12 +384,11 @@ export function evaluateSentenceMarkWall(
     reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
   const outsideReadRefs: ExtraReadRef[] =
     reportedReadIds !== null ? reportedReadIds.map((id) => ({ id })) : [];
+  const unknownHidden = !gate.seesAllDocuments || gate.reachLimited;
   const outsideUnproven =
-    reportedOutside && !fixedNoReading && reportedReadIds === null && !gate.seesAllDocuments;
+    reportedOutside && !fixedNoReading && reportedReadIds === null && unknownHidden;
   const fromAnswerUnproven =
-    check.fromAnswer !== undefined &&
-    check.readBeyondEvidence === undefined &&
-    !gate.seesAllDocuments;
+    check.fromAnswer !== undefined && check.readBeyondEvidence === undefined && unknownHidden;
   const unproven = outsideUnproven || fromAnswerUnproven;
   const checkLevelExtraRefs: ExtraReadRef[] = [...checkLevelReadRefs(check), ...outsideReadRefs];
   const markExtraRefs: ExtraReadRef[] = [

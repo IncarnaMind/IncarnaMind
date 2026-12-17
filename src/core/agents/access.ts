@@ -195,6 +195,7 @@ import {
   type RulesDeliveryOutcome,
   type RulesWay,
 } from "./checkRulesPaging";
+import { type CheckRunReads, checkRunReads } from "./checkRunReads";
 import {
   extractNearMalformedInner,
   formatNearCitationAdvice,
@@ -3572,19 +3573,19 @@ export function createAgentAccess(
   // Exact session read tracking exists only where IncarnaMind started the session (#4050): a
   // check run starts empty and known, a Note's conversation tracks per conversation session, and
   // any standing connection opened by the User's own AI app is always unknown.
-  let sessionReadsKnown = grant?.kind === "check";
-  const sessionReadIds = new Set<string>();
+  const runReads: CheckRunReads =
+    grant?.kind === "check" ? checkRunReads(grant) : { known: false, ids: new Set() };
   const noteSessionRead = (ids: readonly string[]) => {
     const nonLib = ids.filter((id) => id !== "" && !isLibraryDocumentId(id));
     if (nonLib.length === 0) return;
     if (grant?.kind === "check") {
-      for (const id of nonLib) sessionReadIds.add(id);
+      for (const id of nonLib) runReads.ids.add(id);
     } else if (grant?.kind === "conversation") {
       grant.noteDocumentsRead?.(nonLib);
     }
   };
   const markSessionUnknown = () => {
-    sessionReadsKnown = false;
+    runReads.known = false;
     if (grant?.kind === "conversation") grant.markReadsUnknown?.();
   };
   const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
@@ -15104,10 +15105,10 @@ export function createAgentAccess(
           if (!grant) {
             reportedReadIds = null;
           } else if (grant.kind === "check") {
-            reportedReadIds = sessionReadsKnown
+            reportedReadIds = runReads.known
               ? [
                   ...new Set(
-                    [...sessionReadIds, ...reportDocIds, ...changedDocIds].filter(
+                    [...runReads.ids, ...reportDocIds, ...changedDocIds].filter(
                       (id) => id !== "" && !isLibraryDocumentId(id),
                     ),
                   ),
