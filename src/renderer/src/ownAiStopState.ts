@@ -86,11 +86,17 @@ export function shouldKeepStopping(
   );
 }
 
-/** Whether a still-pending send for `pendingKey` was stopped before its conversationId arrived. */
-export function isPendingStopping(
-  pendingByPairing: Readonly<Record<string, NoteAsk>>,
-  pendingKey: string,
-): boolean {
-  const entry = pendingByPairing[pendingKey];
-  return entry?.turnId === null && entry.stopping === true;
-}
+/**
+ * The waiting entry while it is still the one `sending` put there: a program has one waiting place,
+ * which another request may hold.
+ */
+export const waitingFor = (
+  entry: NoteAsk | undefined,
+  sending: NoteAsk | null,
+): NoteAsk | undefined =>
+  entry?.turnId === null &&
+  sending?.conversationId === null &&
+  entry.mindId === sending.mindId &&
+  entry.startedAt === sending.startedAt
+    ? entry
+    : undefined;

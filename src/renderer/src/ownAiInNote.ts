@@ -748,7 +748,7 @@ function heard(event: NoteTurnEvent): void {
   if (adopted) {
     selectConversation(event.pairingId, event.conversationId);
     if (nextAsk.stopping) void core.stopInNote(event.conversationId);
-    if (useNoteAsks.getState().pendingByPairing[event.pairingId]?.turnId === null) {
+    if (startedBy?.turnId === null && startedBy.mindId === event.mindId) {
       putPending(event.pairingId, null);
     }
   }
@@ -911,6 +911,8 @@ export async function askInNote(
     targetConversationId === null && !opts.intoRunning && pairingId !== undefined
       ? blankSends.start(pairingId, mindId, Object.keys(useNoteAsks.getState().byConversation))
       : null;
+  const waiting = () =>
+    stopState.waitingFor(useNoteAsks.getState().pendingByPairing[pendingKey], sending);
   const unsent = (clearWorking = false) => {
     if (!sending) return;
     if (typeof targetConversationId === "string") {
@@ -921,13 +923,7 @@ export async function askInNote(
         putConversation(targetConversationId, null);
       }
     } else {
-      const curPending = useNoteAsks.getState().pendingByPairing[pendingKey];
-      if (
-        curPending === sending ||
-        (curPending?.turnId === null && curPending.startedAt === sending.startedAt)
-      ) {
-        putPending(pendingKey, before ?? null);
-      }
+      if (waiting()) putPending(pendingKey, before ?? null);
       if (clearWorking && startingBlank?.adoptedConversationId) {
         const adoptedId = startingBlank.adoptedConversationId;
         if (useNoteAsks.getState().byConversation[adoptedId]?.state === "working") {
@@ -994,9 +990,7 @@ export async function askInNote(
       ? start.conversationId
       : (start.conversationId ??
         (typeof targetConversationId === "string" ? targetConversationId : null));
-  const pendingStopping =
-    start.kind === "started" &&
-    stopState.isPendingStopping(useNoteAsks.getState().pendingByPairing, pendingKey);
+  const pendingStopping = start.kind === "started" && waiting()?.stopping === true;
   const base: NoteAsk = {
     conversationId,
     mindId,
@@ -1035,10 +1029,15 @@ export async function askInNote(
       putConversation(conversationId, base);
       if (pendingStopping) void core.stopInNote(conversationId);
     } else {
-      putConversation(conversationId, { ...current, asked: recordedAsked });
+      const stopping = pendingStopping && current.state === "working";
+      putConversation(conversationId, {
+        ...current,
+        ...(stopping && { stopping }),
+        asked: recordedAsked,
+      });
+      if (stopping) void core.stopInNote(conversationId);
     }
-    if (useNoteAsks.getState().pendingByPairing[pendingKey]?.turnId === null)
-      putPending(pendingKey, null);
+    if (waiting()) putPending(pendingKey, null);
   } else putPending(pendingKey, base);
   if (start.kind === "problem") {
     if (conversationId !== null) selectConversation(start.pairing.id, conversationId);
