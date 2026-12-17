@@ -123,11 +123,14 @@ import {
 } from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
 import {
+  activeHeldIds,
+  deferredSendNowIds,
   editHeldMessage,
   flushDeferredSendNow,
   markHeldUnsent,
   pickNextHeld,
   sendNowHeldMessage,
+  stopPairingWork,
   unholdFromMap,
 } from "./heldEdit";
 import { extractCitationTokens } from "./inlineCitations";
@@ -1116,7 +1119,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     questions: [],
     mode: null,
     modeNew: false,
-    queued: [],
+    queued: deferredSendNowIds(held.get(p.conversationId)),
     held: heldIds(p.conversationId),
     askedIn: askers.get(p.turnId) ?? null,
     ...rest,
@@ -1265,8 +1268,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
    * meanwhile is asked by none (#3901).
    */
   const askingFrom = new Set<{ clientId: string; gone: boolean }>();
-  const heldIds = (conversationId: string) =>
-    (held.get(conversationId) ?? []).map((each) => each.turnId);
+  const heldIds = (conversationId: string) => activeHeldIds(held.get(conversationId));
   const unhold = (conversationId: string, turnId: string): Held | null =>
     unholdFromMap(held, conversationId, turnId);
   /**
@@ -2506,6 +2508,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         idle,
       );
       if (idle) nextHeld(conversation.id);
+      else toldHeld(conversation.id);
       return { kind: "started", pairing, conversationId: conversation.id, turnId, model: null };
     };
 
@@ -2777,6 +2780,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             deliverHeldToRun(conversation.id, each, run);
           } catch (error) {
             delete each.sendNowOnStart;
+            toldHeld(conversation.id);
             options.log.warn("agents.ownAiConversation.deferredSendNowFailed", {
               turnId: each.turnId,
               error: error instanceof Error ? error.name : "unknown",
@@ -5884,6 +5888,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           isPreflighting: (id) => preflighting.has(id),
           deliverToRunning: deliverHeldToRun,
           startHeld,
+          onDeferredSendNow: (id) => {
+            toldHeld(id);
+            options.changed?.(id);
+          },
         },
         conversationId,
         turnId,
@@ -6229,46 +6237,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * revoked, keeping every saved conversation, reply, and Citation with zero purge calls.
      */
     async stopPairing(pairingId: string, stopOpts?: { skipFilesClear?: boolean }): Promise<void> {
+      const ofPairing = (each: Held) => each.pairing.id === pairingId;
       for (const [conversationId, queued] of [...held.entries()]) {
-        const removed = queued.filter((each) => each.pairing.id === pairingId);
-        if (removed.length === 0) continue;
-        const remaining = queued.filter((each) => each.pairing.id !== pairingId);
-        const ids = removed.map((each) => each.turnId);
-        if (!options.lifetime.aborted) {
-          try {
-            db.run(
-              `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
-               WHERE outcome = 'waiting' AND id IN (${ids.map(() => "?").join(", ")})`,
-              [options.now(), ...ids],
-            );
-          } catch (error) {
-            options.log.warn("agents.ownAiConversation.unsentNotKept", {
-              turnIds: ids.join(","),
-              error: error instanceof Error ? error.name : "unknown",
-            });
-            for (const each of removed) each.stays = true;
-            continue;
-          }
-        }
-        if (remaining.length === 0) held.delete(conversationId);
-        else held.set(conversationId, remaining);
-        for (const id of ids) {
-          askers.delete(id);
-          windowless.delete(id);
-        }
+        if (!queued.some(ofPairing)) continue;
+        heldUnsent(conversationId, ofPairing);
         toldHeld(conversationId);
-        options.changed?.(conversationId);
       }
-      const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
-      const pending = [...preflighting.values()].filter((each) => each.pairing.id === pairingId);
-      await closeWarmLeases({ pairingId });
-      for (const each of active) each.stop.abort();
-      for (const each of pending) each.stop.abort();
-      await Promise.all([
-        ...active.map((each) => each.ended),
-        ...pending.map((each) => each.ended),
-      ]);
-      await closeWarmLeases({ pairingId });
+      await stopPairingWork({
+        pairingId,
+        running,
+        preflighting,
+        closeWarm: () => closeWarmLeases({ pairingId }),
+      });
       await filesCleanup.clearAfterStop(pairingId, stopOpts?.skipFilesClear);
     },
 

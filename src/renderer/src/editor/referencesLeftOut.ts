@@ -10,16 +10,18 @@ import { proposalIn, skippedOn } from "./referenceBlocks";
  * at once.
  */
 export function referencesLeftOutOf(root: ProseMirrorNode, skipped: Iterable<string>): number {
+  const proposal = proposalIn(root);
+  if (!proposal) return 0;
   const keys = new Map<string, string[]>();
   root.descendants((node) => {
     if (!node.isTextblock) return true;
     const id: unknown = node.attrs.id;
-    if (typeof id === "string")
+    if (typeof id === "string" && proposal.proposed.has(id))
       keys.set(
         id,
         sentencesOf(node).map(({ key }) => key),
       );
     return false;
   });
-  return entriesLeftOut(proposalIn(root), skippedOn(root, skipped), (id) => keys.get(id) ?? []);
+  return entriesLeftOut(proposal, skippedOn(root, skipped), (id) => keys.get(id) ?? []);
 }
