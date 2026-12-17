@@ -95,7 +95,7 @@ export function createConversationFilesStore(
       const verified = await verifySyncConversationDir(folder, root);
       const recorded = await state.get(conversationKey);
       const recordedMatches = recorded !== null && recorded.folder === folder;
-      const read = await readManifestStatus(folder, recorded?.fileCount ?? 0);
+      const read = await readManifestStatus(folder, recorded);
       if (!recordedMatches && read.kind === "error") throw read.error;
       const libraryDir =
         read.kind === "ok"
@@ -231,8 +231,7 @@ export function createConversationFilesStore(
             {
               folder,
               libraryDir,
-              fileCount: finalized.fileCount,
-              totalBytes: finalized.totalBytes,
+              ...finalized.sizes,
               lastUsedAt: usedAt,
             },
             { shouldSkip: isStale },

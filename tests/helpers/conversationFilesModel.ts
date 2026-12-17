@@ -538,13 +538,22 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
   // Other Notes follow the same effective scope as Documents: Folder scopes include Notes in
   // those Folders and sub-Folders; Document-only scopes include no other Notes; All includes all.
   const noteFolders = effectiveScope === null ? null : new Set(effectiveScope.folderIds);
-  const reachedNotes = minds
-    .filter((m) => m.id !== own.id)
-    .filter((m) => (m.folderId === null ? all : reaches(m.folderId)));
+  // Behind a wall, the program reaches only what is inside it, whatever else it shares.
+  const insideWall = (folderId: string | null) =>
+    walledFolderId === null ||
+    (folderId !== null && insideAny(folderId, new Set([walledFolderId])));
+  const reachedNotes = new Set(
+    minds
+      .filter((m) => m.id !== own.id)
+      .filter((m) => (m.folderId === null ? all : reaches(m.folderId)))
+      .filter((m) => insideWall(m.folderId))
+      .map((m) => m.id),
+  );
   const otherIds =
     noteFolders !== null && noteFolders.size === 0
       ? []
-      : reachedNotes
+      : minds
+          .filter((m) => reachedNotes.has(m.id))
           .filter(
             (m) =>
               noteFolders === null || (m.folderId !== null && insideAny(m.folderId, noteFolders)),
@@ -558,8 +567,12 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
     allowed: true,
     docs,
     notes,
-    reached: new Set(readable.map((d) => d.id)),
-    reachedNotes: new Set(reachedNotes.map((m) => m.id)),
+    reached: new Set(
+      readable
+        .filter((d) => d.meetingMindId === own.id || insideWall(folderOf.get(d.id) ?? null))
+        .map((d) => d.id),
+    ),
+    reachedNotes,
     why: "",
   };
 }
@@ -1381,7 +1394,9 @@ function whyTakenAway(state: State, expected: Expected, token: string): string |
   const each = state.notes.find((n) => n.key === match?.[2]);
   if (!each) return null;
   if (each.deleted) return "deleted Note";
-  // As for a Document, a Note the Note's Search scope leaves out stays until the next request.
+  // A change of the Note's scope, or of what its Folder holds, takes effect at the next request's
+  // layout, for Notes as for Documents; copies go within 2 s only when the program may no longer
+  // read them (#4392).
   return expected.reachedNotes.has(each.id) ? null : "Note out of reach";
 }
 

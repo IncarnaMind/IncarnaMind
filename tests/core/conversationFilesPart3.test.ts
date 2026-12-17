@@ -172,7 +172,7 @@ async function setupEnv(
     checkingModel({}),
     {
       ownAi: adapter,
-      ...(enabled && { conversationFiles: true }),
+      conversationFiles: enabled,
       conversationFilesStore: store,
     },
     { modelSetUp: false },

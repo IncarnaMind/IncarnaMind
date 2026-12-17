@@ -14,6 +14,7 @@ import {
   type HeldLayout,
 } from "./conversationFilesPublish";
 import { createConversationFilesRegistry } from "./conversationFilesRegistry";
+import { savedFileOf } from "./conversationFilesSaved";
 
 export type {
   ConversationFileSourceDoc,
@@ -40,6 +41,22 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const warmed = new Map<string, { inputsKey: string; generation: number }>();
 
   const slots = createSlots();
+
+  const inUse = (id: string): boolean =>
+    inFlight.has(id) || layouts.has(id) || deps.activeConversationIds?.().has(id) === true;
+
+  /**
+   * The conversations in use first, then the most recently used, so their copies go soonest
+   * (#4392). `wereInUse` holds those in use when the change began, as a revoke stops them first.
+   */
+  const byUse = (ids: readonly string[], wereInUse?: ReadonlySet<string>): string[] => {
+    const first = (id: string) => inUse(id) || wereInUse?.has(id) === true;
+    return [...ids].sort(
+      (a, b) =>
+        Number(first(b)) - Number(first(a)) ||
+        (plans.get(b)?.usedAt ?? 0) - (plans.get(a)?.usedAt ?? 0),
+    );
+  };
 
   /** Cancels what was asked for before; the clear's own job then runs in the lane. */
   const drop = (conversationId: string): void => {
@@ -185,6 +202,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       });
     },
 
+    fileOf: (conversationId: string, documentId: string): string | null =>
+      savedFileOf(plans.get(conversationId), documentId),
+
     forgetPlan(conversationId: string): void {
       plans.delete(conversationId);
       kept.forget(conversationId);
@@ -214,8 +234,15 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     clear: (conversationId: string): Promise<void> => clearInLane(conversationId),
 
-    async clearMany(conversationIds: readonly string[]): Promise<void> {
-      const ids = [...new Set(conversationIds)];
+    inUse,
+    byUse,
+
+    /** Clears the conversations in use first, then the most recently used (#4392). */
+    async clearMany(
+      conversationIds: readonly string[],
+      wereInUse?: ReadonlySet<string>,
+    ): Promise<void> {
+      const ids = byUse([...new Set(conversationIds)], wereInUse);
       throwSettled(await Promise.allSettled(ids.map((id) => clearInLane(id))));
     },
 

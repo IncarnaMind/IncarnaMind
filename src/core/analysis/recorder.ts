@@ -12,6 +12,7 @@ import type {
   AnalysisOutput,
   AnalysisValue,
 } from "../../shared/analysis";
+import type { AnalysisUnavailableReason } from "../../shared/analysisUnavailable";
 import { figureText, rawColumn } from "../../shared/figures";
 import {
   FORMULA_VERSION,
@@ -171,9 +172,13 @@ export function createAnalysisRecorder(options: AnalysisRecorderOptions) {
 
 export type AnalysisRecorder = ReturnType<typeof createAnalysisRecorder>;
 
-/** Whether an Analysis wait returned early because Python is still starting (not a run itself). */
-export const isStillStartingAnalysis = (end: AnalysisEnd): boolean =>
-  end.kind === "unavailable" && end.reason === "starting";
+/** Whether an unavailable reason means the wait ended before this call's own code ran (#4213). */
+export const isUnrunAnalysisReason = (reason: AnalysisUnavailableReason | undefined): boolean =>
+  reason === "starting" || reason === "busy";
+
+/** Whether an Analysis wait ended before this call's own code ran, so it takes no number or record line (#4213). */
+export const isUnrunAnalysisWait = (end: AnalysisEnd): boolean =>
+  end.kind === "unavailable" && isUnrunAnalysisReason(end.reason);
 
 export const noMarkers = (): AnswerAnalysis["markers"] => ({
   figures: [],

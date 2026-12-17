@@ -26,6 +26,8 @@ export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
   nowMs?(): number;
   afterLayout?(conversationId: string): Promise<void>;
+  /** Conversations with a request running now. */
+  activeConversationIds?(): ReadonlySet<string>;
   log?: Logger;
 }
 

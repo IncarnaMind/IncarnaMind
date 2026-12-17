@@ -30,7 +30,7 @@ export function createCoreConversationFilesLifecycle(
   ownAiConversations: {
     clearConversationFiles(): Promise<void>;
     markPairingConversationFilesPendingClear?(pairingId: string): Promise<void>;
-    clearPairingConversationFiles(pairingId: string): Promise<void>;
+    clearPairingConversationFiles(pairingId: string, inUse?: ReadonlySet<string>): Promise<void>;
     clearMindConversationFiles(mindId: string): Promise<void>;
     clearMindsConversationFiles(mindIds: readonly string[]): Promise<void>;
     pairingsWithConversations(): string[];
@@ -198,6 +198,8 @@ export function createCoreConversationFilesLifecycle(
         return;
       }
       const pairingId = serviceId.slice("agent:".length);
+      // Taken before the revoke stops its requests, so the conversation in use is cleared first.
+      const inUse = new Set(ownAiConversations.activeConversationIds());
       revoking.add(pairingId);
       try {
         try {
@@ -210,7 +212,7 @@ export function createCoreConversationFilesLifecycle(
         await runDataFlowsChanged();
       } finally {
         void clearPairingFilesWithRetry(
-          () => ownAiConversations.clearPairingConversationFiles(pairingId),
+          () => ownAiConversations.clearPairingConversationFiles(pairingId, inUse),
           (error) => {
             pendingRevokeClear.add(pairingId);
             recordFailedWithPaths([pairingId], error);

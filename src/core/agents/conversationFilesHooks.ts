@@ -182,6 +182,7 @@ export function createCoreConversationFilesHooks(deps: {
         readNoteText: (mindId) =>
           deps.mindMarkdown(mindId, () => ({ source: "", unverified: false })),
         nowMs: deps.nowMs,
+        ...(deps.activeConversationIds && { activeConversationIds: deps.activeConversationIds }),
         afterLayout: async (conversationId) => {
           if (!store.evict || deps.lifetime?.aborted) return;
           try {
@@ -225,10 +226,12 @@ export function createCoreConversationFilesHooks(deps: {
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,
+    fileOf: (conversationId, documentId) => sync?.fileOf(conversationId, documentId) ?? null,
     forgetPlan: (conversationId) => sync?.forgetPlan(conversationId),
     scopeKey,
     clear: (conversationId) => (sync ? sync.clear(conversationId) : Promise.resolve()),
-    clearMany: (conversationIds) => (sync ? sync.clearMany(conversationIds) : Promise.resolve()),
+    clearMany: (conversationIds, inUse) =>
+      sync ? sync.clearMany(conversationIds, inUse) : Promise.resolve(),
     clearAll: () => (sync ? sync.clearAll() : Promise.resolve()),
     ...(store?.markPendingClear && {
       markPendingClear: (conversationId: string) =>

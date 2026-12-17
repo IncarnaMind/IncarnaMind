@@ -60,6 +60,7 @@ export async function clearPairingConversationFiles(
   files: ConversationFilesCleaner | undefined,
   pairingId: string,
   aborted = false,
+  inUse?: ReadonlySet<string>,
 ): Promise<void> {
   if (!files || aborted) return;
   const ids = withOwned(
@@ -68,7 +69,7 @@ export async function clearPairingConversationFiles(
     (each) => each.pairingId === pairingId,
   ).map((row) => row.id);
   await markPendingClearMany(files, ids, aborted);
-  await files.clearMany(ids);
+  await files.clearMany(ids, inUse);
 }
 
 /** Removes mirrored files for live conversations tied to one or more Notes with bounded concurrency (#4392). */
@@ -280,8 +281,11 @@ export function conversationFilesCleanup(
     },
     markPairingConversationFilesPendingClear: (pairingId: string): Promise<void> =>
       markPairingPendingClear(db, files, pairingId, lifetime?.aborted, log),
-    clearPairingConversationFiles: (pairingId: string): Promise<void> =>
-      clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted),
+    clearPairingConversationFiles: (
+      pairingId: string,
+      inUse?: ReadonlySet<string>,
+    ): Promise<void> =>
+      clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted, inUse),
     clearMindConversationFiles: (mindId: string): Promise<void> =>
       clearMindConversationFiles(db, files, mindId, lifetime?.aborted),
     async clearMindsConversationFiles(mindIds: readonly string[]): Promise<void> {
