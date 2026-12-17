@@ -10,7 +10,7 @@ import { writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { docxOf, xlsxOf } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -143,10 +143,26 @@ const washes = (window: Page) =>
       .join(""),
   }));
 
-async function still(window: Page, name: string): Promise<void> {
-  if (!SCREENSHOTS) return;
+/**
+ * Stills of the window with the bar open, at 1440 and 900 wide, light and dark: kept with the
+ * run's results, or in INCARNAMIND_SCREENSHOTS.
+ */
+async function still(app: ElectronApplication, window: Page, name: string): Promise<void> {
+  const { width } = await window.evaluate(() => ({ width: globalThis.innerWidth }));
+  for (const wide of [1440, 900]) {
+    await setWindowSize(app, window, wide, 900);
+    for (const scheme of ["light", "dark"] as const) {
+      await window.emulateMedia({ colorScheme: scheme });
+      await motionSettled(window);
+      const file = `${name}-${wide}-${scheme}.png`;
+      await window.screenshot({
+        path: SCREENSHOTS ? join(SCREENSHOTS, file) : test.info().outputPath(file),
+      });
+    }
+  }
+  await window.emulateMedia({ colorScheme: null });
+  await setWindowSize(app, window, width, 900);
   await motionSettled(window);
-  await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
 /** The viewer of the Document's own tab. */
@@ -242,7 +258,7 @@ for (const [language, width] of [
     const barBox = await word.getByTestId("viewer-find-bar").boundingBox();
     const headerBox = await word.getByTestId("viewer-header").boundingBox();
     expect(barBox && headerBox && barBox.y >= headerBox.y + headerBox.height).toBe(true);
-    await still(window, `find-word-${language}-${width}`);
+    await still(app, window, `find-word-${language}`);
     // The second match is far down: stepping to it scrolls it into view.
     await window.keyboard.press("Enter");
     await expect
@@ -257,7 +273,7 @@ for (const [language, width] of [
     await window.keyboard.press("ControlOrMeta+f");
     await window.keyboard.type("tide");
     await expect(pdf.getByTestId("pdf-find-count")).toHaveText(COUNT[language](1, 1));
-    await still(window, `find-pdf-${language}-${width}`);
+    await still(app, window, `find-pdf-${language}`);
     await window.keyboard.press("Escape");
 
     // A long Markdown file: the count is right however far down the matches are, and it comes at once.
@@ -267,7 +283,7 @@ for (const [language, width] of [
     const typed = Date.now();
     await findWith(window, notes, language, zh ? 2 : 4);
     console.log(`Long Markdown, ${language}: count shown ${Date.now() - typed} ms after ⌘F`);
-    await still(window, `find-markdown-${language}-${width}`);
+    await still(app, window, `find-markdown-${language}`);
     // Full-width words are found by a half-width query.
     await notes.getByTestId("viewer-find-field").fill("tide gauge");
     await expect(notes.getByTestId("viewer-find-count")).toHaveText(COUNT[language](1, 1));
@@ -291,7 +307,7 @@ for (const [language, width] of [
     await expect(slides.getByTestId("viewer-slide-notes").first()).not.toHaveAttribute("open");
     await findWith(window, slides, language, 2);
     await expect(slides.getByTestId("viewer-slide-notes").first()).toHaveAttribute("open");
-    await still(window, `find-slides-${language}-${width}`);
+    await still(app, window, `find-slides-${language}`);
     await closeWithEsc(window, slides);
 
     // Sheets: the toolbar's Find; a match on another sheet opens it, and one in a row and column
@@ -308,7 +324,7 @@ for (const [language, width] of [
       "aria-selected",
       "true",
     );
-    await still(window, `find-sheet-${language}-${width}`);
+    await still(app, window, `find-sheet-${language}`);
     await window.keyboard.press("Enter");
     await expect(sheetCount).toHaveText(COUNT[language](2, 2));
     await expect(sheet.getByTestId("viewer-sheet-tab").nth(1)).toHaveAttribute(
@@ -325,7 +341,7 @@ for (const [language, width] of [
     await expect(image.getByTestId("image-picture")).toBeVisible();
     await expect(image.locator(".textLayer span").first()).toBeAttached();
     await findWith(window, image, language, 1);
-    await still(window, `find-picture-${language}-${width}`);
+    await still(app, window, `find-picture-${language}`);
     await closeWithEsc(window, image);
 
     // A saved web page.
@@ -333,7 +349,7 @@ for (const [language, width] of [
     const web = viewerOf(window, "Estuary survey");
     await expect(web.getByTestId("viewer-web-article")).toContainText("estuary");
     await findWith(window, web, language, zh ? 1 : 2);
-    await still(window, `find-web-${language}-${width}`);
+    await still(app, window, `find-web-${language}`);
     await closeWithEsc(window, web);
 
     // A Citation's highlight and its steps through its quotes still work with the bar open.
@@ -379,7 +395,7 @@ for (const [language, width] of [
     const cited = viewerOf(window, "Escrow memo");
     await expect(cited.getByTestId("viewer-cited")).toContainText("The tide clause applies.");
     await findWith(window, cited, language, 1);
-    await still(window, `find-cited-${language}-${width}`);
+    await still(app, window, `find-cited-${language}`);
     await closeWithEsc(window, cited);
 
     await app.close();
