@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { type NamedChange, namedNote, proposeNamed } from "../../src/core/agents/proposals";
-import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, PROPOSAL_DELETE_MARK } from "../../src/core/api";
 import { takesOutMost } from "../../src/renderer/src/editor/cardTakesOut";
 import { groupChangeCardsIn } from "../../src/renderer/src/editor/changeCardDecorations";
 import { ProposalReview } from "../../src/renderer/src/editor/proposalReview";
@@ -16,8 +16,14 @@ import { stubEditorDom } from "../helpers/editorDom";
 
 beforeAll(stubEditorDom);
 
-/** Whether the card of `change` to the User's `paragraphs` takes out most of their words. */
-function takesOutMostOf(paragraphs: readonly string[], change: NamedChange): boolean {
+/**
+ * Whether the card of `change` to the User's `paragraphs` takes out most of their words: a change
+ * `propose_changes` writes, or one `write` marks in the Note itself.
+ */
+function takesOutMostOf(
+  paragraphs: readonly string[],
+  change: NamedChange | ((blocks: Y.XmlFragment) => void),
+): boolean {
   const core = new Y.Doc();
   const blocks = core.getXmlFragment(MIND_CONTENT_FIELD);
   core.transact(() =>
@@ -33,16 +39,19 @@ function takesOutMostOf(paragraphs: readonly string[], change: NamedChange): boo
       }),
     ),
   );
-  const named = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
-  let ids = 0;
-  core.transact(() =>
-    proposeNamed(
-      blocks,
-      named,
-      [change],
-      optionsWith(() => `ai-${++ids}`),
-    ),
-  );
+  if (typeof change === "function") core.transact(() => change(blocks));
+  else {
+    const named = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    let ids = 0;
+    core.transact(() =>
+      proposeNamed(
+        blocks,
+        named,
+        [change],
+        optionsWith(() => `ai-${++ids}`),
+      ),
+    );
+  }
   const doc = new Y.Doc();
   Y.applyUpdate(doc, Y.encodeStateAsUpdate(core));
   const editor = boundEditorTo(doc, [ProposalReview], true);
@@ -60,6 +69,8 @@ const CASES = {
     five: "Tides rise twice each day.",
     oneOfFive: "Tides rise thrice each day.",
     threeOfFive: "Tides rise slowly at noon.",
+    ebb: "Ebb. Tides rise twice each day.",
+    ebbOnly: "Ebb.",
     anew: "Ferries leave the harbour at noon.",
     long: "Tides rise twice each day. The moon pulls the sea toward it as the earth turns beneath. Yes.",
     shortOut:
@@ -71,6 +82,8 @@ const CASES = {
     five: "潮水一天涨两次。",
     oneOfFive: "潮水一天涨三次。",
     threeOfFive: "潮水早上退去。",
+    ebb: "退。潮水一天涨两次。",
+    ebbOnly: "退。",
     anew: "渡轮中午离港。",
     long: "潮水一天涨两次。月亮拉着海水，地球在下面转动，所以潮水总是来来去去。好。",
     shortOut: "潮水一天涨两次。月亮拉着海水，地球在下面转动，所以潮水总是来来去去。",
@@ -91,6 +104,17 @@ describe.each(Object.entries(CASES))("in %s", (_language, words) => {
         kind: "rewrite",
         at: 0,
         text: words.threeOfFive,
+      }),
+    ).toBe(true);
+  });
+
+  it("says so of a card that takes most of a paragraph out, writing nothing in its place", () => {
+    expect(
+      takesOutMostOf([words.ebb, words.other], (blocks) => {
+        const text = (blocks.get(0) as Y.XmlElement).get(0) as Y.XmlText;
+        text.format(words.ebbOnly.length, text.length - words.ebbOnly.length, {
+          [PROPOSAL_DELETE_MARK]: { id: "cut", request: "cut-request" },
+        });
       }),
     ).toBe(true);
   });
