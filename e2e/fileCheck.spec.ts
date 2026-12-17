@@ -282,6 +282,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(card).not.toContainText(language === "en" ? /\bnotes?\b/i : /笔记/);
       await expect(card.getByTestId("file-check-try-again")).toBeVisible();
       await expect(check).toHaveAttribute("data-state", "check");
+      await expect(card).toHaveCSS("opacity", "1");
       await screenshot(window, `4244-nothing-to-check-against-${language}`);
     } finally {
       await app.close();
@@ -322,6 +323,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(card).toContainText(STILL_BEING_READ[language], { timeout: 30_000 });
       await expect(card.getByTestId("file-check-try-again")).toBeVisible();
       await expect(check).toHaveAttribute("data-state", "check");
+      await expect(card).toHaveCSS("opacity", "1");
       await screenshot(window, `4244-still-being-read-${language}`);
       await releaseReading(app);
     } finally {
