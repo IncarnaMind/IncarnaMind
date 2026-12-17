@@ -50,6 +50,25 @@ export function recognizerFor(script: FakeScanScript): TextRecognizer {
   };
 }
 
+/** A recognizer that reads no page until `open` is called: a scan still being read. */
+export function heldRecognizerFor(script: FakeScanScript) {
+  const fake = createFakeTextRecognizer({ script });
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  const recognizer: TextRecognizer = {
+    load: (files) => fake.load(files),
+    read: async (shown, page) => {
+      await opened;
+      return fake.read(shown, page);
+    },
+    readFile: (file, page) => fake.readFile(file, page),
+    close: () => fake.close(),
+  };
+  return { recognizer, open };
+}
+
 export function scriptedRunner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>) {
   const runs: RunRequest[] = [];
   const errors: unknown[] = [];

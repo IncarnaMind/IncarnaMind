@@ -42,12 +42,13 @@ function figureUnsupported(): FigureCheckResult {
 function hold(result: ClaimCheckResult, doc: Y.Doc) {
   return heldWhileRead(
     result,
-    { live: (ids) => ids.map(() => ({ name: "Harbour plan" })) },
+    { live: (ids) => ids.map((id) => ({ id, name: "Harbour plan" })) },
     {
       blocks: doc.getXmlFragment("content"),
       check: { id: "check", scope: { folderId: null, widened: false } },
       mindId: "mind",
       reading: () => ["harbour"],
+      readable: () => true,
     },
     () => ({ check: { scope: { documentIds: null } } }),
   );

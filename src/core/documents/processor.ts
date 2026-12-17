@@ -38,6 +38,7 @@ import type {
 } from "./processing";
 import {
   insertScanWaiting,
+  isReading,
   jobStateOf,
   prioritizeQueuedJob,
   removeQueuedJob,
@@ -57,7 +58,10 @@ export interface ProcessorHandlers {
    * new worker starts up, and loads PDF.js for its first PDF).
    */
   onStart(job: ProcessingJob, warm: boolean): ProcessingJob | undefined;
-  /** A job that reads scanned pages stopped to wait its turn in the scan lane. */
+  /**
+   * A job that reads scanned pages goes to wait its turn in the scan lane: from now it reads
+   * nothing, though its worker may still be stopping, and may still finish (`onResult`).
+   */
   onWaiting(job: ProcessingJob): void;
   /** A job read the first pages of the version it reads (`ScanJob.head`). */
   onHead(job: ProcessingJob, head: DocumentHead): void;
@@ -105,6 +109,8 @@ export interface Processor {
   has(documentId: string): boolean;
   /** Whether a Document's processing job is running now, waiting in the queue, or absent (#462). */
   stateOf(documentId: string): "idle" | "queued" | "running";
+  /** Whether a Document's processing job is on a worker and not waiting its turn in the scan lane. */
+  reading(documentId: string): boolean;
   /** Upgrades a queued processing job to priority in place without duplicating it (#462). */
   prioritize(documentId: string): boolean;
   /**
@@ -138,7 +144,6 @@ export function createProcessor(
    * `stopping`: its run is still stopping, and it can't start again until it has.
    */
   const scansWaiting: { job: ProcessingJob; stopping: boolean; headRead: boolean }[] = [];
-  const wait = (entry: (typeof scansWaiting)[number]) => insertScanWaiting(scansWaiting, entry);
   /**
    * Each job under way, by its run's id, with the worker it runs on. `posted`: it has gone
    * to the worker; until then (its PDF's password is being read) a stop is kept in
@@ -173,7 +178,6 @@ export function createProcessor(
     if (waiting !== -1 && result.outcome === "stopped" && !run.cancelled) {
       const entry = scansWaiting[waiting];
       if (entry) entry.stopping = false;
-      if (job.task === "process") call(() => handlers.onWaiting(job));
       schedulePump();
       return;
     }
@@ -260,11 +264,7 @@ export function createProcessor(
     // Those found before it go first; those past their first pages, after it.
     if (scansWaiting.every((each) => each.headRead) && inLane("scan").length < scanSlots) {
       run.lane = "scan";
-    } else {
-      run.lane = "waiting";
-      wait({ job: run.job, stopping: true, headRead: false });
-      stop(run);
-    }
+    } else sendToWait(run, run.job, false);
     giveWay();
     schedulePump();
   }
@@ -275,11 +275,16 @@ export function createProcessor(
     for (const run of inLane("scan")) {
       if (unread === 0) return;
       if (!run.headRead || run.job.task !== "process") continue;
-      run.lane = "waiting";
-      wait({ job: run.job, stopping: true, headRead: true });
-      stop(run);
+      sendToWait(run, run.job, true);
       unread--;
     }
+  }
+
+  function sendToWait(run: Run, job: ProcessingJob, headRead: boolean): void {
+    run.lane = "waiting";
+    insertScanWaiting(scansWaiting, { job, stopping: true, headRead });
+    stop(run);
+    call(() => handlers.onWaiting(job));
   }
 
   function stop(run: Run): void {
@@ -307,7 +312,8 @@ export function createProcessor(
         call(() => handlers.onLog(job, response.log));
         return;
       }
-      if ("early" in response) return call(() => handlers.onEarly(job, response.early));
+      if ("early" in response)
+        return run.cancelled || call(() => handlers.onEarly(job, response.early));
       if ("head" in response) {
         run.headRead = true;
         call(() => handlers.onHead(job, response.head));
@@ -415,6 +421,7 @@ export function createProcessor(
     stateOf(documentId) {
       return jobStateOf(queue, scansWaiting, running.values(), documentId);
     },
+    reading: (documentId) => isReading(running.values(), documentId),
     prioritize(documentId) {
       if (!prioritizeQueuedJob(queue, documentId)) return false;
       schedulePump();

@@ -1,4 +1,5 @@
 export const messages = {
+  "share.card.chart": "Source of the Chart: {source}",
   "share.card.checked": "as of {date}",
   "share.card.close": "Close",
   "share.card.label": "Citation {number}: {source}",

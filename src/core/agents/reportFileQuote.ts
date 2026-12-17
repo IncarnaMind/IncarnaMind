@@ -243,7 +243,13 @@ export function* resolveInSteps(
   const docText = loadDocumentText(entry.documentId, contentHash, deps);
   const search = (quote: string, rejectedStarts: readonly number[]) =>
     turns(
-      findQuoteOnceInWindows(docText.joinedText, quote, docText.matchOptions, rejectedStarts),
+      findQuoteOnceInWindows(
+        docText.joinedText,
+        quote,
+        docText.matchOptions,
+        rejectedStarts,
+        docText.units,
+      ),
       reading,
     );
   if (docText.joinedText.trim() === "") {

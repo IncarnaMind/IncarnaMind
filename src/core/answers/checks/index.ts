@@ -133,7 +133,7 @@ import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./m
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import { recordOutsideCheckUse } from "./outsideMark";
-import { heldWhileRead, scannedPagesLanded } from "./pagesReading";
+import { heldWhileRead, SEARCHED_BEFORE_START, scannedPagesLanded } from "./pagesReading";
 import {
   judgeResolvedRecordCites,
   notJudgedError,
@@ -765,10 +765,12 @@ export function createChecks(given: ChecksOptions) {
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
     const before = previous?.text === check.text ? previous : check;
-    const behindAnotherWall = (citation: CitationAttributes | null | undefined) => {
-      const wall = citation?.documentId ? options.walledDocument(citation.documentId) : null;
+    const walledOff = (documentId: string) => {
+      const wall = options.walledDocument(documentId);
       return wall !== null && wall !== options.walledFolder(mindId);
     };
+    const behindAnotherWall = (citation: CitationAttributes | null | undefined) =>
+      !!citation?.documentId && walledOff(citation.documentId);
     if (
       result.verdict === "not-checked" &&
       result.reason === "kept-inside" &&
@@ -820,7 +822,8 @@ export function createChecks(given: ChecksOptions) {
       }
     }
     const reading = () => [...options.documents.stillReading(), ...landings.since(searchedFrom)];
-    result = heldWhileRead(result, options.documents, { blocks, check, mindId, reading }, scopeOf);
+    const sentence = { blocks, check, mindId, reading, readable: (id: string) => !walledOff(id) };
+    result = heldWhileRead(result, options.documents, sentence, scopeOf);
     // A mark not in the Note yet is the assistant's own write's, which says whose it is itself.
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
@@ -1693,7 +1696,7 @@ export function createChecks(given: ChecksOptions) {
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
     titleOf,
-    withResult: (check, result, at, blocks, targetId, text, from) => {
+    withResult: (check, result, at, blocks, targetId, text, from = SEARCHED_BEFORE_START) => {
       const id = scopeMindOf(targetId);
       const next = enrichOutsideResult(
         check.text,

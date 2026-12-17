@@ -4,6 +4,7 @@ import {
   createElement,
   type ErrorInfo,
   type ReactNode,
+  useEffect,
 } from "react";
 import { create } from "zustand";
 import type { PanelName } from "../../../shared/panels";
@@ -20,11 +21,27 @@ export interface PanelFrame {
 }
 
 /** A test makes a panel fail by name (`window.incarnamindTestHooks.failPanel`). */
-export const usePanelFault = create<{ failing: PanelName | null }>()(() => ({ failing: null }));
+export const usePanelFault = create<{
+  failing: PanelName | null;
+  /** Only this tab's content fails; null: every panel of the name. */
+  tabId: string | null;
+  inEffect: boolean;
+}>()(() => ({ failing: null, tabId: null, inEffect: false }));
 
-function Fault({ name }: { name: PanelName }): null {
-  const failing = usePanelFault((state) => state.failing === name);
-  if (failing) throw new Error(`The ${name} panel was made to fail.`);
+const NO_FAULT = { failing: null, tabId: null, inEffect: false } as const;
+
+function Fault({ name, tabId }: { name: PanelName; tabId: string | undefined }): null {
+  const fault = usePanelFault((state) =>
+    state.failing === name && (state.tabId === null || state.tabId === tabId)
+      ? state.inEffect
+        ? "effect"
+        : "draw"
+      : null,
+  );
+  useEffect(() => {
+    if (fault === "effect") throw new Error(`The ${name} panel was made to fail in an effect.`);
+  }, [fault, name]);
+  if (fault === "draw") throw new Error(`The ${name} panel was made to fail.`);
   return null;
 }
 
@@ -73,6 +90,18 @@ function PanelFailed({
   return <div className={`flex items-center justify-center ${fills}`}>{line}</div>;
 }
 
+interface PanelBoundaryProps {
+  name: PanelName;
+  children?: ReactNode;
+  frame?: PanelFrame;
+  /** The tab whose content this is: a test can fail it alone. */
+  tabId?: string;
+  /** What the panel shows: when it shows something else, a failed panel draws again (#1732). */
+  shows?: string;
+  /** After Reload has drawn the panel again: where the focus goes back to (#1732). */
+  onReloaded?: () => void;
+}
+
 /**
  * One part of the window, the sidebar, the card, the assistant, the overlays or the whole
  * window, that fails while it draws and leaves the rest as it was (#1500). In its place stands
@@ -80,11 +109,9 @@ function PanelFailed({
  * what the stores hold (a draft, the conversation) is kept; for the window itself it loads the
  * page again. The error goes to the log, with its stack, as one nothing caught does.
  */
-export class PanelBoundary extends Component<
-  { name: PanelName; children: ReactNode; frame?: PanelFrame },
-  { failed: boolean }
-> {
+export class PanelBoundary extends Component<PanelBoundaryProps, { failed: boolean }> {
   override state = { failed: false };
+  private reloading = false;
 
   static getDerivedStateFromError(): { failed: true } {
     return { failed: true };
@@ -94,18 +121,32 @@ export class PanelBoundary extends Component<
     logPanelFailure(this.props.name, error, info.componentStack ?? "");
   }
 
+  override componentDidUpdate(previous: PanelBoundaryProps): void {
+    if (this.state.failed && previous.shows !== this.props.shows) {
+      this.reloading = false;
+      this.setState({ failed: false });
+    } else if (this.reloading && !this.state.failed) {
+      // Only once the panel has drawn: a Reload that fails again leaves the focus on Reload.
+      this.reloading = false;
+      this.props.onReloaded?.();
+    }
+  }
+
   private reload = (): void => {
-    usePanelFault.setState({ failing: null });
+    usePanelFault.setState(NO_FAULT);
     if (this.props.name === "window") window.location.reload();
-    else this.setState({ failed: false });
+    else {
+      this.reloading = true;
+      this.setState({ failed: false });
+    }
   };
 
   override render(): ReactNode {
-    const { name, children, frame } = this.props;
+    const { name, children, frame, tabId } = this.props;
     if (this.state.failed) return <PanelFailed name={name} frame={frame} onReload={this.reload} />;
     return (
       <>
-        <Fault name={name} />
+        <Fault name={name} tabId={tabId} />
         {children}
       </>
     );

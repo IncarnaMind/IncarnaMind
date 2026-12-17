@@ -45,7 +45,8 @@ export function installTestHooks(): void {
     },
     interceptSkillPicker,
     addPaths: (paths) => useAppStore.getState().addPaths(paths),
-    failPanel: (name) => usePanelFault.setState({ failing: name }),
+    failPanel: (name, { tabId, inEffect } = {}) =>
+      usePanelFault.setState({ failing: name, tabId: tabId ?? null, inEffect: inEffect ?? false }),
     registry: () => ({
       groups: COMMAND_GROUPS,
       menus: Object.fromEntries(

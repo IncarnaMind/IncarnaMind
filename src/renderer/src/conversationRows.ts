@@ -1,4 +1,4 @@
-import type { Mind, NoteConversationSummary } from "../../core/api";
+import type { LayoutTab, Mind, NoteConversationSummary } from "../../core/api";
 import { mindName } from "../../shared/naming";
 
 export interface ConversationRow {
@@ -64,4 +64,30 @@ export function drawnConversationIndices(
     if (index !== null && index >= 0 && index < count) set.add(index);
   }
   return Array.from(set).sort((a, b) => a - b);
+}
+
+/**
+ * The quiet sign on a conversation whose request ended while its Note wasn't in front (#4603), as
+ * the core keeps it until the Note it was asked in is opened; none while that Note, or the row's
+ * own, is in front here.
+ */
+export function endedSignOf(
+  conversation: Pick<NoteConversationSummary, "ended" | "endedIn">,
+  mindId: string,
+  layout: {
+    groups: readonly {
+      activeTabId: string | null;
+      tabs: readonly Pick<LayoutTab, "id" | "item">[];
+    }[];
+  } | null,
+): "landed" | "failed" | null {
+  if (!conversation.ended) return null;
+  const inFront = layout?.groups.some((group) => {
+    const active = group.tabs.find((tab) => tab.id === group.activeTabId);
+    return (
+      active?.item.kind === "mind" &&
+      (active.item.mindId === mindId || active.item.mindId === conversation.endedIn)
+    );
+  });
+  return inFront ? null : conversation.ended;
 }
