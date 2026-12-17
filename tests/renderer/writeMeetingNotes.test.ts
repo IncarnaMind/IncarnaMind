@@ -197,24 +197,40 @@ describe("Write notes", () => {
     expect(link).not.toHaveBeenCalled();
   });
 
-  // protects=pressed in the Note's tab, the request belongs to it, as the Note's input asks; a tab the User closed before the notes land isn't opened again for the Check (#4319); fails_when=the press passes no tab, or the Check runs and opens the closed Note
+  // protects=pressed in the Note's tab, the request belongs to it, as the Note's input asks; a Note the User closed before the notes land isn't opened again for the Check, and one they opened again in a new tab is checked (#4319); fails_when=the press passes no tab, the Check runs and opens the closed Note, or a Note shown again goes unchecked
   test.each([
-    ["still open", true],
-    ["closed", false],
-  ])("pressed in the Note's tab, the tab %s when the notes land", async (_how, open) => {
-    storeState.layout = noteInFront();
-    const { press } = await pressed();
-    expect(ask.mock.calls[0]?.[2]).toMatchObject({ tabId: "note-tab" });
-    if (!open)
-      storeState.layout = {
-        ...noteInFront(),
-        groups: [{ id: "group", activeTabId: null, width: 1, tabs: [] }],
-      };
-    told("turn", "landed", 2);
-    expect(await press).toBe(true);
-    expect(applied).toHaveBeenCalledTimes(1);
-    expect(check).toHaveBeenCalledTimes(open ? 1 : 0);
-  });
+    ["still open", "kept", true],
+    ["closed", "closed", false],
+    ["closed, then the Note opened in a new tab,", "reopened", true],
+  ] as const)(
+    "pressed in the Note's tab, the tab %s when the notes land",
+    async (_how, tab, checks) => {
+      storeState.layout = noteInFront();
+      const { press } = await pressed();
+      expect(ask.mock.calls[0]?.[2]).toMatchObject({ tabId: "note-tab" });
+      if (tab !== "kept") {
+        const front = noteInFront();
+        const tabs = front.groups.flatMap((group) => group.tabs);
+        storeState.layout = {
+          ...front,
+          groups: [
+            tab === "reopened"
+              ? {
+                  id: "group",
+                  activeTabId: "new-tab",
+                  width: 1,
+                  tabs: tabs.map((each) => ({ ...each, id: "new-tab" })),
+                }
+              : { id: "group", activeTabId: null, width: 1, tabs: [] },
+          ],
+        };
+      }
+      told("turn", "landed", 2);
+      expect(await press).toBe(true);
+      expect(applied).toHaveBeenCalledTimes(1);
+      expect(check).toHaveBeenCalledTimes(checks ? 1 : 0);
+    },
+  );
 
   // protects=the Check starts only once the notes the request wrote are applied in the Note in this window: until then the core holds them as waiting, and a Check planned then finds nothing to check (#3762); fails_when=the Check starts as the request ends, before its notes are in the Note
   test("the Check waits for the notes written to be applied", async () => {

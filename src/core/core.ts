@@ -31,7 +31,6 @@ import { organizeModelOf, supportsLibraryImages } from "../shared/libraryModels"
 import { isListedMind } from "../shared/listedMinds";
 import { formatLocation, parseCitedArea, parseLocation, type Translate } from "../shared/locations";
 import { holdsOnlyItsTitle } from "../shared/madeMind";
-import { isPartialMeetingFill } from "../shared/meetingFill";
 import {
   HEARD_FROM,
   helpKindsFor,
@@ -420,6 +419,7 @@ import { createMeetingFill, FILL_PARTS_AT_ONCE, reasonAlone } from "./meetings/f
 import { createCaptureHealth } from "./meetings/health";
 import { createLiveSummaries } from "./meetings/liveSummary";
 import { type MemoCue, memoTitle } from "./meetings/memo";
+import { createNotesReady } from "./meetings/notesReady";
 import { createMeetingOffers, offerAllowed } from "./meetings/offers";
 import {
   joinedMeetings,
@@ -6066,6 +6066,21 @@ export function createCore(adapters: CoreAdapters): Core {
       release();
     });
   }
+  const notesReady = createNotesReady({
+    db,
+    notifications: adapters.notifications,
+    language: () => settings.get().language,
+    name(mindId) {
+      try {
+        return mindName(minds.get(mindId));
+      } catch {
+        return "";
+      }
+    },
+    meetingOf: (mindId) => listMeetings?.().find((each) => each.mindId === mindId),
+    shown: mindShown,
+    open: (mindId) => events.emit("meetings.notesShown", { mindId }),
+  });
   const meetings = createMeetings({
     db,
     dataDir,
@@ -6763,34 +6778,7 @@ export function createCore(adapters: CoreAdapters): Core {
     checkpoint: (mindId) => checkpoints.save(mindId, "enhance"),
     startsBeforeSpeakers: () => adapters.notesBeforeSpeakers?.() ?? true,
     language: () => settings.get().language,
-    filled(meeting) {
-      const notifications = adapters.notifications;
-      if (!notifications) return;
-      let name = "";
-      try {
-        name = mindName(minds.get(meeting.mindId));
-      } catch {
-        name = "";
-      }
-      const language = settings.get().language;
-      notifications.show(
-        {
-          title:
-            meeting.kind === "memo"
-              ? translate(language, "memos.fill.notify", { memo: name })
-              : translate(
-                  language,
-                  isPartialMeetingFill(meeting.fill)
-                    ? "meetings.fill.notify.partial"
-                    : "meetings.fill.notify",
-                  { meeting: name },
-                ),
-          body: "",
-        },
-        (windowIds) => mindShown(meeting.mindId, windowIds),
-        () => events.emit("meetings.notesShown", { mindId: meeting.mindId }),
-      );
-    },
+    filled: notesReady.filled,
     log: adapters.log ?? silentLogger,
   });
   transcriptSaved = (meetingId) => meetingFill.transcriptSaved(meetingId);
@@ -8414,7 +8402,10 @@ export function createCore(adapters: CoreAdapters): Core {
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
-    turned: (turn) => events.emit("agents.noteTurn", turn),
+    turned(turn) {
+      events.emit("agents.noteTurn", turn);
+      notesReady.turned(turn);
+    },
     drafted: (draft) => events.emit("agents.noteDraft", draft),
     moded: (conversationId, mindId) => events.emit("agents.noteMode", { conversationId, mindId }),
     modeled: (conversationId, mindId) =>

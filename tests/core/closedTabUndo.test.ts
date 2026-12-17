@@ -5,9 +5,11 @@
  */
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
+import type { SystemNotifications } from "../../src/core";
 import { CLAIM_CHECK_MARK, MIND_CONTENT_FIELD, type OwnAiCheckEnd } from "../../src/core/api";
 import { canExactRevertBlocks } from "../../src/shared/appliedBlockRevert";
 import { appliedChangeRecordOf } from "../../src/shared/appliedChangeRecord";
+import { translate } from "../../src/shared/i18n";
 import { buildAgentShim } from "../helpers/agents";
 import {
   editNote,
@@ -18,6 +20,7 @@ import {
   scriptedAi,
   stoppedOwnAiMeeting,
   turnsOf,
+  typeInto,
 } from "../helpers/meetingOwnAi";
 
 async function noteDoc(core: MeetingCore, mindId: string): Promise<Y.Doc> {
@@ -189,6 +192,41 @@ describe("Undo for changes that land while the Note's tab is closed (#4319)", {
     }
   });
 
+  for (const when of ["before the Check", "while the Check runs"] as const)
+    test(`words the User types into the change ${when} take the Undo away`, async () => {
+      const ai = scriptedAi();
+      const { core, mindId } = await meeting(ai);
+      try {
+        ai.next.push((propose) =>
+          propose([{ paragraph: "¶end+", text: "## Meeting notes\n\nThe budget holds." }]),
+        );
+        await press(core, mindId);
+        let release: () => void = () => undefined;
+        if (when === "before the Check")
+          await typeInto(core, mindId, "The budget holds", " firmly");
+        else
+          ai.checkWaits = new Promise((resolve) => {
+            release = resolve;
+          });
+        const ends: OwnAiCheckEnd[] = [];
+        const stop = core.on("agents.ownCheck", (each) => ends.push(each));
+        try {
+          expect(await core.checkWithOwnAi(mindId)).toMatchObject({ kind: "started" });
+          if (when === "while the Check runs") {
+            await typeInto(core, mindId, "The budget holds", " firmly");
+            release();
+          }
+          await vi.waitFor(() => expect(ends).toHaveLength(1));
+        } finally {
+          stop();
+        }
+        expect(textOf(await noteXml(core, mindId))).toContain("The budget holds. firmly");
+        expect(await cardOffers(core, mindId)).toBe("edited since");
+      } finally {
+        core.close();
+      }
+    });
+
   const pairs = {
     "the same paragraph": ["The budget holds firm.", "The budget holds firm for now."],
     "different paragraphs": ["The budget holds firm.", "The venue is booked for May."],
@@ -292,4 +330,42 @@ describe("Undo for changes that land while the Note's tab is closed (#4319)", {
         core.close();
       }
     });
+
+  test("notes written with the Note not in front say so once, and the notice opens the Note", async () => {
+    const ai = scriptedAi();
+    const show = vi.fn<SystemNotifications["show"]>();
+    const started = await stoppedOwnAiMeeting(ai.runner.adapter, ["The launch is on Friday."], {
+      notifications: { show },
+    });
+    const { core } = started;
+    const mindId = started.meeting.mindId;
+    try {
+      ai.next.push((propose) =>
+        propose([{ paragraph: "¶end+", text: "## Meeting notes\n\nThe launch holds." }]),
+      );
+      await askTyped(core, mindId, "Add a line on the launch");
+      expect(show).not.toHaveBeenCalled();
+      ai.next.push((propose) =>
+        propose([{ paragraph: "¶end+", text: "## Actions\n\nShip on Friday." }]),
+      );
+      await press(core, mindId);
+      await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+      const name = (await core.listMinds()).find((each) => each.id === mindId)?.title ?? "";
+      const [note, onScreen, click] = show.mock.calls[0] ?? [];
+      expect(note).toEqual({
+        title: translate("en", "meetings.fill.notify", { meeting: name }),
+        body: "",
+      });
+      expect(onScreen?.([])).toBe(false);
+      const shown: string[] = [];
+      core.on("meetings.notesShown", (each) => shown.push(each.mindId));
+      click?.();
+      expect(shown).toEqual([mindId]);
+      ai.next.push(async () => {});
+      await press(core, mindId);
+      expect(show).toHaveBeenCalledTimes(1);
+    } finally {
+      core.close();
+    }
+  });
 });

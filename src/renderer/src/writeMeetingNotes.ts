@@ -149,7 +149,8 @@ export async function writeMeetingNotes(
       await turnApplied(started.turnId);
       // The Check opens the Note to read it: a tab the User closed waits for their own Check (#4319).
       const tabs = useAppStore.getState().layout?.groups.flatMap((group) => group.tabs) ?? [];
-      if (tabId !== undefined && !tabs.some((tab) => tab.id === tabId)) return true;
+      const shown = tabs.some((tab) => tab.item.kind === "mind" && tab.item.mindId === mindId);
+      if (tabId !== undefined && !shown) return true;
       await checkFromAssistant(mindId).catch(useAppStore.getState().reportError);
     }
     return true;

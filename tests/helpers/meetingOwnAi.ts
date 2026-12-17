@@ -17,6 +17,7 @@ import {
   resolveProposals,
 } from "../../src/shared/proposals";
 import { connectLegacyAgent } from "./agents";
+import type { TestAdapters } from "./core";
 import { startLiveAgentMeeting } from "./liveAgentMeeting";
 import { until } from "./transcription";
 
@@ -68,9 +69,14 @@ export function turnsOf(core: MeetingCore) {
 }
 
 /** A Meeting recorded and stopped whose notes the User's own AI writes. */
-export async function stoppedOwnAiMeeting(adapter: OwnAiRunner, lines: string[]) {
+export async function stoppedOwnAiMeeting(
+  adapter: OwnAiRunner,
+  lines: string[],
+  more: TestAdapters = {},
+) {
   const started = await startLiveAgentMeeting(vi.fn<Summarize>(), false, lines, "claude-code", {
     ownAi: adapter,
+    ...more,
   });
   await started.core.updateAgent(started.pairing.id, { propose: true });
   started.push(4500);
