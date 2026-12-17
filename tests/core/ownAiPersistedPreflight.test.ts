@@ -23,7 +23,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1006,6 +1006,124 @@ process.exit(res.status ?? 1);
       await s3.core.close();
     }
     expect(readPersistedDevicePreflight(dataDir)?.antigravity).toBeUndefined();
+  });
+
+  // protects=a saved check is used only for the exact program it was made for: a damaged row, a row the app can't read, the program reached at another real path, or a program made unreadable each get the live check or an honest problem (#4213); fails_when=any of them lands from the saved row without the live check
+  it("checks again for a damaged saved row, a program at another path, and an unreadable program", async () => {
+    const checkSpawns = async () =>
+      (await readSpawns()).filter(
+        (sp) => sp.program === "antigravity" && isThrowawayCheckSpawn(sp, home),
+      );
+    let noteId = "";
+    let pairingId = "";
+    const s1 = await startSession();
+    try {
+      noteId = (await s1.core.createMind({ title: "Saved Row Edges" })).id;
+      pairingId = await enableProgram(s1.core, "antigravity");
+      const started = await s1.core.askInNote({ mindId: noteId, pairingId, words: "Seed" });
+      expect((await waitTurnEnded(s1.core, started, s1.events)).state).toBe("landed");
+    } finally {
+      await s1.core.close();
+    }
+    const seeded = (readPersistedDevicePreflight(dataDir)?.antigravity ?? {}) as {
+      fingerprint: string;
+    };
+    expect(seeded.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+
+    const writeRaw = (text: string) => {
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        db.run("DELETE FROM device_settings WHERE key = ?", [OWN_AI_PREFLIGHT_KEY]);
+        const now = new Date().toISOString();
+        db.run(
+          "INSERT INTO device_settings (id, key, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+          [randomUUID(), OWN_AI_PREFLIGHT_KEY, text, now, now],
+        );
+      } finally {
+        db.close();
+      }
+    };
+    const damaged: Array<[string, () => void]> = [
+      ["not JSON", () => writeRaw("{not json")],
+      ["a list", () => writeRaw(JSON.stringify([seeded]))],
+      ["a text entry", () => writePersistedDevicePreflight(dataDir, { antigravity: "ok" })],
+      [
+        "wrong field types",
+        () =>
+          writePersistedDevicePreflight(dataDir, {
+            antigravity: { fingerprint: seeded.fingerprint, appVersion: 1, version: null },
+          }),
+      ],
+      [
+        "an empty fingerprint",
+        () =>
+          writePersistedDevicePreflight(dataDir, {
+            antigravity: { fingerprint: "", appVersion: "1.0.0+test", version: "1.5.20" },
+          }),
+      ],
+    ];
+    for (const [label, damage] of damaged) {
+      damage();
+      await clearSpawns();
+      const s = await startSession();
+      try {
+        const started = await s.core.askInNote({ mindId: noteId, pairingId, words: label });
+        expect((await waitTurnEnded(s.core, started, s.events)).state, label).toBe("landed");
+        expect(await checkSpawns(), label).toHaveLength(2);
+      } finally {
+        await s.core.close();
+      }
+      expect(readPersistedDevicePreflight(dataDir)?.antigravity, label).toMatchObject({
+        fingerprint: seeded.fingerprint,
+        appVersion: "1.0.0+test",
+      });
+    }
+
+    if (process.platform === "win32") return;
+    // The same file reached through a link at another real path.
+    const stub = join(bin, BINARY_NAMES.antigravity);
+    const elsewhere = join(root, "elsewhere");
+    await mkdir(elsewhere, { recursive: true });
+    const moved = join(elsewhere, BINARY_NAMES.antigravity);
+    await rename(stub, moved);
+    await symlink(moved, stub);
+    await clearSpawns();
+    const s2 = await startSession();
+    try {
+      const started = await s2.core.askInNote({ mindId: noteId, pairingId, words: "Moved" });
+      expect((await waitTurnEnded(s2.core, started, s2.events)).state).toBe("landed");
+      expect(await checkSpawns()).toHaveLength(2);
+    } finally {
+      await s2.core.close();
+    }
+    const movedRow = readPersistedDevicePreflight(dataDir)?.antigravity as
+      | { fingerprint: string }
+      | undefined;
+    expect(movedRow?.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(movedRow?.fingerprint).not.toBe(seeded.fingerprint);
+
+    // Made unreadable and not runnable: never lands from the saved row.
+    await chmod(moved, 0o000);
+    await clearSpawns();
+    const s3 = await startSession();
+    try {
+      const res = await s3.core.askInNote({ mindId: noteId, pairingId, words: "Unreadable" });
+      expect(res).toMatchObject({ kind: "problem", problem: "missing" });
+    } finally {
+      await s3.core.close();
+    }
+    expect(readPersistedDevicePreflight(dataDir)?.antigravity).toBeUndefined();
+
+    await chmod(moved, 0o755);
+    await clearSpawns();
+    const s4 = await startSession();
+    try {
+      const started = await s4.core.askInNote({ mindId: noteId, pairingId, words: "Readable" });
+      expect((await waitTurnEnded(s4.core, started, s4.events)).state).toBe("landed");
+      expect(await checkSpawns()).toHaveLength(2);
+    } finally {
+      await s4.core.close();
+    }
   });
 
   it("refuses too-old without keeping it, persists after update, and rechecks on appVersion change or below-floor kept version", async () => {
@@ -2030,6 +2148,70 @@ process.exit(res.status ?? 1);
       }
     }
   }, 120_000);
+
+  // protects=Stop on the request holding the shared check lets every other request waiting on it go on with one check, with a saved row and without one (#4213); fails_when=a waiting request ends stopped, failed or with a link, or each waiter runs its own check
+  it("lets two Notes waiting on one check land when the request holding it is stopped", async () => {
+    const notes: string[] = [];
+    let pairingId = "";
+    const seed = await startSession();
+    try {
+      for (const title of ["Holder", "Waiter A", "Waiter B"]) {
+        notes.push((await seed.core.createMind({ title })).id);
+      }
+      pairingId = await enableProgram(seed.core, "antigravity");
+      const s = await seed.core.askInNote({ mindId: notes[0] ?? "", pairingId, words: "Seed" });
+      expect((await waitTurnEnded(seed.core, s, seed.events)).state).toBe("landed");
+    } finally {
+      await seed.core.close();
+    }
+    const saved = readPersistedDevicePreflight(dataDir);
+
+    for (const withSavedRow of [true, false] as const) {
+      const tag = withSavedRow ? "saved row" : "live check";
+      writePersistedDevicePreflight(dataDir, withSavedRow ? saved : null);
+      await setProgramState("antigravity", {
+        mode: "ok",
+        ...(withSavedRow ? { initDelayMs: 300 } : { versionDelayMs: 300 }),
+      });
+      await clearSpawns();
+      const session = await startSession();
+      try {
+        const [holder, waiterA, waiterB] = notes.map((mindId) => mindId);
+        const pHolder = session.core.askInNote({ mindId: holder ?? "", pairingId, words: tag });
+        let holderConversation = "";
+        await expect
+          .poll(
+            async () => {
+              holderConversation =
+                session.events.find((e) => e.mindId === holder)?.conversationId ?? "";
+              const spawned = (await readSpawns()).some((sp) => sp.program === "antigravity");
+              return holderConversation !== "" && spawned;
+            },
+            { timeout: 10_000, interval: 10 },
+          )
+          .toBe(true);
+        const waiting = [waiterA, waiterB].map((mindId) =>
+          session.core.askInNote({ mindId: mindId ?? "", pairingId, words: `Waiter ${tag}` }),
+        );
+        await new Promise<void>((r) => setTimeout(r, 25));
+        await session.core.stopInNote(holderConversation);
+        await pHolder;
+        for (const p of waiting) {
+          const r = await p;
+          expect(r.kind, `${tag} waiter start`).toBe("started");
+          const ended = await waitTurnEnded(session.core, r, session.events, tag);
+          expect(ended.state, `${tag} waiter end (${ended.problem})`).toBe("landed");
+        }
+        const checks = (await readSpawns()).filter(
+          (sp) => sp.program === "antigravity" && isThrowawayCheckSpawn(sp, home),
+        );
+        expect(checks.length, `${tag} throwaway checks`).toBe(withSavedRow ? 0 : 2);
+      } finally {
+        await session.core.close();
+      }
+      expect(readPersistedDevicePreflight(dataDir)?.antigravity, tag).toBeDefined();
+    }
+  }, 60_000);
 
   // protects=an aborted OpenCode prewarm (leader Note deleted, closed, conversation removed, stopped, or program replaced) releases the shared flight as aborted so waiting Notes take over and land, and below-floor programs still receive only initialize (#4213); fails_when=an aborted prewarm broadcasts unsupported/link to waiting Notes or lets a below-floor binary past initialize
   it("releases an aborted OpenCode prewarm as aborted across Note deleted, Note closed, Stop, and program replaced so waiting Notes land and below-floor gets only initialize", async () => {
