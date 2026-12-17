@@ -210,6 +210,7 @@ export function createConversationFilesStore(
             renderIndex,
             dirty,
             ...(bindings && { bindings }),
+            kept: syncedFiles.kept,
             abortIfStale,
             maybeYield,
           });
@@ -226,7 +227,7 @@ export function createConversationFilesStore(
             },
             { shouldSkip: isStale },
           );
-          return { libraryDir };
+          return { libraryDir, ...(syncedFiles.kept.size > 0 && { kept: [...syncedFiles.kept] }) };
         });
       });
       return work.track(laidOut, conversationKey);

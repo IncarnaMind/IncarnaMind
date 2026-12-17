@@ -264,16 +264,19 @@ export function createConversationLayOut(
         // A clear since it was asked for may have run before anything was written, so this
         // removes what it wrote, as it does once it is no longer allowed.
         if (!isStale() && !refused()) {
-          kept.keep(conversationId, nextBindings, bindings.reserved);
+          // A copy whose earlier one stayed is that earlier version's, as its path says, till written.
+          const laid = withoutHeld(plan, synced.kept, reach);
+          const laidBindings = laid === plan ? nextBindings : bindings.next(laid.entries);
+          kept.keep(conversationId, laidBindings, bindings.reserved);
           plans.set(conversationId, {
-            plan,
+            plan: laid,
             libraryDir: synced.libraryDir,
             roots,
             pairingId,
             mindId,
             scope,
             usedAt,
-            bindings: nextBindings,
+            bindings: laidBindings,
           });
           await deps.afterLayout?.(conversationId);
         }
@@ -301,4 +304,23 @@ export function createConversationLayOut(
   };
 
   return layOut;
+}
+
+/** The plan without the Documents whose copies in `held` were not replaced. */
+function withoutHeld(
+  plan: ConversationFilePlan,
+  held: readonly string[] | undefined,
+  reach: Parameters<ConversationFilePlan["narrowed"]>[1],
+): ConversationFilePlan {
+  if (!held?.length) return plan;
+  const paths = new Set(held);
+  const gone = new Set(
+    plan.entries.flatMap((each) =>
+      each.kind === "document" && paths.has(each.relPath) ? [each.documentId] : [],
+    ),
+  );
+  return plan.narrowed(
+    ({ documentId }) => documentId === undefined || !gone.has(documentId),
+    reach,
+  );
 }

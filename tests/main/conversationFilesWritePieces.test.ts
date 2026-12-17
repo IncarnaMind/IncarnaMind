@@ -3,14 +3,17 @@
  * byte those of one write, whatever piece a surrogate pair falls across.
  */
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeCopy } from "../../src/main/conversationFilesCopyText";
 import { writeOwnerFile } from "../../src/main/conversationFilesIo";
-import { WRITE_PIECE_CHARS, writeInPieces } from "../../src/main/conversationFilesWritePieces";
+import {
+  isCopyTemp,
+  WRITE_PIECE_CHARS,
+  writeInPieces,
+} from "../../src/main/conversationFilesWritePieces";
 
 const made: string[] = [];
 
@@ -78,7 +81,9 @@ describe("a large copy written a piece at a time (#4392)", () => {
       {
         maybeYield: async () => {
           turns += 1;
-          if (turns === 1) sizeAtStop = (await stat(absPath)).size;
+          if (turns !== 1) return;
+          const [writing = ""] = (await readdir(dir)).filter(isCopyTemp);
+          sizeAtStop = (await stat(join(dir, writing))).size;
         },
         isStale: () => turns >= 1,
       },
@@ -86,6 +91,6 @@ describe("a large copy written a piece at a time (#4392)", () => {
     expect(written).toBeNull();
     expect(turns).toBe(1);
     expect(sizeAtStop).toBe(Buffer.byteLength("报告".repeat(WRITE_PIECE_CHARS / 2), "utf8"));
-    expect(existsSync(absPath)).toBe(false);
+    expect(await readdir(dir)).toEqual([]);
   });
 });

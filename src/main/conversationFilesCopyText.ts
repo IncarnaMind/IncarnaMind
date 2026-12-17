@@ -1,7 +1,7 @@
-import { rm } from "node:fs/promises";
+import { lstat, rename, rm } from "node:fs/promises";
 import type { ConversationFileSyncItem } from "../core/agents/conversationFilesAdapter";
-import { type ManifestEntry, writeOwnerFile } from "./conversationFilesIo";
-import { WriteStopped } from "./conversationFilesWritePieces";
+import { errorCode, type ManifestEntry, writeOwnerFile } from "./conversationFilesIo";
+import { copyTempPath, WRITE_PIECE_CHARS, WriteStopped } from "./conversationFilesWritePieces";
 
 /**
  * The text a file is to be written with, a Document's copy larger than one part read a part at a
@@ -87,22 +87,41 @@ export async function batchToWrite(
   return stillReadable(prepared, overTurns, write.readable);
 }
 
+/** A copy that could not take the place of the one before, which a program holds open on Windows. */
+const HELD = new Set(["EPERM", "EBUSY", "EACCES"]);
+
 /**
- * Writes a copy, a large one a piece at a time; null when the write was stopped between two pieces
- * (#4392). The part written then is removed: no copy is left cut short.
+ * Writes a copy; null when stopped between two pieces, "kept" when the copy before could not be
+ * replaced (#4392). One of more than a piece is written beside it and put in place when whole, so
+ * a program never reads part of it and a stop leaves the copy before as it was.
  */
 export async function writeCopy(
   entry: { readonly absPath: string; readonly text: string; readonly contentKey: string },
   write: { readonly maybeYield: () => Promise<void>; readonly isStale: () => boolean },
-): Promise<ManifestEntry | null> {
-  try {
-    return await writeOwnerFile(entry.absPath, entry.text, entry.contentKey, {
-      between: write.maybeYield,
-      stopped: write.isStale,
-    });
-  } catch (error) {
-    if (!(error instanceof WriteStopped)) throw error;
-    await rm(entry.absPath, { force: true });
-    return null;
+): Promise<ManifestEntry | null | "kept"> {
+  const pace = { between: write.maybeYield, stopped: write.isStale };
+  if (entry.text.length <= WRITE_PIECE_CHARS) {
+    return writeOwnerFile(entry.absPath, entry.text, entry.contentKey, pace);
   }
+  const temp = copyTempPath(entry.absPath);
+  let written: ManifestEntry;
+  try {
+    written = await writeOwnerFile(temp, entry.text, entry.contentKey, pace);
+    const before = await lstat(entry.absPath).catch((error: unknown) => {
+      if (errorCode(error) === "ENOENT") return null;
+      throw error;
+    });
+    if (before && (before.isSymbolicLink() || !before.isFile())) {
+      await rm(entry.absPath, { recursive: true, force: true });
+    }
+    await rename(temp, entry.absPath);
+  } catch (error) {
+    await rm(temp, { force: true });
+    if (error instanceof WriteStopped) return null;
+    if (HELD.has(errorCode(error))) return "kept";
+    throw error;
+  }
+  // A rename may change the file's change time, which the manifest checks it by.
+  const now = await lstat(entry.absPath, { bigint: true });
+  return { ...written, mtimeNs: now.mtimeNs.toString(), ctimeNs: now.ctimeNs.toString() };
 }

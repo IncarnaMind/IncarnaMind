@@ -179,8 +179,14 @@ export async function syncFilesSliced(params: {
   readonly isStale: () => boolean;
   readonly maybeYield: () => Promise<void>;
   readonly readable?: () => (relPath: string) => boolean;
-}): Promise<{ readonly nextFiles: Record<string, ManifestEntry>; readonly dirty: boolean }> {
+}): Promise<{
+  readonly nextFiles: Record<string, ManifestEntry>;
+  readonly dirty: boolean;
+  /** Files whose copy before could not be replaced, kept with its entry (see `writeCopy`). */
+  readonly kept: ReadonlySet<string>;
+}> {
   const nextFiles: Record<string, ManifestEntry> = {};
+  const kept = new Set<string>();
   const toWrite: Array<{
     readonly item: ConversationFileSyncItem;
     readonly normRel: string;
@@ -188,7 +194,7 @@ export async function syncFilesSliced(params: {
   }> = [];
 
   for (let i = 0; i < params.preparedItems.length; i += STAT_BATCH_SIZE) {
-    if (params.isStale()) return { nextFiles, dirty: false };
+    if (params.isStale()) return { nextFiles, dirty: false, kept };
     const batch = params.preparedItems.slice(i, i + STAT_BATCH_SIZE);
     await Promise.all(
       batch.map(async (entry) => {
@@ -206,24 +212,28 @@ export async function syncFilesSliced(params: {
 
   const dirty = toWrite.length > 0;
   for (let i = 0; i < toWrite.length; i += WRITE_CONCURRENCY) {
-    if (params.isStale()) return { nextFiles, dirty };
+    if (params.isStale()) return { nextFiles, dirty, kept };
     const batch = toWrite.slice(i, i + WRITE_CONCURRENCY);
     const writing = await batchToWrite(batch, params);
-    if (writing === null) return { nextFiles, dirty };
-    if (params.isStale()) return { nextFiles, dirty };
+    if (writing === null) return { nextFiles, dirty, kept };
+    if (params.isStale()) return { nextFiles, dirty, kept };
     const settled = await Promise.allSettled(
       writing.map(async (entry) => {
         if (params.isStale()) return;
         await ensureOwnerDir(dirname(entry.absPath), params.ensured);
         const written = await writeCopy(entry, params);
-        if (written) nextFiles[entry.normRel] = written;
+        const before = params.prevFiles?.[entry.normRel];
+        if (written === "kept") {
+          kept.add(entry.normRel);
+          if (before) nextFiles[entry.normRel] = before;
+        } else if (written) nextFiles[entry.normRel] = written;
       }),
     );
     const failed = settled.find((each) => each.status === "rejected");
     if (failed) throw failed.reason;
     await params.maybeYield();
   }
-  return { nextFiles, dirty };
+  return { nextFiles, dirty, kept };
 }
 
 /** Chooses our mirrored subfolder name without touching any pre-existing unowned `library/` (#4392). */

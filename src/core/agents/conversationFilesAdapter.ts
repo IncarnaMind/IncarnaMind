@@ -105,7 +105,14 @@ export interface ConversationFilesAdapter {
       readonly stopped?: () => boolean;
       readonly readable?: () => (relPath: string) => boolean;
     },
-  ): Promise<{ readonly libraryDir: string } | undefined>;
+  ): Promise<
+    | {
+        readonly libraryDir: string;
+        /** Copies a program held open, so the copy before stays until a later layout (#4392). */
+        readonly kept?: readonly string[];
+      }
+    | undefined
+  >;
   clear(conversationKey: string): Promise<void>;
   clearAll(): Promise<void>;
   markPendingClear?(conversationKey: string): Promise<void>;

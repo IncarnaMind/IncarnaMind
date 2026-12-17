@@ -1,8 +1,24 @@
 import { createHash, type Hash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 /** About 1 MB of text: encoded and hashed in a few ms on each system CI runs. */
 export const WRITE_PIECE_CHARS = 1 << 20;
+
+const COPY_TEMP = /^\..+\.\d+\.\d+\.incarnamind-part$/;
+let tempSeq = 0;
+
+/**
+ * Where a copy of more than one piece is written until it is whole (#4392): beside it, so it is
+ * put in place in one rename, and hidden, as a program listing the folder skips dot files.
+ */
+export function copyTempPath(absPath: string): string {
+  tempSeq += 1;
+  return join(dirname(absPath), `.${basename(absPath)}.${process.pid}.${tempSeq}.incarnamind-part`);
+}
+
+/** A copy being written, or left by a run that ended while writing one: ours, whatever it holds. */
+export const isCopyTemp = (name: string): boolean => COPY_TEMP.test(name);
 
 /** A write stopped between two pieces, by a Stop, a removal or the store closing. */
 export class WriteStopped extends Error {

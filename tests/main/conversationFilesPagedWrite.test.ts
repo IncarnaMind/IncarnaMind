@@ -3,8 +3,8 @@
  * ends, not written when the write is stopped between two parts, and not kept when its Document
  * went while it was read.
  */
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
+import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import type { ConversationFileSyncItem } from "../../src/core/agents/conversatio
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import type { UnitsReadPace } from "../../src/core/documents/unitsInPages";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { WRITE_PIECE_CHARS } from "../../src/main/conversationFilesWritePieces";
 
 const made: string[] = [];
 
@@ -24,12 +25,23 @@ async function storeIn() {
   made.push(root);
   const folder = join(root, "conversation");
   await mkdir(folder);
-  const store = createConversationFilesStore({
-    folderOf: () => folder,
-    conversationsRoot: () => root,
-    stateFile: join(root, "state.json"),
-  });
-  return { store, library: join(folder, "library"), index: join(folder, CONVERSATION_INDEX_REL) };
+  const open = () =>
+    createConversationFilesStore({
+      folderOf: () => folder,
+      conversationsRoot: () => root,
+      stateFile: join(root, "state.json"),
+    });
+  return {
+    store: open(),
+    /** The store as the next start opens it, its record of the folders lost. */
+    withRecordLost: async () => {
+      await rm(join(root, "state.json"), { force: true });
+      return open();
+    },
+    folder,
+    library: join(folder, "library"),
+    index: join(folder, CONVERSATION_INDEX_REL),
+  };
 }
 
 /** A copy of ten parts, `each(part)` run before each part is read. */
@@ -153,4 +165,166 @@ describe("a Document's copy read a part at a time (#4392)", () => {
     expect(await readFile(join(library, "Alpha", "Report.txt"), "utf8")).toContain("Part 9");
     expect(await readFile(index, "utf8")).toBe("Alpha/Report.txt");
   });
+});
+
+/** A copy of more than two pieces, all one letter. */
+const large = (relPath: string, letter: string): ConversationFileSyncItem => ({
+  relPath,
+  contentKey: `${relPath}-${letter}`,
+  readContent: () => letter.repeat(Math.floor(WRITE_PIECE_CHARS * 2.5)),
+});
+
+/** Reads `path` at every turn until stopped: every text found there, short; `onTurn` sees each. */
+function watchCopy(
+  path: string,
+  dir: string,
+  onTurn?: (text: string, names: readonly string[]) => void,
+) {
+  const seen = new Set<string>();
+  let watching = true;
+  const looking = (async () => {
+    while (watching) {
+      const text = await readFile(path, "utf8").catch(() => "(none)");
+      seen.add(text.length > 20 ? `${text[0]}×${text.length}` : text);
+      onTurn?.(text, await readdir(dir).catch(() => []));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  })();
+  return {
+    stop: async () => {
+      watching = false;
+      await looking;
+      return [...seen];
+    },
+  };
+}
+
+describe("a large copy written a piece at a time (#4392)", () => {
+  const whole = (letter: string) => `${letter}×${Math.floor(WRITE_PIECE_CHARS * 2.5)}`;
+  const sizesOf = (sizes: ReadonlyMap<string, number>) => [...sizes.keys()].sort().join("\n");
+
+  // protects=a program reading a large copy while a new version of it is written reads the copy before or the new one whole, never part of either (#4392); fails_when=a read finds the copy empty or cut short
+  it("is read whole, before and after, while a new version is written", async () => {
+    const { store, library } = await storeIn();
+    const path = join(library, "Alpha", "Report.txt");
+    await store.sync("c1", [large("Alpha/Report.txt", "a")], sizesOf);
+    const watch = watchCopy(path, join(library, "Alpha"));
+    await store.sync("c1", [large("Alpha/Report.txt", "b")], sizesOf);
+    const seen = await watch.stop();
+    expect(
+      seen.every((each) => each === whole("a") || each === whole("b")),
+      seen.join(", "),
+    ).toBe(true);
+    expect(await readFile(path, "utf8")).toHaveLength(Math.floor(WRITE_PIECE_CHARS * 2.5));
+  });
+
+  // protects=a large copy whose new version is stopped part way through its write leaves the copy before whole and no file of the write behind (#4392); fails_when=the copy before is gone or cut short, or a partly written file is left
+  it("leaves the copy before whole when stopped part way", async () => {
+    const { store, library } = await storeIn();
+    const dir = join(library, "Alpha");
+    const path = join(dir, "Report.txt");
+    await store.sync("c1", [large("Alpha/Report.txt", "a")], sizesOf);
+    const full = Math.floor(WRITE_PIECE_CHARS * 2.5);
+    let stopped = false;
+    let watching = true;
+    // Stopped once the new version is being written, wherever it is written.
+    const watch = (async () => {
+      while (watching && !stopped) {
+        const names = await readdir(dir).catch(() => []);
+        const size = await stat(path).then(
+          (each) => each.size,
+          () => -1,
+        );
+        if (names.length > 1 || size !== full) stopped = true;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    })();
+    const synced = await store.sync(
+      "c1",
+      [large("Alpha/Report.txt", "b")],
+      sizesOf,
+      undefined,
+      undefined,
+      undefined,
+      { stopped: () => stopped },
+    );
+    watching = false;
+    await watch;
+    expect(synced).toBeUndefined();
+    expect(stopped).toBe(true);
+    expect(await readFile(path, "utf8")).toBe("a".repeat(full));
+    expect(await readdir(dir)).toEqual(["Report.txt"]);
+  });
+
+  // protects=a file left by a run that ended while writing a large copy is never listed, is removed by the next layout, and is cleared with the conversation's copies as ours, also when the record of the folder was lost (#4392); fails_when=the index names it, it stays after the next layout, or Clear refuses the folder over it
+  it("clears a file a write left when the app ended part way", async () => {
+    const { store, folder, library, index, withRecordLost } = await storeIn();
+    const dir = join(library, "Alpha");
+    await store.sync("c1", [large("Alpha/Report.txt", "a")], sizesOf);
+    const left = ".Report.txt.99999.1.incarnamind-part";
+    await writeFile(join(dir, left), "aaa");
+    await store.sync("c1", [large("Alpha/Report.txt", "a")], sizesOf);
+    expect(await readFile(index, "utf8")).toBe("Alpha/Report.txt");
+    expect(await readdir(dir)).toEqual(["Report.txt"]);
+
+    // Cleared with its record lost, the folder is checked file by file to be ours.
+    await writeFile(join(dir, left), "aaa");
+    await (await withRecordLost()).clear("c1");
+    expect(existsSync(library)).toBe(false);
+    expect(await readdir(folder)).toEqual([]);
+  });
+
+  // protects=on Windows, a large copy a program holds open is not replaced: the copy before stays, is not listed or bound as the new version, and the next layout writes it (#4392); fails_when=the layout fails, the copy before is lost, the index lists it, or the next layout leaves it
+  it.runIf(process.platform === "win32")(
+    "keeps the copy before while a program holds it open, and writes it next time",
+    async () => {
+      const { store, library, index } = await storeIn();
+      const path = join(library, "Alpha", "Report.txt");
+      const bound = (hash: string) => ({
+        "Alpha/Report.txt": { documentId: "d1", name: "Report", contentHash: hash },
+      });
+      await store.sync(
+        "c1",
+        [large("Alpha/Report.txt", "a")],
+        sizesOf,
+        undefined,
+        undefined,
+        bound("v1"),
+      );
+      // Opened with no sharing, as some programs open a file they read.
+      const exclusive = Object.entries(constants).find(([name]) => name === "UV_FS_O_EXLOCK")?.[1];
+      const held = await open(path, constants.O_RDONLY | (exclusive ?? 0));
+      let synced: Awaited<ReturnType<typeof store.sync>>;
+      try {
+        synced = await store.sync(
+          "c1",
+          [large("Alpha/Report.txt", "b")],
+          sizesOf,
+          undefined,
+          undefined,
+          bound("v2"),
+        );
+      } finally {
+        await held.close();
+      }
+      expect(synced).toEqual({ libraryDir: "library", kept: ["Alpha/Report.txt"] });
+      expect(await readFile(path, "utf8")).toBe("a".repeat(Math.floor(WRITE_PIECE_CHARS * 2.5)));
+      expect(await readFile(index, "utf8")).toBe("");
+      const target = await store.resolveTarget?.("c1");
+      expect(target?.bindings?.["Alpha/Report.txt"]?.contentHash).toBe("v1");
+
+      expect(
+        await store.sync(
+          "c1",
+          [large("Alpha/Report.txt", "b")],
+          sizesOf,
+          undefined,
+          undefined,
+          bound("v2"),
+        ),
+      ).toEqual({ libraryDir: "library" });
+      expect(await readFile(path, "utf8")).toBe("b".repeat(Math.floor(WRITE_PIECE_CHARS * 2.5)));
+      expect(await readFile(index, "utf8")).toBe("Alpha/Report.txt");
+    },
+  );
 });
