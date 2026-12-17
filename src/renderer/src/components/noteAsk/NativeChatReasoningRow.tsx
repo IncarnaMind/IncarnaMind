@@ -23,9 +23,9 @@ export function NativeChatReasoningRow({
   return (
     <NativeChatToolLine
       kind="reasoning"
-      state={step.going ? "running" : "done"}
+      state={step.going ? "running" : step.failed ? "failed" : "done"}
       label={label}
-      icon={<StepIcon kind={step.going ? "running" : "thought"} />}
+      icon={<StepIcon kind={step.going ? "running" : step.failed ? "failed" : "thought"} />}
       preview={peek}
       open={open}
       onOpenChange={setOpen}

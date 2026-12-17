@@ -26,6 +26,7 @@ export type NoteStep =
       startedAt?: number;
       completedAt?: number;
       going?: true;
+      failed?: true;
     }
   /**
    * A step the AI took with a tool of its own (#3653): `by`, how its question was answered, absent

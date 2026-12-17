@@ -23,12 +23,13 @@ const NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
 export const isFailedStep = (step: NoteStep): boolean =>
   !isHiddenOwnToolReadStep(step) &&
   (((step.kind === "call" || step.kind === "libraryIndex") && step.done === false) ||
+    (step.kind === "reasoning" && step.failed === true) ||
     (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by))));
 
 export const showInStepList = (step: NoteStep): boolean =>
   step.kind !== "said" &&
   !isHiddenOwnToolReadStep(step) &&
-  (step.kind !== "reasoning" || !!step.going || step.text.trim() !== "");
+  (step.kind !== "reasoning" || !!step.going || !!step.failed || step.text.trim() !== "");
 
 const isSuccessfulRead = (step: NoteStep): step is CallStep =>
   step.kind === "call" &&

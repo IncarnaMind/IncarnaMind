@@ -219,6 +219,19 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     });
   };
 
+  test.each(["Working", ""])("shows a failed reasoning step as failed (%s)", async (text) => {
+    await renderTurns([
+      makeTurn("failed-thought", {
+        outcome: "failed",
+        workedMs: 1_000,
+        steps: [{ kind: "reasoning", id: "thought", text, failed: true }],
+      }),
+    ]);
+    const row = container.querySelector('[data-testid="note-column-reasoning-row"]');
+    expect(row?.getAttribute("data-state")).toBe("failed");
+    expect(row?.querySelector('[data-step-icon="failed"]')).not.toBeNull();
+  });
+
   // protects=the live timeline starts open and groups ten Documents into one expandable row; fails_when=steps start closed, duplicate a long Document, or show percentages
   test("shows one working line that opens and closes grouped steps in EN and zh-CN", async () => {
     const turn = makeTurn("turn-1");

@@ -214,6 +214,7 @@ export function createNoteRunSteps() {
         }
         if (step.kind === "reasoning" && step.going) {
           step.completedAt = Date.now();
+          if (as === "failed") step.failed = true;
           delete step.going;
         }
         if ((step.kind === "call" || step.kind === "libraryIndex") && step.going) {

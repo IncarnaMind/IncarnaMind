@@ -531,7 +531,7 @@ function Turn({
   const finishedSteps = steps.filter((step) => step.kind !== "said");
   const groupedFinished = useMemo(() => (finished ? groupNoteSteps(steps) : []), [finished, steps]);
   const failedSteps = failedStepsOf(finishedSteps);
-  const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
+  const failedOtherSteps = failedSteps.filter((step) => step.kind !== "own");
   const made = madeStepsOf(finishedSteps);
   const artifactCards = useTurnArtifactCards({
     turn,
@@ -740,8 +740,8 @@ function Turn({
               ))}
           </ol>
         )}
-      {state === "failed" && (trail || hasPersistedSteps) && failedCallSteps.length > 0 && (
-        <FailedStepsList steps={failedCallSteps} />
+      {state === "failed" && (trail || hasPersistedSteps) && failedOtherSteps.length > 0 && (
+        <FailedStepsList steps={failedOtherSteps} />
       )}
       {state === "failed" && <ReadingLine reading={reading} />}
       {(state === "stopped" || state === "failed") && !showReply && cardsNode}

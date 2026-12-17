@@ -2499,6 +2499,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         text: "Working",
         startedAt: 1000,
         completedAt: expect.any(Number),
+        failed: true,
       },
       {
         kind: "call",
