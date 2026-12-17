@@ -16,8 +16,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OwnAiProgress } from "../../src/core/agents/ownAiProgress";
 import { createGrantReadiness } from "../../src/core/agents/agentTransport";
+import type { OwnAiProgress } from "../../src/core/agents/ownAiProgress";
 import type { AgentLaunch } from "../../src/core/api";
 import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
 import { processes, resetProcesses } from "../../src/main/agentCommand";
@@ -981,6 +981,7 @@ rl.on("line", (line) => {
       await vi.waitFor(() => expect(pool.size("opencode")).toBe(0));
 
       const second = run();
+      void second.catch(() => undefined);
       await vi.waitFor(async () => {
         expect(waits).toHaveLength(2);
         const events = await readEvents();
