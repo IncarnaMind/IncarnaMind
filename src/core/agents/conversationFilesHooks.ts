@@ -8,6 +8,7 @@ import type {
   DocumentStatus,
   Mind,
   SearchScope,
+  TranscriptSpeakers,
 } from "../api";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
@@ -23,6 +24,7 @@ import {
   createConversationFilesCleaner,
 } from "./conversationFilesCleaner";
 import { readConversationSourceDocs, readFolderByDocument } from "./conversationFilesGather";
+import type { LiveMeetingTranscript } from "./conversationFilesMeeting";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
 import type { ConversationReachOptions } from "./conversationFilesReach";
 import {
@@ -85,12 +87,14 @@ export function createCoreConversationFilesHooks(deps: {
       readonly fileStatus: DocumentFileStatus;
     }[];
     readUnits(documentId: string): { units: readonly UnitText[] };
+    speakersOf?(documentId: string): TranscriptSpeakers | null;
     passagesCovering(
       documentId: string,
       from: number | null,
       to: number | null,
     ): readonly { page?: number | null; text: string }[];
   };
+  liveTranscripts?(): readonly LiveMeetingTranscript[];
   minds: { list(): readonly Mind[] };
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
   nowMs?: () => number;
@@ -166,8 +170,12 @@ export function createCoreConversationFilesHooks(deps: {
         folders: () => deps.library.folders(),
         folderByDocument,
         documents: () => readConversationSourceDocs(deps.db, deps.documents.rows()),
+        ...(deps.liveTranscripts && { liveTranscripts: deps.liveTranscripts }),
         minds: () => deps.minds.list(),
         readUnits: (documentId) => deps.documents.readUnits(documentId).units,
+        ...(deps.documents.speakersOf && {
+          speakersOf: (documentId: string) => deps.documents.speakersOf?.(documentId) ?? null,
+        }),
         readFallbackPassages: (documentId) =>
           deps.documents.passagesCovering(documentId, null, null),
         readNoteText: (mindId) =>

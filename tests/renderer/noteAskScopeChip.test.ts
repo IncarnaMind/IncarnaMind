@@ -11,7 +11,6 @@ import type {
   DocumentGroupAssignment,
   LibraryGroup,
   Mind,
-  SearchScope,
 } from "../../src/core/api";
 import { mindScopeOf, setMindScope } from "../../src/shared/mindScope";
 import { NO_SCOPE, splitDocumentMiddle } from "../../src/shared/searchScope";
@@ -39,7 +38,8 @@ const baseAgentSettings = (conversationFiles: boolean): AgentSettings => ({
   shimsOutOfDate: [],
   ...(conversationFiles && { conversationFiles: true }),
 });
-let agentSettings: AgentSettings = baseAgentSettings(true);
+let agentSettings: AgentSettings = baseAgentSettings(false);
+let getAgentsOverride: (() => Promise<AgentSettings>) | null = null;
 
 const emit = (channel: string, payload: unknown) => {
   for (const listener of listeners.get(channel) ?? []) listener(payload);
@@ -52,7 +52,7 @@ const bridge = {
     listeners.set(channel, set);
     return () => set.delete(listener);
   },
-  getAgents: async () => agentSettings,
+  getAgents: async () => (getAgentsOverride ? getAgentsOverride() : agentSettings),
   listApprovalRequests: async () => [],
   listUserQuestions: async () => [],
   listAgentsToAsk: async () => [],
@@ -111,19 +111,9 @@ for (const [key, value] of Object.entries({
 }
 
 const { useAppStore } = await import("../../src/renderer/src/store");
-const askScopeChipsPath = "../../src/renderer/src/components/AskScopeChips.tsx";
-const { useNoteScopeControl } = (await import(/* @vite-ignore */ askScopeChipsPath)) as {
-  useNoteScopeControl: (
-    doc: Y.Doc | undefined,
-    folderId: string | null | undefined,
-    mindId?: string,
-  ) => {
-    scope: SearchScope | null;
-    allScopeFallback: { label: string; title: string } | undefined;
-    onScopeChange: ((next: SearchScope | null) => void) | undefined;
-    walledFolderId: string | null;
-  };
-};
+const { useNoteScopeControl } = await import(
+  "../../src/renderer/src/components/noteAsk/useNoteScopeControl"
+);
 const noteAskInputPath = "../../src/renderer/src/components/noteAsk/NoteAskInput.tsx";
 const { NoteAskInput } = (await import(/* @vite-ignore */ noteAskInputPath)) as {
   NoteAskInput: ComponentType<Record<string, unknown>>;
@@ -329,6 +319,27 @@ function seedStore(options: { language: "en" | "zh-CN"; withWall: boolean }) {
 }
 
 describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
+  // protects=initial render before getAgents resolves never flashes a default scope chip when conversationFiles is off (#4392); fails_when=conversationFilesRead defaults to true or getAgents guard is removed
+  it("starts with no default scope chip before getAgents resolves on a fresh window", async () => {
+    seedStore({ language: "en", withWall: true });
+    let resolveAgents: ((value: AgentSettings) => void) | null = null;
+    getAgentsOverride = () =>
+      new Promise<AgentSettings>((resolve) => {
+        resolveAgents = resolve;
+      });
+    try {
+      await mountBox("mind-a", new Y.Doc(), "folder-a");
+      expect(host?.querySelector('[data-testid="note-ask-scope-chip"]')).toBeNull();
+      await act(async () => {
+        resolveAgents?.(baseAgentSettings(false));
+        await Promise.resolve();
+      });
+      expect(host?.querySelector('[data-testid="note-ask-scope-chip"]')).toBeNull();
+    } finally {
+      getAgentsOverride = null;
+    }
+  });
+
   for (const language of ["en", "zh-CN"] as const) {
     it(`renders all 8 scope states and remove/narrow transitions in ${language}`, async () => {
       await setConversationFiles(true);
@@ -1471,5 +1482,89 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
         writable: true,
       });
     }
+  });
+
+  // protects=every files-path guard on the Note scope chip (useNoteScopeControl scope/allScopeFallback/onScopeChange and useConversationFilesEnabled getAgents/agents.changed) keeps the old Tool path unchanged when conversationFiles is off or turns off live (#4392); fails_when=removing any conversationFiles guard leaks a default chip, All Documents fallback, wall clamping, or NO_SCOPE clear onto switch-off Notes
+  it("keeps every scope-chip files-path guard active when conversationFiles is off or turns off live (#4392)", async () => {
+    const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+    const removeBtn = () =>
+      host?.querySelector('[data-testid="note-ask-scope-remove"]') as HTMLButtonElement | null;
+
+    seedStore({ language: "en", withWall: true });
+    const exampleDoc = makeDoc("doc-example", "ExampleBrief.txt", {
+      linkedFolderId: "linked-example",
+    });
+    useAppStore.setState((prev) => ({
+      ...prev,
+      documents: [...prev.documents, exampleDoc],
+      minds: [...prev.minds, makeMind("mind-example", "Example Note", null)],
+      examples: {
+        group: "credit",
+        available: true,
+        mindId: "mind-example",
+        linkedFolderId: "linked-example",
+        answerId: null,
+        more: [],
+      },
+      otherExamples: [],
+    }));
+
+    // 1. Live agents.changed flipping conversationFiles from true -> false while mounted removes
+    // default Folder and All Documents fallback chips immediately.
+    await setConversationFiles(true);
+    await mountBox("mind-a", new Y.Doc(), "folder-a");
+    expect(chip()?.textContent).toBe("Project A");
+    await setConversationFiles(false);
+    expect(chip()).toBeNull();
+
+    await setConversationFiles(true);
+    await mountBox("mind-top", new Y.Doc(), null);
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+    await setConversationFiles(false);
+    expect(chip()).toBeNull();
+
+    // 2. With switch OFF, unfiled meeting Note, lent example Note, and saved NO_SCOPE show no chip.
+    await mountBox("mind-meeting", new Y.Doc(), null);
+    expect(chip()).toBeNull();
+
+    await mountBox("mind-example", new Y.Doc(), null);
+    expect(chip()).toBeNull();
+
+    const noScopeDoc = new Y.Doc();
+    setMindScope(noScopeDoc, NO_SCOPE);
+    await mountBox("mind-a", noScopeDoc, "folder-a");
+    expect(chip()).toBeNull();
+
+    // 3. With switch OFF, saved scopes are NOT wall-clamped (old Tool path stays unchanged).
+    const offWalledOutside = new Y.Doc();
+    setMindScope(offWalledOutside, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-wall", offWalledOutside, "folder-wall");
+    expect(chip()?.textContent).toBe("Project B");
+
+    const offOutsideWalled = new Y.Doc();
+    setMindScope(offOutsideWalled, { folderIds: ["folder-wall-sub"], tagIds: [], documentIds: [] });
+    await mountBox("mind-a", offOutsideWalled, "folder-a");
+    expect(chip()?.textContent).toBe("Wall Sub");
+
+    // 4. Lent example Note × click: switch OFF saves null; switch ON shows example chip and × saves NO_SCOPE.
+    const offExampleSaved = new Y.Doc();
+    setMindScope(offExampleSaved, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-example", offExampleSaved, null);
+    expect(chip()?.textContent).toBe("Project B");
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(offExampleSaved)).toBeNull();
+
+    await setConversationFiles(true);
+    const onExampleDoc = new Y.Doc();
+    await mountBox("mind-example", onExampleDoc, null);
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("document");
+    expect(chip()?.textContent).toBe("ExampleBrief.txt");
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(onExampleDoc)).toEqual(NO_SCOPE);
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
   });
 });

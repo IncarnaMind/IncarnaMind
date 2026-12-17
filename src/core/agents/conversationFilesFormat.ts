@@ -1,5 +1,13 @@
 import { clockTime } from "../../shared/clock";
 import type { UnitText } from "../../shared/units";
+import type { TranscriptSpeakers } from "../api";
+import {
+  formatIndexReadyDocLine,
+  formatIndexUnreadyDocLine,
+  formatUnitBodyText,
+  type LiveTranscriptStatus,
+  type UNREADY_REASON_TEXT,
+} from "./conversationFilesMeeting";
 import {
   type ConversationScopeNotice,
   formatConversationScopeLine,
@@ -145,17 +153,11 @@ export function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-const UNREADY_REASON_TEXT = {
-  reading: "not ready yet (still being read)",
-  "no-text": "unavailable (no readable text)",
-  failed: "unavailable (could not be read)",
-  missing: "unavailable (file missing)",
-} as const;
-
 /** One Folder's line in a split INDEX.txt (#4392). */
 export interface ConversationIndexFolder {
   readonly fullRelPath: string;
   readonly label: string;
+  readonly placePrefix?: string;
   readonly documents: number;
   readonly notReady: number;
   readonly size: number;
@@ -166,6 +168,8 @@ interface IndexReadyDocument {
   readonly name: string;
   readonly documentKind: string;
   readonly folderLabel: string;
+  readonly placeLabel?: string;
+  readonly live?: LiveTranscriptStatus;
   readonly size: number;
 }
 
@@ -173,6 +177,8 @@ interface IndexUnreadyDocument {
   readonly name: string;
   readonly kind: string;
   readonly folderLabel: string;
+  readonly placeLabel?: string;
+  readonly live?: LiveTranscriptStatus;
   readonly reason: keyof typeof UNREADY_REASON_TEXT;
 }
 
@@ -225,8 +231,8 @@ export function formatConversationIndex(input: {
     lines.push("", "This meeting's Transcript:");
     lines.push(
       input.ownTranscript.ready
-        ? `- ${input.ownTranscript.fullRelPath} | ${input.ownTranscript.name} | ${input.ownTranscript.documentKind} | Folder: ${input.ownTranscript.folderLabel} | ${formatByteSize(input.ownTranscript.size)}`
-        : `- ${input.ownTranscript.name} | ${input.ownTranscript.kind} | Folder: ${input.ownTranscript.folderLabel} | ${UNREADY_REASON_TEXT[input.ownTranscript.reason]}`,
+        ? formatIndexReadyDocLine(input.ownTranscript, formatByteSize)
+        : formatIndexUnreadyDocLine(input.ownTranscript),
     );
   }
   if (input.folders) {
@@ -234,17 +240,14 @@ export function formatConversationIndex(input: {
     lines.push("", `Documents (${total}), listed in each Folder's own INDEX.txt:`);
     for (const folder of input.folders) {
       const notReady = folder.notReady > 0 ? ` | ${folder.notReady} not ready yet` : "";
+      const prefix = folder.placePrefix ?? "Folder: ";
       lines.push(
-        `- ${folder.fullRelPath} | Folder: ${folder.label} | ${folder.documents} ${folder.documents === 1 ? "Document" : "Documents"} | ${formatByteSize(folder.size)}${notReady}`,
+        `- ${folder.fullRelPath} | ${prefix}${folder.label} | ${folder.documents} ${folder.documents === 1 ? "Document" : "Documents"} | ${formatByteSize(folder.size)}${notReady}`,
       );
     }
   } else if (input.documents.length > 0) {
     lines.push("", `Documents (${input.documents.length}):`);
-    for (const doc of input.documents) {
-      lines.push(
-        `- ${doc.fullRelPath} | ${doc.name} | ${doc.documentKind} | Folder: ${doc.folderLabel} | ${formatByteSize(doc.size)}`,
-      );
-    }
+    for (const doc of input.documents) lines.push(formatIndexReadyDocLine(doc, formatByteSize));
   }
   if (input.notes.length > 0) {
     lines.push("", `Other notes (${input.notes.length}):`);
@@ -256,11 +259,7 @@ export function formatConversationIndex(input: {
   }
   if (!input.folders && input.unready.length > 0) {
     lines.push("", `Not ready yet (${input.unready.length}):`);
-    for (const doc of input.unready) {
-      lines.push(
-        `- ${doc.name} | ${doc.kind} | Folder: ${doc.folderLabel} | ${UNREADY_REASON_TEXT[doc.reason]}`,
-      );
-    }
+    for (const doc of input.unready) lines.push(formatIndexUnreadyDocLine(doc));
   }
   return `${lines.join("\n")}\n`;
 }
@@ -317,7 +316,12 @@ function labelForUnit(unit: UnitText, fallbackIndex: number): string {
 }
 
 /** Formats stored Document Units into plain text with short labels and verbatim Unit text. */
-export function formatDocumentUnitsText(units: readonly UnitText[]): string {
+export function formatDocumentUnitsText(
+  units: readonly UnitText[],
+  speakers?: TranscriptSpeakers | null,
+): string {
   if (units.length === 0) return "";
-  return units.map((unit, index) => `${labelForUnit(unit, index)}\n${unit.text}`).join("\n\n");
+  return units
+    .map((unit, index) => `${labelForUnit(unit, index)}\n${formatUnitBodyText(unit, speakers)}`)
+    .join("\n\n");
 }

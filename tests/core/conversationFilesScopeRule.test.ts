@@ -664,6 +664,8 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
       expect(narrowed.snapshot.index).toContain("Transcript · Dredging sync");
       expect(narrowed.snapshot.index).toContain("Documents (1):");
       expect(narrowed.snapshot.files.join("\n")).toContain("Desert-log");
+      expect(narrowed.snapshot.files.join("\n")).toContain("Harbor/Transcript · Dredging sync");
+      expect(narrowed.snapshot.files.join("\n")).not.toContain("Unfiled");
       expect(narrowed.snapshot.files.join("\n")).not.toContain("Harbor-log");
       expect(narrowed.snapshot.files).toHaveLength(2);
 
@@ -679,8 +681,11 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
         "Scope: Folder “Desert” (only these files are laid out here; the User can widen the scope in the Note’s box).",
       );
       expect(moved.snapshot.index).toContain("This meeting's Transcript:");
+      expect(moved.snapshot.index).toContain("Folder: Desert");
+      expect(moved.snapshot.index).not.toContain("Unfiled");
       expect(moved.snapshot.index).toContain("Documents (1):");
       expect(moved.snapshot.files.join("\n")).toContain("Desert-log");
+      expect(moved.snapshot.files.join("\n")).toContain("Desert/Transcript · Dredging sync");
       expect(moved.snapshot.files.join("\n")).not.toContain("Harbor-log");
       expect(moved.snapshot.files).toHaveLength(2);
     } finally {
@@ -1039,6 +1044,233 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
       expect(asked.snapshot.index).not.toContain("Unrelated note");
     } finally {
       await env.core.close();
+    }
+  });
+
+  // protects=Search all Documents (single-sentence checkSentences and whole-Note checkItem) inside a walled Folder or sub-Folder stays clamped to the walled Folder's exact Scope line and files in EN and zh-CN (#4392); fails_when=allDocuments drops walledFolderId clamping to NO_SCOPE (Scope: All Documents) or describeConversationScope loses isWalled (narrow widen wording instead of kept inside this Folder)
+  it("keeps Search all Documents clamped to the walled Folder Scope line in EN and zh-CN (#4392)", async () => {
+    const conversationsDir = await createTempDataFolder();
+    const stateFile = join(await createTempDataFolder(), "conversation-files-dirs.json");
+    const folderFor = async (key: string) => {
+      const dir = join(conversationsDir, key);
+      await mkdir(dir, { recursive: true });
+      return dir;
+    };
+    const seenIndices: string[] = [];
+    const seenFiles: string[][] = [];
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      folder: folderFor,
+      purge: async () => true,
+      async run(request: RunRequest) {
+        const dir = request.conversation
+          ? await folderFor(request.conversation.key)
+          : conversationsDir;
+        const libraryDir = join(dir, CONVERSATION_LIBRARY_DIR);
+        const indexPath = join(libraryDir, CONVERSATION_INDEX_FILE);
+        const index = existsSync(indexPath) ? await readFile(indexPath, "utf8") : "";
+        const files = (await listRelFiles(libraryDir)).filter((f) => f !== CONVERSATION_INDEX_FILE);
+        seenIndices.push(index);
+        seenFiles.push(files);
+        const effectivePrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        const match = effectivePrompt.match(
+          /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
+        );
+        if (match?.[1]) {
+          const offer = JSON.parse(match[1]) as {
+            mindId: string;
+            task: string;
+            sentences: { n: number; text: string }[];
+          };
+          const rootPath = [
+            ...index.matchAll(/^- (library\/[^\n|]+WallRoot[^\n|]*)/gm),
+          ][0]?.[1]?.trim();
+          const agent = await connectLegacyAgent(request.server);
+          try {
+            const raw = (await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: offer.mindId,
+                task: offer.task,
+                results: offer.sentences.map((s) =>
+                  rootPath
+                    ? {
+                        n: s.n,
+                        verdict: "supported",
+                        cites: [
+                          {
+                            file: rootPath,
+                            quote: "Wall root clause caps liability at ten million",
+                          },
+                        ],
+                      }
+                    : { n: s.n, verdict: "not found", explanation: "Not in scope." },
+                ),
+              },
+            })) as { isError?: boolean; content?: { text?: string }[] };
+            expect(raw.isError ?? false, raw.content?.[0]?.text).toBe(false);
+          } finally {
+            await agent.close();
+          }
+        }
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+    const store = createConversationFilesStore({
+      folderOf: folderFor,
+      conversationsRoot: () => conversationsDir,
+      stateFile,
+    });
+    const started = await startAgentsCore(
+      checkingModel({}),
+      { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
+      { modelSetUp: false },
+    );
+    started.core.on(
+      "consent.requested",
+      (req) => void started.core.respondToConsent(req.requestId, true),
+    );
+    const events: NoteTurnEvent[] = [];
+    started.core.on("agents.noteTurn", (ev) => events.push(ev));
+    try {
+      const outside = await started.core.createLibraryGroup({ name: "Outside", description: "" });
+      const wall = await started.core.createLibraryGroup({
+        name: "Client Wall",
+        description: "",
+        keepInside: true,
+      });
+      const wallSub = await started.core.createLibraryGroup({
+        name: "Wall Sub",
+        description: "",
+        parentId: wall.id,
+      });
+      const sources = await createSourceFolder();
+      await addDoc(
+        started.core,
+        await writeSourceFile(sources, "Outside.txt", "Outside document never crosses the wall."),
+        outside.id,
+      );
+      await addDoc(
+        started.core,
+        await writeSourceFile(
+          sources,
+          "WallRoot.txt",
+          "Wall root clause caps liability at ten million.",
+        ),
+        wall.id,
+      );
+      await addDoc(
+        started.core,
+        await writeSourceFile(sources, "WallSubDoc.txt", "Wall sub-folder addendum."),
+        wallSub.id,
+      );
+
+      const CLAIM = "Wall root clause caps liability at ten million.";
+      const subNote = await started.core.createMind({
+        title: "Walled sub note",
+        folderId: wallSub.id,
+      });
+      const client = await connectToMind(started.core, subNote.id);
+      writeMind(client, [note(CLAIM)]);
+      setMindScope(client.doc, { folderIds: [wallSub.id], tagIds: [], documentIds: [] });
+      await client.settled();
+      const blockId = client.blocks
+        .toArray()
+        .map((each) => (each instanceof Y.XmlElement ? String(each.getAttribute("id") ?? "") : ""))
+        .find(Boolean);
+      if (!blockId) throw new Error("Missing block id");
+
+      await started.core.setOwnAiProgram("antigravity", true);
+      const pairing = (await started.core.getAgents()).pairings.find(
+        (each) => each.client === "antigravity",
+      );
+      if (!pairing) throw new Error("Missing antigravity pairing");
+      await started.core.updateAgent(pairing.id, { folderIds: [wall.id] });
+      await started.core.chooseNoteMode(subNote.id, null, "auto");
+
+      const EN_WALLED =
+        "Scope: Folder “Client Wall” (kept inside this Folder; only its files are laid out here).";
+      const ZH_WALLED =
+        "当前范围：文件夹“Client Wall”（仅在本文件夹内工作；这里只列出该文件夹的文件）。";
+
+      // 1. Single-sentence "Search all Documents" in EN inside walled sub-Folder.
+      const r1 = await started.core.checkSentences({
+        requestId: "wall-all-en-1",
+        mindId: subNote.id,
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: CLAIM.length },
+        action: "check-against-documents",
+        allDocuments: true,
+      });
+      expect(r1).toMatchObject({ kind: "checked", checked: 1 });
+      expect(seenIndices[0]).toContain(EN_WALLED);
+      expect(seenIndices[0]).not.toContain("Scope: All Documents");
+      expect(seenIndices[0]).not.toContain("the User can widen the scope");
+      expect(seenFiles[0]?.join("\n")).toContain("WallRoot");
+      expect(seenFiles[0]?.join("\n")).toContain("WallSubDoc");
+      expect(seenFiles[0]?.join("\n")).not.toContain("Outside");
+
+      // 2. Whole-Note checkItem with allDocuments: true in EN inside walled sub-Folder.
+      const wholeEn = await started.core.checkItem({
+        item: { kind: "note", mindId: subNote.id },
+        again: true,
+        allDocuments: true,
+      });
+      expect(wholeEn.kind).toBe("own-ai");
+      if (wholeEn.kind === "own-ai" && wholeEn.start.kind === "started") {
+        await waitTurnEnded(
+          started.core,
+          {
+            kind: "started",
+            pairing: wholeEn.start.pairing,
+            conversationId: wholeEn.start.conversationId ?? "",
+            turnId: wholeEn.start.turnId ?? "",
+            model: null,
+          },
+          events,
+        );
+      }
+      expect(seenIndices[1]).toContain(EN_WALLED);
+      expect(seenIndices[1]).not.toContain("Scope: All Documents");
+      expect(seenIndices[1]).not.toContain("the User can widen the scope");
+      expect(seenFiles[1]?.join("\n")).toContain("WallRoot");
+      expect(seenFiles[1]?.join("\n")).not.toContain("Outside");
+
+      // 3. Same whole-Note checkItem with allDocuments: true in zh-CN.
+      await started.core.updateSettings({ user: { language: "zh-CN" } });
+      const wholeZh = await started.core.checkItem({
+        item: { kind: "note", mindId: subNote.id },
+        again: true,
+        allDocuments: true,
+      });
+      expect(wholeZh.kind).toBe("own-ai");
+      if (wholeZh.kind === "own-ai" && wholeZh.start.kind === "started") {
+        await waitTurnEnded(
+          started.core,
+          {
+            kind: "started",
+            pairing: wholeZh.start.pairing,
+            conversationId: wholeZh.start.conversationId ?? "",
+            turnId: wholeZh.start.turnId ?? "",
+            model: null,
+          },
+          events,
+        );
+      }
+      expect(seenIndices[2]).toContain(ZH_WALLED);
+      expect(seenIndices[2]).not.toContain("当前范围：全部文档");
+      expect(seenIndices[2]).not.toContain("用户可在笔记输入框中扩大范围");
+      expect(seenFiles[2]?.join("\n")).toContain("WallRoot");
+      expect(seenFiles[2]?.join("\n")).not.toContain("Outside");
+      expect(mindScopeOf(client.doc)).toEqual({
+        folderIds: [wallSub.id],
+        tagIds: [],
+        documentIds: [],
+      });
+    } finally {
+      await started.core.close();
     }
   });
 

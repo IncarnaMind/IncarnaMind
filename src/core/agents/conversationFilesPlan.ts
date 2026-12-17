@@ -2,9 +2,12 @@ import type { DocumentKind } from "../api";
 import type { ConversationFilePathBinding } from "./conversationFilesAdapter";
 import {
   assemblePlan,
+  buildUnreadyLines,
   type DocEntry,
   lookupsOf,
   type NoteEntry,
+  type PendingLiveOwnTranscript,
+  pendingOwnTranscriptLine,
 } from "./conversationFilesAssemble";
 import {
   CONVERSATION_INDEX_FILE,
@@ -25,6 +28,13 @@ import {
   reservePreviousDocumentPaths,
   resolveFolderDirs,
 } from "./conversationFilesLayout";
+import {
+  CONVERSATION_MEETINGS_DIR,
+  isMeetingDocument,
+  type LiveTranscriptStatus,
+  type MeetingTranscriptMeta,
+  resolveDocPlace,
+} from "./conversationFilesMeeting";
 
 export {
   CONVERSATION_INDEX_FILE,
@@ -35,6 +45,7 @@ export {
   lookupConversationFile,
   sanitizeFileSegment,
 } from "./conversationFilesFormat";
+export type { PendingLiveOwnTranscript };
 
 const TXT_EXTENSION = /\.txt$/i;
 
@@ -45,6 +56,8 @@ export interface ConversationFileDocMeta {
   readonly name: string;
   readonly kind: DocumentKind;
   readonly folderId: string | null;
+  readonly meeting?: MeetingTranscriptMeta;
+  readonly live?: LiveTranscriptStatus;
   readonly contentHash: string;
   readonly contentKey: string;
   readonly size: number;
@@ -55,6 +68,8 @@ export interface ConversationFileUnreadyMeta {
   readonly name: string;
   readonly kind: DocumentKind;
   readonly folderId: string | null;
+  readonly meeting?: MeetingTranscriptMeta;
+  readonly live?: LiveTranscriptStatus;
   readonly reason: "reading" | "no-text" | "failed" | "missing";
 }
 
@@ -106,7 +121,11 @@ export interface ConversationFilePlan {
    */
   narrowed(
     keep: (target: { documentId?: string; mindId?: string }) => boolean,
-    shared?: { readonly notSharedCount: number; readonly nothingShared: boolean },
+    shared?: {
+      readonly notSharedCount: number;
+      readonly nothingShared: boolean;
+      readonly ownNoteReachable?: boolean;
+    },
   ): ConversationFilePlan;
 }
 
@@ -122,6 +141,7 @@ export function planConversationFiles(input: {
   readonly nothingShared: boolean;
   readonly scopeNotice?: ConversationScopeNotice | null;
   readonly ownTranscriptId?: string | null;
+  readonly pendingOwnTranscript?: PendingLiveOwnTranscript | null;
   /** Earlier relPath -> Document bindings for this conversation so no other Document steals a path (#4392). */
   readonly previousBindings?: Readonly<Record<string, ConversationFilePathBinding>>;
   /** Extra paths reserved by unrecognized manifest bindings so no new Document takes them (#4392). */
@@ -133,8 +153,11 @@ export function planConversationFiles(input: {
     12,
     Math.min(input.maxDirChars ?? DEFAULT_MAX_DIR_CHARS, maxRelPathChars - 13),
   );
+  const isMeetingDoc = (doc: { readonly id?: string; readonly meeting?: MeetingTranscriptMeta }) =>
+    isMeetingDocument(doc, input.ownTranscriptId);
   const needUnfiled =
-    input.documents.some((doc) => doc.folderId === null) ||
+    input.documents.some((doc) => doc.folderId === null && !isMeetingDoc(doc)) ||
+    input.unreadyDocuments.some((doc) => doc.folderId === null && !isMeetingDoc(doc)) ||
     input.notes.some((note) => note.folderId === null);
   const takenByDir = new Map<string, Set<string>>();
   const nextSuffixByDir = new Map<string, Map<string, number>>();
@@ -163,17 +186,36 @@ export function planConversationFiles(input: {
     takenIn,
     maxDirChars,
   );
-
+  const needsMeetingDir = (doc: {
+    readonly id?: string;
+    readonly folderId: string | null;
+    readonly meeting?: MeetingTranscriptMeta;
+  }) => (doc.folderId === null || !dirOf.has(doc.folderId)) && isMeetingDoc(doc);
+  const needMeetings =
+    input.documents.some(needsMeetingDir) ||
+    input.unreadyDocuments.some(needsMeetingDir) ||
+    (input.pendingOwnTranscript != null && needsMeetingDir(input.pendingOwnTranscript));
+  const meetingsDir = needMeetings
+    ? claimUniqueName(takenIn(""), CONVERSATION_MEETINGS_DIR, "", maxDirChars)
+    : CONVERSATION_MEETINGS_DIR;
   const dirOfFolder = (folderId: string | null) =>
     folderId !== null ? (dirOf.get(folderId) ?? unfiledDir) : unfiledDir;
   const labelOfFolder = (folderId: string | null) =>
     folderId !== null ? (labelOf.get(folderId) ?? "Not in a Folder") : "Not in a Folder";
+  const placeCtx = {
+    dirOf,
+    labelOf,
+    unfiledDir,
+    meetingsDir,
+    ownTranscriptId: input.ownTranscriptId,
+  };
+  const placeOfDoc = (doc: Parameters<typeof resolveDocPlace>[0]) => resolveDocPlace(doc, placeCtx);
 
   const sortedDocs = input.documents
-    .map((doc) => ({ doc, folderLabel: labelOfFolder(doc.folderId) }))
+    .map((doc) => ({ doc, place: placeOfDoc(doc) }))
     .sort(
       (a, b) =>
-        NAME_COLLATOR.compare(a.folderLabel, b.folderLabel) ||
+        NAME_COLLATOR.compare(a.place.folderLabel, b.place.folderLabel) ||
         NAME_COLLATOR.compare(a.doc.name, b.doc.name) ||
         NAME_COLLATOR.compare(a.doc.id, b.doc.id),
     );
@@ -205,8 +247,8 @@ export function planConversationFiles(input: {
     return set;
   };
 
-  for (const { doc, folderLabel } of sortedDocs) {
-    const dir = dirOfFolder(doc.folderId);
+  for (const { doc, place } of sortedDocs) {
+    const { dir, folderLabel, placeLabel, groupLabel, groupPlacePrefix } = place;
     const maxFileChars = Math.max(12, maxRelPathChars - dir.length - 1);
     const baseName = sanitizeFileSegment(doc.name.replace(TXT_EXTENSION, ""), "document");
     const fileName =
@@ -225,6 +267,10 @@ export function planConversationFiles(input: {
       name: doc.name,
       documentKind: doc.kind,
       folderLabel,
+      ...(placeLabel !== undefined && { placeLabel }),
+      ...(doc.live && { live: doc.live }),
+      ...(groupLabel !== undefined && { groupLabel }),
+      ...(groupPlacePrefix !== undefined && { groupPlacePrefix }),
       contentHash: doc.contentHash,
       contentKey: doc.contentKey,
       size: doc.size,
@@ -256,30 +302,16 @@ export function planConversationFiles(input: {
     noteEntries.push(entry);
   }
 
-  const unready = input.unreadyDocuments
-    .map((doc) => ({
-      name: doc.name,
-      kind: doc.kind,
-      id: doc.id,
-      folderLabel: labelOfFolder(doc.folderId),
-      dir: dirOfFolder(doc.folderId),
-      reason: doc.reason,
-    }))
-    .sort(
-      (a, b) =>
-        NAME_COLLATOR.compare(a.folderLabel, b.folderLabel) ||
-        NAME_COLLATOR.compare(a.name, b.name) ||
-        NAME_COLLATOR.compare(a.id, b.id),
-    );
   return assemblePlan({
     libraryDir,
     docEntries,
     noteEntries,
-    unready,
+    unready: buildUnreadyLines(input.unreadyDocuments, placeOfDoc),
     notSharedCount: input.notSharedCount,
     nothingShared: input.nothingShared,
     scopeNotice: input.scopeNotice,
     ownTranscriptId: input.ownTranscriptId,
+    pendingOwnTranscript: pendingOwnTranscriptLine(input.pendingOwnTranscript, placeOfDoc),
     lookups: lookupsOf(libraryDir, docEntries, noteEntries),
   });
 }
