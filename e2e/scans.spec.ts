@@ -382,12 +382,13 @@ const SCAN_CHECK = {
   en: {
     matches: "Matches the page",
     checked: "Checked on the page by you",
-    reason: "Can’t check this quote: the scan may have misread “74,450”. Check it on the page.",
+    reason:
+      "Can’t check this quote: the scan may have misread “74,450, 61,200”. Check it on the page.",
   },
   "zh-CN": {
     matches: "原页无误",
     checked: "已由你对照原页核对",
-    reason: "无法核对这段引文：扫描件中的“74,450”可能识别有误，请对照原页核对。",
+    reason: "无法核对这段引文：扫描件中的“74,450、61,200”可能识别有误，请对照原页核对。",
   },
 } as const;
 
@@ -399,7 +400,10 @@ for (const language of ["en", "zh-CN"] as const) {
     const words = SCAN_CHECK[language];
     const lines = [{ text: chosen.line }, ...linesOf(chosen.page).slice(1)];
     const script = join(sources, "scans.json");
-    await writeFile(script, JSON.stringify({ pages: { 1: { lines, unsure: ["74,450"] } } }));
+    // Two unsure words: in English the quote wraps between them, so the stills show the wavy line
+    // on its first line and on its last.
+    const unsure = ["74,450", "61,200"];
+    await writeFile(script, JSON.stringify({ pages: { 1: { lines, unsure } } }));
     const file = join(sources, "Harbour report.pdf");
     await writeFile(file, buildPdf([{ scan: picture(chosen.page) }]));
     await writeOwnAiCheckConfig(scenarioDir, {
@@ -443,7 +447,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await pointAndClick(window, mark);
     const card = window.getByTestId("claim-card");
     await expect(card.getByTestId("claim-reason")).toHaveText(words.reason);
-    await expect(card.getByTestId("citation-unsure-word")).toHaveText("74,450");
+    await expect(card.getByTestId("citation-unsure-word")).toHaveText(unsure);
     const press = card.getByTestId("claim-matches-page");
     await expect(press).toHaveText(words.matches);
     await still("scan-check-held-light");

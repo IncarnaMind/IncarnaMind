@@ -10309,7 +10309,9 @@
     -webkit-box-decoration-break: clone;
   }
   /* A word read from a scan that may be misread (#397): a spellchecker's wavy line, in amber. */
+  /* Positioned, so its wavy line paints over the next line's wash in a quote that wraps. */
   .citation-card-unsure {
+    position: relative;
     text-decoration: underline wavy var(--color-attention);
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
