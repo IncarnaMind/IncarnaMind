@@ -340,7 +340,7 @@ describe.each<Decision>(["Reject item", "Reject all"])("%s of a list the AI writ
     expect(read(mine)).toEqual(before);
   });
 
-  it("takes a list the AI writes over the User's paragraph out whole, the paragraph back", () => {
+  it("takes a list the AI writes over the User's paragraph out, the paragraph back and the User's item kept", () => {
     const { blocks, mine } = writtenNote((at) => [
       { kind: "rewrite", at: at("Mine"), text: "- Mine.\n- Theirs." },
     ]);
@@ -348,7 +348,7 @@ describe.each<Decision>(["Reject item", "Reject all"])("%s of a list the AI writ
     pressEnter(mine);
     typeText(mine, "my item");
     rejectEach(mine, decision);
-    expect(read(mine)).toEqual(ORIGINAL);
+    expect(read(mine)).toEqual(["Mine.", "    my item", ...ORIGINAL.slice(1)]);
     expect(pendingProposals(blocks)).toEqual([]);
   });
 

@@ -1,7 +1,8 @@
 /**
- * Block-level rollback of staged Proposals (#4392): removes AI text (marked with `GENERATED_MARK`
- * or created in the staging Yjs clock range) and drops empty/AI-only containers even when
- * recreated under the User's client by Enter, paste, or join, while preserving User edits.
+ * Block-level rollback of staged Proposals, and Reject of Blocks the AI adds (#4392): removes AI
+ * text (marked with `GENERATED_MARK` or, in a rollback, created in the staging Yjs clock range) and
+ * drops empty/AI-only containers even when recreated under the User's client by Enter, paste, or
+ * join, while preserving User edits.
  */
 import * as Y from "yjs";
 import {
@@ -63,11 +64,12 @@ const isTheAis = (item: Y.Item | null, ranges: StagedClockRanges) =>
 
 /**
  * Whether a Reject of what `ref` adds can keep the words the User typed in it, as one of words keeps
- * them (`resolveProposalText`): not when it is written over the User's text, which it may copy, or
- * comes from a Word file, which marks none of its words as the AI's.
+ * them (`resolveProposalText`): only when it only adds, as its target says (`addOnly`), since what
+ * it writes over the User's text may copy their words, and not from a Word file, which marks none
+ * of its words as the AI's.
  */
-function keepsTyped(ref: ProposalRef, replacing: ReadonlySet<string>): boolean {
-  return !replacing.has(ref.request) && !ref.id.startsWith(WORD_CHANGE_ID);
+function keepsTyped(ref: ProposalRef, addOnly: ReadonlySet<string>): boolean {
+  return addOnly.has(ref.target ?? "") && !ref.id.startsWith(WORD_CHANGE_ID);
 }
 
 function hasUserContent(node: Y.XmlElement | Y.XmlText, ranges: StagedClockRanges): boolean {
@@ -136,7 +138,7 @@ export function keepTypedColumns(
   wanted: (ref: ProposalRef) => boolean,
   readAttribute: (value: unknown) => ProposalAttribute | null,
   kept: Set<Y.XmlElement>,
-  replacing: ReadonlySet<string>,
+  addOnly: ReadonlySet<string>,
 ): (ref: ProposalRef) => boolean {
   if (outcome !== "reject") return wanted;
   const added = (part: Y.XmlElement) => {
@@ -150,7 +152,7 @@ export function keepTypedColumns(
     for (const cell of row.toArray()) {
       if (!(cell instanceof Y.XmlElement)) continue;
       const ref = newRow ?? added(cell);
-      if (!ref || !(ranges || keepsTyped(ref, replacing))) continue;
+      if (!ref || !(ranges || keepsTyped(ref, addOnly))) continue;
       const writing = writings.get(ref.request) ?? { columns: [], typed: false };
       if (!newRow) writing.columns.push(cell);
       writing.typed ||= hasUserContent(cell, ranges ?? REJECTED);
@@ -252,14 +254,14 @@ export function removeRejectedElement(opts: {
   items: Set<Y.XmlElement>;
   /** Cells of added columns that stay (`keepTypedColumns`). */
   kept: ReadonlySet<Y.XmlElement>;
-  /** The requests that take something out of the Note (`removingRequests`), read before any decision. */
-  replacing: ReadonlySet<string>;
+  /** The targets of a Proposal that only adds (`keepsTyped`). */
+  addOnly: ReadonlySet<string>;
 }): void {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
   let kept = false;
   if (opts.outcome === "reject" && attribute.kind === "insert") {
     const keeps =
-      keepsTyped(attribute, opts.replacing) && opts.revisedIds(attribute.request).size === 0;
+      keepsTyped(attribute, opts.addOnly) && opts.revisedIds(attribute.request).size === 0;
     const ranges = staged ?? (keeps ? REJECTED : undefined);
     if (ranges)
       kept = pruneStagedElement(child, ranges, opts.wanted, opts.readRef, narrowed, items);
