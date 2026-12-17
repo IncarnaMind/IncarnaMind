@@ -56,6 +56,20 @@ export interface CheckButtonView {
   widest: string;
 }
 
+/** Check, muted, on an item with no sentence to check: `title` says why. */
+export const nothingToCheckView = (t: Translate, title: string): CheckButtonView => ({
+  kind: "unavailable",
+  words: t("mindCheck.command"),
+  count: null,
+  short: null,
+  title,
+  tone: "neutral",
+  mark: "check",
+  disabled: true,
+  fresh: false,
+  widest: t("checkButton.checking.uncounted"),
+});
+
 export interface CheckButtonInput {
   /** The item's resting state; null when no sentence is checkable yet. */
   state: NoteState | null;

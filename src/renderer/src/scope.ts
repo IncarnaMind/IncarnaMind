@@ -179,7 +179,7 @@ export function scopeCounts(library: ScopeLibrary): Map<string, number> {
   }
   for (const [id, held] of sumUp(
     groups.map((group) => group.id),
-    (id) => byId.get(id)?.parentId ?? null,
+    (id) => (byId.get(id)?.keepInside ? null : (byId.get(id)?.parentId ?? null)),
     groupDirect,
   ))
     counts.set(id, held);

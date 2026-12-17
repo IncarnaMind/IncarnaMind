@@ -124,6 +124,17 @@ function installDom(core: ReturnType<typeof startCore>) {
     CustomEvent: view.CustomEvent,
     Node: view.Node,
     MutationObserver: view.MutationObserver,
+    getComputedStyle: () => ({
+      paddingTop: "0px",
+      paddingBottom: "0px",
+      paddingLeft: "0px",
+      paddingRight: "0px",
+      gap: "0px",
+      columnGap: "0px",
+      rowGap: "0px",
+      maxHeight: "none",
+      display: "",
+    }),
     navigator: { languages: ["en-US"], language: "en-US", userAgent: "mac" },
     localStorage: {
       getItem: () => null,
