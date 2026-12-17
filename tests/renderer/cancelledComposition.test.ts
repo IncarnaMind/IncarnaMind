@@ -148,6 +148,11 @@ function compose(editor: Editor) {
       if (shown) show("");
       await end("");
     },
+    /** Esc, with nothing after it waited for. */
+    cancelAtOnce() {
+      if (shown) show("");
+      dom(editor, "compositionend", "");
+    },
     /** Backspace until no letter is left, which ends it with nothing too. */
     async backspace() {
       while (shown) show(shown.slice(0, -1));
@@ -258,6 +263,20 @@ describe("a composition taken back with Backspace to no letter", () => {
     await ime.backspace();
     expect(read(editor)).toEqual(["Tide turns.", "Other."]);
     expect(steps(editor)).toEqual(was);
+    redoInNote(editor);
+    expect(read(editor)).toEqual(["Tide turns.", "Other. Draft"]);
+  });
+});
+
+describe("Redo pressed at once after Esc", () => {
+  it("brings back the undone words", () => {
+    const { editor } = note(["Tide turns.", "Other."]);
+    type(editor, at(editor, "Other."), " Draft");
+    undoInNote(editor);
+    select(editor, at(editor, "Tide turns."));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    ime.cancelAtOnce();
     redoInNote(editor);
     expect(read(editor)).toEqual(["Tide turns.", "Other. Draft"]);
   });

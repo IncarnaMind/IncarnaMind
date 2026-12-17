@@ -37,6 +37,7 @@ function noteAppChange(editor: Editor, step: "undo" | "redo"): Undoable | undefi
  * to this Note. Never falls through to Library or other-Note changes.
  */
 export function undoInNote(editor: Editor): Promise<void> | undefined {
+  compositionEnds.get(editor)?.();
   if (undoNoteHistory(editor) || editor.commands.undo()) return undefined;
   const change = noteAppChange(editor, "undo");
   return change ? useUndo.getState().undo(change) : undefined;
@@ -44,10 +45,14 @@ export function undoInNote(editor: Editor): Promise<void> | undefined {
 
 /** Redo in a Note's text, the same way round: the Note's own first, then this Note's core changes. */
 export function redoInNote(editor: Editor): Promise<void> | undefined {
+  compositionEnds.get(editor)?.();
   if (redoNoteHistory(editor) || editor.commands.redo()) return undefined;
   const change = noteAppChange(editor, "redo");
   return change ? useUndo.getState().redo(change) : undefined;
 }
+
+/** A composition's end not read yet, which ⌘Z or ⇧⌘Z pressed at once reads first. */
+const compositionEnds = new WeakMap<Editor, () => void>();
 
 type Selected = ReturnType<typeof getRelativeSelection>;
 
@@ -90,6 +95,7 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
   const endComposed = (closing = false) => {
     if (ending !== null) clearTimeout(ending);
     ending = null;
+    compositionEnds.delete(editor);
     const stack = composedOn;
     composedOn = null;
     if (!stack) return;
@@ -167,6 +173,7 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
         compositionend() {
           if (ending !== null) clearTimeout(ending);
           ending = setTimeout(endComposed, 50);
+          compositionEnds.set(editor, () => endComposed());
           justEnded = true;
           clearEndTimer();
           endTimer = setTimeout(() => {
