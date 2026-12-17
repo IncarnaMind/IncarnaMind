@@ -215,6 +215,16 @@ describe("a wide sheet's rows read with their labels", { timeout: 180_000 }, () 
       );
       expect(outcome.kind, book.name).toBe("found");
       expect(given.at(-1), book.name).toBe(`${BEFORE} 424242`);
+      // An ellipsis after a label is the quote's, as one without labels drops it.
+      const cut = resolveIn(
+        library,
+        id,
+        book.name,
+        `[${book.before}] …${BEFORE} ${figure(book)}`,
+        given,
+      );
+      expect(cut.kind, book.name).toBe("found");
+      expect(given.at(-1), book.name).toBe(`${BEFORE} 424242`);
     }
     library.close();
   });

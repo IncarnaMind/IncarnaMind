@@ -7,6 +7,7 @@
  * cells left out, and the repeated header goes: about what repeating it cost. The labels are
  * marks, never a quote's: a quote copied with them is found without them (`withoutCellLabels`).
  */
+import { cleanQuote } from "../../shared/quotedSpans";
 import type { UnitText } from "../../shared/units";
 import { laidOut } from "../documents/passages";
 import { withSheetRowMarks } from "./sheetRows";
@@ -204,12 +205,17 @@ function labelledAndMarked(
     .join("\n");
 }
 
-/** `quote` without the labels its sheet's wide rows were given out with; the quote itself when it has none. */
+/**
+ * `quote` without the labels its sheet's wide rows were given out with, cleaned as a quote without
+ * labels is (an ellipsis a label stood before is the quote's); the quote itself when it has none.
+ */
 export function withoutCellLabels(quote: string, units: readonly UnitText[]): string {
   const labels = new Set(units.flatMap((unit) => wideRowLabels(unit) ?? []));
   labels.delete("");
   if (labels.size === 0) return quote;
-  return quote
-    .replace(/\[([^[\]\n]+)\] ?/g, (mark: string, name: string) => (labels.has(name) ? "" : mark))
-    .trim();
+  return cleanQuote(
+    quote.replace(/\[([^[\]\n]+)\] ?/g, (mark: string, name: string) =>
+      labels.has(name) ? "" : mark,
+    ),
+  );
 }
