@@ -5,7 +5,7 @@ import { useAppStore } from "./store";
 let installed = false;
 
 /**
- * Surfaces a folder a clear left holding copies, each time a clear says so, through the app's
+ * Surfaces a folder a clear couldn't clear, each time a clear says so, through the app's
  * Problem notice (drawn inside an open Settings modal too) (#4392).
  */
 export function installFilesClearNotice(): void {

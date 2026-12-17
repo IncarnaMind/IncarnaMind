@@ -9,6 +9,7 @@ import {
   isStrictlyInside,
   MANIFEST_FILE,
 } from "./conversationFilesIo";
+import { holdsOurFiles } from "./conversationFilesLeft";
 import type { RecordedConversationDir } from "./conversationFilesState";
 import {
   hasOurIndexHeader,
@@ -152,7 +153,7 @@ export async function removeMirroredFolder(
     readonly loggedUnverifiedFolders?: Set<string>;
     readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
-    /** Told when the folder still holds copies laid out from the User's Documents (#4392). */
+    /** Told when a library folder shown to be ours still holds a file, and the folder wasn't skipped (#4392). */
     readonly onLeft?: (folder: string) => void;
   },
 ): Promise<MirrorRemovalResult> {
@@ -257,13 +258,17 @@ export async function removeMirroredFolder(
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
       if (visited.has(entry.name) || !isCandidateMirroredDir(entry.name)) continue;
-      const hasIndex = await lstat(join(folder, entry.name, CONVERSATION_INDEX_FILE))
+      const library = join(folder, entry.name);
+      const hasIndex = await lstat(join(library, CONVERSATION_INDEX_FILE))
         .then(() => true)
         .catch(() => false);
       if (hasIndex || (manifest.kind === "invalid" && !anyRemoved)) {
         sawUnverified = true;
       }
-      if (hasIndex) left = true;
+      if (!left && options?.onLeft) {
+        const byManifest = manifest.kind === "ok" && manifest.libraryDir === entry.name;
+        left = await holdsOurFiles(library, byManifest, checked.realFolder);
+      }
     }
   }
   if (!manifestRemovedByVerified && !anySkipped && (anyRemoved || manifestOwned !== null)) {
@@ -279,7 +284,7 @@ export async function removeMirroredFolder(
   }
   if (anySkipped) return "skipped";
   if (recorded && !recordedOwned && !recordedAbsent && !anyRemoved) return "skipped";
-  // A skipped folder is already told by its caller; this one is not, yet still holds copies.
+  // A skipped folder is already told by its caller; this one is not, yet still holds files of ours.
   if (left) options?.onLeft?.(folder);
   return anyRemoved ? "removed" : "already-absent";
 }

@@ -144,5 +144,64 @@ describe("Clear truth: each clear says what is left and where (#4392)", () => {
       expect(await readFile(join(library, "mine.txt"), "utf8")).toBe(USER_TEXT);
       expect(await readFile(join(library, CONVERSATION_INDEX_FILE), "utf8")).toBe(index);
     });
+
+    it(`shown ours by its manifest alone, a copy left: ${column} says where on each press`, async () => {
+      const { root, stateFile, open } = await place("im-truth-manifest-only-");
+      await layOut(open());
+      await rm(stateFile, { force: true });
+      const folder = join(root, KEY);
+      const library = join(folder, CONVERSATION_LIBRARY_DIR);
+      await rm(join(library, CONVERSATION_INDEX_FILE));
+      await writeFile(join(library, "my-notes.txt"), USER_TEXT, "utf8");
+      const store = open();
+
+      for (let press = 1; press <= 3; press += 1) {
+        const told = await run(column, open, store);
+        if (asked(column)) {
+          expect(told, `press ${press}`).toBeInstanceOf(UnverifiedConversationFolderError);
+          expect(told).toMatchObject({ folderPath: folder });
+        } else {
+          expect(told).toBeNull();
+        }
+      }
+      expect(await readFile(join(library, "Docs/Report.txt"), "utf8")).toBe(REPORT);
+      expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(USER_TEXT);
+    });
+
+    it(`only our index left, no copy: ${column} says where on each press`, async () => {
+      // The index lists the titles of the User's Documents, so it is not gone either.
+      const { root, open } = await place("im-truth-index-only-");
+      const store = open();
+      const folder = join(root, KEY);
+      const library = join(folder, CONVERSATION_LIBRARY_DIR);
+      await mkdir(library, { recursive: true });
+      const index = `${CONVERSATION_INDEX_HEADER}\n- ${CONVERSATION_LIBRARY_DIR}/Docs/Report.txt\n`;
+      await writeFile(join(library, CONVERSATION_INDEX_FILE), index, "utf8");
+
+      for (let press = 1; press <= 3; press += 1) {
+        const told = await run(column, open, store);
+        if (asked(column)) {
+          expect(told, `press ${press}`).toBeInstanceOf(UnverifiedConversationFolderError);
+          expect(told).toMatchObject({ folderPath: folder });
+        } else {
+          expect(told).toBeNull();
+        }
+      }
+      expect(await readFile(join(library, CONVERSATION_INDEX_FILE), "utf8")).toBe(index);
+    });
+
+    it(`neither manifest nor our index header: ${column} touches nothing and names nothing`, async () => {
+      const { root, open } = await place("im-truth-unknown-");
+      const store = open();
+      const library = join(root, KEY, CONVERSATION_LIBRARY_DIR);
+      await mkdir(library, { recursive: true });
+      await writeFile(join(library, CONVERSATION_INDEX_FILE), "My own index\n", "utf8");
+      await writeFile(join(library, "mine.txt"), USER_TEXT, "utf8");
+
+      for (let press = 1; press <= 3; press += 1) {
+        expect(await run(column, open, store), `press ${press}`).toBeNull();
+      }
+      expect(await readFile(join(library, "mine.txt"), "utf8")).toBe(USER_TEXT);
+    });
   }
 });

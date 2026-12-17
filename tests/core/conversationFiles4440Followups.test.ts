@@ -1038,8 +1038,11 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         await env.core.setLocalOnly(false);
         await env.core.setLocalOnly(true);
         await env.core.revokeConsent("hosted-agents", `agent:${env.pairing.id}`);
-        await waitUntil(async () =>
-          warnings.some((w) => w.event === "agents.conversationFiles.clearOnRevokeFailed"),
+        // Revoke's clear tells after its retries, so wait for the notice itself.
+        await waitUntil(
+          async () =>
+            leftBehind.length >= 3 &&
+            warnings.some((w) => w.event === "agents.conversationFiles.clearOnRevokeFailed"),
         );
 
         expect(leftBehind).toEqual([oldConvDir, oldConvDir, oldConvDir]);
