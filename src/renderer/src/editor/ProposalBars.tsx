@@ -19,6 +19,7 @@ import { ChevronLeftLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../co
 import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
 import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
+import { afterMotion } from "../motion";
 import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
@@ -332,6 +333,7 @@ function useFootBarPlace(
   useLayoutEffect(() => {
     const element = bar.current;
     if (!visible || !element || editor.isDestroyed) return;
+    let stopWaiting: (() => void) | null = null;
     const place = () => {
       if (editor.isDestroyed) return;
       const pageOf = editor.view.dom.closest(".mind-tab-page");
@@ -376,6 +378,18 @@ function useFootBarPlace(
         top: `${finalPlace.y}px`,
         visibility: "visible",
       });
+      // While the text column glides beside the cards it moves by transform, and a transformed
+      // ancestor places a fixed element from its own corner: put the bar back where it was meant
+      // to stand, and again once the glide ends.
+      const drawn = element.getBoundingClientRect();
+      const off = { x: drawn.left - finalPlace.x, y: drawn.top - finalPlace.y };
+      if (Math.abs(off.x) < 0.5 && Math.abs(off.y) < 0.5) return;
+      element.style.left = `${finalPlace.x - off.x}px`;
+      element.style.top = `${finalPlace.y - off.y}px`;
+      stopWaiting ??= afterMotion(() => {
+        stopWaiting = null;
+        place();
+      });
     };
     const page = editor.view.dom.closest(".mind-tab-page");
     const stopFollowing = autoUpdate(editor.view.dom, element, place);
@@ -383,6 +397,7 @@ function useFootBarPlace(
     return () => {
       stopFollowing();
       stopWatching?.();
+      stopWaiting?.();
     };
   }, [editor, bar, visible]);
 }

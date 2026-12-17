@@ -78,9 +78,9 @@ async function setAppearance(window: Page, appearance: "light" | "dark"): Promis
 }
 
 async function shot(window: Page, name: string): Promise<void> {
-  if (!STILLS_DIR) return;
-  await mkdir(STILLS_DIR, { recursive: true });
-  await window.screenshot({ path: join(STILLS_DIR, `${name}.png`), animations: "disabled" });
+  if (STILLS_DIR) await mkdir(STILLS_DIR, { recursive: true });
+  const path = STILLS_DIR ? join(STILLS_DIR, `${name}.png`) : test.info().outputPath(`${name}.png`);
+  await window.screenshot({ path, animations: "disabled" });
 }
 
 async function shotAllModes(window: Page, prefix: string, widthLabel = "1440"): Promise<void> {
