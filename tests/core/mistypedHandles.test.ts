@@ -388,16 +388,18 @@ describe("a Citation handle with a slip (#4131)", () => {
     }
   });
 
-  // protects=a slip of a handle whose Document has since moved out of the program's reach is not named; fails_when=a Citation lands or the answer names its words
+  // protects=a slip of a handle whose Document has since moved out of the program's reach is not named; fails_when=a Citation lands or the answer names the handle or its words
   it("names no handle whose Document left the program's reach", async () => {
     const program = await outsideProgram();
     try {
       const { all, of } = await readHandles(program.agent, program.docs.ledger);
+      const given = of(RECEIPTS);
       await program.core.assignDocumentGroup(program.docs.ledger, program.elsewhere);
       const { quotes, answer } = await program.write(
-        `Receipts reached 9,100 pounds in April ${slipsOf(of(RECEIPTS), all).last}.`,
+        `Receipts reached 9,100 pounds in April ${slipsOf(given, all).last}.`,
       );
       expect(quotes).toEqual([]);
+      expect(answer).not.toContain(given);
       expect(answer).not.toContain("Ledger receipts");
     } finally {
       await program.close();
@@ -472,5 +474,21 @@ describe("a Citation handle with a slip (#4131)", () => {
       "[cite:b.1]",
       "[cite:d.1]",
     ]);
+  });
+
+  // protects=a short handle shown with check letters other than its sentence's doesn't count that sentence as shown; fails_when=a mistyped check marks the sentence shown
+  it("counts a short handle shown only with its sentence's own check letters", () => {
+    const given = createGivenHandles();
+    given.add({
+      handle: "harbour-1",
+      number: 7,
+      spans: [{ index: 1 }, { index: 2 }],
+      checkOf: (index: number) => (index === 1 ? "ab" : "cd"),
+      shortTag: (index: number) => `[:7.${index}]`,
+    } as unknown as PassageCiteEntry);
+    given.show("[:7.1cd] [:7.2ab]");
+    expect([...given.shown()]).toEqual([]);
+    given.show("[:7.2cd]");
+    expect([...given.shown()].map(({ index }) => index)).toEqual([2]);
   });
 });
