@@ -165,7 +165,7 @@ export async function acquireSandboxWithinBudgets<T>(
  * cannot affect any replacement window.
  */
 export function startSandboxStorageClean(
-  sandbox: { cleaning: Promise<void> | null },
+  sandbox: { cleaning: Promise<void> | null; cancelCleaning?: (() => void) | null },
   clearStorage: () => Promise<void>,
   onFailed: () => void,
   log: Pick<Logger, "error">,
@@ -183,7 +183,10 @@ export function startSandboxStorageClean(
       clearTimeout(timer);
       timer = undefined;
     }
-    if (sandbox.cleaning === task) sandbox.cleaning = null;
+    if (sandbox.cleaning === task) {
+      sandbox.cleaning = null;
+      sandbox.cancelCleaning = null;
+    }
     finishTask();
   };
   const failOnce = (message: string) => {
@@ -191,6 +194,11 @@ export function startSandboxStorageClean(
     settled = true;
     log.error("analysis.clearStorageFailed", { message });
     onFailed();
+    finish();
+  };
+  sandbox.cancelCleaning = () => {
+    if (settled) return;
+    settled = true;
     finish();
   };
   timer = setTimeout(
@@ -221,6 +229,24 @@ export async function waitForSandboxCleaning(
   if (!cleaning) return null;
   const cleaned = await awaitTaskWithAbort(cleaning, signal, limitMs);
   return cleaned.kind === "done" ? null : earlyPendingResult(cleaned);
+}
+
+/** Deduplicates `"starting"` / `"running"` phase updates and clears `"starting"` once Python is busy or wiping (#4213). */
+export function createPhaseEmitter(onPhase?: (phase: "starting" | "running") => void) {
+  let lastPhase: "starting" | "running" | null = null;
+  const emit = onPhase
+    ? (phase: "starting" | "running") => {
+        if (phase === lastPhase) return;
+        lastPhase = phase;
+        onPhase(phase);
+      }
+    : undefined;
+  return {
+    emit,
+    leaveStarting: () => {
+      if (lastPhase === "starting") emit?.("running");
+    },
+  };
 }
 
 /** Waits for a previous job on the sandbox to finish and finalize, returning early on Stop/timeout (#4213). */
