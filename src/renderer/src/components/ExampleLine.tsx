@@ -4,13 +4,14 @@ import { useGap, useT } from "../i18n";
 import { useOwnAiOnly } from "../ownAiPanel";
 import { allExamples, useAppStore } from "../store";
 import { useAddYourDocuments } from "./AddYourDocuments";
+import { useNoAiDecision } from "./NoAiLine";
 import { ProblemLine } from "./ProblemLine";
 
 /**
  * The example's one line, just above its input (#3791): that it is an example, the credit paper's
  * with the one figure its source contradicts, and the way to the User's own files. With no AI app
- * connected and no model set up, the input can't show, and the same block says to connect one, on
- * the same edge, line under line.
+ * connected and no model set up, the input can't show, and the same block says to connect one, or
+ * why the one connected is paused (#4292), on the same edge, line under line.
  */
 export function ExampleLine({ mindId }: { mindId: string }) {
   const t = useT();
@@ -26,6 +27,8 @@ export function ExampleLine({ mindId }: { mindId: string }) {
   const ownAiOnly = useOwnAiOnly() === true;
   useReadAgentsToAsk(null);
   const connected = useConnectedAgentsRead(null);
+  const noAi = noAiFor(ownAiOnly, connected);
+  const paused = useNoAiDecision(noAi);
   // Shown, the example has been seen: an empty note of the User's own keeps no guide after that (#1940).
   useEffect(() => {
     if (unseen) updateGettingStarted({ seen: true });
@@ -45,7 +48,20 @@ export function ExampleLine({ mindId }: { mindId: string }) {
           {t("examples.line.add")}
         </button>
       </p>
-      {noAiFor(ownAiOnly, connected) && (
+      {noAi && paused?.kind === "paused" && (
+        <ProblemLine
+          role="status"
+          testId="note-ask-no-ai"
+          action={{
+            label: t(paused.actionLabel),
+            testId: "note-ask-settings",
+            onClick: () => openSettings(paused.settings),
+          }}
+        >
+          {t(paused.wording.key, paused.wording.values)}
+        </ProblemLine>
+      )}
+      {noAi && paused?.kind !== "paused" && (
         <ProblemLine
           role="status"
           testId="note-ask-no-ai"

@@ -2105,17 +2105,20 @@ export const useAppStore = create<AppState>()((set, get) => {
         const reread = await core.readHiddenSheets(id, readHidden);
         documentUpdates.flush();
         set((state) => ({ documents: upsert(state.documents, reread) }));
-        if (!readHidden) return;
         const again = async (read: boolean) => {
           const document = await core.readHiddenSheets(id, read);
           documentUpdates.flush();
           set((state) => ({ documents: upsert(state.documents, document) }));
         };
         push({
-          said: (t) => t("undo.readHiddenSheets", { name: displayName(reread) }),
-          name: (t) => t("undo.name.readHiddenSheets"),
-          undo: () => again(false),
-          redo: () => again(true),
+          said: (t) =>
+            t(readHidden ? "undo.readHiddenSheets" : "undo.stopReadingHiddenSheets", {
+              name: displayName(reread),
+            }),
+          name: (t) =>
+            t(readHidden ? "undo.name.readHiddenSheets" : "undo.name.stopReadingHiddenSheets"),
+          undo: () => again(!readHidden),
+          redo: () => again(readHidden),
         });
       }),
 

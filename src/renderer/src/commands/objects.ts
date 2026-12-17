@@ -4,6 +4,7 @@ import { displayName } from "../../../shared/documentNames";
 import { askOwnAiAbout } from "../askYourAi";
 import { boundPlaceOf } from "../boundFolders";
 import { core, files } from "../core";
+import { hasHiddenSheets } from "../documentFacts";
 import { useDocumentPasswords } from "../documentPasswords";
 import { showFileLabelKey, userFile } from "../fileInfo";
 import { isInsideFolder } from "../folders";
@@ -311,12 +312,16 @@ export const documentCommands: readonly Command[] = [
           document.fileStatus === "available" &&
           document.status !== "queued" &&
           document.status !== "extracting" &&
-          (document.unreadParts?.hiddenSheets.length ?? 0) > 0,
+          hasHiddenSheets(document),
       ),
+    // Ticked while they are read, so the same row turns them off, also after a restart (#2338).
+    checked: (ctx) => everyDocument(ctx, (document) => document.readHiddenSheets),
     reversible: true,
     run: async (ctx) => {
-      const id = idsOf(ctx, "document")[0];
-      if (id) await store().readHiddenSheets(id);
+      const document = documentsOf(ctx)[0];
+      if (!document) return;
+      if (document.readHiddenSheets) await store().readHiddenSheets(document.id, false);
+      else await store().readHiddenSheets(document.id);
     },
   },
   {

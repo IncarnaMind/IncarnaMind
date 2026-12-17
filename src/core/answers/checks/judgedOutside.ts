@@ -507,6 +507,8 @@ export interface JudgedOutsideOptions {
     mindId: string,
     sourceText?: string,
     searchedFrom?: string,
+    /** The Documents the AI that judged it may search; none: every Document (#4292). */
+    reach?: ReadonlySet<string>,
   ): ClaimCheckAttributes;
   /**
    * Persists `versions` for `mindId` before any mark referencing them is written (#3961).
@@ -1342,14 +1344,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     agentLibraryVersion?: string | null,
     allDocuments = false,
   ) => {
-    const { empty, check, folderId } = options.scopeOf(mindId, allDocuments);
+    const { empty, check } = options.scopeOf(mindId, allDocuments);
     if (empty?.unsearchable === "reading") return { ok: false, reason: "reading" } as const;
     if (empty) return { ok: false, reason: "no-documents" } as const;
     const admitted = admitReachDocuments(check, reach, options.searched, allDocuments);
     if (!admitted.ok) return admitted;
     const reader: Reader = {
       versions: versionsWithLibrary(options.documentVersions(), agentLibraryVersion),
-      folderId,
+      // The Note's own Folder, not the one its chosen scope searches: a scope of one Folder would
+      // read as none, and every mark just made as stale (#4292).
+      folderId: check.marked.folderId,
       scope: content.readSettings(mindId, mindScopeIn),
       reach,
       title: options.titleOf?.(mindId) ?? "",
@@ -1948,6 +1952,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const contextOf = contextReader(verification, tableCache, title);
           const framing = framingReader(title);
           const kept = given.get(task);
+          const givenAt = kept?.givenAt;
           const taskLines = sentencesOf(
             task,
             mindId,
@@ -2361,7 +2366,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const change =
               givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
             const fullMark = attachOutsideMarkExtras(
-              options.withResult(mark, result, at, blocks, mindId, sentence.said, kept?.givenAt),
+              options.withResult(mark, result, at, blocks, mindId, sentence.said, givenAt, reach),
               result,
               change,
               confirmedOtherwise,

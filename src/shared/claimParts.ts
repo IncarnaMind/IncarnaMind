@@ -39,6 +39,7 @@ import { graphemeBoundary } from "./graphemes";
 import { type InlineTextProjection, inlineRange, inlineSpan } from "./inlineText";
 import { isLibraryDocumentId, parseLibrarySource } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { QUOTE_REASONS } from "./quoteReasons";
 import { isRecord } from "./record";
 import { hasSearchScope, storedSearchScope } from "./searchScope";
 
@@ -72,15 +73,9 @@ const EXCLUSIONS: readonly EvidenceExclusion[] = [
   "same-text",
 ];
 const CITATION_REASONS: readonly CitationCheckReason[] = [
-  "quote-not-on-pages",
-  "quoted-words-not-on-pages",
-  "pages-outside-passage",
-  "too-many-pages",
-  "in-several-places",
-  "no-text",
+  ...QUOTE_REASONS,
   "picture",
   "unsure-word",
-  "document-removed",
 ];
 const VERDICTS: readonly ClaimVerdict[] = ["supported", "unsupported", "contradicted"];
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);

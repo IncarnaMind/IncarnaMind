@@ -197,7 +197,12 @@ export function MeetingLines({
   }
   const microphone = MICROPHONE_LINES[meeting.sources.microphone];
   if (microphone) {
-    lines.push({ key: "microphone", text: t(microphone), action: settings("microphone") });
+    const waiting = meeting.sources.microphone === "late";
+    lines.push({
+      key: waiting ? "microphone-waiting" : "microphone",
+      text: t(microphone),
+      ...(!waiting && { action: settings("microphone") }),
+    });
   }
   const system = meeting.systemAudio ? SYSTEM_LINES[meeting.sources.system] : undefined;
   if (system) {
@@ -332,6 +337,7 @@ const SAVE_FAILED: Record<MeetingSaveProblem, MessageKey> = {
 };
 
 const STATUS_LINES: ReadonlySet<string> = new Set([
+  "microphone-waiting",
   "gap",
   "interrupted",
   "cloud",
@@ -351,6 +357,7 @@ const FELL_BACK: Record<
 };
 
 const MICROPHONE_LINES: Partial<Record<MeetingSourceState, MessageKey>> = {
+  late: "meetings.foot.micWaiting",
   silent: "meetings.line.microphoneSilent",
   denied: "meetings.line.microphoneDenied",
   unavailable: "meetings.line.microphoneUnavailable",
