@@ -6073,8 +6073,9 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     recorded: () => {
       if (settings.get().device.meetingNoticeAccepted) return;
+      const updated = settings.update({ device: { meetingNoticeAccepted: true } });
       // Home's line offering to take notes in calls waits for this, in the window too.
-      events.emit("settings.changed", settings.update({ device: { meetingNoticeAccepted: true } }));
+      return () => events.emit("settings.changed", updated);
     },
     systemAudioByDefault: () => settings.get().device.meetingSystemAudio,
     keepAudioByDefault: () => settings.get().device.keepMeetingAudio,

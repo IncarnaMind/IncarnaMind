@@ -244,10 +244,10 @@ export interface MeetingsOptions {
   now: () => string;
   capture: AudioCapture | undefined;
   /**
-   * A recording started: Meetings are in use on this device, which the offers to take notes wait
-   * for (`offerAllowed`). It turns nothing on.
+   * A recording starts: Meetings are in use on this device, which the offers to take notes wait
+   * for (`offerAllowed`). It turns nothing on. What it returns is called once the start is written.
    */
-  recorded(): void;
+  recorded(): (() => void) | undefined;
   /** The "What is recorded" choice in Settings. */
   systemAudioByDefault(): boolean;
   /** "Keep a meeting's audio" in Settings (#687): a Meeting that starts then keeps its audio. */
@@ -1186,29 +1186,28 @@ export function createMeetings(options: MeetingsOptions) {
   function record(row: MeetingRow, system: boolean): Meeting {
     const at = now();
     const period: Period = { start: at, offsetMs: 0, durationMs: null, endedBy: null };
-    save(row.id, {
-      status: "recording",
-      system_audio: system ? 1 : 0,
-      periods: JSON.stringify([period]),
-      started_at: at,
-      // As the setting is when it starts: Settings › Meetings said so before it started.
-      ...(options.keepAudioByDefault() && { audio_kept_at: at }),
-    });
+    let written: (() => void) | undefined;
     try {
-      begin(rowOf(row.id), period);
+      // Written once, as the capture opens: a write before it held a slow disk's microphone back (#1741).
+      db.transaction(() => {
+        save(row.id, {
+          status: "recording",
+          system_audio: system ? 1 : 0,
+          periods: JSON.stringify([period]),
+          started_at: at,
+          // As the setting is when it starts: Settings › Meetings said so before it started.
+          ...(options.keepAudioByDefault() && { audio_kept_at: at }),
+        });
+        written = options.recorded();
+        begin(rowOf(row.id), period);
+      });
     } catch (error) {
       // Not started: it waits to start again, as it was.
-      save(row.id, {
-        status: row.status,
-        system_audio: row.system_audio,
-        periods: row.periods,
-        started_at: row.started_at,
-        audio_kept_at: row.audio_kept_at,
-      });
+      if (live?.meetingId === row.id) end(live);
       changed();
       throw error;
     }
-    options.recorded();
+    written?.();
     log.info("meeting.started", { meetingId: row.id, kind: row.kind, systemAudio: system });
     changed();
     return toMeeting(rowOf(row.id));
@@ -1350,27 +1349,23 @@ export function createMeetings(options: MeetingsOptions) {
         endedBy: null,
       };
       const before = rowOf(row.id);
-      save(row.id, {
-        status: "recording",
-        paused_by: null,
-        periods: JSON.stringify([...periods, period]),
-        audio_expires_at: null,
-        ...(stopped && { stopped_at: null, ...summaryGoingOn(row) }),
-      });
       try {
-        begin(rowOf(row.id), period);
+        // Written once, as the capture opens (#1741).
+        db.transaction(() => {
+          save(row.id, {
+            status: "recording",
+            paused_by: null,
+            periods: JSON.stringify([...periods, period]),
+            audio_expires_at: null,
+            ...(stopped && { stopped_at: null, ...summaryGoingOn(row) }),
+          });
+          begin(rowOf(row.id), period);
+        });
       } catch (error) {
+        if (live?.meetingId === row.id) end(live);
         // The capture couldn't start: the Meeting is as it was, its audio and lines kept, and a
         // stopped one's Transcript, opened again for the lines that didn't come, is saved as Stop
         // saves it.
-        save(row.id, {
-          status: before.status,
-          paused_by: before.paused_by,
-          periods: before.periods,
-          audio_expires_at: before.audio_expires_at,
-          stopped_at: before.stopped_at,
-          summary: before.summary,
-        });
         if (stopped) transcripts?.stop(row.id);
         log.error("meeting.resumeFailed", { meetingId: row.id, code: errorCodeOf(error) });
         changed();
