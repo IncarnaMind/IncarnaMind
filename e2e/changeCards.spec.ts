@@ -775,3 +775,117 @@ test("narrow review bar stepper owns Accept/Reject after typing & hover, restore
     await app.close();
   }
 });
+
+const LONG_AGENT = "Claude Code on the harbour office's shared workstation";
+const FOOTS = { box: "the Ask box", pill: "the Ask pill", neither: "neither" } as const;
+
+for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string][]) {
+  test(`the bar of waiting changes stands on the foot's text column, inside the page and clear of the cards, with ${said}, at 1440, 1100 and 900 (#4200)`, async () => {
+    test.setTimeout(180_000);
+    const { app, window } =
+      foot === "box"
+        ? await launchWithOwnAi(dataDir, { home })
+        : await launchApp(dataDir, { home });
+    try {
+      await acceptPlainTextKeys(window);
+      await dismissChatSetup(window);
+      await setWindowSize(app, window, 1440, 900);
+      const launch = await window.evaluate(
+        async ({ allShared, client, name }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.setAgentsEnabled(true);
+          const connected = await bridge.connectAgent({
+            name,
+            client,
+            folderIds: [allShared],
+            propose: true,
+          });
+          return connected.launch;
+        },
+        {
+          allShared: ALL_SHARED_ID,
+          client: foot === "pill" ? ("claude-desktop" as const) : ("claude-code" as const),
+          name: LONG_AGENT,
+        },
+      );
+      const mindId = await writeNote(
+        window,
+        "Tide notes",
+        [
+          "Spring tides reach their peak at full moon and new moon.",
+          "Neap tides arrive seven days later at first and third quarter.",
+          "The estuary narrows past the outer breakwater and amplifies the swell.",
+          "At low water the inner channel drops below three metres.",
+        ].map((text) => ({ text })),
+      );
+      await openFromAllByKey(window, `mind:${mindId}`);
+      await expect(window.getByTestId("mind-editor").locator(":scope > p")).toHaveCount(4);
+      await proposeRewrite(launch, mindId, [
+        { paragraph: "¶1", text: "Highest tides occur during full moon and new moon phases." },
+        { paragraph: "¶2", text: "Moderate neap tides follow a week later at quarter moons." },
+        { paragraph: "¶3", text: "Incoming swells grow larger as the outer estuary narrows." },
+        { paragraph: "¶4", text: "Channel depth falls under three metres at low tide." },
+      ]);
+      await expect(window.getByTestId("change-card")).toHaveCount(4, { timeout: 60_000 });
+      if (foot === "neither") {
+        await window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.setAgentsEnabled(false);
+        });
+      }
+      const front = frontMind(window);
+      await expect(front.getByTestId("note-ask-input")).toHaveCount(foot === "box" ? 1 : 0);
+      await expect(window.getByTestId("own-ai-pill")).toHaveCount(foot === "pill" ? 1 : 0);
+
+      for (const width of [1440, 1100, 900]) {
+        await setWindowSize(app, window, width, 820);
+        const bar = window.getByTestId("changes-foot-bar");
+        await expect(bar).toBeVisible();
+        await settle(window);
+        const placed = await window.evaluate(() => {
+          const box = (el: Element | null | undefined) => {
+            const r = el?.getBoundingClientRect();
+            return r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null;
+          };
+          const page = [...document.querySelectorAll(".mind-tab-page")].find(
+            (each) => each.getClientRects().length > 0,
+          );
+          return {
+            bar: box(document.querySelector('[data-testid="changes-foot-bar"]')),
+            page: box(page),
+            column: box(page?.querySelector(".note-ask-foot > .mind-measure")),
+            cards: [
+              ...document.querySelectorAll('[data-testid="change-card"], .change-card-narrow'),
+            ]
+              .map((el) => box(el))
+              .filter((each) => each !== null && each.right > each.left),
+          };
+        });
+        const { bar: barBox, page, column } = placed;
+        if (!barBox || !page || !column) throw new Error(`Nothing measured at ${width}.`);
+        expect(barBox.left, `inside the page at ${width}`).toBeGreaterThanOrEqual(page.left);
+        expect(barBox.right, `inside the page at ${width}`).toBeLessThanOrEqual(page.right);
+        expect(barBox.bottom, `inside the page at ${width}`).toBeLessThanOrEqual(page.bottom);
+        expect(
+          barBox.right - barBox.left,
+          `no wider than the column at ${width}`,
+        ).toBeLessThanOrEqual(column.right - column.left + 1);
+        expect(
+          Math.abs((barBox.left + barBox.right) / 2 - (column.left + column.right) / 2),
+          `centred on the column at ${width}`,
+        ).toBeLessThanOrEqual(1);
+        for (const card of placed.cards) {
+          if (card)
+            expect(boxesOverlap(barBox, card), `clear of the cards at ${width}`).toBe(false);
+        }
+        await shot(window, `change-foot-bar-${foot}-en-light-${width}`);
+        await setLanguage(window, "zh-CN");
+        await settle(window);
+        await shot(window, `change-foot-bar-${foot}-zh-light-${width}`);
+        await setLanguage(window, "en");
+      }
+    } finally {
+      await app.close();
+    }
+  });
+}
