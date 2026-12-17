@@ -1,11 +1,9 @@
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge, Meeting } from "../src/core/api";
 import {
+  capture,
   createDataFolder,
   dismissChatSetup,
-  motionSettled,
   pointAndClick,
   recordMeeting,
   removeDataFolder,
@@ -17,17 +15,8 @@ import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
  * A press of Write notes that no AI can take never ends in silence (#4319): with “Keep everything
- * on this computer” on, the notice says so, with the way to change it. Set INCARNAMIND_SCREENSHOTS
- * to keep stills.
+ * on this computer” on, the notice says so, with the way to change it.
  */
-const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
-async function shot(window: Page, name: string): Promise<void> {
-  if (!SCREENSHOTS) return;
-  await mkdir(SCREENSHOTS, { recursive: true });
-  await motionSettled(window);
-  await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
-}
-
 const PAUSED = {
   en: "Your AI is paused: “Keep everything on this computer” is on.",
   "zh-CN": "你的 AI 已暂停：已开启“所有内容都留在这台电脑上”。",
@@ -76,7 +65,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("note-ask-no-ai")).toContainText(PAUSED[language]);
       await expect(window.getByTestId("meeting-agent-unavailable")).toHaveCount(0);
       expect(await window.getByTestId("mind-editor").innerText()).toBe(before);
-      await shot(window, `write-notes-local-mode-${language}-1440`);
+      await capture(window, `write-notes-local-mode-${language}-1440`);
     } finally {
       await app.close();
     }
