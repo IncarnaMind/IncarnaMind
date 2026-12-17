@@ -607,14 +607,18 @@ export interface XlsxResult {
   workbook: Workbook;
 }
 
+/** A workbook with a damaged sheet and no sheet that holds anything: a damaged file, not an empty one (#3963). */
+export const noSheetRead = (workbook: Workbook): boolean =>
+  (workbook.damagedSheets?.length ?? 0) > 0 &&
+  !workbook.sheets.some((sheet) => sheet.cells.length > 0 || sheet.formulas?.size);
+
 export async function extractXlsx(
   bytes: Uint8Array,
   readHidden = false,
   limits?: Limits,
 ): Promise<XlsxResult> {
   const workbook = await readWorkbook(bytes, limits, undefined, readHidden);
-  const read = workbook.sheets.some((sheet) => sheet.cells.length > 0 || sheet.formulas?.size);
-  if (!read && (workbook.damagedSheets?.length ?? 0) > 0)
+  if (noSheetRead(workbook))
     throw new ExtractionError("unreadable", "No sheet of the workbook could be read whole.");
   return { units: gridUnits(workbook.sheets, true, 1, workbook.facts), workbook };
 }
