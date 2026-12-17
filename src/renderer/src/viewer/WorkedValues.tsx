@@ -21,10 +21,10 @@ export interface SheetWorked {
  */
 export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWorked> | null {
   const [worked, setWorked] = useState<ReadonlyMap<string, SheetWorked> | null>(null);
-  const { id, kind, contentHash } = document;
+  const { id, kind, contentHash, status } = document;
   useEffect(() => {
     setWorked(null);
-    if (kind !== "xlsx") return;
+    if (kind !== "xlsx" || status === "queued" || status === "extracting") return;
     let current = true;
     core
       .readDocumentText(id)
@@ -35,7 +35,7 @@ export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWo
     return () => {
       current = false;
     };
-  }, [id, kind, contentHash]);
+  }, [id, kind, contentHash, status]);
   return worked;
 }
 
