@@ -23,7 +23,11 @@ const optionalNonNegInt = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
 
 export const isUsableFolderPath = (value: unknown): value is string =>
-  typeof value === "string" && value !== "" && !value.includes("\0") && isAbsolute(value);
+  typeof value === "string" &&
+  value !== "" &&
+  !value.includes("\0") &&
+  !value.split(/[\\/]/).includes("..") &&
+  isAbsolute(value);
 
 export function parseState(raw: string): {
   readonly map: Map<string, RecordedConversationDir>;

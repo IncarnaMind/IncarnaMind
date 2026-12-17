@@ -212,10 +212,11 @@ async function clearRootConversations(
     return errorCode(error) === "ENOENT" ? [] : [error];
   }
   return runBatchedAll(
-    entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink()),
+    entries.filter((entry) => entry.isDirectory() || entry.isSymbolicLink()),
     async (entry) => {
       const child = join(root, entry.name);
       if (attemptedFolders.has(child)) return;
+      if (entry.isSymbolicLink()) throw new UnverifiedConversationFolderError(child);
       const found = persisted.find((each) => each.entry.folder === child);
       if (found) {
         if (!(await canSafelyClearDir(child, root))) {
