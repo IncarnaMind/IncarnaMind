@@ -3,6 +3,7 @@ import { isCandidateMirroredDir } from "./conversationFilesIo";
 
 export interface RecordedConversationDir {
   readonly folder: string;
+  readonly realFolder?: string;
   readonly libraryDir: string;
   readonly fileCount: number;
   readonly totalBytes?: number;
@@ -69,6 +70,7 @@ export function parseState(raw: string): {
         const unsafeSkipCount = optionalNonNegInt(entry.unsafeSkipCount);
         map.set(key, {
           folder: entry.folder,
+          ...(isUsableFolderPath(entry.realFolder) && { realFolder: entry.realFolder }),
           libraryDir: entry.libraryDir,
           fileCount: Math.floor(entry.fileCount),
           ...(totalBytes !== undefined && { totalBytes }),
@@ -89,6 +91,7 @@ export function parseState(raw: string): {
 
 export const sameRecord = (a: RecordedConversationDir, b: RecordedConversationDir): boolean =>
   a.folder === b.folder &&
+  a.realFolder === b.realFolder &&
   a.libraryDir === b.libraryDir &&
   a.fileCount === b.fileCount &&
   a.totalBytes === b.totalBytes &&

@@ -99,6 +99,7 @@ export async function prepareSyncLibraryDir(params: {
       params.conversationKey,
       {
         folder: params.folder,
+        realFolder: params.realFolder,
         libraryDir,
         fileCount: readBudget,
         totalBytes: 0,
@@ -127,6 +128,7 @@ export async function prepareSyncLibraryDir(params: {
       params.conversationKey,
       {
         folder: params.folder,
+        realFolder: params.realFolder,
         libraryDir,
         fileCount: readBudget,
         totalBytes: recorded?.totalBytes ?? 0,

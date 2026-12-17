@@ -18,7 +18,7 @@ import { errorCode } from "./conversationFilesIo";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import type { ClearOneDeps } from "./conversationFilesStoreOptions";
 import { noticeFolderPath } from "./conversationFilesVerify";
-import { CONVERSATION_KEY } from "./conversationsFolder";
+import { CONVERSATION_KEY, conversationOfFolder } from "./conversationsFolder";
 
 export interface RootSweepDeps {
   readonly state: ConversationFilesState;
@@ -216,7 +216,10 @@ async function clearRootConversations(
     async (entry) => {
       const child = join(root, entry.name);
       if (attemptedFolders.has(child)) return;
-      if (entry.isSymbolicLink()) throw new UnverifiedConversationFolderError(child);
+      if (entry.isSymbolicLink()) {
+        if (conversationOfFolder(entry.name)) throw new UnverifiedConversationFolderError(child);
+        return;
+      }
       const found = persisted.find((each) => each.entry.folder === child);
       if (found) {
         if (!(await canSafelyClearDir(child, root))) {

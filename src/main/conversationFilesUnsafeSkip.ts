@@ -197,6 +197,7 @@ async function tryClearVerifiedUnsafeFolder(
   if (resolved.kind !== "dir") return keepVisible(resolved.kind);
   const { realTarget, isSymlink } = resolved;
   if (
+    (!isSymlink && realTarget !== resolve(recorded.realFolder ?? recorded.folder)) ||
     !(await isAllowedVerifiedTarget(recorded.folder, realTarget, root, dirReason, isSymlink)) ||
     !isCandidateMirroredDir(recorded.libraryDir) ||
     (await isOwnedByAnotherKey(deps, key, realTarget))
