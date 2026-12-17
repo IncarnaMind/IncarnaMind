@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { CITATION_NODE, DATABASE_FILE } from "../../src/core";
 import { isEditDistanceOne } from "../../src/core/agents/citations";
+import { createGivenHandles, givenNear } from "../../src/core/agents/handleRepair";
 import {
   findInlineQuoteTags,
   parseSentenceHandle,
@@ -2121,10 +2122,13 @@ describe("short Citation handles (#4065)", () => {
       expect(
         registry.resolveShort(pairingId, pNum, sNum, naiveBad, () => ({ text, contentHash })),
       ).toEqual({ status: "unknown" });
-      const naiveNear = registry
-        .nearShortSentenceRefs(pairingId, `${pNum}.${sNum}${naiveBad}`)
-        .filter((r) => r.index >= 1 && r.index <= spans.length)
-        .map((r) => shortSentenceTag(r.passageNumber, r.index, r.check));
+      const given = createGivenHandles();
+      given.add(entry);
+      const oneEditFrom = (typed: string) =>
+        givenNear(typed, given, 1)
+          .filter((near) => near.distance === 1)
+          .map((near) => near.cite);
+      const naiveNear = oneEditFrom(shortSentenceTag(pNum, sNum, naiveBad));
       if (naiveNear.length > 0) {
         siblingNearHits.push({
           goodCheck,
@@ -2144,11 +2148,7 @@ describe("short Citation handles (#4065)", () => {
       expect(
         registry.resolveShort(pairingId, pNum, sNum, farBad, () => ({ text, contentHash })),
       ).toEqual({ status: "unknown" });
-      expect(
-        registry
-          .nearShortSentenceRefs(pairingId, `${pNum}.${sNum}${farBad}`)
-          .filter((r) => r.index >= 1 && r.index <= spans.length),
-      ).toEqual([]);
+      expect(oneEditFrom(shortSentenceTag(pNum, sNum, farBad))).toEqual([]);
     }
 
     expect(seenGoodChecks.size).toBe(SHORT_CITE_BIGRAMS.length);
