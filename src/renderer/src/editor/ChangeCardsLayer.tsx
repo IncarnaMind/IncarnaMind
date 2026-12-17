@@ -7,7 +7,7 @@
  */
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { heldReasonOf } from "../appliedEdits";
 import { useTabPlace } from "../components/tabs/tabItems";
@@ -234,7 +234,7 @@ export function ChangeCardsLayer({
     );
   }, [editor]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const frameEl = layerRef.current?.parentElement ?? null;
     if (!beside || !hasAnyCards || cardsKey === "") {
       frameEl?.style.removeProperty("--change-cards-height");
@@ -246,7 +246,7 @@ export function ChangeCardsLayer({
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(measureMargin);
     };
-    later();
+    measureMargin();
     const observer = new ResizeObserver(later);
     for (const el of layerRef.current?.querySelectorAll("[data-change-card-slot]") ?? []) {
       observer.observe(el);
@@ -333,7 +333,9 @@ export function ChangeCardsLayer({
   };
 
   if (beside && hasAnyCards) {
-    const frameTop = layerRef.current?.parentElement?.getBoundingClientRect().top ?? 0;
+    // The layer isn't drawn yet the first time: measured from it, the card would move once it is (#4291).
+    const frame = layerRef.current?.parentElement ?? editor.view.dom.closest(".mind-editor-frame");
+    const frameTop = frame?.getBoundingClientRect().top ?? 0;
     const appliedAnchorPos = (() => {
       if (!appliedRecord) return 0;
       const firstId = appliedRecord.blockIds[0];
