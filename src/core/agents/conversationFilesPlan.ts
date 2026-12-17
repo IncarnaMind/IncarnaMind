@@ -48,6 +48,8 @@ export interface ConversationFileDocMeta {
   readonly contentHash: string;
   readonly contentKey: string;
   readonly size: number;
+  readonly notRead?: string;
+  readonly incomplete?: boolean;
 }
 
 export interface ConversationFileUnreadyMeta {
@@ -78,6 +80,8 @@ export type ConversationFileEntry =
       readonly size: number;
       readonly relPath: string;
       readonly fullRelPath: string;
+      readonly notRead?: string;
+      readonly incomplete?: boolean;
     }
   | {
       readonly kind: "note";
@@ -219,6 +223,7 @@ export function planConversationFiles(input: {
       ) ?? claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars, nextIn(dir));
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
+    const incomplete = doc.incomplete === true || Boolean(doc.notRead);
     const entry: DocEntry = {
       kind: "document",
       documentId: doc.id,
@@ -230,6 +235,8 @@ export function planConversationFiles(input: {
       size: doc.size,
       relPath,
       fullRelPath,
+      ...(doc.notRead !== undefined && { notRead: doc.notRead }),
+      ...(incomplete && { incomplete: true }),
       dir,
     };
     docEntries.push(entry);

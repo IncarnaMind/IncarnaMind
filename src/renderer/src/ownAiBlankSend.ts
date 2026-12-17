@@ -1,4 +1,5 @@
 import type { NoteTurnEvent } from "../../core/api";
+import { useNoteConversations } from "./noteConversations";
 
 export interface StartingBlank {
   readonly pairingId: string;
@@ -18,12 +19,13 @@ export function createBlankSendTracker() {
     start(
       pairingId: string,
       mindId: string,
-      knownConversationIds: ReadonlySet<string>,
+      askedConversationIds: readonly string[],
     ): StartingBlank {
+      const listed = useNoteConversations.getState().list.map((each) => each.id);
       const entry: StartingBlank = {
         pairingId,
         mindId,
-        knownConversationIds,
+        knownConversationIds: new Set([...askedConversationIds, ...listed]),
         adoptedConversationId: null,
       };
       inFlight.add(entry);

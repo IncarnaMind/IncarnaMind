@@ -68,7 +68,7 @@ import {
 import { useNotices } from "./notices";
 import { createBlankSendTracker } from "./ownAiBlankSend";
 import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
-import { markStoppingAsks, shouldKeepStopping } from "./ownAiStopState";
+import * as stopState from "./ownAiStopState";
 import {
   applyDiscardedTurn,
   applyTurnChanges,
@@ -702,6 +702,8 @@ function heard(event: NoteTurnEvent): void {
     was?.turnId === event.turnId
       ? was.asked
       : (sentHere.get(event.turnId) ?? { words: "", quote: "", selection: null });
+  const adopted = blankSends.adopt(event, clientId);
+  const startedBy = adopted ? useNoteAsks.getState().pendingByPairing[event.pairingId] : undefined;
   const nextAsk: NoteAsk = {
     conversationId: event.conversationId,
     mindId: event.mindId,
@@ -730,13 +732,14 @@ function heard(event: NoteTurnEvent): void {
     ...(event.endedAtAsk && { endedAtAsk: true }),
     held: event.held,
     ...(event.reading !== undefined && { reading: event.reading }),
-    ...(shouldKeepStopping(was, event) && { stopping: true as const }),
+    ...(stopState.shouldKeepStopping(was, event, startedBy) && { stopping: true as const }),
     asked: keptAsked,
   };
   putConversation(event.conversationId, nextAsk);
-  if (blankSends.adopt(event, clientId)) {
+  if (adopted) {
     selectConversation(event.pairingId, event.conversationId);
-    if (useNoteAsks.getState().pendingByPairing[event.pairingId]?.turnId === null) {
+    if (nextAsk.stopping) void core.stopInNote(event.conversationId);
+    if (startedBy?.turnId === null && startedBy.mindId === event.mindId) {
       putPending(event.pairingId, null);
     }
   }
@@ -897,15 +900,12 @@ export async function askInNote(
     if (typeof targetConversationId === "string") putConversation(targetConversationId, sending);
     else putPending(pendingKey, sending);
   }
-  const knownIds =
-    targetConversationId === null && !opts.intoRunning && pairingId !== undefined
-      ? new Set([
-          ...Object.keys(useNoteAsks.getState().byConversation),
-          ...useNoteConversations.getState().list.map((each) => each.id),
-        ])
-      : null;
   const startingBlank =
-    knownIds && pairingId !== undefined ? blankSends.start(pairingId, mindId, knownIds) : null;
+    targetConversationId === null && !opts.intoRunning && pairingId !== undefined
+      ? blankSends.start(pairingId, mindId, Object.keys(useNoteAsks.getState().byConversation))
+      : null;
+  const waiting = () =>
+    stopState.waitingFor(useNoteAsks.getState().pendingByPairing[pendingKey], sending);
   const unsent = (clearWorking = false) => {
     if (!sending) return;
     if (typeof targetConversationId === "string") {
@@ -916,13 +916,7 @@ export async function askInNote(
         putConversation(targetConversationId, null);
       }
     } else {
-      const curPending = useNoteAsks.getState().pendingByPairing[pendingKey];
-      if (
-        curPending === sending ||
-        (curPending?.turnId === null && curPending.startedAt === sending.startedAt)
-      ) {
-        putPending(pendingKey, before ?? null);
-      }
+      if (waiting()) putPending(pendingKey, before ?? null);
       if (clearWorking && startingBlank?.adoptedConversationId) {
         const adoptedId = startingBlank.adoptedConversationId;
         if (useNoteAsks.getState().byConversation[adoptedId]?.state === "working") {
@@ -991,6 +985,7 @@ export async function askInNote(
       ? start.conversationId
       : (start.conversationId ??
         (typeof targetConversationId === "string" ? targetConversationId : null));
+  const pendingStopping = start.kind === "started" && waiting()?.stopping === true;
   const base: NoteAsk = {
     conversationId,
     mindId,
@@ -1016,6 +1011,7 @@ export async function askInNote(
     mode: null,
     queued: [],
     held: [],
+    ...(pendingStopping && { stopping: true as const }),
     asked: recordedAsked,
   };
   const keepGoingRunning =
@@ -1036,11 +1032,17 @@ export async function askInNote(
       if (sending && current === sending) putConversation(conversationId, null);
     } else if (current?.turnId !== base.turnId || base.turnId === null) {
       putConversation(conversationId, base);
+      if (pendingStopping) void core.stopInNote(conversationId);
     } else {
-      putConversation(conversationId, { ...current, asked: recordedAsked });
+      const stopping = pendingStopping && current.state === "working";
+      putConversation(conversationId, {
+        ...current,
+        ...(stopping && { stopping }),
+        asked: recordedAsked,
+      });
+      if (stopping) void core.stopInNote(conversationId);
     }
-    if (useNoteAsks.getState().pendingByPairing[pendingKey]?.turnId === null)
-      putPending(pendingKey, null);
+    if (waiting()) putPending(pendingKey, null);
   } else putPending(pendingKey, base);
   if (start.kind === "problem") {
     if (conversationId !== null) selectConversation(start.pairing.id, conversationId);
@@ -1127,9 +1129,9 @@ function sendingAsk(
   };
 }
 
-export const stopInNote = (conversationIdOrMindId: string): Promise<void> => {
-  useNoteAsks.setState((state) => markStoppingAsks(state, conversationIdOrMindId));
-  return core.stopInNote(conversationIdOrMindId);
+export const stopInNote = (key: string, target?: stopState.StoppingTarget): Promise<void> => {
+  useNoteAsks.setState((state) => stopState.markStoppingAsks(state, key, target));
+  return core.stopInNote(key);
 };
 
 /** The held messages whose editor is open in this window, which ⌘↵ in the input leaves alone. */
