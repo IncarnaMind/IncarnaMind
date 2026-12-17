@@ -834,6 +834,51 @@ describe("Downloading the speech models", () => {
     model.close();
   });
 
+  test("retry while the live model is downloading shares each live file's transfer", async () => {
+    const dataDir = await createTempDataFolder();
+    const served = await servers();
+    const live = await startModelServer({ "encoder.onnx": 600, "tokens.txt": 100 });
+    const before = createTranscriptionModel({
+      dataDir,
+      transcriber: loadingTranscriber().transcriber,
+      source: { model: served.model.source, vad: served.vad.source },
+      speed: () => ({}),
+      emitStatus: () => {},
+      log: recordingLog().log,
+    });
+    before.ensure();
+    await vi.waitFor(() => expect(before.status().state).toBe("ready"));
+    before.close();
+
+    live.behave("encoder.onnx", { held: true });
+    const { transcriber } = loadingTranscriber();
+    transcriber.load = async () => {
+      throw new Error("load failed");
+    };
+    const model = createTranscriptionModel({
+      dataDir,
+      transcriber,
+      source: { model: served.model.source, vad: served.vad.source, live: live.source },
+      speed: () => ({}),
+      emitStatus: () => {},
+      log: recordingLog().log,
+    });
+    model.ensure();
+    await vi.waitFor(() => expect(live.requests).toHaveLength(1));
+    expect(await model.load()).toBe(false);
+    expect(model.status().error?.kind).toBe("load");
+    model.retry();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    try {
+      expect(live.requests).toHaveLength(1);
+    } finally {
+      live.release();
+    }
+    await vi.waitFor(() => expect(model.status().state).toBe("ready"));
+    expect(live.requests.map((request) => request.path)).toEqual(["encoder.onnx", "tokens.txt"]);
+    model.close();
+  });
+
   test("on a first download, a streaming model that can't be downloaded doesn't hold up the speech model", async () => {
     const dataDir = await createTempDataFolder();
     const served = await servers();

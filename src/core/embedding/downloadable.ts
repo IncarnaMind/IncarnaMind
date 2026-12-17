@@ -31,6 +31,8 @@ export interface DownloadableModel {
    * "failed", unless the runner was closed on purpose while it loaded).
    */
   load(): Promise<boolean>;
+  /** Fetches one part separately, sharing an in-progress transfer. */
+  fetchPart(index: number): Promise<void>;
   /** Stops a download (keeping what it got). The runner is the caller's to close. */
   close(): void;
 }
@@ -43,6 +45,11 @@ export interface DownloadableModelOptions<Files> {
   /** What the runner loads, from the model's folder (an absolute path). */
   runnerFiles(directory: string): Files;
   source: EmbeddingModelSource;
+  parts?: {
+    directory: string;
+    source: EmbeddingModelSource;
+    onFailure?: (error: unknown) => void;
+  }[];
   /** Where else its files may come from (#1578). */
   sources?: ModelSources;
   dataDir: string;
@@ -58,11 +65,14 @@ export function createDownloadableModel<Files>(
   const { source, emitStatus } = options;
   const reportError = options.reportError ?? ((error) => console.error(error));
   const directory = join(options.dataDir, "models", options.folder);
-  const totalBytes = source.files.reduce((sum, file) => sum + file.size, 0);
+  const parts = options.parts ?? [{ directory, source }];
+  const totalBytes = parts
+    .flatMap((part) => part.source.files)
+    .reduce((sum, file) => sum + file.size, 0);
   const host = new URL(source.baseUrl).host;
-  const files = options.runnerFiles(directory);
-
-  const ready = isModelDownloaded(directory, source.files);
+  const ready = parts.every(
+    (part) => part.onFailure || isModelDownloaded(part.directory, part.source.files),
+  );
   let status: EmbeddingModelStatus = {
     name: options.name,
     host,
@@ -75,6 +85,35 @@ export function createDownloadableModel<Files>(
   const lifetime = new AbortController();
   let downloading = false;
   let loading: Promise<boolean> | undefined;
+  const transfers = new Map<
+    string,
+    { promise: Promise<void>; progress: Set<(bytes: number) => void>; bytes: number }
+  >();
+
+  function fetchPart(
+    part: (typeof parts)[number],
+    onProgress: (bytes: number) => void,
+  ): Promise<void> {
+    const existing = transfers.get(part.directory);
+    if (existing) {
+      existing.progress.add(onProgress);
+      if (existing.bytes) onProgress(existing.bytes);
+      return existing.promise;
+    }
+    const entry = { promise: Promise.resolve(), progress: new Set([onProgress]), bytes: 0 };
+    entry.promise = downloadModel({
+      directory: part.directory,
+      source: part.source,
+      ...(options.sources && { sources: options.sources }),
+      signal: lifetime.signal,
+      onProgress(bytes) {
+        entry.bytes = bytes;
+        for (const listener of entry.progress) listener(bytes);
+      },
+    }).finally(() => transfers.delete(part.directory));
+    transfers.set(part.directory, entry);
+    return entry.promise;
+  }
 
   const update = (patch: Partial<EmbeddingModelStatus>) => {
     status = { ...status, ...patch };
@@ -88,16 +127,22 @@ export function createDownloadableModel<Files>(
     downloading = true;
     update({ state: "downloading", error: null, downloadedBytes: 0 });
     const report = progressReporter(() => update({}));
-    void downloadModel({
-      directory,
-      source,
-      ...(options.sources && { sources: options.sources }),
-      signal: lifetime.signal,
-      onProgress(downloadedBytes) {
-        status = { ...status, downloadedBytes };
-        report();
-      },
-    }).then(
+    const download = async () => {
+      let base = 0;
+      for (const part of parts) {
+        try {
+          await fetchPart(part, (downloadedBytes) => {
+            status = { ...status, downloadedBytes: base + downloadedBytes };
+            report();
+          });
+        } catch (error) {
+          if (!part.onFailure || lifetime.signal.aborted) throw error;
+          part.onFailure(error);
+        }
+        base += part.source.files.reduce((sum, file) => sum + file.size, 0);
+      }
+    };
+    void download().then(
       () => {
         downloading = false;
         if (lifetime.signal.aborted) return;
@@ -130,7 +175,7 @@ export function createDownloadableModel<Files>(
 
   async function loadOnce(): Promise<boolean> {
     try {
-      await options.loadRunner(files);
+      await options.loadRunner(options.runnerFiles(directory));
       return true;
     } catch (error) {
       if (error instanceof ChannelClosedError) return false;
@@ -159,6 +204,12 @@ export function createDownloadableModel<Files>(
         loading = undefined;
       });
       return loading;
+    },
+    fetchPart(index) {
+      const part = parts[index];
+      if (!part) return Promise.reject(new Error("Model part does not exist."));
+      if (isModelDownloaded(part.directory, part.source.files)) return Promise.resolve();
+      return fetchPart(part, () => {});
     },
     close() {
       lifetime.abort();
