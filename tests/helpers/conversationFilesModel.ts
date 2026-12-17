@@ -5,7 +5,7 @@
  * from a seeded generator; the expected set is worked out from the core's public reads.
  */
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { formatByteSize } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, NOT_IN_A_FOLDER_ID, type SearchScope } from "../../src/core/api";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -1674,7 +1674,7 @@ async function takenAwayIn(state: State, conv: ConvM, expected: Expected): Promi
   const theirs = new Set(
     state.foreign
       .filter((each) => each.conv === conv.id)
-      .map((each) => relative(folder, each.path)),
+      .map((each) => relative(folder, each.path).split(sep).join("/")),
   );
   // A folder named as ours that holds only the person's files is theirs now.
   const onlyTheirs = (name: string) =>
