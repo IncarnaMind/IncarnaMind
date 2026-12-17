@@ -94,6 +94,7 @@ import {
   TranslatableError,
 } from "../errors";
 import { LANGUAGE_NAMES } from "../language";
+import type { NoteTouch } from "../noteTouches";
 import {
   checkRunFields,
   conversationRequestOutcome,
@@ -5804,6 +5805,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       if (found) options.changed?.();
+    },
+
+    /** Clears the streamed drafts on a Note that its latest change leaves unable to land (#4392). */
+    noteChanged(mindId: string, touch: NoteTouch): void {
+      try {
+        drafts.noteChanged(mindId, touch);
+      } catch (error) {
+        // The User's edit is in already; a draft not checked against it stays until its writing ends.
+        console.error(`Note ${mindId}: checking its streamed drafts after an edit failed`, error);
+      }
     },
 
     /** Every active streamed Note draft right now, for a window or Note opened mid-write (#4046). */

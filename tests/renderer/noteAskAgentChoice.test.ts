@@ -362,7 +362,7 @@ afterEach(async () => {
 });
 
 describe("NoteAskInput AI program control and persisted models (#4442)", () => {
-  // protects=zero programs shows no AI label; one program shows plain text alone when never run, shows saved model/mode immediately after restart, and keeps both visible in en and zh-CN (#4442); fails_when=plain text renders as a button, never-run program shows model/mode, or restart hides saved model/mode
+  // protects=zero programs shows no AI label; one program shows plain text alone when never run, shows the saved model and a mode picker on Your setting immediately after restart, and keeps both visible in en and zh-CN (#4442, #4392); fails_when=plain text renders as a button, never-run program shows model/mode, restart hides the saved model or the mode picker, or shows the saved mode as if it were live
   it("renders zero and one connected program across never-run, live, restart, and en/zh-CN", async () => {
     const env = await createEnv();
     const first = await env.startHost();
@@ -429,7 +429,8 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
 
     first.core.close();
 
-    // Restart: before any request runs, AI plain text, saved model (Haiku 5.5), and saved mode show.
+    // Restart: before any request runs, AI plain text and saved model (Haiku 5.5) show; the mode says
+    // Your setting, as the saved one may be out of date (#4392).
     const second = await env.startHost();
     await second.preloadAgentsToAsk(note.id);
     if (!container) throw new Error("Missing container after restart");
@@ -445,8 +446,25 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
       "Haiku 5.5",
     );
     expect(container.querySelector('[data-testid="note-ask-mode-choice"]')?.textContent).toBe(
-      "Asks first",
+      "Your setting",
     );
+    await act(async () => {
+      second.openMenu("note-ask-modes");
+    });
+    await flush(2);
+    const ticked = [
+      ...container.querySelectorAll('[data-testid="note-ask-modes"] [role="menuitemradio"]'),
+    ].filter((row) => row.getAttribute("aria-checked") === "true");
+    expect(ticked.map((row) => row.getAttribute("data-testid"))).toEqual(["note-ask-mode-yours"]);
+    await act(async () => {
+      (ticked[0] as HTMLElement).click();
+    });
+    await flush();
+    expect(await second.core.noteModels(note.id, null)).toMatchObject({
+      mode: null,
+      chosen: false,
+      yours: true,
+    });
 
     // Simplified Chinese strings.
     const zhSettings = { ...(await second.core.getSettings()), language: "zh-CN" as const };
@@ -458,7 +476,7 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
       container.querySelector('[data-testid="note-ask-agent-only"]')?.getAttribute("title"),
     ).toBe("这篇笔记的对话所用的 AI：Claude Code");
     expect(container.querySelector('[data-testid="note-ask-mode-choice"]')?.textContent).toBe(
-      "先询问",
+      "你的设置",
     );
   });
 

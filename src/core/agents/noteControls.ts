@@ -97,6 +97,7 @@ export function createNoteControls(deps: NoteControlsDeps) {
       ran: string | null;
       mode: string | null;
       chosen: boolean;
+      yours?: boolean;
       refused: string | null;
       offeredModes?: readonly NoteMode[];
     }> {
@@ -161,18 +162,23 @@ export function createNoteControls(deps: NoteControlsDeps) {
       const modeMeta =
         offeredModes && offeredModes.length < NOTE_MODES.length ? { offeredModes } : {};
       const clientMeta = client !== "claude-code" ? { client } : {};
+      // A mode saved in an earlier start may be out of date: until a request names one in this
+      // start, the picker says Your setting rather than show it as live (#4392).
+      const yoursFor = (shown: string | undefined) =>
+        picks && shown === undefined && savedOwnMode !== undefined ? { yours: true } : {};
       if (conversationId === null) {
         const chosen = picks ? deps.pendingModes.get(mindId)?.get(pairing.id) : undefined;
-        const own = deps.lastOwnMode.get(pairing.id) ?? savedOwnMode;
+        const shown = chosen ?? deps.lastOwnMode.get(pairing.id);
         return {
           pairingId: pairing.id,
           ...clientMeta,
           models,
           chosenModel,
           ran,
-          mode: picks ? (chosen ?? own ?? null) : null,
+          mode: picks ? (shown ?? null) : null,
           chosen: picks && chosen !== undefined,
           refused: null,
+          ...yoursFor(shown),
           ...modeMeta,
         };
       }
@@ -195,20 +201,21 @@ export function createNoteControls(deps: NoteControlsDeps) {
             ? deps.pendingModes.get(mindId)?.get(pairing.id)
             : undefined
         : undefined;
-      const own =
+      const shown =
+        chosen ??
         (targetId ? deps.runningModeOf(targetId) : undefined) ??
         deps.lastOwnMode.get(pairing.id) ??
-        (targetId ? deps.ownModes.get(targetId) : undefined) ??
-        savedOwnMode;
+        (targetId ? deps.ownModes.get(targetId) : undefined);
       return {
         pairingId: pairing.id,
         ...clientMeta,
         models,
         chosenModel,
         ran,
-        mode: picks ? (chosen ?? own ?? null) : null,
+        mode: picks ? (shown ?? null) : null,
         chosen: picks && chosen !== undefined,
         refused: picks ? ((targetId && deps.refusedModes.get(targetId)) ?? null) : null,
+        ...yoursFor(shown),
         ...modeMeta,
       };
     },
