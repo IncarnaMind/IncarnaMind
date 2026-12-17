@@ -18,6 +18,7 @@
 import { createHash } from "node:crypto";
 import { strayKeyCharacter } from "../../../shared/apiKey";
 import { isDeepgramHost } from "../../../shared/deepgram";
+import { isLoopbackHost } from "../../../shared/loopback";
 import type { CloudStream, Logger } from "../../adapters";
 import type {
   CloudTranscriptionRoute,
@@ -42,7 +43,6 @@ import {
   type WordsCost,
 } from "../../providers/catalog/transcription";
 import type { Localized } from "../../providers/catalog/types";
-import { isLoopbackHost } from "../../providers/service";
 import type { Secrets } from "../../secrets";
 import { createSendGate } from "../../sendGate";
 import type { SettingsStore } from "../../settings";

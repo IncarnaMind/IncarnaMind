@@ -108,6 +108,7 @@ export const messages = {
     "没有运行密钥环，密钥会以明文保存。请启动 GNOME Keyring 或 KWallet，然后重启 IncarnaMind。",
 
   "providers.secrets.plainText.title": "没有正在运行的密钥环",
+  "providers.secrets.readFailed": "无法检查密钥存储",
   "providers.secrets.unavailable":
     "此系统无法加密 API 密钥，无法保存。可使用 Ollama 或无需密钥的服务器。",
   "providers.sends.chat":
