@@ -182,13 +182,11 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (step.tool === "read_passages" && step.readBatch) {
     return noteReadText(step.readBatch, going ? "doing" : "did", t);
   }
-  if (!going && step.tool === "run_analysis" && step.stillStarting) {
-    return t("noteColumn.analysis.stillStarting");
+  if (!going) {
+    if (step.stillStarting) return t("noteColumn.analysis.stillStarting");
+    if (step.pythonBusy) return t("noteColumn.analysis.busy");
+    return doneCallText(step.tool, step.summary, t);
   }
-  if (!going && step.tool === "run_analysis" && step.pythonBusy) {
-    return t("noteColumn.analysis.busy");
-  }
-  if (!going) return doneCallText(step.tool, step.summary, t);
   if (step.tool === "run_analysis" && step.startingPython) return t("noteAsk.doing.startingPython");
   const started = step.summary === "" ? AGENT_STARTED[step.tool] : undefined;
   if (started) return t(started);
