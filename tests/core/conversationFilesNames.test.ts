@@ -16,7 +16,6 @@ import { describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { CONVERSATION_INDEX_FILE } from "../../src/core/agents/conversationFilesFormat";
-import { foldFileKey } from "../../src/core/agents/conversationFilesPaths";
 import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -30,6 +29,7 @@ import { note, readMind, writeMind } from "../helpers/minds";
 const MAX_FILE_PATH = 259;
 const MAX_DIR_PATH = 247;
 const MAX_NAME = 255;
+const fold = (value: string) => value.normalize("NFC").toLowerCase().toUpperCase().toLowerCase();
 /** Device names Windows opens instead of a file, also before an extension or trailing spaces. */
 const WINDOWS_DEVICE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$/i;
 /** A conversations folder as long as a Windows profile's: C:\Users\<20 characters>\AppData\Roaming\IncarnaMind Own AI conversations. */
@@ -294,7 +294,7 @@ describe("conversation copies' file names on this operating system (#4392)", () 
       problems.push(...nameProblems(String(each.n), each.fullPath, each.rel));
       expect((await stat(each.fullPath)).isFile()).toBe(true);
     }
-    const paths = found.map((each) => foldFileKey(each.rel));
+    const paths = found.map((each) => fold(each.rel));
     expect(new Set(paths).size, "two titles share one file").toBe(paths.length);
 
     expect(report?.unconfirmed ?? [], "quotes not confirmed").toEqual([]);
@@ -369,7 +369,7 @@ describe("conversation copies' file names on this operating system (#4392)", () 
 
     expect(seen.listings.length, "the index was not split").toBeGreaterThan(0);
     expect(problems).toEqual([]);
-    const folded = seen.indexCopies.map(foldFileKey);
+    const folded = seen.indexCopies.map(fold);
     expect(new Set(folded).size, "two index titles share one file").toBe(indexTitled.length);
     for (const rel of folded) expect(rel.endsWith("/index.txt"), rel).toBe(false);
   }, 120_000);
