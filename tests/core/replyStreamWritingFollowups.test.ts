@@ -12,9 +12,11 @@
  */
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import { createReplyWritingController } from "../../src/core/agents/replyWriting";
+import { createStreamedDrafts } from "../../src/core/agents/streamedDrafts";
 import {
   ALL_SHARED_ID,
   CONTENT_SCHEMA_VERSION,
@@ -776,5 +778,108 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     expect(takeEnd2.state).toBe("landed");
     expect(takeEnd2.reply).toBe("Direct second answer.");
     expect(takeEnd2.applied).toEqual([]);
+  });
+
+  // protects=when an arriving start_writing is cleared without Stop (drain time limit, lost access, or unshared), its unlanded words are never recorded as a landed writing segment that strips text out of a finished reply (#4392, #4501); fails_when=clearActive writes unlanded chunks into entry.segment.text without Stop so stripWrittenSegments removes matching words from the finished reply
+  it("keeps a finished reply whole when an arriving writing is cleared without Stop (time limit, lost access, unshared)", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const reason of ["timeout", "lost-access", "unshared"] as const) {
+        const drafts = createStreamedDrafts(() => undefined);
+        let stopped = false;
+        let lost = false;
+        let unshared = false;
+        const controller = createReplyWritingController({
+          enabled: true,
+          conversationId: `conv-${reason}`,
+          drafts,
+          resolveTarget: () => ({
+            emptyNote: true,
+            hasSelection: false,
+            resolveAnchor: () => ({ kind: "top" }),
+            modeFor: () => "apply",
+          }),
+          isStopped: () => stopped,
+          unshared: () => unshared,
+          isLost: () => lost,
+          hasLanded: () => false,
+          keepsDoing: () => false,
+          hasActiveOwn: () => false,
+          tellWorking: () => undefined,
+          t: (key) => key,
+          onLandError: () => undefined,
+        });
+
+        const turn = {
+          mindId: "mind-1",
+          written: "",
+          steps: [],
+          activeCalls: [],
+          doing: null,
+          readOnly: false,
+          keptYours: false,
+          newerVersion: false,
+        };
+        const hears = controller.hearsFor(() => turn);
+
+        // 1. Start a first writing whose landing hangs so we can exercise timeout/cancel while a
+        //    second writing's text is still arriving.
+        let finishHangingLand!: () => void;
+        hears.beginReplyWriting?.({
+          callId: "w-1",
+          mindId: "mind-1",
+          paragraph: "¶0+",
+          version: "v1",
+          inputVersion: "v1",
+          land: () =>
+            new Promise((resolve) => {
+              finishHangingLand = () => resolve({ kind: "refused", message: "timed out" });
+            }),
+        });
+        controller.onSaid(turn, "First hung text.");
+        // Starting a second writing flushes the first into allInFlight, then begins streaming text.
+        controller.onToolProgress(turn, { kind: "tool", name: "start_writing", id: "t-2" });
+        hears.beginReplyWriting?.({
+          callId: "w-2",
+          mindId: "mind-1",
+          paragraph: "¶0+",
+          version: "v1",
+          inputVersion: "v1",
+          land: async () => ({ kind: "landed", version: "v2", settled: "s2" }),
+        });
+        const arriving = "Arriving words never landed in the Note.";
+        controller.onSaid(turn, arriving);
+
+        if (reason === "timeout") {
+          const drain = controller.drainPending(new Set());
+          await vi.advanceTimersByTimeAsync(15_000);
+          await drain;
+        } else {
+          stopped = true;
+          lost = true;
+          if (reason === "unshared") unshared = true;
+          const cancelling = controller.cancelInFlight();
+          finishHangingLand();
+          await vi.advanceTimersByTimeAsync(500);
+          await cancelling;
+        }
+        finishHangingLand();
+
+        const fullReply = `Opening summary.\n\n${arriving}\n\nClosing line.`;
+        const finalized = controller.finalizeTurn(
+          turn,
+          { kind: "finished", reply: fullReply },
+          () => ({
+            state: "landed",
+            problem: null,
+          }),
+        );
+        expect(finalized.reply, reason).toContain(arriving);
+        expect(finalized.reply, reason).toContain("Opening summary.");
+        expect(finalized.reply, reason).toContain("Closing line.");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

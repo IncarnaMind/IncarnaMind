@@ -3830,4 +3830,194 @@ rl.on("line", (line) => {
       drafts.some((e) => e.kind === "landing" && e.draftId.endsWith(":norecord-chained-late")),
     ).toBe(true);
   });
+
+  // protects=on an empty titled Note, ¶end+ and bare ¶+ anchor after the title heading (above the trailing empty line) where landing places them so text never jumps up when writing ends (#4392, #4505); fails_when=¶end+ or bare ¶+ anchors at kind:"end" below the empty line
+  it("anchors ¶end+ and bare ¶+ after the title heading on an empty titled Note where they land", async () => {
+    const endMid = gate();
+    const endRelease = gate();
+    const bareMid = gate();
+    const bareRelease = gate();
+    const run = scriptedRunner(async (agent, request) => {
+      const targetMindId = mindIdOf(request);
+      const isBare = request.prompt.includes("bare add");
+      const paragraph = isBare ? "¶+" : "¶end+";
+      const callId = isBare ? "titled-bare-end" : "titled-explicit-end";
+      const mid = isBare ? bareMid : endMid;
+      const release = isBare ? bareRelease : endRelease;
+      request.progress?.({
+        kind: "draft",
+        callId,
+        mindId: targetMindId,
+        changes: [{ index: 0, paragraph, textDelta: "First body line." }],
+      });
+      mid.reached();
+      await release.shut;
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetMindId,
+          changes: [{ paragraph, text: "First body line." }],
+        },
+        _meta: { "claudecode/toolUseId": callId },
+      });
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, harbourId, drafts, ended } = await setupEnv(run);
+
+    const endMind = await core.createMind({ folderId: harbourId, title: "Q4 Plan" });
+    const endClient = await connectToMind(core, endMind.id);
+    await writeMind(endClient, [
+      {
+        type: "heading",
+        attrs: { id: "titled-end-heading", level: 1 },
+        content: [{ type: "text", text: "Q4 Plan" }],
+      },
+      note(""),
+    ]);
+    onTestFinished(() => endClient.doc.destroy());
+
+    await core.askInNote({ mindId: endMind.id, words: "explicit end add" });
+    await endMid.at;
+    const endSnaps = await core.noteDrafts();
+    expect(endSnaps).toHaveLength(1);
+    expect(endSnaps[0]?.parts[0]?.anchor).toEqual({
+      kind: "after",
+      blockId: "titled-end-heading",
+    });
+    endRelease.open();
+    await ended(1);
+    expect(drafts.some((e) => e.kind === "landing" && e.mindId === endMind.id)).toBe(true);
+    // Verify landing actually placed the new paragraph right after the heading (above the empty line).
+    const landedEnd = readMind(endClient);
+    expect(landedEnd.child(0).textContent).toBe("Q4 Plan");
+    expect(landedEnd.child(1).textContent).toBe("First body line.");
+
+    const bareMind = await core.createMind({ folderId: harbourId, title: "Q4 Notes" });
+    const bareClient = await connectToMind(core, bareMind.id);
+    await writeMind(bareClient, [
+      {
+        type: "heading",
+        attrs: { id: "titled-bare-heading", level: 1 },
+        content: [{ type: "text", text: "Q4 Notes" }],
+      },
+      note(""),
+    ]);
+    onTestFinished(() => bareClient.doc.destroy());
+
+    await core.askInNote({ mindId: bareMind.id, words: "bare add" });
+    await bareMid.at;
+    const bareSnaps = await core.noteDrafts();
+    expect(bareSnaps).toHaveLength(1);
+    expect(bareSnaps[0]?.parts[0]?.anchor).toEqual({
+      kind: "after",
+      blockId: "titled-bare-heading",
+    });
+    bareRelease.open();
+    await ended(2);
+    const landedBare = readMind(bareClient);
+    expect(landedBare.child(0).textContent).toBe("Q4 Notes");
+    expect(landedBare.child(1).textContent).toBe("First body line.");
+  });
+
+  // protects=when the User edits a Note while a streamed draft is on screen in a way that will make the writing be refused (stale version or non-empty first write), the draft clears immediately at the User's edit rather than staying until landing fails, while editing an unrelated Note leaves the draft intact (#4392, #4505); fails_when=the invalidated draft stays active in core.noteDrafts() after the User's edit or resurrects on later deltas
+  it("clears an active draft immediately when the User edits the Note in a way that invalidates it", async () => {
+    const versionedMid = gate();
+    const versionedAfterEdit = gate();
+    const versionedRelease = gate();
+    const emptyMid = gate();
+    const emptyAfterEdit = gate();
+    const emptyRelease = gate();
+    const run = scriptedRunner(async (agent, request) => {
+      const targetMindId = mindIdOf(request);
+      if (request.prompt.includes("versionless edit race")) {
+        request.progress?.({
+          kind: "draft",
+          callId: "empty-edit-race",
+          mindId: targetMindId,
+          changes: [{ index: 0, paragraph: "¶0+", textDelta: "Draft into empty note." }],
+        });
+        emptyMid.reached();
+        await emptyAfterEdit.shut;
+        request.progress?.({
+          kind: "draft",
+          callId: "empty-edit-race",
+          mindId: targetMindId,
+          changes: [{ index: 0, textDelta: " More words after edit." }],
+        });
+        await emptyRelease.shut;
+        return { kind: "finished", reply: "Done." };
+      }
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetMindId, named: true } }),
+      );
+      request.progress?.({
+        kind: "draft",
+        callId: "versioned-edit-race",
+        mindId: targetMindId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Rewritten opening." }],
+      });
+      versionedMid.reached();
+      await versionedAfterEdit.shut;
+      request.progress?.({
+        kind: "draft",
+        callId: "versioned-edit-race",
+        mindId: targetMindId,
+        version: read.version,
+        changes: [{ index: 0, textDelta: " Extra words after user edit." }],
+      });
+      await versionedRelease.shut;
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, harbourId, mindId, mindClient, drafts, ended } = await setupEnv(run);
+    const otherMind = await core.createMind({ folderId: harbourId, title: "Unrelated note" });
+    const otherClient = await connectToMind(core, otherMind.id);
+    await writeMind(otherClient, [note("Other text.")]);
+    onTestFinished(() => otherClient.doc.destroy());
+
+    // 1. Versioned draft: editing an unrelated Note keeps it; editing this Note clears it immediately.
+    await core.askInNote({ mindId, words: "rewrite paragraph 1" });
+    await versionedMid.at;
+    expect(await core.noteDrafts()).toHaveLength(1);
+
+    await writeMind(otherClient, [note("Other text edited.")]);
+    expect(await core.noteDrafts()).toHaveLength(1);
+
+    await writeMind(mindClient, [note("User edited opening paragraph.")]);
+    expect(await core.noteDrafts()).toEqual([]);
+    expect(
+      drafts.some((e) => e.kind === "clear" && e.draftId.endsWith(":versioned-edit-race")),
+    ).toBe(true);
+
+    // Later delta for the invalidated call must not resurrect the cleared draft.
+    versionedAfterEdit.open();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await core.noteDrafts()).toEqual([]);
+    versionedRelease.open();
+    await ended(1);
+
+    // 2. Versionless empty-Note draft: typing into the empty Note clears the draft immediately.
+    const emptyMind = await core.createMind({ folderId: harbourId });
+    const emptyClient = await connectToMind(core, emptyMind.id);
+    await writeMind(emptyClient, [note("")]);
+    onTestFinished(() => emptyClient.doc.destroy());
+
+    await core.askInNote({ mindId: emptyMind.id, words: "versionless edit race" });
+    await emptyMid.at;
+    expect(await core.noteDrafts()).toHaveLength(1);
+
+    await writeMind(emptyClient, [note("User started writing first.")]);
+    expect(await core.noteDrafts()).toEqual([]);
+    expect(
+      drafts.some((e) => e.kind === "clear" && e.draftId.endsWith(":empty-edit-race")),
+    ).toBe(true);
+
+    emptyAfterEdit.open();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await core.noteDrafts()).toEqual([]);
+    emptyRelease.open();
+    await ended(2);
+  });
 });
