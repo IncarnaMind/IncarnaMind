@@ -124,6 +124,8 @@ describe("conversation files laid out as the User types (#4392)", { timeout: 60_
     expect(await env.indexOf(typedId ?? "")).toContain("Report-0");
 
     await env.core.deleteDocument(env.library.documentIds[0] ?? "");
+    // Its pass over the typed layout runs after the delete returns; a Send it meets lays out again.
+    await expect.poll(() => env.indexOf(typedId ?? "")).not.toContain("Report-0");
     const conversationId = await env.send("After a Document was deleted.");
 
     expect(conversationId).toBe(typedId);
