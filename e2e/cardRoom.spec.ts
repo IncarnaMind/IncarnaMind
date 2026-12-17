@@ -1,8 +1,8 @@
 /**
  * The room for change cards beside a Note (#4291): the text makes room when the User sends a
  * request, in the same move as the conversation opening, and doesn't move when the AI's change
- * lands, on Undo, on another request, on Reject or when the last card goes. A window too narrow
- * for cards beside the text keeps its text where it was. Each step's left edge of the text is
+ * lands, on Undo, on another request, on Reject, when the last card goes or on a visit to another
+ * tab. A window too narrow for cards beside the text keeps its text where it was. Each step's left edge of the text is
  * logged as a `card-room` line, and at 1440 × 900 the steps are kept as pictures.
  */
 import { readFile, writeFile } from "node:fs/promises";
@@ -119,18 +119,31 @@ for (const each of CASES) {
       await askNoteOwnAi(window, "What does this note say?");
       await step("a second request, an answer only");
 
+      // A rewrite of the User's own sentence always waits for their answer, so Reject is there.
       await writeOwnAiScenario(scenarioDir, {
         mode: "propose-existing",
-        changes: [{ paragraph: "¶end+", text: "The board meets in May." }],
+        changes: [
+          {
+            matchText: "The quarter was good.",
+            text: "The quarter was good. Sales rose, the margin held and the board meets in May.",
+          },
+        ],
       });
       await askNoteOwnAi(window, "Add when the board meets");
-      await expect(editorOf(window)).toContainText("The board meets in May.", { timeout: 20_000 });
+      const waiting = editorOf(window).locator("ins.proposal-insert").first();
+      await expect(waiting).toBeVisible({ timeout: 20_000 });
       await step("a third request, a change");
       const reject = window.getByTestId("change-reject").first();
-      if (await reject.isVisible()) {
-        await reject.click();
-        await step("Reject");
-      }
+      if (!(await reject.isVisible())) await pointAndClick(window, waiting);
+      await pointAndClick(window, reject);
+      await expect(editorOf(window).locator("ins.proposal-insert")).toHaveCount(0);
+      await step("Reject");
+
+      await pointAndClick(window, window.getByRole("tab").first());
+      await expect(editorOf(window)).toHaveCount(0);
+      await pointAndClick(window, window.getByRole("tab", { name: /Q3 review/ }).first());
+      await expect(editorOf(window)).toContainText("The quarter was good.");
+      await step("another tab and back");
 
       await setWindowSize(app, window, 900, each.height);
       await step("narrowed to 900");
@@ -142,7 +155,8 @@ for (const each of CASES) {
       expect(at.Undo).toBe(at["the change landed"]);
       expect(at["a second request, an answer only"]).toBe(at.Undo);
       expect(at["a third request, a change"]).toBe(at.Undo);
-      if (at.Reject !== undefined) expect(at.Reject).toBe(at.Undo);
+      expect(at.Reject).toBe(at.Undo);
+      expect(at["another tab and back"]).toBe(at.Undo);
       expect(at["widened again"]).toBe(at.Undo);
     } finally {
       await app.close();
