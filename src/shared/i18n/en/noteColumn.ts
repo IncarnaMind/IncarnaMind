@@ -153,7 +153,7 @@ export const messages = {
   "noteColumn.writeProblem.change-count":
     "The AI sent an empty list or too many changes. Ask for one change at a time.",
   "noteColumn.writeProblem.citation":
-    "The AI couldn’t place part of the change. Ask it to reread the text and try again.",
+    "The AI couldn’t place a Citation, footnote or number. Ask it to reread the text and try again.",
   "noteColumn.writeProblem.connection":
     "This AI can’t change notes right now. Check its access in Settings and try again.",
   "noteColumn.writeProblem.empty-text":
@@ -186,12 +186,13 @@ export const messages = {
   "noteColumn.writeProblem.reread":
     "The AI needs the current text. Ask it to reread the affected paragraphs and try again.",
   "noteColumn.writeProblem.table":
-    "The AI’s change couldn’t be applied. Ask it to specify what to change.",
+    "The AI’s change to a table couldn’t be applied. Tell it which table and what to change.",
   "noteColumn.writeProblem.too-long":
     "The AI sent too much text at once. Ask it to write one section at a time.",
-  "noteColumn.writeProblem.too-many": "The note wasn’t created. Try again later.",
+  "noteColumn.writeProblem.too-many":
+    "This AI wrote too many notes in the last hour. Try again later.",
   "noteColumn.writeProblem.unavailable":
-    "The AI couldn’t reach what it needs. Check what’s shared, then try again.",
+    "The AI couldn’t access the Folder, note or source it needs. Check what’s shared, then try again.",
   "noteColumn.writeProblem.visual":
     "The AI couldn’t add or replace an image or chart. Ask it to try that change on its own.",
   "noteColumn.writeProblem.waiting":

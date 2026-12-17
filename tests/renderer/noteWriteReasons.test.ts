@@ -57,4 +57,29 @@ describe("Note write reasons", () => {
   test("the figure reason says a calculated number", () => {
     expect(translate("en", "noteColumn.writeProblem.figure")).toContain("calculated number");
   });
+  test.each([
+    [
+      "table",
+      "The AI’s change to a table couldn’t be applied. Tell it which table and what to change.",
+      "AI 对表格的修改未能写入。请告诉 AI 要改哪个表格、改什么。",
+    ],
+    [
+      "citation",
+      "The AI couldn’t place a Citation, footnote or number. Ask it to reread the text and try again.",
+      "AI 未能放入引用、脚注或数字。请让 AI 重新读取文字后再试。",
+    ],
+    [
+      "unavailable",
+      "The AI couldn’t access the Folder, note or source it needs. Check what’s shared, then try again.",
+      "AI 无法访问所需的文件夹、笔记或来源。检查共享范围后再试。",
+    ],
+    [
+      "too-many",
+      "This AI wrote too many notes in the last hour. Try again later.",
+      "这个 AI 一小时内写的笔记太多。请稍后再试。",
+    ],
+  ] as const)("%s explains the problem and next step", (reason, english, chinese) => {
+    expect(translate("en", `noteColumn.writeProblem.${reason}`)).toBe(english);
+    expect(translate("zh-CN", `noteColumn.writeProblem.${reason}`)).toBe(chinese);
+  });
 });

@@ -146,7 +146,7 @@ export const messages = {
   "noteColumn.writeProblem": "{label}。{reason}",
   "noteColumn.writeProblem.change-count":
     "AI 没有发来任何修改，或一次发来的修改太多。可以让 AI 每次改一处。",
-  "noteColumn.writeProblem.citation": "AI 未能放入部分修改。请让 AI 重新读取文字后再试。",
+  "noteColumn.writeProblem.citation": "AI 未能放入引用、脚注或数字。请让 AI 重新读取文字后再试。",
   "noteColumn.writeProblem.connection": "当前连接不允许这个 AI 修改笔记。在设置中检查权限后再试。",
   "noteColumn.writeProblem.empty-text": "AI 未能写入文字。请让 AI 补上缺少的文字，或删除空白部分。",
   "noteColumn.writeProblem.failed": "保存时出了问题。查看笔记，再让 AI 重试未写入的修改。",
@@ -170,10 +170,11 @@ export const messages = {
   "noteColumn.writeProblem.read-only": "这个 AI 只能读取笔记。在连接设置中允许修改笔记后再试。",
   "noteColumn.writeProblem.reread":
     "AI 没有拿到相关段落的最新内容。可以让 AI 重新读取这些段落后再试。",
-  "noteColumn.writeProblem.table": "AI 的修改未能写入。请告诉 AI 具体要改哪里。",
+  "noteColumn.writeProblem.table": "AI 对表格的修改未能写入。请告诉 AI 要改哪个表格、改什么。",
   "noteColumn.writeProblem.too-long": "AI 一次发来的文字太多。可以让 AI 分章节写入。",
-  "noteColumn.writeProblem.too-many": "笔记没有创建。请稍后再试。",
-  "noteColumn.writeProblem.unavailable": "AI 无法访问所需内容。检查共享范围后再试。",
+  "noteColumn.writeProblem.too-many": "这个 AI 一小时内写的笔记太多。请稍后再试。",
+  "noteColumn.writeProblem.unavailable":
+    "AI 无法访问所需的文件夹、笔记或来源。检查共享范围后再试。",
   "noteColumn.writeProblem.visual": "AI 未能添加或替换图片或图表。可以让 AI 单独重试这项修改。",
   "noteColumn.writeProblem.waiting": "还有修改正在写入或等待确认。等写入完成或处理完修订后再试。",
 } satisfies Record<keyof typeof english, string>;

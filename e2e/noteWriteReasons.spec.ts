@@ -113,7 +113,9 @@ test("Note write problems say what to do", async () => {
           })
         ).isError,
       ).toBe(true);
-      const limited = activity.filter({ hasText: "The note wasn’t created. Try again later." });
+      const limited = activity.filter({
+        hasText: "This AI wrote too many notes in the last hour.",
+      });
       await expect(limited).toBeVisible();
       await limited.scrollIntoViewIfNeeded();
       await capture(window, "note-write-limit");
