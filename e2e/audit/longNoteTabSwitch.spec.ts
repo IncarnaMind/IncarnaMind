@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import type { CoreBridge } from "../../src/core/api";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -7,7 +7,7 @@ import {
   mindWrittenBefore,
   removeDataFolder,
   setWindowSize,
-} from "./app";
+} from "../app";
 
 /*
  * A tool, not a bound (#3188): it measures showing the tab of a very long Note and prints what it

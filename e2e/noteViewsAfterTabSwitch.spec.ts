@@ -21,7 +21,8 @@ import {
  * A Note's parts drawn by their own views, after its tab is shown again (#3188): showing a tab no
  * longer draws the Note a second time, so each part with a view of its own (a Citation and its
  * card, a table, a Chart, a picture, a Question and its Answer) must be there and work as it did,
- * with typing, Undo and Find.
+ * with typing, Undo and Find. The Note's paragraphs are drawn once: an upgrade of the editor
+ * library that brings the second drawing back fails here.
  */
 
 let dataDir: string;
@@ -145,9 +146,35 @@ test("after Ctrl+Tab away and back, a Note's Citation, table, Chart, picture and
     await expect(shownEditor(window)).toContainText("When is high water?");
     await expect(shownEditor(window)).toContainText("High water is twice a day.");
 
+    await window.evaluate(() => {
+      const removed: MutationRecord[] = [];
+      new MutationObserver((records) => removed.push(...records)).observe(document.body, {
+        childList: true,
+        subtree: true,
+      });
+      (globalThis as unknown as { removed: MutationRecord[] }).removed = removed;
+    });
     await window.keyboard.press("Control+Tab");
     const note = shownEditor(window);
     await expect(note).toContainText("Tides follow the Moon.");
+    // The editor's first drawing is the only one: a paragraph taken out of the shown editor after it
+    // was in the page was drawn a second time.
+    const drawnAgain = await note.evaluate(
+      (editor) =>
+        new Promise<number>((done) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() =>
+              done(
+                (globalThis as unknown as { removed: MutationRecord[] }).removed
+                  .filter((record) => record.target === editor)
+                  .flatMap((record) => [...record.removedNodes])
+                  .filter((node) => node.nodeName === "P").length,
+              ),
+            ),
+          ),
+        ),
+    );
+    expect(drawnAgain).toBe(0);
     await expect(note.getByTestId("citation-chip")).toHaveCount(1);
     await expect(note.locator("table tr")).toHaveCount(3);
     await expect(note.getByTestId("chart").getByTestId("chart-point")).toHaveCount(6);
