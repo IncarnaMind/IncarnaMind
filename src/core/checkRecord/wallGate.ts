@@ -92,11 +92,10 @@ export interface WallGate {
   readonly hasWall: boolean;
   readonly seesAllDocuments: boolean;
   /**
-   * Whether a reason judged at `checkedAt` from an unknown set of Documents is withheld: the reader
-   * doesn't see every Document, or is limited to some and one was deleted since, which may have
-   * been out of its reach (#4080).
+   * A reason judged from an unknown set of Documents is withheld: the reader doesn't see every
+   * Document, or is limited to some, so one deleted since may have been out of its reach (#4080).
    */
-  hidesUnknownReads(checkedAt: string | undefined): boolean;
+  readonly hidesUnknownReads: boolean;
   keptInside(id: string): string | null;
   checkId(id: string, contentHash?: string): WallCheckOutcome;
   checkCitation(citation: Partial<CitationAttributes>): WallCheckOutcome & { hasIdentity: boolean };
@@ -107,8 +106,6 @@ export interface WallGateSources {
   reach?: ReadonlySet<string> | null;
   keptInside?: ((documentId: string) => string | null) | null;
   hasWall?: boolean;
-  /** When a Document was last deleted; null for never. Not given: one may have been at any time. */
-  lastDeletedAt?: string | null;
 }
 
 export function createWallGate(sources: WallGateSources): WallGate {
@@ -189,12 +186,7 @@ export function createWallGate(sources: WallGateSources): WallGate {
     };
   };
 
-  const deleted = sources.lastDeletedAt;
-  const hidesUnknownReads = (checkedAt: string | undefined) =>
-    !seesAllDocuments ||
-    (sources.reach != null &&
-      deleted !== null &&
-      (deleted === undefined || checkedAt === undefined || deleted >= checkedAt));
+  const hidesUnknownReads = !seesAllDocuments || sources.reach != null;
   return { hasWall, seesAllDocuments, hidesUnknownReads, keptInside, checkId, checkCitation };
 }
 
@@ -203,8 +195,9 @@ export function addRef(
   id: string | null | undefined,
   contentHash?: string | null,
 ): void {
-  if (typeof id !== "string" || id === "" || isLibraryDocumentId(id)) return;
   const hash = typeof contentHash === "string" && contentHash !== "" ? contentHash : undefined;
+  // Kept when named by its bytes alone: a read set resolves it, or counts as unknown (#4080).
+  if (typeof id !== "string" || (id === "" && !hash) || isLibraryDocumentId(id)) return;
   const key = `${id}\u0000${hash ?? ""}`;
   if (!refs.has(key)) refs.set(key, hash ? { id, contentHash: hash } : { id });
 }
@@ -392,7 +385,7 @@ export function evaluateSentenceMarkWall(
     reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
   const outsideReadRefs: ExtraReadRef[] =
     reportedReadIds !== null ? reportedReadIds.map((id) => ({ id })) : [];
-  const hidden = gate.hidesUnknownReads(check.checkedAt);
+  const hidden = gate.hidesUnknownReads;
   const outsideUnproven = reportedOutside && !fixedNoReading && reportedReadIds === null && hidden;
   const fromAnswerUnproven = hidden && check.fromAnswer !== undefined && !check.readBeyondEvidence;
   const unproven = outsideUnproven || fromAnswerUnproven;

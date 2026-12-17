@@ -78,8 +78,6 @@ export interface CheckRecordDependencies {
   keptInside?(mindId: string, documentId: string): string | null;
   /** Whether any kept-inside Folder exists outside this Mind (even if currently empty) (#4050). */
   hasWall?(mindId: string): boolean;
-  /** When a Document was last deleted; null for never (#4080). */
-  lastDeletedAt?(): string | null;
 }
 
 const GONE: Record<ScopeKind, MessageKey> = {
@@ -146,7 +144,6 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       reach,
       keptInside,
       ...(hasWall !== undefined && { hasWall }),
-      ...(deps.lastDeletedAt && { lastDeletedAt: deps.lastDeletedAt() }),
     });
     let cachedLibraryVersion: string | null | undefined;
     const resolveLibraryVersion = () => {

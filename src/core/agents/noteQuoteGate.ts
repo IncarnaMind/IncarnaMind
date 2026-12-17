@@ -20,7 +20,6 @@ export function createNoteQuoteGate(deps: {
   mayRecheckIn(mindId: string, documentId: string): boolean;
   walledFolderName(documentId: string): string | null;
   hasWallOutside(mindId: string): boolean;
-  lastDeletedAt(): string | null;
   peekMind<T>(mindId: string, look: (fragment: Y.XmlFragment) => T): T;
 }) {
   const wallGateFor = (pairingId: string, mindId: string) => {
@@ -36,7 +35,6 @@ export function createNoteQuoteGate(deps: {
       keptInside: (documentId) =>
         deps.mayRecheckIn(mindId, documentId) ? null : (deps.walledFolderName(documentId) ?? ""),
       hasWall: deps.hasWallOutside(mindId),
-      lastDeletedAt: deps.lastDeletedAt(),
     });
   };
 

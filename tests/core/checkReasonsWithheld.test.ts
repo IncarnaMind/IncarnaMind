@@ -318,6 +318,7 @@ describe("check reasons a connected program may not see (#4080)", () => {
     try {
       const sentence = "Harbour B logged 500 sailings.";
       const lost = "Harbour C logged 500 sailings.";
+      const beside = "Harbour D logged 500 sailings.";
       writeMind(w.client, [
         carried(sentence, "HASH-ONLY: the ledger logs 991.", w.ledgerB, {
           fromAnswer: undefined,
@@ -353,6 +354,24 @@ describe("check reasons a connected program may not see (#4080)", () => {
             checkReason: null,
           },
         }),
+        carried(beside, "BESIDE: the ledger logs 991 too.", w.openA, {
+          fromAnswer: undefined,
+          readBeyondEvidence: [],
+          replaced: [
+            {
+              passageId: "passage-d",
+              documentId: "",
+              documentName: w.ledgerB.name,
+              contentHash: w.ledgerB.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: "Harbour D logged 991 sailings.",
+              check: "found",
+              checkReason: null,
+            },
+          ],
+        }),
       ]);
       await w.client.settled();
       const record = readRecord({
@@ -372,6 +391,7 @@ describe("check reasons a connected program may not see (#4080)", () => {
       const row = (text: string) => record.sentences.find((each) => each.text === text);
       expect(row(sentence)?.readDocumentIds).toContain(w.ledgerB.id);
       expect(row(lost)?.readSetUnknown).toBe(true);
+      expect(row(beside)?.readDocumentIds).toContain(w.ledgerB.id);
     } finally {
       await w.close();
     }

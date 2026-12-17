@@ -3923,10 +3923,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const exportDependencies = exportDependenciesOf(checkTargets.exportNotes(storedNotes));
   const mindExports = createExports(exportDependencies);
   const comparisonExport = createComparisonExport(exportDependencies);
-  const lastDocumentDeletedAt = () =>
-    db.get<{ at: string | null }>("SELECT max(deleted_at) AS at FROM documents")?.at ?? null;
   const checkRecord = createCheckRecord({
-    lastDeletedAt: lastDocumentDeletedAt,
     mind: (mindId) =>
       (typeof mindId === "string" && checkTargets.mind(mindId)) || minds.get(mindId),
     read: (mindId, look) => checkTargets.peek(mindId, look),
@@ -7410,7 +7407,6 @@ export function createCore(adapters: CoreAdapters): Core {
         title: checkTargets.title(mindId),
       });
       const liveDocs = documents.names();
-      const allLiveInReach = reach === null || liveDocs.every((doc) => reach.has(doc.id));
       let supported = 0;
       let checking = 0;
       let judged = 0;
@@ -7470,7 +7466,8 @@ export function createCore(adapters: CoreAdapters): Core {
                   .join(" | ")
               : sentence,
           result,
-          says: readSet.unknown && !allLiveInReach ? null : rawSays,
+          // Unknown reads may include a Document since deleted that was out of reach (#4080).
+          says: readSet.unknown && reach !== null ? null : rawSays,
           // Every Document the mark's reason rests on: what it says is told only to an agent that reaches them.
           documents: readSet.documentIds,
           ...(readSet.unknown && { readSetUnknown: true as const }),
@@ -8303,7 +8300,6 @@ export function createCore(adapters: CoreAdapters): Core {
     mayRecheckIn,
     walledFolderName,
     hasWallOutside,
-    lastDeletedAt: lastDocumentDeletedAt,
     peekMind: checkTargets.peek,
   });
   const resolveAskScope = createResolveAskScope({
