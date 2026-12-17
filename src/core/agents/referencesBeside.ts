@@ -2,6 +2,7 @@ import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   askedOf,
   numberedAsks,
+  type OfferedBlock,
   type OfferedEntry,
   type ReferenceAsk,
   type ReferenceAsked,
@@ -23,13 +24,29 @@ export function referencesBeside(
   within: ResultBound,
 ): ReferenceAsked[] | undefined {
   if (!offered || offered.length === 0 || !claim) return undefined;
-  const asking = (count: number) =>
-    count > 0 ? numberedAsks(offered.slice(0, count)).flatMap(askedOf) : undefined;
-  const { count } = fitWhile(offered.length, (count) => pageWith(asking(count)), within);
+  const fitting = (entries: readonly OfferedEntry[]) =>
+    fitWhile(
+      entries.length,
+      (count) =>
+        pageWith(count > 0 ? numberedAsks(entries.slice(0, count)).flatMap(askedOf) : undefined),
+      within,
+    ).count;
+  let entries = offered;
+  let count = fitting(entries);
+  // A Block whose entries don't fit shown one by one is asked about whole, shortened as any Block.
+  while (count < entries.length && entries[count]?.some(({ pieces }) => pieces)) {
+    const whole = entries.map((entry, at) => (at === count ? entry.map(asOneBlock) : entry));
+    const more = fitting(whole);
+    if (more <= count) break;
+    entries = whole;
+    count = more;
+  }
   if (count === 0) return undefined;
-  const asked = claim(share, task, offered.slice(0, count));
+  const asked = claim(share, task, entries.slice(0, count));
   return asked.length > 0 ? asked : undefined;
 }
+
+const asOneBlock = ({ pieces: _, ...block }: OfferedBlock): OfferedBlock => block;
 
 /** What a direct check's pages asked about, and each task's asks, for its report's answer. */
 interface DirectLookup {

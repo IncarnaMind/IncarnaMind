@@ -94,4 +94,19 @@ describe("a reference-list Block holding several parts (#4244)", () => {
     },
     60_000,
   );
+
+  // protects=a whole list written as one paragraph, its entries too many to show one by one on a page, is asked about whole as one paragraph, and each entry is looked up once it is named (#4244); fails_when=nothing on the list is asked and the lookup goes by shape alone
+  test("a one-paragraph list too long to ask entry by entry is asked about whole", async () => {
+    const entry = (n: number) =>
+      `[${n}] 张三, 李四. 海岸小部件与潮汐沉积物分布的长期观测研究第${n}号报告[J]. 海洋科学, 2019, 12(3): 1-10.`;
+    const list = Array.from({ length: 80 }, (_, at) => entry(at + 1)).join("\n");
+    const { asked, lookedUp } = await checkFile(
+      ["# Harbour report", ...PROSE, "## References", list, "## Bibliography", entry(81)],
+      every,
+      { lookUp: true },
+    );
+    expect(asked).toHaveLength(2);
+    expect(asked[0]?.startsWith(entry(1))).toBe(true);
+    expect(lookedUp).toHaveLength(81);
+  }, 120_000);
 });
