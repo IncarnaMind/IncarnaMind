@@ -157,6 +157,19 @@ export function fitWhile<R extends object>(
   return { result: build(low), count: low };
 }
 
+const FIRST_PAGE_WINDOW = 32;
+
+/**
+ * How many of a `total`-long list to fit a page from after a `window` the page held whole (0 for
+ * the first): doubling, so a page of a long list costs about what the page holds (#1741). The
+ * list is cut only where more than the window lies beyond, so the whole list, which says nothing
+ * of what is left, can't fit where the window's page didn't.
+ */
+export function pageWindowAfter(window: number, total: number): number {
+  const next = window === 0 ? FIRST_PAGE_WINDOW : window * 2;
+  return total <= next * 2 ? total : next;
+}
+
 /**
  * Keys holding IDs, cursors, continuation handles, counts or enum labels that `ensureResultFits`
  * must never shorten (#3941).
