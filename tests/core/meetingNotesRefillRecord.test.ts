@@ -303,6 +303,33 @@ describe("what writing the notes again replaces (#4319)", { timeout: 60_000 }, (
     }
   });
 
+  test("a template's rewrite of only a formula leaves the control until Accept", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      const template = await core.createSkill({
+        name: "customer-call",
+        description: "Customer call",
+        steps: "## Sections\n\n- Customer priorities",
+        meetingTemplate: true,
+      });
+      if (!template.ok) throw new Error("Could not create the template.");
+      ai.next.push((propose) =>
+        propose([{ paragraph: "¶end+", text: "## Earlier notes\n\nGrowth is $x^2$." }]),
+      );
+      await press(core, mindId);
+      ai.next.push((propose, note) =>
+        propose([{ paragraph: nameOf(note, "Growth is"), text: "Growth is $x^3$." }]),
+      );
+      await press(core, mindId, true, template.skill.id);
+      expect((await core.listMeetings())[0]?.writeupTemplateId).not.toBe(template.skill.id);
+      await acceptWaiting(core, mindId);
+      expect((await core.listMeetings())[0]?.writeupTemplateId).toBe(template.skill.id);
+    } finally {
+      core.close();
+    }
+  });
+
   const edits = {
     "the User's words added": {
       edit: (core: MeetingCore, mindId: string) =>
