@@ -20,17 +20,19 @@ type Verdict = { verdict: string; versions: CheckedVersion[]; excluded: LeftOutD
 
 /**
  * `result`, its unsupported parts Not checked yet while the sentence marked `check` rests on a
- * Document `reading` gives (those still read, or read since its search ran): one it cites, or with
- * no Citation, one of its scope (null: every Document), asked only then.
+ * Document `reading` gives (those still read, or read since its search ran) that `readable` lets
+ * its Note read: one it cites, named as its Citation names it, or with no Citation, one of its
+ * scope (null: every Document), asked only then.
  */
 export function heldWhileRead(
   result: ClaimCheckResult,
-  documents: { live(documentIds: readonly string[]): readonly { name: string }[] },
+  documents: { live(documentIds: readonly string[]): readonly { id: string; name: string }[] },
   sentence: {
     blocks: Y.XmlFragment;
     check: Pick<ClaimCheckAttributes, "id" | "scope">;
     mindId: string;
     reading: () => readonly string[];
+    readable: (documentId: string) => boolean;
   },
   scopeOf: (
     mindId: string,
@@ -40,17 +42,22 @@ export function heldWhileRead(
   const unsupported = result.parts
     ? result.parts.some((part) => part.verdict === "unsupported")
     : result.verdict === "unsupported";
-  const reading = unsupported ? [...new Set(sentence.reading())] : [];
+  const reading = unsupported ? [...new Set(sentence.reading())].filter(sentence.readable) : [];
   if (reading.length === 0) return result;
-  const cited = checkedSentences(sentence.blocks)
-    .find((each) => each.check.id === sentence.check.id)
-    ?.citations.flatMap((each) => (each.documentId ? [each.documentId] : []));
-  const within = cited?.length
-    ? cited
-    : scopeOf(sentence.mindId, sentence.check.scope.widened).check.scope.documentIds;
+  const cited = new Map(
+    checkedSentences(sentence.blocks)
+      .find((each) => each.check.id === sentence.check.id)
+      ?.citations.flatMap((each) =>
+        each.documentId ? [[each.documentId, each.documentName ?? ""] as const] : [],
+      ),
+  );
+  const within =
+    cited.size > 0
+      ? [...cited.keys()]
+      : scopeOf(sentence.mindId, sentence.check.scope.widened).check.scope.documentIds;
   const names = documents
     .live(within === null ? reading : reading.filter((id) => within.includes(id)))
-    .map((each) => each.name);
+    .map((each) => cited.get(each.id) ?? each.name);
   if (names.length === 0) return result;
   const held =
     names.length === 1
@@ -96,6 +103,12 @@ export function heldWhileRead(
     ),
   );
 }
+
+/**
+ * A search whose time is gone, as an outside program's task handed out before the app last started,
+ * so no longer kept: every landing since then may have come after it.
+ */
+export const SEARCHED_BEFORE_START = "";
 
 /**
  * When each Document's scanned pages landed, as its status changes tell: a search made before
