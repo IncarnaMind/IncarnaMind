@@ -19,7 +19,7 @@ import {
 import { openDatabase } from "../../src/core/storage";
 import { startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFixQuoteDocument, writeFixQuoteMarks } from "../helpers/fixQuoteMarks";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
@@ -535,12 +535,6 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     try {
       const notesFolder = await env.core.createLibraryGroup({ name: "Notes", description: "" });
       const docsFolder = await env.core.createLibraryGroup({ name: "Docs", description: "" });
-      const src = await createSourceFolder();
-      const [doc] = await addAndProcess(env.core, [
-        await writeSourceFile(src, "Brief.md", "# Brief\n\nBudget is 10M.\n"),
-      ]);
-      if (!doc) throw new Error("Document not added");
-      await env.core.assignDocumentGroup(doc.id, docsFolder.id);
       await env.core.setAgentsEnabled(true);
       const offConsent = env.core.on("consent.requested", (request) => {
         void env.core.respondToConsent(request.requestId, true);
@@ -550,6 +544,19 @@ describe("Note conversation preflight concurrency (#4113)", () => {
         title: "Harbour notes",
         folderId: notesFolder.id,
       });
+      const fix: NoteFixRequest = {
+        language: "en",
+        sentences: [
+          {
+            sentence: "Budget is wrong.",
+            verdict: "contradicted",
+            quote: "q".repeat(165_000),
+            checkId: "check-budget",
+          },
+        ],
+      };
+      const doc = await createFixQuoteDocument(env.core, docsFolder.id, fix.sentences);
+      await writeFixQuoteMarks(env.core, mindId, doc, fix.sentences);
 
       const turn1Promise = env.core.askInNote({
         mindId,
@@ -559,16 +566,6 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       await preflight.at;
 
       // docsFolder is not shared yet, so allowFixQuote omits the oversized quote at queue time.
-      const fix: NoteFixRequest = {
-        language: "en",
-        sentences: [
-          {
-            sentence: "Budget is wrong.",
-            verdict: "contradicted",
-            quote: "q".repeat(165_000),
-          },
-        ],
-      };
       const turn2 = await env.core.askInNote({
         mindId,
         pairingId: env.pairingId,
@@ -637,16 +634,24 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     try {
       const notesFolder = await env.core.createLibraryGroup({ name: "Notes", description: "" });
       const docsFolder = await env.core.createLibraryGroup({ name: "Docs", description: "" });
-      const src = await createSourceFolder();
-      const [doc] = await addAndProcess(env.core, [
-        await writeSourceFile(src, "Brief.md", "# Brief\n\nSecret harbour quota is 42.\n"),
-      ]);
-      if (!doc) throw new Error("Document not added");
-      await env.core.assignDocumentGroup(doc.id, docsFolder.id);
       const { id: mindId } = await env.core.createMind({
         title: "Harbour notes",
         folderId: notesFolder.id,
       });
+      const quoteText = "UNIQUE_DEFERRED_QUOTE_MARKER";
+      const fix: NoteFixRequest = {
+        language: "en",
+        sentences: [
+          {
+            sentence: "Quota is 10.",
+            verdict: "contradicted",
+            quote: quoteText,
+            checkId: "check-quota",
+          },
+        ],
+      };
+      const doc = await createFixQuoteDocument(env.core, docsFolder.id, fix.sentences);
+      await writeFixQuoteMarks(env.core, mindId, doc, fix.sentences);
 
       // Keep a second pairing sharing everything so only Pairing 1's own reach gates its fix quotes.
       await env.core.setAgentsEnabled(true);
@@ -656,12 +661,6 @@ describe("Note conversation preflight concurrency (#4113)", () => {
         folderIds: [ALL_SHARED_ID],
         propose: true,
       });
-
-      const quoteText = "UNIQUE_DEFERRED_QUOTE_MARKER";
-      const fix: NoteFixRequest = {
-        language: "en",
-        sentences: [{ sentence: "Quota is 10.", verdict: "contradicted", quote: quoteText }],
-      };
 
       // Case 1: Pairing 1 shares all Documents -> the quote is sent at hand-off.
       await env.core.updateAgent(env.pairingId, { folderIds: [ALL_SHARED_ID] });
