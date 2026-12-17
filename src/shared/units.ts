@@ -108,6 +108,15 @@ export interface UnitLabel {
    * cell ("B4": "£#,##0.00"), so what the formula works out to shows as the file would show it.
    */
   formats?: Record<string, string>;
+  /**
+   * rows of a workbook (#3963): what a formula the file saved no result for works out to, by
+   * cell, as the cell would show it; given out beside the text, never part of it.
+   */
+  worked?: Record<string, string>;
+  /** rows of a workbook (#3963): the formulas the file saved no result for that couldn't be worked out. */
+  notWorked?: string[];
+  /** rows of a workbook (#3963): the hidden sheets the values in `worked` were worked out from. */
+  workedFrom?: string[];
   /** rows: the first Unit of a workbook's, what the whole workbook's formulas need (#2347). */
   workbook?: WorkbookFacts;
   /**

@@ -150,7 +150,33 @@ export interface ReadRange {
   cut: boolean;
 }
 
-/** The range of a sheet's rows, its first row the headings; null when it holds none. */
+const isWhole = (bounds: RangeBounds) =>
+  bounds.firstRow === WHOLE.firstRow &&
+  bounds.lastRow === null &&
+  bounds.firstColumn === WHOLE.firstColumn &&
+  bounds.lastColumn === null;
+
+const filled = (row: readonly AnalysisCell[] | undefined) =>
+  (row ?? []).filter((cell) => cell !== null && cell !== "").length;
+
+/**
+ * How many rows open a sheet as its titles: each holds one cell, as a title merged across the
+ * sheet does, above a row of two or more. A sheet of one column has none (#3963).
+ */
+function titleRows(
+  rows: ReadonlyMap<number, readonly AnalysisCell[]>,
+  numbers: readonly number[],
+): number {
+  const filledAt = (index: number) => filled(rows.get(numbers[index] ?? 0));
+  let count = 0;
+  while (count < numbers.length - 1 && filledAt(count) === 1) count++;
+  return filledAt(count) >= 2 ? count : 0;
+}
+
+/**
+ * The range of a sheet's rows, its first row the headings; null when it holds none. A whole
+ * sheet's headings are the first row under its titles.
+ */
 export function readRange(
   rows: ReadonlyMap<number, readonly AnalysisCell[]>,
   bounds: RangeBounds,
@@ -160,6 +186,7 @@ export function readRange(
   const numbers = [...rows.keys()]
     .filter((row) => row >= bounds.firstRow && (bounds.lastRow === null || row <= bounds.lastRow))
     .sort((a, b) => a - b);
+  if (isWhole(bounds)) numbers.splice(0, titleRows(rows, numbers));
   const [headingRow, ...dataRows] = numbers;
   if (headingRow === undefined) return null;
   const widest = numbers.reduce((most, row) => Math.max(most, rows.get(row)?.length ?? 0), 0);

@@ -175,6 +175,15 @@ export const messages = {
   "viewer.sheet.picture": "图片",
   "viewer.sheet.tabs": "工作表",
   "viewer.sheet.truncated": "只读取、搜索并显示前 {rows} 行。",
+  "viewer.sheet.worked.one": "IncarnaMind 算出了文件未保存的 1 个公式结果。",
+  "viewer.sheet.worked.other": "IncarnaMind 算出了文件未保存的 {count} 个公式结果。",
+  "viewer.sheet.worked.hidden.one":
+    "IncarnaMind 用隐藏工作表“{names}”算出了文件未保存的 1 个公式结果。",
+  "viewer.sheet.worked.hidden.other":
+    "IncarnaMind 用隐藏工作表“{names}”算出了文件未保存的 {count} 个公式结果。",
+  "viewer.sheet.notWorked.one": "1 个公式没有保存结果，也无法算出：请在 Excel 中打开文件并保存。",
+  "viewer.sheet.notWorked.other":
+    "{count} 个公式没有保存结果，也无法算出：请在 Excel 中打开文件并保存。",
   "viewer.slide.ask": "就这张幻灯片提问",
   "viewer.slide.chart": "图表",
   "viewer.slide.hidden": "已隐藏",

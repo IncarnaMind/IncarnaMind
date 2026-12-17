@@ -185,6 +185,17 @@ export const messages = {
   "viewer.sheet.picture": "Picture",
   "viewer.sheet.tabs": "Sheets",
   "viewer.sheet.truncated": "Only the first {rows} rows are read, searched and shown.",
+  "viewer.sheet.worked.one": "IncarnaMind worked out 1 formula result the file didn’t save.",
+  "viewer.sheet.worked.other":
+    "IncarnaMind worked out {count} formula results the file didn’t save.",
+  "viewer.sheet.worked.hidden.one":
+    "IncarnaMind worked out 1 formula result the file didn’t save, from the hidden sheet “{names}”.",
+  "viewer.sheet.worked.hidden.other":
+    "IncarnaMind worked out {count} formula results the file didn’t save, from the hidden sheet “{names}”.",
+  "viewer.sheet.notWorked.one":
+    "1 formula has no saved result and couldn’t be worked out: open the file in Excel and save it.",
+  "viewer.sheet.notWorked.other":
+    "{count} formulas have no saved result and couldn’t be worked out: open the file in Excel and save it.",
   "viewer.slide.ask": "Ask about this slide",
   "viewer.slide.chart": "Chart",
   "viewer.slide.hidden": "hidden",

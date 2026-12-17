@@ -1,0 +1,95 @@
+import { useEffect, useState } from "react";
+import type { Document } from "../../../core/api";
+import { cellIndex } from "../../../core/documents/formats/sheetLayout";
+import { parseCellRef } from "../../../shared/units";
+import { core } from "../core";
+import { useT } from "../i18n";
+
+/** What IncarnaMind worked out of a sheet's formulas the file saved no result for (#3963). */
+export interface SheetWorked {
+  /** Each value as its cell shows it, by `cellIndex`. */
+  cells: ReadonlyMap<number, string>;
+  /** The formulas the file saved no result for that couldn't be worked out. */
+  notWorked: number;
+  /** The hidden sheets the values were worked out from. */
+  from: readonly string[];
+}
+
+/**
+ * The values the core worked out when it read this version of a workbook, by sheet; null until
+ * they are read, for a CSV, and when the version read isn't the one shown.
+ */
+export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWorked> | null {
+  const [worked, setWorked] = useState<ReadonlyMap<string, SheetWorked> | null>(null);
+  const { id, kind, contentHash } = document;
+  useEffect(() => {
+    setWorked(null);
+    if (kind !== "xlsx") return;
+    let current = true;
+    core
+      .readDocumentText(id)
+      .then((text) => {
+        if (current && text.contentHash === contentHash) setWorked(bySheet(text.pages));
+      })
+      .catch((error: unknown) => console.error("viewer.sheet.workedValues", error));
+    return () => {
+      current = false;
+    };
+  }, [id, kind, contentHash]);
+  return worked;
+}
+
+type Page = Awaited<ReturnType<typeof core.readDocumentText>>["pages"][number];
+
+function bySheet(pages: readonly Page[]): Map<string, SheetWorked> {
+  type Building = { cells: Map<number, string>; notWorked: number; from: string[] };
+  const sheets = new Map<string, Building>();
+  for (const { label } of pages) {
+    if (!label?.worked && !label?.notWorked) continue;
+    const name = label.sheet ?? "";
+    const sheet: Building = sheets.get(name) ?? { cells: new Map(), notWorked: 0, from: [] };
+    sheets.set(name, sheet);
+    for (const [ref, shown] of Object.entries(label.worked ?? {})) {
+      const at = parseCellRef(ref);
+      if (at) sheet.cells.set(cellIndex(at.row, at.column), shown);
+    }
+    sheet.notWorked += label.notWorked?.length ?? 0;
+    for (const each of label.workedFrom ?? [])
+      if (!sheet.from.includes(each)) sheet.from.push(each);
+  }
+  return sheets;
+}
+
+/** Once for the sheet shown: that IncarnaMind worked its values out, and those it couldn't. */
+export function WorkedValuesNotice({ worked }: { worked: SheetWorked | undefined }) {
+  const t = useT();
+  if (!worked) return null;
+  const count = worked.cells.size;
+  const names = worked.from.join("”, “");
+  return (
+    <>
+      {count > 0 && (
+        <p data-testid="viewer-sheet-worked" className="viewer-sheet-notice">
+          {t(
+            names
+              ? count === 1
+                ? "viewer.sheet.worked.hidden.one"
+                : "viewer.sheet.worked.hidden.other"
+              : count === 1
+                ? "viewer.sheet.worked.one"
+                : "viewer.sheet.worked.other",
+            { count: count.toLocaleString(), names },
+          )}
+        </p>
+      )}
+      {worked.notWorked > 0 && (
+        <p data-testid="viewer-sheet-not-worked" className="viewer-sheet-notice">
+          {t(
+            worked.notWorked === 1 ? "viewer.sheet.notWorked.one" : "viewer.sheet.notWorked.other",
+            { count: worked.notWorked.toLocaleString() },
+          )}
+        </p>
+      )}
+    </>
+  );
+}

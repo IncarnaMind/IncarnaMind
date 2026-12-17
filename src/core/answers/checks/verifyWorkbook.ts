@@ -19,7 +19,6 @@ import {
   workbookCellSpans,
 } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE, type WorkbookSheetChoice } from "../../api";
-import { formatNumber } from "../../documents/formats/numbers";
 import {
   cellIndex,
   type WorkbookCell,
@@ -29,7 +28,8 @@ import {
 } from "../../workbooks/model";
 import type { CellRange } from "../../workbooks/parse";
 import { cellsIn, placeKey, recalculate, WorkbookEngine } from "../../workbooks/recalculate";
-import { type Scalar, toText } from "../../workbooks/values";
+import type { Scalar } from "../../workbooks/values";
+import { workedText } from "../../workbooks/worked";
 import type { NodeJSON } from "../blocks";
 
 /** The most typed-in numbers (plus text rows) one workbook check takes: a bigger range is chosen smaller. */
@@ -264,17 +264,11 @@ export interface WorkedCell {
 }
 
 /** A worked value as its cell's number format shows it, or as Excel's General does without one (#3412). */
-function workedText(value: Scalar, format: string | undefined, date1904: boolean): string {
-  if (typeof value === "number") return formatNumber(value, format, date1904);
-  const text = toText(value);
-  return typeof text === "string" ? text : text.code;
-}
-
 /** A cell's text in the Note: as the file shows it, or, for a formula it saved no result for, what that works out to. */
 function cellText(cell: WorkbookCell | undefined, worked: ReadonlyMap<number, WorkedCell>): string {
   if (!cell) return "";
   const value = cell.unsaved ? worked.get(cellIndex(cell.row, cell.column)) : undefined;
-  return value === undefined ? cell.shown : value.shown;
+  return value?.shown ?? cell.worked ?? cell.shown;
 }
 
 const NOTHING_WORKED: ReadonlyMap<number, WorkedCell> = new Map();

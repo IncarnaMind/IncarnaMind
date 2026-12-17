@@ -20,7 +20,6 @@ import { messages as settingsMessages } from "./settings";
 import { messages as setupMessages } from "./setup";
 import { messages as setupPageMessages } from "./setupPage";
 import { messages as shareMessages } from "./share";
-import { messages as sheetMessages } from "./sheet";
 import { messages as sidebarMessages } from "./sidebar";
 import { messages as signInRouteMessages } from "./signInRoute";
 import { messages as signOffMessages } from "./signOff";
@@ -84,7 +83,6 @@ export const messages = {
   ...setupMessages,
   ...setupPageMessages,
   ...shareMessages,
-  ...sheetMessages,
   ...sidebarMessages,
   ...signInRouteMessages,
   ...signOffMessages,

@@ -21,6 +21,7 @@
 import { parseCellRef, type TextUnit, type WorkbookFacts } from "../../../shared/units";
 import type { UnreadParts } from "../../api";
 import { cellName, ERROR_CODES, moveFormula, parseFormula } from "../../workbooks/parse";
+import { putWorkedValues } from "../../workbooks/worked";
 import { type Cell, gridUnits, MAX_CELLS, MAX_ROWS, type Sheet, type Workbook } from "./grid";
 import { displayNumber, displayText } from "./numberDisplay";
 import { builtInFormat, formatNumber, generalNumber, isDateFormat } from "./numbers";
@@ -640,7 +641,17 @@ export async function extractXlsx(
   limits?: Limits,
 ): Promise<XlsxResult> {
   const workbook = await readWorkbook(bytes, limits, undefined, readHidden);
-  return { units: gridUnits(workbook.sheets, true, 1, workbook.facts), workbook };
+  const units = gridUnits(workbook.sheets, true, 1, workbook.facts);
+  await putWorkedValues(units, async () => {
+    if (readHidden || workbook.hiddenSheets.length === 0) return [];
+    const whole = await readWorkbook(bytes, limits, undefined, true);
+    const hidden = new Set(workbook.hiddenSheets);
+    return gridUnits(
+      whole.sheets.filter((sheet) => hidden.has(sheet.name)),
+      true,
+    );
+  });
+  return { units, workbook };
 }
 
 /** The parts of the workbook that weren't read, for the unread list (#740); null when all of it was. */
