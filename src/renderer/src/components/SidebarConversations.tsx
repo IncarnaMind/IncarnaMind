@@ -8,7 +8,12 @@ import {
   useState,
 } from "react";
 import type { NoteConversationSummary } from "../../../core/api";
-import { conversationRows, drawnConversationIndices, scrollTopForRow } from "../conversationRows";
+import {
+  conversationRows,
+  drawnConversationIndices,
+  endedSignOf,
+  scrollTopForRow,
+} from "../conversationRows";
 import { useT } from "../i18n";
 import {
   openColumnAt,
@@ -18,7 +23,7 @@ import {
   setSelectedPairingForMind,
   useNoteConversations,
 } from "../noteConversations";
-import { isGoing, useNoteAsks } from "../ownAiInNote";
+import { isGoing, listen as listenToNoteAsks, useNoteAsks } from "../ownAiInNote";
 import { useRequests } from "../requests";
 import { useAppStore } from "../store";
 import { isTreeDeleteKey, TREE_ROW } from "../treeKeys";
@@ -64,6 +69,7 @@ function ConversationRow({
   const liveAsk = useNoteAsks((state) => state.byConversation[conversation.id]);
   const liveState =
     liveAsk && isGoing(liveAsk) ? (liveAsk.questions.length > 0 ? "waiting" : "working") : null;
+  const ended = useNoteAsks((state) => endedSignOf(state.unseenTurns, conversation.id));
   const askDelete = () => useRequests.getState().ask({ deleteNoteConversation: conversation });
   return (
     <div
@@ -97,13 +103,25 @@ function ConversationRow({
           }}
           className={`${rowButtonClass} ${clearsActions.menu}`}
         >
-          {liveState && (
+          {liveState ? (
             <span
               data-testid="conversation-live-dot"
               data-state={liveState}
               aria-hidden="true"
               className="conversation-live-dot"
             />
+          ) : (
+            ended && (
+              <>
+                <span
+                  data-testid="conversation-ended-dot"
+                  data-state={ended}
+                  aria-hidden="true"
+                  className="conversation-ended-dot"
+                />
+                <span className="sr-only">{t(`sidebar.conversation.ended.${ended}`)}</span>
+              </>
+            )
           )}
           <span className="min-w-0 flex-1 truncate">{name}</span>
         </button>
@@ -175,6 +193,7 @@ export function SidebarConversations({ navRef }: { navRef?: RefObject<Conversati
   const pendingFocus = useRef<number | null>(null);
   const body = useRef<HTMLUListElement>(null);
   useEffect(() => {
+    listenToNoteAsks();
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
   }, []);
   const rows = conversationRows(list, minds, t("noteColumn.title"));

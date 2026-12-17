@@ -1,4 +1,4 @@
-import type { Mind, NoteConversationSummary } from "../../core/api";
+import type { Mind, NoteConversationSummary, NoteUnseenTurn } from "../../core/api";
 import { mindName } from "../../shared/naming";
 
 export interface ConversationRow {
@@ -64,4 +64,18 @@ export function drawnConversationIndices(
     if (index !== null && index >= 0 && index < count) set.add(index);
   }
   return Array.from(set).sort((a, b) => a - b);
+}
+
+/**
+ * The quiet sign on a conversation whose request ended while its Note wasn't in front, until the
+ * Note is opened (#4603): "landed" or "failed", or null for none, and for a request the User
+ * stopped.
+ */
+export function endedSignOf(
+  unseen: readonly Pick<NoteUnseenTurn, "conversationId" | "state" | "problem">[],
+  conversationId: string,
+): "landed" | "failed" | null {
+  const turn = unseen.find((each) => each.conversationId === conversationId);
+  if (!turn || (turn.state === "stopped" && turn.problem !== "app-closed")) return null;
+  return turn.state === "landed" ? "landed" : "failed";
 }

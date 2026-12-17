@@ -9105,6 +9105,15 @@
       animation: none;
     }
   }
+  .conversation-ended-dot {
+    display: inline-block;
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: 6px;
+    border-radius: 9999px;
+    box-shadow: inset 0 0 0 1.5px var(--color-ink-meta);
+  }
   :root:not([data-motion="on"]) .conversation-live-dot,
   .sidebar-panel[data-hidden]:not([data-open]) .conversation-live-dot {
     animation: none;
