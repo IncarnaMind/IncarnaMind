@@ -26,7 +26,7 @@ import {
   usePeek,
 } from "../peek";
 import { PEEK_WIDTH, placePeek } from "../peekPlace";
-import { scanningStatus } from "../scanStatus";
+import { scanWords } from "../scanStatus";
 import { refOfKey } from "../selectionModel";
 import { useAppStore } from "../store";
 import { ChevronDownLineIcon, DocumentLineIcon } from "./icons";
@@ -215,12 +215,11 @@ function PeekCard({ target }: { target: PeekTarget }) {
 
   if (!document) return null;
   const name = displayName(document);
-  const scanning =
-    document.status === "extracting" && document.scan
-      ? scanningStatus(document.scan, t).full
-      : null;
+  const scanning = scanWords(document, t)?.full ?? null;
   const progress =
-    document.status === "ready" ? null : documentStatusText(document, t, language, scanning);
+    document.status === "ready" && !scanning
+      ? null
+      : documentStatusText(document, t, language, scanning);
   const peekCommand = commands.get("document.peek");
   const key = peekCommand ? menuKeysLabel(peekCommand) : null;
 

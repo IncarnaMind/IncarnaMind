@@ -690,9 +690,10 @@ function resolveExactly(
   if (sameAnswer.size > 0) resolveProposals(blocks, (ref) => sameAnswer.has(ref.id), "reject");
   if (blocks.doc) {
     // A change written over Blocks gave them its origin (`setOriginsOf`): taken out, it gives theirs back.
-    for (const [request, tops] of rejectedIn) {
-      const done = [...tops].filter((top) => !waitsIn(blocks, top, request));
-      restoreOrigins(blocks.doc, request, done);
+    const requests = [...rejectedIn.keys()];
+    for (const top of new Set([...rejectedIn.values()].flatMap((tops) => [...tops]))) {
+      const done = requests.filter((request) => !waitsIn(blocks, top, request));
+      restoreOrigins(blocks.doc, done, [top]);
     }
   }
   // Walked from the end: the first one met is the last in the Mind.

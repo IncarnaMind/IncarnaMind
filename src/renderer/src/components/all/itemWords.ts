@@ -209,7 +209,15 @@ const LIST_COLUMNS_NO_FOLDER =
 const LIST_COLUMNS_NO_FOLDER_QUIET =
   "grid grid-cols-[26px_minmax(0,1fr)_52px_112px_28px] items-center gap-2.5";
 
-export function listColumnsClass(showFolder: boolean, wideCheck: boolean): string {
+// A PDF's status while its scanned pages are read, "Ready · reading 12/120", needs its room (#3289).
+const LIST_COLUMNS_READING =
+  "grid grid-cols-[26px_minmax(0,1fr)_minmax(0,148px)_160px_112px_28px] items-center gap-2.5 @max-[640px]/all:grid-cols-[26px_minmax(0,1fr)_160px_112px_28px]";
+
+const LIST_COLUMNS_NO_FOLDER_READING =
+  "grid grid-cols-[26px_minmax(0,1fr)_160px_112px_28px] items-center gap-2.5";
+
+export function listColumnsClass(showFolder: boolean, wideCheck: boolean, reading = false): string {
+  if (reading) return showFolder ? LIST_COLUMNS_READING : LIST_COLUMNS_NO_FOLDER_READING;
   if (showFolder) return wideCheck ? LIST_COLUMNS : LIST_COLUMNS_QUIET;
   return wideCheck ? LIST_COLUMNS_NO_FOLDER : LIST_COLUMNS_NO_FOLDER_QUIET;
 }
