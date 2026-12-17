@@ -44,7 +44,7 @@ const held: ClaimCheckAttributes = {
 };
 
 describe("a verdict resting on two quotes a scan was unsure of (#4346)", () => {
-  // protects=with two unsure quotes and nothing found, the kept verdict shows only once the confirmed quotes hold every figure the sentence states; one confirmed quote short of that leaves it Not checked (#4346); fails_when=one press shows Supported while the other quote, holding a figure the sentence states, is unconfirmed
+  // protects=with two unsure quotes and nothing found, the kept verdict shows only once both are confirmed; one confirmed leaves it Not checked (#4346); fails_when=one press shows Supported while the other quote is unconfirmed
   test("shows once both are confirmed, not after one", () => {
     const one = withPageChecked(held, charges);
     expect(withPageConfirmed(one)).toMatchObject({ state: "not-checked", reason: "unsure-word" });
@@ -52,9 +52,25 @@ describe("a verdict resting on two quotes a scan was unsure of (#4346)", () => {
     expect(withPageConfirmed(both)).toMatchObject({ state: "supported", evidence: charges });
   });
 
-  // protects=when the one confirmed quote holds every figure of the sentence, the verdict shows without the other (#4346); fails_when=the hold asks for a confirm the figures don't need
-  test("shows on one when it holds every figure", () => {
+  // protects=one confirmed quote never stands for another that still waits, even when its digits are the sentence's: the sign, unit or range end may be the word still unsure (#4346); fails_when=a confirmed +7.8 shows Supported for a -7.8 whose minus sign is the unsure word
+  test("stays Not checked while another quote waits, whatever the first one's figures", () => {
     const sentence = { ...held, text: "Water charges for Q3 totalled £2.4 million." };
-    expect(withPageConfirmed(withPageChecked(sentence, charges)).state).toBe("supported");
+    expect(withPageConfirmed(withPageChecked(sentence, charges))).toMatchObject({
+      state: "not-checked",
+      reason: "unsure-word",
+    });
+    const plus = scanned("p-plus", "Margin moved +7.8 points.", "+7.8");
+    const minus = scanned("p-minus", "Margin moved −7.8 points.", "−7.8");
+    const signed = {
+      ...held,
+      text: "Margin moved −7.8 points.",
+      evidence: plus,
+      detail: "+7.8",
+      scanQuotes: [minus],
+    };
+    expect(withPageConfirmed(withPageChecked(signed, plus)).state).toBe("not-checked");
+    expect(withPageConfirmed(withPageChecked(withPageChecked(signed, plus), minus)).state).toBe(
+      "supported",
+    );
   });
 });

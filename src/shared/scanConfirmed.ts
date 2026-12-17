@@ -15,7 +15,6 @@ import {
   readUnsupportedReason,
 } from "./claimParts";
 import { isRecord } from "./record";
-import { verdictBackedBy } from "./scanBacked";
 
 type ScanFields = Pick<ClaimCheckBasis, "given" | "scanQuotes">;
 
@@ -106,9 +105,9 @@ export function withPageChecked(
 /**
  * `check` as the User's word on its scan's quotes makes it (#4346): a mark Not checked for a word
  * its scan was unsure of reads as the verdict it was given once the User said every such quote
- * matches the page, or once those they did back it with the quotes that were found
- * (`verdictBackedBy`). The mark keeps Not checked; this is a reading, never written. Every reading
- * of a mark takes it through here; any other check is itself.
+ * matches the page. One confirmed quote never stands for another: a figure's sign, unit or range
+ * end may be the very word still unsure. The mark keeps Not checked; this is a reading, never
+ * written. Every reading of a mark takes it through here; any other check is itself.
  */
 export function withPageConfirmed<Check extends ClaimCheckBasis>(check: Check): Check {
   const { given, evidence } = check;
@@ -116,16 +115,8 @@ export function withPageConfirmed<Check extends ClaimCheckBasis>(check: Check): 
     return check;
   if ((check.parts?.length ?? 0) > 1) return check;
   const unsure = [evidence, ...(check.scanQuotes ?? [])];
-  const confirmed = unsure.filter(pageConfirmed);
-  if (confirmed.length === 0) return check;
-  const quotes = [...given.found, ...confirmed].map((citation) => citation.quote ?? "");
-  if (confirmed.length < unsure.length && !verdictBackedBy(check.text, given, quotes)) return check;
-  const shown =
-    given.verdict === "unsupported"
-      ? null
-      : pageConfirmed(evidence)
-        ? evidence
-        : (given.found[0] ?? confirmed[0] ?? null);
+  if (!unsure.every(pageConfirmed)) return check;
+  const shown = given.verdict === "unsupported" ? null : evidence;
   const correction = given.verdict === "contradicted" ? given.correction : undefined;
   const result: ClaimCheckResult = {
     verdict: given.verdict,
