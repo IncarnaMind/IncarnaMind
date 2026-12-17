@@ -416,6 +416,7 @@ const LINES = `[role="status"], [data-testid$="-problem"], [data-testid*="no-ai"
 async function launchProbe(
   testInfo: { outputPath: (name: string) => string },
   holdReading = false,
+  examples = false,
 ) {
   const bin = await realpath(await createDataFolder());
   const modeFile = join(bin, "mode");
@@ -428,6 +429,7 @@ async function launchProbe(
   const launched = await launchApp(dataDir, {
     ownAi: join(bin, "claude"),
     holdReading,
+    examples,
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile },
   });
   app = launched.app;
@@ -468,7 +470,7 @@ async function launchProbe(
 
 test("probe #4292 on main: paused AI, example Note, Privacy page, program missing", async ({}, testInfo) => {
   test.setTimeout(400_000);
-  const p = await launchProbe(testInfo);
+  const p = await launchProbe(testInfo, false, true);
   const { window, step, shot, lines } = p;
   let revokedAt: string | null = null;
   const bridgeCall = (name: "local" | "unlocal" | "revoke") =>
@@ -635,7 +637,7 @@ test("probe #4292 on main: unfiled Note with a narrow AI, a Note inside a wall, 
       await window.evaluate(
         async ({ pairing, harbour }) => {
           const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          await bridge.updateAgent(pairing, { folderIds: [ALL_SHARED_ID] });
+          await bridge.updateAgent(pairing, { folderIds: ["all"] });
           await bridge.updateLibraryGroup(harbour, { name: "Harbour pack", description: "", keepInside: true });
         },
         { pairing: p.pairing, harbour: ids.harbour },
