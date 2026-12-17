@@ -274,11 +274,12 @@ describe("a part read the program cut, read again (#4132)", () => {
     expect(markers(onward)[0]).toBe(last + 1);
   });
 
-  // protects=a cut part read the call narrowed to one Document of the part records that Document, and every other argument of the call that narrows a part read, in its replay target, so reading it again gives that Document alone; fails_when=the replay target keeps only the plan and part, reading the cut call again gives the part's other Documents too, or an argument of read_passages is neither recorded nor refused in a part read
+  // protects=a cut part read the call narrowed to one Document of the part, by its id or its exact name, records that Document's id and every other argument of the call that narrows a part read in its replay target, so reading it again gives that Document alone, even after it was renamed and another took its old name; fails_when=the replay target keeps only the plan and part, or the name, reading the cut call again gives the part's other Documents too or the one now holding the name, or an argument of read_passages is neither recorded nor refused in a part read
   it("keeps a narrowed part read narrowed when it is read again", async () => {
-    let replayed: PartOut | undefined;
-    let replay: Record<string, unknown> | undefined;
+    const replays: Record<string, unknown>[] = [];
+    const replayed: string[][] = [];
     let argumentsOf: string[] = [];
+    let delta = "";
     const small = (name: string) => ({
       name: `${name}.md`,
       body: `# ${name}\n\nMARKER-${name}: ${SENTENCE}`,
@@ -296,7 +297,9 @@ describe("a part read the program cut, read again (#4132)", () => {
         const tools = await agent.listTools();
         const schema = tools.tools.find((tool) => tool.name === "read_passages")?.inputSchema;
         argumentsOf = Object.keys(schema?.properties ?? {});
-        const delta = harbour.docs[1]?.id;
+        const [charlie, deltaDoc] = harbour.docs;
+        if (!charlie || !deltaDoc) throw new Error("The logs weren't added.");
+        delta = deltaDoc.id;
         request.onPartDelivery?.(true);
         const { plan, documents } = await read({
           folderId: harbour.folders.harbour,
@@ -305,24 +308,38 @@ describe("a part read the program cut, read again (#4132)", () => {
         });
         expect(documents.map((doc) => doc.document)).toEqual(["Charlie log", "Delta log"]);
         request.onDeliverySettled?.();
-        await read({ plan, part: 1, documentId: delta, cited: true });
-        request.onOutputTruncated?.();
-        await expect
-          .poll(() => {
-            const steps = harbour.turns.filter((turn) => turn.steps).at(-1)?.steps ?? [];
-            const last = steps.filter((step) => step.kind === "call").at(-1);
-            replay =
-              last?.kind === "call"
-                ? (last.replay as Record<string, unknown> | undefined)
-                : undefined;
-            return replay;
-          })
-          .toBeDefined();
-        replayed = await read({ ...replay });
+        for (const narrowed of [
+          { documentId: delta },
+          { documentId: "Delta log" },
+          { documentIds: ["Delta log"] },
+        ]) {
+          const before = harbour.turns.filter((turn) => turn.steps).at(-1)?.steps?.length ?? 0;
+          await read({ plan, part: 1, ...narrowed, cited: true });
+          request.onOutputTruncated?.();
+          let replay: Record<string, unknown> | undefined;
+          await expect
+            .poll(() => {
+              const steps = harbour.turns.filter((turn) => turn.steps).at(-1)?.steps ?? [];
+              const last = steps
+                .slice(before)
+                .filter((step) => step.kind === "call")
+                .at(-1);
+              replay = last?.kind === "call" ? { ...last.replay } : undefined;
+              return replay?.plan;
+            })
+            .toBeDefined();
+          if (!replay) throw new Error("The cut read left no replay target.");
+          replays.push(replay);
+          await harbour.core.renameDocument(delta, "Delta log (old)");
+          await harbour.core.renameDocument(charlie.id, "Delta log");
+          replayed.push((await read({ ...replay })).documents.map((doc) => doc.documentId));
+          await harbour.core.renameDocument(charlie.id, "Charlie log");
+          await harbour.core.renameDocument(delta, "Delta log");
+        }
       },
     );
-    expect(replay).toMatchObject({ part: 1, cited: true });
-    expect(replayed?.documents.map((doc) => doc.document)).toEqual(["Delta log"]);
+    for (const replay of replays) expect(replay).toMatchObject({ part: 1, cited: true });
+    expect(replayed).toEqual([[delta], [delta], [delta]]);
     const refusedInParts = ["passageId", "passageIds", "from"];
     const aroundOnePassage = ["before", "after"];
     const recorded = ["plan", "part", "folderId", "documentIds", "documentId", "cited"];

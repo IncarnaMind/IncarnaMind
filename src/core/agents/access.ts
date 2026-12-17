@@ -5248,6 +5248,7 @@ export function createAgentAccess(
     disclosedDocumentIds: string[];
     reads: RunCallRead[];
     declared?: RunCallDeclaredScope;
+    chosen: Parameters<typeof partReadCursor>[1];
   }> => {
     if (
       input.passageId !== undefined ||
@@ -5287,6 +5288,8 @@ export function createAgentAccess(
       input.documentId === undefined
         ? undefined
         : resolveInPart(rawDocumentRef(input.documentId, "documentId"));
+    // A cut part is read again by the ids this call resolved, never by a name another may take.
+    const chosen = { ...given, ...(explicitOne !== undefined && { documentId: explicitOne }) };
     if (explicitOne !== undefined) {
       if (given !== undefined) {
         if ("folderId" in given && !reachedFolders(deps, pairing).has(given.folderId)) {
@@ -5853,6 +5856,7 @@ export function createAgentAccess(
       disclosedDocumentIds,
       reads,
       ...(declared && { declared }),
+      chosen,
     };
   };
 
@@ -10816,7 +10820,7 @@ export function createAgentAccess(
         [READ_DOCUMENTS],
         async (pairing) => {
           const reach = new Set(scopeOf(pairing, undefined));
-          const { result, passages, folder, disclosedDocumentIds, reads, declared } =
+          const { result, passages, folder, disclosedDocumentIds, reads, declared, chosen } =
             await readPart(pairing, reach, input, limit);
           const named = summarizeNoteRead(
             result.documents.map((each) => ({ id: each.documentId, name: each.document })),
@@ -10831,7 +10835,7 @@ export function createAgentAccess(
             ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
             summary: named.summary,
             ...(named.readBatch && { readBatch: named.readBatch }),
-            readCursor: partReadCursor(result, input),
+            readCursor: partReadCursor(result, { ...chosen, cited: input.cited }),
             ...(reads.length > 0 && { reads }),
             ...(declared && { declared }),
           };
