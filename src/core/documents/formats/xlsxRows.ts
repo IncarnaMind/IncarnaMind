@@ -5,9 +5,17 @@
  * (#3963). All of them are read; each is named so the text says what the grid alone doesn't.
  */
 import { parseCellRef } from "../../../shared/units";
+import { ExtractionError } from "./errors";
 import type { Sheet } from "./grid";
 import type { OfficePackage } from "./officePackage";
 import { child, descendants, parseXml, type XmlElement } from "./xml";
+import { PartTooLargeError } from "./zip";
+
+/** A sheet part that won't inflate or parse: the file is damaged there, not over a limit. */
+export const brokenPart = (error: unknown) =>
+  error instanceof ExtractionError &&
+  error.reason === "unreadable" &&
+  !(error instanceof PartTooLargeError);
 
 /** What a sheet's rows need beside them to settle which it sets aside (`setAsideRows`). */
 export interface RowFacts {

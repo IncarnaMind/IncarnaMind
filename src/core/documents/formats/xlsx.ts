@@ -42,7 +42,7 @@ import {
   readDrawings,
   readNotes,
 } from "./xlsxDrawings";
-import { cutRows, setAsideRows, tableFilters, watchedChunks } from "./xlsxRows";
+import { brokenPart, cutRows, setAsideRows, tableFilters, watchedChunks } from "./xlsxRows";
 import { readFont, readStyles, struckStyles, type WorkbookStyles } from "./xlsxStyles";
 import {
   child,
@@ -54,7 +54,7 @@ import {
   textOf,
   type XmlElement,
 } from "./xml";
-import { openPackage, PartTooLargeError } from "./zip";
+import { openPackage } from "./zip";
 
 /** The largest a sheet or the shared strings may inflate to while being read. */
 const MAX_STREAMED_BYTES = 256 * 1024 * 1024;
@@ -102,12 +102,6 @@ const LAYOUT_PARTS = [...SHEET_PARTS, "sheetView", "sheetFormatPr", "drawing"];
 
 /** An XML boolean, as Excel ("1") and LibreOffice ("true") write one. */
 const flagOn = (value: string | undefined): boolean => value === "1" || value === "true";
-
-/** A sheet part that won't inflate or parse: the file is damaged there, not over a limit. */
-const brokenPart = (error: unknown) =>
-  error instanceof ExtractionError &&
-  error.reason === "unreadable" &&
-  !(error instanceof PartTooLargeError);
 
 const isHiddenSheet = (entry: XmlElement) =>
   entry.attrs.state === "hidden" || entry.attrs.state === "veryHidden";
@@ -178,8 +172,7 @@ export async function readWorkbook(
   const sharedPart = partOfType(rels, "/sharedStrings", "xl/sharedStrings.xml");
   if (zip.has(sharedPart)) {
     const chunks = zip.textChunks(sharedPart, MAX_STREAMED_BYTES);
-    // A string table cut short loses only its last string; every sheet is still read (#3963).
-    for await (const si of streamElements(chunks, ["si"], true)) {
+    for await (const si of streamElements(chunks, ["si"], /* lastMayBeCut (#3963) */ true)) {
       if (looks) {
         const runs = stringRuns(si, looks);
         if (runs) sharedRuns.set(shared.length, runs);
@@ -625,8 +618,9 @@ export async function extractXlsx(
   if (noSheetRead(workbook))
     throw new ExtractionError("unreadable", "No sheet of the workbook could be read whole.");
   const units = gridUnits(workbook.sheets, true, 1, workbook.facts);
-  const hidden = readHidden ? [] : workbook.hiddenSheets;
-  await putWorkedValues(units, hidden, () => readWorkbook(bytes, limits, undefined, true));
+  // Only the hidden sheets left unread are read again, so their formulas' values can be worked out.
+  const readAll = () => readWorkbook(bytes, limits, undefined, true);
+  await putWorkedValues(units, workbook.hiddenSheets, readAll);
   return { units, workbook };
 }
 
