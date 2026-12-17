@@ -107,8 +107,6 @@ import {
   type NoteSteps,
   offerEditorUndo,
   offerHistoryUndo,
-  onTakenOut,
-  takeOutOfHistory,
   type UndoStack,
   type UndoStep,
   undoStackOf,
@@ -123,6 +121,7 @@ import {
   proposalsIn,
   rewrittenParagraphOf,
 } from "./editor/proposalReview";
+import { onTakenOut, takeOutOfHistory } from "./editor/takenOut";
 import { blockAt } from "./editor/writingPlace";
 import { translateNow as t } from "./i18n";
 import { EDIT_FROM_CORE, FROM_CORE, takeEditUpdates } from "./mindCopies";

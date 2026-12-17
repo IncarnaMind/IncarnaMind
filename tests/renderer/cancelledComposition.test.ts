@@ -1,0 +1,529 @@
+/**
+ * A composition the User cancels, such as pinyin ended with Esc, in an editor bound to the Note's
+ * Yjs document beside another window's, as in the app (#4105): it leaves the Note, its Undo and
+ * Redo, and the app's Undo offer as they were, and gives back words it was typed over. A kept
+ * composition is one step, as before.
+ */
+import type { Editor, JSONContent } from "@tiptap/core";
+import Collaboration from "@tiptap/extension-collaboration";
+import { type PluginView, TextSelection, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import * as Y from "yjs";
+import { MIND_CONTENT_FIELD } from "../../src/core";
+import { asOneStep, offerEditorUndo, undoStackOf } from "../../src/renderer/src/editor/editorUndo";
+import { drawHistory, keepHistory } from "../../src/renderer/src/editor/keptHistories";
+import { NoteUndoKeys, redoInNote, undoInNote } from "../../src/renderer/src/editor/noteUndoKeys";
+import { useUndo } from "../../src/renderer/src/undo";
+import { boundEditorTo, editorExtensions, headlessEditor } from "../helpers/editor";
+import { stubEditorDom } from "../helpers/editorDom";
+
+vi.mock("../../src/renderer/src/core", () => {
+  const nothing = new Proxy({}, { get: () => () => () => undefined });
+  return { core: nothing, files: nothing };
+});
+
+const FROM_HUB = Symbol("hub");
+
+beforeAll(stubEditorDom);
+afterAll(() => vi.unstubAllGlobals());
+beforeEach(() => useUndo.setState({ done: [], undone: [], aside: [], line: null, running: null }));
+
+/** The Note in the core and two windows kept in step through it, its content written by theirs. */
+type Block = string | readonly (readonly string[])[];
+
+/** A paragraph of `words`, or a table of `rows` of cells. */
+const contentOf = (blocks: readonly Block[]) => ({
+  type: "doc",
+  content: blocks.map((block) =>
+    typeof block === "string"
+      ? paragraph(block)
+      : {
+          type: "table",
+          content: block.map((row) => ({
+            type: "tableRow",
+            content: row.map((cell) => ({ type: "tableCell", content: [paragraph(cell)] })),
+          })),
+        },
+  ),
+});
+const paragraph = (words: string) => ({
+  type: "paragraph",
+  ...(words && { content: [{ type: "text", text: words }] }),
+});
+
+function note(blocks: readonly Block[]) {
+  const core = new Y.Doc();
+  const docs = [new Y.Doc(), new Y.Doc()] as const;
+  const all = [core, ...docs];
+  for (const doc of all) {
+    doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin === FROM_HUB) return;
+      for (const other of all) if (other !== doc) Y.applyUpdate(other, update, FROM_HUB);
+    });
+  }
+  const editor = boundEditorTo(docs[0], [NoteUndoKeys], true);
+  const other = boundEditorTo(docs[1]);
+  other.commands.setContent(contentOf(blocks));
+  return { editor, other, core };
+}
+
+const read = (editor: Editor) => {
+  const lines: string[] = [];
+  editor.state.doc.descendants((node) => {
+    if (!node.isTextblock) return true;
+    lines.push(node.textContent);
+    return false;
+  });
+  return lines;
+};
+
+/** Where `words` are in the Note, `offset` characters into them. */
+function at(editor: Editor, words: string, offset = words.length): number {
+  let found = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (found >= 0 || !node.isTextblock) return found < 0;
+    const index = node.textContent.indexOf(words);
+    if (index >= 0) found = pos + 1 + index + offset;
+    return false;
+  });
+  if (found < 0) throw new Error(`"${words}" isn't in the Note.`);
+  return found;
+}
+
+function select(editor: Editor, from: number, to = from): void {
+  editor.view.dispatch(
+    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)),
+  );
+}
+
+/** As 650 ms passing would: the history's clock is out of a fake timer's reach. */
+function pause(editor: Editor): void {
+  const history = undoStackOf(editor);
+  if (history && history.lastChange > 0) history.lastChange -= 650;
+}
+
+let compositions = 100;
+
+/** Hands the editor's plugins a composition event, as the view would. */
+function dom(editor: Editor, type: "compositionstart" | "compositionend", data: string): void {
+  for (const plugin of editor.state.plugins) {
+    plugin.props.handleDOMEvents?.[type]?.call(plugin, editor.view, {
+      type,
+      data,
+    } as CompositionEvent);
+  }
+}
+
+/**
+ * An input method's composition as ProseMirror reads it from Chromium: its start, then each shown
+ * text replacing the last (the first replacing the selection), a pause before each.
+ */
+function compose(editor: Editor) {
+  const id = ++compositions;
+  dom(editor, "compositionstart", "");
+  let shown = "";
+  const show = (text: string) => {
+    pause(editor);
+    const { from, to } = editor.state.selection;
+    const start = from - shown.length;
+    const tr = text
+      ? editor.state.tr.insertText(text, start, shown ? from : to)
+      : editor.state.tr.delete(start, shown ? from : to);
+    editor.view.dispatch(tr.setMeta("composition", id));
+    shown = text;
+  };
+  /** Ends it with `data`, then waits as the editor does for ProseMirror's last write of it. */
+  const end = async (data: string) => {
+    dom(editor, "compositionend", data);
+    await new Promise((done) => setTimeout(done, 60));
+  };
+  return {
+    show(...texts: string[]) {
+      for (const text of texts) show(text);
+    },
+    /** Esc: the shown text goes and the composition ends with nothing. */
+    async cancel() {
+      if (shown) show("");
+      await end("");
+    },
+    /** Backspace until no letter is left, which ends it with nothing too. */
+    async backspace() {
+      while (shown) show(shown.slice(0, -1));
+      await end("");
+    },
+    async keep(text: string) {
+      show(text);
+      await end(text);
+    },
+  };
+}
+
+const selected = (editor: Editor) =>
+  editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to);
+
+const steps = (editor: Editor) => {
+  const history = undoStackOf(editor);
+  return { undo: history?.undoStack.length ?? 0, redo: history?.redoStack.length ?? 0 };
+};
+
+/** Types `words` at `pos` as one step of this window's, then lets its capture window pass. */
+function type(editor: Editor, pos: number, words: string): void {
+  asOneStep(editor, () => editor.commands.insertContentAt(pos, words));
+  pause(editor);
+}
+
+const PLACES = {
+  "at the start of a paragraph": { blocks: ["Tide turns.", "Other."], pos: "Tide", offset: 0 },
+  "in the middle of a paragraph": { blocks: ["Tide turns.", "Other."], pos: "Tide", offset: 2 },
+  "at the end of a paragraph": {
+    blocks: ["Tide turns.", "Other."],
+    pos: "Tide turns.",
+    offset: 11,
+  },
+  "in an empty paragraph": { blocks: ["Tide turns.", "", "Other."], pos: "", offset: 0 },
+  "in a table cell": { blocks: [[["Cell", "Two"]], "Other."], pos: "Cell", offset: 4 },
+} as const;
+
+/** The caret's place: an empty paragraph is the first one with no text. */
+function placeOf(editor: Editor, place: (typeof PLACES)[keyof typeof PLACES]): number {
+  if (place.pos) return at(editor, place.pos, place.offset);
+  let found = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (found < 0 && node.type.name === "paragraph" && node.content.size === 0) found = pos + 1;
+    return found < 0;
+  });
+  return found;
+}
+
+describe.each(Object.entries(PLACES))("a composition %s", (_, place) => {
+  it("cancelled with nothing to Undo leaves the Note and its history as they were", async () => {
+    const { editor, other } = note(place.blocks);
+    const before = read(editor);
+    select(editor, placeOf(editor, place));
+    const was = steps(editor);
+    const ime = compose(editor);
+    ime.show("c", "chao", "chaoxi");
+    await ime.cancel();
+    expect(read(editor)).toEqual(before);
+    expect(read(other)).toEqual(before);
+    expect(steps(editor)).toEqual(was);
+  });
+
+  it("cancelled after an Undo: Undo gains no step and Redo still brings the undone words back", async () => {
+    const { editor, other } = note(place.blocks);
+    const before = read(editor);
+    type(editor, at(editor, "Other.", 0), "Draft ");
+    undoInNote(editor);
+    expect(read(editor)).toEqual(before);
+    select(editor, placeOf(editor, place));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    other.commands.insertContentAt(at(other, "Other."), " Theirs.");
+    ime.show("chaoxi");
+    await ime.cancel();
+    const theirs = before.map((line) => (line === "Other." ? "Other. Theirs." : line));
+    expect(read(editor)).toEqual(theirs);
+    redoInNote(editor);
+    expect(read(editor)).toEqual(
+      theirs.map((l) => (l === "Other. Theirs." ? "Draft Other. Theirs." : l)),
+    );
+    undoInNote(editor);
+    expect(read(other)).toEqual(theirs);
+  });
+
+  it("kept: one step, which Undo takes back whole", async () => {
+    const { editor } = note(place.blocks);
+    const before = read(editor);
+    select(editor, placeOf(editor, place));
+    const ime = compose(editor);
+    ime.show("c", "chao", "chaoxi");
+    await ime.keep("潮汐");
+    expect(read(editor).join("")).toContain("潮汐");
+    undoInNote(editor);
+    expect(read(editor)).toEqual(before);
+  });
+});
+
+describe("a composition taken back with Backspace to no letter", () => {
+  it("leaves the Note and its history as they were, and Redo brings back the undone words", async () => {
+    const { editor } = note(["Tide turns.", "Other."]);
+    type(editor, at(editor, "Other."), " Draft");
+    undoInNote(editor);
+    select(editor, at(editor, "Tide turns."));
+    const was = steps(editor);
+    const ime = compose(editor);
+    ime.show("c", "ch", "chao");
+    await ime.backspace();
+    expect(read(editor)).toEqual(["Tide turns.", "Other."]);
+    expect(steps(editor)).toEqual(was);
+    redoInNote(editor);
+    expect(read(editor)).toEqual(["Tide turns.", "Other. Draft"]);
+  });
+});
+
+describe("typing at once after a cancelled composition", () => {
+  it("is a step of its own, apart from the one before the composition", async () => {
+    const { editor } = note(["Tide turns.", "Other."]);
+    asOneStep(editor, () => editor.commands.insertContentAt(at(editor, "Other."), " Draft"));
+    select(editor, at(editor, "Tide turns."));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    await ime.cancel();
+    editor.commands.insertContentAt(at(editor, "Tide turns."), " Now");
+    undoInNote(editor);
+    expect(read(editor)).toEqual(["Tide turns.", "Other. Draft"]);
+  });
+});
+
+describe("a change from another window in the same paragraph", () => {
+  it("stays through a cancelled composition, which leaves no step and keeps Redo", async () => {
+    const { editor, other } = note(["Tide turns.", "Other."]);
+    type(editor, at(editor, "Other."), " Draft");
+    undoInNote(editor);
+    select(editor, at(editor, "Tide turns."));
+    const was = steps(editor);
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    other.commands.insertContentAt(at(other, "Tide", 0), "Big ");
+    ime.show("chaoxi");
+    await ime.cancel();
+    expect(read(editor)).toEqual(["Big Tide turns.", "Other."]);
+    expect(steps(editor)).toEqual(was);
+    redoInNote(editor);
+    expect(read(other)).toEqual(["Big Tide turns.", "Other. Draft"]);
+  });
+
+  it("stays when a kept composition is taken back", async () => {
+    const { editor, other } = note(["Tide turns.", "Other."]);
+    select(editor, at(editor, "Tide turns."));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    other.commands.insertContentAt(at(other, "Tide", 0), "Big ");
+    await ime.keep("潮");
+    expect(read(editor)).toEqual(["Big Tide turns.潮", "Other."]);
+    undoInNote(editor);
+    expect(read(other)).toEqual(["Big Tide turns.", "Other."]);
+  });
+});
+
+describe("a composition over selected words", () => {
+  it("cancelled gives the selected words back, with nothing to Undo or Redo", async () => {
+    const { editor } = note(["Tide turns.", "Other."]);
+    select(editor, at(editor, "Tide", 0), at(editor, "Tide"));
+    const was = steps(editor);
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    await ime.cancel();
+    expect(read(editor)).toEqual(["Tide turns.", "Other."]);
+    expect(steps(editor)).toEqual(was);
+    expect(selected(editor)).toBe("Tide");
+  });
+
+  it("taken back with Backspace to no letter gives them back too, still selected, and keeps Redo", async () => {
+    const { editor } = note(["Tide turns.", "Other."]);
+    type(editor, at(editor, "Other."), " Draft");
+    undoInNote(editor);
+    select(editor, at(editor, "Tide", 0), at(editor, "Tide"));
+    const was = steps(editor);
+    const ime = compose(editor);
+    ime.show("c", "ch", "cha");
+    await ime.backspace();
+    expect(read(editor)).toEqual(["Tide turns.", "Other."]);
+    expect(steps(editor)).toEqual(was);
+    expect(selected(editor)).toBe("Tide");
+    redoInNote(editor);
+    expect(read(editor)).toEqual(["Tide turns.", "Other. Draft"]);
+  });
+
+  it("kept replaces them in one step, which Undo takes back", async () => {
+    const { editor } = note(["Tide turns.", "Other."]);
+    select(editor, at(editor, "Tide", 0), at(editor, "Tide"));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    await ime.keep("潮");
+    expect(read(editor)).toEqual(["潮 turns.", "Other."]);
+    undoInNote(editor);
+    expect(read(editor)).toEqual(["Tide turns.", "Other."]);
+  });
+});
+
+describe("the app's Undo offer for the Note's last edit", () => {
+  const offered = () => {
+    const { editor, other } = note(["Tide turns.", "Other."]);
+    type(editor, at(editor, "Other."), " Earlier.");
+    offerEditorUndo(editor, (t) => t("aiText.markedAsMine"));
+    expect(useUndo.getState().done).toHaveLength(1);
+    select(editor, at(editor, "Tide turns."));
+    return { editor, other };
+  };
+
+  it("survives a cancelled composition, and still takes the edit back", async () => {
+    const { editor } = offered();
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    await ime.cancel();
+    const [offer] = useUndo.getState().done;
+    expect(offer).toBeDefined();
+    if (offer) await useUndo.getState().undo(offer);
+    expect(read(editor)).toEqual(["Tide turns.", "Other."]);
+  });
+
+  it("survives a cancelled composition while another window types", async () => {
+    const { editor, other } = offered();
+    const ime = compose(editor);
+    ime.show("c");
+    other.commands.insertContentAt(at(other, "Tide", 0), "Big ");
+    ime.show("chao");
+    await ime.cancel();
+    expect(useUndo.getState().done).toHaveLength(1);
+  });
+
+  it("is withdrawn by a kept one", async () => {
+    const { editor } = offered();
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    await ime.keep("潮");
+    expect(useUndo.getState().done).toEqual([]);
+  });
+});
+
+describe("Redo put back after a cancelled composition", () => {
+  const CITED = {
+    type: "paragraph",
+    content: [
+      { type: "text", text: "Rates rose ", marks: [{ type: "bold" }] },
+      { type: "citation", attrs: { documentId: "doc-1", quote: "Rates rose in May." } },
+    ],
+  };
+  const ROW = {
+    type: "tableRow",
+    content: ["C", "D"].map((cell) => ({ type: "tableCell", content: [paragraph(cell)] })),
+  };
+
+  it("brings back a whole paragraph with a Citation and a table row, with their marks, after edits around them", async () => {
+    const { editor, other } = note(["Before.", [["Ann", "Bob"]], "After."]);
+    asOneStep(editor, () => {
+      const { schema, doc } = editor.state;
+      let tableEnd = -1;
+      doc.descendants((node, pos) => {
+        if (node.type.name === "table") tableEnd = pos + node.nodeSize - 1;
+        return tableEnd < 0;
+      });
+      const tr = editor.state.tr.insert(tableEnd, schema.nodeFromJSON(ROW));
+      tr.insert(at(editor, "Before.") + 1, schema.nodeFromJSON(CITED));
+      editor.view.dispatch(tr);
+    });
+    pause(editor);
+    const made: JSONContent = editor.getJSON();
+    undoInNote(editor);
+    expect(read(editor)).toEqual(["Before.", "Ann", "Bob", "After."]);
+
+    select(editor, at(editor, "After."));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    await ime.cancel();
+    other.commands.insertContentAt(at(other, "Before."), " More.");
+    other.commands.insertContentAt(at(other, "After.", 0), "Theirs. ");
+    other.commands.deleteRange({ from: at(other, "After.", 0), to: at(other, "After.", 3) });
+
+    redoInNote(editor);
+    const json: JSONContent = editor.getJSON();
+    const [, cited, table] = json.content ?? [];
+    expect(cited).toMatchObject(CITED);
+    expect(cited?.content?.[1]?.attrs).toEqual(made.content?.[1]?.content?.[1]?.attrs);
+    expect(table?.content?.[1]).toMatchObject(ROW);
+    expect(read(other)).toEqual([
+      "Before. More.",
+      "Rates rose ",
+      "Ann",
+      "Bob",
+      "C",
+      "D",
+      "Theirs. er.",
+    ]);
+  });
+});
+
+/** An editor drawing the Undo history its tab keeps, as ../../src/renderer/src/tabCopies does. */
+function tabEditor(doc: Y.Doc, history: Y.UndoManager) {
+  const editor = headlessEditor(
+    [
+      ...editorExtensions(),
+      NoteUndoKeys,
+      Collaboration.configure({
+        document: doc,
+        field: MIND_CONTENT_FIELD,
+        yUndoOptions: { undoManager: history },
+      }),
+    ],
+    true,
+  );
+  const sync = editor.state.plugins.find((plugin) => plugin.spec.key === ySyncPluginKey);
+  const view = {
+    get state() {
+      return editor.state;
+    },
+    dispatch: (transaction: Transaction) => editor.view.dispatch(transaction),
+    hasFocus: () => false,
+  } as unknown as EditorView;
+  let binding: PluginView | undefined;
+  editor.on("transaction", () => binding?.update?.(view, editor.state));
+  binding = sync?.spec.view?.(view);
+  const drawn = drawHistory(history, editor);
+  const close = () => {
+    drawn();
+    binding?.destroy?.();
+    binding = undefined;
+    if (!editor.isDestroyed) editor.destroy();
+  };
+  onTestFinished(close);
+  return { editor, close };
+}
+
+/** A Note open in a tab whose history the tab keeps, its first lines in no step. */
+function tabNote(mindId: string, lines: readonly Block[]) {
+  const doc = new Y.Doc();
+  const history = new Y.UndoManager(doc.getXmlFragment(MIND_CONTENT_FIELD), {
+    trackedOrigins: new Set([ySyncPluginKey]),
+  });
+  onTestFinished(keepHistory(history, "tab", mindId));
+  const shown = tabEditor(doc, history);
+  shown.editor.commands.setContent(contentOf(lines));
+  history.clear();
+  return { doc, history, ...shown };
+}
+
+describe("a composition open as its Note closes or another Note opens", () => {
+  it("leaves nothing open on the Note's history, and the next Note's history is its own", async () => {
+    const a = tabNote("note-a", ["Tide turns.", "Other."]);
+    type(a.editor, at(a.editor, "Other."), " Draft");
+    undoInNote(a.editor);
+    select(a.editor, at(a.editor, "Tide turns."));
+    compose(a.editor).show("c", "chao");
+    a.close();
+    expect(a.history.redoStack).toHaveLength(0);
+    const kept = a.history.undoStack.length;
+
+    const b = tabNote("note-b", ["Bay.", "Shore."]);
+    type(b.editor, at(b.editor, "Shore."), " Sand");
+    undoInNote(b.editor);
+    select(b.editor, at(b.editor, "Bay."));
+    const ime = compose(b.editor);
+    ime.show("c", "chao");
+    await ime.cancel();
+    expect(b.history.redoStack).toHaveLength(1);
+    redoInNote(b.editor);
+    expect(read(b.editor)).toEqual(["Bay.", "Shore. Sand"]);
+    expect(a.history.undoStack).toHaveLength(kept);
+    expect(a.history.redoStack).toHaveLength(0);
+
+    const again = tabEditor(a.doc, a.history).editor;
+    type(again, at(again, "Other."), " Later");
+    offerEditorUndo(again, (t) => t("aiText.markedAsMine"));
+    expect(useUndo.getState().done).toHaveLength(1);
+    type(again, at(again, "Tide turns."), " Then");
+    expect(useUndo.getState().done).toEqual([]);
+  });
+});
