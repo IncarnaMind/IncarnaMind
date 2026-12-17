@@ -1,7 +1,11 @@
 /** Builds a conversation's file plan from laid-out entries, and narrows it without renaming (#4392). */
 import type { ConversationFileSyncItem } from "./conversationFilesAdapter";
-import { conversationIndexRel, foldFileKey } from "./conversationFilesFormat";
-import { planConversationIndex } from "./conversationFilesIndex";
+import {
+  type ConversationScopeNotice,
+  conversationIndexRel,
+  foldFileKey,
+} from "./conversationFilesFormat";
+import { planConversationIndex, splitOwnTranscript } from "./conversationFilesIndex";
 import type {
   ConversationFileEntry,
   ConversationFileLookup,
@@ -71,16 +75,25 @@ export function assemblePlan(input: {
   readonly unready: readonly UnreadyLine[];
   readonly notSharedCount: number;
   readonly nothingShared: boolean;
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscriptId?: string | null;
   readonly lookups: PlanLookups;
 }): ConversationFilePlan {
   const { libraryDir, docEntries, noteEntries, unready, lookups } = input;
+  const {
+    ownTranscript,
+    documents: scopeDocs,
+    unready: scopeUnready,
+  } = splitOwnTranscript(input.ownTranscriptId, docEntries, unready);
   const index = planConversationIndex({
     libraryDir,
     nothingShared: input.nothingShared,
     notSharedCount: input.notSharedCount,
+    scopeNotice: input.scopeNotice,
+    ownTranscript,
     notes: noteEntries,
-    documents: docEntries,
-    unready,
+    documents: scopeDocs,
+    unready: scopeUnready,
   });
   for (const listing of index.listings) {
     register(lookups, listing.fullRelPath, { kind: "index", fullRelPath: listing.fullRelPath });

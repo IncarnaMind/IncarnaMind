@@ -1,5 +1,9 @@
 import { clockTime } from "../../shared/clock";
 import type { UnitText } from "../../shared/units";
+import {
+  type ConversationScopeNotice,
+  formatConversationScopeLine,
+} from "./conversationFilesScopeNotice";
 
 export {
   assertHandedPathAllowed,
@@ -8,6 +12,7 @@ export {
   foldFileKey,
   lookupConversationFile,
 } from "./conversationFilesPaths";
+export { type ConversationScopeNotice, formatConversationScopeLine };
 
 /** Subfolder inside a conversation's working folder holding mirrored Library text files (#4392). */
 export const CONVERSATION_LIBRARY_DIR = "library";
@@ -156,17 +161,31 @@ export interface ConversationIndexFolder {
   readonly size: number;
 }
 
+interface IndexReadyDocument {
+  readonly fullRelPath: string;
+  readonly name: string;
+  readonly documentKind: string;
+  readonly folderLabel: string;
+  readonly size: number;
+  readonly notRead?: string;
+}
+
+interface IndexUnreadyDocument {
+  readonly name: string;
+  readonly kind: string;
+  readonly folderLabel: string;
+  readonly reason: keyof typeof UNREADY_REASON_TEXT;
+}
+
 export function formatConversationIndex(input: {
   readonly nothingShared: boolean;
   readonly notSharedCount: number;
-  readonly documents: readonly {
-    readonly fullRelPath: string;
-    readonly name: string;
-    readonly documentKind: string;
-    readonly folderLabel: string;
-    readonly size: number;
-    readonly notRead?: string;
-  }[];
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscript?:
+    | ({ readonly ready: true } & IndexReadyDocument)
+    | ({ readonly ready: false } & IndexUnreadyDocument)
+    | null;
+  readonly documents: readonly IndexReadyDocument[];
   readonly notes: readonly {
     readonly mindId: string;
     readonly fullRelPath: string;
@@ -174,16 +193,14 @@ export function formatConversationIndex(input: {
     readonly folderLabel: string;
     readonly size: number;
   }[];
-  readonly unready: readonly {
-    readonly name: string;
-    readonly kind: string;
-    readonly folderLabel: string;
-    readonly reason: keyof typeof UNREADY_REASON_TEXT;
-  }[];
+  readonly unready: readonly IndexUnreadyDocument[];
   /** When set, Documents are listed in each Folder's own INDEX.txt and only these lines here. */
   readonly folders?: readonly ConversationIndexFolder[];
 }): string {
   const lines: string[] = CONVERSATION_INDEX_HEADER.split("\n");
+  if (!input.nothingShared && input.scopeNotice) {
+    lines.push(formatConversationScopeLine(input.scopeNotice));
+  }
   if (input.nothingShared) {
     lines.push(
       input.notSharedCount > 0
@@ -196,9 +213,22 @@ export function formatConversationIndex(input: {
         `Not shared: ${input.notSharedCount} ${input.notSharedCount === 1 ? "Document" : "Documents"} outside your shared Folders (the User can share more in Settings > AI).`,
       );
     }
-    if (input.documents.length === 0 && input.notes.length === 0 && input.unready.length === 0) {
+    if (
+      !input.ownTranscript &&
+      input.documents.length === 0 &&
+      input.notes.length === 0 &&
+      input.unready.length === 0
+    ) {
       lines.push("No Documents or other Notes are currently in reach.");
     }
+  }
+  if (input.ownTranscript) {
+    lines.push("", "This meeting's Transcript:");
+    lines.push(
+      input.ownTranscript.ready
+        ? `- ${input.ownTranscript.fullRelPath} | ${input.ownTranscript.name} | ${input.ownTranscript.documentKind} | Folder: ${input.ownTranscript.folderLabel} | ${formatByteSize(input.ownTranscript.size)}`
+        : `- ${input.ownTranscript.name} | ${input.ownTranscript.kind} | Folder: ${input.ownTranscript.folderLabel} | ${UNREADY_REASON_TEXT[input.ownTranscript.reason]}`,
+    );
   }
   if (input.folders) {
     const total = input.folders.reduce((sum, folder) => sum + folder.documents, 0);
@@ -292,24 +322,4 @@ function labelForUnit(unit: UnitText, fallbackIndex: number): string {
 export function formatDocumentUnitsText(units: readonly UnitText[]): string {
   if (units.length === 0) return "";
   return units.map((unit, index) => `${labelForUnit(unit, index)}\n${unit.text}`).join("\n\n");
-}
-
-/** Formats a mirrored Library Document file from Units (or fallback Passages) with an optional `[Not read: …]` banner. */
-export function formatMirroredDocumentText(
-  units: readonly UnitText[],
-  fallbackPassages: readonly { page?: number | null; text: string }[],
-  notRead?: string,
-): string {
-  const body =
-    units.length > 0
-      ? formatDocumentUnitsText(units)
-      : fallbackPassages
-          .map((each) =>
-            each.page !== null && each.page !== undefined
-              ? `[Page ${each.page}]\n${each.text}`
-              : each.text,
-          )
-          .join("\n\n");
-  if (!notRead) return body;
-  return body !== "" ? `[Not read: ${notRead}]\n\n${body}` : `[Not read: ${notRead}]`;
 }

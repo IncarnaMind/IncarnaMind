@@ -1146,7 +1146,7 @@ describe("conversationFiles end-to-end reply preservation and partly read Docume
       expect(end.state).toBe("landed");
       expect(seenIndex).toContain("Not ready yet (1):");
       expect(seenIndex).toContain("ZeroPassageScan");
-      expect(seenIndex).not.toContain("Documents (");
+      expect(seenIndex).not.toMatch(/^Documents \(/m);
       expect(seenFolderFiles).toEqual([]);
     } finally {
       await core.close();

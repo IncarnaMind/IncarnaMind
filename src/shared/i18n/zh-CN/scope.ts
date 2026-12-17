@@ -2,6 +2,7 @@ import type { messages as english } from "../en/scope";
 
 export const messages = {
   "scope.answer.empty": "搜索范围内没有文档。移除范围即可搜索全部文档。",
+  "scope.chip.allEmptyFolder": "“{folder}”中还没有文档，因此搜索全部文档。",
   "scope.chip.clear": "清除搜索范围",
   "scope.chip.count.deleted": "{count} 项已删除",
   "scope.chip.count.deleted.one": "1 项已删除",
