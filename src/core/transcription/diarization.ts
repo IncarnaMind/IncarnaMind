@@ -5,7 +5,8 @@
  * `process` holds its thread until it is done, so the desktop app runs it in a process of its
  * own (src/main/speakerProcess.ts).
  */
-import { readFileSync, statSync } from "node:fs";
+import { appendFileSync, readFileSync, statSync } from "node:fs";
+import { dirname, join as joinPath } from "node:path";
 import type { SpeakerEmbeddingExtractor } from "sherpa-onnx-node";
 import { MEETING_SAMPLE_RATE, type SpeakerModelFiles, type VoiceTurn } from "../adapters";
 import { SHERPA } from "./sherpa";
@@ -574,7 +575,20 @@ export async function createSherpaSeparator({
   windowSeconds?: number;
 } = {}): Promise<(request: SeparationRequest) => VoiceTurn[]> {
   const sherpa = await SHERPA.load();
+  let diagFile = "";
+  const diag = (line: string) => {
+    try {
+      appendFileSync(diagFile, `${new Date().toISOString()} ${line}\n`);
+    } catch {}
+  };
   return (request) => {
+    diagFile = joinPath(dirname(dirname(dirname(request.model.segmentation))), "diag687.log");
+    let t = Date.now();
+    const lap = (name: string) => {
+      const now = Date.now();
+      diag(`${name} ${now - t}ms`);
+      t = now;
+    };
     const { model } = request;
     const engine = new sherpa.OfflineSpeakerDiarization({
       segmentation: {
@@ -587,18 +601,30 @@ export async function createSherpaSeparator({
       minDurationOn: 0.3,
       minDurationOff: 0.5,
     });
+    lap(`engine-created threads=${model.threads}`);
     const { samples, spans: partSpans } = joinParts(request.parts);
+    lap(
+      `joined parts=${request.parts.length} seconds=${Math.round(samples.length / MEETING_SAMPLE_RATE)}`,
+    );
     if (samples.length === 0) return [];
-    const segments = segmentsByWindow(samples, windowSeconds, (window) => engine.process(window));
+    const segments = segmentsByWindow(samples, windowSeconds, (window) => {
+      const w0 = Date.now();
+      const found = engine.process(window);
+      diag(
+        `window seconds=${Math.round(window.length / MEETING_SAMPLE_RATE)} segments=${found.length} voices=${new Set(found.map((x) => x.speaker)).size} ${Date.now() - w0}ms`,
+      );
+      return found;
+    });
+    lap(`segmented total=${segments.length}`);
     const extractor = new sherpa.SpeakerEmbeddingExtractor({
       model: model.embedding,
       numThreads: model.threads,
       debug: 0,
     });
-    const { map: joined, prints } = joinVoiceGroups(
-      voiceprintsOf(extractor, samples, segments),
-      samePerson,
-    );
+    const printed = voiceprintsOf(extractor, samples, segments);
+    lap("voiceprints");
+    const { map: joined, prints } = joinVoiceGroups(printed, samePerson);
+    lap(`joined voices=${prints.size}`);
     const { turns, voiceOf } = meetingTurns(
       segments.map((segment) => ({
         ...segment,
@@ -606,14 +632,19 @@ export async function createSherpaSeparator({
       })),
       partSpans,
     );
+    lap(`turns=${turns.length}`);
     if (!request.spans?.length || prints.size < 2) return turns;
     const voicePrints = new Map<number, Float32Array>();
     for (const [speaker, print] of prints) {
       const voice = voiceOf.get(speaker);
       if (voice !== undefined) voicePrints.set(voice, print);
     }
-    return refineTurnsWithSpans(turns, voicePrints, request.spans, (startMs, endMs) =>
-      embedMeetingRange(extractor, samples, partSpans, startMs, endMs),
-    );
+    let embeds = 0;
+    const refined = refineTurnsWithSpans(turns, voicePrints, request.spans, (startMs, endMs) => {
+      embeds++;
+      return embedMeetingRange(extractor, samples, partSpans, startMs, endMs);
+    });
+    lap(`refined spans=${request.spans.length} embeds=${embeds}`);
+    return refined;
   };
 }

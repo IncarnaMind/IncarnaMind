@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../../../src/core/api";
 import {
@@ -191,6 +193,25 @@ test("60-minute two-voice call: Stop to the last speaker label, memory, window",
     );
 
     const { cues } = await readSavedVtt(dataDir, meetingId);
+    const documentId = (final as { documentId?: string } | null)?.documentId ?? "";
+    const told = await window.evaluate(async (id) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const found = (await core.listDocuments()).find((each) => each.id === id);
+      return found ? { speakers: found.speakers } : null;
+    }, documentId);
+    const lines = told?.speakers?.lines ?? {};
+    const diagText = await readFile(join(dataDir, "diag687.log"), "utf8").catch(() => "none");
+    const logText = await readFile(join(dataDir, "logs", "incarnamind.log"), "utf8").catch(
+      () => "",
+    );
+    console.log(`DIAG687\n${diagText}`);
+    console.log(
+      `LOG687\n${logText
+        .split("\n")
+        .filter((line) => /speaker|transcript\.(saved|finish)/i.test(line))
+        .slice(0, 40)
+        .join("\n")}`,
+    );
     const voiceOf = (text: string) => {
       const lower = text.toLowerCase();
       for (const turn of turns) {
@@ -206,7 +227,8 @@ test("60-minute two-voice call: Stop to the last speaker label, memory, window",
       const voice = voiceOf(cue.text);
       if (!voice) continue;
       known++;
-      const label = cue.speaker ?? "?";
+      const label =
+        (cue.speaker && lines[`${Math.round(cue.startMs)} ${cue.speaker}`]) ?? cue.speaker ?? "?";
       const row = table.get(label) ?? new Map<string, number>();
       row.set(voice, (row.get(voice) ?? 0) + 1);
       table.set(label, row);
@@ -222,7 +244,10 @@ test("60-minute two-voice call: Stop to the last speaker label, memory, window",
       stopToSavedSec: Math.round(savedMs / 1000),
       separatingFromSec: Math.round(separatingFromMs / 1000),
       stopToLastLabelSec: Math.round(doneMs / 1000),
-      speakers: (final as { speakers?: unknown } | null)?.speakers ?? null,
+      documentFound: told !== null,
+      speakerLines: Object.keys(lines).length,
+      speakerLabels: told?.speakers?.labels ?? null,
+      problem: (final as { problem?: unknown } | null)?.problem ?? null,
       labels: Object.fromEntries(
         [...table].map(([label, row]) => [label, Object.fromEntries(row)]),
       ),
