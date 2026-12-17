@@ -79,6 +79,15 @@ import {
 } from "./api";
 import { scheduleModelOf } from "./chatModelNames";
 import { type Cell, headerRow } from "./documents/formats/grid";
+import {
+  figuresAt,
+  headersAbove,
+  inheritedColumnRoles,
+  ownerOf,
+  readRole,
+  repeatedIds,
+  rowOwnerOf,
+} from "./figureScheduleLookups";
 import type { Language } from "./language";
 import { plainText } from "./mindText";
 import { layout as partsOf } from "./proposals/write";
@@ -590,43 +599,6 @@ function retainedAnalyses(blocks: Y.XmlFragment, nodes: readonly NodeJSON[], min
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-function ownerOf(occurrence: FigureOccurrence, owners: readonly Owner[]): Owner | null {
-  if (occurrence.locator.kind === "chart") {
-    const blockId = occurrence.locator.blockId;
-    return owners.find((owner) => owner.element.getAttribute("id") === blockId) ?? null;
-  }
-  const { from, to } = occurrence.locator;
-  return (
-    owners
-      .filter(
-        (owner) =>
-          owner.element.getAttribute("id") === from.blockId &&
-          owner.sentences.from < to.offset &&
-          owner.sentences.to > from.offset,
-      )
-      .sort((a, b) => b.check.checkedAt.localeCompare(a.check.checkedAt))[0] ?? null
-  );
-}
-
-// A verified document's table row is one claim, marked on its first cell and holding the figures
-// of every cell in the row (#1368).
-function rowOwnerOf(
-  occurrence: FigureOccurrence,
-  owners: readonly Owner[],
-  places: ReadonlyMap<string, Place>,
-): Owner | null {
-  if (occurrence.locator.kind !== "text" || !occurrence.table) return null;
-  const row = places.get(occurrence.locator.from.blockId)?.element.parent?.parent;
-  if (!(row instanceof Y.XmlElement)) return null;
-  return (
-    owners.find(
-      (owner) =>
-        owner.element.parent?.parent === row &&
-        owner.check.figures?.some((figure) => figure.id === occurrence.id),
-    ) ?? null
-  );
-}
-
 function childOf(occurrence: FigureOccurrence, owner: Owner | null) {
   return owner?.check.figures?.find((figure) => figure.id === occurrence.id) ?? null;
 }
@@ -668,11 +640,9 @@ function emptyFinding(occurrence: FigureOccurrence): FigureFinding {
 function roleOf(
   place: Place | undefined,
   axis: Axis,
-  table: Place | undefined,
-  grid: SourceGrid,
+  inherited: () => ReadonlyMap<number, FootingEntry["role"]>,
   column: number,
 ): FootingEntry["role"] {
-  const read = (value: unknown) => (value === "total" || value === "detail" ? value : undefined);
   let cell: unknown = place?.element;
   while (
     cell instanceof Y.XmlElement &&
@@ -683,29 +653,9 @@ function roleOf(
   if (!(cell instanceof Y.XmlElement)) return undefined;
   if (axis === "row")
     return cell.parent instanceof Y.XmlElement
-      ? read(cell.parent.getAttribute("figureRowRole"))
+      ? readRole(cell.parent.getAttribute("figureRowRole"))
       : undefined;
-  const own = read(cell.getAttribute("figureColumnRole"));
-  if (own) return own;
-  const rows =
-    table?.element.toArray().filter((row): row is Y.XmlElement => row instanceof Y.XmlElement) ??
-    [];
-  for (const [rowIndex, row] of rows.entries()) {
-    const cells = row
-      .toArray()
-      .filter((cell): cell is Y.XmlElement => cell instanceof Y.XmlElement);
-    let index = 0;
-    for (const [start, slot] of (grid[rowIndex] ?? []).entries()) {
-      if (!slot || slot.continued) continue;
-      const candidate = cells[index++];
-      const span = Number(candidate?.getAttribute("colspan")) || 1;
-      if (column >= start && column < start + span) {
-        const inherited = read(candidate?.getAttribute("figureColumnRole"));
-        if (inherited) return inherited;
-      }
-    }
-  }
-  return undefined;
+  return readRole(cell.getAttribute("figureColumnRole")) ?? inherited().get(column);
 }
 
 /**
@@ -726,11 +676,12 @@ function tableFooting(
 ): Map<string, FigureFinding["footing"]> {
   const found = new Map<string, FigureFinding["footing"]>();
   for (const [tableId, grid] of layout.tables) {
-    const inTable = occurrences.filter((occurrence) => occurrence.table?.blockId === tableId);
-    const at = (row: number, column: number) =>
-      inTable.filter(
-        (occurrence) => occurrence.table?.row === row && occurrence.table.column === column,
-      );
+    const labelAbove = headersAbove(grid);
+    let roles: ReadonlyMap<number, FootingEntry["role"]> | undefined;
+    const inherited = () => {
+      roles ??= inheritedColumnRoles(layout.places.get(tableId)?.element, grid);
+      return roles;
+    };
     const width = grid[0]?.length ?? 0;
     const run = (axis: Axis, fixed: number) => {
       const entries: FootingEntry[] = [];
@@ -740,19 +691,10 @@ function tableFooting(
         const column = axis === "row" ? fixed : position;
         const slot = grid[row]?.[column];
         if (!slot || slot.header || slot.continued) continue;
-        const values = at(row, column);
+        const values = figuresAt(occurrences, tableId, row, column);
         if (axis === "column" && column === 0 && values.length === 0) continue;
         const occurrence = values.length === 1 ? values[0] : undefined;
-        const label =
-          axis === "row"
-            ? (grid[row]?.[0]?.text ?? "")
-            : ([
-                ...new Set(
-                  grid
-                    .slice(0, row)
-                    .flatMap((slots) => (slots[column]?.header ? [slots[column]?.text ?? ""] : [])),
-                ),
-              ].at(-1) ?? "");
+        const label = axis === "row" ? (grid[row]?.[0]?.text ?? "") : labelAbove(row, column);
         const id = occurrence?.id ?? JSON.stringify(["cell", tableId, row, column]);
         const figure = occurrence
           ? footedReading(occurrence.reading, findings.get(occurrence.id)?.reading)
@@ -766,7 +708,7 @@ function tableFooting(
           label:
             !occurrence && slot.text.trim() === "" && label.trim() === "" ? "" : label || slot.text,
           figure,
-          role: roleOf(place, axis, layout.places.get(tableId), grid, column),
+          role: roleOf(place, axis, inherited, column),
         });
       }
       for (const footing of figureFooting(entries)) {
@@ -947,9 +889,7 @@ function findingsFrom(
     current: boolean;
     finding: FigureFinding;
   }[] = [];
-  const repeated = new Set(
-    occurrences.map((occurrence) => occurrence.id).filter((id, at, ids) => ids.indexOf(id) !== at),
-  );
+  const repeated = repeatedIds(occurrences);
   for (const occurrence of occurrences) {
     const owner =
       ownerOf(occurrence, owners) ??
