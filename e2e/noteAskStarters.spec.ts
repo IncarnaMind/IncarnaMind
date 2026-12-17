@@ -277,7 +277,7 @@ test("Suggestions go at the first character in the Note or the box, nothing move
     const page = inFront(window, "mind-editor");
     const pageTop = await topOf(page);
     const boxTop = await topOf(inFront(window, "note-ask"));
-    await page.locator(".ProseMirror").click();
+    await page.click();
     await window.keyboard.press("ControlOrMeta+End");
     await window.keyboard.type("H");
     await expect(starters).toHaveCount(0);

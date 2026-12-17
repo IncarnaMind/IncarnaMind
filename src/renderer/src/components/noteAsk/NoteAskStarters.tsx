@@ -46,15 +46,12 @@ export function NoteAskStarters({
   const example = useIsExample(mindId);
   const meeting = useMeetingOf(mindId);
   const footShown = useMeetingFootShown(mindId);
-  const transcript = useAppStore(
-    (state) =>
-      scope !== null &&
-      scope.documentIds.length === 1 &&
-      scope.folderIds.length === 0 &&
-      scope.tagIds.length === 0 &&
-      state.documents.some(
-        (each) => each.id === scope.documentIds[0] && each.meetingMindId === mindId,
-      ),
+  // A meeting's Note whose box can read its Transcript is about that meeting, whatever else it reads.
+  const transcript = useAppStore((state) =>
+    state.documents.some(
+      (each) =>
+        each.meetingMindId === mindId && (scope === null || scope.documentIds.includes(each.id)),
+    ),
   );
   const count = useScopeDocumentCount(scope);
   const used = !empty || typed;
