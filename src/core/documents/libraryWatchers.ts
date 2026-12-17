@@ -4,6 +4,7 @@
  */
 import { basename, dirname, join } from "node:path";
 import type { Database } from "../storage";
+import { pathKey } from "./batchFound";
 import {
   errorCodeOf,
   type FoundFile,
@@ -58,7 +59,9 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
          WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
         [from, to],
       )
-      .filter((row) => row.linked_folder_id === null && dirname(row.path) === folder)
+      .filter(
+        (row) => row.linked_folder_id === null && pathKey(dirname(row.path)) === pathKey(folder),
+      )
       .map((row) => row.path);
   };
 

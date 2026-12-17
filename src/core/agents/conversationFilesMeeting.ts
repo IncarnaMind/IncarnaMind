@@ -4,7 +4,7 @@ import type { UnitText } from "../../shared/units";
 import { withCueMarks } from "../answers/cueMarks";
 import type { DocumentKind, Meeting, Mind, TranscriptSpeakers } from "../api";
 import { type Cue, transcriptUnits } from "../documents/formats/vtt";
-import type { ConversationFileDocMeta, ConversationFileUnreadyMeta } from "./conversationFilesPlan";
+import type { ConversationFileDocMeta } from "./conversationFilesPlan";
 
 /** Subfolder under `library/` holding Transcripts of unfiled Meetings (#4392). */
 export const CONVERSATION_MEETINGS_DIR = "Meetings";
@@ -115,6 +115,16 @@ export function resolveDocPlace(
     };
   }
   return { dir: ctx.unfiledDir, folderLabel: "Not in a Folder" };
+}
+
+export interface ConversationFileUnreadyMeta {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: DocumentKind;
+  readonly folderId: string | null;
+  readonly meeting?: MeetingTranscriptMeta;
+  readonly live?: LiveTranscriptStatus;
+  readonly reason: "reading" | "no-text" | "failed" | "missing";
 }
 
 export const UNREADY_REASON_TEXT = {

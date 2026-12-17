@@ -688,6 +688,56 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
+  // protects=#4392: where the AI reads Documents as files, Update the sentence on the User's words never shows the rewritten sentence as supported by the old version; fails_when=the request is refused for want of a new Citation, the sentence shows a check mark or an unflagged old Citation, or the Document beside it marks the new words with the old Citation
+  test(`Update the sentence… where Documents are files leaves the rewritten sentence uncited and not checked (${language})`, async () => {
+    test.setTimeout(240_000);
+    const library = join(sources, "Library");
+    const first = await noteWithChangedSource(language, [1440, 900], {
+      library,
+      file: join(library, "Amendment.md"),
+    });
+    await first.app.close();
+    // The files path is chosen when the app starts (#4392).
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: claudeBin,
+      extraEnv: {
+        INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir,
+        INCARNAMIND_CONVERSATION_FILES: "1",
+      },
+    });
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      const editor = window.getByTestId("mind-editor");
+      const chip = editor.getByTestId("citation-chip");
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+      await writeOwnAiScenario(scenarioDir, { mode: "update-citation", updateMode: "update" });
+      const turnsBefore = await noteTurnCount(window);
+      const card = await showCitationCard(window, chip);
+      await pointAndClick(window, card.getByTestId("citation-update"));
+      expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
+      await expect(editor).toContainText("forty-five (45)");
+      await motionSettled(window);
+      const shown = await chip.evaluateAll((chips) =>
+        chips.map((each) => ({
+          recheck: each.getAttribute("data-recheck"),
+          check: each.getAttribute("data-check"),
+          removing: each.closest("[data-proposal-kind], .proposal-delete") !== null,
+        })),
+      );
+      const marks = await editor.locator("[data-claim-check]").count();
+      test
+        .info()
+        .annotations.push({ type: "shown", description: JSON.stringify({ shown, marks }) });
+      for (const each of shown) expect(each.recheck === "true" || each.removing).toBe(true);
+      expect(marks).toBe(0);
+      // The Document opened beside the Note shows the new words with no Citation's mark (#4392).
+      await expect(window.getByTestId("viewer-quote-mark")).toHaveCount(0);
+      await window.screenshot({ path: test.info().outputPath(`files-update-${language}.png`) });
+    } finally {
+      await app.close();
+    }
+  });
+
   test(`Update the sentence… keeps the Note in view beside the new words when the Document was open first (${language})`, async () => {
     test.setTimeout(180_000);
     const library = join(sources, "Library");

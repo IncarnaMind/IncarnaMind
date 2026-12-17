@@ -210,6 +210,55 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
     }
   }, 120_000);
 
+  // fails_when=a rewrite where Documents are files must cite on the write, keeps its old Citation, or shows as supported
+  it("runs every row offline with the conversation's files on (#4392)", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "im-uc-files-"));
+    const outMd = join(temp, "report.md");
+    try {
+      await execFileAsync(
+        process.execPath,
+        [
+          "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+          "--import",
+          "./eval/ownAiLive/tsLoader.mjs",
+          "eval/ownAiLive/profile.ts",
+          "--program",
+          "claude-code",
+          "--shapes",
+          "update-citation",
+          "--dry-run",
+          "--conversation-files",
+          "--data-dir",
+          temp,
+          "--out",
+          outMd,
+        ],
+        { cwd: REPO_ROOT, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 },
+      );
+      const report = JSON.parse(
+        await readFile(join(temp, "report.json"), "utf8"),
+      ) as UpdateCitationReport;
+      const state = Object.fromEntries(report.cases.map((c) => [c.id, c.citationStateAfter]));
+      expect(state).toEqual({
+        "changed-number": "removed",
+        "changed-date": "removed",
+        "removed-clause": "stale-old-version",
+        "recite-only": "stale-old-version",
+        "neighbor-rewrite": "stale-old-version",
+        "delete-sentence": "stale-old-version",
+        "other-note": "stale-old-version",
+        "target-gone": "stale-old-version",
+      });
+      for (const row of report.cases) expect(row.errors, `${row.id} errors`).toEqual([]);
+      expect(report.cases[0]?.sentenceAfter).toBe(
+        "For the Supplier, the notice period is forty-five (45) days.",
+      );
+      expect(report.totalRequests).toBe(7);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("runs all stale Citations and guard cases offline on an ACP program (antigravity) stand-in", async () => {
     const temp = await mkdtemp(join(tmpdir(), "im-uc-acp-"));
     const outMd = join(temp, "report.md");

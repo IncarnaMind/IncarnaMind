@@ -1,6 +1,7 @@
 import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
 import type { Database } from "../storage";
+import { pathKey } from "./batchFound";
 import { type FileIdentity, parentOf } from "./files";
 
 /** A folder is laid out flat when this share of its folders with files hold exactly one. */
@@ -121,7 +122,8 @@ const EDITED_SIZE_BYTES = 16 * 1024;
 
 /** Strings from `from` (inclusive) to `to` (exclusive): every path inside the folder `prefix`. */
 export const insideRange = (prefix: string): readonly [string, string] => {
-  const folder = prefix.endsWith(sep) ? prefix : `${prefix}${sep}`;
+  const key = pathKey(prefix);
+  const folder = key.endsWith(sep) ? key : `${key}${sep}`;
   const next = String.fromCharCode(sep.charCodeAt(0) + 1);
   return [folder, `${folder.slice(0, -1)}${next}`] as const;
 };
@@ -131,8 +133,9 @@ export const insideRange = (prefix: string): readonly [string, string] => {
  * `UNION ALL` instead of `path = ? OR (path >= ? AND path < ?)`, which SQLite runs as a full scan.
  */
 export function queryDocumentsUnder<Row>(db: Database, columns: string, path: string): Row[] {
-  const [from, to] = insideRange(path);
-  if (from === path) {
+  const key = pathKey(path);
+  const [from, to] = insideRange(key);
+  if (from === key) {
     return db.all<Row>(
       `SELECT ${columns} FROM documents
        WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
@@ -145,7 +148,7 @@ export function queryDocumentsUnder<Row>(db: Database, columns: string, path: st
      UNION ALL
      SELECT ${columns} FROM documents
      WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
-    [path, from, to],
+    [key, from, to],
   );
 }
 

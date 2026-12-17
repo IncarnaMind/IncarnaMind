@@ -28,8 +28,10 @@ import {
   reservePreviousDocumentPaths,
   resolveFolderDirs,
 } from "./conversationFilesLayout";
+import { buildFolderDirMap } from "./conversationFilesLook";
 import {
   CONVERSATION_MEETINGS_DIR,
+  type ConversationFileUnreadyMeta,
   isMeetingDocument,
   type LiveTranscriptStatus,
   type MeetingTranscriptMeta,
@@ -45,7 +47,7 @@ export {
   lookupConversationFile,
   sanitizeFileSegment,
 } from "./conversationFilesFormat";
-export type { PendingLiveOwnTranscript };
+export type { ConversationFileUnreadyMeta, PendingLiveOwnTranscript };
 
 const TXT_EXTENSION = /\.txt$/i;
 
@@ -63,16 +65,6 @@ export interface ConversationFileDocMeta {
   readonly size: number;
   readonly notRead?: string;
   readonly incomplete?: boolean;
-}
-
-export interface ConversationFileUnreadyMeta {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: DocumentKind;
-  readonly folderId: string | null;
-  readonly meeting?: MeetingTranscriptMeta;
-  readonly live?: LiveTranscriptStatus;
-  readonly reason: "reading" | "no-text" | "failed" | "missing";
 }
 
 export interface ConversationFileNoteMeta {
@@ -118,6 +110,7 @@ export interface ConversationFilePlan {
   readonly listings: readonly ConversationFolderListing[];
   readonly byPath: ReadonlyMap<string, ConversationFileLookup>;
   readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
+  readonly folderNames: ReadonlyMap<string, string>;
   /**
    * The same plan without the Documents and Notes `keep` refuses, every other path unchanged, so a
    * copy that left reach goes without renaming the copies the program may be reading. A path that
@@ -320,5 +313,6 @@ export function planConversationFiles(input: {
     ownTranscriptId: input.ownTranscriptId,
     pendingOwnTranscript: pendingOwnTranscriptLine(input.pendingOwnTranscript, placeOfDoc),
     lookups: lookupsOf(libraryDir, docEntries, noteEntries),
+    folderNames: buildFolderDirMap(libraryDir, input.folders, dirOf),
   });
 }

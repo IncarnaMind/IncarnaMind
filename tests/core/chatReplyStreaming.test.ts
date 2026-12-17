@@ -122,7 +122,7 @@ describe("Note conversation chat reply streaming through core", () => {
     await buildAgentShim();
   }, 60_000);
 
-  it("streams English and Simplified Chinese replies with verified-only Citations, zero raw handles, and identical final blocks", async () => {
+  it("streams English and Simplified Chinese replies with verified-only Citations, zero raw handles, and identical final blocks (switch off)", async () => {
     let language: "en" | "zh" = "en";
     const ticks = () => new Promise<void>((resolve) => setTimeout(resolve, 70));
 
@@ -177,7 +177,11 @@ describe("Note conversation chat reply streaming through core", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
 
     const sources = await createSourceFolder();
     const [enDoc, zhDoc] = await addAndProcess(core, [
@@ -411,7 +415,7 @@ describe("Note conversation chat reply streaming through core", () => {
     }
   }, 60_000);
 
-  it("re-verifies cached preview Citations when a Document leaves scope or changes content mid-turn", async () => {
+  it("re-verifies cached preview Citations when a Document leaves scope or changes content mid-turn (switch off)", async () => {
     const deferred = () => {
       let resolve: () => void = () => undefined;
       const promise = new Promise<void>((r) => {
@@ -462,7 +466,11 @@ describe("Note conversation chat reply streaming through core", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
     const sources = await createSourceFolder();
     const fileB = await writeSourceFile(
       sources,
@@ -585,7 +593,7 @@ describe("Note conversation chat reply streaming through core", () => {
     }
   }, 60_000);
 
-  it("uses one verification outcome for live and landed inline quotes that fail verification", async () => {
+  it("uses one verification outcome for live and landed inline quotes that fail verification (switch off)", async () => {
     const ownAi: OwnAiRunner = {
       installed: async () => true,
       status: async () => ({ kind: "ready" }),
@@ -610,7 +618,11 @@ describe("Note conversation chat reply streaming through core", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
     const sources = await createSourceFolder();
     const [enDoc] = await addAndProcess(core, [
       await writeSourceFile(

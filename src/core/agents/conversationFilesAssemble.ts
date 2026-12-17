@@ -155,8 +155,9 @@ export function assemblePlan(input: {
   readonly ownTranscriptId?: string | null;
   readonly pendingOwnTranscript?: UnreadyLine | null;
   readonly lookups: PlanLookups;
+  readonly folderNames: ReadonlyMap<string, string>;
 }): ConversationFilePlan {
-  const { libraryDir, docEntries, noteEntries, unready, lookups } = input;
+  const { libraryDir, docEntries, noteEntries, unready, lookups, folderNames } = input;
   const {
     ownTranscript,
     documents: scopeDocs,
@@ -188,6 +189,7 @@ export function assemblePlan(input: {
     listings: index.listings,
     byPath: lookups.byPath,
     byPathLower: lookups.byPathLower,
+    folderNames,
     narrowed: (keep, shared) =>
       assemblePlan({
         ...input,
