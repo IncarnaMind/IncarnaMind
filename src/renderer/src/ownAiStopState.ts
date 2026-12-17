@@ -66,16 +66,16 @@ export function markStoppingAsks(
   };
 }
 
-/** Preserves the stopping state across working ticks for the same conversation/turn until it settles (#4392). */
+/**
+ * Preserves the stopping state across working ticks for the same conversation/turn until it settles
+ * (#4392). `pending` is the request this event's conversation was started by, if it was still
+ * waiting for its conversation.
+ */
 export function shouldKeepStopping(
   was: NoteAsk | undefined,
   event: NoteTurnEvent,
-  pendingByPairing?: Readonly<Record<string, NoteAsk>>,
-  startingBlank?: ReadonlySet<string>,
+  pending?: NoteAsk,
 ): boolean {
-  const pending = startingBlank?.has(event.pairingId)
-    ? pendingByPairing?.[event.pairingId]
-    : undefined;
   const source =
     was ?? (pending?.turnId === null && pending.mindId === event.mindId ? pending : undefined);
   return (

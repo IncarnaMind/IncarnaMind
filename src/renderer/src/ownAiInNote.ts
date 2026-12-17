@@ -711,6 +711,8 @@ function heard(event: NoteTurnEvent): void {
     was?.turnId === event.turnId
       ? was.asked
       : (sentHere.get(event.turnId) ?? { words: "", quote: "", selection: null });
+  const adopted = blankSends.adopt(event, clientId);
+  const startedBy = adopted ? useNoteAsks.getState().pendingByPairing[event.pairingId] : undefined;
   const nextAsk: NoteAsk = {
     conversationId: event.conversationId,
     mindId: event.mindId,
@@ -739,16 +741,11 @@ function heard(event: NoteTurnEvent): void {
     ...(event.endedAtAsk && { endedAtAsk: true }),
     held: event.held,
     ...(event.reading !== undefined && { reading: event.reading }),
-    ...(stopState.shouldKeepStopping(
-      was,
-      event,
-      useNoteAsks.getState().pendingByPairing,
-      startingBlankByPairing,
-    ) && { stopping: true as const }),
+    ...(stopState.shouldKeepStopping(was, event, startedBy) && { stopping: true as const }),
     asked: keptAsked,
   };
   putConversation(event.conversationId, nextAsk);
-  if (blankSends.adopt(event, clientId)) {
+  if (adopted) {
     selectConversation(event.pairingId, event.conversationId);
     if (useNoteAsks.getState().pendingByPairing[event.pairingId]?.turnId === null) {
       putPending(event.pairingId, null);
@@ -909,15 +906,10 @@ export async function askInNote(
     if (typeof targetConversationId === "string") putConversation(targetConversationId, sending);
     else putPending(pendingKey, sending);
   }
-  const knownIds =
-    targetConversationId === null && !opts.intoRunning && pairingId !== undefined
-      ? new Set([
-          ...Object.keys(useNoteAsks.getState().byConversation),
-          ...useNoteConversations.getState().list.map((each) => each.id),
-        ])
-      : null;
   const startingBlank =
-    knownIds && pairingId !== undefined ? blankSends.start(pairingId, mindId, knownIds) : null;
+    targetConversationId === null && !opts.intoRunning && pairingId !== undefined
+      ? blankSends.start(pairingId, mindId, Object.keys(useNoteAsks.getState().byConversation))
+      : null;
   const unsent = (clearWorking = false) => {
     if (!sending) return;
     if (typeof targetConversationId === "string") {
