@@ -1,6 +1,7 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   createChannelTextRecognizer,
+  serveTextRecognizer,
   type TextRecognizerRequest,
   type TextRecognizerResponse,
 } from "../../src/core/documents/scan/channel";
@@ -50,21 +51,19 @@ function setup(kind: "embedding" | "reranking" | "scan") {
       },
     };
   };
-  const files =
-    kind === "embedding"
-      ? { model: "m", tokenizer: "t", tokenizerConfig: "c", maxTokens: 512 }
-      : kind === "reranking"
-        ? { model: "m", tokenizer: "t", tokenizerConfig: "c", maxTokens: 512 }
-        : { detector: "d", recognizer: "r" };
-  const changed = { ...files, model: "other", detector: "other" };
   const embedder = kind === "embedding" ? createChannelEmbedder(start) : null;
   const reranker = kind === "reranking" ? createChannelCrossEncoder(start) : null;
   const scan = kind === "scan" ? createChannelTextRecognizer(start) : null;
   const load = async (other = false) => {
-    const selected = other ? changed : files;
-    if (embedder && "tokenizer" in selected) await embedder.load(selected);
-    if (reranker && "tokenizer" in selected) await reranker.load(selected);
-    if (scan && "detector" in selected) await scan.load(selected);
+    const files = {
+      model: other ? "other" : "m",
+      tokenizer: "t",
+      tokenizerConfig: "c",
+      maxTokens: 512,
+    };
+    if (embedder) await embedder.load(files);
+    if (reranker) await reranker.load(files);
+    if (scan) await scan.load({ detector: other ? "other" : "d", recognizer: "r" });
   };
   const act = () => {
     if (embedder) return embedder.embed("a");
@@ -93,9 +92,12 @@ function setup(kind: "embedding" | "reranking" | "scan") {
 }
 
 describe.each(["embedding", "reranking", "scan"] as const)("%s channel lifecycle", (kind) => {
+  const name = kind === "scan" ? "text recognition" : kind;
+  const crashMessage = `The ${name} process stopped (exit code 137).`;
+  const closedMessage = `The ${name} model was stopped.`;
   test("a crash during load rejects it", async () => {
     const model = setup(kind);
-    const rejected = expect(model.load()).rejects.toThrow("process stopped");
+    const rejected = expect(model.load()).rejects.toThrow(crashMessage);
     model.processes[0]?.exit(137);
     await rejected;
   });
@@ -105,38 +107,43 @@ describe.each(["embedding", "reranking", "scan"] as const)("%s channel lifecycle
     const loading = model.load();
     model.loaded();
     await loading;
-    const first = expect(model.act()).rejects.toThrow("process stopped");
-    const second = expect(model.act()).rejects.toThrow("process stopped");
+    const first = expect(model.act()).rejects.toThrow(crashMessage);
+    const second = expect(model.act()).rejects.toThrow(crashMessage);
     model.processes[0]?.exit(137);
     await Promise.all([first, second]);
   });
 
   test("closing a load rejects it, and a later load starts a new process", async () => {
     const model = setup(kind);
-    const first = expect(model.load()).rejects.toThrow("model was stopped");
+    const first = expect(model.load()).rejects.toThrow(closedMessage);
     model.close();
+    expect(model.processes[0]?.stopped).toBe(kind === "scan");
     const second = model.load();
     expect(model.processes).toHaveLength(2);
+    model.loaded(0);
     model.loaded(1);
     await Promise.all([first, second]);
+    expect(model.processes[0]?.stopped).toBe(true);
     model.close();
   });
 
   test("an old exit and late answer do not settle a new process's request", async () => {
     const model = setup(kind);
-    const first = expect(model.load()).rejects.toThrow("model was stopped");
+    const first = expect(model.load()).rejects.toThrow(closedMessage);
     model.close();
     const next = model.load();
     model.loaded(0);
     model.processes[0]?.exit(137);
-    let done = false;
-    void next.then(() => {
-      done = true;
-    });
-    await Promise.resolve();
-    expect(done).toBe(false);
+    const state = await Promise.race([
+      next.then(() => "ended"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 50)),
+    ]);
+    expect(state).toBe("waiting");
     model.loaded(1);
     await Promise.all([first, next]);
+    const action = model.act();
+    model.result(1, 1);
+    await action;
     model.close();
   });
 
@@ -184,10 +191,68 @@ describe.each(["embedding", "reranking", "scan"] as const)("%s channel lifecycle
     const loading = model.load();
     model.loaded();
     await loading;
-    const first = expect(model.act()).rejects.toThrow("model was stopped");
+    const first = expect(model.act()).rejects.toThrow(closedMessage);
     model.close();
     model.result(0, 1);
     await first;
     expect(model.processes[0]?.stopped).toBe(true);
   });
+});
+
+test("an embedding vector is copied before it is returned", async () => {
+  const model = setup("embedding");
+  const loading = model.load();
+  model.loaded();
+  await loading;
+  const result = model.act();
+  const process = model.processes[0];
+  const request = process?.requests[1];
+  if (!process || !request) throw new Error("No request");
+  const vector = new Float32Array([1]);
+  process.answer({ id: request.id, vector });
+  const returned = await result;
+  expect(returned).not.toBe(vector);
+  vector[0] = 2;
+  expect(returned).toEqual(new Float32Array([1]));
+  model.close();
+});
+
+test("the scan server processes requests in their arrival order", async () => {
+  const pages: number[] = [];
+  const answers: TextRecognizerResponse[] = [];
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let send: (request: TextRecognizerRequest) => void = () => {};
+  serveTextRecognizer(
+    {
+      load: async () => {},
+      async read(_picture, page) {
+        pages.push(page);
+        if (page === 1) {
+          started.resolve();
+          await release.promise;
+        }
+        return [];
+      },
+      readFile: async () => ({ lines: [], width: 1, height: 1 }),
+      close() {},
+    },
+    {
+      onRequest(listener) {
+        send = listener;
+      },
+      respond(answer) {
+        answers.push(answer);
+      },
+    },
+  );
+  const picture = { width: 1, height: 1, pixels: new Uint8Array(1) };
+  send({ id: 1, type: "load", files: { detector: "d", recognizer: "r" } });
+  send({ id: 2, type: "read", picture, page: 1 });
+  send({ id: 3, type: "read", picture, page: 2 });
+  await started.promise;
+  expect(pages).toEqual([1]);
+  release.resolve();
+  await vi.waitFor(() => expect(answers.map((answer) => answer.id)).toEqual([1, 2, 3]));
+  expect(pages).toEqual([1, 2]);
 });
