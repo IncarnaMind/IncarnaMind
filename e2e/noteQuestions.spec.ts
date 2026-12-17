@@ -1414,8 +1414,7 @@ for (const [mode, kind] of Object.entries(everyKind)) {
     try {
       await setWindowSize(app, window, 1440, 900);
       const { mindId } = await harbourNotes(window);
-      await setWindowSize(app, window, 900, 560);
-      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+      await sizeWhole(app, window, 900, 560);
 
       // In the conversation open upward, at 900 × 560 and where even the Note's height is too little.
       let before = (await outcomesOf(window, mindId)).length;
@@ -1455,8 +1454,7 @@ test("where even the Note's height is too little for a card, it gives up lines o
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
 
     for (const scrollbarMode of SCROLLBAR_MODES) {
       await setScrollbarMode(window, scrollbarMode);
@@ -2187,6 +2185,22 @@ const UNBROKEN = {
   "ask-token": `echo ${Array.from({ length: 5000 }, (_, at) => LETTERS[at % 26]).join("")}`,
 } as const;
 
+/**
+ * Sizes the page to `width` × `height`, asking again until it has both: on Linux a change of
+ * language or a zoom given back can leave a window already sized a little smaller.
+ */
+async function sizeWhole(app: ElectronApplication, window: Page, width: number, height: number) {
+  const browserWindow = await app.browserWindow(window);
+  await expect(async () => {
+    await setWindowSize(app, window, width, height);
+    const content = await browserWindow.evaluate((win) => win.getContentSize().join(" × "));
+    expect(
+      await window.evaluate(() => [innerWidth, innerHeight]),
+      `the window says its content is ${content}`,
+    ).toEqual([width, height]);
+  }).toPass({ timeout: 30_000 });
+}
+
 /** Zooms the window to `factor`, as a person's setting does, once its height in the page shows it. */
 async function zoomTo(app: ElectronApplication, window: Page, factor: number, height: number) {
   await app.evaluate(({ BrowserWindow }, by) => {
@@ -2332,9 +2346,7 @@ test("a lasting answer's Details open in a small window at 125%, folded and open
       ] as const) {
         await setLanguage(window, language);
         await zoom(1);
-        // A zoom given back can leave the window a little smaller on Linux: sized again each round.
-        await setWindowSize(app, window, 900, 560);
-        await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+        await sizeWhole(app, window, 900, 560);
         const before = (await outcomesOf(window, mindId)).length;
         let card = await ask(window, "ask-command", "Count the late crossings");
         if (place === "open") {
@@ -4594,8 +4606,7 @@ test("a question asked with the conversation folded shows whole once the convers
     // conversation opens upward from the Note's input.
     before = (await outcomesOf(window, mindId)).length;
     await ask(window, "ask-web", "What does the harbour's notice about the ramp works say?");
-    await setWindowSize(app, window, 900, 760);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(760);
+    await sizeWhole(app, window, 900, 760);
     await toggleConversationFromPageMenu(window, group(window));
     await expect(column).toHaveCount(0);
     const card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
@@ -5018,9 +5029,7 @@ test("while a card waits, its answers and covers line stay pinned at its foot an
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    // A zoom given back can leave the window a little smaller on Linux: sized again each round.
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   const pinnedAnswers = (card: Locator) =>
@@ -5423,8 +5432,7 @@ test("safety guards on the pinned ask card (#3942): in both scrollbar modes, (a)
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   try {
@@ -5662,8 +5670,7 @@ test("N1 non-command cards real-input matrix (generated 64 reader cells plus cha
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   const setSidebar = async (wantOpen: boolean) => {
@@ -5964,8 +5971,7 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   const waitFrames = (n = 4) =>
@@ -6680,8 +6686,7 @@ test("zoom focus preservation (EN & ZH), single screen-reader title announcement
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   try {
@@ -6894,8 +6899,7 @@ test("scrolling a capped card body never re-plans layout or re-arms the answers 
       await app.evaluate(({ BrowserWindow }) => {
         for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
       });
-      await setWindowSize(app, window, 900, 560);
-      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+      await sizeWhole(app, window, 900, 560);
       if (zoom !== 1) await zoomTo(app, window, zoom, 560);
 
       // 1. Click during smooth scroll (End -> Home, click mid-scroll) answers immediately.
