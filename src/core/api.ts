@@ -13839,12 +13839,8 @@ export interface NoteRequestInput {
   replacingTurnId?: string;
 }
 
-/** Where a request is being typed: as `NoteRequestInput` names its Note, conversation and agent. */
-export interface NoteTypedInput {
-  mindId: string;
-  conversationId?: string | null;
-  pairingId?: string;
-}
+/** Where a request is being typed: its Note, conversation and agent, as a request names them. */
+export type NoteTypedInput = Pick<NoteRequestInput, "mindId" | "conversationId" | "pairingId">;
 
 /**
  * Why a request at a Note's foot didn't go or didn't finish: the check's reasons, and "read-only",
