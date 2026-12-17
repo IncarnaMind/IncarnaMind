@@ -1985,18 +1985,8 @@ export function createChecks(given: ChecksOptions) {
       judgedOutside.trim(task, share, mindId, kept),
     keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
       judgedOutside.keepOnly(mindId, task, ns),
-    markTooLongOutside: (
-      mindId: string,
-      reach: ReadonlySet<string>,
-      agent: string,
-      task: string,
-      ns: readonly number[],
-      agentLibraryVersion?: string | null,
-      share?: CheckShare,
-    ) =>
-      withScopeMind(mindId, () =>
-        judgedOutside.markTooLong(mindId, reach, agent, task, ns, agentLibraryVersion, share),
-      ),
+    markTooLongOutside: (...args: Parameters<typeof judgedOutside.markTooLong>) =>
+      withScopeMind(args[0], () => judgedOutside.markTooLong(...args)),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
     heldEarlyOutside: (mindId: string, share: CheckShare) => judgedOutside.heldEarly(mindId, share),
     toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),

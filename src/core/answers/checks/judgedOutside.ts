@@ -1741,10 +1741,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       ns: readonly number[],
       agentLibraryVersion?: string | null,
       share?: CheckShare,
+      allDocuments?: boolean,
     ): Judged<number> {
       if (ns.length === 0) return { ok: true, value: 0 };
       options.requireMind(mindId);
-      const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      const scope = scopeWithin(mindId, reach, agentLibraryVersion, allDocuments);
       if (!scope.ok) return scope;
       const skipped = skippedOf(mindId);
       const at = options.now().toISOString();
