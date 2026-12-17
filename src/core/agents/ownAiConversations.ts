@@ -2350,8 +2350,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         chosenModes.set(conversation.id, pending);
         saveConversationMode(conversation.id, pending);
       }
-      if (requestedMode === undefined)
-        noteChoices.setPendingByMind(pendingModes, mindId, pairing.id, null);
+      noteChoices.setPendingByMind(pendingModes, mindId, pairing.id, null);
     } else if (savedConvMode !== undefined && !chosenModes.has(conversation.id)) {
       chosenModes.set(conversation.id, savedConvMode);
     }
