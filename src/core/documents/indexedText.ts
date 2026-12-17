@@ -22,5 +22,5 @@ export function indexedTextKey(row: IndexedText): string | null {
 }
 
 export function indexedTextSql(alias: string, hash: string): string {
-  return `json_array(${hash}, ${settings.map((setting) => setting.sql(alias)).join(", ")})`;
+  return [hash, ...settings.map((setting) => setting.sql(alias))].join(", ");
 }
