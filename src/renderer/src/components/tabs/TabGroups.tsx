@@ -10,6 +10,7 @@ import {
 import { flushSync } from "react-dom";
 import type { LayoutGroup } from "../../../../core/api";
 import { GROUP_MIN_WIDTH } from "../../assistantPlace";
+import { pruneCardRooms } from "../../editor/cardRoom";
 import { useExportDialog } from "../../exportDialog";
 import { useT } from "../../i18n";
 import { activeTabOf, currentTabOf, focusedGroupOf, useCardWidth } from "../../layoutSlice";
@@ -49,6 +50,7 @@ import {
  */
 export function TabGroups() {
   const layout = useAppStore((state) => state.layout);
+  useEffect(() => pruneCardRooms(layout), [layout]);
   const merged = useGroupsMerged();
   const drag = useTabDrag(merged);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);

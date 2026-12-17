@@ -10,12 +10,14 @@ import { useEditorState } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { heldReasonOf } from "../appliedEdits";
+import { useTabPlace } from "../components/tabs/tabItems";
 import { useLanguage, useT } from "../i18n";
 import { useReviewPanes } from "../reviewPane";
 import { useAppStore } from "../store";
 import { AppliedChangeCardView } from "./AppliedChangeCardView";
 import { appliedLineIn } from "./appliedEditLine";
 import { ChangeCardView } from "./ChangeCardView";
+import { useChangeCardRoom } from "./cardRoom";
 import {
   groupChangeCardsIn,
   selectedCardIdsIn,
@@ -31,11 +33,7 @@ import {
   stackMarginCards,
   type VerticalSlot,
 } from "./changeCards";
-import {
-  setChangeCardsLayoutInfo,
-  useAppliedChangeRecord,
-  useRoomBeside,
-} from "./changeCardsLayout";
+import { setChangeCardsLayoutInfo, useAppliedChangeRecord } from "./changeCardsLayout";
 import { activeChangeCardId } from "./changeStepperState";
 import { NarrowAnchoredCard, NarrowAppliedDock } from "./NarrowChangeCard";
 import { focusProposal } from "./ProposalBars";
@@ -110,16 +108,16 @@ export function ChangeCardsLayer({
     snapshot;
   const nonTheirsCount = useMemo(() => cards.filter((card) => !card.theirs).length, [cards]);
   const hasAnyCards = cards.length > 0 || appliedRecord !== null;
-  const beside = useRoomBeside(editor, hasAnyCards && !reviewing);
+  const beside = useChangeCardRoom(editor, mindId, useTabPlace()?.tabId, hasAnyCards, reviewing);
 
   useEffect(() => {
     setChangeCardsLayoutInfo(mindId, {
-      beside,
+      beside: beside && hasAnyCards,
       waitingCardCount: nonTheirsCount,
       hasApplied: appliedRecord !== null,
     });
     return () => setChangeCardsLayoutInfo(mindId, null);
-  }, [mindId, beside, nonTheirsCount, appliedRecord]);
+  }, [mindId, beside, hasAnyCards, nonTheirsCount, appliedRecord]);
 
   const activeCardId = useMemo(
     () =>
