@@ -210,7 +210,7 @@ test("old assistant conversations open in a plain read-only sheet from ⌘K and 
   await expect(
     citationCard.getByTestId("citation-actions").getByTestId("answer.regenerate"),
   ).toHaveCount(0);
-  await window.keyboard.press("Escape");
+  await citationCard.getByTestId("citation-menu").click();
   const cardText = (await citationCard.textContent()) ?? "";
   for (const fragment of modelFragments) {
     if (fragment) expect(cardText.toLowerCase()).not.toContain(fragment.toLowerCase());
