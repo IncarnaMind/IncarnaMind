@@ -1,6 +1,6 @@
 /**
  * Reject and Reject all of a whole Block the AI adds, a paragraph, a list or a table, in real
- * bound editors (#4392). The Block goes whole, words the User typed inside it with it, and one ⌘Z
+ * bound editors (#4392). The AI's words go and words the User typed inside it stay, and one ⌘Z
  * gives it all back, even when the AI wrote elsewhere in the Note meanwhile. A Block the User
  * starts inside it, by Enter or by a paste, is theirs and stays.
  */
@@ -184,7 +184,7 @@ describe.each<Decision>(["Reject item", "Reject all"])(
       ["a list", "list", "charlie delta.", 0],
       ["a table", "table", "delta.", 0],
     ] as const)(
-      "gives %s back with the User's words in it on one ⌘Z, after the AI wrote elsewhere",
+      "keeps the User's words of %s and gives it back on one ⌘Z, after the AI wrote elsewhere",
       (_what, shape, words, offset) => {
         const { core, blocks, mine } = note(shape);
         typeAt(mine, words, offset, "XYZ");
@@ -192,7 +192,8 @@ describe.each<Decision>(["Reject item", "Reject all"])(
         const before = read(mine);
         expect(before.join("\n")).toContain("XYZ");
         reject(mine, decision);
-        expect(read(mine).join("\n")).not.toContain("XYZ");
+        expect(read(mine).join("\n")).toContain("XYZ");
+        expect(read(mine).join("\n")).not.toMatch(/alpha|bravo|charlie|delta/);
         aiWrites(core, "Later still.");
         undo(mine);
         expect(read(mine)).toEqual([...before, "Later still."]);
@@ -223,8 +224,15 @@ describe.each<Decision>(["Reject item", "Reject all"])(
       expect(pendingProposals(blocks)).toEqual([]);
     });
 
-    it("keeps an item the User starts with Enter in the AI's list", () => {
-      const { blocks, mine } = note("list");
+    it.each([
+      ["", false],
+      [", made before Proposals recorded their target", true],
+    ])("keeps an item the User starts with Enter in the AI's list%s", (_when, older) => {
+      const { core, blocks, mine } = note("list");
+      const list = blocks.get(1);
+      if (older && list instanceof Y.XmlElement) {
+        core.transact(() => setProposal(list, { ...AI_CHANGE, kind: "insert" }));
+      }
       clickIn(mine, "alpha bravo.", { end: true });
       pressEnter(mine);
       typeText(mine, "my item");
@@ -339,7 +347,7 @@ describe.each<Decision>(["Reject item", "Reject all"])("%s of a list the AI writ
     expect(read(mine)).toEqual(before);
   });
 
-  it("takes a list the AI writes over the User's paragraph out whole, the paragraph back", () => {
+  it("takes a list the AI writes over the User's paragraph out, the paragraph back and the User's item kept", () => {
     const { blocks, mine } = writtenNote((at) => [
       { kind: "rewrite", at: at("Mine"), text: "- Mine.\n- Theirs." },
     ]);
@@ -347,7 +355,7 @@ describe.each<Decision>(["Reject item", "Reject all"])("%s of a list the AI writ
     pressEnter(mine);
     typeText(mine, "my item");
     rejectEach(mine, decision);
-    expect(read(mine)).toEqual(ORIGINAL);
+    expect(read(mine)).toEqual(["Mine.", "    my item", ...ORIGINAL.slice(1)]);
     expect(pendingProposals(blocks)).toEqual([]);
   });
 
@@ -399,8 +407,8 @@ describe.each<Decision>(["Reject item", "Reject all"])("%s of a list the AI writ
     expect(pendingProposals(blocks)).toEqual([]);
   });
 
-  it("takes a waiting list with none of its words marked as the AI's out whole", () => {
-    const { blocks, mine } = note("list", { id: "change-old", request: "req-old" });
+  it("takes a list a Word file's change adds out whole, none of its words marked as the AI's", () => {
+    const { blocks, mine } = note("list", WORD_CHANGE);
     clickIn(mine, "alpha bravo.", { end: true });
     pressEnter(mine);
     typeText(mine, "my item");
