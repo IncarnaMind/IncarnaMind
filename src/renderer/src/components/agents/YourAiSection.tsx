@@ -301,6 +301,14 @@ export function YourAiSection({
     (p) => p.client !== "custom-acp" && !(p.client && foundProgramIds.has(p.client)),
   );
   const externalConnected = connected.filter((pairing) => !tickedOnly.has(pairing.id));
+  // A program IncarnaMind starts, gone from the computer: its card says so where the foot sent the
+  // User (#4292). One connected from outside runs as that app does.
+  const programMissing = (pairing: AgentPairing) => {
+    const client = clients?.find((each) => each.id === pairing.client);
+    return client && !client.installed && tickedOnly.has(pairing.id)
+      ? { missing: client.installUrl ?? null }
+      : {};
+  };
   const toConnect = (clients ?? []).filter(
     (c) =>
       c.id !== "custom-acp" &&
@@ -458,6 +466,7 @@ export function YourAiSection({
                   awaitingInstall={settings.awaitingInstall.includes(pairing.id)}
                   shimOutOfDate={settings.shimsOutOfDate.includes(pairing.id)}
                   broken={repair.needs?.has(pairing.id) ?? false}
+                  {...programMissing(pairing)}
                   onRepaired={() => void repair.read()}
                   isBundleClient={
                     clients?.some(

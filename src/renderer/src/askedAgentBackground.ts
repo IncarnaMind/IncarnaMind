@@ -1,9 +1,5 @@
-import type {
-  AgentPairing,
-  OwnAiCheckProblem,
-  OwnAiCheckStart,
-  OwnAiCheckStarted,
-} from "../../core/api";
+import type { AgentPairing, OwnAiCheckStart, OwnAiCheckStarted } from "../../core/api";
+import type { AgentAsked } from "./askedAgent";
 import * as inConversation from "./askedInConversation";
 
 export interface BackgroundCheckProgress {
@@ -64,11 +60,13 @@ export function backgroundStartResultEntry(
     started.kind === "started"
       ? preservedProgress(started.pairing.id, started.progress, prev)
       : undefined;
-  const problem:
-    | { problem: OwnAiCheckProblem; versions?: { found: string; lowest: string } }
-    | undefined =
+  const problem: AgentAsked["problem"] =
     started.kind === "problem"
-      ? { problem: started.problem, ...(started.versions && { versions: started.versions }) }
+      ? {
+          problem: started.problem,
+          ...(started.versions && { versions: started.versions }),
+          ...(started.chosen && { chosen: started.chosen }),
+        }
       : undefined;
   return {
     agent: started.pairing,
