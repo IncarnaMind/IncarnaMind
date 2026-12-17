@@ -17,14 +17,16 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
-  useLocalChatModel as setUpLocalChatModel,
   setWindowSize,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 test("Document viewer controls in each format", async () => {
   test.setTimeout(180_000);
   const data = await createDataFolder();
   const sources = await createDataFolder();
+  const bin = await createDataFolder();
+  const ownAi = await installOwnAiDriverShim(bin);
   const article = await readFile(join(__dirname, "../tests/fixtures/web/article.html"));
   const server = createServer((_request, response) => {
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -40,14 +42,10 @@ test("Document viewer controls in each format", async () => {
   await copyFile(join(__dirname, "../tests/fixtures/formats/Field Report.docx"), word);
   await copyFile(join(__dirname, "../tests/fixtures/formats/Field Station Budget.xlsx"), sheet);
   await writeFile(transcript, "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nHarbour review.\n");
-  const { app, window } = await launchApp(data, {
-    web: port,
-    assistantPanel: true,
-    fakeChat: true,
-  });
+  const { app, window } = await launchApp(data, { web: port, ownAi });
   try {
     await dismissChatSetup(window);
-    await setUpLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await addDocuments(window, [pdf, word, sheet, transcript]);
     await window.getByTestId("plus-menu").click();
     await window.getByTestId("plus-more").click();
@@ -190,5 +188,6 @@ test("Document viewer controls in each format", async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await removeDataFolder(data);
     await removeDataFolder(sources);
+    await removeDataFolder(bin);
   }
 });
