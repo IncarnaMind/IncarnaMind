@@ -5,8 +5,9 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Core } from "../../src/core";
-import type { OwnAiRunRequest, OwnAiRunner } from "../../src/core/adapters";
+import type { OwnAiRunner } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
+import type { OwnAiRunRequest } from "../../src/core/agents/ownAiRunRequest";
 import { START_MS } from "../../src/core/agents/startLimit";
 import type { NoteTurnEvent } from "../../src/core/api";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -62,7 +63,7 @@ async function setup(scripts: Script[]) {
   core.on("agents.noteTurn", (event) => {
     if (event.state !== "working") ends.set(event.turnId, event);
   });
-  return { core, mindId: mind.id, pairingId: pairing.id, runs, ends };
+  return { core, runner, mindId: mind.id, pairingId: pairing.id, runs, ends };
 }
 
 async function started(core: Core, input: Parameters<Core["askInNote"]>[0]) {
@@ -106,12 +107,18 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
 
   // protects=a program that has sent anything at all (its answer to the start of the connection, a question to the User, a call) is alive and is never ended by the start limit, however long it then takes; fails_when=a slow but living program is cut at the start limit
   it.each([
-    ["its answer to the start", (request: OwnAiRunRequest) => request.progress?.({ kind: "heard" })],
+    [
+      "its answer to the start",
+      (request: OwnAiRunRequest) => request.progress?.({ kind: "heard" }),
+    ],
     [
       "a question to the User",
       (request: OwnAiRunRequest) =>
         void request.own
-          ?.ask({ step: "q1", action: { kind: "command", value: "ls" }, suggested: [] }, request.signal)
+          ?.ask(
+            { step: "q1", action: { kind: "command", value: "ls" }, suggested: [] },
+            request.signal,
+          )
           .catch(() => undefined),
     ],
   ])("lets a program that sent %s run past the start limit", async (_what, sign) => {
@@ -151,4 +158,100 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
       env.core.close();
     }
   });
+});
+
+describe("a request held behind one that is stopped (#4213)", () => {
+  // protects=a follow-up held behind a request stopped while its program was being checked passes the same check every request passes before it begins: on a Codex below the supported version it never reaches the program and is kept as never sent with the versions; fails_when=the held follow-up starts a turn on a Codex that is too old
+  it("checks the program again before a held follow-up begins", async () => {
+    const checked = Promise.withResolvers<void>();
+    let checks = 0;
+    const env = await setup([]);
+    const runner = env.runner;
+    runner.status = async () => {
+      checks += 1;
+      if (checks === 1) await checked.promise;
+      return { kind: "too-old", found: "0.169.0", lowest: "0.170.0" };
+    };
+    try {
+      const first = env.core.askInNote({ mindId: env.mindId, words: "Sum up the ferry plan" });
+      await vi.waitFor(() => expect(checks).toBe(1));
+      const conversationId = (await env.core.noteRunningTurns())[0]?.conversationId ?? "";
+      const held = await started(env.core, {
+        mindId: env.mindId,
+        words: "And the costs?",
+        conversationId,
+      });
+      expect(held.kind).toBe("sent");
+      const stopping = env.core.stopInNote(conversationId);
+      checked.resolve();
+      await stopping;
+      await first;
+      await vi.waitFor(() => expect(env.ends.get(held.turnId)).toBeDefined());
+      expect(env.ends.get(held.turnId)).toMatchObject({
+        state: "failed",
+        problem: "too-old",
+        versions: { found: "0.169.0", lowest: "0.170.0" },
+      });
+      expect(env.runs).toHaveLength(0);
+      const turns = await env.core.noteConversation(conversationId);
+      expect(turns.map((each) => [each.request.slice(-14), each.outcome])).toEqual([
+        ["the ferry plan", "stopped"],
+        ["And the costs?", "unsent"],
+      ]);
+    } finally {
+      env.core.close();
+    }
+  });
+});
+
+describe("a request queued behind a conversation that is deleted (#4213)", () => {
+  // protects=deleting a conversation while a request runs in it and a follow-up is held behind it takes both away with it, and the Note's next request starts at once and lands; fails_when=the next request is told the Note is busy, or waits behind the deleted one
+  it.each(["while its program is checked", "while it runs"])(
+    "lets the Note's next request run, deleted %s",
+    async (when) => {
+      const checked = Promise.withResolvers<void>();
+      const answers: Script = async () => ({
+        kind: "finished",
+        reply: "The plan adds two ferries.",
+      });
+      // Deleted while its program is checked, the first request never reaches the program.
+      const env = await setup(when === "while it runs" ? [silent, answers] : [answers]);
+      let checks = 0;
+      env.runner.status = async () => {
+        checks += 1;
+        if (checks === 1 && when === "while its program is checked") await checked.promise;
+        return { kind: "ready" };
+      };
+      try {
+        const first = env.core.askInNote({ mindId: env.mindId, words: "Sum up the ferry plan" });
+        await vi.waitFor(async () =>
+          expect(
+            when === "while it runs" ? env.runs : await env.core.noteRunningTurns(),
+          ).toHaveLength(1),
+        );
+        const conversationId = (await env.core.noteRunningTurns())[0]?.conversationId ?? "";
+        const held = await started(env.core, {
+          mindId: env.mindId,
+          words: "And the costs?",
+          conversationId,
+        });
+        expect(held.kind).toBe("sent");
+        const deleting = env.core.deleteNoteConversation(conversationId);
+        checked.resolve();
+        await deleting;
+        await first;
+        const next = await started(env.core, {
+          mindId: env.mindId,
+          words: "What does the plan cost?",
+          conversationId: null,
+        });
+        expect(next.kind).toBe("started");
+        await vi.waitFor(() => expect(env.ends.get(next.turnId)).toBeDefined());
+        expect(env.ends.get(next.turnId)).toMatchObject({ state: "landed" });
+        expect(await env.core.noteRunningTurns()).toEqual([]);
+      } finally {
+        env.core.close();
+      }
+    },
+  );
 });

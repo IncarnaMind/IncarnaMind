@@ -158,7 +158,6 @@ import {
   recordProposeChangesCall,
 } from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
-import { createStartLimit, START_MS } from "./startLimit";
 import { hydrateTurnRows, type TurnRow } from "./ownAiTurnHydrate";
 import {
   discardTurn,
@@ -204,6 +203,7 @@ import {
 import { liveReviseProposal, parseReviseProposal } from "./reviseProposal";
 import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
 import { createConversationSessions } from "./sessionState";
+import { createStartLimit, START_MS } from "./startLimit";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
 
 /**
@@ -2399,6 +2399,84 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (initialAsker !== null) askers.set(turnId, initialAsker);
     if (!checkKeys.has(conversation.id)) registerCheckKey(conversation.id);
 
+    return preflightThenBegin({
+      runner,
+      pairing,
+      client,
+      mindId,
+      conversation,
+      turnId,
+      at,
+      stopped,
+      askedIn,
+      opened: finishDiscovery,
+      settled: releaseCheckKeys,
+      verifiedInstalled,
+      verifiedFresh,
+      model,
+      storedModel: () =>
+        resolveStoredModel(
+          mindId,
+          blank && !chosenModels.has(conversation.id) ? null : conversation.id,
+          pairing.id,
+          client,
+        ),
+      blank,
+      turnRequest,
+      quote,
+      caret,
+      selection,
+      scope,
+      fixAsk,
+      fixInput,
+      composedInput,
+      effectiveQuoteCheck,
+      reviseProposal,
+      purpose,
+      narrow,
+    });
+  }
+
+  /**
+   * The checks every request passes before its run begins, a held one too (#4213): the program is
+   * there, consented to, ready and new enough; then the run. Stopped, refused or failed here, the
+   * request is told so and what waits behind it is kept as never sent.
+   */
+  async function preflightThenBegin(start: {
+    runner: OwnAiRunner;
+    pairing: AgentPairing;
+    client: OwnAiClient;
+    mindId: string;
+    conversation: ConversationRow;
+    turnId: string;
+    at: string;
+    stopped: AbortController;
+    askedIn: () => string | null;
+    opened: () => void;
+    settled: () => void;
+    verifiedInstalled: boolean | null;
+    verifiedFresh: boolean;
+    model: string | undefined;
+    storedModel: () => string | undefined;
+    blank: boolean;
+    turnRequest: string;
+    quote: string;
+    caret: string;
+    selection: SelectedInBlock[] | null;
+    scope: SearchScope | undefined;
+    fixAsk: boolean;
+    fixInput: NoteFixRequest | null;
+    composedInput: NoteComposedRequest | null;
+    effectiveQuoteCheck: NoteQuoteCheck | undefined;
+    reviseProposal: NoteReviseProposal | undefined;
+    purpose: NoteRequestPurpose | undefined;
+    narrow?: SingleSentenceCheckScope;
+    checkAtSend?: OwnAiNoteCheck;
+  }): Promise<NoteRequestStart> {
+    const { runner, pairing, client, mindId, conversation, turnId, at, stopped, askedIn } = start;
+    const { opened, settled, verifiedInstalled, verifiedFresh, model, storedModel, blank } = start;
+    const { turnRequest, quote, caret, selection, scope, fixAsk, fixInput, composedInput } = start;
+    const { effectiveQuoteCheck, reviseProposal, purpose, narrow, checkAtSend } = start;
     const done = Promise.withResolvers<void>();
     const preflight: Preflighting = {
       pairing,
@@ -2410,7 +2488,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ended: done.promise,
     };
     preflighting.set(conversation.id, preflight);
-    finishDiscovery();
+    opened();
     if (!options.lifetime.aborted) {
       try {
         options.turned(preflightEvent(preflight));
@@ -2732,15 +2810,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
       if (stopped.signal.aborted) return stopPreflight();
       if (askedIn() === null) askers.delete(turnId);
-      const effectiveModel =
-        model !== undefined
-          ? explicitModel
-          : resolveStoredModel(
-              mindId,
-              blank && !chosenModels.has(conversation.id) ? null : conversation.id,
-              pairing.id,
-              client,
-            );
+      const effectiveModel = model !== undefined ? explicitModel : storedModel();
       if (blank) {
         noteChoices.setPendingByMind(pendingModels, mindId, pairing.id, null);
         if (effectiveModel !== undefined && !chosenModels.has(conversation.id)) {
@@ -2770,6 +2840,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(liveRevise && { reviseProposal: liveRevise }),
         ...(purpose && { purpose }),
         ...(narrow && { narrow }),
+        ...(checkAtSend && { checkAtSend }),
       });
       if (stopped.signal.aborted) run.stop.abort();
       else
@@ -2800,7 +2871,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw error;
     } finally {
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
-      releaseCheckKeys();
+      settled();
       done.resolve();
     }
   }
@@ -3015,7 +3086,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (running.has(conversationId) || preflighting.has(conversationId)) return false;
     const conversation = conversationById(conversationId);
     const cannot = (each: Held) =>
-      options.lifetime.aborted || options.heldBack(each.pairing, each.mindId) !== null;
+      options.lifetime.aborted ||
+      !options.runner ||
+      !clientOf(each.pairing) ||
+      options.heldBack(each.pairing, each.mindId) !== null;
     if (!conversation || cannot(message)) {
       // Only the messages of a Note the program can't run in now stay unsent; the rest still go (#4343).
       if (!heldUnsent(conversationId, (each) => !conversation || cannot(each))) return false;
@@ -3047,25 +3121,43 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return false;
     }
     unhold(conversationId, message.turnId);
-    const liveRevise = resolveLiveRevise(message.mindId, message.reviseProposal);
-    begin({
-      mindId: message.mindId,
+    const { runner } = options;
+    const client = clientOf(message.pairing);
+    if (!runner || !client) return true;
+    void preflightThenBegin({
+      runner,
       pairing: message.pairing,
-      turnId: message.turnId,
+      client,
+      mindId: message.mindId,
       conversation,
-      request: wordsNow,
+      turnId: message.turnId,
+      at: options.now(),
+      stopped: new AbortController(),
+      askedIn: () => askers.get(message.turnId) ?? null,
+      opened: () => {},
+      settled: () => {},
+      verifiedInstalled: null,
+      verifiedFresh: false,
+      model: undefined,
+      storedModel: () => message.model,
+      blank: false,
+      turnRequest: wordsNow,
       quote: "",
       caret: "",
       selection: null,
-      model: message.model,
-      ...(message.scope && { scope: message.scope }),
-      ...(message.fixAsk && { fixAsk: true as const }),
-      ...(message.fix !== undefined && { fix: message.fix }),
-      ...(message.composed !== undefined && { composed: message.composed }),
-      ...(message.quoteCheck && { quoteCheck: message.quoteCheck }),
-      ...(liveRevise && { reviseProposal: liveRevise }),
-      ...(message.purpose && { purpose: message.purpose }),
+      scope: message.scope,
+      fixAsk: message.fixAsk === true,
+      fixInput: message.fix ?? null,
+      composedInput: message.composed ?? null,
+      effectiveQuoteCheck: message.quoteCheck,
+      reviseProposal: message.reviseProposal,
+      purpose: message.purpose,
       ...(message.checkAtSend && { checkAtSend: message.checkAtSend }),
+    }).catch((error: unknown) => {
+      options.log.warn("agents.ownAiConversation.heldNotStarted", {
+        turnId: message.turnId,
+        error: error instanceof Error ? error.name : "unknown",
+      });
     });
     return true;
   }

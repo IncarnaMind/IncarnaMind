@@ -59,7 +59,8 @@ if (args[0] === "--version") {
   process.exit(0);
 }
 if (args[0] === "login" && args[1] === "status") {
-  if (mode.startsWith("slow-login:")) await new Promise((r) => setTimeout(r, Number(mode.slice(11))));
+  if (mode.startsWith("slow-login:"))
+    await new Promise((r) => setTimeout(r, Number(mode.slice(11))));
   process.exit(mode === "signed-out" ? 1 : 0);
 }
 // A Note's conversation (#3653): the app-server, which never returns from here.
