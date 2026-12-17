@@ -19,6 +19,16 @@ export interface ReadCursor {
   replay?: NotePartRead;
 }
 
+/** A part read's cursor: its first Document's next cursor, and its part to read again whole. */
+export function partReadCursor(result: {
+  plan: string;
+  part: number;
+  documents: readonly { next?: string }[];
+}): ReadCursor {
+  const next = result.documents.find((each) => each.next !== undefined)?.next;
+  return { ...(next !== undefined && { next }), replay: { plan: result.plan, part: result.part } };
+}
+
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */
 export type RunCall = Pick<
   AgentActivity,

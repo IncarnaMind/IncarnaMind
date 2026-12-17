@@ -434,7 +434,7 @@ import {
   sizesAdded,
 } from "./resultBound";
 import * as revise from "./reviseProposal";
-import type { ReadCursor } from "./runCallTypes";
+import { partReadCursor, type ReadCursor } from "./runCallTypes";
 import { scopeLanguageHint } from "./searchLanguages";
 import { createSearchResultBuilder, prioritizePartials, searchPageMore } from "./searchNotes";
 import {
@@ -10823,11 +10823,6 @@ export function createAgentAccess(
             folder,
             t,
           );
-          const firstNext = result.documents.find((each) => each.next !== undefined)?.next;
-          const readCursor: ReadCursor = {
-            ...(firstNext !== undefined && { next: firstNext }),
-            replay: { plan: result.plan, part: result.part },
-          };
           return {
             result,
             bound: limit,
@@ -10836,7 +10831,7 @@ export function createAgentAccess(
             ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
             summary: named.summary,
             ...(named.readBatch && { readBatch: named.readBatch }),
-            readCursor,
+            readCursor: partReadCursor(result),
             ...(reads.length > 0 && { reads }),
             ...(declared && { declared }),
           };
