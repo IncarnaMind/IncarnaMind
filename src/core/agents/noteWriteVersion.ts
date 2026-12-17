@@ -88,11 +88,15 @@ export function inspectNoteVersion(input: {
   }
   const settled = settledOf(blocks, pairingId, reaches);
   if (!then) return { ok: false, reason: "conflict", kept, then, settled };
+  const moved = note.version !== version && then.settled !== settled.version;
+  // Built before its own later write, a call may be a retry that already landed: it stays refused.
+  if (moved && kept?.told.slice(kept.told.indexOf(then) + 1).some((each) => each.act !== "read")) {
+    return { ok: false, reason: "conflict", kept, then, settled };
+  }
   // A write lands beside the User's edits: what it names is checked Block by Block (#4392).
-  const beside =
-    note.version !== version && then.settled !== settled.version
-      ? () => changedCause({ blocks, version, versions, kept, then, settled, pairingId, mindId })
-      : null;
+  const beside = moved
+    ? () => changedCause({ blocks, version, versions, kept, then, settled, pairingId, mindId })
+    : null;
   const now = new Map(
     note.paragraphs.map((paragraph) => [paragraph.blockId, Number(paragraph.name.slice(1))]),
   );
