@@ -2218,9 +2218,7 @@ export function createChecks(given: ChecksOptions) {
     ): NoDocuments | null => {
       const { empty, check, folderId } = scopeOf(mindId, allDocuments);
       if (empty || reach === undefined) return empty;
-      const none: NoDocuments = { kind: "no-documents", folderId };
-      const reading = (ids: readonly string[]) => options.documents.unsearchable(ids).reading;
-      return emptyInReach(check, reach, searched, allDocuments, none, reading);
+      return emptyInReach(check, reach, searched, allDocuments, folderId, options.documents);
     },
 
     /** Built-in Note Checks running right now, for windows opening mid-check (#3937). */

@@ -6,6 +6,7 @@ import type { ClaimCheckAttributes, ClaimCheckScope, SearchScope } from "../../a
 import type { EvidenceScope } from "../../documents/evidence";
 import type { MindContent } from "../../mindContent";
 import { readsWithin, type Searched } from "./judgedOutside";
+import type { NoDocuments } from "./verify";
 
 export type ChosenScopeCovered = (chosen: SearchScope) => boolean;
 
@@ -183,19 +184,20 @@ export function admitReachDocuments<
  * Why a run with `reach` would search no Document of this check, as `admitReachDocuments` refuses
  * it, told before any request is spent (#4292); null when it would search one, or refuse otherwise.
  */
-export function emptyInReach<TEmpty extends { kind: "no-documents" }>(
+export function emptyInReach(
   check: { scope: EvidenceScope; marked: ClaimCheckScope },
   reach: ReadonlySet<string>,
   searched: Searched,
   allDocuments: boolean,
-  none: TEmpty,
-  reading: (documentIds: readonly string[]) => number,
-): TEmpty | (TEmpty & { unsearchable: "reading" }) | null {
+  folderId: string | null,
+  documents: { unsearchable(documentIds: readonly string[]): { reading: number } },
+): NoDocuments | null {
   const admitted = admitReachDocuments(check, reach, searched, allDocuments);
   if (admitted.ok || admitted.reason !== "no-documents") return null;
   const wanted = check.scope.documentIds;
   const inReach = [...reach].filter((id) => wanted === null || wanted.includes(id));
-  return reading(inReach) > 0 ? { ...none, unsearchable: "reading" } : none;
+  const none: NoDocuments = { kind: "no-documents", folderId };
+  return documents.unsearchable(inReach).reading > 0 ? { ...none, unsearchable: "reading" } : none;
 }
 
 /**
