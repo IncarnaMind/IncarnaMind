@@ -9,6 +9,7 @@ import {
   launchApp,
   pointAndClick,
   removeDataFolder,
+  secondWindow,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -134,7 +135,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await screenshot(window, `viewer-${language}-${width}`);
     }
 
-    // The ticked row turns them off: the viewer drops them, the details say nothing of them.
+    // The ticked row turns them off: the viewer drops them, the details say nothing of them, and a
+    // second window on the same data follows.
+    const other = await secondWindow(app);
     await openAll(window);
     const item = documentInAll(window, "Budget 2026");
     const menu = await openAllItemMenu(window, item);
@@ -148,6 +151,16 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.press("Escape");
     await openDocumentFromAll(window, "Budget 2026");
     await expect(window.getByTestId("viewer-sheet-tab")).toHaveText(["Visible", "Summary"]);
+    await openAll(other);
+    const otherMenu = await openAllItemMenu(other, documentInAll(other, "Budget 2026"));
+    await expect(otherMenu.getByTestId("document.readHiddenSheets")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await other.keyboard.press("Escape");
+    await openDocumentFromAll(other, "Budget 2026");
+    await expect(other.getByTestId("viewer-sheet-tab")).toHaveText(["Visible", "Summary"]);
+    await other.close();
 
     // Undo reads them again.
     await window.keyboard.press("ControlOrMeta+z");
