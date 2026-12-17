@@ -4,6 +4,7 @@
  */
 import { basename, dirname, join } from "node:path";
 import type { Database } from "../storage";
+import { pathKey } from "./batchFound";
 import {
   errorCodeOf,
   type FoundFile,
@@ -16,7 +17,7 @@ import {
   statFile,
   walk,
 } from "./files";
-import { insideRange } from "./libraryHelpers";
+import { queryDocumentsUnder } from "./libraryHelpers";
 import type { FolderFailureKind, FolderWatcher, WatchFolder } from "./watcher";
 
 export interface WatchedLinkedFolder {
@@ -51,14 +52,14 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
   const singleWatchesFailed = new Set<string>();
 
   const singlesIn = (folder: string): string[] => {
-    const [from, to] = insideRange(folder);
-    return opts.db
-      .all<{ path: string; linked_folder_id: string | null }>(
-        `SELECT path, linked_folder_id FROM documents
-         WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
-        [from, to],
+    return queryDocumentsUnder<{ path: string; linked_folder_id: string | null }>(
+      opts.db,
+      "path, linked_folder_id",
+      folder,
+    )
+      .filter(
+        (row) => row.linked_folder_id === null && pathKey(dirname(row.path)) === pathKey(folder),
       )
-      .filter((row) => row.linked_folder_id === null && dirname(row.path) === folder)
       .map((row) => row.path);
   };
 

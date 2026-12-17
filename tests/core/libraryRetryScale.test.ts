@@ -6,7 +6,12 @@ import { type StatementSync as Statement, StatementSync } from "node:sqlite";
 import { expect, test, vi } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import { topmost } from "../../src/core/documents/batchFound";
-import { insideRange, queryDocumentsUnder } from "../../src/core/documents/libraryHelpers";
+import {
+  insideRange,
+  queryDocumentsUnder,
+  queryWindowsAlternates,
+  windowsAlternateRanges,
+} from "../../src/core/documents/libraryHelpers";
 import { createLibraryWatchers } from "../../src/core/documents/libraryWatchers";
 import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -161,6 +166,12 @@ test("documentsUnder searches documents_by_path for a single file, a folder subt
 
       const trailingRows = queryDocumentsUnder<{ path: string }>(db, "path", `${reportsDir}${sep}`);
       expect(trailingRows.map((row) => row.path).sort()).toEqual([inReports, inNested].sort());
+      const doubledRows = queryDocumentsUnder<{ path: string }>(
+        db,
+        "path",
+        `${reportsDir}${sep}${sep}`,
+      );
+      expect(doubledRows.map((row) => row.path).sort()).toEqual([inReports, inNested].sort());
 
       const [from, to] = insideRange(reportsDir);
       const unionPlan = db
@@ -276,13 +287,15 @@ test("single-file watcher folder lookup uses documents_by_path range instead of 
     }
 
     expect(failedPaths).toEqual([targetFile]);
-    expect(ran).toHaveLength(1);
+    expect(ran).toHaveLength(process.platform === "win32" ? 2 : 1);
     const sql = ran[0] ?? "";
     const params = Array.from(sql.matchAll(/\?/g), () => null);
     const plan = db
       .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params)
       .map((r) => r.detail);
-    expect(plan).toEqual(["SEARCH documents USING INDEX documents_by_path (path>? AND path<?)"]);
+    expect(
+      plan.filter((detail) => detail.includes("SEARCH documents USING INDEX documents_by_path")),
+    ).toHaveLength(2);
   } finally {
     db.close();
   }
@@ -298,6 +311,7 @@ test("topmost handles prefix collisions, nested folders, trailing separators, an
   expect(topmost([abc, a, ab])).toEqual([a]);
   expect(topmost([a, aDashB, ac])).toEqual([a, aDashB]);
   expect(topmost([`${a}${sep}`, ab])).toEqual([`${a}${sep}`]);
+  expect(topmost([ab, `${a}${sep.repeat(5)}`])).toEqual([`${a}${sep.repeat(5)}`]);
   expect(topmost([a, `${a}${sep}`])).toEqual([a]);
   expect(topmost([root, a, ab])).toEqual([root]);
 
@@ -309,4 +323,47 @@ test("topmost handles prefix collisions, nested folders, trailing separators, an
   const elapsedMs = performance.now() - t0;
   console.log(`[topmost-after] n=2000 kept=${kept.length} ms=${elapsedMs.toFixed(2)}`);
   expect(kept).toHaveLength(2000);
+});
+
+test("Windows range alternatives cover a forward slash at any separator", () => {
+  expect(windowsAlternateRanges("C:\\reports\\2026")).toEqual([
+    ["C:/", "C:0"],
+    ["C:\\reports/", "C:\\reports0"],
+    ["C:\\reports\\2026/", "C:\\reports\\20260"],
+  ]);
+});
+
+test("Windows alternate ranges find mixed separators without including siblings", async () => {
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir);
+  await core.close();
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    const at = new Date().toISOString();
+    for (const path of [
+      "C:/reports/2026/a.md",
+      "C:\\reports/2026/b.md",
+      "C:\\reports\\2026/c.md",
+      "C:/reports/20260/other.md",
+    ]) {
+      db.run(
+        `INSERT INTO documents (id, name, path, kind, size, status, source_kind, content_hash, created_at, updated_at)
+        VALUES (?, 'Example', ?, 'markdown', 1, 'ready', 'file', 'hash', ?, ?)`,
+        [randomUUID(), path, at, at],
+      );
+    }
+    expect(
+      queryWindowsAlternates<{ path: string }>(
+        db,
+        "path",
+        "C:\\reports\\2026",
+        "C:\\reports\\2026\\",
+        "C:\\reports\\2026]",
+      )
+        .map((row) => row.path)
+        .sort(),
+    ).toEqual(["C:/reports/2026/a.md", "C:\\reports/2026/b.md", "C:\\reports\\2026/c.md"].sort());
+  } finally {
+    db.close();
+  }
 });

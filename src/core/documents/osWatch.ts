@@ -21,6 +21,7 @@ interface WorkerSubscription {
   onEvent(filename: string | null): void;
   onError(error: unknown): void;
   onDropped?: (delayMs?: number) => void;
+  onPosted?: () => void;
 }
 
 const USE_WATCH_WORKER = process.platform === "darwin" || process.platform === "linux";
@@ -129,6 +130,7 @@ function flushWorkerSubs(recordRestart: boolean): void {
       recursive: sub.recursive,
     };
     worker.postMessage(message);
+    sub.onPosted?.();
   }
 }
 
@@ -173,6 +175,7 @@ function startSharedWorker(recordRestart: boolean): Worker {
     const active = [...workerSubs.values()];
     if (active.length === 0) return;
     console.warn(formatWatchWorkerExit(error, active.length));
+    // The real worker's watch faults lack a path; named paths come from host-side errors.
     const faultPath = errorPathOf(error);
     const culprits =
       faultPath !== null
@@ -235,6 +238,7 @@ export function openOsWatch(
   onEvent: (filename: string | null) => void,
   onError: (error: unknown) => void,
   onDropped?: (delayMs?: number) => void,
+  onDeferred?: (waiting: boolean) => void,
 ): () => void {
   if (USE_WATCH_WORKER) {
     const id = nextWatchId++;
@@ -246,6 +250,7 @@ export function openOsWatch(
       onEvent,
       onError,
       ...(onDropped && { onDropped }),
+      ...(onDeferred && { onPosted: () => onDeferred(false) }),
     });
     try {
       if (sharedWorker) {
@@ -253,8 +258,10 @@ export function openOsWatch(
         sharedWorker.postMessage(message);
       } else {
         const wait = respawnWaitMs();
-        if (wait > 0) scheduleDeferredWorkerStart(wait);
-        else flushWorkerSubs(recentRespawns.length > 0);
+        if (wait > 0) {
+          onDeferred?.(true);
+          scheduleDeferredWorkerStart(wait);
+        } else flushWorkerSubs(recentRespawns.length > 0);
       }
     } catch (error) {
       failAllSubs(error);

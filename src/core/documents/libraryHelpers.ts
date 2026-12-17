@@ -1,6 +1,7 @@
 import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
 import type { Database } from "../storage";
+import { pathKey } from "./batchFound";
 import { type FileIdentity, parentOf } from "./files";
 
 /** A folder is laid out flat when this share of its folders with files hold exactly one. */
@@ -121,32 +122,68 @@ const EDITED_SIZE_BYTES = 16 * 1024;
 
 /** Strings from `from` (inclusive) to `to` (exclusive): every path inside the folder `prefix`. */
 export const insideRange = (prefix: string): readonly [string, string] => {
-  const folder = prefix.endsWith(sep) ? prefix : `${prefix}${sep}`;
+  const key = pathKey(prefix);
+  const folder = key.endsWith(sep) ? key : `${key}${sep}`;
   const next = String.fromCharCode(sep.charCodeAt(0) + 1);
   return [folder, `${folder.slice(0, -1)}${next}`] as const;
 };
+
+export function windowsAlternateRanges(path: string): [string, string][] {
+  const positions = [...path.matchAll(/\\/g)].map((match) => match.index);
+  if (!path.endsWith("\\")) positions.push(path.length);
+  return positions.map((index) => [`${path.slice(0, index)}/`, `${path.slice(0, index)}0`]);
+}
+
+export function queryWindowsAlternates<Row>(
+  db: Database,
+  columns: string,
+  key: string,
+  from: string,
+  to: string,
+): Row[] {
+  const ranges = windowsAlternateRanges(key);
+  const rows: Row[] = [];
+  for (let i = 0; i < ranges.length; i += 400) {
+    const batch = ranges.slice(i, i + 400);
+    const select = `SELECT ${columns} FROM documents WHERE deleted_at IS NULL AND path >= ? AND path < ?
+       AND (replace(path, '/', ?) = ? OR
+            (replace(path, '/', ?) >= ? AND replace(path, '/', ?) < ?))`;
+    rows.push(
+      ...db.all<Row>(
+        batch.map(() => select).join(" UNION ALL "),
+        batch.flatMap(([start, end]) => [start, end, "\\", key, "\\", from, "\\", to]),
+      ),
+    );
+  }
+  return rows;
+}
 
 /**
  * Live Documents at `path` or strictly inside it (#4453): two indexed seeks joined with
  * `UNION ALL` instead of `path = ? OR (path >= ? AND path < ?)`, which SQLite runs as a full scan.
  */
 export function queryDocumentsUnder<Row>(db: Database, columns: string, path: string): Row[] {
-  const [from, to] = insideRange(path);
-  if (from === path) {
-    return db.all<Row>(
-      `SELECT ${columns} FROM documents
+  const key = pathKey(path);
+  const [from, to] = insideRange(key);
+  const rows =
+    from === key
+      ? db.all<Row>(
+          `SELECT ${columns} FROM documents
        WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
-      [from, to],
-    );
-  }
-  return db.all<Row>(
-    `SELECT ${columns} FROM documents
+          [from, to],
+        )
+      : db.all<Row>(
+          `SELECT ${columns} FROM documents
      WHERE deleted_at IS NULL AND path = ?
      UNION ALL
      SELECT ${columns} FROM documents
      WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
-    [path, from, to],
-  );
+          [key, from, to],
+        );
+  if (sep === "\\") {
+    rows.push(...queryWindowsAlternates<Row>(db, columns, key, from, to));
+  }
+  return rows;
 }
 
 /** Whether two file sizes are close enough to match a Document moved and edited across disks. */
