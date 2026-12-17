@@ -5,19 +5,9 @@
 import { basename, dirname, join } from "node:path";
 import type { Database } from "../storage";
 import { pathKey } from "./batchFound";
-import {
-  errorCodeOf,
-  type FoundFile,
-  iCloudStubTarget,
-  isGone,
-  isInside,
-  isLegacyCopy,
-  kindOf,
-  relativePath,
-  statFile,
-  walk,
-} from "./files";
+import { iCloudStubTarget, isLegacyCopy, kindOf, relativePath } from "./files";
 import { insideRange } from "./libraryHelpers";
+import { createSoonLooks } from "./soonLooks";
 import type { FolderFailureKind, FolderWatcher, WatchFolder } from "./watcher";
 
 export interface WatchedLinkedFolder {
@@ -175,13 +165,32 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
     }
   };
 
+  const soonLooks = createSoonLooks(
+    (id) => (opts.unavailableFolderIds().includes(id) ? (opts.folderRow(id)?.path ?? null) : null),
+    (id) => opts.request({ folders: [id] }),
+  );
+
   const closeAll = (): void => {
+    soonLooks.close();
     for (const id of [...watchers.keys()]) stop(id);
     for (const watcher of singleWatchers.values()) watcher.close();
     singleWatchers.clear();
   };
 
-  return { start, stop, watchSingles, takeFailedSinglePaths, checkNow, closeAll };
+  /** A file the folder's watcher still waits on is left to it, read once it has settled. */
+  const settling = (id: string, path: string): boolean =>
+    watchers.get(id)?.waiting?.(path) ?? false;
+
+  return {
+    start,
+    stop,
+    watchSingles,
+    takeFailedSinglePaths,
+    checkNow,
+    closeAll,
+    settling,
+    lookSoon: soonLooks.start,
+  };
 }
 
 /** Logs folder listing or watch failures once per `(folderId, code)` without paths until recovery. */
@@ -204,107 +213,4 @@ export function createUnreadableLogger() {
       for (const key of logged) if (key.startsWith(prefix)) logged.delete(key);
     },
   };
-}
-
-/**
- * Walks `parts` of one Linked folder during a reconciliation pass, never marking Documents missing
- * when the root or a subfolder exists but cannot be listed (#4407).
- */
-export async function walkLinkedFolderParts<
-  Row extends WatchedLinkedFolder,
-  Doc extends { path: string },
->(
-  row: Row,
-  parts: readonly string[],
-  ctx: {
-    ignore: (relative: string) => boolean;
-    skip?: (path: string) => boolean;
-    detectDataless: boolean;
-    downloading: boolean;
-    isClosed: () => boolean;
-    documentsUnder: (part: string) => Doc[];
-    known: Map<string, Doc>;
-    found: Map<string, FoundFile & { owner: Row | null }>;
-    placeholders: Map<string, number>;
-    wasPlaceholder: Set<string>;
-    notRead: Set<string>;
-    scanned: Set<string>;
-    onUnreadable: (folderId: string, code: string) => void;
-    onReadable: (folderId: string) => void;
-    onRootUnreachable: () => void;
-  },
-): Promise<void> {
-  let sawUnreadable = false;
-  for (const part of parts) {
-    const partKnown: Doc[] = [];
-    for (const document of ctx.documentsUnder(part)) {
-      if (!ctx.skip?.(document.path)) {
-        ctx.known.set(document.path, document);
-        partKnown.push(document);
-      }
-    }
-    let files: FoundFile[] = [];
-    let unread: string[] = [];
-    let unreadableDirs: { path: string; code: string }[] = [];
-    try {
-      ({
-        files,
-        unsupported: unread,
-        unreadableDirs,
-      } = await walk(part, {
-        root: row.path,
-        ignore: ctx.ignore,
-        ...(ctx.skip && { skip: ctx.skip }),
-        detectDataless: ctx.detectDataless,
-      }));
-    } catch (error) {
-      if (ctx.isClosed()) return;
-      if (part === row.path) {
-        for (const doc of partKnown) ctx.known.delete(doc.path);
-        ctx.scanned.delete(row.id);
-        if (!isGone(error)) ctx.onUnreadable(row.id, errorCodeOf(error));
-        ctx.onRootUnreachable();
-        return;
-      }
-      if (!isGone(error)) {
-        for (const doc of partKnown) ctx.known.delete(doc.path);
-        ctx.onUnreadable(row.id, errorCodeOf(error));
-        sawUnreadable = true;
-        continue;
-      }
-    }
-    if (ctx.isClosed()) return;
-    const unreadablePaths = unreadableDirs.map((dir) => dir.path);
-    for (const dir of unreadableDirs) {
-      ctx.onUnreadable(row.id, dir.code);
-      sawUnreadable = true;
-    }
-    const insideUnreadable = (path: string) => unreadablePaths.some((dir) => isInside(dir, path));
-    if (unreadablePaths.length > 0) {
-      for (const doc of partKnown) {
-        if (insideUnreadable(doc.path)) ctx.known.delete(doc.path);
-      }
-    }
-    for (const path of ctx.placeholders.keys()) {
-      if (!isInside(part, path) || insideUnreadable(path)) continue;
-      ctx.wasPlaceholder.add(path);
-      ctx.placeholders.delete(path);
-    }
-    for (const path of ctx.notRead) {
-      if (isInside(part, path) && !insideUnreadable(path)) ctx.notRead.delete(path);
-    }
-    for (const path of unread) ctx.notRead.add(path);
-    for (const file of files) {
-      if (!file.onlineOnly || ctx.known.has(file.path)) {
-        ctx.found.set(file.path, { ...file, owner: row });
-      } else if (!ctx.downloading) {
-        ctx.placeholders.set(file.path, file.size);
-      } else if (await statFile(file.path).catch(() => undefined)) {
-        ctx.found.set(file.path, { ...file, onlineOnly: false, owner: row });
-      } else {
-        ctx.placeholders.set(file.path, file.size);
-      }
-    }
-  }
-  if (!sawUnreadable && parts[0] === row.path) ctx.onReadable(row.id);
 }

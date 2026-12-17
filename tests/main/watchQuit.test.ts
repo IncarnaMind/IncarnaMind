@@ -38,10 +38,13 @@ const willQuit = () => {
 
 function host(closing: Promise<void> | null, flush: () => Promise<void> = async () => undefined) {
   const calls: string[] = [];
+  const update = { waits: false };
   return {
     calls,
+    update,
     host: {
       closing: () => closing,
+      mayEnd: () => !update.waits,
       flush: async () => {
         calls.push("flush");
         await flush();
@@ -106,6 +109,20 @@ describe("a quit waits a short while for the folder-watch worker (#4407)", () =>
     expect(quit.hold(second)).toBe(true);
     expect(second.defaultPrevented).toBe(true);
     expect(calls).toEqual(["flush", "end"]);
+  });
+
+  test("an update ready during the wait still installs: the app exits the usual way, not ended", async () => {
+    vi.useFakeTimers();
+    const { host: h, calls, update } = host(new Promise<void>(() => undefined));
+    const log = { warn: vi.fn() };
+    createWatchQuit(h, log, 2_000).hold(willQuit());
+    await vi.advanceTimersByTimeAsync(500);
+    update.waits = true;
+    await vi.advanceTimersByTimeAsync(1_501);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["exit"]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls).toEqual(["exit"]);
   });
 
   test("a flush that never answers doesn't keep the app open", async () => {

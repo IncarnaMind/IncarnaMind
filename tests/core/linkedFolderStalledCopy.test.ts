@@ -68,6 +68,20 @@ describe("when a changed file is read (#4407)", () => {
     expect(reportsOf("/folder/Notes.docx").map((each) => each.at - started)).toEqual([600]);
   });
 
+  test("saving again and again within seconds shows each save after 0.6 s, as before", async () => {
+    vi.useFakeTimers();
+    const { write, reportsOf } = disk();
+    const saved: number[] = [];
+    for (let save = 1; save <= 3; save += 1) {
+      saved.push(Date.now());
+      write("/folder/Notes.docx", 20_000 + save);
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    expect(reportsOf("/folder/Notes.docx").map((each, at) => each.at - (saved[at] ?? 0))).toEqual([
+      600, 600, 600,
+    ]);
+  });
+
   for (const stallMs of [5_000, 60_000]) {
     test(`a copy stalled for ${stallMs / 1000} s is read once, when it has finished`, async () => {
       vi.useFakeTimers();
@@ -183,7 +197,7 @@ describe("when a changed file is read (#4407)", () => {
       write(path, second * 1_000);
       await vi.advanceTimersByTimeAsync(1_000);
     }
-    expect(reportsOf(path).length).toBeLessThanOrEqual(2);
+    expect(reportsOf(path).length).toBeLessThanOrEqual(4);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(reportsOf(path).at(-1)?.signature).toMatch(/^f:180000:/);
   });
@@ -197,7 +211,7 @@ describe("when a changed file is read (#4407)", () => {
       await vi.advanceTimersByTimeAsync(10_000);
     }
     const during = reportsOf(path).length;
-    expect(during).toBeLessThanOrEqual(6);
+    expect(during).toBeLessThanOrEqual(8);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(reportsOf(path).length).toBe(during + 1);
     expect(reportsOf(path).at(-1)?.signature).toMatch(/^f:180000:/);
@@ -216,10 +230,21 @@ describe("what the system says of a file being written (#4407)", () => {
     const docx = join(folder, "Notes.docx");
     await writeFile(docx, Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(4_000)]));
     expect((await lookAt(docx)).finished).toBe(false);
-    const end = Buffer.alloc(22);
+    const end = Buffer.alloc(22 + 5);
     end.write("PK\x05\x06", 0, "latin1");
-    await writeFile(docx, Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(4_000), end]));
+    end.writeUInt16LE(5, 20);
+    const body = Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(4_000)]);
+    for (const cut of [4, 21, 22 + 4]) {
+      await writeFile(docx, Buffer.concat([body, end.subarray(0, cut)]));
+      expect((await lookAt(docx)).finished).toBe(false);
+    }
+    await writeFile(docx, Buffer.concat([body, end]));
     expect((await lookAt(docx)).finished).toBe(true);
+
+    await writeFile(pdf, "%PDF-1.7\n%%EOF\n2 0 obj << >> endobj\n");
+    expect((await lookAt(pdf)).finished).toBe(false);
+    await writeFile(pdf, "%PDF-1.7\n%%EOF\n2 0 obj << >> endobj\n%%EOF\r\n\0");
+    expect((await lookAt(pdf)).finished).toBe(true);
 
     const text = join(folder, "notes.md");
     await writeFile(text, "Half a sentence");

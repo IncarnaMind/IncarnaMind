@@ -46,6 +46,8 @@ export interface FolderWatcher {
   close(): void;
   /** Requests a coalesced safety-net check for changes the OS watcher may have missed (#4407). */
   checkNow?(): void;
+  /** Whether a change at `path` waits to be reported, as a file still being written. */
+  waiting?(path: string): boolean;
 }
 
 export type FolderFailureKind = "list" | "watch";
@@ -274,6 +276,7 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
 
     return {
       close: stop,
+      waiting: (path) => settler.waiting(path),
       checkNow() {
         if (closed) return;
         sharedSweepScheduler.requestCheckNow();

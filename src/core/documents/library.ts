@@ -89,13 +89,9 @@ import {
   queryDocumentsUnder,
   suggestLayout,
 } from "./libraryHelpers";
-import {
-  createLibraryWatchers,
-  createUnreadableLogger,
-  walkLinkedFolderParts,
-} from "./libraryWatchers";
+import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
+import { walkLinkedFolderParts } from "./linkedFolderWalk";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
-import { createSoonLooks } from "./soonLooks";
 import type { WatchFolder } from "./watcher";
 
 /** A Document as this module sees it. */
@@ -1095,7 +1091,7 @@ export function createLibrary(options: LibraryOptions) {
       );
       for (const { id } of affected) changes.announced.add(id);
     }
-    if (statuses.get(row.id) !== "unavailable") soonLooks.start(row.id);
+    if (statuses.get(row.id) !== "unavailable") folderWatchers.lookSoon(row.id);
     setStatus(row.id, "unavailable");
   }
 
@@ -1220,6 +1216,7 @@ export function createLibrary(options: LibraryOptions) {
         onUnreadable: unreadableLog.log,
         onReadable: unreadableLog.clear,
         onRootUnreachable: () => unreachable(row, changes),
+        settling: (path) => folderWatchers.settling(row.id, path),
       });
       if (closed) return;
     }
@@ -1439,11 +1436,6 @@ export function createLibrary(options: LibraryOptions) {
   };
   const retryTimer = setInterval(retry, options.retryMs);
   retryTimer.unref?.();
-  const soonLooks = createSoonLooks((id) => {
-    const row = folderRow(id);
-    if (closed || !row || row.paused || statuses.get(id) !== "unavailable") return;
-    void isFolder(row.path).then((there) => there && request({ folders: [id] }));
-  });
 
   // --- The interface ----------------------------------------------------------
 
@@ -2011,7 +2003,6 @@ export function createLibrary(options: LibraryOptions) {
     close(): void {
       closed = true;
       clearInterval(retryTimer);
-      soonLooks.close();
       if (pendingTimer) {
         clearTimeout(pendingTimer);
         pendingTimer = undefined;

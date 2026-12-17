@@ -3,10 +3,11 @@
  * and modified time the same at two looks apart, and is finished, as far as the system says
  * (`lookAt`). A normal save stands still at once and is reported after two looks `settleMs` apart.
  * A file seen being written for a while must stand still for half that time, unless it ends as a
- * file of its kind does, and one that changes again soon after it was reported (a log, a download)
- * twice as long as the time before, so neither is read over and over. A file that stands still unfinished, a copy stalled on a slow
- * drive, is looked at less and less often until it is finished, and reported anyway once it has
- * stood still for `GIVE_UP_MS`, as a copy that ended early never finishes.
+ * file of its kind does. One that keeps changing soon after each time it was reported (a log, a
+ * download) stands still twice as long each time after the first few, so neither is read over and
+ * over while a few saves in a row each show at once. A file that stands still unfinished, a copy
+ * stalled on a slow drive, is looked at less and less often until it is finished, and reported
+ * anyway once it has stood still for `GIVE_UP_MS`, as a copy that ended early never finishes.
  */
 import type { Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
@@ -29,6 +30,8 @@ const UNFINISHED_LOOK_MS = 5_000;
 const LONGEST_STANDSTILL_MS = 60_000;
 /** A change this soon after a file was reported counts as reading it again. */
 const REREAD_SOON_MS = 30_000;
+/** Reads in a row, each soon after the last, before a file must stand still longer: a few saves. */
+const QUICK_REREADS = 3;
 const REREADS_KEPT = 4_096;
 
 /** The creation date Finder gives a file it is copying (Carbon's `kMagicBusyCreationDate`). */
@@ -46,18 +49,36 @@ const ZIP_FILES = new Set([
   ".epub",
   ".zip",
 ]);
-/** A zip's end record, within the longest comment after it, and a PDF's last line. */
-const ZIP_END = { tail: 22 + 65_535, text: "PK\x05\x06" };
-const PDF_END = { tail: 1_024, text: "%%EOF" };
+/** How much of a file's end to read: a zip's end record with the longest comment, a PDF's last line. */
+const ZIP_TAIL = 22 + 65_535;
+const PDF_TAIL = 1_024;
+const ZIP_END = Buffer.from("PK\x05\x06", "latin1");
 
-async function tailHas(path: string, size: number, length: number, mark: string): Promise<boolean> {
+/** A zip ends with its end record, whose comment runs exactly to the end of the file. */
+function zipEnds(tail: Buffer): boolean {
+  let at = tail.lastIndexOf(ZIP_END);
+  while (at >= 0) {
+    if (at + 22 <= tail.length && at + 22 + tail.readUInt16LE(at + 20) === tail.length) return true;
+    at = at === 0 ? -1 : tail.lastIndexOf(ZIP_END, at - 1);
+  }
+  return false;
+}
+
+/** A PDF ends with its "%%EOF" line, perhaps followed by blank space. */
+function pdfEnds(tail: Buffer): boolean {
+  return tail
+    .toString("latin1")
+    .replace(/[\s\0]+$/, "")
+    .endsWith("%%EOF");
+}
+
+async function tailOf(path: string, size: number, length: number): Promise<Buffer> {
   const take = Math.min(size, length);
-  if (take < mark.length) return false;
   const handle = await open(path, "r");
   try {
     const tail = Buffer.alloc(take);
-    await handle.read(tail, 0, take, size - take);
-    return tail.includes(mark, 0, "latin1");
+    const { bytesRead } = await handle.read(tail, 0, take, size - take);
+    return tail.subarray(0, bytesRead);
   } finally {
     await handle.close();
   }
@@ -75,9 +96,10 @@ async function finished(path: string, info: Stats): Promise<Omit<Look, "signatur
   if (mac && info.size > 0 && info.blocks === 0) return { finished: true };
   const kind = extname(path).toLowerCase();
   try {
-    const mark = kind === ".pdf" ? PDF_END : ZIP_FILES.has(kind) ? ZIP_END : null;
-    if (mark) {
-      const ends = await tailHas(path, info.size, mark.tail, mark.text);
+    if (kind === ".pdf" || ZIP_FILES.has(kind)) {
+      const zip = kind !== ".pdf";
+      const tail = await tailOf(path, info.size, zip ? ZIP_TAIL : PDF_TAIL);
+      const ends = zip ? zipEnds(tail) : pdfEnds(tail);
       return { finished: ends, ends };
     }
     if (process.platform === "win32") await (await open(path, "r")).close();
@@ -131,7 +153,10 @@ export function createSettler(
   const baseFor = (path: string, now: number): number => {
     const last = rereads.get(path);
     if (last && now - last.at <= REREAD_SOON_MS) {
-      return Math.min(settleMs * 2 ** last.count, LONGEST_STANDSTILL_MS);
+      return Math.min(
+        settleMs * 2 ** Math.max(0, last.count - QUICK_REREADS),
+        LONGEST_STANDSTILL_MS,
+      );
     }
     rereads.delete(path);
     return settleMs;

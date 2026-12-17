@@ -16,7 +16,9 @@ export interface WatchQuitHost {
   closing(): Promise<void> | null;
   /** Writes what Chromium keeps in memory: site storage and cookies. */
   flush(): Promise<void>;
-  /** Exits the usual way, with no second round of quit events: the worker has gone. */
+  /** False while a downloaded update waits to install at quit. */
+  mayEnd(): boolean;
+  /** Exits the usual way, with no second round of quit events, and the app's own `quit`. */
   exit(): void;
   /** Ends the process at once, without waiting for the worker. */
   end(): void;
@@ -60,6 +62,11 @@ export function createWatchQuit(
           return;
         }
         log.warn("app.watchWorkerStuck", { waitedMs: Date.now() - started });
+        // An update ready meanwhile installs at the app's own `quit`, which ending it would skip.
+        if (!host.mayEnd()) {
+          setTimeout(() => host.exit(), 0);
+          return;
+        }
         await Promise.race([host.flush().catch(() => undefined), delay(FLUSH_WAIT_MS)]);
         host.end();
       })();
@@ -90,6 +97,7 @@ export function holdQuitForWatchWorker(
         session.defaultSession.flushStorageData();
         await session.defaultSession.cookies.flushStore();
       },
+      mayEnd: () => !updateInstallsAtQuit(),
       exit: () => app.exit(0),
       end: () => process.kill(process.pid, "SIGKILL"),
     },
