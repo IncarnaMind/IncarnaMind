@@ -130,11 +130,27 @@ export function createSentHanding<E extends SentRequest>(deps: {
         return;
       }
       handed.add(entry);
-      write(entry.turnId, sentPrompt(deps.client, entry, deps.deliverCheck, deps.prepare));
+      try {
+        write(entry.turnId, sentPrompt(deps.client, entry, deps.deliverCheck, deps.prepare));
+      } catch (error) {
+        handed.delete(entry);
+        throw error;
+      }
     }
   }
 
   return {
+    /** Appends `entry` and flushes it, popping `entry` back out if immediate delivery throws (#4113). */
+    pushAndFlush(entry: E): void {
+      deps.sent.push(entry);
+      try {
+        flush();
+      } catch (error) {
+        const at = deps.sent.indexOf(entry);
+        if (at !== -1) deps.sent.splice(at, 1);
+        throw error;
+      }
+    },
     /** Hands on what waits, the request just sent too, once the run can send it. */
     flush,
     /** The run's AI can be sent requests from now: a run begun anew is handed each again. */

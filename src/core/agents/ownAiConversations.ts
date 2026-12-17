@@ -121,11 +121,16 @@ import {
 } from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
 import {
+  activeHeldIds,
+  deferredSendNowIds,
   editHeldMessage,
   flushDeferredSendNow,
+  handOffHeldFromMap,
+  holdingTurnIds,
   markHeldUnsent,
   pickNextHeld,
   sendNowHeldMessage,
+  stopPairingWork,
   unholdFromMap,
 } from "./heldEdit";
 import { extractCitationTokens } from "./inlineCitations";
@@ -1214,7 +1219,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     questions: [],
     mode: null,
     modeNew: false,
-    queued: [],
+    queued: deferredSendNowIds(held.get(p.conversationId)),
     held: heldIds(p.conversationId),
     askedIn: askers.get(p.turnId) ?? null,
     ...rest,
@@ -1363,8 +1368,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
    * meanwhile is asked by none (#3901).
    */
   const askingFrom = new Set<{ clientId: string; gone: boolean }>();
-  const heldIds = (conversationId: string) =>
-    (held.get(conversationId) ?? []).map((each) => each.turnId);
+  const heldIds = (conversationId: string) => activeHeldIds(held.get(conversationId));
   const unhold = (conversationId: string, turnId: string): Held | null =>
     unholdFromMap(held, conversationId, turnId);
   /**
@@ -2515,6 +2519,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         idle,
       );
       if (idle) nextHeld(conversation.id);
+      else toldHeld(conversation.id);
       return { kind: "started", pairing, conversationId: conversation.id, turnId, model: null };
     };
 
@@ -2787,6 +2792,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             deliverHeldToRun(conversation.id, each, run);
           } catch (error) {
             delete each.sendNowOnStart;
+            toldHeld(conversation.id);
             options.log.warn("agents.ownAiConversation.deferredSendNowFailed", {
               turnId: each.turnId,
               error: error instanceof Error ? error.name : "unknown",
@@ -2949,8 +2955,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (!run) return false;
     const { turnId, words, fix, pairing, mindId } = message;
     message.words = syncFixRequest(turnId, words, fix, pairing, mindId, true);
-    unhold(conversationId, turnId);
-    run.live.send(turnId, message.words, message);
+    handOffHeldFromMap(held, conversationId, message, () =>
+      run.live.send(turnId, message.words, message),
+    );
     return true;
   }
 
@@ -4421,8 +4428,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(meta.meetingTemplate && { meetingTemplate: meta.meetingTemplate }),
         ...(checkAtSend && { checkAtSend }),
       };
-      sent.push(entry);
-      handing.flush();
+      handing.pushAndFlush(entry);
       turn.live.told();
     };
     turn.live.takeBack = (id, write) => (over ? null : handing.takeBack(id, turn.live.told, write));
@@ -5490,11 +5496,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ),
       );
     }
-    const holding = new Set<string>();
-    for (const row of rows) {
-      if (row.outcome !== "waiting") continue;
-      for (const each of held.get(row.conversation_id) ?? []) holding.add(each.turnId);
-    }
+    const holding = holdingTurnIds(rows, held);
     const parsedByTurn = new Map<string, NoteTurnChange[]>();
     const legacyRowsByConv = new Map<string, TurnRow[]>();
     const isFinished = (outcome: NoteTurn["outcome"]) =>
@@ -6013,6 +6015,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           isPreflighting: (id) => preflighting.has(id),
           deliverToRunning: deliverHeldToRun,
           startHeld,
+          onDeferredSendNow: (id) => {
+            toldHeld(id);
+            options.changed?.(id);
+          },
         },
         conversationId,
         turnId,
@@ -6388,16 +6394,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         toldHeld(conversationId);
         options.changed?.(conversationId);
       }
-      const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
-      const pending = [...preflighting.values()].filter((each) => each.pairing.id === pairingId);
-      await closeWarmLeases({ pairingId });
-      for (const each of active) each.stop.abort();
-      for (const each of pending) each.stop.abort();
-      await Promise.all([
-        ...active.map((each) => each.ended),
-        ...pending.map((each) => each.ended),
-      ]);
-      await closeWarmLeases({ pairingId });
+      await stopPairingWork({
+        pairingId,
+        running,
+        preflighting,
+        closeWarm: () => closeWarmLeases({ pairingId }),
+      });
       await filesCleanup.clearAfterStop(pairingId, stopOpts?.skipFilesClear);
     },
 

@@ -6,14 +6,17 @@
 import { rm } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import { stopPairingWork } from "../../src/core/agents/heldEdit";
 import {
   ALL_SHARED_ID,
+  type NoteFixRequest,
   type NoteRequestStart,
   type NoteTurn,
   type NoteTurnEvent,
 } from "../../src/core/api";
 import { startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
@@ -61,6 +64,9 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     status: () => Promise<OwnAiStatus>;
     run: (request: RunRequest) => Promise<RunEnd>;
     preflightFresh?: () => Promise<boolean>;
+    closeWarm?: () => Promise<void>;
+    client?: "claude-code" | "antigravity";
+    folderIds?: string[];
   }) {
     const runs: RunRequest[] = [];
     const activeRuns = new Set<string>();
@@ -69,6 +75,7 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       installed: async () => true,
       status: options.status,
       ...(options.preflightFresh && { preflightFresh: options.preflightFresh }),
+      ...(options.closeWarm && { closeWarm: options.closeWarm }),
       choosesModes: () => false,
       purge: async () => true,
       run: async (request) => {
@@ -84,10 +91,11 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       },
     };
     const { core, dataDir } = await startAgentsCore(checkingModel({}), { ownAi });
-    await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: [ALL_SHARED_ID],
+    const client = options.client ?? "claude-code";
+    const { pairing } = await core.connectAgent({
+      name: client === "antigravity" ? "Antigravity" : "Claude Code",
+      client,
+      folderIds: options.folderIds ?? [ALL_SHARED_ID],
       propose: true,
     });
     const { id: mindId } = await core.createMind({ title: "Harbour notes" });
@@ -96,6 +104,7 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     return {
       core,
       mindId,
+      pairingId: pairing.id,
       runs,
       events,
       maxConcurrent: () => maxConcurrent,
@@ -140,9 +149,32 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       const convId = convOf(turn2Start);
       const turn2Id = idOf(turn2Start);
 
-      // Pressing Send now while Turn 1 is still preflighting must NOT start a second run.
+      // Before Send now: Turn 2 is held (editable, discardable, Send now visible).
+      expect((await env.core.noteConversation(convId)).map(recordOf)).toEqual([
+        ["first request", "", "working"],
+        ["urgent follow-up", "", "held"],
+      ]);
+
+      // Pressing Send now while Turn 1 is still preflighting must NOT start a second run, must
+      // immediately move Turn 2 into the going ("waiting") state so the UI drops Send now / Edit,
+      // and must refuse to open its editor rather than silently cancelling the press.
       await env.core.sendNowInNote(convId, turn2Id);
       expect(env.runs).toHaveLength(0);
+      expect((await env.core.noteConversation(convId)).map(recordOf)).toEqual([
+        ["first request", "", "working"],
+        ["urgent follow-up", "", "waiting"],
+      ]);
+      const latestEvent = env.events.filter((each) => each.conversationId === convId).at(-1);
+      expect(latestEvent?.queued).toEqual([turn2Id]);
+      expect(latestEvent?.held).toEqual([]);
+      await expect(
+        env.core.editHeldInNote({
+          conversationId: convId,
+          turnId: turn2Id,
+          clientId: "win-1",
+          edit: { kind: "open" },
+        }),
+      ).resolves.toBe(false);
 
       // Release preflight: Turn 1 starts as the single run and immediately receives Turn 2.
       preflight.open();
@@ -235,14 +267,15 @@ describe("Note conversation preflight concurrency (#4113)", () => {
         words: "held two",
         clientId: "win-1",
       });
-      await env.core.askInNote({
+      const turn3 = await env.core.askInNote({
         mindId: env.mindId,
         words: "held three",
         clientId: "win-1",
       });
       const convId = convOf(turn2);
 
-      // Edit open & cancel on turn2, then discard turn2, then close win-1 — all while Turn 1 is preflighting.
+      // Edit open & cancel on turn2, discard turn2, open turn3's editor from a registered window,
+      // and close that window — all while Turn 1 is still preflighting.
       await env.core.editHeldInNote({
         conversationId: convId,
         turnId: idOf(turn2),
@@ -256,9 +289,19 @@ describe("Note conversation preflight concurrency (#4113)", () => {
         edit: { kind: "cancel" },
       });
       await env.core.discardInNote(convId, idOf(turn2));
+      const openTurn3 = {
+        conversationId: convId,
+        turnId: idOf(turn3),
+        clientId: "win-1",
+        edit: { kind: "open" as const },
+      };
+      env.core.windowCalled("win-1", "editHeldInNote", openTurn3);
+      await expect(env.core.editHeldInNote(openTurn3)).resolves.toBe(true);
+      await expect(env.core.sendNowInNote(convId, idOf(turn3))).rejects.toThrow();
       env.core.windowGone("win-1");
 
-      // Zero runs must have started while Turn 1 is still preflighting!
+      // Zero runs must have started while Turn 1 is still preflighting, and windowGone actually
+      // closed turn3's editor so turn3 is no longer blocked from running after Turn 1 finishes.
       expect(env.runs).toHaveLength(0);
 
       preflight.open();
@@ -341,12 +384,27 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       });
       await preflight2.at;
 
+      // Queue Turn 3 behind Turn 2 while Turn 2 is preparing: Turn 1's late stopPreflight must not
+      // treat the conversation as idle, emit a stale stopped end over Turn 2, or call nextHeld to
+      // start Turn 3 before Turn 2 finishes preparing.
+      const turn3 = await env.core.askInNote({
+        mindId: env.mindId,
+        conversationId: convId,
+        words: "held behind turn 2",
+      });
+      expect(turn3).toMatchObject({ kind: "sent", conversationId: convId });
+      const turn2WorkingEvent = env.events.filter((each) => each.conversationId === convId).at(-1);
+      expect(turn2WorkingEvent?.state).toBe("working");
+
       // Turn 1 finishes unwinding while Turn 2 is actively preflighting on the same conversation.
       preflight1.open();
       await turn1Promise;
       expect(env.runs).toHaveLength(0);
+      const afterUnwind = env.events.filter((each) => each.conversationId === convId).at(-1);
+      expect(afterUnwind?.turnId).toBe(turn2WorkingEvent?.turnId);
+      expect(afterUnwind?.state).toBe("working");
 
-      // Now release Turn 2's preflight: only Turn 2 runs and lands cleanly.
+      // Now release Turn 2's preflight: Turn 2 runs first, then Turn 3 runs behind it.
       preflight2.open();
       await expect(turn2Promise).resolves.toMatchObject({
         kind: "started",
@@ -357,8 +415,9 @@ describe("Note conversation preflight concurrency (#4113)", () => {
         .toEqual([
           ["first request", "", "stopped"],
           ["second request after stop", "Reply: second request after stop", "landed"],
+          ["held behind turn 2", "Reply: held behind turn 2", "landed"],
         ]);
-      expect(env.runs.map(askedIn)).toEqual(["second request after stop"]);
+      expect(env.runs.map(askedIn)).toEqual(["second request after stop", "held behind turn 2"]);
       expect(env.maxConcurrent()).toBe(1);
     } finally {
       await env.shutdown();
@@ -451,5 +510,306 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     } finally {
       await env.shutdown();
     }
+  });
+
+  // protects=a hand-off error when flushing a deferred Send now keeps the first request running and reverts the follow-up back to held (#4113); fails_when=the hand-off error aborts Turn 1 or leaves Turn 2 stuck in waiting
+  it("keeps the first request running and restores the follow-up to held when deferred Send now hand-off throws", async () => {
+    const preflight = gate();
+    const runGate = gate();
+    const env = await setup({
+      client: "antigravity",
+      folderIds: [],
+      status: async () => {
+        preflight.reached();
+        await preflight.shut;
+        return { kind: "ready" };
+      },
+      run: async (request) => {
+        runGate.reached();
+        await runGate.shut;
+        return { kind: "finished", reply: `Reply: ${askedIn(request)}` };
+      },
+    });
+    try {
+      const notesFolder = await env.core.createLibraryGroup({ name: "Notes", description: "" });
+      const docsFolder = await env.core.createLibraryGroup({ name: "Docs", description: "" });
+      const src = await createSourceFolder();
+      const [doc] = await addAndProcess(env.core, [
+        await writeSourceFile(src, "Brief.md", "# Brief\n\nBudget is 10M.\n"),
+      ]);
+      if (!doc) throw new Error("Document not added");
+      await env.core.assignDocumentGroup(doc.id, docsFolder.id);
+      await env.core.setAgentsEnabled(true);
+      const offConsent = env.core.on("consent.requested", (request) => {
+        void env.core.respondToConsent(request.requestId, true);
+      });
+      await env.core.updateAgent(env.pairingId, { folderIds: [notesFolder.id] });
+      const { id: mindId } = await env.core.createMind({
+        title: "Harbour notes",
+        folderId: notesFolder.id,
+      });
+
+      const turn1Promise = env.core.askInNote({
+        mindId,
+        pairingId: env.pairingId,
+        words: "first request",
+      });
+      await preflight.at;
+
+      // docsFolder is not shared yet, so allowFixQuote omits the oversized quote at queue time.
+      const fix: NoteFixRequest = {
+        language: "en",
+        sentences: [
+          {
+            sentence: "Budget is wrong.",
+            verdict: "contradicted",
+            quote: "q".repeat(165_000),
+          },
+        ],
+      };
+      const turn2 = await env.core.askInNote({
+        mindId,
+        pairingId: env.pairingId,
+        words: "Fix it.",
+        fix,
+      });
+      expect(turn2).toMatchObject({ kind: "sent" });
+      const convId = convOf(turn2);
+      const turn2Id = idOf(turn2);
+
+      await env.core.sendNowInNote(convId, turn2Id);
+      expect((await env.core.noteConversation(convId)).map((each) => each.outcome)).toEqual([
+        "working",
+        "waiting",
+      ]);
+
+      // Sharing all Documents before preflight finishes lets allowFixQuote include the 165 KB quote,
+      // making syncFixRequest exceed antigravity's 160 KB request bound during deferred hand-off.
+      await env.core.updateAgent(env.pairingId, { folderIds: [ALL_SHARED_ID] });
+
+      preflight.open();
+      await expect(turn1Promise).resolves.toMatchObject({
+        kind: "started",
+        conversationId: convId,
+      });
+      await runGate.at;
+
+      // Turn 1 is running unharmed, and Turn 2 reverted from waiting back to held.
+      expect(env.runs.map(askedIn)).toEqual(["first request"]);
+      expect((await env.core.noteConversation(convId)).map((each) => each.outcome)).toEqual([
+        "working",
+        "held",
+      ]);
+      // Discard Turn 2 before ending Turn 1 so Turn 1 lands cleanly without re-running the oversized fix.
+      await env.core.discardInNote(convId, turn2Id);
+      runGate.open();
+      await expect
+        .poll(async () => (await env.core.noteConversation(convId)).map(recordOf))
+        .toEqual([["first request", "Reply: first request", "landed"]]);
+      offConsent();
+    } finally {
+      await env.shutdown();
+    }
+  });
+
+  // protects=deferred Send now passes the conversation's pairing into syncFixRequest so quote gating follows that pairing's live reach (#4113); fails_when=syncFixRequest omits or mis-scopes the pairing on deferred hand-off
+  it("passes the conversation's pairing to syncFixRequest on deferred Send now", async () => {
+    const receivedByAsk: Record<string, string> = {};
+    let currentPreflight = gate();
+    const env = await setup({
+      folderIds: [],
+      preflightFresh: async () => false,
+      status: async () => {
+        currentPreflight.reached();
+        await currentPreflight.shut;
+        return { kind: "ready" };
+      },
+      run: async (request) => {
+        const sent = meanwhileOf(request);
+        const [next] = sent;
+        if (next) {
+          receivedByAsk[askedIn(request)] = next.prompt;
+          request.progress?.({ kind: "taken", id: next.id });
+        }
+        return { kind: "finished", reply: "Done." };
+      },
+    });
+    try {
+      const notesFolder = await env.core.createLibraryGroup({ name: "Notes", description: "" });
+      const docsFolder = await env.core.createLibraryGroup({ name: "Docs", description: "" });
+      const src = await createSourceFolder();
+      const [doc] = await addAndProcess(env.core, [
+        await writeSourceFile(src, "Brief.md", "# Brief\n\nSecret harbour quota is 42.\n"),
+      ]);
+      if (!doc) throw new Error("Document not added");
+      await env.core.assignDocumentGroup(doc.id, docsFolder.id);
+      const { id: mindId } = await env.core.createMind({
+        title: "Harbour notes",
+        folderId: notesFolder.id,
+      });
+
+      // Keep a second pairing sharing everything so only Pairing 1's own reach gates its fix quotes.
+      await env.core.setAgentsEnabled(true);
+      await env.core.connectAgent({
+        name: "Other Claude",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+
+      const quoteText = "UNIQUE_DEFERRED_QUOTE_MARKER";
+      const fix: NoteFixRequest = {
+        language: "en",
+        sentences: [{ sentence: "Quota is 10.", verdict: "contradicted", quote: quoteText }],
+      };
+
+      // Case 1: Pairing 1 shares all Documents -> quote is included when syncFixRequest runs.
+      await env.core.updateAgent(env.pairingId, { folderIds: [ALL_SHARED_ID] });
+      const ask1 = env.core.askInNote({
+        mindId,
+        pairingId: env.pairingId,
+        conversationId: null,
+        words: "run with share",
+      });
+      await currentPreflight.at;
+      const follow1 = await env.core.askInNote({
+        mindId,
+        pairingId: env.pairingId,
+        words: "Fix quota.",
+        fix,
+      });
+      await env.core.sendNowInNote(convOf(follow1), idOf(follow1));
+      currentPreflight.open();
+      await ask1;
+      await expect.poll(() => receivedByAsk["run with share"]).toBeDefined();
+      expect(receivedByAsk["run with share"]).toContain(quoteText);
+
+      // Case 2: Pairing 1 loses access to docsFolder during preflight (while Other Claude keeps it)
+      // -> syncFixRequest redacts the quote for Pairing 1.
+      currentPreflight = gate();
+      const ask2 = env.core.askInNote({
+        mindId,
+        pairingId: env.pairingId,
+        conversationId: null,
+        words: "run without share",
+      });
+      await currentPreflight.at;
+      const follow2 = await env.core.askInNote({
+        mindId,
+        pairingId: env.pairingId,
+        words: "Fix quota again.",
+        fix,
+      });
+      await env.core.sendNowInNote(convOf(follow2), idOf(follow2));
+      await env.core.updateAgent(env.pairingId, { folderIds: [notesFolder.id] });
+      currentPreflight.open();
+      await ask2;
+      await expect.poll(() => receivedByAsk["run without share"]).toBeDefined();
+      expect(receivedByAsk["run without share"]).not.toContain(quoteText);
+    } finally {
+      await env.shutdown();
+    }
+  });
+
+  // protects=stopping a pairing aborts in-flight preparations before waiting for warm connections to close so no run starts and stops right after (#4113); fails_when=a preflight finishes while stopPairing waits on closeWarmLeases and launches runner.run
+  it("stops in-flight preflight before closing warm connections when a program loses access", async () => {
+    const preflight = gate();
+    const warmClose = gate();
+    let gateWarmClose = false;
+    let statusCalls = 0;
+    const env = await setup({
+      preflightFresh: async () => false,
+      status: async () => {
+        statusCalls += 1;
+        if (statusCalls === 1) return { kind: "ready" };
+        preflight.reached();
+        await preflight.shut;
+        return { kind: "ready" };
+      },
+      closeWarm: async () => {
+        if (!gateWarmClose) return;
+        warmClose.reached();
+        await warmClose.shut;
+      },
+      run: async (request) => ({ kind: "finished", reply: `Reply: ${askedIn(request)}` }),
+    });
+    try {
+      // Turn 0 warms a lease on this pairing.
+      const warm = await env.core.askInNote({
+        mindId: env.mindId,
+        pairingId: env.pairingId,
+        words: "warmup turn",
+      });
+      expect(warm).toMatchObject({ kind: "started" });
+      await expect
+        .poll(async () => (await env.core.noteConversation(convOf(warm))).map(recordOf))
+        .toEqual([["warmup turn", "Reply: warmup turn", "landed"]]);
+
+      // Start Turn 1 on a fresh conversation and pause in preflight.
+      const turn1Promise = env.core.askInNote({
+        mindId: env.mindId,
+        pairingId: env.pairingId,
+        conversationId: null,
+        words: "should never run",
+      });
+      await preflight.at;
+
+      // Revoking hosted consent invokes stopPairing: preflight must be aborted synchronously
+      // before closeWarmLeases resolves, so releasing preflight immediately never launches run().
+      gateWarmClose = true;
+      const revokePromise = env.core.revokeConsent("hosted-agents", `agent:${env.pairingId}`);
+      preflight.open();
+      await turn1Promise;
+      warmClose.open();
+      await revokePromise;
+
+      expect(env.runs.map(askedIn)).toEqual(["warmup turn"]);
+    } finally {
+      await env.shutdown();
+    }
+  });
+
+  // protects=stopPairingWork aborts every in-flight preparation and active run for the pairing before invoking closeWarm (#4113); fails_when=closeWarm is awaited while preflighting entries are still unaborted
+  it("aborts preflighting and running entries strictly before closing warm connections", async () => {
+    const order: string[] = [];
+    const preflightStop = new AbortController();
+    const runningStop = new AbortController();
+    const otherStop = new AbortController();
+    const preflightEnded = gate();
+    const runningEnded = gate();
+    const warmGate = gate();
+    preflightStop.signal.addEventListener("abort", () => order.push("abort:preflight"));
+    runningStop.signal.addEventListener("abort", () => order.push("abort:running"));
+    const preflighting = new Map([
+      ["c1", { pairing: { id: "p1" }, stop: preflightStop, ended: preflightEnded.shut }],
+      ["c-other", { pairing: { id: "p2" }, stop: otherStop, ended: Promise.resolve() }],
+    ]);
+    const running = new Map([
+      ["c2", { pairing: { id: "p1" }, stop: runningStop, ended: runningEnded.shut }],
+    ]);
+    let closeCalls = 0;
+    const done = stopPairingWork({
+      pairingId: "p1",
+      running,
+      preflighting,
+      closeWarm: async () => {
+        closeCalls += 1;
+        order.push(`closeWarm:${closeCalls}`);
+        expect(preflightStop.signal.aborted).toBe(true);
+        expect(runningStop.signal.aborted).toBe(true);
+        expect(otherStop.signal.aborted).toBe(false);
+        if (closeCalls === 1) {
+          warmGate.reached();
+          await warmGate.shut;
+        }
+      },
+    });
+    await warmGate.at;
+    expect(order).toEqual(["abort:preflight", "abort:running", "closeWarm:1"]);
+    warmGate.open();
+    preflightEnded.open();
+    runningEnded.open();
+    await done;
+    expect(order).toEqual(["abort:preflight", "abort:running", "closeWarm:1", "closeWarm:2"]);
   });
 });

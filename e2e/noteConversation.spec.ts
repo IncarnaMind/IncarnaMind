@@ -3727,3 +3727,112 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await app.close();
   }
 });
+
+// protects=Send now pressed while the first request is still preparing immediately switches the pressed message to the going state (no Send now, Edit, or Discard), blocks opening its editor, and delivers it into the first request's single run once preflight ends (#4113); fails_when=the pressed message stays Held with Send now/Edit, allows opening its editor, or starts a second run
+test("Send now while the first request is still preparing shows it is going at once, removes Send now and Edit, and delivers into the single run", async () => {
+  const { app, window } = await launched();
+  const setAppearance = async (theme: "light" | "dark") => {
+    await window.evaluate(async (appearance) => {
+      document.documentElement.dataset.theme = appearance;
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.updateSettings({ device: { appearance } });
+    }, theme);
+    const expectedBg = theme === "dark" ? "rgb(30, 32, 36)" : "rgb(255, 255, 255)";
+    await expect
+      .poll(() => window.evaluate(() => getComputedStyle(document.body).backgroundColor))
+      .toBe(expectedBg);
+  };
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const mindId = await harbourNote(window);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const input = group.getByTestId("note-ask-input");
+    const panel = group.getByTestId("note-ask-panel");
+    const turn = (index: number) => panel.getByTestId("note-column-turn").nth(index);
+    await stepTo(0);
+    await writeFile(join(bin, "mode.preflight"), "0");
+    await nextRun("preflight-gated");
+
+    await pointAndClick(window, input);
+    await window.keyboard.type("Summarise this note");
+    await window.keyboard.press("Enter");
+    await expect(group.getByTestId("note-ask-stop")).toBeVisible();
+    await expect.poll(starts).toContain("auth status");
+    expect(await requestsBegun()).toBe(0);
+
+    // Queue two follow-ups while the first request is still paused in preflight.
+    await window.keyboard.type("List the dates");
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("What about the ramp?");
+    await window.keyboard.press("Enter");
+    await expect(panel).toBeVisible();
+    await expect.poll(() => outcomesOf(window, mindId)).toEqual(["working", "held", "held"]);
+    await expect(turn(1).getByTestId("note-column-held")).toBeVisible();
+    await expect(turn(1).getByTestId("note-column-send-now").locator("kbd")).toHaveCount(1);
+    await expect(turn(2).getByTestId("note-column-held")).toBeVisible();
+    await expect(turn(2).getByTestId("note-column-send-now").locator("kbd")).toHaveCount(0);
+
+    // Press Send now on Turn 2 while Turn 1 is still preparing: Turn 2 moves to Waiting (Copy only,
+    // no Send now, Edit, or Discard), its editor refuses to open, and Turn 3 becomes the oldest held.
+    await pointAndClick(window, turn(1).getByTestId("note-column-send-now"));
+    await expect.poll(() => outcomesOf(window, mindId)).toEqual(["working", "waiting", "held"]);
+    await expect(turn(1).getByTestId("note-column-waiting")).toHaveText("Waiting");
+    await expect(turn(1).getByTestId("note-column-held")).toHaveCount(0);
+    await expect(turn(1).getByTestId("note-column-send-now")).toHaveCount(0);
+    await expect(turn(1).getByTestId("note-column-edit")).toHaveCount(0);
+    await expect(turn(1).getByTestId("note-column-discard")).toHaveCount(0);
+    await expect(turn(1).getByTestId("note-column-copy-request")).toHaveCount(1);
+    await expect(turn(2).getByTestId("note-column-held")).toBeVisible();
+    await expect(turn(2).getByTestId("note-column-send-now").locator("kbd")).toHaveCount(1);
+    expect(await requestsBegun()).toBe(0);
+
+    const openedWhileGoing = await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const turns = await bridge.noteTurnsForMind(id);
+      const conversations = await bridge.noteConversations();
+      const convId = conversations[0]?.id ?? "";
+      const secondId = turns[1]?.id ?? "";
+      return bridge.editHeldInNote({
+        conversationId: convId,
+        turnId: secondId,
+        clientId: "probe",
+        edit: { kind: "open" },
+      });
+    }, mindId);
+    expect(openedWhileGoing).toBe(false);
+
+    // Capture stills in light and dark, English and Chinese, while Turn 1 is still preparing.
+    await setAppearance("light");
+    await capture(window, "send-now-early-en-light");
+    await setAppearance("dark");
+    await capture(window, "send-now-early-en-dark");
+    await setLanguage(window, "zh-CN");
+    await expect(turn(1).getByTestId("note-column-waiting")).toHaveText("等待中");
+    await expect(turn(2).getByTestId("note-column-send-now")).toContainText("立即发送");
+    await capture(window, "send-now-early-zh-CN-dark");
+    await setAppearance("light");
+    await capture(window, "send-now-early-zh-CN-light");
+    await setLanguage(window, "en");
+
+    // Release preflight into queue-step: Turn 2 is delivered into Turn 1's single run, then Turn 3 runs.
+    await nextRun("queue-step");
+    await writeFile(join(bin, "mode.preflight"), "1");
+    await expect.poll(requestsBegun, { timeout: 20_000 }).toBe(1);
+    await stepTo(1);
+    await expect(turn(1).getByTestId("note-column-waiting")).toHaveCount(0);
+    await stepTo(2);
+    await expect
+      .poll(() => outcomesOf(window, mindId), { timeout: 30_000 })
+      .toEqual(["landed", "landed", "landed"]);
+    await expect(turn(0).getByTestId("note-column-reply")).toHaveCount(0);
+    await expect(turn(1).getByTestId("note-column-reply")).toContainText(
+      "Answered: List the dates",
+    );
+    await expect(turn(2).getByTestId("note-column-reply")).toContainText(
+      "Answered: What about the ramp?",
+    );
+    expect(await requestsBegun()).toBe(2);
+  } finally {
+    await app.close();
+  }
+});
