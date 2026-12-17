@@ -405,7 +405,7 @@ import { createReportFileQuoteResolver, parseReportFileQuote } from "./reportFil
 import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
 import {
   type ChangedCite,
-  changedCitesKey,
+  changedCiteLines,
   createMovedFiles,
   goneDocumentsKey,
 } from "./reportMovedFiles";
@@ -5196,35 +5196,20 @@ export function createAgentAccess(
   const citeLines = (
     changed: readonly ({ n: number } & ChangedCite)[],
     unknown: readonly number[],
-  ): string[] => {
-    const docs = [...new Set(changed.flatMap((each) => each.documents))];
-    const files = [...new Set(changed.flatMap((each) => each.files ?? []))];
-    return [
-      ...(changed.length > 0
-        ? [
-            t(changedCitesKey(changed), {
-              files: unitsOf(files, deps.language()),
-              sentences: unitsOf(
-                changed.map((each) => String(each.n)),
-                deps.language(),
-              ),
-              documents:
-                docs.length > 0 ? namesSaid(docs) : t("agents.check.changedCites.fallbackDocument"),
-            }),
-          ]
-        : []),
-      ...(unknown.length > 0
-        ? [
-            t(
-              unknown.length === 1 ? "agents.check.unknownCites.one" : "agents.check.unknownCites",
-              {
-                sentences: unitsOf(unknown.map(String), deps.language()),
-              },
-            ),
-          ]
-        : []),
-    ];
-  };
+  ): string[] => [
+    ...changedCiteLines(changed, {
+      t,
+      units: (items) => unitsOf(items, deps.language()),
+      names: namesSaid,
+    }),
+    ...(unknown.length > 0
+      ? [
+          t(unknown.length === 1 ? "agents.check.unknownCites.one" : "agents.check.unknownCites", {
+            sentences: unitsOf(unknown.map(String), deps.language()),
+          }),
+        ]
+      : []),
+  ];
 
   /** What a part of a plan says to a call whose `cited` is not the plan's (#3970). */
   const handlesSaid = (cited: boolean) =>
@@ -7643,7 +7628,7 @@ export function createAgentAccess(
       runKey,
       deps.checkRuns.direct.get(directKey(pairing.id, mind.id))?.again?.apart,
     );
-    if (!found.ok) throw notJudged(found.reason, mind);
+    if (!found.ok) throw notJudged(found.reason, mind, pairing);
     workOut.checks(pairing.id, mind.id);
     const {
       task,
@@ -7835,7 +7820,7 @@ export function createAgentAccess(
           ns,
           libraryVersionOf(pairing, scopeMindId),
         );
-        if (!markedLong.ok) throw notJudged(markedLong.reason, mind);
+        if (!markedLong.ok) throw notJudged(markedLong.reason, mind, pairing);
         if (doneInAgain) {
           for (const each of batch) doneInAgain.ids.add(sentenceIdOf(each));
         }
@@ -9218,17 +9203,17 @@ export function createAgentAccess(
   };
 
   /** Nothing to check a Note against: deleted/walled chosen Documents, empty Folder, or none at all. */
-  const noDocuments = (mind: Mind) => {
+  const noDocuments = (mind: Mind, pairing: AdmittedPairing) => {
     const omitted = omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, true);
     const gone =
       grant?.kind === "conversation" &&
-      goneDocumentsKey(grant.documentsLaidOut, deps.liveDocuments);
+      goneDocumentsKey(grant.documentsLaidOut, deps.liveDocuments, () => checkReach(pairing));
     return new AgentRefusedError(
       "invalid",
-      gone
-        ? t(gone.key, { documents: namesSaid(gone.names) })
-        : omitted.length > 0
-          ? omitted.join(" ")
+      omitted.length > 0
+        ? omitted.join(" ")
+        : gone
+          ? t(gone.key, { documents: namesSaid(gone.names) })
           : t(
               mind.folderId === null
                 ? "agents.check.noDocuments.unfiled"
@@ -9240,14 +9225,18 @@ export function createAgentAccess(
   const stillReading = () => new AgentRefusedError("invalid", t("agents.check.reading"));
 
   /** Why a Check of `mind` sent nothing, in plain words. */
-  const notAsked = (reason: NotAskedReason, mind: Mind): AgentRefusedError => {
+  const notAsked = (
+    reason: NotAskedReason,
+    mind: Mind,
+    pairing: AdmittedPairing,
+  ): AgentRefusedError => {
     switch (reason) {
       case "local-mode":
         return new AgentRefusedError("local-mode", t("agents.problem.local-mode"));
       case "beyond-reach":
         return new AgentRefusedError("outside-scope", t("agents.check.beyondReach"));
       case "no-documents":
-        return noDocuments(mind);
+        return noDocuments(mind, pairing);
       case "consent-needed":
         return new AgentRefusedError("chat-not-ready", t("agents.check.consent"));
       case "not-ready":
@@ -9303,12 +9292,16 @@ export function createAgentAccess(
     return ownNote(pairing, mindId);
   };
 
-  const notJudged = (reason: NotJudgedReason, mind: Mind): AgentRefusedError => {
+  const notJudged = (
+    reason: NotJudgedReason,
+    mind: Mind,
+    pairing: AdmittedPairing,
+  ): AgentRefusedError => {
     switch (reason) {
       case "beyond-reach":
         return new AgentRefusedError("outside-scope", t("agents.check.beyondReach"));
       case "no-documents":
-        return noDocuments(mind);
+        return noDocuments(mind, pairing);
       case "reading":
         return stillReading();
       case "changed":
@@ -14248,10 +14241,10 @@ export function createAgentAccess(
         const outcome = await within(run, deps.checkWaitMs ?? CHECK_WAIT_MS);
         // Its end is told once: the call after starts a Check of what changed since.
         if (outcome && running.get(mind.id) === run) running.delete(mind.id);
-        if (outcome && !outcome.asked) throw notAsked(outcome.reason, mind);
+        if (outcome && !outcome.asked) throw notAsked(outcome.reason, mind, pairing);
         const result = outcome?.result ?? null;
-        if (result?.kind === "not-ready") throw notAsked("not-ready", mind);
-        if (result?.kind === "local-mode") throw notAsked("local-mode", mind);
+        if (result?.kind === "not-ready") throw notAsked("not-ready", mind, pairing);
+        if (result?.kind === "local-mode") throw notAsked("local-mode", mind, pairing);
         if (result?.kind === "failed") {
           throw new AgentRefusedError(
             "failed",
@@ -14259,7 +14252,7 @@ export function createAgentAccess(
           );
         }
         if (result?.kind === "no-documents") {
-          throw result.unsearchable === "reading" ? stillReading() : noDocuments(mind);
+          throw result.unsearchable === "reading" ? stillReading() : noDocuments(mind, pairing);
         }
         const stopped =
           result?.kind === "cancelled"
@@ -14436,13 +14429,13 @@ export function createAgentAccess(
               activeDelivery = found;
             }
             if (activeDelivery.stale) {
-              throw notJudged("changed", mind);
+              throw notJudged("changed", mind, pairing);
             }
             if (activeDelivery.sheetsKey !== "" && sheetsNow) {
-              if (!sheetsNow.ok) throw notJudged(sheetsNow.reason, mind);
+              if (!sheetsNow.ok) throw notJudged(sheetsNow.reason, mind, pairing);
               if (JSON.stringify(sheetsNow.value.sheets) !== activeDelivery.sheetsKey) {
                 activeDelivery.stale = true;
-                throw notJudged("changed", mind);
+                throw notJudged("changed", mind, pairing);
               }
             }
             const deliveryPlan = planOfDelivery(activeDelivery);
@@ -14637,7 +14630,7 @@ export function createAgentAccess(
                 : undefined,
             );
             notStopped(hears);
-            if (!drawn.ok) throw notJudged(drawn.reason, mind);
+            if (!drawn.ok) throw notJudged(drawn.reason, mind, pairing);
             if (!silentPreload) workOut.checks(pairing.id, mind.id);
             const { task, sentences, passages } = drawn.value;
             if (drawn.value.waits) {
@@ -14850,7 +14843,7 @@ export function createAgentAccess(
               },
             });
           }
-          if (grant?.kind === "conversation" && !share) throw notJudged("changed", mind);
+          if (grant?.kind === "conversation" && !share) throw notJudged("changed", mind, pairing);
           if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
             throw new AgentRefusedError(
               "invalid",
@@ -14886,6 +14879,10 @@ export function createAgentAccess(
           const resolvedCites = new Map<string, ReportCiteOutcome>();
           const moved = createMovedFiles(
             (grant?.kind === "conversation" && grant.layOutAgain) || null,
+            {
+              live: (id) => deps.liveDocuments().some((each) => each.id === id),
+              reached: () => checkReach(pairing),
+            },
           );
           const resolveFileQuote =
             grant?.kind === "conversation" && grant.lookupFile
@@ -15035,7 +15032,7 @@ export function createAgentAccess(
             : sheetDelivery.forTask(connection, task, pairing.id);
           if (pendingSheets?.stale) {
             if (share) releaseTask(mind.id, task, share);
-            throw notJudged("changed", mind);
+            throw notJudged("changed", mind, pairing);
           }
           if (!landsNone && !pendingSheets && sheetDelivery.isWorkbookTask(task)) {
             const blocked: AgentReported = {
@@ -15060,8 +15057,8 @@ export function createAgentAccess(
               libraryVersionOf(pairing, scopeMindId),
               allDocumentsOfGrant(grant),
             );
-            if (!live.ok) throw notJudged(live.reason, mind);
-            if (live.value.sheets.length > 0) throw notJudged("changed", mind);
+            if (!live.ok) throw notJudged(live.reason, mind, pairing);
+            if (live.value.sheets.length > 0) throw notJudged("changed", mind, pairing);
           }
           if (pendingSheets && pendingSheets.mindId !== mind.id) {
             throw new AgentRefusedError("invalid", t("agents.check.sheetsTaskMismatch", { task }));
@@ -15188,7 +15185,7 @@ export function createAgentAccess(
             if (share && (landed.reason === "changed" || landed.reason === "unknown-task")) {
               releaseTask(mind.id, task, share);
             }
-            throw notJudged(landed.reason, mind);
+            throw notJudged(landed.reason, mind, pairing);
           }
           if (share) shareChanged("landed");
           deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
@@ -15726,7 +15723,8 @@ export function createAgentAccess(
             throw new Error("A report's result never carries the rules alone.");
           }
           const drawProblem =
-            drawError ?? (more !== null && !more.ok ? notJudged(more.reason, mind).message : null);
+            drawError ??
+            (more !== null && !more.ok ? notJudged(more.reason, mind, pairing).message : null);
           const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
           const drawnWaits = more?.ok === true && more.value.waits === true;
           if (

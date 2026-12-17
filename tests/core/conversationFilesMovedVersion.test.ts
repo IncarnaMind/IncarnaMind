@@ -1,7 +1,8 @@
 /**
  * A Document that changes while a request runs, on the conversation-files path (#4392): the
- * request goes on, its Check lays the new version out and names the file to read again, and the
- * next report confirms against what was read.
+ * request goes on, its Check lays the new version out and names its file, and the next report
+ * confirms a quote whose words are in the version laid out now, whether or not the program opened
+ * it.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,6 +21,7 @@ import {
   filesWritten,
   snapshotFiles,
 } from "../helpers/conversationFilesScale";
+import { filesUnder } from "../helpers/conversationFilesWorld";
 import { createTempDataFolder } from "../helpers/core";
 import {
   addAndProcess,
@@ -52,6 +54,16 @@ const structured = <T>(result: unknown): T => {
   expect(isError ?? false, content?.[0]?.text).toBe(false);
   return structuredContent as T;
 };
+
+type Moment = "before the plan" | "as the write starts" | "during the write";
+/** A change made once, at one moment of the next layout, as the User might make it then. */
+interface During {
+  moment?: Moment;
+  change?: (() => Promise<unknown>) | undefined;
+  done?: Promise<unknown>;
+  /** What was written into the conversation's folder once the change was made. */
+  writtenAfter: string[];
+}
 
 const TIDES = "Spring tides happen twice a month.";
 const FIRST = `${TIDES}\n\nThe harbour opens at dawn.\n`;
@@ -92,17 +104,38 @@ async function setup(
     conversationsRoot: () => conversationsDir,
   });
   const reads = { count: 0 };
+  const during: During = { writtenAfter: [] };
+  const fire = (moment: Moment) => {
+    const change = during.moment === moment ? during.change : undefined;
+    if (!change) return undefined;
+    during.change = undefined;
+    during.done = change();
+    return during.done;
+  };
+  const resolveTarget = base.resolveTarget;
   const store: ConversationFilesAdapter = {
     ...base,
-    sync(key, items, renderIndex, dir, nowMs) {
+    ...(resolveTarget && {
+      async resolveTarget(key: string) {
+        await fire("before the plan");
+        return resolveTarget(key);
+      },
+    }),
+    async sync(key, items, renderIndex, dir, nowMs, bindings) {
+      await fire("as the write starts");
       const counted = items.map((item) => ({
         ...item,
         readContent: () => {
           reads.count += 1;
-          return item.readContent();
+          void fire("during the write");
+          const text = item.readContent();
+          if (during.done) during.writtenAfter.push(text);
+          return text;
         },
       }));
-      return base.sync(key, counted, renderIndex, dir, nowMs);
+      const synced = await base.sync(key, counted, renderIndex, dir, nowMs, bindings);
+      await during.done;
+      return synced;
     },
   };
   const { core, dataDir } = await startAgentsCore(
@@ -123,7 +156,16 @@ async function setup(
     folderIds: [folder?.id ?? ALL_SHARED_ID],
     propose: true,
   });
-  return { core, dataDir, events, reads, pairingId: pairing.id, folderId: folder?.id ?? null };
+  return {
+    core,
+    dataDir,
+    events,
+    reads,
+    during,
+    conversationsDir,
+    pairingId: pairing.id,
+    folderId: folder?.id ?? null,
+  };
 }
 
 function turnEnded(core: Core, start: NoteRequestStart, events: NoteTurnEvent[]) {
@@ -325,6 +367,131 @@ describe("a Document that leaves reach while a request runs, on the conversation
       await env.core.close();
     }
   });
+});
+
+const LEDGER = "The ledger closes at six.";
+const LEDGER_EDITED = `${LEDGER}\n\nThe ledger now balances weekly.\n`;
+const MOMENTS: readonly Moment[] = ["before the plan", "as the write starts", "during the write"];
+
+describe("a changed Document that leaves reach while the Check lays it out again (#4392)", () => {
+  // protects=a Document unshared or deleted while a report lays the conversation's files out again is not named as a file to read, says why it can't be checked, and leaves no copy once the reach watcher has passed; a Document still shared is still named and confirmed (#4392); fails_when=the report names the path of a copy the program may no longer read, or fails with a general error, or says the Note has no Documents yet
+  it.each(
+    (["unshared", "deleted"] as const).flatMap((how) =>
+      MOMENTS.flatMap((moment) => [false, true].map((otherStays) => ({ how, moment, otherStays }))),
+    ),
+  )(
+    "$how $moment (another Document still shared: $otherStays)",
+    async ({ how, moment, otherStays }) => {
+      const source = await createSourceFolder();
+      const tidesPath = await writeSourceFile(source, "Tides.md", FIRST);
+      const ledgerPath = await writeSourceFile(source, "Ledger.md", `${LEDGER}\n`);
+      const ids = { tides: "", ledger: "" };
+      let core: Core | null = null;
+      const seen = {
+        reports: [] as Reported[],
+        paths: { tides: "", ledger: "" },
+        ns: { tides: 0, ledger: 0 },
+      };
+      const env = await setup(async (agent, request, folder) => {
+        if (!core) throw new Error("No core");
+        const ready = core;
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        const index = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+        const pathOf = (name: string) =>
+          new RegExp(`^- (library/[^|]*${name}\\.txt) \\|`, "m").exec(index)?.[1]?.trim() ?? "";
+        seen.paths = { tides: pathOf("Tides"), ledger: pathOf("Ledger") };
+        const task = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        const tides = task.sentences.find((each) => each.text.includes("tides"));
+        const ledger = task.sentences.find((each) => each.text.includes("ledger"));
+        if (!tides || !ledger) throw new Error(`Sentences missing: ${JSON.stringify(task)}`);
+        seen.ns = { tides: tides.n, ledger: ledger.n };
+        await editDocument(ready, tidesPath, ids.tides, EDITED);
+        if (otherStays) await editDocument(ready, ledgerPath, ids.ledger, LEDGER_EDITED);
+        env.during.moment = moment;
+        env.during.change = () =>
+          how === "deleted"
+            ? ready.deleteDocument(ids.tides)
+            : ready.assignDocumentGroup(ids.tides, null);
+        const report = async (taskId: string) =>
+          structured<Reported>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: taskId,
+                results: [
+                  {
+                    n: tides.n,
+                    verdict: "supported",
+                    cites: [{ file: seen.paths.tides, quote: TIDES }],
+                  },
+                  {
+                    n: ledger.n,
+                    verdict: "supported",
+                    cites: [{ file: seen.paths.ledger, quote: LEDGER }],
+                  },
+                ],
+              },
+            }),
+          );
+        const moved = await report(task.task);
+        seen.reports.push(moved);
+        if (otherStays) seen.reports.push(await report(moved.task ?? task.task));
+        return { kind: "finished", reply: "Checked." };
+      }, true);
+      core = env.core;
+      try {
+        const [tides, ledger] = await addAndProcess(env.core, [tidesPath, ledgerPath]);
+        if (!tides || !ledger || !env.folderId) throw new Error("No Documents");
+        ids.tides = tides.id;
+        ids.ledger = ledger.id;
+        for (const id of [tides.id, ledger.id])
+          await env.core.assignDocumentGroup(id, env.folderId);
+        const mind = await env.core.createMind({ title: "Harbour", folderId: env.folderId });
+        const client = await connectToMind(env.core, mind.id);
+        writeMind(client, [note(TIDES), note(LEDGER)]);
+        await client.settled();
+        client.doc.destroy();
+        const start = await env.core.askInNote({
+          mindId: mind.id,
+          pairingId: env.pairingId,
+          words: "Check the Note.",
+        });
+        expect((await turnEnded(env.core, start, env.events)).state).toBe("landed");
+
+        const [moved, again] = seen.reports;
+        expect(seen.paths.tides).not.toBe("");
+        expect(moved?.next ?? "").not.toContain(seen.paths.tides);
+        expect(moved?.next ?? "").toContain(
+          how === "deleted"
+            ? "Deleted while you worked: “Tides”."
+            : "No longer shared with you: “Tides”.",
+        );
+        expect(moved?.next ?? "").not.toContain("no Documents");
+        if (moment === "before the plan") {
+          expect(env.during.writtenAfter.filter((text) => text.includes("opens at noon"))).toEqual(
+            [],
+          );
+        }
+        if (otherStays) {
+          expect(moved?.next ?? "").toContain(seen.paths.ledger);
+          expect(again?.marked).toBe(2);
+          expect(again?.unconfirmed ?? []).not.toContain(seen.ns.ledger);
+        }
+        await expect
+          .poll(async () =>
+            [...(await filesUnder(env.conversationsDir, env.conversationsDir))]
+              .filter(([path, text]) => path.endsWith("/Tides.txt") || text.includes("opens at"))
+              .map(([path]) => path),
+          )
+          .toEqual([]);
+      } finally {
+        await env.core.close();
+      }
+    },
+  );
 });
 
 describe("a changed Document among 2,000, on the conversation-files path (#4392)", () => {

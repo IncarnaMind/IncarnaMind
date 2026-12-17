@@ -45,6 +45,14 @@ export const messages = {
   "agents.check.chosenOmitted": "Some Documents in this note’s Search scope weren’t searched.",
   "agents.check.chosenOmitted.all":
     "None of the Documents in this note’s Search scope could be searched here.",
+  "agents.check.citedDeleted":
+    "Deleted while you worked: {documents}. Sentences {sentences} weren’t marked; cite another Document for them or leave them unmarked.",
+  "agents.check.citedDeleted.one":
+    "Deleted while you worked: {documents}. Sentence {sentences} wasn’t marked; cite another Document for it or leave it unmarked.",
+  "agents.check.citedUnshared":
+    "No longer shared with you: {documents}. Sentences {sentences} weren’t marked; cite another Document for them or leave them unmarked.",
+  "agents.check.citedUnshared.one":
+    "No longer shared with you: {documents}. Sentence {sentences} wasn’t marked; cite another Document for it or leave it unmarked.",
   "agents.check.claimsLeft.one":
     "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.claimsLeft.other":

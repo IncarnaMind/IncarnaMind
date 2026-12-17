@@ -20,6 +20,7 @@ import {
   planConversationFiles,
 } from "./conversationFilesPlan";
 import { savedDocuments, savedFileOf } from "./conversationFilesSaved";
+import { leftReach } from "./conversationFilesTakenAway";
 
 export type {
   ConversationFileSourceDoc,
@@ -204,6 +205,11 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         // An overtaken layout writes nothing: its reach may be older than a removal made since
         // (#4392).
         if (overtaken()) return (await newest.get(conversationId)) ?? null;
+        // Taken away while this was planned: never written, planned again with the reach now.
+        if (leftReach(plan.entries, reach, deps.reach(pairingId, mindId, scope, allDocuments))) {
+          const args = [scope, stillAllowed, usedAt, allDocuments, overtaken] as const;
+          return layOut(conversationId, pairingId, mindId, ...args);
+        }
         const synced = await deps.store.sync(
           conversationId,
           items,

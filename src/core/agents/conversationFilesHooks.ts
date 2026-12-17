@@ -40,6 +40,7 @@ import {
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
+import { unitsUnlessDeleted } from "./conversationFilesTakenAway";
 import type { FilesWork } from "./conversationFilesWork";
 
 export {
@@ -185,7 +186,8 @@ export function createCoreConversationFilesHooks(deps: {
           ),
         ...(deps.liveTranscripts && { liveTranscripts: deps.liveTranscripts }),
         minds: () => deps.minds.list(),
-        readUnits: (documentId) => deps.documents.readUnits(documentId).units,
+        readUnits: (documentId) =>
+          unitsUnlessDeleted(() => deps.documents.readUnits(documentId).units),
         ...(deps.documents.speakersOf && {
           speakersOf: (documentId: string) => deps.documents.speakersOf?.(documentId) ?? null,
         }),

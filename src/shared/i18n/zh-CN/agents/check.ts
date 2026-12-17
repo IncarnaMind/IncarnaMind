@@ -44,6 +44,14 @@ export const messages = {
     "第 {sentences} 句未标记，因为读取之后{documents}有了改动。新版本在 {files}：请重新读取该文件后再交回结果。",
   "agents.check.chosenOmitted": "这篇笔记搜索范围中的部分文档未参与搜索。",
   "agents.check.chosenOmitted.all": "这篇笔记搜索范围中的文档无法在这里搜索。",
+  "agents.check.citedDeleted":
+    "你处理期间已删除：{documents}。第 {sentences} 句未标记；请改引其他文档，或不标记这些句子。",
+  "agents.check.citedDeleted.one":
+    "你处理期间已删除：{documents}。第 {sentences} 句未标记；请改引其他文档，或不标记这一句。",
+  "agents.check.citedUnshared":
+    "已不再与你共享：{documents}。第 {sentences} 句未标记；请改引其他文档，或不标记这些句子。",
+  "agents.check.citedUnshared.one":
+    "已不再与你共享：{documents}。第 {sentences} 句未标记；请改引其他文档，或不标记这一句。",
   "agents.check.claimsLeft.one": "还有 1 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
