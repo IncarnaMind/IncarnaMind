@@ -1,5 +1,5 @@
 /**
- * One shared round-robin sweep scheduler for all watched folders in the process (#4407).
+ * One shared sweep scheduler for all watched folders in the process (#4407).
  * Folders take turns instead of running independent timers, pacing both full sweeps (for in-place
  * edits) and lightweight directory-mtime checks from measured process CPU so total idle CPU stays
  * inside one budget regardless of folder count, and coalescing rapid focus/activate/wake checks
@@ -26,7 +26,7 @@ export interface SweepSchedulerConfig {
   lightIdleCpuBudget?: number;
   /** Max core fraction for light checks while folders are actively changing. */
   activeCpuBudget?: number;
-  /** Minimum wait between full sweeps once idle. */
+  /** Minimum idle interval across one round of full sweeps. */
   fullIdleFloorMs?: number;
   /** Target round interval for light directory checks once idle. */
   lightIdleRoundMs?: number;
@@ -36,7 +36,7 @@ export interface SweepSchedulerConfig {
   focusCoalesceMs?: number;
 }
 
-const DEFAULT_FULL_IDLE_CPU_BUDGET = 0.0015;
+const DEFAULT_FULL_IDLE_CPU_BUDGET = 0.0045;
 const DEFAULT_LIGHT_IDLE_CPU_BUDGET = 0.0015;
 const DEFAULT_ACTIVE_CPU_BUDGET = 0.015;
 const DEFAULT_FULL_IDLE_FLOOR_MS = 15_000;
@@ -58,7 +58,7 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
   let lightCursor = 0;
-  let fullCursor = 0;
+  const fullHistory = new Map<ScheduledSweepTask, { at: number; cpuMs: number }>();
   let idleRounds = 0;
   let turnsSinceRoundCheck = 0;
   let roundSawChange = false;
@@ -108,6 +108,19 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
     return Math.max(MIN_LIGHT_TURN_MS, Math.round(roundFloor / Math.max(1, tasks.length)));
   };
 
+  const recordFull = (task: ScheduledSweepTask, cpuMs: number): void => {
+    if (tasks.includes(task)) fullHistory.set(task, { at: performance.now(), cpuMs });
+  };
+
+  const nextFullTask = (): ScheduledSweepTask | undefined =>
+    tasks.reduce<ScheduledSweepTask | undefined>((chosen, task) => {
+      if (!chosen) return task;
+      const candidate = fullHistory.get(task);
+      const current = fullHistory.get(chosen);
+      if (!candidate || !current) return chosen;
+      return candidate.at + candidate.cpuMs < current.at + current.cpuMs ? task : chosen;
+    }, undefined);
+
   const runFocusRound = async (): Promise<void> => {
     if (focusRunning) return;
     focusRunning = true;
@@ -120,6 +133,7 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
         if (!tasks.includes(task)) continue;
         const measured = await measure(() => task.run("full"));
         roundCpuMs += measured.cpuMs;
+        recordFull(task, measured.cpuMs);
         if (measured.changed) anyChanged = true;
       }
     } finally {
@@ -128,9 +142,14 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
     }
     if (anyChanged) idleRounds = 0;
     const now = performance.now();
+    const count = Math.max(1, snapshot.length);
     nextFullAt = Math.max(
       nextFullAt,
-      now + Math.min(maxWaitMs, Math.max(fullIdleFloorMs, Math.round(roundCpuMs / fullIdleBudget))),
+      now +
+        Math.min(
+          maxWaitMs,
+          Math.max(fullIdleFloorMs / count, Math.round(roundCpuMs / count / fullIdleBudget)),
+        ),
     );
   };
 
@@ -148,6 +167,7 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
       const baseline = tasks.find((task) => task.needsBaseline());
       if (baseline) {
         const measured = await measure(() => baseline.run("full"));
+        recordFull(baseline, measured.cpuMs);
         const moreBaselines = tasks.some((task) => task.needsBaseline());
         if (moreBaselines) {
           nextDelay = 0;
@@ -177,9 +197,7 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
       let mode: SweepMode;
       if (doFull) {
         mode = "full";
-        fullCursor = fullCursor % tasks.length;
-        task = tasks[fullCursor];
-        fullCursor = (fullCursor + 1) % tasks.length;
+        task = nextFullTask();
       } else {
         mode = "light";
         lightCursor = lightCursor % tasks.length;
@@ -205,12 +223,14 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
       const activeMin = activeMinCadence();
       const turnFloor = perTurnFloor(activeMin);
       if (mode === "full") {
+        recordFull(task, measured.cpuMs);
         const fullFloor =
           idleRounds <= 0
             ? activeMin
             : Math.min(fullIdleFloorMs, activeMin * 2 ** Math.min(idleRounds, 4));
+        const perFolderFloor = fullFloor / Math.max(1, tasks.length);
         const fullCpuWait = Math.round(measured.cpuMs / fullIdleBudget);
-        nextFullAt = after + Math.min(maxWaitMs, Math.max(fullFloor, fullCpuWait));
+        nextFullAt = after + Math.min(maxWaitMs, Math.max(perFolderFloor, fullCpuWait));
         // Full-sweep CPU is already paced by `nextFullAt`; keep light turns on their own budget.
         nextDelay = turnFloor;
       } else {
@@ -231,6 +251,7 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
     add(task: ScheduledSweepTask): void {
       if (tasks.includes(task)) return;
       tasks.push(task);
+      fullHistory.set(task, { at: performance.now(), cpuMs: 0 });
       idleRounds = 0;
       if (!running) scheduleAfter(0);
     },
@@ -239,10 +260,10 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
       const idx = tasks.indexOf(task);
       if (idx === -1) return;
       tasks.splice(idx, 1);
+      fullHistory.delete(task);
       if (tasks.length === 0) {
         clearTimer();
         lightCursor = 0;
-        fullCursor = 0;
         idleRounds = 0;
         turnsSinceRoundCheck = 0;
         roundSawChange = false;
@@ -250,7 +271,6 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
         lastFocusFinishedAt = -Infinity;
       } else {
         lightCursor = lightCursor % tasks.length;
-        fullCursor = fullCursor % tasks.length;
       }
     },
 
