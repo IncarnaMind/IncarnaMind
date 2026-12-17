@@ -488,14 +488,20 @@ export function markReadSet(
   const fromAnswerUnknown =
     check.fromAnswer !== undefined && check.readBeyondEvidence === undefined;
   const ids = new Set<string>();
+  let unresolved = false;
   const recordId = (rawId: string | null | undefined, contentHash?: string | null) => {
-    if (typeof rawId !== "string" || rawId === "" || isLibraryDocumentId(rawId)) return;
+    const id = typeof rawId === "string" ? rawId : "";
+    if (isLibraryDocumentId(id)) return;
     const hash = typeof contentHash === "string" && contentHash !== "" ? contentHash : undefined;
+    if (id === "" && !hash) return;
     const live = liveDocumentOf(
-      { documentId: rawId, ...(hash ? { contentHash: hash } : {}) },
+      { documentId: id, ...(hash ? { contentHash: hash } : {}) },
       documents,
     );
-    ids.add(live?.id ?? rawId);
+    if (live) ids.add(live.id);
+    else if (id !== "") ids.add(id);
+    // Named by its bytes alone, and no Document has them: which one it was is not known (#4080).
+    else unresolved = true;
   };
   if (check.evidence) recordId(check.evidence.documentId, check.evidence.contentHash);
   for (const ref of checkLevelReadRefs(check)) recordId(ref.id, ref.contentHash);
@@ -506,7 +512,7 @@ export function markReadSet(
   for (const id of outsideIds ?? []) recordId(id);
   return {
     documentIds: [...ids],
-    unknown: outsideUnknown || fromAnswerUnknown,
+    unknown: outsideUnknown || fromAnswerUnknown || unresolved,
   };
 }
 

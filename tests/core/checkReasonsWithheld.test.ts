@@ -12,6 +12,8 @@ import type { ClaimCheckAttributes, Document } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import type { OwnAiCheckEnd } from "../../src/core/api";
+import { translatorFor } from "../../src/core/checkRecord/labels";
+import { readRecord } from "../../src/core/checkRecord/read";
 import { checkReadOf } from "../../src/shared/checkRead";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -140,7 +142,7 @@ async function world() {
     client.doc.destroy();
     await agent.close();
   };
-  return { core, openA, ledgerB, client, programSees, userRecord, close };
+  return { core, openA, ledgerB, open, client, programSees, userRecord, close };
 }
 
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
@@ -310,4 +312,68 @@ describe("check reasons a connected program may not see (#4080)", () => {
       await standing?.close();
     }
   }, 60_000);
+
+  test("a reason shown on evidence named only by its bytes counts that Document as read, or its reading as unknown", async () => {
+    const w = await world();
+    try {
+      const sentence = "Harbour B logged 500 sailings.";
+      const lost = "Harbour C logged 500 sailings.";
+      writeMind(w.client, [
+        carried(sentence, "HASH-ONLY: the ledger logs 991.", w.ledgerB, {
+          fromAnswer: undefined,
+          readBeyondEvidence: [],
+          versions: [{ documentId: w.openA.id, contentHash: w.openA.contentHash }],
+          evidence: {
+            passageId: "passage-b",
+            documentId: "",
+            documentName: w.ledgerB.name,
+            contentHash: w.ledgerB.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: "Harbour B logged 991 sailings.",
+            check: "found",
+            checkReason: null,
+          },
+        }),
+        carried(lost, "GONE: a ledger no longer in the Library.", w.ledgerB, {
+          fromAnswer: undefined,
+          readBeyondEvidence: [],
+          versions: [{ documentId: w.openA.id, contentHash: w.openA.contentHash }],
+          evidence: {
+            passageId: "passage-c",
+            documentId: "",
+            documentName: "Old ledger",
+            contentHash: "no-document-has-these-bytes",
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: "Harbour C logged 991 sailings.",
+            check: "found",
+            checkReason: null,
+          },
+        }),
+      ]);
+      await w.client.settled();
+      const record = readRecord({
+        fragment: w.client.blocks,
+        language: "en",
+        documents: await w.core.listDocuments(),
+        kept: [],
+        folderId: w.open.id,
+        title: "Hash only",
+        t: translatorFor("en"),
+        model: () => null,
+        readQuote: (attrs) => attrs.quote ?? null,
+        personId: null,
+        reach: new Set([w.openA.id, w.ledgerB.id]),
+        keptInside: () => null,
+      });
+      const row = (text: string) => record.sentences.find((each) => each.text === text);
+      expect(row(sentence)?.readDocumentIds).toContain(w.ledgerB.id);
+      expect(row(lost)?.readSetUnknown).toBe(true);
+    } finally {
+      await w.close();
+    }
+  });
 });
