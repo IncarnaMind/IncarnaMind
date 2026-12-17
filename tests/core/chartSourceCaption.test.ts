@@ -221,6 +221,31 @@ describe("a Chart's sources in the files (#2412)", () => {
     expect(read.wordNotes).toEqual({ "1": "Alpha, p. 1" });
   });
 
+  test("ten values from three places name each place once, in the order they first appear", async () => {
+    const at = await library();
+    const { alpha, beta, gamma } = at;
+    const read = await surfaces(at, [
+      chart([
+        [beta],
+        [alpha],
+        [beta, "not-found"],
+        [gamma],
+        [alpha],
+        [beta],
+        [gamma],
+        [alpha],
+        [beta],
+        [gamma],
+      ]),
+      said("Later.", cite(alpha, 2)),
+    ]);
+    readTheSame(read, [1]);
+    expect(read.wordNotes).toEqual({ "1": "Alpha, p. 2" });
+    // Beta has a good value and a failed one: the place says unverified.
+    const caption = "Source: Beta, p. 1 [unverified]; Alpha, p. 1; Gamma, p. 1.";
+    expect(read.captions).toEqual({ word: [caption], pdf: [caption], markdown: [caption] });
+  });
+
   test("a Chart's source whose check failed is marked in every file, and commented in Word", async () => {
     const at = await library();
     const read = await surfaces(at, [
