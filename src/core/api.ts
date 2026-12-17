@@ -13889,8 +13889,10 @@ export type NoteTurnProblem =
   | "too-much-for-program"
   /** A held or queued Fix all grew past what its connected program takes in one request (#822). */
   | "fix-too-much-for-program"
-  /** A Document quoted by the request is no longer shared with this AI, or its quotes can't be checked (#822). */
-  | "document-not-shared";
+  /** A Document quoted by the request is no longer shared with this AI (#822). */
+  | "document-not-shared"
+  /** A saved quote can no longer be checked (#822). */
+  | "quote-unverifiable";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {

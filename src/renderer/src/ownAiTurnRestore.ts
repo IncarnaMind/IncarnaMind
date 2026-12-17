@@ -88,7 +88,8 @@ export function linkFallbackForAsked(asked: NoteAsked): {
 export const isUnsentRowProblem = (problem: NoteTurnProblem | null | undefined): boolean =>
   problem === "too-much-for-program" ||
   problem === "fix-too-much-for-program" ||
-  problem === "document-not-shared";
+  problem === "document-not-shared" ||
+  problem === "quote-unverifiable";
 
 /** Latest unsent turn with a problem that belongs on the input pill (excludes open-column row problems). */
 export function storedPreflightTurnOf(

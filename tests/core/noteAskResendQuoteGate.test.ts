@@ -463,10 +463,10 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
     const dataDir = await createTempDataFolder();
     const sources = await createSourceFolder();
     const prompts: string[] = [];
-    const warnings: string[] = [];
+    const warnings: { message: string; fields: unknown }[] = [];
     const logger: Logger = {
       info: () => undefined,
-      warn: (msg) => warnings.push(msg),
+      warn: (message, fields) => warnings.push({ message, fields }),
       error: () => undefined,
     };
     let blockRun: ReturnType<typeof gate> | null = null;
@@ -663,6 +663,13 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
       expect(prompts.at(-1)).toContain(sentence);
       expect(prompts.at(-1)).not.toContain(fixQuote);
 
+      // An old quoted request remains unverifiable even with shared Documents.
+      const [shared] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Shared.txt", `${fixQuote}\nPRE193-SECRET-QUOTE`),
+      ]);
+      if (!shared) throw new Error("Expected shared Document");
+      await core.assignDocumentGroup(shared.id, docFolder.id);
+
       // 3. Damaged Fix payload in SQLite + pre-193 quoted Fix / update-citation rows -> unverifiable -> refused.
       const convId = healthyAfterDelete.conversationId;
       core.close();
@@ -719,7 +726,6 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
       const damaged = turns.find((each) => each.id === damagedTurnId);
       const pre193Fix = turns.find((each) => each.id === pre193FixId);
       const pre193CiteZh = turns.find((each) => each.id === pre193CiteZhId);
-      expect(warnings).toContain("agents.ownAiConversation.badRequestPayload");
       expect(damaged?.quoteCheck).toEqual({ kind: "unverifiable" });
       expect(pre193Fix?.quoteCheck).toEqual({ kind: "unverifiable" });
       expect(pre193CiteZh?.quoteCheck).toEqual({ kind: "unverifiable" });
@@ -735,7 +741,7 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
       });
       expect(directDamagedRes.kind).toBe("problem");
       if (directDamagedRes.kind === "problem") {
-        expect(directDamagedRes.problem).toBe("document-not-shared");
+        expect(directDamagedRes.problem).toBe("quote-unverifiable");
       }
       for (const row of [pre193Fix, pre193CiteZh]) {
         const res = await core.askInNote({
@@ -747,12 +753,90 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
           replacingTurnId: row?.id,
         });
         expect(res.kind).toBe("problem");
-        if (res.kind === "problem") expect(res.problem).toBe("document-not-shared");
+        if (res.kind === "problem") expect(res.problem).toBe("quote-unverifiable");
       }
       expect(prompts.length).toBe(beforeDamaged);
       expect(prompts.join("\n")).not.toContain("DAMAGED-SECRET-QUOTE");
       expect(prompts.join("\n")).not.toContain("PRE193-SECRET-QUOTE");
       expect(prompts.join("\n")).not.toContain("机密数据-9.7%");
+      expect(warnings).toContainEqual({
+        message: "agents.ownAiConversation.badRequestPayload",
+        fields: { turnId: damagedTurnId, error: "SyntaxError" },
+      });
+      expect(JSON.stringify(warnings)).not.toContain("DAMAGED-SECRET-QUOTE");
+      // A held Fix cannot send a deleted Document's quote after its sentence mark disappears.
+      const currentClient = await connectToMind(core, mind.id);
+      writeMind(currentClient, [
+        paragraph(
+          text(sentence, [
+            checkMark(
+              [{ documentId: shared.id, contentHash: shared.contentHash }],
+              "chk-edited-fix",
+              "contradicted",
+              sentence,
+              {
+                evidence: {
+                  documentId: shared.id,
+                  documentName: "Shared.txt",
+                  quote: fixQuote,
+                  contentHash: shared.contentHash,
+                },
+              },
+            ),
+          ]),
+        ),
+      ]);
+      await currentClient.settled();
+      blockRun = gate();
+      runStarted = gate();
+      const blocker = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: null,
+        words: "Blocker edit-fix missing mark",
+      });
+      if (blocker.kind !== "started") throw new Error("Expected started");
+      await runStarted.promise;
+      const held = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: blocker.conversationId,
+        words: "",
+        fixAsk: true,
+        fix: { sentences: fixSentences, language: "en" },
+      });
+      if (held.kind !== "sent") throw new Error("Expected held Fix");
+      expect(
+        (await core.noteConversation(blocker.conversationId)).find((row) => row.id === held.turnId)
+          ?.fix?.sentences[0]?.quote,
+      ).toBe(fixQuote);
+      writeMind(currentClient, [paragraph(text(sentence))]);
+      await currentClient.settled();
+      await core.deleteDocument(shared.id);
+      const beforeMissingMark = prompts.length;
+      await core.sendNowInNote(blocker.conversationId, held.turnId);
+      const missingMark = (await core.noteConversation(blocker.conversationId)).find(
+        (row) => row.id === held.turnId,
+      );
+      expect(missingMark?.outcome).toBe("unsent");
+      expect(missingMark?.problem).toBe("quote-unverifiable");
+      const retry = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: blocker.conversationId,
+        words: missingMark?.request ?? "",
+        fix: missingMark?.fix,
+        fixAsk: true,
+        replacingTurnId: held.turnId,
+      });
+      expect(retry.kind).toBe("problem");
+      if (retry.kind === "problem") expect(retry.problem).toBe("quote-unverifiable");
+      expect(prompts.length).toBe(beforeMissingMark);
+      const blockerDone = waitForTurnEnd(core, blocker.turnId);
+      blockRun.open();
+      await blockerDone;
+      blockRun = null;
+      runStarted = null;
     } finally {
       core.close();
     }
