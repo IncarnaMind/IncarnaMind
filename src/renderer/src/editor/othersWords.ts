@@ -11,7 +11,8 @@
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../../core/api";
 import { FROM_CORE } from "../mindCopies";
-import { takeOutOfHistory, type UndoStack, type UndoStep } from "./editorUndo";
+import type { UndoStack, UndoStep } from "./editorUndo";
+import { takeOutOfHistory } from "./takenOut";
 
 interface Guard {
   holders: number;
