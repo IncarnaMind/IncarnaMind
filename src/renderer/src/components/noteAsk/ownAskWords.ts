@@ -24,6 +24,7 @@ import {
   AGENT_FAILED_NAMED,
   AGENT_STARTED,
 } from "./agentToolWords";
+import { libraryLookText } from "./libraryLookWords";
 import { ASKS_NOTHING, isUnaskingMode, STEERED } from "./ownAskModes";
 
 export { AGENT_DID, AGENT_DOING, AGENT_STARTED, ASKS_NOTHING, isUnaskingMode };
@@ -78,6 +79,8 @@ const DOING: Record<NoteAction["kind"], MessageKey> = {
   write: "noteAsk.doing.own.write",
   change: "noteAsk.doing.own.change",
   read: "noteAsk.doing.own.read",
+  find: "noteAsk.doing.own.find",
+  list: "noteAsk.doing.own.list",
   web: "noteAsk.doing.own.web",
   search: "noteAsk.doing.own.search",
   tool: "noteAsk.doing.own.tool",
@@ -90,7 +93,8 @@ const DOING: Record<NoteAction["kind"], MessageKey> = {
  * own: the kind of thing, in plain words. The command, path, address, server or tool it names is
  * the conversation's and its question card's to show, whole (#3762).
  */
-export const ownDoingWords = (t: Translate, action: NoteAction): string => t(DOING[action.kind]);
+export const ownDoingWords = (t: Translate, action: NoteAction): string =>
+  action.library ? libraryLookText(action.library, "doing", t) : t(DOING[action.kind]);
 
 /**
  * Why a request that has answered still works: a command it left running in the background, which
@@ -301,7 +305,13 @@ function pageWords(t: Translate, action: NoteAction): string[] {
 
 /** The parts of a card's second line, in order. */
 function partsOf(t: Translate, language: string, action: NoteAction, agent: string): string[] {
-  if (action.kind === "write" || action.kind === "change" || action.kind === "read") {
+  if (
+    action.kind === "write" ||
+    action.kind === "change" ||
+    action.kind === "read" ||
+    action.kind === "find" ||
+    action.kind === "list"
+  ) {
     // A change of several files names each on a line of its own.
     const files = list(
       language,

@@ -33,6 +33,7 @@ import {
   type SingleSentenceCheckScope,
 } from "./askedChecks";
 import { clientWaitsForToolsListed } from "./clients";
+import { isNewerVersionCheckStop } from "./newerVersionCheck";
 import { type NoteCheckShareLease, standaloneNoteCheckShare } from "./noteCheckShares";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import {
@@ -40,7 +41,7 @@ import {
   createSharedCheckFeedback,
   startOwnCheckFeedback,
 } from "./ownCheckFeedback";
-import { checkCameBack, PROBLEM_OF } from "./ownCheckProblems";
+import { checkCameBack, PROBLEM_OF, resolveOwnCheckOutcome } from "./ownCheckProblems";
 import {
   type CheckTarget,
   checkPromptFor,
@@ -121,6 +122,8 @@ export interface OwnAiChecksOptions {
   heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
   /** Why the Note's check would search no Document, told before any request is spent (#4244). */
   emptyScope(mindId: string, allDocuments: boolean): NoDocuments | null;
+  /** True when the Note was written by a newer IncarnaMind and cannot be edited (#4392). */
+  mindReadOnly?(mindId: string): boolean;
   /** About how many of the Note's sentences hold no result yet. */
   toJudge?(mindId: string): number;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
@@ -300,6 +303,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         return picked.kind === "link" && checkUnsupported ? checkUnsupported : picked;
       }
       const { pairing, client } = picked;
+      if (target.kind === "note" && options.mindReadOnly?.(target.scopeMindId)) {
+        return { kind: "problem", pairing, problem: "newer-version" };
+      }
       // Nothing starts with no Document to search: a reply's Check doesn't wait for its Note's
       // Documents being read as the Note's Check does (#3906), and a file's copies are left out
       // of its own check (#4244).
@@ -440,6 +446,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     let anyRefused = false;
     let refusedProblem: CheckRefusalCause | null = null;
     let lost: OwnAiCheckProblem | null = null;
+    let stoppedNewerVersion = false;
     let begun = false;
     let told: (start: OwnAiCheckStart) => void = () => undefined;
     const start = new Promise<OwnAiCheckStart>((resolve) => {
@@ -480,6 +487,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         call.problem === "outside-scope"
       ) {
         lost ??= "beyond-reach";
+        stop.abort();
+      }
+      if (isNewerVersionCheckStop(call, target.scopeMindId)) {
+        stoppedNewerVersion = true;
         stop.abort();
       }
       feedback?.onToolDone(call, runsFor);
@@ -535,7 +546,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         runGrants.clear();
         if (running.get(target.targetId) === active) running.delete(target.targetId);
         let unkept = 0;
-        if (!signal.aborted && !lost && options.finalizeUnkept) {
+        if (!signal.aborted && !lost && !stoppedNewerVersion && options.finalizeUnkept) {
           try {
             unkept = options.finalizeUnkept(target.targetId, share, runPrefix);
           } catch (error) {
@@ -554,30 +565,21 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         const now = progressOf();
         const remaining = now ? Math.max(0, now.total - now.done) : 0;
         const notChecked = remaining + unkept;
-        // A check that judged every sentence is done whatever limit ended its runs, its own clock
-        // too; one stopped part way keeps the marks that landed, and its line says so (#3955).
-        const marked = marks ? { marked: true as const } : {};
-        const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked"> = lost
-          ? { outcome: "failed", problem: lost }
-          : signal.aborted && !outOfTime()
-            ? { outcome: "stopped", problem: null }
-            : (landed || sharedStillHeld) && judgedAll()
-              ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-              : outOfTime()
-                ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
-                : failed
-                  ? { outcome: "failed", problem: PROBLEM_OF[failed], ...marked }
-                  : landed && anyRefused
-                    ? {
-                        outcome: "failed",
-                        problem: "partly-checked",
-                        ...(notChecked > 0 && { unkept: notChecked }),
-                      }
-                    : landed || sharedStillHeld
-                      ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-                      : anyRefused
-                        ? { outcome: "failed", problem: refusedProblem ?? "failed" }
-                        : { outcome: "failed", problem: "no-marks" };
+        const outcome = resolveOwnCheckOutcome({
+          lost,
+          stoppedNewerVersion,
+          aborted: signal.aborted,
+          outOfTime: outOfTime(),
+          landed,
+          marks,
+          sharedStillHeld,
+          judgedAll: judgedAll(),
+          failed,
+          anyRefused,
+          refusedProblem,
+          unkept,
+          notChecked,
+        });
         trace?.close(outcome.outcome, outcome);
         if (!begun) {
           // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it

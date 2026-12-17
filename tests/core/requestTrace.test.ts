@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import type { NoteTurnEvent } from "../../src/core/api";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createScrubber } from "../../src/main/crashScrubber";
 import {
   createFileLogger,
@@ -56,7 +57,11 @@ async function files() {
   return { dataDir, logDir, logger, summary, traces };
 }
 
-async function setup(client: readonly [(typeof CLIENTS)[number][0], string, string], mode: string) {
+async function setup(
+  client: readonly [(typeof CLIENTS)[number][0], string, string],
+  mode: string,
+  conversationFiles = false,
+) {
   const [program, command, fixture] = client;
   const { dataDir, logDir, logger, summary, traces } = await files();
   const home = join(dataDir, "home");
@@ -97,18 +102,29 @@ async function setup(client: readonly [(typeof CLIENTS)[number][0], string, stri
       return child;
     },
   );
+  const conversations = join(dataDir, "conversations");
   const ownAi = createOwnAi({
     command: program === "claude-code" ? command : null,
     codexCommand: program === "codex" ? command : null,
     opencodeCommand: program === "opencode" ? command : null,
-    conversations: join(dataDir, "conversations"),
+    conversations,
     acpScratchRoot: dataDir,
   });
+  const folderOf = (key: string) =>
+    ownAi.folder ? ownAi.folder(key) : Promise.resolve(join(conversations, key));
   onTestFinished(logConsole(logger));
   const core = startCore(dataDir, {
     agents: await agentsAdapter(dataDir),
     createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
     ownAi,
+    conversationFiles,
+    ...(conversationFiles && {
+      conversationFilesStore: createConversationFilesStore({
+        folderOf,
+        conversationsRoot: () => conversations,
+        stateFile: join(dataDir, "conversation-files-dirs.json"),
+      }),
+    }),
     log: logger,
     requestTraces: createRequestTraceStore(dataDir, logger),
   });
@@ -164,24 +180,34 @@ const fieldsOf = (line: string) =>
     [...line.matchAll(/(\w+)=([^ ]+)/g)].map(([, key, value]) => [key, Number(value)]),
   );
 
-it.each(CLIENTS)(
-  "records a complete %s Note request with a content-free summary",
-  async (...client) => {
-    const ctx = await setup(client, "request-trace");
+const CLIENT_MODES = CLIENTS.flatMap(([program, command, fixture]) => [
+  { program, command, fixture, conversationFiles: false },
+  { program, command, fixture, conversationFiles: true },
+]);
+
+it.each(CLIENT_MODES)(
+  "records a complete $program Note request with a content-free summary (conversation files $conversationFiles)",
+  async ({ program, command, fixture, conversationFiles }) => {
+    const ctx = await setup([program, command, fixture], "request-trace", conversationFiles);
     const start = await ctx.core.askInNote({ mindId: ctx.mind.id, words: WORDS });
     expect(start.kind).toBe("started");
     if (start.kind !== "started") throw new Error("Note request did not start.");
     const folder = join(ctx.traces, start.conversationId);
     const recorded = await readTrace(join(folder, `${start.turnId}.jsonl`));
     expect(await readdir(ctx.logDir)).toEqual([LOG_FILE]);
-    expect(
-      recorded.events.some(({ event }) => event === "tool.start"),
-      recorded.text,
-    ).toBe(true);
-    expect(recorded.events.some(({ event }) => event === "tool.end")).toBe(true);
+    if (conversationFiles) {
+      expect(recorded.events.some(({ event }) => event === "tool.start")).toBe(false);
+      expect(recorded.events.some(({ event }) => event === "tool.end")).toBe(false);
+    } else {
+      expect(
+        recorded.events.some(({ event }) => event === "tool.start"),
+        recorded.text,
+      ).toBe(true);
+      expect(recorded.events.some(({ event }) => event === "tool.end")).toBe(true);
+    }
     expect(recorded.events.some(({ event }) => event === "program.end")).toBe(true);
     expect(recorded.events.some(({ event }) => event === "program.stderr")).toBe(true);
-    if (client[0] !== "opencode") {
+    if (program !== "opencode") {
       expect(recorded.events.some(({ event }) => event === "ask.start")).toBe(true);
       expect(recorded.events.some(({ event }) => event === "ask.end")).toBe(true);
     }
@@ -193,7 +219,10 @@ it.each(CLIENTS)(
     expect(recorded.text).toContain("[redacted]");
     const summary = await ctx.summary();
     const lines = summary.split("\n").filter((line) => line.includes(start.turnId));
-    for (const event of ["start", "firstTool", "firstText", "model", "tool", "program", "end"]) {
+    const expectedSummaryEvents = conversationFiles
+      ? ["start", "firstText", "model", "program", "end"]
+      : ["start", "firstTool", "firstText", "model", "tool", "program", "end"];
+    for (const event of expectedSummaryEvents) {
       expect(
         lines.some((line) => line.includes(`request.${event} `)),
         summary,
@@ -205,12 +234,40 @@ it.each(CLIENTS)(
     expect(lines.join("\n")).not.toContain(ctx.documentId);
     const end = fieldsOf(lines.find((line) => line.includes("request.end ")) ?? "");
     expect(end.totalMs).toBe(end.toolMs + end.programMs + end.askMs + end.waitingMs);
-    expect(end.firstToolMs).toBeLessThanOrEqual(end.totalMs);
+    if (!conversationFiles) {
+      expect(end.firstToolMs).toBeLessThanOrEqual(end.totalMs);
+    }
     expect(end.firstTextMs).toBeLessThanOrEqual(end.totalMs);
-    expect(end.toolCalls).toBe(1);
+    expect(end.toolCalls).toBe(conversationFiles ? 0 : 1);
     expect(end.modelRequests).toBe(1);
+    if (conversationFiles) {
+      const landed = await vi.waitFor(() => {
+        const found = ctx.notes.find(
+          (each) => each.turnId === start.turnId && each.state === "landed",
+        );
+        expect(found).toBeDefined();
+        return found;
+      });
+      expect(landed?.steps).toContainEqual(
+        expect.objectContaining({
+          kind: "call",
+          tool: "read_passages",
+          summary: TITLE,
+          documentId: ctx.documentId,
+        }),
+      );
+      expect(await ctx.core.listAgentActivity(ctx.pairing.id)).toContainEqual(
+        expect.objectContaining({
+          tool: "read_passages",
+          summary: TITLE,
+          documentIds: [ctx.documentId],
+        }),
+      );
+      // The scripted trace also runs an opaque shell command (`echo scripted`), so reading coverage is unknown.
+      expect(landed?.reading).toMatchObject({ kind: "unknown" });
+    }
 
-    if (client[0] === "claude-code") {
+    if (program === "claude-code") {
       const follow = await ctx.core.askInNote({ mindId: ctx.mind.id, words: "Read it again." });
       expect(follow.kind).toBe("started");
       if (follow.kind !== "started") throw new Error("Follow-up did not start.");
@@ -218,7 +275,7 @@ it.each(CLIENTS)(
       expect(next.text).toContain("Read it again.");
       expect(recorded.text).not.toContain("Read it again.");
       await ctx.core.deleteNoteConversation(start.conversationId);
-    } else if (client[0] === "codex") {
+    } else if (program === "codex") {
       await ctx.core.deleteMind(ctx.mind.id);
       expect(existsSync(folder)).toBe(true);
       await ctx.core.deletePermanently([{ kind: "mind", id: ctx.mind.id }]);

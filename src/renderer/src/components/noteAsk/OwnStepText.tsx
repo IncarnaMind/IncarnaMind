@@ -2,6 +2,7 @@ import type { NoteAction, NoteAnswered } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
+import { libraryLookText } from "./libraryLookWords";
 import { SLOT } from "./ownAskWords";
 
 const NOT_RUN: ReadonlySet<NoteAnswered> = new Set(["deny", "refused", "stopped", "closed"]);
@@ -20,12 +21,26 @@ export function OwnStepText({
 }) {
   const t = useT();
   const tense = by && NOT_RUN.has(by) ? "didnt" : going ? "doing" : "did";
+  const answered = by ? t(`ownAsk.by.${by}` as MessageKey) : null;
+  if (action.library) {
+    const text = libraryLookText(action.library, tense, t);
+    return (
+      <span
+        data-testid="own-step"
+        data-by={by}
+        className={`${className} own-step-parts`}
+        title={`${text}${answered ? ` · ${answered}` : ""}`}
+      >
+        <span className="own-step-fixed">{text}</span>
+        {answered && <span className="own-step-fixed own-step-by">{` · ${answered}`}</span>}
+      </span>
+    );
+  }
   const value = visible(action.value).trim() === "" ? "" : visible(action.value);
   const [before = "", after = ""] = t(
     `ownAsk.${tense}.${action.kind}${value ? "" : ".any"}` as MessageKey,
     { value: SLOT, server: visible(action.server ?? "") },
   ).split(SLOT);
-  const answered = by ? t(`ownAsk.by.${by}` as MessageKey) : null;
   return (
     <span
       data-testid="own-step"

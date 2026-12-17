@@ -12,14 +12,14 @@ import {
   type SavedConversationPlan,
 } from "./conversationFilesGather";
 import { createCoreSliceYielder } from "./conversationFilesLayout";
-import { bindingsToRecord, lookupHistoricalBinding } from "./conversationFilesPaths";
+import { lookupSavedFile, lookupSavedPlace } from "./conversationFilesLook";
+import { bindingsToRecord } from "./conversationFilesPaths";
 import {
   CONVERSATION_LIBRARY_DIR,
-  type ConversationFileLookup,
   type ConversationFilePlan,
-  lookupConversationFile,
   planConversationFiles,
 } from "./conversationFilesPlan";
+import { savedFileOf } from "./conversationFilesSaved";
 
 export type {
   ConversationFileSourceDoc,
@@ -49,6 +49,22 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   };
 
   const readDocumentText = (id: string, notRead?: string) => documentTextOf(deps, id, notRead);
+
+  const inUse = (id: string): boolean =>
+    inFlight.has(id) || deps.activeConversationIds?.().has(id) === true;
+
+  /**
+   * The conversations in use first, then the most recently used, so their copies go soonest
+   * (#4392). `wereInUse` holds those in use when the change began, as a revoke stops them first.
+   */
+  const byUse = (ids: readonly string[], wereInUse?: ReadonlySet<string>): string[] => {
+    const first = (id: string) => inUse(id) || wereInUse?.has(id) === true;
+    return [...ids].sort(
+      (a, b) =>
+        Number(first(b)) - Number(first(a)) ||
+        (plans.get(b)?.usedAt ?? 0) - (plans.get(a)?.usedAt ?? 0),
+    );
+  };
 
   const dropState = (conversationId: string): void => {
     plans.delete(conversationId);
@@ -240,23 +256,20 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       return plans.get(conversationId)?.libraryDir ?? null;
     },
 
-    lookup(
+    lookup: (
       conversationId: string,
       rawPath: string,
       options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
-    ): ConversationFileLookup | null {
-      const saved = plans.get(conversationId);
-      if (!saved) return null;
-      const live = lookupConversationFile(saved.plan, rawPath, {
-        roots: saved.roots,
-        allowRelative: options?.allowRelative,
-      });
-      if (live || !options?.includeHistorical) return live;
-      return lookupHistoricalBinding(saved.bindings, saved.libraryDir, rawPath, {
-        roots: saved.roots,
-        allowRelative: options.allowRelative,
-      });
-    },
+    ) => lookupSavedFile(plans.get(conversationId), rawPath, options),
+
+    lookupPlace: (
+      conversationId: string,
+      rawPath: string,
+      options?: { readonly allowRelative?: boolean },
+    ) => lookupSavedPlace(plans.get(conversationId), rawPath, options),
+
+    fileOf: (conversationId: string, documentId: string): string | null =>
+      savedFileOf(plans.get(conversationId), documentId),
 
     forgetPlan: dropState,
     saved: (conversationId: string): SavedConversationPlan | undefined => plans.get(conversationId),
@@ -280,17 +293,21 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     inFlightIds(): ReadonlySet<string> {
       return new Set(inFlight.keys());
     },
+    inUse,
+    byUse,
     clear(conversationId: string): Promise<void> {
       bump(conversationId);
       dropState(conversationId);
       return deps.store.clear(conversationId);
     },
-    clearMany(conversationIds: readonly string[]): Promise<void> {
-      for (const id of conversationIds) {
+    /** Clears the conversations in use first, then the most recently used (#4392). */
+    clearMany(conversationIds: readonly string[], wereInUse?: ReadonlySet<string>): Promise<void> {
+      const ordered = byUse(conversationIds, wereInUse);
+      for (const id of ordered) {
         bump(id);
         dropState(id);
       }
-      return clearManySettled(conversationIds, (id) => deps.store.clear(id));
+      return clearManySettled(ordered, (id) => deps.store.clear(id));
     },
     clearAll(): Promise<void> {
       for (const id of [...plans.keys(), ...generations.keys()]) bump(id);

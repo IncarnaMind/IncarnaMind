@@ -8,7 +8,7 @@ import type {
   CustomAcpSetResult,
 } from "./agents/customAcpTypes";
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
-import type { NoteStep } from "./agents/noteStep";
+import type { NoteActionLibrary, NoteStep } from "./agents/noteStep";
 import type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
@@ -18,7 +18,7 @@ import type {
   FigureScheduleReason,
 } from "./chatModelNames";
 
-export type { FigureScheduleModel, FigureScheduleReason };
+export type { FigureScheduleModel, FigureScheduleReason, NoteActionLibrary };
 
 import type {
   DeckProposal,
@@ -885,7 +885,9 @@ export interface ProposalAttribute extends ProposalRef {
   /**
    * The Proposals of a top-level Block's change that was made from them, such as a chart drawn
    * again from its table's change (#3958). Accepting or rejecting it decides them too; rejecting
-   * one of them rejects it, and accepting the last of them that waits accepts it.
+   * one of them rejects it, and accepting the last of them that waits accepts it. Inside a Block,
+   * such as a stale Citation's removal following the rewrite of its sentence, they and it are one
+   * change, out of date together (#4392).
    */
   follows?: string[];
 }
@@ -13672,6 +13674,8 @@ export type OwnAiCheckProblem =
   | "missing"
   /** The program is on disk, but its version or status probe failed (#4260). */
   | "unreachable"
+  /** The Note was written by a newer IncarnaMind and cannot be marked (#4392). */
+  | "newer-version"
   | "failed";
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
@@ -14187,11 +14191,32 @@ export type RestoreDiscardedResult = "restored" | "already-restored" | "gone";
  * a tool of a server the User set up in it; a skill of the User's; any other tool, by name.
  */
 export interface NoteAction {
-  kind: "command" | "write" | "change" | "read" | "web" | "search" | "tool" | "skill" | "other";
+  kind:
+    | "command"
+    | "write"
+    | "change"
+    | "read"
+    | "find"
+    | "list"
+    | "web"
+    | "search"
+    | "tool"
+    | "skill"
+    | "other";
   /** Exactly what it would run, write, read, open or search, or the tool's or skill's name: whole. */
   value: string;
   /** For a file: it is in the conversation's own folder. */
   inFolder?: boolean;
+  /** For a file search or listing (`find` / `list`): resolved target path and query kept apart. */
+  path?: string;
+  query?: string;
+  /** For a Codex `find` / `list` step: the shell command shown when the step is opened. */
+  command?: string;
+  /**
+   * For a `find` or `list` step inside the conversation's mirrored Library files (#4392): the
+   * Library-facing name(s) shown on the closed row while `value` / `command` keep the raw details.
+   */
+  library?: NoteActionLibrary;
   /** For a web page, or a command that would reach a site: the site. */
   host?: string;
   /** For a command: the folder it runs in, where that isn't the conversation's own. */

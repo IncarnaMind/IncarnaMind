@@ -62,25 +62,29 @@ export function openUpdatedCitationTarget(input: {
   from: string | undefined;
   speakers: TranscriptSpeakers | null;
   t: Parameters<typeof formatLocation>[1];
+  /**
+   * Whether the Citation's mark goes beside the new words: only once the Citation is on them. A
+   * rewrite asked of the User's AI may end with no Citation there at all (#4392).
+   */
+  marked: boolean;
 }): void {
-  const { attributes, newVersion, documentId, lookedAt, origin, number, from, speakers, t } = input;
+  const { attributes, newVersion, documentId, lookedAt, origin, from, speakers, t, marked } = input;
+  const mark = marked ? { number: input.number } : {};
+  const shared = { origin, from, keep: true, stay: true, ...mark };
   if (newVersion) {
     const moved = { ...attributes, ...newVersion, documentId };
+    const where = marked ? moved.location : undefined;
     openCited(moved, {
-      origin,
+      ...shared,
       check: moved.check,
       withQuote: true,
-      number,
-      label: moved.location ? formatLocation(moved.location, t, { speakers }) : null,
-      from,
-      keep: true,
-      stay: true,
+      label: where ? formatLocation(where, t, { speakers }) : null,
     });
     return;
   }
   openCited(
     { ...attributes, documentId, contentHash: lookedAt },
-    { origin, check: "found", withQuote: false, number, from, keep: true, stay: true },
+    { ...shared, check: "found", withQuote: false },
   );
 }
 
@@ -291,14 +295,14 @@ export function updateCitedSentence(input: {
 }): void {
   const { editor, mindId, pos, attributes, newVersion, documentId, documentName, lookedAt } = input;
   const sentence = pos === undefined ? null : sentenceForUpdate(editor.state.doc, pos);
-  const openNewVersion = () => openUpdatedCitationTarget(input);
+  const openNewVersion = (marked: boolean) => openUpdatedCitationTarget({ ...input, marked });
   followNewVersion({
     editor,
     mindId,
     range: sentence,
     wordsChanged: input.wordsChanged,
     dismissCard: input.dismiss,
-    openNewVersion,
+    openNewVersion: () => openNewVersion(false),
     ownAi: ownAiUpdateOf({
       editor,
       mindId,
@@ -313,7 +317,7 @@ export function updateCitedSentence(input: {
       input.dismiss();
       asOneStep(editor, () => input.updateAttributes(newVersion));
       offerEditorUndo(editor, (key) => key("citation.updated"));
-      openNewVersion();
+      openNewVersion(true);
       const chain = editor.chain().focus();
       (sentence ? chain.setTextSelection(sentence) : chain).run();
     },
