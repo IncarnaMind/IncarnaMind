@@ -12,6 +12,7 @@ import type { DocumentKind, DocumentTextMatch, PassageSearchResult } from "../ap
 import type { Database } from "../storage";
 import { excerptOf, searchTerms, termQuery } from "../wordSearch";
 import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } from "./figurePassage";
+import { indexedTextSql } from "./indexedText";
 import { keywordQuery, keywordTerms } from "./keywords";
 import { OWN_INDEX_CURRENT_SINCE } from "./processing";
 import { documentDataStamp, hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
@@ -531,9 +532,10 @@ export function distinctPassages(
 ): number[][] {
   const seqs = [...new Set(rankings.flat())];
   if (seqs.length < 2) return rankings.map((ranking) => [...ranking]);
+  const textKey = indexedTextSql("d", "coalesce(p.content_hash, 'seq:' || p.seq)");
   const rows = db.all<{ seq: number; key: string }>(
     `SELECT p.seq,
-       coalesce(p.content_hash, 'seq:' || p.seq) || ':' || p.position || ':' || length(p.text) AS key
+       json_array(${textKey}, p.position, length(p.text)) AS key
      FROM passages p JOIN documents d ON d.id = p.document_id
      WHERE p.seq IN (SELECT value FROM json_each(?))
      ORDER BY d.file_status <> 'available', d.created_at, d.rowid`,

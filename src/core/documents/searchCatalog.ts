@@ -1,4 +1,5 @@
 import type { Database } from "../storage";
+import { indexedTextKey } from "./indexedText";
 import { hasLegacyOwn } from "./searchSql";
 
 /**
@@ -9,7 +10,6 @@ import { hasLegacyOwn } from "./searchSql";
 export interface PassageCatalog {
   readonly docIds: readonly string[];
   readonly docIndex: ReadonlyMap<string, number>;
-  readonly contentHashOfDoc: readonly (string | null)[];
   readonly canonicalOfDoc: Int32Array;
   readonly hasDuplicates: boolean;
   readonly docOf: (seq: number) => number;
@@ -40,7 +40,7 @@ const WATCHED_TABLES = [
 ] as const;
 
 const WATCHED_DOCUMENT_UPDATE_COLS =
-  "id, content_hash, deleted_at, file_status, status, failure_reason, keywords_version, cited_by, not_cited, own_file_folder_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
+  "id, content_hash, read_hidden_sheets, text_encoding, deleted_at, file_status, status, failure_reason, keywords_version, cited_by, not_cited, own_file_folder_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
 const DENSE_LOOKUP_FLOOR = 500_000;
 const DENSE_LOOKUP_FACTOR = 4;
 
@@ -140,28 +140,32 @@ export function hasLegacyOwnCached(db: Database, knownStamp?: string): boolean {
 }
 
 function buildCatalog(db: Database): PassageCatalog {
-  const docRows = db.all<{ id: string; content_hash: string | null }>(
-    `SELECT id, content_hash FROM documents
+  const docRows = db.all<{
+    id: string;
+    content_hash: string | null;
+    read_hidden_sheets: number;
+    text_encoding: string | null;
+  }>(
+    `SELECT id, content_hash, read_hidden_sheets, text_encoding FROM documents
      WHERE deleted_at IS NULL
      ORDER BY file_status <> 'available', created_at, rowid`,
   );
   const docCount = docRows.length;
   const docIds: string[] = new Array(docCount);
-  const contentHashOfDoc: (string | null)[] = new Array(docCount);
   const docIndex = new Map<string, number>();
   const canonicalOfDoc = new Int32Array(docCount);
-  const firstByHash = new Map<string, number>();
+  const firstByText = new Map<string, number>();
   let hasDuplicates = false;
   for (let i = 0; i < docCount; i += 1) {
     const row = docRows[i];
     if (!row) continue;
     docIds[i] = row.id;
-    contentHashOfDoc[i] = row.content_hash;
     docIndex.set(row.id, i);
-    if (row.content_hash !== null) {
-      const canonical = firstByHash.get(row.content_hash);
+    const key = indexedTextKey(row);
+    if (key !== null) {
+      const canonical = firstByText.get(key);
       if (canonical === undefined) {
-        firstByHash.set(row.content_hash, i);
+        firstByText.set(key, i);
         canonicalOfDoc[i] = i;
       } else {
         canonicalOfDoc[i] = canonical;
@@ -263,7 +267,6 @@ function buildCatalog(db: Database): PassageCatalog {
   return {
     docIds,
     docIndex,
-    contentHashOfDoc,
     canonicalOfDoc,
     hasDuplicates,
     docOf,
