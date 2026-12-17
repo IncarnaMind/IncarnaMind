@@ -2278,7 +2278,7 @@ export function ClaimCard({
           : t("claim.checkedIn", { scope: lookedIn })}
       </p>
     ),
-    checkedIn && !nothingFound && !check.citedOnly && notReadLine && (
+    checkedIn && !check.citedOnly && notReadLine && (
       <p key="notRead" data-testid="claim-not-read" className="citation-card-note">
         {notReadLine}
       </p>
