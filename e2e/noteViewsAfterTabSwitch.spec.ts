@@ -176,7 +176,7 @@ test("after Ctrl+Tab away and back, a Note's Citation, table, Chart, picture and
     await window.keyboard.press("ControlOrMeta+F");
     await expect(window.getByTestId("find-field")).toBeFocused();
     await window.keyboard.type("Moon");
-    await expect(window.getByTestId("find-count")).toHaveText("1 / 1");
+    await expect(window.getByTestId("find-count")).toHaveText("1 of 1");
     await expect(note.locator(".find-match--current")).toHaveText("Moon");
     await window.keyboard.press("Escape");
 
