@@ -1701,16 +1701,7 @@ export function createChecks(given: ChecksOptions) {
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
     titleOf,
-    withResult: (
-      check,
-      result,
-      at,
-      blocks,
-      targetId,
-      text,
-      from = SEARCHED_BEFORE_START,
-      reach,
-    ) => {
+    withResult: (check, result, at, blocks, targetId, text, from, reach) => {
       const id = scopeMindOf(targetId);
       const next = enrichOutsideResult(
         check.text,
@@ -1719,7 +1710,7 @@ export function createChecks(given: ChecksOptions) {
         () => scopeOf(id, check.scope.widened).check.scope.documentIds,
         options.documents,
       );
-      const ran = { from, reach };
+      const ran = { from: from ?? SEARCHED_BEFORE_START, reach };
       return noteResult(check, next, at, blocks, id, text, undefined, null, undefined, false, ran);
     },
     keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
