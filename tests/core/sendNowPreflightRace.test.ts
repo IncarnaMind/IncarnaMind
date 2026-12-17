@@ -510,8 +510,8 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     }
   });
 
-  // protects=a hand-off error when flushing a deferred Send now keeps the first request running and reverts the follow-up back to held (#4113); fails_when=the hand-off error aborts Turn 1 or leaves Turn 2 stuck in waiting
-  it("keeps the first request running and restores the follow-up to held when deferred Send now hand-off throws", async () => {
+  // protects=a deferred Send now that can't be handed on leaves the first request running and the pressed one Not sent (#4113); fails_when=the hand-off error stops Turn 1 or leaves Turn 2 waiting
+  it("keeps the first request running and shows the pressed one Not sent when a deferred Send now can't be handed on", async () => {
     const preflight = gate();
     const runGate = gate();
     const env = await setup({
@@ -582,7 +582,7 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       ]);
 
       // Sharing all Documents before preflight finishes lets allowFixQuote include the 165 KB quote,
-      // making syncFixRequest exceed antigravity's 160 KB request bound during deferred hand-off.
+      // making the fix request exceed antigravity's 160 KB request bound at the deferred hand-off.
       await env.core.updateAgent(env.pairingId, { folderIds: [ALL_SHARED_ID] });
 
       preflight.open();
@@ -592,26 +592,24 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       });
       await runGate.at;
 
-      // Turn 1 is running unharmed, and Turn 2 reverted from waiting back to held.
       expect(env.runs.map(askedIn)).toEqual(["first request"]);
       expect((await env.core.noteConversation(convId)).map((each) => each.outcome)).toEqual([
         "working",
-        "held",
+        "unsent",
       ]);
-      // Discard Turn 2 before ending Turn 1 so Turn 1 lands cleanly without re-running the oversized fix.
-      await env.core.discardInNote(convId, turn2Id);
       runGate.open();
       await expect
-        .poll(async () => (await env.core.noteConversation(convId)).map(recordOf))
-        .toEqual([["first request", "Reply: first request", "landed"]]);
+        .poll(async () => (await env.core.noteConversation(convId)).map((each) => each.outcome))
+        .toEqual(["landed", "unsent"]);
+      expect(env.runs.map(askedIn)).toEqual(["first request"]);
       offConsent();
     } finally {
       await env.shutdown();
     }
   });
 
-  // protects=deferred Send now passes the conversation's pairing into syncFixRequest so quote gating follows that pairing's live reach (#4113); fails_when=syncFixRequest omits or mis-scopes the pairing on deferred hand-off
-  it("passes the conversation's pairing to syncFixRequest on deferred Send now", async () => {
+  // protects=a deferred Send now's fix words follow what the conversation's own program can read at hand-off (#4113); fails_when=the words stay as they were when the request was held, or follow another program's reach
+  it("gives a deferred Send now the fix words its own program may read at hand-off", async () => {
     const receivedByAsk: Record<string, string> = {};
     let currentPreflight = gate();
     const env = await setup({
@@ -661,7 +659,7 @@ describe("Note conversation preflight concurrency (#4113)", () => {
         sentences: [{ sentence: "Quota is 10.", verdict: "contradicted", quote: quoteText }],
       };
 
-      // Case 1: Pairing 1 shares all Documents -> quote is included when syncFixRequest runs.
+      // Case 1: Pairing 1 shares all Documents -> the quote is sent at hand-off.
       await env.core.updateAgent(env.pairingId, { folderIds: [ALL_SHARED_ID] });
       const ask1 = env.core.askInNote({
         mindId,
@@ -683,7 +681,7 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       expect(receivedByAsk["run with share"]).toContain(quoteText);
 
       // Case 2: Pairing 1 loses access to docsFolder during preflight (while Other Claude keeps it)
-      // -> syncFixRequest redacts the quote for Pairing 1.
+      // -> the quote is left out for Pairing 1.
       currentPreflight = gate();
       const ask2 = env.core.askInNote({
         mindId,
