@@ -11,6 +11,7 @@ import {
   setLanguage,
   setWindowSize,
   stopMeeting,
+  transcriptSaved,
 } from "./app";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
@@ -80,9 +81,11 @@ async function resumeHeld(
   await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
 }
 
-/** The Transcript's gaps that say no sound came in, once the meeting has stopped. */
-async function stalledGaps(window: Page): Promise<Locator> {
+/** Stops the meeting with its Transcript open beside, opened while it records: its gaps that say no sound came in, once saved. */
+async function stopWithGaps(window: Page): Promise<Locator> {
   await openTranscriptBeside(window);
+  await stopMeeting(window);
+  await transcriptSaved(window);
   return window
     .getByTestId("viewer-transcript")
     .locator('[data-testid="transcript-gap"][data-reason="stalled"]');
@@ -107,9 +110,9 @@ test("a normal start shows nothing over the control and leaves no gap in the Tra
   const shown = await watchMicLine(window);
   await recordMeeting(window);
   await expect(window.getByTestId("mind-tab-time")).toHaveText(/^0:0[4-9]$/, { timeout: 20_000 });
-  await stopMeeting(window);
+  const gaps = await stopWithGaps(window);
   expect(await shown()).toBe(false);
-  await expect(await stalledGaps(window)).toHaveCount(0);
+  await expect(gaps).toHaveCount(0);
 });
 
 // protects=a microphone 1.5 seconds late shows no line, as a headset a moment slow should not, and its wait is the same Transcript gap a stall in the middle leaves; fails_when=the late start's first words go with nothing said, or a line shows under two seconds
@@ -121,9 +124,8 @@ test("a microphone 1.5 seconds late shows no line, and its wait is a gap in the 
   await holdMicrophone(app, 1500);
   await recordMeeting(window);
   await expect(window.getByTestId("mind-tab-time")).toHaveText(/^0:0[4-9]$/, { timeout: 20_000 });
-  await stopMeeting(window);
+  const gaps = await stopWithGaps(window);
   expect(await shown()).toBe(false);
-  const gaps = await stalledGaps(window);
   await expect(gaps).toHaveCount(1);
   await expect(gaps).toContainText(GAP.en);
 });
@@ -157,9 +159,8 @@ test("a microphone 5 seconds late is waited for over the control until its sound
     await expect(line).toHaveCount(0, { timeout: 10_000 });
     expect(await control.boundingBox()).toEqual(before);
   }
-  await stopMeeting(window);
+  const gaps = await stopWithGaps(window);
   await setLanguage(window, "zh-CN");
-  const gaps = await stalledGaps(window);
   await expect(gaps).toHaveCount(rounds.length);
   await expect(gaps.first()).toContainText(GAP["zh-CN"]);
 });
@@ -185,6 +186,5 @@ test("a microphone 20 seconds late is waited for, isn't heard from 15 seconds, a
     await expect(line).toHaveCount(0, { timeout: 15_000 });
     expect(await control.boundingBox()).toEqual(before);
   }
-  await stopMeeting(window);
-  await expect(await stalledGaps(window)).toHaveCount(2);
+  await expect(await stopWithGaps(window)).toHaveCount(2);
 });
