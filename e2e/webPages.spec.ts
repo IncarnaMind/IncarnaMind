@@ -10,6 +10,7 @@ import {
   dismissChatSetup,
   interceptOpenExternal,
   launchApp,
+  motionSettled,
   newMind,
   removeDataFolder,
   setLanguage,
@@ -336,8 +337,11 @@ test("an own-AI reply cites a web page by section and paragraph; its card says t
     await setLanguage(window, language);
     for (const width of [900, 1440]) {
       await setWindowSize(app, window, width, 900);
+      const browserWindow = await app.browserWindow(window);
+      await browserWindow.evaluate((win) => win.setPosition(10, 10));
       if (!(await card.isVisible())) await citation.getByTestId("citation-chip").click();
       await expect(card).toBeVisible();
+      await motionSettled(window);
       await test.info().attach(`citation-web-${width}-${language}`, {
         body: await window.screenshot(),
         contentType: "image/png",
