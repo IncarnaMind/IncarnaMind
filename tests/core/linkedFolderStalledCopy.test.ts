@@ -68,18 +68,31 @@ describe("when a changed file is read (#4407)", () => {
     expect(reportsOf("/folder/Notes.docx").map((each) => each.at - started)).toEqual([600]);
   });
 
-  test("saving again and again within seconds shows each save after 0.6 s, as before", async () => {
+  test("eight saves in a row, each as soon as the last showed, each show after 0.6 s, as before", async () => {
     vi.useFakeTimers();
     const { write, reportsOf } = disk();
     const saved: number[] = [];
-    for (let save = 1; save <= 3; save += 1) {
+    for (let save = 1; save <= 8; save += 1) {
+      saved.push(Date.now());
+      write("/folder/Notes.md", 20_000 + save);
+      await vi.advanceTimersByTimeAsync(600);
+    }
+    expect(reportsOf("/folder/Notes.md").map((each, at) => each.at - (saved[at] ?? 0))).toEqual(
+      Array(8).fill(600),
+    );
+  });
+
+  test("saving every ten seconds for ten minutes shows every save after 0.6 s", async () => {
+    vi.useFakeTimers();
+    const { write, reportsOf } = disk();
+    const saved: number[] = [];
+    for (let save = 1; save <= 60; save += 1) {
       saved.push(Date.now());
       write("/folder/Notes.docx", 20_000 + save);
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(10_000);
     }
-    expect(reportsOf("/folder/Notes.docx").map((each, at) => each.at - (saved[at] ?? 0))).toEqual([
-      600, 600, 600,
-    ]);
+    const waits = reportsOf("/folder/Notes.docx").map((each, at) => each.at - (saved[at] ?? 0));
+    expect(waits).toEqual(Array(60).fill(600));
   });
 
   for (const stallMs of [5_000, 60_000]) {
@@ -197,21 +210,21 @@ describe("when a changed file is read (#4407)", () => {
       write(path, second * 1_000);
       await vi.advanceTimersByTimeAsync(1_000);
     }
-    expect(reportsOf(path).length).toBeLessThanOrEqual(4);
+    expect(reportsOf(path).length).toBeLessThanOrEqual(8);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(reportsOf(path).at(-1)?.signature).toMatch(/^f:180000:/);
   });
 
-  test("a file added to every ten seconds is read a few times at first, then once it stops", async () => {
+  test("a file added to every two seconds is read a few times at first, then once it stops", async () => {
     vi.useFakeTimers();
     const { write, reportsOf } = disk();
     const path = "/folder/download.csv";
-    for (let step = 1; step <= 18; step += 1) {
-      write(path, step * 10_000);
-      await vi.advanceTimersByTimeAsync(10_000);
+    for (let step = 1; step <= 90; step += 1) {
+      write(path, step * 2_000);
+      await vi.advanceTimersByTimeAsync(2_000);
     }
     const during = reportsOf(path).length;
-    expect(during).toBeLessThanOrEqual(8);
+    expect(during).toBeLessThanOrEqual(12);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(reportsOf(path).length).toBe(during + 1);
     expect(reportsOf(path).at(-1)?.signature).toMatch(/^f:180000:/);
@@ -224,7 +237,7 @@ describe("what the system says of a file being written (#4407)", () => {
     const pdf = join(folder, "Paper.pdf");
     await writeFile(pdf, "%PDF-1.7\n1 0 obj << >> endobj\n");
     expect((await lookAt(pdf)).finished).toBe(false);
-    await writeFile(pdf, "%PDF-1.7\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n");
+    await writeFile(pdf, "%PDF-1.7\n1 0 obj << >> endobj\ntrailer << >>\nstartxref\n9\n%%EOF\n");
     expect((await lookAt(pdf)).finished).toBe(true);
 
     const docx = join(folder, "Notes.docx");
@@ -241,9 +254,18 @@ describe("what the system says of a file being written (#4407)", () => {
     await writeFile(docx, Buffer.concat([body, end]));
     expect((await lookAt(docx)).finished).toBe(true);
 
-    await writeFile(pdf, "%PDF-1.7\n%%EOF\n2 0 obj << >> endobj\n");
-    expect((await lookAt(pdf)).finished).toBe(false);
-    await writeFile(pdf, "%PDF-1.7\n%%EOF\n2 0 obj << >> endobj\n%%EOF\r\n\0");
+    for (const cut of [
+      "%PDF-1.7\nstartxref\n9\n%%EOF\n2 0 obj << >> endobj\n",
+      "%PDF-1.7\n3 0 obj << /Length 60 >> stream\nBT (The report includes a literal %%EOF",
+      "%PDF-1.7\n3 0 obj << /Length 60 >> stream\nBT (A line of its own:)\n%%EOF",
+    ]) {
+      await writeFile(pdf, cut);
+      expect((await lookAt(pdf)).finished).toBe(false);
+    }
+    await writeFile(
+      pdf,
+      "%PDF-1.7\nstartxref\n9\n%%EOF\n2 0 obj << >> endobj\nstartxref 40\r%%EOF\r\n\0",
+    );
     expect((await lookAt(pdf)).finished).toBe(true);
 
     const text = join(folder, "notes.md");
@@ -304,7 +326,7 @@ describe("what the system says of a file being written (#4407)", () => {
       expect(reports.flat().filter((each) => each === path)).toEqual([]);
       await writeFile(
         path,
-        `%PDF-1.7\n${"1 0 obj << >> endobj\n".repeat(4_000)}trailer << >>\n%%EOF\n`,
+        `%PDF-1.7\n${"1 0 obj << >> endobj\n".repeat(4_000)}trailer << >>\nstartxref\n9\n%%EOF\n`,
       );
       await vi.waitFor(() => expect(reports.flat()).toContain(path), { timeout: 10_000 });
       await new Promise((done) => setTimeout(done, 2_000));

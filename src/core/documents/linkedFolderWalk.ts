@@ -90,12 +90,11 @@ export async function walkLinkedFolderParts<
       if (isInside(part, path) && !insideUnreadable(path)) ctx.notRead.delete(path);
     }
     for (const path of unread) ctx.notRead.add(path);
+    // A path the watcher still waits on, there or not (a save that replaces the file), is neither
+    // read nor taken as gone: the watcher reports it when it has settled (#4407).
+    for (const doc of partKnown) if (ctx.settling?.(doc.path)) ctx.known.delete(doc.path);
     for (const file of files) {
-      if (ctx.settling?.(file.path)) {
-        // Neither read nor taken as gone: the watcher reports it when it has settled (#4407).
-        ctx.known.delete(file.path);
-        continue;
-      }
+      if (ctx.settling?.(file.path)) continue;
       if (!file.onlineOnly || ctx.known.has(file.path)) {
         ctx.found.set(file.path, { ...file, owner: row });
       } else if (!ctx.downloading) {

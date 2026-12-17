@@ -125,6 +125,26 @@ describe("a quit waits a short while for the folder-watch worker (#4407)", () =>
     expect(calls).toEqual(["exit"]);
   });
 
+  for (const flushMs of [300, 10_000]) {
+    test(`an update ready during Chromium's flush (${flushMs} ms) still installs: exit, not end`, async () => {
+      vi.useFakeTimers();
+      const {
+        host: h,
+        calls,
+        update,
+      } = host(
+        new Promise<void>(() => undefined),
+        () => new Promise<void>((done) => setTimeout(done, flushMs)),
+      );
+      createWatchQuit(h, { warn: vi.fn() }, 2_000).hold(willQuit());
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect(calls).toEqual(["flush"]);
+      update.waits = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(calls).toEqual(["flush", "exit"]);
+    });
+  }
+
   test("a flush that never answers doesn't keep the app open", async () => {
     vi.useFakeTimers();
     const { host: h, calls } = host(

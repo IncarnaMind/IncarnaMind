@@ -62,13 +62,11 @@ export function createWatchQuit(
           return;
         }
         log.warn("app.watchWorkerStuck", { waitedMs: Date.now() - started });
+        if (host.mayEnd())
+          await Promise.race([host.flush().catch(() => undefined), delay(FLUSH_WAIT_MS)]);
         // An update ready meanwhile installs at the app's own `quit`, which ending it would skip.
-        if (!host.mayEnd()) {
-          setTimeout(() => host.exit(), 0);
-          return;
-        }
-        await Promise.race([host.flush().catch(() => undefined), delay(FLUSH_WAIT_MS)]);
-        host.end();
+        if (host.mayEnd()) host.end();
+        else setTimeout(() => host.exit(), 0);
       })();
       return true;
     },
