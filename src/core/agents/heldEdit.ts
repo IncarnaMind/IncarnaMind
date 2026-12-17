@@ -59,9 +59,6 @@ export async function stopPairingWork(deps: {
   for (const each of active) each.stop.abort();
   await deps.closeWarm();
   await Promise.all([...pending.map((each) => each.ended), ...active.map((each) => each.ended)]);
-  const stragglers = forPairing(deps.running);
-  for (const each of stragglers) each.stop.abort();
-  await Promise.all(stragglers.map((each) => each.ended));
   await deps.closeWarm();
 }
 
@@ -77,25 +74,6 @@ export function unholdFromMap<T extends HeldEditable>(
   const [gone] = list.splice(at, 1);
   if (list.length === 0) held.delete(conversationId);
   return gone ?? null;
-}
-
-/** Removes `message` from `held` and runs `send`, restoring it in place if `send` throws (#4113). */
-export function handOffHeldFromMap<T extends HeldEditable>(
-  held: Map<string, T[]>,
-  conversationId: string,
-  message: T,
-  send: () => void,
-): void {
-  const at = (held.get(conversationId) ?? []).findIndex((each) => each.turnId === message.turnId);
-  unholdFromMap(held, conversationId, message.turnId);
-  try {
-    send();
-  } catch (error) {
-    const current = held.get(conversationId) ?? [];
-    current.splice(Math.min(Math.max(0, at), current.length), 0, message);
-    held.set(conversationId, current);
-    throw error;
-  }
 }
 
 /** Picks the next held message eligible to start when no turn is running or preflighting (#4113). */
@@ -171,7 +149,7 @@ export function sendNowHeldMessage<T extends HeldEditable>(
     isPreflighting(conversationId: string): boolean;
     deliverToRunning(conversationId: string, message: T): boolean;
     startHeld(conversationId: string, message: T): boolean;
-    onDeferredSendNow?(conversationId: string): void;
+    onDeferredSendNow(conversationId: string): void;
   },
   conversationId: string,
   turnId: string,
@@ -183,7 +161,7 @@ export function sendNowHeldMessage<T extends HeldEditable>(
   if (deps.isPreflighting(conversationId)) {
     if (!message.sendNowOnStart) {
       message.sendNowOnStart = true;
-      deps.onDeferredSendNow?.(conversationId);
+      deps.onDeferredSendNow(conversationId);
     }
     return;
   }

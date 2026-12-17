@@ -125,7 +125,6 @@ import {
   deferredSendNowIds,
   editHeldMessage,
   flushDeferredSendNow,
-  handOffHeldFromMap,
   holdingTurnIds,
   markHeldUnsent,
   pickNextHeld,
@@ -2952,9 +2951,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (!run) return false;
     const { turnId, words, fix, pairing, mindId } = message;
     message.words = syncFixRequest(turnId, words, fix, pairing, mindId, true);
-    handOffHeldFromMap(held, conversationId, message, () =>
-      run.live.send(turnId, message.words, message),
-    );
+    unhold(conversationId, turnId);
+    run.live.send(turnId, message.words, message);
     return true;
   }
 
@@ -4443,7 +4441,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(meta.meetingTemplate && { meetingTemplate: meta.meetingTemplate }),
         ...(checkAtSend && { checkAtSend }),
       };
-      handing.pushAndFlush(entry);
+      sent.push(entry);
+      handing.flush();
       turn.live.told();
     };
     turn.live.takeBack = (id, write) => (over ? null : handing.takeBack(id, turn.live.told, write));

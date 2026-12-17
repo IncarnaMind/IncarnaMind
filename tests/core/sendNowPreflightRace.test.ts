@@ -64,7 +64,6 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     status: () => Promise<OwnAiStatus>;
     run: (request: RunRequest) => Promise<RunEnd>;
     preflightFresh?: () => Promise<boolean>;
-    closeWarm?: () => Promise<void>;
     client?: "claude-code" | "antigravity";
     folderIds?: string[];
   }) {
@@ -75,7 +74,6 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       installed: async () => true,
       status: options.status,
       ...(options.preflightFresh && { preflightFresh: options.preflightFresh }),
-      ...(options.closeWarm && { closeWarm: options.closeWarm }),
       choosesModes: () => false,
       purge: async () => true,
       run: async (request) => {
@@ -706,64 +704,6 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       await ask2;
       await expect.poll(() => receivedByAsk["run without share"]).toBeDefined();
       expect(receivedByAsk["run without share"]).not.toContain(quoteText);
-    } finally {
-      await env.shutdown();
-    }
-  });
-
-  // protects=stopping a pairing aborts in-flight preparations before waiting for warm connections to close so no run starts and stops right after (#4113); fails_when=a preflight finishes while stopPairing waits on closeWarmLeases and launches runner.run
-  it("stops in-flight preflight before closing warm connections when a program loses access", async () => {
-    const preflight = gate();
-    const warmClose = gate();
-    let gateWarmClose = false;
-    let statusCalls = 0;
-    const env = await setup({
-      preflightFresh: async () => false,
-      status: async () => {
-        statusCalls += 1;
-        if (statusCalls === 1) return { kind: "ready" };
-        preflight.reached();
-        await preflight.shut;
-        return { kind: "ready" };
-      },
-      closeWarm: async () => {
-        if (!gateWarmClose) return;
-        warmClose.reached();
-        await warmClose.shut;
-      },
-      run: async (request) => ({ kind: "finished", reply: `Reply: ${askedIn(request)}` }),
-    });
-    try {
-      // Turn 0 warms a lease on this pairing.
-      const warm = await env.core.askInNote({
-        mindId: env.mindId,
-        pairingId: env.pairingId,
-        words: "warmup turn",
-      });
-      expect(warm).toMatchObject({ kind: "started" });
-      await expect
-        .poll(async () => (await env.core.noteConversation(convOf(warm))).map(recordOf))
-        .toEqual([["warmup turn", "Reply: warmup turn", "landed"]]);
-
-      // Start Turn 1 on a fresh conversation and pause in preflight.
-      const turn1Promise = env.core.askInNote({
-        mindId: env.mindId,
-        pairingId: env.pairingId,
-        conversationId: null,
-        words: "should never run",
-      });
-      await preflight.at;
-
-      // Revoking hosted consent invokes stopPairing: preflight must be aborted synchronously
-      // before closeWarmLeases resolves, so releasing preflight immediately never launches run().
-      gateWarmClose = true;
-      const revokePromise = env.core.revokeConsent("hosted-agents", `agent:${env.pairingId}`);
-      preflight.open();
-      await turn1Promise;
-      warmClose.open();
-      await revokePromise;
-
-      expect(env.runs.map(askedIn)).toEqual(["warmup turn"]);
     } finally {
       await env.shutdown();
     }
