@@ -549,7 +549,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
     const afterFirstRefusals = await readRefusals();
     expect(afterFirstRefusals.length).toBeGreaterThanOrEqual(1);
     expect(afterFirstRefusals.at(-1)).toMatch(
-      /Nothing was written: ¶\d+, ¶\d+ are the User’s and can’t be removed or replaced when writing meeting notes\./,
+      /Nothing was written: ¶\d+, ¶\d+ aren’t part of the earlier meeting notes \(they are the User’s, or another request wrote them\) and can’t be removed or replaced when writing meeting notes\./,
     );
 
     // Insert a Document chip inside the first AI-written bullet via "@" so the sheet menu refill must keep it.
@@ -593,7 +593,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
     expect(allRefusals).toHaveLength(4);
     for (const msg of allRefusals) {
       expect(msg).toMatch(
-        /Nothing was written: ¶\d+, ¶\d+ are the User’s and can’t be removed or replaced when writing meeting notes\./,
+        /Nothing was written: ¶\d+, ¶\d+ aren’t part of the earlier meeting notes \(they are the User’s, or another request wrote them\) and can’t be removed or replaced when writing meeting notes\./,
       );
     }
   } finally {

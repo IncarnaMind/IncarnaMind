@@ -1,14 +1,8 @@
 import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
-import { targetHash } from "../../shared/proposals";
+import { resolveProposals, targetHash } from "../../shared/proposals";
 import { nodeOf } from "../answers/blocks";
-import {
-  BLOCK_ID_ATTRIBUTE,
-  CLAIM_CHECK_MARK,
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-} from "../api";
+import { BLOCK_ID_ATTRIBUTE, CLAIM_CHECK_MARK, MIND_CONTENT_FIELD } from "../api";
 import type { OwnAiTemplateEntry, StoredMeetingFill } from "./ownAiTemplate";
 import { type FillVersion, fillFingerprint } from "./refill";
 
@@ -23,22 +17,45 @@ export type EarlierNotes = (element: Y.XmlElement) => boolean;
 const isCheckMark = (type: string) =>
   type === CLAIM_CHECK_MARK || type.startsWith(`${CLAIM_CHECK_MARK}--`);
 
-function withoutChecks(node: NodeJSON): NodeJSON {
-  const { [CLAIM_CHECK_MARK]: _check, ...attrs } = node.attrs ?? {};
+const sameRun = (a: NodeJSON, b: NodeJSON) =>
+  a.type === "text" &&
+  b.type === "text" &&
+  JSON.stringify(a.marks ?? []) === JSON.stringify(b.marks ?? []) &&
+  JSON.stringify(a.attrs ?? {}) === JSON.stringify(b.attrs ?? {});
+
+/** Text runs a mark split, once the mark is gone, are one run again. */
+function joined(content: NodeJSON[]): NodeJSON[] {
+  const runs: NodeJSON[] = [];
+  for (const node of content) {
+    const last = runs.at(-1);
+    if (last && sameRun(last, node))
+      runs[runs.length - 1] = { ...last, text: `${last.text ?? ""}${node.text ?? ""}` };
+    else runs.push(node);
+  }
+  return runs;
+}
+
+/** What the Block says: without what a Check marks on it, the runs its marks split, or empty attributes. */
+function settled(node: NodeJSON): NodeJSON {
+  const attrs = Object.fromEntries(
+    Object.entries(node.attrs ?? {}).filter(
+      ([key, value]) => key !== CLAIM_CHECK_MARK && value !== null && value !== undefined,
+    ),
+  );
   const marks = node.marks?.filter((mark) => !isCheckMark(mark.type));
   return {
     type: node.type,
-    ...(node.attrs && { attrs }),
+    ...(Object.keys(attrs).length > 0 && { attrs }),
     ...(node.text !== undefined && { text: node.text }),
     ...(marks && marks.length > 0 && { marks }),
-    ...(node.content && { content: node.content.map(withoutChecks) }),
+    ...(node.content && { content: joined(node.content.map(settled)) }),
   };
 }
 
 /** A Block's content as it stands, leaving out what a Check marks on it. */
 export function notesFingerprint(element: Y.XmlElement): string {
   return targetHash(
-    JSON.stringify(withoutChecks(nodeOf(element)), (_key, value: unknown) =>
+    JSON.stringify(settled(nodeOf(element)), (_key, value: unknown) =>
       typeof value === "object" && value !== null && !Array.isArray(value)
         ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
         : value,
@@ -57,37 +74,34 @@ function findById(parent: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlElemen
 }
 
 /** The Blocks a press wrote, by id: those it added and those it wrote over. */
-const idsOf = (entry: OwnAiTemplateEntry) => [
+export const idsOf = (entry: OwnAiTemplateEntry) => [
   ...new Set([...entry.addedIds, ...Object.keys(entry.rewrittenBefore ?? {})]),
 ];
 
-const isProposalMark = (type: string) =>
-  [PROPOSAL_INSERT_MARK, PROPOSAL_DELETE_MARK].some(
-    (mark) => type === mark || type.startsWith(`${mark}--`),
-  );
-
-/** Whether part of it is still a change waiting to be accepted. */
-const waits = (node: NodeJSON): boolean =>
-  node.attrs?.[PROPOSAL_ATTRIBUTE] != null ||
-  (node.marks?.some((mark) => isProposalMark(mark.type)) ?? false) ||
-  (node.content?.some(waits) ?? false);
-
 /**
- * What a press wrote as it landed, to tell later whether it is still as it was; null while part
- * of it still waits, as it does between the first of its changes accepted and the last.
+ * What a press wrote, by Block id, as it lands: its own changes taken as accepted, on a copy, so
+ * what the User types before accepting them is never counted as the AI's.
  */
-export function landedFingerprints(
-  entry: OwnAiTemplateEntry,
+export function writtenFingerprints(
+  ids: readonly string[],
+  requests: readonly string[],
   blocks: Y.XmlFragment,
-): Record<string, string> | null {
-  const landed: [string, string][] = [];
-  for (const id of idsOf(entry)) {
-    const element = findById(blocks, id);
-    if (!element) continue;
-    if (waits(nodeOf(element))) return null;
-    landed.push([id, notesFingerprint(element)]);
+): Record<string, string> {
+  const copy = new Y.Doc();
+  try {
+    if (blocks.doc) Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
+    const accepted = copy.getXmlFragment(MIND_CONTENT_FIELD);
+    const own = new Set(requests);
+    resolveProposals(accepted, (proposal) => own.has(proposal.request), "accept");
+    const written: [string, string][] = [];
+    for (const id of ids) {
+      const element = findById(accepted, id);
+      if (element) written.push([id, notesFingerprint(element)]);
+    }
+    return Object.fromEntries(written);
+  } finally {
+    copy.destroy();
   }
-  return Object.fromEntries(landed);
 }
 
 /**
@@ -112,7 +126,7 @@ export function earlierNotes(
   for (const entry of stored?.ownAiTemplates ?? []) {
     if (entry.state !== "applied") continue;
     for (const id of idsOf(entry)) {
-      // Recorded before #4319 (undefined), or still landing (null).
+      // Recorded before #4319: no fingerprints.
       const landed = entry.written?.[id];
       checks.set(
         id,

@@ -3,8 +3,13 @@ import { vi } from "vitest";
 import * as Y from "yjs";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import { createElement } from "../../src/core/answers/blocks";
-import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, type NoteTurnEvent } from "../../src/core/api";
-import { decideProposals } from "../../src/shared/proposals";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  MIND_CONTENT_FIELD,
+  type NoteTurnEvent,
+  PROPOSAL_ATTRIBUTE,
+} from "../../src/core/api";
+import { decideProposals, readProposalAttribute } from "../../src/shared/proposals";
 import { connectLegacyAgent } from "./agents";
 import { startLiveAgentMeeting } from "./liveAgentMeeting";
 import { until } from "./transcription";
@@ -124,5 +129,46 @@ export function typeLine(core: MeetingCore, mindId: string, text: string): Promi
 export function rejectWaiting(core: MeetingCore, mindId: string): Promise<void> {
   return editNote(core, mindId, (blocks) => {
     decideProposals(blocks, () => true, "reject");
+  });
+}
+
+/** The User presses Accept on the changes waiting in the Note, only the one that reads `reading` when given. */
+export function acceptWaiting(core: MeetingCore, mindId: string, reading?: string): Promise<void> {
+  return editNote(core, mindId, (blocks) => {
+    const card = reading
+      ? blocks
+          .toArray()
+          .find((each) => each instanceof Y.XmlElement && each.toString().includes(reading))
+      : undefined;
+    const id =
+      card instanceof Y.XmlElement
+        ? readProposalAttribute(card.getAttribute(PROPOSAL_ATTRIBUTE))?.id
+        : undefined;
+    if (reading && !id) throw new Error(`No change waiting reads “${reading}”.`);
+    decideProposals(blocks, (proposal) => !id || proposal.id === id, "accept");
+  });
+}
+
+/** The User types `words` at the end of the first Block that reads `reading`. */
+export function typeInto(
+  core: MeetingCore,
+  mindId: string,
+  reading: string,
+  words: string,
+): Promise<void> {
+  return editNote(core, mindId, (blocks) => {
+    const find = (parent: Y.XmlFragment | Y.XmlElement): Y.XmlText | null => {
+      for (const child of parent.toArray()) {
+        if (child instanceof Y.XmlText && child.toString().includes(reading)) return child;
+        if (child instanceof Y.XmlElement) {
+          const found = find(child);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    const text = find(blocks);
+    if (!text) throw new Error(`No Block reads “${reading}”.`);
+    text.insert(text.length, words);
   });
 }

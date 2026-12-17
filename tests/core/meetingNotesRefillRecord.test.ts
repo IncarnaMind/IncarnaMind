@@ -1,0 +1,212 @@
+/**
+ * What writing a meeting's notes again takes for the earlier notes (#4319): what the earlier press
+ * of Write notes wrote as it landed. A Check's marks on it don't make it the User's, and what the
+ * User types into it, before or after accepting it, does; a Block rewritten in place by a press that
+ * also added Blocks counts as that press's.
+ */
+import { beforeAll, describe, expect, test, vi } from "vitest";
+import type { OwnAiCheckEnd } from "../../src/core/api";
+import { buildAgentShim } from "../helpers/agents";
+import {
+  type Agent,
+  acceptWaiting,
+  type MeetingCore,
+  noteXml,
+  ownAi,
+  stoppedOwnAiMeeting,
+  turnsOf,
+  typeInto,
+} from "../helpers/meetingOwnAi";
+
+type Note = { markdown: string; version: string };
+type Write = (propose: (changes: unknown[]) => Promise<void>, note: Note) => Promise<void>;
+
+const WRITE_NOTES = { kind: "meeting-notes", templateId: null } as const;
+
+const nameOf = (note: Note, words: string) => {
+  const line = note.markdown.split("\n").find((each) => each.includes(words));
+  const name = line?.match(/¶\d+/)?.[0];
+  if (!name) throw new Error(`No paragraph reads “${words}”:\n${note.markdown}`);
+  return name;
+};
+
+/** Writing again as a careful AI does: the paragraphs read_mind leaves unmarked, replaced. */
+const writeAgain: Write = async (propose, note) => {
+  const earlier = note.markdown
+    .split("\n")
+    .map((line) => /^¶(\d+)\s+(.*)$/.exec(line.trim()))
+    .filter((m): m is RegExpExecArray => m !== null && !(m[2] ?? "").startsWith("("))
+    .map((m) => `¶${m[1]}`);
+  const [first, ...rest] = earlier;
+  if (!first) throw new Error(`No earlier notes:\n${note.markdown}`);
+  await propose([
+    { paragraph: first, text: "## New notes\n\n- The launch is on Friday." },
+    ...rest.map((paragraph) => ({ paragraph, remove: true })),
+  ]);
+};
+
+/** The User's own AI: each press writes as `next` says; a Check marks the budget line Not found. */
+function scriptedAi() {
+  const state: { next: Write[] } = { next: [] };
+  const runner = ownAi(async (agent: Agent, request) => {
+    const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+    if (request.tools?.includes("report_check")) {
+      const given = (await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }))
+        .structuredContent as { task: string; sentences: { n: number; text: string }[] };
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId,
+          task: given.task,
+          results: given.sentences.map((each) => ({
+            n: each.n,
+            verdict: each.text.includes("budget") ? "not found" : "nothing to check",
+          })),
+        },
+      });
+      return { kind: "finished", reply: "" } as const;
+    }
+    const write = state.next.shift();
+    if (!write) throw new Error("No press expected.");
+    const read = await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } });
+    const note = read.structuredContent as Note;
+    await write(async (changes) => {
+      const wrote = await agent.callTool({
+        name: "propose_changes",
+        arguments: { mindId, version: note.version, changes },
+      });
+      expect(wrote.isError ?? false, wrote.content?.[0]?.text).toBe(false);
+    }, note);
+    return { kind: "finished", reply: "Done." } as const;
+  });
+  return Object.assign(state, { runner });
+}
+
+/** A press of Write notes; what it wrote applied at once unless it `waits` for Accept. */
+async function press(core: MeetingCore, mindId: string, waits = false) {
+  const watch = turnsOf(core);
+  const started = await core.askInNote({ mindId, words: "Write the notes", purpose: WRITE_NOTES });
+  if (started.kind !== "started") throw new Error(`Not started: ${started.kind}`);
+  const end = await watch.ended(started.turnId);
+  expect(end.state).toBe("landed");
+  const requests = [...new Set(end.applied.map((each) => each.request))];
+  if (!waits) await core.applyAskedChanges({ answerId: end.turnId, mindId, requests });
+}
+
+describe("what writing the notes again replaces (#4319)", { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  async function meeting(ai: ReturnType<typeof scriptedAi>) {
+    const started = await stoppedOwnAiMeeting(ai.runner.adapter, ["The launch is on Friday."]);
+    return { core: started.core, mindId: started.meeting.mindId };
+  }
+
+  test("notes a Check marked in part are replaced", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      ai.next.push((propose) =>
+        propose([
+          {
+            paragraph: "¶end+",
+            text: "## Earlier notes\n\nThe budget holds. The venue is booked.",
+          },
+        ]),
+      );
+      await press(core, mindId);
+      const ends: OwnAiCheckEnd[] = [];
+      core.on("agents.ownCheck", (each) => ends.push(each));
+      expect(await core.checkWithOwnAi(mindId)).toMatchObject({ kind: "started" });
+      await vi.waitFor(() => expect(ends).toHaveLength(1));
+      expect(ends[0]).toMatchObject({ outcome: "landed" });
+
+      ai.next.push(writeAgain);
+      await press(core, mindId);
+      const after = await noteXml(core, mindId);
+      expect(after).toContain("New notes");
+      expect(after).not.toContain("Earlier notes");
+      expect(after).not.toContain("venue is booked");
+    } finally {
+      core.close();
+    }
+  });
+
+  test("words typed into notes still waiting for Accept stay when the notes are written again", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      ai.next.push((propose) =>
+        propose([{ paragraph: "¶end+", text: "## Earlier notes\n\n- Launch moved to Friday." }]),
+      );
+      await press(core, mindId, true);
+      await typeInto(core, mindId, "Earlier notes", " and mine");
+      await acceptWaiting(core, mindId);
+
+      ai.next.push(writeAgain);
+      await press(core, mindId);
+      const after = await noteXml(core, mindId);
+      expect(after).toContain("New notes");
+      expect(after).toContain("Earlier notes and mine");
+      expect(after).not.toContain("Launch moved to Friday");
+    } finally {
+      core.close();
+    }
+  });
+
+  test("a paragraph edited between accepting two of the notes' changes stays", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      ai.next.push((propose) =>
+        propose([
+          { paragraph: "¶end+", text: "First point of the notes." },
+          { paragraph: "¶end+", text: "Second point of the notes." },
+        ]),
+      );
+      await press(core, mindId, true);
+      await acceptWaiting(core, mindId, "First point");
+      await typeInto(core, mindId, "First point", " Mine too.");
+      await acceptWaiting(core, mindId);
+
+      ai.next.push(writeAgain);
+      await press(core, mindId);
+      const after = await noteXml(core, mindId);
+      expect(after).toContain("New notes");
+      expect(after).toContain("First point of the notes. Mine too.");
+      expect(after).not.toContain("Second point");
+    } finally {
+      core.close();
+    }
+  });
+
+  test("a paragraph rewritten in place by a press that also added one is replaced next time", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      ai.next.push((propose) =>
+        propose([{ paragraph: "¶end+", text: "## Earlier notes\n\nOld line of the notes." }]),
+      );
+      await press(core, mindId);
+      ai.next.push((propose, note) =>
+        propose([
+          { paragraph: nameOf(note, "Old line"), text: "Rewritten line of the notes." },
+          { paragraph: "¶end+", text: "Added line of the notes." },
+        ]),
+      );
+      await press(core, mindId);
+      expect(await noteXml(core, mindId)).toContain("Rewritten line");
+
+      ai.next.push(writeAgain);
+      await press(core, mindId);
+      const after = await noteXml(core, mindId);
+      expect(after).toContain("New notes");
+      expect(after).not.toContain("Rewritten line");
+      expect(after).not.toContain("Added line");
+      expect(after).not.toContain("Earlier notes");
+    } finally {
+      core.close();
+    }
+  });
+});
