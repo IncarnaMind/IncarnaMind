@@ -22,6 +22,7 @@ import {
   EDIT_TOOL_NAMES,
   geminiCliMcpMetaOf,
   isQuestionAcpCall,
+  LIST_TOOL_NAMES,
   mcpToolFromName,
   QUESTION_TOOL_NAMES,
   READ_TOOL_NAMES,
@@ -178,9 +179,15 @@ const searchActionOf = (
   input: Record<string, unknown>,
   title: string,
   places: Places,
+  kind: "find" | "list" = "find",
 ): NoteAction | null =>
-  placeSearchActionOf(path, text(input.pattern) || text(input.query), places) ??
-  (title === "" ? null : { kind: "read", value: title, inFolder: true });
+  placeSearchActionOf(
+    path,
+    kind === "list" ? "" : text(input.pattern) || text(input.query),
+    places,
+    undefined,
+    kind,
+  ) ?? (title === "" ? null : { kind, value: title, inFolder: true });
 
 const mcpCardOf = (
   mcp: { server: string; tool: string },
@@ -352,11 +359,14 @@ export function actionOfAcpTool(
   }
 
   if (forCard && filePath !== "") {
+    if (LIST_TOOL_NAMES.has(name)) {
+      return searchActionOf(filePath, input, title, places, "list");
+    }
     if (READ_TOOL_NAMES.has(name) || kind === "read") {
       return { kind: "read", ...placeOf(filePath, places) };
     }
     if (SEARCH_TOOL_NAMES.has(name) || kind === "search") {
-      return searchActionOf(filePath, input, title, places);
+      return searchActionOf(filePath, input, title, places, "find");
     }
     return fileToolAction(name, toolCall, places, steering);
   }
@@ -386,12 +396,16 @@ export function actionOfAcpTool(
     return query === "" ? null : { kind: "search", value: query };
   }
 
+  if (LIST_TOOL_NAMES.has(name)) {
+    return filePath === "" ? null : searchActionOf(filePath, input, title, places, "list");
+  }
+
   if (READ_TOOL_NAMES.has(name) || kind === "read") {
     return filePath === "" ? null : { kind: "read", ...placeOf(filePath, places) };
   }
 
   if (SEARCH_TOOL_NAMES.has(name) || kind === "search") {
-    return searchActionOf(filePath, input, title, places);
+    return searchActionOf(filePath, input, title, places, "find");
   }
 
   if (SKILL_TOOL_NAMES.has(name)) {

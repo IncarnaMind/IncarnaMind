@@ -223,6 +223,8 @@ export function createCoreConversationFilesHooks(deps: {
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,
+    lookupPlace: (conversationId, rawPath, options) =>
+      sync?.lookupPlace(conversationId, rawPath, options) ?? null,
     fileOf: (conversationId, documentId) => sync?.fileOf(conversationId, documentId) ?? null,
     forgetPlan: (conversationId) => sync?.forgetPlan(conversationId),
     scopeKey,

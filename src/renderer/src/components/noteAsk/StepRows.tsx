@@ -50,13 +50,18 @@ function stepStatus(step: NoteStep, going: boolean): StepStatus | undefined {
 }
 
 function stepIconKind(step: NoteStep): StepIconKind {
+  if (step.kind === "libraryIndex") return "list";
   if (step.kind === "own") {
     if (step.action.kind === "change" || step.action.kind === "write") return "changed";
-    if (step.action.kind === "read" || step.action.kind === "search") return "read";
+    if (step.action.kind === "find" || step.action.kind === "search") return "search";
+    if (step.action.kind === "list") return "list";
+    if (step.action.kind === "read") return "read";
     if (step.action.kind === "web") return "file";
     return "command";
   }
   if (step.kind === "call") {
+    if (step.tool === "search") return "search";
+    if (step.tool === "list_sorting" || step.tool === "list_minds") return "list";
     if (CHANGED_TOOLS.has(step.tool)) return "changed";
     if (FILE_OR_PAGE_TOOLS.has(step.tool)) return "file";
     if (COMMAND_TOOLS.has(step.tool)) return "command";
@@ -306,6 +311,7 @@ export function StepLine({
         }
         duration={duration}
         state={state}
+        command={step.action.library ? (step.action.command ?? step.action.value) : undefined}
         output={moreThanRow(step)}
       />
     );

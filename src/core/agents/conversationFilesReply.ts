@@ -1,6 +1,7 @@
 import type { Logger } from "../adapters";
 import type { Citation, NoteCitation, NoteTurnReading, SearchScope } from "../api";
 import type { AgentNoteFolderParts } from "./access";
+import type { ConversationPlaceLookup } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import {
   type ConversationFilesPromptOptions,
@@ -49,6 +50,11 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     rawPath: string,
     options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
   ): ConversationFileLookup | null;
+  lookupPlace?(
+    conversationId: string,
+    rawPath: string,
+    options?: { readonly allowRelative?: boolean },
+  ): ConversationPlaceLookup | null;
   scopeKey(pairingId: string, mindId: string, scope?: SearchScope, allDocuments?: boolean): string;
   /** Where a Document's current version is laid out for the conversation, once prepared. */
   fileOf?(conversationId: string, documentId: string): string | null;
