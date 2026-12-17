@@ -492,6 +492,148 @@ describe("live recording Meeting Transcript on the conversation-files path (#439
     }
   });
 
+  // protects=during the call, a Check, a question answered with a worked figure and a change written with a quote each confirm a { file, quote } of a line confirmed after the Transcript's last index, while a line the recording doesn't hold stays unconfirmed (#4392); fails_when=report_check resolves a recording Meeting's file quote without indexing its Transcript again first, or confirms it against the Transcript as laid out instead of as indexed now
+  it("confirms a file quote of a line confirmed after the last index during the call", async () => {
+    const lines = [
+      "We start with the rollout schedule.",
+      "Our updated price is 62 dollars per seat.",
+      "And we can waive onboarding fees if signed this week.",
+    ];
+    const rel = "library/Meetings/Transcript · Pricing call.txt";
+    const priceLine = "[0:02 Them] Our updated price is 62 dollars per seat.";
+    const shapes = [
+      {
+        words: "Check the Note.",
+        sentence: "The updated price is 62 dollars per seat.",
+        result: (n: number) => ({
+          n,
+          verdict: "supported",
+          cites: [{ file: rel, quote: priceLine }],
+        }),
+      },
+      {
+        words: "What would two seats cost at the new price?",
+        sentence: "Two seats cost 124 dollars at the new price.",
+        result: (n: number) => ({
+          n,
+          verdict: "supported",
+          working: {
+            inputs: [{ name: "price", value: 62, cite: { file: rel, quote: priceLine } }],
+            expression: "price * 2",
+            figure: "124 dollars",
+          },
+        }),
+      },
+      {
+        words: "Fix the price in the Note.",
+        sentence: "The updated price is 50 dollars per seat.",
+        result: (n: number) => ({
+          n,
+          verdict: "contradicted",
+          cites: [{ file: rel, quote: priceLine }],
+          explanation: "They said 62 dollars per seat.",
+          change: { replace: "50 dollars", with: "62 dollars" },
+        }),
+      },
+      {
+        words: "Check the Note.",
+        sentence: "They can waive onboarding fees if signed this week.",
+        result: (n: number) => ({
+          n,
+          verdict: "supported",
+          cites: [
+            {
+              file: rel,
+              quote: "[0:04 Them] And we can waive onboarding fees if signed this week.",
+            },
+          ],
+        }),
+      },
+    ];
+    const reported: { marked: number; unconfirmed: number[] }[] = [];
+    for (const shape of shapes) {
+      let mindId = "";
+      let laidOut = "";
+      const env = await setupMeetingHarness({
+        conversationFiles: true,
+        lines,
+        async onRun(request, _dir, captureDefault) {
+          const cap = await captureDefault();
+          laidOut = cap.contents["Meetings/Transcript · Pricing call.txt"] ?? "";
+          const agent = await connectLegacyAgent(request.server);
+          try {
+            const drawn = (await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId },
+            })) as {
+              structuredContent?: { task: string; sentences: { n: number; text: string }[] };
+            };
+            const task = drawn.structuredContent;
+            const target = task?.sentences[0];
+            if (!task || !target) throw new Error(`No sentences: ${JSON.stringify(drawn)}`);
+            const raw = (await agent.callTool({
+              name: "report_check",
+              arguments: { mindId, task: task.task, results: [shape.result(target.n)] },
+            })) as {
+              isError?: boolean;
+              content?: { text?: string }[];
+              structuredContent?: { marked: number; unconfirmed: number[] };
+            };
+            expect(raw.isError ?? false, raw.content?.[0]?.text).toBe(false);
+            const counts = raw.structuredContent;
+            if (counts) {
+              reported.push({
+                marked: counts.marked,
+                unconfirmed: counts.unconfirmed.map((n) => (n === target.n ? 1 : n)),
+              });
+            }
+          } finally {
+            await agent.close();
+          }
+          return { kind: "finished", reply: "Done." };
+        },
+      });
+      try {
+        const meeting = await env.core.createMeeting({ folderId: null });
+        mindId = meeting.mindId;
+        await env.core.renameMind(meeting.mindId, "Pricing call");
+        await env.core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+        await until(env.core, meeting.id, (t) => t.cloud === "soniox");
+        await env.core.setMeetingMicrophone({ meetingId: meeting.id, paused: true });
+        env.pushSystem(2_500);
+        const first = await until(
+          env.core,
+          meeting.id,
+          (t) => t.lines >= 1 && t.documentId !== null,
+        );
+        if (!first.documentId) throw new Error("Missing transcript documentId");
+        await transcriptRead(env.core, env.dataDir, meeting.id, first.documentId);
+        env.pushSystem(3_000);
+        await until(env.core, meeting.id, (t) => t.lines >= 2 && t.partials.length > 0);
+
+        const client = await connectToMind(env.core, meeting.mindId);
+        writeMind(client, [note(shape.sentence)]);
+        await client.settled();
+        const { pairing } = await env.core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [ALL_SHARED_ID],
+        });
+        await env.ask(meeting.mindId, pairing.id, shape.words);
+        expect(laidOut).toContain(priceLine);
+        expect(laidOut).not.toContain("And we can waive");
+      } finally {
+        await env.core.close();
+      }
+    }
+    expect(reported).toEqual([
+      { marked: 1, unconfirmed: [] },
+      { marked: 1, unconfirmed: [] },
+      { marked: 1, unconfirmed: [] },
+      { marked: 1, unconfirmed: [1] },
+    ]);
+  });
+
   // protects=a follow-up request sent while another request is running refreshes the live Transcript file and INDEX.txt before delivery (#4392); fails_when=sentFilesHooks.beforeSend skips refreshing the live Transcript or serves stale lines to the steered request
   it("refreshes the live Transcript when a follow-up request is sent while another request runs", async () => {
     const lines = ["Opening agenda covers hiring.", "They quoted eighty-five dollars per seat."];

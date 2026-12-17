@@ -10,7 +10,11 @@ import {
   shortFolderHash,
   utf8BytesOf,
 } from "./conversationFilesFormat";
-import type { LiveMeetingTranscript, MeetingTranscriptMeta } from "./conversationFilesMeeting";
+import {
+  type LiveMeetingTranscript,
+  liveTranscriptEntry,
+  type MeetingTranscriptMeta,
+} from "./conversationFilesMeeting";
 
 export const NAME_COLLATOR = new Intl.Collator("en");
 
@@ -266,32 +270,10 @@ export async function collectSyncDocuments<
     const folderId = input.folderMap?.get(doc.id) ?? doc.folderId;
     const live = input.liveByDocId?.get(doc.id);
     const meeting = live?.meeting ?? doc.meeting;
-    if (live?.live && !live.live.hasWords) {
-      unreadyDocuments.push({
-        id: doc.id,
-        name: doc.name,
-        kind: doc.kind,
-        folderId,
-        ...(meeting && { meeting }),
-        live: live.live,
-        reason: "reading",
-      });
-      continue;
-    }
-    if (live && live.text !== "") {
-      documents.push({
-        id: doc.id,
-        name: doc.name,
-        kind: doc.kind,
-        folderId,
-        ...(meeting && { meeting }),
-        ...(live.live && { live: live.live }),
-        contentHash: doc.contentHash,
-        contentKey: live.contentKey,
-        size: 0,
-      });
-      continue;
-    }
+    const liveEntry = live ? liveTranscriptEntry({ ...doc, folderId }, live) : null;
+    if (liveEntry?.kind === "unready") unreadyDocuments.push(liveEntry.meta);
+    if (liveEntry?.kind === "ready") documents.push(liveEntry.meta);
+    if (liveEntry) continue;
     const reason = unreadyReasonOf(doc);
     if (reason !== null) {
       unreadyDocuments.push({

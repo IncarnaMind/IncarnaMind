@@ -2,8 +2,9 @@ import { clockTime } from "../../shared/clock";
 import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
 import { withCueMarks } from "../answers/cueMarks";
-import type { Meeting, Mind, TranscriptSpeakers } from "../api";
+import type { DocumentKind, Meeting, Mind, TranscriptSpeakers } from "../api";
 import { type Cue, transcriptUnits } from "../documents/formats/vtt";
+import type { ConversationFileDocMeta, ConversationFileUnreadyMeta } from "./conversationFilesPlan";
 
 /** Subfolder under `library/` holding Transcripts of unfiled Meetings (#4392). */
 export const CONVERSATION_MEETINGS_DIR = "Meetings";
@@ -237,4 +238,46 @@ export function snapshotLiveMeetingTranscripts(deps: {
     });
   }
   return out;
+}
+
+/**
+ * How a live Meeting's Transcript is laid out from its confirmed lines: not ready while it has no
+ * words, else a file of those lines; null when it is laid out as its Document is (#4392).
+ */
+export function liveTranscriptEntry(
+  doc: {
+    readonly id: string;
+    readonly name: string;
+    readonly kind: DocumentKind;
+    readonly folderId: string | null;
+    readonly meeting?: MeetingTranscriptMeta;
+    readonly contentHash: string;
+  },
+  live: LiveMeetingTranscript,
+):
+  | { readonly kind: "unready"; readonly meta: ConversationFileUnreadyMeta }
+  | { readonly kind: "ready"; readonly meta: ConversationFileDocMeta }
+  | null {
+  const meeting = live.meeting ?? doc.meeting;
+  const base = {
+    id: doc.id,
+    name: doc.name,
+    kind: doc.kind,
+    folderId: doc.folderId,
+    ...(meeting && { meeting }),
+  };
+  if (live.live && !live.live.hasWords) {
+    return { kind: "unready", meta: { ...base, live: live.live, reason: "reading" } };
+  }
+  if (live.text === "") return null;
+  return {
+    kind: "ready",
+    meta: {
+      ...base,
+      ...(live.live && { live: live.live }),
+      contentHash: doc.contentHash,
+      contentKey: live.contentKey,
+      size: 0,
+    },
+  };
 }
