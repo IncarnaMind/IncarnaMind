@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import type { FilesBridge } from "../src/shared/bridge";
 import { translate } from "../src/shared/i18n";
 import {
   createDataFolder,
@@ -63,18 +64,47 @@ async function newWindow(app: ElectronApplication, window: Page): Promise<Page> 
 }
 
 async function still(window: Page, name: string): Promise<void> {
+  await window.mouse.move(800, 300);
   await motionSettled(window);
   await window.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
-test("a downloaded update shows in every window with no dialog, ✕ hides that version for good, a newer one shows again", async () => {
-  const first = await launch({ version: "9.9.0", installable: true });
+/** The action sits on the line's last row, so "· Download" is never a row of its own. */
+async function actionKeepsToLine(window: Page): Promise<void> {
+  const gap = await card(window).evaluate((section) => {
+    const rows = section.querySelector("p > span[id]")?.getClientRects();
+    const action = section.querySelector("[data-testid=update-action]")?.getBoundingClientRect();
+    const last = rows?.[rows.length - 1];
+    return last && action
+      ? Math.abs(last.top + last.height / 2 - (action.top + action.height / 2))
+      : null;
+  });
+  expect(gap).not.toBeNull();
+  expect(gap).toBeLessThan(4);
+}
+
+/** What the main process offers this window, once it has offered something: the check has run. */
+const offered = (window: Page) =>
+  window.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const files = (globalThis as unknown as { incarnamindFiles: FilesBridge }).incarnamindFiles;
+        const stop = files.onUpdateOffer((offer) => {
+          if (!offer) return;
+          resolve(offer);
+          queueMicrotask(() => stop());
+        });
+      }),
+  );
+
+// A version that can't install itself, so that quitting leaves no install for the next start.
+test("a new version shows in every window with no dialog, ✕ hides that version for good, a newer one shows again", async () => {
+  const first = await launch({ version: "9.9.0", installable: false });
   try {
     const { app, window } = first;
-    await expect(card(window)).toHaveText("IncarnaMind 9.9.0 is ready · Restart");
-    await expect(card(window)).toHaveAttribute("data-kind", "ready");
+    await expect(card(window)).toHaveText("IncarnaMind 9.9.0 is out\u00A0·\u00A0Download");
     const other = await newWindow(app, window);
-    await expect(card(other)).toContainText("IncarnaMind 9.9.0 is ready");
+    await expect(card(other)).toHaveText("IncarnaMind 9.9.0 is out\u00A0·\u00A0Download");
 
     await pointAndClick(other, card(other).getByTestId("update-hide"));
     await expect(card(other)).toHaveCount(0);
@@ -83,17 +113,17 @@ test("a downloaded update shows in every window with no dialog, ✕ hides that v
     await first.app.close();
   }
 
-  const again = await launchApp(dataDir, { update: { version: "9.9.0", installable: true } });
+  const again = await launchApp(dataDir, { update: { version: "9.9.0", installable: false } });
   try {
-    await expect(again.window.getByTestId("sidebar")).toBeVisible();
+    expect(await offered(again.window)).toEqual({ kind: "download", version: "9.9.0" });
     await expect(card(again.window)).toHaveCount(0);
   } finally {
     await again.app.close();
   }
 
-  const newer = await launchApp(dataDir, { update: { version: "9.10.0", installable: true } });
+  const newer = await launchApp(dataDir, { update: { version: "9.10.0", installable: false } });
   try {
-    await expect(card(newer.window)).toContainText("IncarnaMind 9.10.0 is ready");
+    await expect(card(newer.window)).toContainText("IncarnaMind 9.10.0 is out");
   } finally {
     await newer.app.close();
   }
@@ -139,9 +169,11 @@ test("a copy that can't install itself offers the new version's page", async () 
       .toEqual(["https://github.com/IncarnaMind/IncarnaMind/releases/tag/v9.9.0"]);
     await expect(card(window)).toBeVisible();
     await setSidebarWidth(window, 165);
+    await actionKeepsToLine(window);
     await still(window, "update-card-out-en-light-narrowest");
     await setLanguage(window, "zh-CN");
     await expect(card(window)).toHaveText("IncarnaMind 9.9.0 已发布\u00A0·\u00A0下载");
+    await actionKeepsToLine(window);
     await still(window, "update-card-out-zh-CN-light-narrowest");
   } finally {
     await app.close();
@@ -168,6 +200,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const box = await card(window).boundingBox();
         const sidebar = await window.getByTestId("sidebar").boundingBox();
         expect(box && sidebar && box.x + box.width <= sidebar.x + sidebar.width).toBe(true);
+        await actionKeepsToLine(window);
         await still(window, `update-card-${language}-${appearance}-narrowest`);
       }
     } finally {
