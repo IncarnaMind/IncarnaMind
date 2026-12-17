@@ -34,7 +34,7 @@ async function quitTimed(app: ElectronApplication): Promise<number> {
   await app.evaluate(({ Menu }) => {
     const item = Menu.getApplicationMenu()?.getMenuItemById("app.quit");
     if (!item) throw new Error("The menu has no Quit.");
-    item.click();
+    item.click({ triggeredByAccelerator: false });
   });
   await closed;
   return performance.now() - started;
