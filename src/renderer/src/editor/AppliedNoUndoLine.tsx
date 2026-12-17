@@ -29,7 +29,7 @@ export function AppliedNoUndoLine({
   const said = t("proposal.applied.fromBefore", { list: LIST });
   const [before = "", after = ""] = said.split(LIST);
   return (
-    <span data-testid="applied-card-no-undo" className="change-card-no-undo">
+    <p data-testid="applied-card-no-undo" className="change-card-no-undo">
       {cantUndo}
       {openList && (
         <>
@@ -50,6 +50,6 @@ export function AppliedNoUndoLine({
           {after}
         </>
       )}
-    </span>
+    </p>
   );
 }

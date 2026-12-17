@@ -103,8 +103,8 @@ export function AppliedChangeCardView({
       <p data-testid="applied-card-summary" className="change-card-summary" title={summary}>
         {summary}
       </p>
+      {!canUndo && <AppliedNoUndoLine mindId={mindId} record={record} />}
       <div className="change-card-actions">
-        {!canUndo && <AppliedNoUndoLine mindId={mindId} record={record} />}
         <span className="change-bar-actions">
           {canUndo && (
             <button
