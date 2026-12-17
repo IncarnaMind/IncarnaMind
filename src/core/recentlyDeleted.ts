@@ -384,7 +384,8 @@ export function createRecentlyDeleted(options: {
               `SELECT id, ${NAMES[kind]} AS name, deleted_at,
                  COALESCE(folder_id, ${wasIn(kind, TABLES[kind])}) AS group_id
                FROM ${TABLES[kind]}
-               WHERE deleted_at >= ? AND purged_at IS NULL`,
+               WHERE deleted_at >= ? AND purged_at IS NULL
+                 ${kind === "mind" ? "AND discarded_at IS NULL" : ""}`,
               [since],
             )
             .map((row) => item(kind, row)),

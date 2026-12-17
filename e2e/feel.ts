@@ -38,10 +38,7 @@ type Known = { flow: string; step: string; issue: number; sometimes?: true } & (
 /** Slow steps fail only on CI, whose ceilings they were set for: a busy laptop varies too much. */
 const TIMES_FAIL = process.env.CI !== undefined;
 
-export const KNOWN: readonly Known[] = [
-  { flow: "library-2000", step: "show all 2,000", kind: "input", max: 2900, issue: 1313 },
-  { flow: "library-2000", step: "show all 2,000", kind: "long-task", max: 2500, issue: 1313 },
-];
+export const KNOWN: readonly Known[] = [];
 
 interface Shift {
   value: number;

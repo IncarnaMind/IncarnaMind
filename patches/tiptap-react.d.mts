@@ -1,0 +1,10 @@
+export const VERSION: string;
+export const LIBRARY_PLACEHOLDER: string;
+export const PATCHED_PLACEHOLDER: string;
+export const LIBRARY_INIT: string;
+export const PATCHED_INIT: string;
+export const LIBRARY_REGISTER: string;
+export const PATCHED_REGISTER: string;
+export const LIBRARY_DESTROY: string;
+export const PATCHED_DESTROY: string;
+export function patchBuild(text: string): { status: "already" | "patched"; text: string };

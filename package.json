@@ -23,7 +23,7 @@
     "semver@~7.7.3": "$semver"
   },
   "scripts": {
-    "postinstall": "node patches/y-tiptap.mjs",
+    "postinstall": "node patches/y-tiptap.mjs && node patches/tiptap-react.mjs",
     "predev": "node -e \"require('electron')\"",
     "dev": "electron-vite dev",
     "build": "electron-vite build",

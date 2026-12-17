@@ -13,6 +13,7 @@ import type { Anchor, TextUnit, UnitTable } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
 import type { DocumentKind, UnreadParts } from "../api";
 import { isRecord } from "../errors";
+import { continuedTables } from "./continuedTables";
 import { strictTextEncoding } from "./decode";
 import { ExtractionError, readUnits } from "./formats";
 import { extractCsv } from "./formats/csv";
@@ -37,7 +38,6 @@ import { invisibleText, isScanned, MIN_PICTURE_SHARE, pictureShare } from "./sca
 import { ReadingUnavailable, readScannedPages } from "./scan/readScanned";
 import { shiftedDigits } from "./tableCells";
 import {
-  continuedTables,
   findTables,
   type PageTables,
   pageTables,
