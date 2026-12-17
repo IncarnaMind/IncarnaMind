@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { Embedder, Transcriber } from "../../src/core";
 import { BUILT_IN_EMBEDDING_MODEL, createEmbeddingModel } from "../../src/core/embedding";
-import { createTranscriptionModel, QWEN3_ASR_0_6B } from "../../src/core/transcription/model";
+import {
+  createTranscriptionModel,
+  QWEN3_ASR_0_6B,
+  SILERO_VAD,
+  STREAMING_ZIPFORMER_ZH_EN,
+} from "../../src/core/transcription/model";
 import { createTempDataFolder } from "../helpers/core";
 import { startModelServer } from "../helpers/embedding";
 import { recordingLog } from "../helpers/log";
@@ -206,4 +211,37 @@ describe.each(["embedding", "speech"] as const)("%s downloads", (kind) => {
     expect(model.status().state).toBe("ready");
     model.close();
   });
+});
+
+test("a speech model already saved with voice detection and live files needs no download", async () => {
+  const dataDir = await createTempDataFolder();
+  const modelServer = await startModelServer({ "decoder.onnx": 1000 });
+  const vadServer = await startModelServer({ "vad.onnx": 100 });
+  const liveServer = await startModelServer({ "encoder.onnx": 300 });
+  for (const [folder, server] of [
+    [QWEN3_ASR_0_6B.folder, modelServer],
+    [SILERO_VAD.folder, vadServer],
+    [STREAMING_ZIPFORMER_ZH_EN.folder, liveServer],
+  ] as const) {
+    const directory = join(dataDir, "models", folder);
+    await mkdir(directory, { recursive: true });
+    for (const [name, content] of server.contents) await writeFile(join(directory, name), content);
+    await writeFile(
+      join(directory, "verified.json"),
+      JSON.stringify({ files: server.source.files }),
+    );
+  }
+  const model = createTranscriptionModel({
+    dataDir,
+    transcriber,
+    source: { model: modelServer.source, vad: vadServer.source, live: liveServer.source },
+    speed: () => ({}),
+    emitStatus() {},
+    log: recordingLog().log,
+  });
+  expect(model.status()).toMatchObject({ state: "ready", downloadedBytes: 1400, totalBytes: 1400 });
+  model.ensure();
+  expect(await model.load()).toBe(true);
+  expect([modelServer.requests, vadServer.requests, liveServer.requests]).toEqual([[], [], []]);
+  model.close();
 });
