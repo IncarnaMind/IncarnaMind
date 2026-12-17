@@ -324,7 +324,7 @@ async function selectFifty(window: Page, from: number): Promise<string[]> {
 
 async function fifties(window: Page, folders: readonly string[]) {
   for (let turn = 0; turn < FIFTY_TIMES; turn++) {
-    const keys = await selectFifty(window, 40 + turn * 60);
+    const keys = await selectFifty(window, turn * 3);
     const folder = folders[(turn + 1) % folders.length] as string;
     await window.getByTestId("all-selection-move").click();
     const picker = window.getByTestId("move-to-picker");
@@ -340,7 +340,7 @@ async function fifties(window: Page, folders: readonly string[]) {
         }
       },
     );
-    await selectFifty(window, 40 + turn * 60);
+    await selectFifty(window, turn * 3);
     await timed(
       window,
       "fifty delete",
