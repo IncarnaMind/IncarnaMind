@@ -54,6 +54,7 @@ export function lookupsOf(
       name: doc.name,
       contentHash: doc.contentHash,
       fullRelPath: doc.fullRelPath,
+      ...(doc.incomplete && { incomplete: true }),
     });
   }
   for (const note of noteEntries) {

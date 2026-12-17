@@ -88,19 +88,19 @@ describe("background Check first draw, early checking marks, and immediate progr
       const worker2Drew = gate();
       const allDrew = gate();
       let runSeq = 0;
-      let drewCount = 0;
+      const drawn = new Set<number>();
       const draw0ByRun: { seq: number; count: number }[] = [];
 
       const run = runner(async (agent, request) => {
         const seq = ++runSeq;
-        // Force worker 2 to beat worker 1 to check_mind_yourself (the Claude Code parallel race).
-        if (seq === 1) await worker2Drew.shut;
+        // Force worker 2 to beat every sibling to check_mind_yourself (the Claude Code parallel race).
+        if (seq !== 2) await worker2Drew.shut;
         const mindId = mindIdOf(request);
         const first = await called(agent, "check_mind_yourself", { mindId });
         draw0ByRun.push({ seq, count: first.given.sentences?.length ?? 0 });
         if (seq === 2) worker2Drew.open();
-        drewCount += 1;
-        if (drewCount >= 2) allDrew.open();
+        drawn.add(seq);
+        if (drawn.has(1) && drawn.has(2)) allDrew.open();
         await allDrew.shut;
 
         let given = first.given;

@@ -127,7 +127,7 @@ export function createConversationFilesReachWatch(deps: {
     } else {
       const items = syncItemsOf(next, (entry) =>
         entry.kind === "document"
-          ? sync.readDocumentText(entry.documentId)
+          ? sync.readDocumentText(entry.documentId, entry.notRead)
           : source.readNoteText(entry.mindId, reach?.documentIds ?? new Set()),
       );
       await source.store.sync(conversationId, items, renderIndex, saved.libraryDir, saved.usedAt);

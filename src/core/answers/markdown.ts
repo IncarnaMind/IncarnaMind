@@ -22,6 +22,34 @@
 
 import type { MarkJSON, NodeJSON } from "../../shared/blockJson";
 import {
+  collectQuotedLines,
+  dedentLine,
+  FENCE_LINE,
+  HEADING,
+  indentOf,
+  isBlank,
+  isOrdered,
+  LIST_ITEM,
+  type ListMarker,
+  listMarker,
+  MATH_BLOCK,
+  type MarkdownBlockRanges,
+  pushMathAfterRange,
+  pushTableInlineRanges,
+  QUOTE,
+  RULE,
+  type SourceLine,
+  START_LEVEL,
+  sameList,
+  splitSourceLines,
+  startsBlock,
+  type TextRange,
+  tablePending,
+} from "./markdownLines";
+
+export { FENCE_LINE, type MarkdownBlockRanges, type TextRange };
+
+import {
   hasTablePipe,
   rowCells,
   type TableAlign,
@@ -46,97 +74,45 @@ export function markdownToBlocks(markdown: string, options: MarkdownOptions = {}
     const lineStart = text.lastIndexOf("\n") + 1;
     if (PARTIAL_MARKER.test(text.slice(lineStart))) text = text.slice(0, lineStart);
   }
-  const blocks = parseBlocks(text.split("\n"), streaming, completeTableRows);
+  const blocks = parseBlocks(splitSourceLines(text), streaming, completeTableRows);
   return blocks.length > 0 ? blocks : [{ type: "paragraph" }];
 }
 
-const PARTIAL_MARKER = /^[ \t]*(?:[-*+_]{1,2}|\d{1,9}[.)]?|#{1,6}|>|[`~]{1,2}|\$|\\)$/;
+/**
+ * Character ranges in `source` that `markdownToBlocks` renders as fenced code blocks or parses as
+ * individual inline units (paragraphs, headings, table cells, math tails), sorted and non-overlapping.
+ */
+export function markdownBlockRanges(source: string): MarkdownBlockRanges {
+  const ranges: MarkdownBlockRanges = { fenced: [], inline: [] };
+  if (!source.includes("`") && !source.includes("~~~")) return ranges;
+  parseBlocks(splitSourceLines(source), false, false, ranges);
+  return ranges;
+}
 
-/** The level the export writes above a list that starts a level deeper, which its indent alone can't say. */
-const START_LEVEL = /^<!-- start-level: ([1-8]) -->$/;
-const FENCE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
-const MATH_BLOCK = /^ {0,3}(\$\$|\\\[)(.*)$/;
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
-const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-const QUOTE = /^ {0,3}>/;
-/** A row that starts with a pipe: perhaps a table's heading row, once the row under it is written. */
-const PIPE_ROW = /^ {0,3}[|｜]/;
-/** A delimiter row, or what one looks like while it is still being written. */
-const PARTIAL_DELIMITER = /^[ \t|｜:-]*$/;
+const PARTIAL_MARKER = /^[ \t]*(?:[-*+_]{1,2}|\d{1,9}[.)]?|#{1,6}|>|[`~]{1,2}|\$|\\)$/;
 /** A line break written into a table cell, where a row can't break. */
 const BREAK_TAG = /<br[ \t]*\/?>/gi;
-const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
 /** Holding back an unclosed formula or link stops after this many characters: it was plain text after all. */
 const MAX_PENDING = 300;
 
-const isBlank = (line: string) => line.trim() === "";
-
-function indentOf(line: string): number {
-  let width = 0;
-  for (const char of line) {
-    if (char === " ") width++;
-    else if (char === "\t") width += 4 - (width % 4);
-    else break;
-  }
-  return width;
-}
-
-/** Removes up to `width` columns of indentation. */
-function dedent(line: string, width: number): string {
-  let removed = 0;
-  let index = 0;
-  while (index < line.length && removed < width) {
-    const char = line[index];
-    if (char === " ") removed++;
-    else if (char === "\t") removed += 4 - (removed % 4);
-    else break;
-    index++;
-  }
-  return line.slice(index);
-}
-
-function startsBlock(line: string): boolean {
-  return (
-    FENCE.test(line) ||
-    MATH_BLOCK.test(line) ||
-    HEADING.test(line) ||
-    RULE.test(line) ||
-    QUOTE.test(line) ||
-    LIST_ITEM.test(line)
-  );
-}
-
-/**
- * While the text streams, whether `lines[i]` may be a table's heading row
- * whose delimiter row is still being written (or is written, but its line
- * hasn't ended: a ":" may still align its last column). Shown before then,
- * it would flash as a paragraph of pipes.
- */
-function tablePending(lines: readonly string[], i: number, open: boolean): boolean {
-  if (!open) return false;
-  const line = lines[i] as string;
-  if (i === lines.length - 1) return PIPE_ROW.test(line);
-  if (i + 1 !== lines.length - 1) return false;
-  return (
-    (PIPE_ROW.test(line) && PARTIAL_DELIMITER.test(lines[i + 1] as string)) ||
-    tableStart(lines, i) !== null
-  );
-}
-
 /** `open`: the last line may continue, so what ends there is unfinished. */
 function parseBlocks(
-  lines: readonly string[],
+  lines: readonly SourceLine[],
   open: boolean,
   completeTableRows = false,
+  ranges?: MarkdownBlockRanges,
 ): NodeJSON[] {
+  const build = ranges === undefined;
   const blocks: NodeJSON[] = [];
+  const texts = lines.map((each) => each.text);
   /** A `\[` before this line has no `\]` before its blank line, so it is text without looking again (#2438). */
   let noCloserUntil = 0;
   /** The same for a `$$` and its closer. */
   let noDollarCloserUntil = 0;
   let i = 0;
   while (i < lines.length) {
-    const line = lines[i] as string;
+    const current = lines[i] as SourceLine;
+    const line = current.text;
     if (isBlank(line)) {
       i++;
       continue;
@@ -149,43 +125,49 @@ function parseBlocks(
       const width = 3 * level;
       let end = i + 1;
       while (end < lines.length) {
-        if (isBlank(lines[end] as string)) {
+        if (isBlank(texts[end] as string)) {
           let next = end;
-          while (next < lines.length && isBlank(lines[next] as string)) next++;
-          if (next < lines.length && indentOf(lines[next] as string) >= width) end = next;
+          while (next < lines.length && isBlank(texts[next] as string)) next++;
+          if (next < lines.length && indentOf(texts[next] as string) >= width) end = next;
           else break;
-        } else if (indentOf(lines[end] as string) >= width) end++;
+        } else if (indentOf(texts[end] as string) >= width) end++;
         else break;
       }
       const inner = parseBlocks(
-        lines.slice(i + 1, end).map((each) => dedent(each, width)),
+        lines.slice(i + 1, end).map((each) => dedentLine(each, width)),
         open && end >= lines.length,
         completeTableRows,
+        ranges,
       );
-      const [first] = inner;
-      if (first?.type === "orderedList") first.attrs = { ...first.attrs, startLevel: level };
-      blocks.push(...inner);
+      if (build) {
+        const [first] = inner;
+        if (first?.type === "orderedList") first.attrs = { ...first.attrs, startLevel: level };
+        blocks.push(...inner);
+      }
       i = end;
       continue;
     }
     const isLast = i === lines.length - 1;
 
-    const fence = FENCE.exec(line);
+    const fence = FENCE_LINE.exec(line);
     if (fence) {
       // The fence line itself may still be getting its language.
-      if (open && isLast) break;
+      if (open && isLast && build) break;
+      const openLine = current;
       const [, indent = "", marker = "```", language = ""] = fence;
       const closer = new RegExp(
         `^ {0,3}${marker[0] === "`" ? "`" : "~"}{${marker.length},}[ \\t]*$`,
       );
       const code: string[] = [];
       i++;
-      while (i < lines.length && !closer.test(lines[i] as string)) {
-        code.push(dedent(lines[i] as string, indent.length));
+      while (i < lines.length && !closer.test(texts[i] as string)) {
+        if (build) code.push(dedentLine(lines[i] as SourceLine, indent.length).text);
         i++;
       }
+      const closeLine = (i < lines.length ? lines[i] : lines[lines.length - 1]) as SourceLine;
+      ranges?.fenced.push({ start: openLine.start, end: closeLine.end });
       i++; // The closing fence, if any: an unclosed block runs to the end.
-      blocks.push(codeBlock(language, code.join("\n")));
+      if (build) blocks.push(codeBlock(language, code.join("\n")));
       continue;
     }
 
@@ -215,21 +197,25 @@ function parseBlocks(
           body.push(remaining);
           end++;
           if (end >= lines.length) break;
-          if (isBlank(lines[end] as string)) {
+          if (isBlank(texts[end] as string)) {
             // While the text streams, its last line may still grow a closer on it.
             ended = !open || end < lines.length - 1;
             break;
           }
-          remaining = lines[end] as string;
+          remaining = texts[end] as string;
         }
       // An unclosed formula would show as a KaTeX error until it's complete; one that ended at a blank line never closes.
       if (!closed && open && !ended) break;
       // A "$$" that never closes runs to the end; a "\[" that never closes is text, its paragraph keeping the words (#2422).
       if (closed || (opener === "$$" && !ended)) {
         i = closed ? end + 1 : lines.length;
-        const latex = body.join("\n").trim();
-        if (latex) blocks.push({ type: "blockMath", attrs: { latex } });
-        if (after.trim()) blocks.push(paragraph(after.trim(), open && i >= lines.length));
+        if (build) {
+          const latex = body.join("\n").trim();
+          if (latex) blocks.push({ type: "blockMath", attrs: { latex } });
+          if (after.trim()) blocks.push(paragraph(after.trim(), open && i >= lines.length));
+        } else if (closed) {
+          pushMathAfterRange(lines[end] as SourceLine, after, ranges.inline);
+        }
         continue;
       }
       if (!closed) {
@@ -240,58 +226,52 @@ function parseBlocks(
 
     const heading = HEADING.exec(line);
     if (heading) {
-      const [, hashes = "#", title = ""] = heading;
-      blocks.push({
-        type: "heading",
-        attrs: { level: hashes.length },
-        content: parseInline(title, open && isLast),
-      });
+      if (build) {
+        const [, hashes = "#", title = ""] = heading;
+        blocks.push({
+          type: "heading",
+          attrs: { level: hashes.length },
+          content: parseInline(title, open && isLast),
+        });
+      } else {
+        ranges.inline.push({ start: current.start, end: current.end });
+      }
       i++;
       continue;
     }
 
     if (RULE.test(line)) {
-      blocks.push({ type: "horizontalRule" });
+      if (build) blocks.push({ type: "horizontalRule" });
       i++;
       continue;
     }
 
-    if (tablePending(lines, i, open)) break;
-    const align = tableStart(lines, i);
+    if (tablePending(texts, i, open)) break;
+    const align = tableStart(texts, i);
     if (align) {
-      const table = parseTable(lines, i, align, open, completeTableRows);
-      blocks.push(table.block);
+      const table = parseTable(texts, i, align, open, completeTableRows, build);
+      if (table.block) blocks.push(table.block);
+      else if (ranges) pushTableInlineRanges(lines, i, table.next, align.length, ranges.inline);
       i = table.next;
       continue;
     }
 
     if (QUOTE.test(line)) {
-      const quoted: string[] = [];
-      while (i < lines.length) {
-        const current = lines[i] as string;
-        if (QUOTE.test(current)) quoted.push(current.replace(/^ {0,3}> ?/, ""));
-        else if (
-          !isBlank(current) &&
-          !startsBlock(current) &&
-          !tableStart(lines, i) &&
-          !tablePending(lines, i, open) &&
-          quoted.length > 0
-        )
-          quoted.push(current);
-        else break;
-        i++;
+      const { quoted, next } = collectQuotedLines(lines, texts, i, open);
+      i = next;
+      const content = parseBlocks(quoted, open && i >= lines.length, completeTableRows, ranges);
+      if (build) {
+        blocks.push({
+          type: "blockquote",
+          content: content.length ? content : [{ type: "paragraph" }],
+        });
       }
-      const content = parseBlocks(quoted, open && i >= lines.length, completeTableRows);
-      blocks.push({
-        type: "blockquote",
-        content: content.length ? content : [{ type: "paragraph" }],
-      });
       continue;
     }
 
     if (LIST_ITEM.test(line)) {
-      const list = parseList(lines, i, open, completeTableRows);
-      blocks.push(list.block);
+      const list = parseList(lines, texts, i, open, completeTableRows, ranges);
+      if (list.block) blocks.push(list.block);
       i = list.next;
       continue;
     }
@@ -301,15 +281,16 @@ function parseBlocks(
     // A table may follow a paragraph's last line with no blank line between, as models write them.
     while (
       i < lines.length &&
-      !isBlank(lines[i] as string) &&
-      !startsBlock(lines[i] as string) &&
-      !tableStart(lines, i) &&
-      !tablePending(lines, i, open)
+      !isBlank(texts[i] as string) &&
+      !startsBlock(texts[i] as string) &&
+      !tableStart(texts, i) &&
+      !tablePending(texts, i, open)
     ) {
-      text.push(lines[i] as string);
+      text.push(texts[i] as string);
       i++;
     }
-    blocks.push(paragraph(text.join("\n"), open && i >= lines.length));
+    if (build) blocks.push(paragraph(text.join("\n"), open && i >= lines.length));
+    else ranges.inline.push({ start: current.start, end: (lines[i - 1] as SourceLine).end });
   }
   return blocks;
 }
@@ -327,20 +308,21 @@ function parseTable(
   align: readonly TableAlign[],
   open: boolean,
   completeTableRows = false,
-): { block: NodeJSON; next: number } {
-  const rows = [tableRow(lines[start] as string, align, true, false)];
+  build = true,
+): { block: NodeJSON | null; next: number } {
+  const rows = build ? [tableRow(lines[start] as string, align, true, false)] : [];
   let i = start + 2;
   while (i < lines.length) {
     const line = lines[i] as string;
     if (isBlank(line) || !hasTablePipe(line) || startsBlock(line)) break;
     const writing = open && i === lines.length - 1;
     if (writing && completeTableRows) break;
-    if (!writing || tableCellRanges(line).some((cell) => cell.end > cell.start)) {
+    if (build && (!writing || tableCellRanges(line).some((cell) => cell.end > cell.start))) {
       rows.push(tableRow(line, align, false, writing));
     }
     i++;
   }
-  return { block: { type: "table", content: rows }, next: i };
+  return { block: build ? { type: "table", content: rows } : null, next: i };
 }
 
 /** Parses one table row line into its TipTap JSON row node (#4046). */
@@ -417,83 +399,69 @@ function paragraph(text: string, open: boolean): NodeJSON {
   return { type: "paragraph", content: parseInline(text.trim(), open) };
 }
 
-interface ListMarker {
-  indent: number;
-  marker: string;
-  /** Where the item's content starts, in columns. */
-  contentIndent: number;
-  first: string;
-}
-
-function listMarker(line: string): ListMarker | null {
-  if (RULE.test(line)) return null;
-  const match = LIST_ITEM.exec(line);
-  if (!match) return null;
-  const [, indent = "", marker = "-", spacing = "", first = ""] = match;
-  const gap = spacing.length === 0 || spacing.length > 4 ? 1 : spacing.length;
-  return {
-    indent: indent.length,
-    marker,
-    contentIndent: indent.length + marker.length + gap,
-    first: spacing.length > 4 ? `${spacing.slice(1)}${first}` : first,
-  };
-}
-
-const isOrdered = (marker: string) => /\d/.test(marker);
-/** Items continue a list when they use the same kind of marker: the same bullet, or the same number delimiter. */
-const sameList = (a: string, b: string) =>
-  isOrdered(a) ? isOrdered(b) && a.slice(-1) === b.slice(-1) : a === b;
-
 function parseList(
-  lines: readonly string[],
+  lines: readonly SourceLine[],
+  texts: readonly string[],
   start: number,
   open: boolean,
   completeTableRows = false,
-): { block: NodeJSON; next: number } {
-  const firstMarker = listMarker(lines[start] as string) as ListMarker;
+  ranges?: MarkdownBlockRanges,
+): { block: NodeJSON | null; next: number } {
+  const build = ranges === undefined;
+  const firstMarker = listMarker(texts[start] as string) as ListMarker;
   const ordered = isOrdered(firstMarker.marker);
   const items: NodeJSON[] = [];
   let i = start;
 
   while (i < lines.length) {
-    const item = listMarker(lines[i] as string);
+    const lineStart = lines[i] as SourceLine;
+    const item = listMarker(lineStart.text);
     if (!item || !sameList(firstMarker.marker, item.marker)) break;
-    const itemLines = [item.first];
+    const itemLines: SourceLine[] = [
+      { text: item.first, start: lineStart.start + item.firstOffset, end: lineStart.end },
+    ];
     i++;
     while (i < lines.length) {
-      const line = lines[i] as string;
-      if (isBlank(line)) {
+      const current = lines[i] as SourceLine;
+      if (isBlank(current.text)) {
         let next = i;
-        while (next < lines.length && isBlank(lines[next] as string)) next++;
-        if (next < lines.length && indentOf(lines[next] as string) >= item.contentIndent) {
-          for (; i < next; i++) itemLines.push("");
+        while (next < lines.length && isBlank(texts[next] as string)) next++;
+        if (next < lines.length && indentOf(texts[next] as string) >= item.contentIndent) {
+          for (; i < next; i++) {
+            const blank = lines[i] as SourceLine;
+            itemLines.push({ text: "", start: blank.start, end: blank.end });
+          }
           continue;
         }
         break;
       }
-      if (indentOf(line) >= item.contentIndent) {
-        itemLines.push(dedent(line, item.contentIndent));
+      if (indentOf(current.text) >= item.contentIndent) {
+        itemLines.push(dedentLine(current, item.contentIndent));
       } else if (
-        !startsBlock(line) &&
-        !tableStart(lines, i) &&
-        !tablePending(lines, i, open) &&
-        !isBlank(itemLines.at(-1) ?? "")
+        !startsBlock(current.text) &&
+        !tableStart(texts, i) &&
+        !tablePending(texts, i, open) &&
+        !isBlank(itemLines.at(-1)?.text ?? "")
       ) {
         // A lazy continuation of the item's paragraph.
-        itemLines.push(line.trimStart());
+        const trimmed = current.text.trimStart();
+        const lead = current.text.length - trimmed.length;
+        itemLines.push({ text: trimmed, start: current.start + lead, end: current.end });
       } else {
         break;
       }
       i++;
     }
-    const content = parseBlocks(itemLines, open && i >= lines.length, completeTableRows);
-    if (content[0]?.type !== "paragraph") content.unshift({ type: "paragraph" });
-    items.push({ type: "listItem", content });
+    const content = parseBlocks(itemLines, open && i >= lines.length, completeTableRows, ranges);
+    if (build) {
+      if (content[0]?.type !== "paragraph") content.unshift({ type: "paragraph" });
+      items.push({ type: "listItem", content });
+    }
 
     // Blank lines between items keep the list going.
     let next = i;
-    while (next < lines.length && isBlank(lines[next] as string)) next++;
-    const following = next < lines.length ? listMarker(lines[next] as string) : null;
+    while (next < lines.length && isBlank(texts[next] as string)) next++;
+    const following = next < lines.length ? listMarker(texts[next] as string) : null;
     if (
       following &&
       following.indent <= firstMarker.indent + 3 &&
@@ -505,6 +473,7 @@ function parseList(
     }
   }
 
+  if (!build) return { block: null, next: i };
   const block: NodeJSON = ordered
     ? {
         type: "orderedList",

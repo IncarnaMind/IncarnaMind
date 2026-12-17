@@ -73,13 +73,14 @@ export function NoteModeChoice({
     () =>
       core.on("agents.noteMode", (changed) => {
         if (
-          changed.conversationId === conversationId ||
-          (changed.conversationId === null && changed.mindId === "")
+          (changed.conversationId === null && changed.mindId === "") ||
+          (changed.conversationId === conversationId &&
+            (conversationId !== null || changed.mindId === mindId))
         ) {
           setReads((count) => count + 1);
         }
       }),
-    [conversationId],
+    [mindId, conversationId],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as a run names its mode, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
