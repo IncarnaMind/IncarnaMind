@@ -125,8 +125,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(none.leftOut).toBe(2);
   });
 
-  // protects=two short entries in one Block are asked about once and left out together, each counted; fails_when=the Block is asked about twice
-  test("two entries in one Block are asked about by it once", async () => {
+  // protects=two short entries in one Block are asked about one by one, each on its own words, and left out together when both are named, each counted (#4244); fails_when=the Block is asked about once by all its words, or is checked
+  test("two entries in one Block are asked about one by one", async () => {
     const both =
       "[1] Aldridge, A. (2001). Coastal Record. Press. [2] Bhatia, B. (2004). Dredging Survey. Ocean.";
     const after = "Berth 3 handled 120 vessels in 2025.";
@@ -134,7 +134,10 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       ["# Harbour report", ...PROSE, "# References", both, "# Appendix", after],
       every,
     );
-    expect(asked).toEqual([both]);
+    expect(asked).toEqual([
+      "[1] Aldridge, A. (2001). Coastal Record. Press.",
+      "[2] Bhatia, B. (2004). Dredging Survey. Ocean.",
+    ]);
     expect(checked).toEqual([...PROSE, after]);
     expect(leftOut).toBe(2);
   });
@@ -154,8 +157,10 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       ["# Harbour report", ...PROSE, "# References", first, second, merged],
       every,
     );
-    // The merged Block too, for the lookup alone (#4382): it is checked all the same.
-    expect(asked).toHaveLength(3);
+    // The merged Block's entries too, one by one, for the lookup alone (#4382): it is checked all
+    // the same.
+    expect(asked).toHaveLength(5);
+    expect(asked.slice(2).join(" ")).toBe(merged);
     for (const [shown, entry] of [
       [asked[0] ?? "", first],
       [asked[1] ?? "", second],

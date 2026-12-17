@@ -1,5 +1,6 @@
 import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
+  askedOf,
   numberedAsks,
   type OfferedEntry,
   type ReferenceAsk,
@@ -23,9 +24,7 @@ export function referencesBeside(
 ): ReferenceAsked[] | undefined {
   if (!offered || offered.length === 0 || !claim) return undefined;
   const asking = (count: number) =>
-    count > 0
-      ? numberedAsks(offered.slice(0, count)).map(({ b, text }) => ({ b, text }))
-      : undefined;
+    count > 0 ? numberedAsks(offered.slice(0, count)).flatMap(askedOf) : undefined;
   const { count } = fitWhile(offered.length, (count) => pageWith(asking(count)), within);
   if (count === 0) return undefined;
   const asked = claim(share, task, offered.slice(0, count));
@@ -80,7 +79,7 @@ export function directLookups(
       lookups.set(check, lookup);
       const asks = questions.lookupAsks(mind.id, lookup.asked);
       const plain = (count: number) =>
-        count > 0 ? asks.slice(0, count).map(({ b, text }) => ({ b, text })) : undefined;
+        count > 0 ? asks.slice(0, count).flatMap(askedOf) : undefined;
       const { count } = fitting(asks.length, (each) => handOn(withAsked(page, plain(each))));
       if (count === 0) return undefined;
       const taken = asks.slice(0, count);

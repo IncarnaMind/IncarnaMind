@@ -31,7 +31,29 @@ export interface ReferenceProposal {
   proposed: ReadonlySet<string>;
   /** Each Block's text, by id. */
   texts: ReadonlyMap<string, string>;
+  /** Each Block that holds more than one entry and nothing else: their words, in order. */
+  pieces: ReadonlyMap<string, readonly string[]>;
 }
+
+/**
+ * The Blocks that hold more than one entry, each of those entries in that Block alone (#4244): the
+ * entries' words, in order. The model is asked about each on its own words.
+ */
+function piecesOf(entries: readonly ParsedReference[]): Map<string, string[]> {
+  const holders = new Map<string, ParsedReference[]>();
+  for (const entry of entries) {
+    for (const id of entry.blockIds) holders.set(id, [...(holders.get(id) ?? []), entry]);
+  }
+  return new Map(
+    [...holders]
+      .filter(([, held]) => held.length > 1 && held.every(({ blockIds }) => blockIds.length === 1))
+      .map(([id, held]) => [id, held.map(({ text }) => text)]),
+  );
+}
+
+/** The key the model's naming of part `at` of a Block holding several (`piecesOf`) is kept by. */
+export const pieceKey = (blockId: string, text: string, at: number): string =>
+  `${blockTextKey(blockId, text)}#${at}`;
 
 /**
  * The entries proposed, whole: one that starts in a Block that is an entry by itself, holds
@@ -87,7 +109,7 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
   const proposed = new Set(kept.flatMap(({ blockIds }) => blockIds));
   const candidates = entries.filter((entry) => entry.checkable);
   return proposed.size > 0 || candidates.length > 0
-    ? { entries: kept, candidates, proposed, texts }
+    ? { entries: kept, candidates, proposed, texts, pieces: piecesOf(entries) }
     : null;
 }
 
@@ -180,17 +202,20 @@ export function writeReferenceAnswers(
   asked: readonly { blockId: string; full: string }[],
   named: ReadonlySet<string>,
   now: ReadonlyMap<string, string>,
+  namedPieces: readonly string[] = [],
 ): void {
   const before = readReferenceAnswers(settings.doc);
   const standing = new Set([...now].map(([id, text]) => blockTextKey(id, text)));
+  const blockOf = (key: string) => key.replace(/#\d+$/, "");
   const answered = new Set([...before.answered].filter((key) => standing.has(key)));
-  const namedNow = new Set([...before.named].filter((key) => standing.has(key)));
+  const namedNow = new Set([...before.named].filter((key) => standing.has(blockOf(key))));
   for (const { blockId, full } of asked) {
     const key = blockTextKey(blockId, full);
     answered.add(key);
+    for (const each of namedNow) if (blockOf(each) === key) namedNow.delete(each);
     if (named.has(blockId)) namedNow.add(key);
-    else namedNow.delete(key);
   }
+  for (const key of namedPieces) namedNow.add(key);
   settings.set(ANSWERS_KEY, { answered: [...answered], named: [...namedNow] });
 }
 
@@ -212,16 +237,23 @@ export function forgetReferenceAnswers(
 export interface ReferenceCandidate extends ListedReference {
   /** Each of its Blocks' `blockTextKey` as it reads now. */
   keys: readonly string[];
+  /** What its naming is kept by: its Blocks' keys, or its part's in a Block holding several. */
+  namedBy: readonly string[];
   shaped: boolean;
 }
 
 /** Every entry of `blocks`' reference lists the reference check may send, in order. */
 export function referenceCandidatesOf(blocks: readonly ListBlock[]): ReferenceCandidate[] {
   const texts = new Map(blocks.map((block) => [block.id, block.text]));
-  return parsedReferences(blocks).entries.flatMap(({ blockIds, text, checkable, shaped }) => {
+  const { entries } = parsedReferences(blocks);
+  const pieces = piecesOf(entries);
+  return entries.flatMap(({ blockIds, text, checkable, shaped }) => {
     const [blockId] = blockIds;
     const keys = blockIds.map((id) => blockTextKey(id, texts.get(id) ?? ""));
-    return checkable && blockId !== undefined ? [{ blockId, text, shaped, keys }] : [];
+    const at = pieces.get(blockId ?? "")?.indexOf(text) ?? -1;
+    const namedBy =
+      blockId !== undefined && at >= 0 ? [pieceKey(blockId, texts.get(blockId) ?? "", at)] : keys;
+    return checkable && blockId !== undefined ? [{ blockId, text, shaped, keys, namedBy }] : [];
   });
 }
 
@@ -237,8 +269,8 @@ export function referencesToSend(
 ): { references: ListedReference[]; withheld: number } {
   const all = (keys: readonly string[], of: ReadonlySet<string>) => keys.every((k) => of.has(k));
   let withheld = 0;
-  const sent = candidates.filter(({ keys, shaped }) => {
-    if (all(keys, answers.answered)) return all(keys, answers.named);
+  const sent = candidates.filter(({ keys, namedBy, shaped }) => {
+    if (all(keys, answers.answered)) return all(namedBy, answers.named);
     if (!shaped) withheld += 1;
     return shaped;
   });

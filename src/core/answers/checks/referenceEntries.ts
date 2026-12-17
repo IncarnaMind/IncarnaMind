@@ -5,6 +5,7 @@
  * makes anyway, and a Block is left out only when both agree. Everything else is checked.
  */
 import {
+  pieceKey,
   type ReferenceProposal,
   SHOWN_CHARACTERS,
   shownCharacters,
@@ -30,10 +31,18 @@ export interface OfferedBlock {
   lines: readonly string[];
   /** The Blocks an answer about it is for, each with its words then; itself alone if not given. */
   parts?: readonly { blockId: string; full: string }[];
+  /** When it holds more than one entry, each one's words: asked about one by one (#4244). */
+  pieces?: readonly string[];
 }
 
-/** A Block a page asks about. */
-export interface ReferenceAsk extends ReferenceAsked, OfferedBlock {}
+/** A Block a page asks about; `shown`, each of its pieces by its own number. */
+export interface ReferenceAsk extends ReferenceAsked, OfferedBlock {
+  shown?: readonly ReferenceAsked[];
+}
+
+/** What a page shows the model of `ask`: the Block, or each of its pieces. */
+export const askedOf = (ask: ReferenceAsk): readonly ReferenceAsked[] =>
+  ask.shown ?? [{ b: ask.b, text: ask.text }];
 
 /** The Blocks an answer about `ask` is for, each with the words the model was shown. */
 export const partsOf = (ask: OfferedBlock): readonly { blockId: string; full: string }[] =>
@@ -60,7 +69,9 @@ export const lookupBlock = (proposal: ReferenceProposal, entry: ParsedReference)
     full: proposal.texts.get(blockId) ?? "",
   }));
   const full = parts.map((part) => part.full).join(" ");
-  return { blockId: entry.blockIds[0] ?? "", text: shown(full), full, lines: [], parts };
+  const blockId = entry.blockIds[0] ?? "";
+  const pieces = proposal.pieces.get(blockId);
+  return { blockId, text: shown(full), full, lines: [], parts, ...(pieces && { pieces }) };
 };
 
 /** Each entry of `proposal` the reference check may send, once by its first Block, in order. */
@@ -73,21 +84,47 @@ export const lookupEntries = (proposal: ReferenceProposal): ParsedReference[] =>
   });
 };
 
-/** The Blocks of `entries` as a page asks about them, numbered from 1. */
-export const numberedAsks = (entries: readonly OfferedEntry[]): ReferenceAsk[] =>
-  entries.flat().map((block, at) => ({ ...block, b: at + 1 }));
+/** The Blocks of `entries` as a page asks about them, numbered from 1, a Block's pieces each. */
+export function numberedAsks(entries: readonly OfferedEntry[]): ReferenceAsk[] {
+  let next = 1;
+  return entries.flat().map((block) => {
+    const b = next;
+    if (!block.pieces || block.pieces.length < 2) {
+      next += 1;
+      return { ...block, b };
+    }
+    const shownPieces = block.pieces.map((piece, at) => ({ b: b + at, text: shown(piece) }));
+    next += shownPieces.length;
+    return { ...block, b, shown: shownPieces };
+  });
+}
 
 /**
  * Whether a page's answer about `asked` is one: a list, an empty one too, of numbers it asked by.
  * A number it didn't ask by makes the whole list no answer, for the shape to decide on that page.
  */
-export const answered = (asked: readonly ReferenceAsked[], answer: unknown): answer is number[] =>
-  Array.isArray(answer) && answer.every((b) => asked.some((each) => each.b === b));
+export const answered = (asked: readonly ReferenceAsk[], answer: unknown): answer is number[] =>
+  Array.isArray(answer) &&
+  answer.every((b) => asked.some((each) => askedOf(each).some((one) => one.b === b)));
 
-/** The Blocks of `asked` the model named as entries: none when its answer isn't one. */
+/**
+ * The Blocks of `asked` the model named as entries, a Block of pieces only when it named each:
+ * none when its answer isn't one.
+ */
 export function namedOf(asked: readonly ReferenceAsk[], answer: unknown): Set<string> {
   if (!answered(asked, answer)) return new Set();
-  return new Set(asked.filter(({ b }) => answer.includes(b)).map(({ blockId }) => blockId));
+  const named = (ask: ReferenceAsk) => askedOf(ask).every(({ b }) => answer.includes(b));
+  return new Set(asked.filter(named).map(({ blockId }) => blockId));
+}
+
+/** The pieces of `asked` the model named, by `pieceKey`, for the lookup to send them alone. */
+export function namedPiecesOf(asked: readonly ReferenceAsk[], answer: unknown): string[] {
+  if (!answered(asked, answer)) return [];
+  return asked.flatMap((ask) =>
+    (ask.shown ?? []).flatMap(({ b }, at) =>
+      answer.includes(b) ? [pieceKey(ask.blockId, ask.full, at)] : [],
+    ),
+  );
 }
 
 /** The proposed Blocks a shared check's pages asked about, and what each task's page asked. */
@@ -130,10 +167,12 @@ export function referenceOfferIn<L extends { blockId: string }>(
   const offered = new Set<string>();
   const offerOf = (blockId: string): OfferedBlock => {
     const full = proposal.texts.get(blockId) ?? "";
-    return { blockId, text: shown(full), full, lines: (byBlock.get(blockId) ?? []).map(idOf) };
+    const lines = (byBlock.get(blockId) ?? []).map(idOf);
+    const pieces = proposal.pieces.get(blockId);
+    return { blockId, text: shown(full), full, lines, ...(pieces && { pieces }) };
   };
   const whole = proposal.entries.flatMap(({ blockIds }) => {
-    // Entries a Block holds together are asked about by it once.
+    // Entries a Block holds together are offered by it once, each shown on its own words.
     if (blockIds.every((id) => offered.has(id))) return [];
     if (!blockIds.every((id) => waits(id) || !byBlock.has(id))) return [];
     const blocks = blockIds.filter(waits).map(offerOf);
