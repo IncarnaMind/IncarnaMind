@@ -92,6 +92,7 @@ describe("turnGatedAccess proxy property forwarding", () => {
         "conversationFiles",
         "libraryDir",
         "withheldToolRefusal",
+        "organizes",
         "resultBound",
         "partBound",
       ]),
@@ -112,6 +113,7 @@ describe("turnGatedAccess proxy property forwarding", () => {
         conversationFiles: true,
         libraryDir: "incarnamind-library",
         withheldToolRefusal: (name) => (name === "search" ? "Use library/." : null),
+        organizes: false,
       },
     ];
 
@@ -127,6 +129,7 @@ describe("turnGatedAccess proxy property forwarding", () => {
           conversationFiles: base.conversationFiles,
           libraryDir: base.libraryDir,
           withheldToolRefusal: base.withheldToolRefusal,
+          organizes: base.organizes,
         },
       );
       const turnGatedIdle = createTurnGatedAccess(
@@ -138,6 +141,7 @@ describe("turnGatedAccess proxy property forwarding", () => {
           conversationFiles: base.conversationFiles,
           libraryDir: base.libraryDir,
           withheldToolRefusal: base.withheldToolRefusal,
+          organizes: base.organizes,
         },
       );
       const hostedRefusal = createHostedStandingRefusalAccess(base, () => "hosted refusal");

@@ -102,7 +102,7 @@ export function DocumentTagFooter({ item, close }: { item: Document; close(): vo
   const tags = useAppStore((state) => state.tags);
   const review = useOrganizeReview((state) => state.review);
   // Frozen, Suggestions are kept but nothing opens them, and a Re-tag only adds to them (#4649).
-  const frozen = library?.organizeFrozen === true;
+  const frozen = library === null || library.organizeFrozen === true;
   useEffect(() => {
     if (review === null && !frozen)
       void refreshReview().catch((error: unknown) => useAppStore.getState().reportError(error));
