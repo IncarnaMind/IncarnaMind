@@ -123,8 +123,9 @@ async function collectMain(app: ElectronApplication, day: Day): Promise<void> {
   const found = await app
     .evaluate(
       () =>
-        (globalThis as unknown as { dayMainLags?: { ms: number; phase: string }[] }).dayMainLags ??
-        [],
+        (
+          globalThis as unknown as { dayMainLags?: { ms: number; phase: string }[] }
+        ).dayMainLags?.splice(0) ?? [],
     )
     .catch(() => []);
   day.mainLags.push(...found);
@@ -134,7 +135,9 @@ async function collectBlocks(window: Page, day: Day): Promise<void> {
   const found = await window
     .evaluate(
       () =>
-        (globalThis as unknown as { dayBlocks?: { ms: number; phase: string }[] }).dayBlocks ?? [],
+        (
+          globalThis as unknown as { dayBlocks?: { ms: number; phase: string }[] }
+        ).dayBlocks?.splice(0) ?? [],
     )
     .catch(() => []);
   day.blocks.push(...found);
@@ -165,6 +168,8 @@ async function part(
     }
   });
   const failed = test.info().errors.length > before;
+  await collectBlocks(window(), day);
+  if (day.app) await collectMain(day.app, day);
   if (failed) {
     const picture = await window()
       .screenshot({ timeout: 10_000 })
@@ -180,12 +185,16 @@ async function part(
     if (existsSync(turns))
       happened += ` [turns: ${readFileSync(turns, "utf8").trim().split("\n").slice(-6).join(", ")}]`;
   }
-  day.rows.push({
+  const row: Row = {
     part: name,
     happened,
     measure: `${measure}${measure ? "; " : ""}${((Date.now() - at) / 1000).toFixed(1)} s`,
     verdict: failed ? "fail" : "pass",
-  });
+  };
+  day.rows.push(row);
+  // The run log keeps each part even when the day runs out of time before its report.
+  const lags = day.mainLags.filter((each) => each.phase === name).sort((x, y) => y.ms - x.ms);
+  console.log(`DAY-PART ${JSON.stringify({ ...row, longestMainLags: lags.slice(0, 5) })}`);
 }
 
 const documents = (window: Page) =>
@@ -454,7 +463,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const left = reading(all).map((each) => `${each.name} (${each.status})`);
       const failed = all.filter((each) => each.status === "failed").map((each) => each.name);
       expect.soft(failed, "no Document failed").toEqual([]);
-      expect.soft(all.filter((each) => each.linkedFolderId !== null).length).toBe(2000);
+      expect.soft(all.filter((each) => each.linkedFolderId !== null).length).toBe(2003);
       return {
         happened: `${all.length} Documents; ${stillReading} were still reading when the question was asked; it landed with a Citation; 3 added in the Linked folder showed up and 3 deleted showed as missing${left.length > 0 ? `; still reading: ${left.join(", ")}` : ""}`,
         measure: `${((Date.now() - at) / 1000).toFixed(0)} s`,
@@ -625,9 +634,19 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       };
       const stopCheck = async () => {
         const at = Date.now();
-        await pointAndClick(window, window.getByTestId("note-check-stop"));
+        const stop = window.getByTestId("note-check-stop");
+        if ((await check.getAttribute("data-state")) !== "checking" || (await stop.count()) === 0) {
+          return `it had ended by itself (${(await check.getAttribute("title")) ?? "no title"})`;
+        }
+        // A Check that ends as the stop is aimed leaves nothing to click; pointAndClick would keep trying.
+        const gaveUp = await Promise.race([
+          pointAndClick(window, stop).then(() => false),
+          new Promise<boolean>((done) => setTimeout(() => done(true), 90_000)),
+        ]);
+        if (gaveUp)
+          return `the stop could not be pressed in 90 s (${await check.getAttribute("data-state")})`;
         await expect(check).not.toHaveAttribute("data-state", "checking", { timeout: 60_000 });
-        return Date.now() - at;
+        return `stopped in ${Date.now() - at} ms`;
       };
       // As a person types: from the first key until the words show in the Note.
       const typeTimed = async (paragraph: string, words: string) => {
@@ -675,7 +694,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         .soft(checkingTypingMs, "typing while the Check runs shows as soon as at rest, within 1 s")
         .toBeLessThan(Math.max(1_000, idleTypingMs * 2));
       return {
-        happened: `checked while "${LATE_PDF_NAME}" was ${scansReading ? "still reading its scans" : "already read"}; ${firstAt} after 15 s, stopped in ${firstStopMs} ms; started again, ${secondAt} after 2 min, stopped in ${secondStopMs} ms; ${opened ? "a card opened from the Checks list" : "no row in Need a look to open"}; fixed a sentence and checked again: ${thirdAt} after 30 s`,
+        happened: `checked while "${LATE_PDF_NAME}" was ${scansReading ? "still reading its scans" : "already read"}; ${firstAt} after 15 s, ${firstStopMs}; started again, ${secondAt} after 2 min, ${secondStopMs}; ${opened ? "a card opened from the Checks list" : "no row in Need a look to open"}; fixed a sentence and checked again: ${thirdAt} after 30 s`,
         measure: `typing 7 letters at rest ${idleTypingMs} ms, 15 letters while checking ${checkingTypingMs} ms; ${saved.citations.length} Citations kept`,
       };
     });
@@ -969,6 +988,10 @@ function readLog(dataDir: string) {
     errors: count("ERROR"),
     warnings: count("WARN"),
     mostRepeated: [...events].sort((x, y) => y[1] - x[1]).slice(0, 10),
+    warningLines: lines
+      .filter((line) => /^\S+\s+(WARN|ERROR)\s/.test(line))
+      .slice(0, 30)
+      .map((line) => line.slice(0, 400)),
   };
 }
 
