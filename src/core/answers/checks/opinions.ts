@@ -147,15 +147,15 @@ export function recordVerifiedSkips(
   const liveOpinions = opinions.filter(
     (each) => each.parts.length > 0 && (!skipBlocks || skipBlocks.has(each.blockId)),
   );
+  const identity = (line: { blockId: string; text: string; occurrence?: number }) =>
+    JSON.stringify([line.blockId, line.text, line.occurrence ?? 0]);
+  const claimed = new Set([...scopedClaims, ...liveOpinions].map(identity));
   const previous = readMindCheck(settings);
+  if (previous && skipLines.length === 0 && scopedClaims.length === 0 && liveOpinions.length === 0)
+    return;
   const skipped = new Set<string>(previous?.skipped ?? []);
   for (const line of skipLines) {
-    if (
-      scopedClaims.some((c) => sameSentence(line, { ...c, occurrence: c.occurrence ?? 0 })) ||
-      liveOpinions.some((o) => sameSentence(line, o))
-    ) {
-      continue;
-    }
+    if (claimed.has(identity(line))) continue;
     skipped.add(sentenceKey(line.text));
   }
   for (const claim of scopedClaims) skipped.delete(sentenceKey(claim.text));

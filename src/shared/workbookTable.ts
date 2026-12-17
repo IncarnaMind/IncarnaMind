@@ -134,7 +134,7 @@ export function isWorkbookPeriodOrScaleCell(shown: string, colHeading = ""): boo
  * Sentences of a per-cell workbook cell: normal `sentenceSpans` when the cell holds letters or
  * digits, falling back to the single trimmed non-empty span for symbol cells (`✓`, `✗`, `—`, `×`).
  */
-export function workbookCellSpans(text: string): SentenceSpan[] {
+const splitWorkbookCell = memoized(2048, (text: string) => text, (text): SentenceSpan[] => {
   const spans = sentenceSpans(text);
   if (spans.length > 0) return spans;
   let from = 0;
@@ -142,6 +142,10 @@ export function workbookCellSpans(text: string): SentenceSpan[] {
   while (from < to && (text[from] === INLINE_NODE || /\s/u.test(text[from] ?? ""))) from++;
   while (to > from && (text[to - 1] === INLINE_NODE || /\s/u.test(text[to - 1] ?? ""))) to--;
   return from < to ? [{ from, to }] : [];
+});
+
+export function workbookCellSpans(text: string): SentenceSpan[] {
+  return splitWorkbookCell(text).map((span) => ({ ...span }));
 }
 
 /** One cell of a workbook table row as shared rules read it. */
