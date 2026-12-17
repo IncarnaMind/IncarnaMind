@@ -11,15 +11,37 @@ import type {
 
 export { stripWrittenSegments } from "./replyWritingStrip";
 
+/**
+ * Whether a turn that already started its clean finish landed its writing in the Note with no
+ * writing cut off by Stop (#4392).
+ */
+export function isCleanlyLandedOnStop(
+  state: TurnReplyWritingState | undefined,
+  hasLanded: boolean,
+): boolean {
+  if (
+    !state?.used ||
+    !state.cleanFinishStarted ||
+    state.abortedInWriting ||
+    (!hasLanded && state.landedByMind.size === 0)
+  ) {
+    return false;
+  }
+  return !state.segments.some(
+    (seg) => seg.kind === "writing" && seg.stoppedText !== undefined && seg.stoppedText !== "",
+  );
+}
+
 /** Resolves a turn's outcome when Stop or lost access overrides its normal answer (#4392). */
 export function endedTurnOutcome(
   lost: NoteTurnEvent["problem"] | null,
   aborted: boolean,
   end: OwnAiEnd,
   fallback: () => Pick<NoteTurnEvent, "state" | "problem" | "limit">,
+  cleanlyLanded = false,
 ): Pick<NoteTurnEvent, "state" | "problem" | "limit"> {
   if (lost) return { state: "failed", problem: lost };
-  if (aborted && !(end.kind === "finished" && end.backgroundStopped)) {
+  if (aborted && !cleanlyLanded && !(end.kind === "finished" && end.backgroundStopped)) {
     return { state: "stopped", problem: null };
   }
   return fallback();
@@ -158,12 +180,18 @@ export function finalizeWritingTurn<TTurn extends ReplyWritingTurn>(
   computeOutcome: (
     effective: OwnAiEnd,
     used: boolean,
+    cleanlyLanded: boolean,
   ) => Pick<NoteTurnEvent, "state" | "problem" | "limit">,
   defaultReply?: (outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">) => string,
 ): { outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">; reply: string } {
   const used = enabled && state?.used === true;
   const effective = used ? resolveEffectiveEnd(enabled, state, of, end, hasLanded) : end;
-  const outcome = resolveTurnOutcome(enabled, state, computeOutcome(effective, used));
+  const cleanlyLanded = used && isCleanlyLandedOnStop(state, hasLanded);
+  const outcome = resolveTurnOutcome(
+    enabled,
+    state,
+    computeOutcome(effective, used, cleanlyLanded),
+  );
   const reply = used
     ? resolveTurnReplyAfterWriting(enabled, state, of, end, outcome.state, outcome.problem)
     : defaultReply

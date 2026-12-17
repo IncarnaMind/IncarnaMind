@@ -48,7 +48,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     generations.set(id, (generations.get(id) ?? 0) + 1);
   };
 
-  const readDocumentText = (documentId: string): string => documentTextOf(deps, documentId);
+  const readDocumentText = (id: string, notRead?: string) => documentTextOf(deps, id, notRead);
 
   const dropState = (conversationId: string): void => {
     plans.delete(conversationId);
@@ -178,7 +178,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         const nextBindingsMap = bindings.next(plan.entries);
         const items = syncItemsOf(plan, (entry) =>
           entry.kind === "document"
-            ? readDocumentText(entry.documentId)
+            ? readDocumentText(entry.documentId, entry.notRead)
             : (noteTexts.get(entry.mindId) ?? ""),
         );
         // An overtaken layout writes nothing: its reach may be older than a removal made since
