@@ -194,7 +194,7 @@ const stubEditor = (): Editor =>
   ({
     state: {
       selection: { empty: true, from: 0, to: 0 },
-      doc: { textBetween: () => "" },
+      doc: { textBetween: () => "", forEach: () => undefined },
     },
     on: () => undefined,
     off: () => undefined,

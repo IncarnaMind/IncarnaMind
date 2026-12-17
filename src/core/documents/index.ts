@@ -173,7 +173,7 @@ import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } f
 import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables";
 import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
-import { createStillReading, USABLE_STATUSES } from "./stillReading";
+import { createStillReading } from "./stillReading";
 import { storeChanges } from "./storeChanges";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
@@ -1039,7 +1039,7 @@ export function createDocuments(options: DocumentsOptions) {
             reader: textRecognition.reader,
             keep: keptScans(row),
             head: { pages: ROUTING_PAGES, passages: ORGANIZE_PASSAGES },
-            ...(earlyStore(row) && { earlyStored: row.content_hash ?? undefined }),
+            ...(stillReading.early(row) && { earlyStored: row.content_hash ?? undefined }),
           }
         : textRecognition && (row.kind === "web" || row.kind === "image")
           ? { reader: textRecognition.reader, keep: null }
@@ -1295,9 +1295,6 @@ export function createDocuments(options: DocumentsOptions) {
     changed?: boolean;
   }
 
-  /** Whether a Document was stored while its scanned pages are read, its last store to come (#3289). */
-  const earlyStore = (row: DocumentRow): boolean =>
-    USABLE_STATUSES.has(row.status) && stillReading.has(row.id, row.content_hash);
   /**
    * Being read, or a scan sent to wait its turn in the scan lane, which may finish before its
    * worker stops (#2080). A job stopped or queued again ends "stopped" and records nothing.
@@ -1305,7 +1302,7 @@ export function createDocuments(options: DocumentsOptions) {
   const underWay = (row: DocumentRow | undefined): boolean =>
     row?.status === "extracting" || row?.status === "queued";
   /** Stored early, its file still there: a moved file's pages aren't being read. */
-  const readingOn = (row: DocumentRow) => earlyStore(row) && row.file_status !== "missing";
+  const readingOn = (row: DocumentRow) => stillReading.early(row) && row.file_status !== "missing";
 
   /** The last store of a version stored early (#3289). Run in a transaction. */
   function storeTheRest(
@@ -1346,7 +1343,7 @@ export function createDocuments(options: DocumentsOptions) {
     let taken: ProcessingResult = read;
     const recorded = db.transaction((): Recorded | undefined => {
       const row = find(job.documentId);
-      const early = row !== undefined && earlyStore(row);
+      const early = row !== undefined && stillReading.early(row);
       if (!row || (!underWay(row) && !early)) return undefined;
       const result = withNewDamage(row, () => indexedStatus(row) !== null, read);
       taken = result;
@@ -1842,7 +1839,7 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       observedVersions.noteStart(job.documentId, row?.content_hash);
       // Stored already while its scanned pages are read, it stays as it is meanwhile (#3289).
-      if (row && job.scan && earlyStore(row)) {
+      if (row && job.scan && stillReading.early(row)) {
         return { ...job, scan: { ...job.scan, keep: keptScans(row) } };
       }
       if (row?.status !== "queued") return undefined;
@@ -2386,7 +2383,7 @@ export function createDocuments(options: DocumentsOptions) {
           [linkedFolderId, JSON.stringify(stillReading.all().map((each) => each.documentId))],
         );
         for (const row of rows) {
-          const early = earlyStore(row);
+          const early = stillReading.early(row);
           if (paused) {
             processor.cancel(row.id);
             if (row.status === "extracting") setStatus(row.id, "queued"); // its result is dropped
@@ -2574,7 +2571,7 @@ export function createDocuments(options: DocumentsOptions) {
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
   for (const { documentId } of stillReading.all()) {
     const row = find(documentId);
-    if (!row || !earlyStore(row) || isPaused(row.id)) continue;
+    if (!row || !stillReading.early(row) || isPaused(row.id)) continue;
     if (!processor.has(row.id)) processor.enqueue(jobFor(row));
   }
   citedAtStart = null;
@@ -3866,7 +3863,7 @@ export function createDocuments(options: DocumentsOptions) {
       }
       for (const { documentId } of stillReading.all()) {
         const row = documentIds && !documentIds.includes(documentId) ? undefined : find(documentId);
-        if (!row || !earlyStore(row) || row.file_status === "missing") continue;
+        if (!row || !stillReading.early(row) || row.file_status === "missing") continue;
         const pages = stillReading.pagesOf(row.id, row.content_hash);
         if (pages.length === 0) continue;
         const said = byId.get(row.id)?.notRead;
@@ -4280,6 +4277,9 @@ export function createDocuments(options: DocumentsOptions) {
         if (row.status === "embedding") reembedding.add(id);
         if (!(row.status === "embedding" && embedding.enqueue(id))) announce(id, true);
         if (row.status === "waiting-for-model") model.ensure();
+        // Stored while its scanned pages were read: it reads on from the first unread one, as at
+        // a start (#3289). The delete cancelled its job, and a start while deleted didn't load it.
+        if (stillReading.reload(id) && !isPaused(id)) processor.enqueue(jobFor(row));
       }
       // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
       for (const id of embedWithCurrentModel(true, ids))
