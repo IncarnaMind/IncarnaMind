@@ -147,6 +147,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       await maybeYield();
       if (abandoned()) return null;
       const allDocs = deps.documents();
+      const liveTranscripts = deps.liveTranscripts?.();
       await maybeYield();
       if (abandoned()) return null;
 
@@ -154,6 +155,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         reach,
         documents: allDocs,
         folderByDocument: folderMap,
+        liveTranscripts,
         minds: deps.minds(),
         ownMindId: mindId,
         readNoteText: deps.readNoteText,
@@ -161,7 +163,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         abandoned,
       });
       if (!gathered) return null;
-      const { documents, unreadyDocuments, notes, noteTexts } = gathered;
+      const { documents, unreadyDocuments, notes, noteTexts, liveTexts, pendingOwnTranscript } =
+        gathered;
 
       const bindings = kept.before(conversationId, target);
 
@@ -186,6 +189,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           nothingShared: reach.nothingShared,
           scopeNotice: reach.scopeNotice,
           ownTranscriptId: reach.ownTranscriptId,
+          pendingOwnTranscript,
           previousBindings: bindingsToRecord(bindings.merged),
           ...(bindings.reservedPaths && { reservedPaths: bindings.reservedPaths }),
         });
@@ -194,7 +198,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         const nextBindingsMap = bindings.next(plan.entries);
         const items = syncItemsOf(plan, (entry) =>
           entry.kind === "document"
-            ? readDocumentText(entry.documentId, entry.notRead)
+            ? (liveTexts.get(entry.documentId) ?? readDocumentText(entry.documentId, entry.notRead))
             : (noteTexts.get(entry.mindId) ?? ""),
         );
         // An overtaken layout writes nothing: its reach may be older than a removal made since

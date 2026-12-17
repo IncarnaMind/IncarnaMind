@@ -113,10 +113,10 @@ export function computeConversationReach(
       input.tagName,
     );
     const scoped = hasSearchScope(effectiveScope);
+    const ownNoteReachable =
+      currentMind !== null && filedReach(deps, admitted, currentMind, reached);
     const ownTranscriptAllowed =
-      ownTranscriptId !== null &&
-      (readableAll.has(ownTranscriptId) ||
-        (currentMind !== null && filedReach(deps, admitted, currentMind, reached)));
+      ownTranscriptId !== null && (readableAll.has(ownTranscriptId) || ownNoteReachable);
     let documentIds: Set<string>;
     if (!scoped) {
       documentIds = new Set(readableAll);
@@ -155,6 +155,7 @@ export function computeConversationReach(
       notSharedCount,
       scopeNotice,
       ownTranscriptId: ownTranscriptId !== null && ownTranscriptAllowed ? ownTranscriptId : null,
+      ownNoteReachable,
     };
   } catch (error) {
     if (error instanceof AgentRefusedError) {
