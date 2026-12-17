@@ -64,9 +64,7 @@ function laidOutPages(
   // always were; the wider join comes after, where it reaches the model.
   const starts: number[] = [];
   const stripped =
-    kind === "pdf"
-      ? stripBoilerplate(addDepositionAnchors(units), BOILERPLATE_PARAMETERS, starts)
-      : units;
+    kind === "pdf" ? withoutRunningLines(addDepositionAnchors(units), starts) : units;
   // Only a page pdf.js read has lines that break a sentence; a scanned page's rows are its
   // layout, as a transcript's numbered lines are, and joining two of them would merge a
   // table's rows or a deposition's lines (and move their anchors).
@@ -86,6 +84,28 @@ function laidOutPages(
     const scaleMarker = markerOf(runningText ?? "") || markerOf(units[index]?.text ?? "");
     return { ...unit, scaleMarker };
   });
+}
+
+/**
+ * The pages without their running headers and footers. The pages with text of their own find
+ * theirs among themselves alone: they are all there while the scanned pages are still read, and
+ * what is stored of them then must not change when the scanned pages land (#3289).
+ */
+function withoutRunningLines<Page extends TextUnit>(pages: readonly Page[], starts: number[]) {
+  const stripped = stripBoilerplate(pages, BOILERPLATE_PARAMETERS, starts);
+  const own = pages.flatMap((page, index) => (ownText(page) ? [index] : []));
+  if (own.length === pages.length || own.length === 0) return stripped;
+  const ownStarts: number[] = [];
+  const ownStripped = stripBoilerplate(
+    own.map((index) => pages[index] as Page),
+    BOILERPLATE_PARAMETERS,
+    ownStarts,
+  );
+  own.forEach((index, at) => {
+    stripped[index] = ownStripped[at] as Page;
+    starts[index] = ownStarts[at] ?? 0;
+  });
+  return stripped;
 }
 
 /**

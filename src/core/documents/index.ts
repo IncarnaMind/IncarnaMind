@@ -2567,7 +2567,7 @@ export function createDocuments(options: DocumentsOptions) {
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
   for (const { documentId } of stillReading.all()) {
     const row = find(documentId);
-    if (!row || !earlyStore(row) || row.failure_reason !== null || isPaused(row.id)) continue;
+    if (!row || !earlyStore(row) || isPaused(row.id)) continue;
     if (!processor.has(row.id)) processor.enqueue(jobFor(row));
   }
   citedAtStart = null;

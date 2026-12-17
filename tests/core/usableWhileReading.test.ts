@@ -28,8 +28,8 @@ const script: FakeScanScript = {
 };
 
 /** A recognizer that holds every page from `from` on until `open` is called; `started` once it holds one. */
-function heldRecognizer(from = 1) {
-  const fake = createFakeTextRecognizer({ script });
+function heldRecognizer(from = 1, pages: FakeScanScript = script) {
+  const fake = createFakeTextRecognizer({ script: pages });
   const read: number[] = [];
   let open = () => {};
   const opened = new Promise<void>((resolve) => {
@@ -221,6 +221,43 @@ describe("a PDF with a text layer is usable while its scanned pages are read (#3
     expect(second).toEqual(first);
   });
 
+  // protects=a Citation of a text page's heading stays found once the scanned pages, headed the same, are read; fails_when=the heading then counts as a running header and is cut from the text page; no_claim=none beyond protects.
+  test("a heading the scanned pages repeat stays on the text page it was cited from", async () => {
+    const dataDir = await createTempDataFolder();
+    const heading = "Harbour Allocation Register";
+    const held = heldRecognizer(1, {
+      pages: Object.fromEntries(
+        [2, 3].map((page) => [
+          page,
+          { lines: [heading, `The scanned page says quokka${page} lives here.`] },
+        ]),
+      ),
+    });
+    const core = startCore(dataDir, scanning(held.recognizer));
+    onTestFinished(() => core.close());
+    const { document } = await addMixed(core, [
+      { lines: [heading, "The berths are listed by number in this register."] },
+      { scan: picture },
+      { scan: picture },
+    ]);
+    await waitForState(core, (documents) =>
+      expect(one(documents, document.id)?.stillReading?.pages).toEqual([2, 3]),
+    );
+    const cited = {
+      mindId: null,
+      documentId: document.id,
+      pageFrom: 1,
+      pageTo: 1,
+      quote: heading,
+    };
+    expect(await core.recheckCitation(cited)).toMatchObject({ check: "found" });
+
+    held.open();
+    await read(core, document.id);
+    expect(await found(core, "quokka3")).toEqual([document.id]);
+    expect(await core.recheckCitation(cited)).toMatchObject({ check: "found" });
+  });
+
   // protects=quit while the picture is read, the next start shows the text usable, reads only the picture, and stores no text page again; fails_when=it is shown blocked, reads its text again, or stores the text pages anew; no_claim=none beyond protects.
   test("after a quit, it is usable at once and reads only its picture", async () => {
     const dataDir = await createTempDataFolder();
@@ -287,6 +324,41 @@ describe("a PDF with a text layer is usable while its scanned pages are read (#3
     const again = startCore(dataDir, scanning(second.recognizer));
     onTestFinished(() => again.close());
     await read(again, document.id);
+    expect(second.read).toEqual([3]);
+    expect(await found(again, "quokka3")).toEqual([document.id]);
+  });
+
+  // protects=quit while the picture of a PDF whose form couldn't be read is read, the next start reads the picture on; fails_when=the note that its form wasn't read keeps the picture pending for good; no_claim=reading the form itself.
+  test("after a quit, a PDF whose form wasn't read still reads its picture on", async () => {
+    const dataDir = await createTempDataFolder();
+    const held = heldRecognizer();
+    const core = startCore(dataDir, scanning(held.recognizer));
+    const sources = await createSourceFolder();
+    const file = await writeSourceFile(
+      sources,
+      "Harbour form.pdf",
+      buildPdf(MIXED, {
+        xfa: '<?xml version="1.0"?><xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><record>unread</record></xfa:data></xfa:datasets></xdp:xdp>',
+      }),
+    );
+    const {
+      documents: [document],
+    } = await core.addDocuments([file]);
+    if (!document) throw new Error("The PDF wasn't added.");
+    const early = await waitForState(core, (documents) =>
+      expect(one(documents, document.id)?.stillReading?.pages).toEqual([3]),
+    );
+    expect(one(early, document.id)?.failure?.reason).toBe("forms-unread");
+    expect(await found(core, "wombat1")).toEqual([document.id]);
+    core.close();
+
+    const second = heldRecognizer();
+    second.open();
+    const again = startCore(dataDir, scanning(second.recognizer));
+    onTestFinished(() => again.close());
+    await waitForState(again, (documents) =>
+      expect(one(documents, document.id)?.stillReading).toBeUndefined(),
+    );
     expect(second.read).toEqual([3]);
     expect(await found(again, "quokka3")).toEqual([document.id]);
   });
