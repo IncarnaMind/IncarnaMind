@@ -173,6 +173,7 @@ import {
   showsEveryQuote,
 } from "./ClaimPartRows";
 import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
+import { confirmScanQuote, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
 import { ClaimSentence } from "./ClaimSentence";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import { type CardAction, splitActions } from "./cardActions";
@@ -192,6 +193,7 @@ import { useReadableQuote } from "./citationScan";
 import { badgeCorner, claimCardPlace } from "./claimCardPlace";
 import { claimCardProblem } from "./claimCardProblem";
 import {
+  claimByKey,
   claimNow,
   claimPartRows,
   firstReadingShown,
@@ -808,6 +810,9 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               removeClaimMark(editor, currentClaim());
               done();
             }}
+            onMatchesPage={(quote) =>
+              confirmScanQuote(editor, claimByKey(editor.state, markKey), quote)
+            }
             onCut={() => {
               void cutUnsupported(editor, mindId, doc, currentClaim());
               done();
@@ -1560,6 +1565,7 @@ export function ClaimCard({
   onSearchWeb,
   onTurnOnWebSearch,
   onRemove,
+  onMatchesPage,
   onCut,
   onCutSentence,
   onKeep,
@@ -1609,6 +1615,8 @@ export function ClaimCard({
   onSearchWeb(): void;
   onTurnOnWebSearch(): void;
   onRemove(): void;
+  /** Matches the page on `quote`, a scan's quote the mark's kept verdict waits on (#4346). */
+  onMatchesPage(quote: CitationAttributes): void;
   onCut(): void;
   onCutSentence(): void;
   onKeep(): void;
@@ -1701,6 +1709,7 @@ export function ClaimCard({
       : null;
   const awaiting = foundElsewhere(claim);
   const scanCantCheck = scanNotChecked(shown, check);
+  const toConfirm = quoteToConfirm(claim);
   const evidence =
     (decided && fromPassage) || differs || scanCantCheck !== null
       ? check.evidence
@@ -2166,6 +2175,15 @@ export function ClaimCard({
           label: t("claim.removeMark"),
           onClick: onRemove,
         },
+      canEdit &&
+        toConfirm && {
+          key: "matches-page",
+          testId: "claim-matches-page",
+          icon: CheckLineIcon,
+          label: t("citation.pageChecked"),
+          primary: true,
+          onClick: () => onMatchesPage(toConfirm),
+        },
       // Checked again, a ✓ waiting on its found Passage gets the same answer: adding it is the way (#3019).
       canEdit &&
         (state === "needs-recheck" ||
@@ -2182,7 +2200,7 @@ export function ClaimCard({
           testId: "claim-check-again",
           icon: RetryLineIcon,
           label: t("claim.checkAgain"),
-          primary: scanCantCheck === null,
+          primary: scanCantCheck === null || (scanCantCheck === "unsure-word" && !check.given),
           disabled: checking,
           onClick: () => onCheckAgain(),
         },
@@ -2836,6 +2854,7 @@ export function ClaimCard({
               </p>
             )}
             {quoteGroupsShown}
+            <ScanQuotesBeside check={check} documents={documents} />
             <ReplacedQuotes quotes={replaced.quotes} onOpen={onOpen} />
             {noneLine}
             {soleRow?.part.citedCaseUnchecked && soleRow.part.verdict === "unsupported" && (

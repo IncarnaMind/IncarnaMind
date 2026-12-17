@@ -37,7 +37,9 @@ import { originOf, restoreOrigins } from "./blockOrigins";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
 import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
+import { removingRequests } from "./proposalListItems";
 import {
+  deepestFirst,
   keepTypedColumns,
   removeRejectedElement,
   resolveProposalText,
@@ -597,6 +599,7 @@ function resolveExactly(
   /** List items a decision took a Block out of, which may no longer start with their own paragraph. */
   const items = new Set<Y.XmlElement>();
   const kept = new Set<Y.XmlElement>();
+  const replacing = removingRequests(blocks, readProposalRef, readProposalAttribute);
   const fitted = (table: Y.XmlElement) =>
     keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept);
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>
@@ -652,6 +655,7 @@ function resolveExactly(
             narrowed,
             items,
             kept,
+            replacing,
           });
           continue;
         }
@@ -663,12 +667,7 @@ function resolveExactly(
   };
 
   visit(blocks, null, null);
-  const depth = (element: Y.XmlElement) => {
-    let count = 0;
-    for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) count++;
-    return count;
-  };
-  for (const item of [...items].sort((a, b) => depth(b) - depth(a))) liftNested(item);
+  for (const item of deepestFirst(items)) liftNested(item);
   for (const element of narrowed) joinTexts(element);
   const restored = settleRevisions(
     blocks,

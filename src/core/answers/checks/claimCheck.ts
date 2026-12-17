@@ -24,12 +24,9 @@ import { isClaim } from "../../../shared/sentences";
 import type { AnalysisRuntime } from "../../adapters";
 import type { AnalysisToolOptions } from "../../analysis/tool";
 import type {
-  AnswerAnalysis,
   CheckFigure,
-  CheckWorking,
   Citation,
   CitationLocation,
-  ClaimCheckFailure,
   ClaimCheckResult,
   ClaimCorrection,
   DataKind,
@@ -51,6 +48,7 @@ import type { RecordCitePlace } from "../../recordCites/referents";
 import type { AnswerDocuments, matchingOf } from "../citations";
 import type { AnswerEngine, DocumentLanguage } from "../engine";
 import type { TurnCheck } from "../turnChecks";
+import { endedAs, rowsOf, workingOf } from "./analysisWorking";
 import { createCheckResults, uniqueCitations } from "./checkResults";
 import {
   citedOutsideScope,
@@ -68,6 +66,7 @@ import {
   readsAsRefusal,
   readVerdict,
 } from "./prompt";
+import { keepScanQuotes, withUncheckedQuotes } from "./scanQuotes";
 import type { BatchCall } from "./sentenceBatch";
 
 export interface ClaimCheckDependencies {
@@ -168,29 +167,6 @@ export interface ClaimCheckRequest {
   signal: AbortSignal;
 }
 
-/** The rows of each sheet or CSV file an Analysis read. */
-export const rowsOf = (run: AnswerAnalysis) =>
-  run.inputs.flatMap((input) => (input.kind === "range" ? [input] : []));
-
-/** Why a sentence whose working didn't finish isn't checked. */
-export const endedAs = ({ end }: AnswerAnalysis): ClaimCheckFailure =>
-  end.kind === "timed-out"
-    ? "rows-run-timed-out"
-    : end.kind === "unavailable"
-      ? "rows-unavailable"
-      : "rows-run-failed";
-
-/** The most of a working's code, in characters, that a check keeps for its card. */
-const CODE_KEPT = 4_000;
-
-/** What a check keeps of the Analysis its verdict rests on. */
-export const workingOf = (run: AnswerAnalysis): CheckWorking => ({
-  title: run.title,
-  code: run.code.slice(0, CODE_KEPT),
-  rows: rowsOf(run).map(({ citation, range, rows }) => ({ citation, range, count: rows })),
-  ranAt: run.ranAt,
-});
-
 /**
  * Where `line` stands in `units`, from only the Units it covers: a page range never spans the whole
  * Document (#2226).
@@ -236,9 +212,12 @@ const asWhole = (
 ): ClaimCheckResult =>
   claim.length === 0
     ? { ...result, parts: [] }
-    : resultFromParts([
-        partWithResult({ kind: "fact", span: { start: 0, end: claim.length } }, result, more),
-      ]);
+    : keepScanQuotes(
+        resultFromParts([
+          partWithResult({ kind: "fact", span: { start: 0, end: claim.length } }, result, more),
+        ]),
+        result,
+      );
 
 /** A sentence's result, with the quotes that decide it beside the first, which its card shows too. */
 type Judged = ClaimCheckResult & { more?: readonly Citation[]; retryRefusal?: true };
@@ -490,7 +469,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   const named = found(read.evidence ?? []);
   const quotes =
     named.length > 0 ? named : found(Array.from({ length: MARKERS_READ }, (_, at) => at + 1));
-  const [quoted, ...more] = quotes;
+  const [quoted] = quotes;
   const recordedQuotes = () =>
     found(Array.from({ length: MARKERS_READ }, (_, at) => at + 1)).map((each) => each.quote);
   // A verdict with no quote of its own rests on the working, where the model worked the figure
@@ -524,11 +503,13 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
     if (rowsOf(worked).some((rows) => rows.cut)) return notChecked("rows-cut", file);
   }
   const working = worked && { ...workingOf(worked), ...(lists && { library: lists.read }) };
-  const evidence =
-    quoted ?? (worked ? (rowsOf(worked)[0]?.citation ?? lists?.citation) : undefined);
   const readDocs = readDocumentIds();
   const readBeyond = readDocs.length > 0 ? { readBeyondEvidence: readDocs } : {};
-  const result = ((): Judged => {
+  /** The verdict as it reads on `quotes`: those the Citation check found, or those it gives. */
+  const judgedOn = (quotes: readonly Citation[]): Judged => {
+    const [quoted, ...more] = quotes;
+    const evidence =
+      quoted ?? (worked ? (rowsOf(worked)[0]?.citation ?? lists?.citation) : undefined);
     if (read.verdict === "unsupported")
       return {
         verdict: "unsupported",
@@ -616,7 +597,15 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       ...readBeyond,
       ...(more.length > 0 && { more }),
     };
-  })();
+  };
+  const result = withUncheckedQuotes(judgedOn, {
+    sentence: request.claim,
+    verdict: read.verdict === "unsupported" ? read.word : read.verdict,
+    found: quotes,
+    given: (read.evidence?.length ? read.evidence : fallbackMarkers).flatMap(
+      (marker) => session.finalCitation(marker) ?? [],
+    ),
+  });
   return leftOut ? withoutDocumentLeftOut(result, leftOut.name, leftOut.id) : result;
 
   /** The correction a contradiction offers: words the sentence has, and a quote that was found. */

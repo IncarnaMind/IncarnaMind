@@ -12,9 +12,9 @@ const idOf = (value: unknown): string => {
 
 /**
  * Lays out a Note conversation's files when the User starts typing a request, so a Send rarely
- * waits for them (#4392). It starts no program and sends nothing. A conversation that has only
- * been typed into has no row yet: its id is reserved for the Note, and the conversation a Send
- * creates takes it over, so both use one layout.
+ * waits for them (#4392). It sends nothing, and checks the program as the Send's preflight would.
+ * A conversation that has only been typed into has no row yet: its id is reserved for the Note,
+ * and the conversation a Send creates takes it over, so both use one layout.
  */
 export function createConversationFilesTyping(
   db: Database,
@@ -28,6 +28,8 @@ export function createConversationFilesTyping(
     runsOn(mindId: string): Promise<AgentPairing | null>;
     latestConversationId(mindId: string, pairingId: string): string | null;
     busy(conversationId: string): boolean;
+    /** Checks the program that a Send in this conversation would use; never rejects. */
+    check(pairing: AgentPairing, conversationId: string, mindId: string): Promise<void>;
   },
 ) {
   const files = options.conversationFiles;
@@ -53,6 +55,11 @@ export function createConversationFilesTyping(
     if (!allowed()) return;
     await files.warm(conversationId, pairing.id, mindId, allowed);
   };
+  // The program is checked with the switch off too (#4392).
+  const checkAndLayOut = async (...args: Parameters<typeof layOut>): Promise<void> => {
+    const [mindId, conversationId, pairing] = args;
+    await Promise.all([pairing && own.check(pairing, conversationId, mindId), layOut(...args)]);
+  };
 
   async function typed(input: NoteTypedInput): Promise<void> {
     if (!isRecord(input)) throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -62,12 +69,11 @@ export function createConversationFilesTyping(
         ? input.conversationId
         : idOf(input.conversationId);
     const pairingId = input.pairingId === undefined ? undefined : idOf(input.pairingId);
-    if (!files?.warm) return;
     if (typeof requested === "string") {
       const rowPairing = pairingOf(requested);
       if (rowPairing === null) return;
       const pairing = options.askable(mindId).find((each) => each.id === rowPairing);
-      await layOut(mindId, requested, pairing, () => pairingOf(requested) !== null);
+      await checkAndLayOut(mindId, requested, pairing, () => pairingOf(requested) !== null);
       return;
     }
     // Before anything is awaited, so a Send made meanwhile creates its conversation under this id.
@@ -84,7 +90,7 @@ export function createConversationFilesTyping(
       latest === null
         ? () => reserved.get(mindId) === reservation || pairingOf(reservation) !== null
         : () => pairingOf(latest) !== null;
-    await layOut(mindId, latest ?? reservation, pairing, kept);
+    await checkAndLayOut(mindId, latest ?? reservation, pairing, kept);
   }
 
   return {

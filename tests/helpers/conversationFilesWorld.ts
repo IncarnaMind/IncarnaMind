@@ -125,7 +125,9 @@ export async function startWorld(
   reuse?: Partial<Pick<World, "dataDir" | "conversationsDir" | "stateFile">>,
 ): Promise<World> {
   const dataDir = reuse?.dataDir ?? (await createTempDataFolder());
-  const conversationsDir = reuse?.conversationsDir ?? (await createTempDataFolder());
+  const base = reuse?.conversationsDir ?? (await createTempDataFolder());
+  const conversationsDir =
+    reuse?.conversationsDir ?? join(base, "c".repeat(Math.max(1, 77 - base.length)));
   const stateFile = reuse?.stateFile ?? join(dataDir, "conversation-files-dirs.json");
   const events: NoteTurnEvent[] = [];
   const seen: RunSeen[] = [];

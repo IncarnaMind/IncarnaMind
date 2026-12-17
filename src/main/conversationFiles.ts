@@ -218,6 +218,7 @@ export function createConversationFilesStore(
             conversationKey,
             {
               folder,
+              realFolder,
               libraryDir,
               ...finalized.sizes,
               lastUsedAt: usedAt,

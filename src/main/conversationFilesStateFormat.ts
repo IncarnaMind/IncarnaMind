@@ -3,6 +3,7 @@ import { isCandidateMirroredDir } from "./conversationFilesIo";
 
 export interface RecordedConversationDir {
   readonly folder: string;
+  readonly realFolder?: string;
   readonly libraryDir: string;
   /**
    * The most entries the file list has held, its files and the old paths it keeps, which sizes the
@@ -27,7 +28,11 @@ const optionalNonNegInt = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
 
 export const isUsableFolderPath = (value: unknown): value is string =>
-  typeof value === "string" && value !== "" && !value.includes("\0") && isAbsolute(value);
+  typeof value === "string" &&
+  value !== "" &&
+  !value.includes("\0") &&
+  !value.split(/[\\/]/).includes("..") &&
+  isAbsolute(value);
 
 export function parseState(raw: string): {
   readonly map: Map<string, RecordedConversationDir>;
@@ -69,6 +74,7 @@ export function parseState(raw: string): {
         const unsafeSkipCount = optionalNonNegInt(entry.unsafeSkipCount);
         map.set(key, {
           folder: entry.folder,
+          ...(isUsableFolderPath(entry.realFolder) && { realFolder: entry.realFolder }),
           libraryDir: entry.libraryDir,
           fileCount: Math.floor(entry.fileCount),
           ...(totalBytes !== undefined && { totalBytes }),
@@ -89,6 +95,7 @@ export function parseState(raw: string): {
 
 export const sameRecord = (a: RecordedConversationDir, b: RecordedConversationDir): boolean =>
   a.folder === b.folder &&
+  a.realFolder === b.realFolder &&
   a.libraryDir === b.libraryDir &&
   a.fileCount === b.fileCount &&
   a.totalBytes === b.totalBytes &&

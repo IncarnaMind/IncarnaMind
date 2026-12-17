@@ -9,7 +9,7 @@
  */
 import * as Y from "yjs";
 import { citationState, type LiveDocument } from "../../shared/citations";
-import { type SentenceResult, sentenceResultOf } from "../../shared/claimChecks";
+import { type SentenceResult, sentenceResultOf, withPageConfirmed } from "../../shared/claimChecks";
 import { versionsWithLibrary } from "../../shared/libraryFacts";
 import { mindScopeOf } from "../../shared/mindScope";
 import { readProposalAttribute } from "../../shared/proposals";
@@ -358,14 +358,14 @@ export function readFigures(sources: FigureSources): AiUseFigures {
   const checkedForCount: ownAi.CheckedMarkForCount[] = [];
   const requests: string[] = [];
   for (const marked of checkedSentences(fragment)) {
-    const { check, sentence, cited } = marked;
+    const check = withPageConfirmed(marked.check);
     requests.push(check.request);
     const shown = reading.ofMarked(marked, check);
-    const result = sentenceResultOf(shown, check, cited.length);
+    const result = sentenceResultOf(shown, check, marked.cited.length);
     if (!result) continue;
     const fromAnswer = check.fromAnswer !== undefined;
     (fromAnswer ? carried : sentences)[result === "changed" ? "needsRecheck" : result]++;
-    const quoted = firstWords(comparableSentence(sentence), SENTENCE_WORDS);
+    const quoted = firstWords(comparableSentence(marked.sentence), SENTENCE_WORDS);
     const ran = result !== "notChecked";
     const model = ran ? sources.modelName(check.providerId, check.modelId, check.agent) : null;
     ownAi.addCheckedSentence(
