@@ -2,6 +2,7 @@
  * "Matches the page" on a Check's quote that a scan was unsure of a word of (#4346): the verdict
  * the Check gave is kept on the Not checked mark, and shows once the User confirms the page.
  */
+import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { Document, OwnAiCheckEnd } from "../../src/core";
@@ -99,6 +100,12 @@ function writeCheck(client: MindClient, check: ClaimCheckAttributes): void {
 /** The mark as the Note holds it, unread: what a build that doesn't know the verdict kept reads. */
 function storedMark(client: MindClient, check: ClaimCheckAttributes): unknown {
   return textOf(client, check.text).toDelta()[0]?.attributes?.[checkKeyOf(check.id)];
+}
+
+function markIn(client: MindClient, text: string): ClaimCheckAttributes {
+  const check = claimSpans(readMind(client), null).find((each) => each.check.text === text)?.check;
+  if (!check) throw new Error(`No mark on "${text}".`);
+  return check;
 }
 
 beforeAll(async () => {
@@ -214,13 +221,6 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
       const versions = new Map(
         (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
       );
-      const markIn = (client: MindClient, text: string) => {
-        const check = claimSpans(readMind(client), null).find(
-          (each) => each.check.text === text,
-        )?.check;
-        if (!check) throw new Error(`No mark on "${text}".`);
-        return check;
-      };
       const shown = (
         check: ClaimCheckAttributes,
         now: { text?: string; versions?: ReadonlyMap<string, string> } = {},
@@ -300,6 +300,63 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
       expect(notFound.state).toBe("unsupported");
       expect(notFound.unsupported?.word).toBe("not-found");
       expect(notFound.given).toBeUndefined();
+    },
+  );
+});
+
+describe("the built-in Check on a scan's unsure quote (#4346)", { timeout: 90_000 }, () => {
+  // protects=the built-in Check gives the same reason and word as the User's own AI for a quote on a word its scan may have misread, keeps the verdict, and shows it once the page is confirmed (#4346); fails_when=the built-in Check says the quote isn't in the Document or drops the verdict it gave
+  it.each(["en", "zh-CN"] as const)(
+    "names the word and keeps the verdict (%s)",
+    async (language) => {
+      const fx = FIXTURES[language];
+      const { core } = await startAgentsCore(
+        checkingModel({
+          [fx.noFigureClaim]: { verdict: "supported", quote: fx.unsureLine, says: fx.explanation },
+        }),
+        {
+          textRecognizer: recognizerFor({
+            pages: {
+              1: { lines: [{ text: fx.unsureLine, unsure: [fx.unsureWord] }, fx.cleanLine] },
+            },
+          }),
+          textRecognitionModelSource: NO_MODEL_FILES,
+        },
+      );
+      await core.updateSettings({ user: { language } });
+      const folder = await core.createLibraryGroup({ name: "Bills", description: "" });
+      const sources = await createSourceFolder();
+      const [added] = await addAndProcess(core, [
+        await writeSourceFile(sources, fx.billName, buildPdf([{ scan: picture(fx.pictureId) }])),
+      ]);
+      if (!added) throw new Error("The scanned bill wasn't added.");
+      await core.assignDocumentGroup(added.id, folder.id);
+      const mind = await core.createMind({ title: "Bill check", folderId: folder.id });
+      const window = await connectToMind(core, mind.id);
+      writeMind(window, [note(fx.noFigureClaim)]);
+      await window.settled();
+      expect(
+        await core.checkMind({ requestId: randomUUID(), mindId: mind.id, mode: "all" }),
+      ).toMatchObject({ kind: "checked" });
+      await window.settled();
+
+      const versions = new Map(
+        (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
+      );
+      const now = { footing: "not-yet-known", versions, folderId: folder.id, scope: null } as const;
+      const held = markIn(window, fx.noFigureClaim);
+      expect(claimCheckShown(held, { ...now, text: held.text })).toEqual({
+        state: "not-checked",
+        reason: "unsure-word",
+      });
+      expect(held.detail).toBe(fx.unsureWord);
+      expect(held.evidence).toMatchObject({ quote: fx.unsureLine, checkReason: "unsure-word" });
+      expect(held.given?.verdict).toBe("supported");
+      const quote = held.evidence;
+      if (!quote) throw new Error("No unsure quote.");
+      expect(claimCheckShown(withPageChecked(held, quote), { ...now, text: held.text })).toEqual({
+        state: "supported",
+      });
     },
   );
 });

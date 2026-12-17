@@ -81,3 +81,18 @@ export function withScanQuotes(result: ClaimCheckResult, input: ScanQuotesInput)
     excluded: [...result.excluded],
   };
 }
+
+/**
+ * `whole`, the sentence's result read from its parts, with what `result` kept of its scan's unsure
+ * quotes: a part carries neither the verdict held back nor the quotes beside it.
+ */
+export function keepScanQuotes(
+  whole: ClaimCheckResult,
+  result: ClaimCheckResult,
+): ClaimCheckResult {
+  const beside = result.scanQuotes?.length ? { scanQuotes: result.scanQuotes } : {};
+  if (whole.verdict !== "not-checked") return { ...whole, ...beside };
+  const given =
+    result.verdict === "not-checked" && whole.reason === "unsure-word" ? result.given : undefined;
+  return { ...whole, ...beside, ...(given && { given }) };
+}

@@ -60,6 +60,7 @@ import {
   setUpRun,
   withoutDocumentLeftOut,
 } from "./checkSetup";
+import { cantCheckOf, fallbackOf, notCheckedFallback } from "./evidenceFallback";
 import { explainedIn } from "./explanations";
 import {
   checkInstructions,
@@ -68,6 +69,7 @@ import {
   readsAsRefusal,
   readVerdict,
 } from "./prompt";
+import { keepScanQuotes, withScanQuotes } from "./scanQuotes";
 import type { BatchCall } from "./sentenceBatch";
 
 export interface ClaimCheckDependencies {
@@ -236,9 +238,12 @@ const asWhole = (
 ): ClaimCheckResult =>
   claim.length === 0
     ? { ...result, parts: [] }
-    : resultFromParts([
-        partWithResult({ kind: "fact", span: { start: 0, end: claim.length } }, result, more),
-      ]);
+    : keepScanQuotes(
+        resultFromParts([
+          partWithResult({ kind: "fact", span: { start: 0, end: claim.length } }, result, more),
+        ]),
+        result,
+      );
 
 /** A sentence's result, with the quotes that decide it beside the first, which its card shows too. */
 type Judged = ClaimCheckResult & { more?: readonly Citation[]; retryRefusal?: true };
@@ -490,7 +495,17 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   const named = found(read.evidence ?? []);
   const quotes =
     named.length > 0 ? named : found(Array.from({ length: MARKERS_READ }, (_, at) => at + 1));
-  const [quoted, ...more] = quotes;
+  const [quoted] = quotes;
+  // The quotes it gave that the Citation check couldn't check: a scan's unsure word, a page with
+  // no text (#4346).
+  const unchecked = cantCheckOf(
+    uniqueCitations(
+      (read.evidence?.length ? read.evidence : fallbackMarkers).flatMap((marker) => {
+        const citation = session.finalCitation(marker);
+        return citation?.check === "cant-check" ? [citation] : [];
+      }),
+    ),
+  );
   const recordedQuotes = () =>
     found(Array.from({ length: MARKERS_READ }, (_, at) => at + 1)).map((each) => each.quote);
   // A verdict with no quote of its own rests on the working, where the model worked the figure
@@ -524,11 +539,17 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
     if (rowsOf(worked).some((rows) => rows.cut)) return notChecked("rows-cut", file);
   }
   const working = worked && { ...workingOf(worked), ...(lists && { library: lists.read }) };
-  const evidence =
-    quoted ?? (worked ? (rowsOf(worked)[0]?.citation ?? lists?.citation) : undefined);
   const readDocs = readDocumentIds();
   const readBeyond = readDocs.length > 0 ? { readBeyondEvidence: readDocs } : {};
-  const result = ((): Judged => {
+  const lineOfWorking =
+    read.working && workingAddsUp(read.working, recordedQuotes()) !== false
+      ? read.working
+      : undefined;
+  /** The verdict as it reads on `quotes`: those the Citation check found, or those it gives. */
+  const judgedOn = (quotes: readonly Citation[]): Judged => {
+    const [quoted, ...more] = quotes;
+    const evidence =
+      quoted ?? (worked ? (rowsOf(worked)[0]?.citation ?? lists?.citation) : undefined);
     if (read.verdict === "unsupported")
       return {
         verdict: "unsupported",
@@ -609,14 +630,33 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       calculation: null,
       ...(working && { working }),
       // A line of working shows only where its arithmetic adds up over the quotes' numbers (#3393).
-      ...(read.working &&
-        workingAddsUp(read.working, recordedQuotes()) !== false && { workedOut: read.working }),
+      ...(lineOfWorking && { workedOut: lineOfWorking }),
       ...court.citedCase(evidence ?? null),
       ...facts(),
       ...readBeyond,
       ...(more.length > 0 && { more }),
     };
-  })();
+  };
+  const onFound = judgedOn(quotes);
+  const unsure = unchecked?.unsureQuotes ?? [];
+  const word = read.verdict === "unsupported" ? read.word : read.verdict;
+  const fallback =
+    onFound.verdict === "not-checked" && onFound.reason === "no-evidence" && word
+      ? fallbackOf(
+          word,
+          unchecked,
+          [],
+          () => true,
+          () => false,
+        )
+      : undefined;
+  const result = withScanQuotes(fallback ? notCheckedFallback(fallback) : onFound, {
+    sentence: request.claim,
+    asGiven: unsure.length > 0 && quotes.length === 0 ? judgedOn(unsure) : onFound,
+    found: quotes,
+    unsure,
+    ...(lineOfWorking && { workedOut: lineOfWorking }),
+  });
   return leftOut ? withoutDocumentLeftOut(result, leftOut.name, leftOut.id) : result;
 
   /** The correction a contradiction offers: words the sentence has, and a quote that was found. */
