@@ -5099,6 +5099,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       called: (call) => heardCall(current ?? latest, call),
       noteDocumentsRead: (ids) => sessions.noteRead(conversation.id, ids),
       markReadsUnknown: () => sessions.markUnknown(conversation.id),
+      givenHandles: () => sessions.givenHandles(conversation.id),
       sessionReads: () => sessions.reads(conversation.id),
       preloadChecks: () =>
         buildPreloadChecks(

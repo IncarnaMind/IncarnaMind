@@ -16,6 +16,9 @@ export const messages = {
     "IncarnaMind 找不到上一处修改结束的段落：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddWaiting":
     "你在这篇笔记上的上一处修改仍在等待用户确认，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.citationClosest":
+    "未添加：{typed} 不是此处给出的引用标识。最接近的是：{closest}。请换上正确的那一个，无需再次搜索。",
+  "agents.propose.citationClosestItem": "{cite}（“{quote}”，“{document}”）",
   "agents.propose.citationCantCheck":
     "未添加：无法核对该段落中的这条引文。请从下方段落原样复制更长的一段话并更新笔记：",
   "agents.propose.citationCantCheckShort": "未添加：无法核对该段落中的这条引文。",
@@ -36,6 +39,8 @@ export const messages = {
     "未添加：这条引文在该段落中未逐字找到。请从下方段落原样复制引文并更新笔记：",
   "agents.propose.citationNotFoundFile": "未添加：这条引文在该文件中未逐字找到。",
   "agents.propose.citationNotFoundShort": "未添加：这条引文在该段落中未逐字找到。",
+  "agents.propose.citationReadAs":
+    "已将 {typed} 读作 {given}，它是此处给出的引用标识中唯一与之相差一处的：“{quote}”（“{document}”）。",
   "agents.propose.citationSentenceOutOfRange":
     "未添加：第 {index} 句超出范围，“{document}”的该段落共 {count} 句（编号 1–{count}）。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationSentenceOutOfRangeLocated":

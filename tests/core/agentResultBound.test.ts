@@ -284,7 +284,8 @@ async function citeTokens(agent: Agent, documentIds: string[], want: number): Pr
 function noteText(language: Language, tokens: readonly string[], badEvery = 0): string {
   return tokens
     .map((token, i) => {
-      const cite = badEvery > 0 && i % badEvery === 0 ? token.replace(/\]$/, "x]") : token;
+      // Two edits off, so no bad handle is read as the one it slipped from (#4131).
+      const cite = badEvery > 0 && i % badEvery === 0 ? token.replace(/\]$/, "xq]") : token;
       return language === "en"
         ? `Finding ${i}: the depot figures moved as the minutes record ${cite}.`
         : `第${i}条发现：仓库数据如会议纪要所记录的那样变化${cite}。`;
