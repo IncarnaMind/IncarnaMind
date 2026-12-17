@@ -114,6 +114,7 @@ import { createFilesClosing } from "./agents/conversationFilesWork";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { classifyMeetingBlock } from "./agents/meetingNotesGuard";
 import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
@@ -279,12 +280,8 @@ import { createCanvases } from "./canvases";
 import { formatScheduleModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
-import {
-  createWallGate,
-  markReadSet,
-  NO_READING_REASONS,
-  withheldDocumentLabel,
-} from "./checkRecord/wallGate";
+import { markReadSet } from "./checkRecord/markReadSet";
+import { createWallGate, NO_READING_REASONS, withheldDocumentLabel } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { COMPARISON_TASK, createComparisons } from "./comparisons";
@@ -581,7 +578,7 @@ import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
 import { createUsageData } from "./usageData";
 import { aiProgramOf } from "./usageEvents";
 import { addedCounts, trackUsage } from "./usageTracking";
-import { wireCoreVersions, withNoteCheckpoints } from "./versions/wire";
+import { refreshNoteOutput, wireCoreVersions, withNoteCheckpoints } from "./versions/wire";
 import { createWindowCommands } from "./windowCommands";
 import { createWindowPresence, type HostWindow } from "./windowPresence";
 import { createWordImports, wordErrorFields } from "./wordImports";
@@ -2552,7 +2549,9 @@ export function createCore(adapters: CoreAdapters): Core {
     now,
     requireMind: (mindId) => writableMind(mindId).id,
     recordAiUse: (inputs) => recordAllAiUse(inputs),
-    checkpoint: (mindId) => checkpoints.save(mindId, "accept"),
+    checkpoint: (mindId, requests) => checkpoints.saveBeforeAccept(mindId, requests),
+    afterApply: (mindId, turnId) =>
+      refreshNoteOutput(db, mindId, turnId, content.storedState(mindId), now(), aiOutputs.notify),
     reportError: (mindId, error) =>
       console.error(`AI use recording failed for Mind ${mindId}:`, error),
   });
@@ -6624,6 +6623,13 @@ export function createCore(adapters: CoreAdapters): Core {
     }
     return cues;
   }
+  /** A saved Transcript's Passages once its newest lines are read, or after a short wait. */
+  const savedTranscript = async (documentId: string) => {
+    const meeting = meetings.list().find((each) => each.transcript?.documentId === documentId);
+    const version = meeting ? await transcripts?.refresh(meeting.id) : null;
+    await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS, version ?? undefined);
+    return documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
+  };
   const meetingNotesContext = createMeetingNotesContext({
     listMeetings: () => meetings.list(),
     isLive: (meeting) => isLive(meeting),
@@ -6633,7 +6639,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     listSkills: () => skills.list(),
     skillDraft: (skillId) => skills.draftOf(skillId),
-    passagesOf: (documentId) => documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
+    passagesOf: savedTranscript,
     language: () => settings.get().language,
   });
   const meetingWriteupTemplate = meetingNotesContext.writeupTemplate;
@@ -6648,10 +6654,7 @@ export function createCore(adapters: CoreAdapters): Core {
     userName: () => settings.get().user.authorName,
     writeupTemplate: meetingWriteupTemplate,
     transcript: async (documentId) => {
-      const meeting = meetings.list().find((each) => each.transcript?.documentId === documentId);
-      const version = meeting ? await transcripts?.refresh(meeting.id) : null;
-      await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS, version ?? undefined);
-      const passages = await documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
+      const passages = await savedTranscript(documentId);
       // Passages overlap for search: sent whole, the model read two lines in five twice (#3151).
       return adapters.notesLinesRepeated?.() ? passages : withoutOverlap(passages);
     },
@@ -7411,7 +7414,6 @@ export function createCore(adapters: CoreAdapters): Core {
         title: checkTargets.title(mindId),
       });
       const liveDocs = documents.names();
-      const allLiveInReach = reach === null || liveDocs.every((doc) => reach.has(doc.id));
       let supported = 0;
       let checking = 0;
       let judged = 0;
@@ -7471,7 +7473,8 @@ export function createCore(adapters: CoreAdapters): Core {
                   .join(" | ")
               : sentence,
           result,
-          says: readSet.unknown && !allLiveInReach ? null : rawSays,
+          // Unknown reads may include a Document since deleted that was out of reach (#4080).
+          says: readSet.unknown && reach !== null ? null : rawSays,
           // Every Document the mark's reason rests on: what it says is told only to an agent that reaches them.
           documents: readSet.documentIds,
           ...(readSet.unknown && { readSetUnknown: true as const }),
@@ -7585,6 +7588,8 @@ export function createCore(adapters: CoreAdapters): Core {
         keepMatching: (documentId, contentHash, lostLigatures) =>
           citing.keepMatching(documentId, contentHash, { lostLigatures }),
       },
+      earlierMeetingNotes: (mindId) =>
+        meetingFill.earlierNotes(mindId, (element) => classifyMeetingBlock(element) === null),
       transcriptKeyNow: (documentId) =>
         transcriptTextKey(
           documentTextOf(

@@ -644,4 +644,119 @@ describe("protocol-native graceful Stop on warm Note sessions", () => {
       await runner.closeWarm?.();
     }
   });
+
+  // protects=a warm run ended by something other than the User's own Stop, as its Note leaving the program's reach, stops at once without the graceful interrupt, so the program never goes on in a Note it may no longer reach (#4144); fails_when=any end of the run's signal takes the graceful path
+  it.each([
+    ["claude-code", "11111111-1111-4111-8111-111111111111"],
+    ["codex", "22222222-2222-4222-8222-222222222222"],
+    ["opencode", "33333333-3333-4333-8333-333333333333"],
+  ] as const)(
+    "stops warm %s at once when the run ends without the User's Stop",
+    async (client, sessionId) => {
+      const runner = createOwnAi({
+        command: claudeCmd,
+        codexCommand: codexCmd,
+        opencodeCommand: opencodeCmd,
+        conversations,
+        warmIdleMs: 30_000,
+        stopGraceMs: 5_000,
+      });
+      try {
+        const ended = new AbortController();
+        let said = false;
+        const run = runner.run({
+          client,
+          server: DUMMY_SERVER,
+          leaseKey: `lease-${client}-reach`,
+          tools: "all",
+          own: DUMMY_OWN,
+          instructions: "Help.",
+          prompt: "GRACEFUL_HOLD",
+          conversation: { key: `conv-${client}-reach`, sessionId, resume: false },
+          progress: (step) => {
+            if (step.kind === "said" && !said) {
+              said = true;
+              ended.abort();
+            }
+          },
+          signal: ended.signal,
+          stops: { stopSignal: new AbortController().signal, hardStop: ended.signal },
+        });
+        await expect(run).rejects.toThrow();
+        const events = await readEvents();
+        expect(
+          events.filter(
+            (e) =>
+              (e.event === "control" && e.subtype === "interrupt") || e.method === "turn/interrupt",
+          ),
+        ).toEqual([]);
+        const pid = events.find((e) => e.event === "spawn")?.pid ?? 0;
+        await waitUntilDead(pid);
+      } finally {
+        await runner.closeWarm?.();
+      }
+    },
+  );
+  // protects=a stop that isn't the User's, coming while the User's Stop waits for a program that ignores its interrupt, kills the program at once instead of after the grace period (#4144); fails_when=the second stop is lost and the program lives on through the grace period in a Note it may no longer reach
+  it.each([
+    ["claude-code", "11111111-1111-4111-8111-111111111111"],
+    ["codex", "22222222-2222-4222-8222-222222222222"],
+    ["opencode", "33333333-3333-4333-8333-333333333333"],
+  ] as const)(
+    "stops warm %s at once when its Note leaves reach during the User's Stop",
+    async (client, sessionId) => {
+      const runner = createOwnAi({
+        command: claudeCmd,
+        codexCommand: codexCmd,
+        opencodeCommand: opencodeCmd,
+        conversations,
+        warmIdleMs: 30_000,
+        stopGraceMs: 5_000,
+      });
+      try {
+        const user = new AbortController();
+        const hard = new AbortController();
+        let said = false;
+        const run = runner.run({
+          client,
+          server: DUMMY_SERVER,
+          leaseKey: `lease-${client}-late`,
+          tools: "all",
+          own: DUMMY_OWN,
+          instructions: "Help.",
+          prompt: "HUNG_HOLD",
+          conversation: { key: `conv-${client}-late`, sessionId, resume: false },
+          progress: (step) => {
+            if (step.kind === "said" && !said) {
+              said = true;
+              user.abort();
+            }
+          },
+          signal: AbortSignal.any([user.signal, hard.signal]),
+          stops: { stopSignal: user.signal, hardStop: hard.signal },
+        });
+        const ended = run.then(
+          () => "finished",
+          () => "rejected",
+        );
+        const asked = () =>
+          readEvents().then((events) =>
+            events.some(
+              (e) =>
+                (e.event === "control" && e.subtype === "interrupt") ||
+                e.method === "turn/interrupt" ||
+                e.method === "session/cancel",
+            ),
+          );
+        await expect.poll(asked, { timeout: 4_000 }).toBe(true);
+        const pid = (await readEvents()).find((e) => e.event === "spawn")?.pid ?? 0;
+        expect(isPidAlive(pid)).toBe(true);
+        hard.abort();
+        await waitUntilDead(pid, 1_000);
+        expect(await ended).toBe("rejected");
+      } finally {
+        await runner.closeWarm?.();
+      }
+    },
+  );
 });

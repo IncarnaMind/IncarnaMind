@@ -6,8 +6,8 @@
  *   1. No template (`templateId: null`) on a blank Note
  *   2. Built-in Team sync template (`meeting-team`: Progress, Decisions, Blockers, Next steps with owners) on a blank Note
  *   3. Custom User template (`customer-review`: Customer priorities, Open commitments, Risks) on a blank Note
- *   4. Refill with Team sync over Case 1's finished notes + two User additions (User heading + line, and a User sentence inside an AI section)
- *   5. Fill in again with the same template over Case 1's finished notes + the same two User additions
+ *   4. Refill with Team sync over notes an earlier press of Write notes wrote in the same meeting + the User's additions (a heading + line, a table, a picture, a code block, and a sentence inside an AI section)
+ *   5. Fill in again over notes an earlier press wrote in the same meeting + the same User additions
  *
  * Reports per run: headings written, citation count, elapsed seconds, AI requests, proposed change
  * count, prompts sent, and refill preservation/replacement checks for Cases 4–5. Dry-runs offline
@@ -140,6 +140,8 @@ export interface RefillCheckResult {
   userPictureKept: boolean;
   userCodeBlockKept: boolean;
   staleEarlierHeadings: string[];
+  /** Blocks the earlier press wrote still in the Note as they were, beside the new notes (#4319). */
+  earlierBlocksLeft: number;
   duplicateSentences: string[];
   templateHeadingsInOrder: boolean | null;
 }
@@ -326,30 +328,6 @@ function checkHeadingsInOrder(
   return true;
 }
 
-function rewriteNodeForMeeting(
-  node: NodeJSON,
-  transcriptDocumentId: string,
-  topLevel: boolean,
-): NodeJSON {
-  const attrs = node.attrs ? { ...node.attrs } : undefined;
-  const nextAttrs: Record<string, unknown> | undefined = topLevel
-    ? { ...attrs, [BLOCK_ID_ATTRIBUTE]: randomUUID() }
-    : node.type === CITATION_NODE && attrs
-      ? { ...attrs, documentId: transcriptDocumentId }
-      : attrs;
-  return {
-    ...node,
-    ...(nextAttrs ? { attrs: nextAttrs } : {}),
-    ...(node.content
-      ? {
-          content: node.content.map((child) =>
-            rewriteNodeForMeeting(child, transcriptDocumentId, false),
-          ),
-        }
-      : {}),
-  };
-}
-
 function makePlainUserBlock(
   nodeName: "heading" | "paragraph",
   text: string,
@@ -404,71 +382,58 @@ function makePlainUserCodeBlock(): Y.XmlElement {
   });
 }
 
-/**
- * Clones Case 1's finished notes (keeping `generated` marks and remapping Citation `documentId` to
- * the new meeting's Transcript) and inserts plain User additions as a person would type or paste
- * them: a User heading + line, a pasted table, a picture, a code block, and a User sentence inside
- * the first AI-written section.
- */
-function buildRefillSeedUpdate(
-  baseSnapshot: MindContentSnapshot,
-  case1Snapshot: MindContentSnapshot,
-  transcriptDocumentId: string,
-): Uint8Array {
-  const case1Doc = new Y.Doc();
-  const targetDoc = new Y.Doc();
+const isTitle = (element: unknown): boolean =>
+  element instanceof Y.XmlElement &&
+  element.nodeName === "heading" &&
+  Number(element.getAttribute("level") ?? 0) === 1;
+
+/** The Note's Blocks below its title, by Block id, each as it stands. */
+function blocksBelowTitle(snapshot: Pick<MindContentSnapshot, "state">): Map<string, string> {
+  const doc = new Y.Doc();
   try {
-    Y.applyUpdate(case1Doc, case1Snapshot.state);
-    Y.applyUpdate(targetDoc, baseSnapshot.state);
-    const before = Y.encodeStateVector(targetDoc);
-    const case1Blocks = case1Doc.getXmlFragment(MIND_CONTENT_FIELD);
-    const targetBlocks = targetDoc.getXmlFragment(MIND_CONTENT_FIELD);
+    Y.applyUpdate(doc, snapshot.state);
+    const blocks = new Map<string, string>();
+    for (const child of doc.getXmlFragment(MIND_CONTENT_FIELD).toArray()) {
+      if (!(child instanceof Y.XmlElement) || isTitle(child)) continue;
+      const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (typeof id === "string") blocks.set(id, JSON.stringify(nodeOf(child)));
+    }
+    return blocks;
+  } finally {
+    doc.destroy();
+  }
+}
 
-    targetDoc.transact(() => {
-      const hasTitle =
-        targetBlocks.length > 0 &&
-        targetBlocks.get(0) instanceof Y.XmlElement &&
-        (targetBlocks.get(0) as Y.XmlElement).nodeName === "heading" &&
-        Number((targetBlocks.get(0) as Y.XmlElement).getAttribute("level") ?? 0) === 1;
-      const keepStart = hasTitle ? 1 : 0;
-      if (targetBlocks.length > keepStart) {
-        targetBlocks.delete(keepStart, targetBlocks.length - keepStart);
-      }
-      const cloned: Y.XmlElement[] = [];
-      for (const child of case1Blocks.toArray()) {
-        if (!(child instanceof Y.XmlElement)) continue;
-        if (child.nodeName === "heading" && Number(child.getAttribute("level") ?? 0) === 1)
-          continue;
-        cloned.push(
-          createElement(rewriteNodeForMeeting(nodeOf(child), transcriptDocumentId, true)),
-        );
-      }
-      const userHeading = makePlainUserBlock("heading", USER_HEADING, 2);
-      const userHeadingLine = makePlainUserBlock("paragraph", USER_HEADING_LINE);
-      const userTable = makePlainUserTable();
-      const userPicture = makePlainUserPicture();
-      const userCode = makePlainUserCodeBlock();
-      const userInline = makePlainUserBlock("paragraph", USER_INLINE_SENTENCE);
-
-      const firstAiHeadingIdx = cloned.findIndex((el) => el.nodeName === "heading");
-      const inlineAt = firstAiHeadingIdx >= 0 ? firstAiHeadingIdx + 1 : Math.min(1, cloned.length);
-      cloned.splice(inlineAt, 0, userInline);
-
-      const titleBlock = hasTitle ? [] : [makePlainUserBlock("heading", "Meeting notes review", 1)];
-      targetBlocks.insert(keepStart, [
-        ...titleBlock,
-        userHeading,
-        userHeadingLine,
-        userTable,
-        userPicture,
-        userCode,
-        ...cloned,
+/**
+ * The User's additions to the notes an earlier press wrote, as a person would type or paste them:
+ * a heading + line, a pasted table, a picture and a code block below the title, and a sentence of
+ * their own inside the first section the AI wrote.
+ */
+function buildRefillUserAdditions(snapshot: MindContentSnapshot): Uint8Array {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, snapshot.state);
+    const before = Y.encodeStateVector(doc);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    doc.transact(() => {
+      const children = blocks.toArray();
+      const firstAiHeading = children.findIndex(
+        (child, at) => at > 0 && child instanceof Y.XmlElement && child.nodeName === "heading",
+      );
+      blocks.insert(firstAiHeading >= 0 ? firstAiHeading + 1 : blocks.length, [
+        makePlainUserBlock("paragraph", USER_INLINE_SENTENCE),
+      ]);
+      blocks.insert(isTitle(children[0]) ? 1 : 0, [
+        makePlainUserBlock("heading", USER_HEADING, 2),
+        makePlainUserBlock("paragraph", USER_HEADING_LINE),
+        makePlainUserTable(),
+        makePlainUserPicture(),
+        makePlainUserCodeBlock(),
       ]);
     });
-    return Y.encodeStateAsUpdate(targetDoc, before);
+    return Y.encodeStateAsUpdate(doc, before);
   } finally {
-    case1Doc.destroy();
-    targetDoc.destroy();
+    doc.destroy();
   }
 }
 
@@ -614,8 +579,6 @@ export async function runMeetingTemplates(options: {
 
   const runs: MeetingTemplateRunResult[] = [];
   let modelUsed: string | null = options.model ?? null;
-  let case1Snapshot: MindContentSnapshot | null = null;
-  let case1Headings: string[] = [];
 
   for (const spec of specs) {
     const seeded = await host.seedStoppedMeeting({
@@ -623,22 +586,40 @@ export async function runMeetingTemplates(options: {
       lines: SEEDED_TRANSCRIPT_ME,
       theirLines: SEEDED_TRANSCRIPT_THEM,
     });
+    const pairing = await meetingNotesPairing(host, seeded.mindId, programId, {
+      ...(options.mode ? { mode: options.mode } : {}),
+      ...(options.model ? { model: options.model } : {}),
+    });
+    if (pairing.requestModel) modelUsed = pairing.requestModel;
+    else if (pairing.defaultModel) modelUsed ??= pairing.defaultModel;
+
+    // Writing again replaces what an earlier press of Write notes wrote in the same meeting (#4319).
+    let earlierBlocks = new Map<string, string>();
+    let earlierHeadings: string[] = [];
     if (spec.fromCase1) {
-      if (!case1Snapshot) {
+      const earlier = await runMeetingNotesTurn({
+        host,
+        mindId: seeded.mindId,
+        pairing,
+        words: specs[0]?.words ?? "Write the notes from the call",
+        templateId: null,
+        timeoutMs,
+      });
+      if (earlier.errors.length > 0) {
         throw new Error(
-          `Case "${spec.id}" requires Case 1 finished notes, which were not captured.`,
+          `Case "${spec.id}": the earlier press failed: ${earlier.errors.join("; ")}`,
         );
       }
-      const baseSnapshot = await host.readMindSnapshot(seeded.mindId);
-      if (!baseSnapshot) {
-        throw new Error(`Could not read initial Note snapshot for Case "${spec.id}".`);
+      const landed = await host.readMindSnapshot(seeded.mindId);
+      const accept = landed ? buildAcceptProposalsUpdate(landed) : null;
+      if (accept) await host.applyMindUpdate(seeded.mindId, accept);
+      const written = await host.readMindSnapshot(seeded.mindId);
+      if (!written) {
+        throw new Error(`Could not read the earlier notes for Case "${spec.id}".`);
       }
-      const seedUpdate = buildRefillSeedUpdate(
-        baseSnapshot,
-        case1Snapshot,
-        seeded.transcriptDocumentId,
-      );
-      await host.applyMindUpdate(seeded.mindId, seedUpdate);
+      earlierBlocks = blocksBelowTitle(written);
+      earlierHeadings = inspectTemplateNote(written).headings;
+      await host.applyMindUpdate(seeded.mindId, buildRefillUserAdditions(written));
       await host.setMeetingWriteupTemplate?.(seeded.meetingId, spec.templateId);
     } else if (spec.seedUserBlocks) {
       const baseSnapshot = await host.readMindSnapshot(seeded.mindId);
@@ -647,13 +628,6 @@ export async function runMeetingTemplates(options: {
       }
       await host.applyMindUpdate(seeded.mindId, buildCase6SeedUpdate(baseSnapshot));
     }
-
-    const pairing = await meetingNotesPairing(host, seeded.mindId, programId, {
-      ...(options.mode ? { mode: options.mode } : {}),
-      ...(options.model ? { model: options.model } : {}),
-    });
-    if (pairing.requestModel) modelUsed = pairing.requestModel;
-    else if (pairing.defaultModel) modelUsed ??= pairing.defaultModel;
 
     const wireStartIdx = (await readJsonl<RawWireEntry>(wireOut)).length;
     const turn = await runMeetingNotesTurn({
@@ -703,11 +677,6 @@ export async function runMeetingTemplates(options: {
       errors.push("No citations written into the Note.");
     }
 
-    if (spec.id === "no-template" && snapshot) {
-      case1Snapshot = snapshot;
-      case1Headings = inspected.headings;
-    }
-
     const allWire = await readJsonl<RawWireEntry>(wireOut);
     const wireSummary = summarizeWire(allWire.slice(wireStartIdx));
     const traceDetails = await readTraceDetails(runDataDir, activeConversationId, activeTurnId);
@@ -734,7 +703,7 @@ export async function runMeetingTemplates(options: {
       }
       const staleEarlierHeadings =
         spec.expectedHeadings.length > 0
-          ? case1Headings.filter((h) => {
+          ? earlierHeadings.filter((h) => {
               const key = h.trim().toLowerCase();
               return (
                 key !== USER_HEADING.toLowerCase() &&
@@ -742,11 +711,15 @@ export async function runMeetingTemplates(options: {
                 (writtenCounts.get(key) ?? 0) > 0
               );
             })
-          : case1Headings.filter((h) => {
+          : earlierHeadings.filter((h) => {
               const key = h.trim().toLowerCase();
               return key !== USER_HEADING.toLowerCase() && (writtenCounts.get(key) ?? 0) > 1;
             });
 
+      const now = snapshot ? blocksBelowTitle(snapshot) : new Map<string, string>();
+      const earlierBlocksLeft = [...earlierBlocks].filter(
+        ([id, block]) => now.get(id) === block,
+      ).length;
       const duplicateSentences = findDuplicateSentences(inspected.nonHeadingBlocks);
       const templateHeadingsInOrder =
         spec.expectedHeadings.length > 0
@@ -761,6 +734,7 @@ export async function runMeetingTemplates(options: {
         userPictureKept,
         userCodeBlockKept,
         staleEarlierHeadings,
+        earlierBlocksLeft,
         duplicateSentences,
         templateHeadingsInOrder,
       };
@@ -776,6 +750,9 @@ export async function runMeetingTemplates(options: {
       if (!userCodeBlockKept) errors.push(`User code block dropped: "${USER_CODE_SNIPPET}"`);
       if (staleEarlierHeadings.length > 0) {
         errors.push(`Earlier headings still present: ${staleEarlierHeadings.join(", ")}`);
+      }
+      if (earlierBlocksLeft > 0) {
+        errors.push(`Earlier notes left beside the new: ${earlierBlocksLeft} Blocks`);
       }
       if (duplicateSentences.length > 0) {
         errors.push(`Duplicate sentences (${duplicateSentences.length}): ${duplicateSentences[0]}`);
@@ -891,8 +868,8 @@ export function renderMeetingTemplatesMarkdown(report: MeetingTemplatesReport): 
       "",
       "## Refill checks (Cases 4–5)",
       "",
-      "| Run | User heading | User line | User sentence | Table | Picture | Code block | Refused & corrected | Stale headings | Duplicates | Headings & order | Citations | Proposals | Seconds |",
-      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: |",
+      "| Run | User heading | User line | User sentence | Table | Picture | Code block | Refused & corrected | Stale headings | Earlier Blocks left | Duplicates | Headings & order | Citations | Proposals | Seconds |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- | ---: | ---: | ---: |",
     );
     for (const run of refillRuns) {
       const r = run.refill;
@@ -904,7 +881,7 @@ export function renderMeetingTemplatesMarkdown(report: MeetingTemplatesReport): 
           ? run.headingsWritten.join(" → ") || "—"
           : `${r.templateHeadingsInOrder ? "ok" : "WRONG"} (${run.headingsWritten.join(" → ")})`;
       lines.push(
-        `| ${run.label} | ${yn(r.userHeadingKept)} | ${yn(r.userHeadingLineKept)} | ${yn(r.userInlineSentenceKept)} | ${yn(r.userTableKept)} | ${yn(r.userPictureKept)} | ${yn(r.userCodeBlockKept)} | ${yn(run.refusedAndCorrected)} (${run.refusedProposeCalls}) | ${stale} | ${r.duplicateSentences.length} | ${orderText} | ${run.citationCount} | ${run.proposalCount} | ${run.wallSec.toFixed(2)}s |`,
+        `| ${run.label} | ${yn(r.userHeadingKept)} | ${yn(r.userHeadingLineKept)} | ${yn(r.userInlineSentenceKept)} | ${yn(r.userTableKept)} | ${yn(r.userPictureKept)} | ${yn(r.userCodeBlockKept)} | ${yn(run.refusedAndCorrected)} (${run.refusedProposeCalls}) | ${stale} | ${r.earlierBlocksLeft} | ${r.duplicateSentences.length} | ${orderText} | ${run.citationCount} | ${run.proposalCount} | ${run.wallSec.toFixed(2)}s |`,
       );
     }
   }

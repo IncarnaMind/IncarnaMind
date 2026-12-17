@@ -1034,9 +1034,9 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         await firstStarted.promise;
 
         const firstPrompt = runner.runs[0]?.prompt ?? "";
-        expect(firstPrompt).toContain("replace any earlier AI-written meeting notes");
+        expect(firstPrompt).toContain("replace the earlier meeting notes");
         expect(firstPrompt).toContain(
-          "Keep every block, heading, and line marked as the User's intact",
+          "Keep every block, heading, and line marked as the User's or as another request's intact",
         );
         // Call is in Chinese while UI is English -> built-in meeting-team headings must be Chinese.
         expect(firstPrompt).toContain('["工作进展","已作决定","遇到的阻碍","下一步及负责人"]');
@@ -1089,7 +1089,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         const memoPrompt = runner.runs.at(-1)?.prompt ?? "";
         expect(memoPrompt).toContain("This note is for a voice memo.");
         expect(memoPrompt).not.toContain("A Meeting template was chosen.");
-        expect(memoPrompt).not.toContain("replace any earlier AI-written meeting notes");
+        expect(memoPrompt).not.toContain("replace the earlier meeting notes");
         expect(`${runner.runs.at(-1)?.instructions ?? ""}\n${memoPrompt}`.includes("[:")).toBe(
           !files,
         );

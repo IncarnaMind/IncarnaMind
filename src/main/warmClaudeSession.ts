@@ -39,6 +39,7 @@ import {
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
 import { claudeWriter, traceProgram } from "./requestProgramTrace";
+import { onHardStop } from "./stopGrace";
 
 export const WARM_CLAUDE_IDLE_MS = 60_000;
 export const WARM_CLAUDE_STOP_GRACE_MS = 3_000;
@@ -55,6 +56,8 @@ export interface WarmClaudeTurnRequest extends Omit<ClaudeCodeTurn, "scratch" | 
   own: NonNullable<ClaudeCodeTurn["own"]>;
   /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
   stopSignal?: AbortSignal;
+  /** Any other stop, even during the User's Stop's grace: it ends the turn at once (#4144). */
+  hardStop?: AbortSignal;
 }
 
 interface WarmClaudeEntry {
@@ -427,6 +430,7 @@ export function createWarmClaudePool(
         stopGraceTimer = undefined;
         hardStop.abort(abortReason());
       }, stopGraceMs);
+      onHardStop(request.hardStop, clearStopGrace, () => hardStop.abort(abortReason()));
     };
     if (request.signal.aborted) {
       hardStop.abort(abortReason());

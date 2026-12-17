@@ -8,6 +8,7 @@ import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, PROPOSAL_ATTRIBUTE } from "../core/api";
 import { readProposalAttribute } from "./proposals";
 import { isRecord } from "./record";
+import { stableJson } from "./stableJson";
 import {
   isXmlElementSnapshot,
   type ProposalMatch,
@@ -124,6 +125,8 @@ export function diffFragmentSnapshots(
       });
     } else {
       if (!beforeEntry.snapshot || !afterEntry.snapshot) return undefined;
+      // Hashing every Block of a 500-paragraph Note took 11 ms of each landing (#4392).
+      if (stableJson(beforeEntry.snapshot) === stableJson(afterEntry.snapshot)) continue;
       const afterHash = snapshotHash(afterEntry.snapshot);
       if (snapshotHash(beforeEntry.snapshot) !== afterHash) {
         entries.push({

@@ -2,6 +2,7 @@ import { writeClipboardText } from "../clipboard";
 import { files } from "../core";
 import { useAppStore } from "../store";
 import { useWebPages } from "../webPages";
+import { citationHandle } from "./handles";
 import type { Command, CommandContext } from "./registry";
 import { documentsOf, everyDocument } from "./targets";
 
@@ -36,11 +37,23 @@ export const webPageCommands: readonly Command[] = [
     id: "document.openLivePage",
     label: "webPages.openLive",
     group: "file",
-    appliesTo: ["document"],
-    when: onWebPages,
+    when: (ctx) =>
+      onWebPages(ctx) ||
+      !!ctx.here?.["document.openLivePage"] ||
+      (ctx.surface === "palette" && !!citationHandle.current?.here()?.["document.openLivePage"]),
     reversible: true,
     run: (ctx) => {
-      for (const each of webPagesOf(ctx)) files.openDocumentExternally(each.id).catch(reportError);
+      const citation =
+        ctx.here?.["document.openLivePage"] ??
+        (ctx.surface === "palette"
+          ? citationHandle.current?.here()?.["document.openLivePage"]
+          : undefined);
+      if (!onWebPages(ctx) && citation) {
+        citation();
+      } else {
+        for (const each of webPagesOf(ctx))
+          files.openDocumentExternally(each.id).catch(reportError);
+      }
     },
   },
   {

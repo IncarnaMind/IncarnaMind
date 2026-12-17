@@ -52,6 +52,7 @@ import {
   type OwnAiNoteCheck,
   observeCheck,
   pickOwnAiCheckCandidate,
+  RETRY_OTHER_PROGRAM,
   runNarrowedAttempt,
   SINGLE_RUN_INSTRUCTIONS,
   targetHasLink,
@@ -289,7 +290,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if ("kind" in picked) {
         if (
           picked.kind === "problem" &&
-          (picked.problem === "check-unsupported" || picked.problem === "too-old") &&
+          (RETRY_OTHER_PROGRAM.has(picked.problem) || picked.problem === "too-old") &&
           pairingId === undefined
         ) {
           checkUnsupported ??=
@@ -350,7 +351,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const start = await launch(runner, target, pairing, client, observation);
       if (
         start.kind === "problem" &&
-        (start.problem === "check-unsupported" || start.problem === "managed-settings") &&
+        RETRY_OTHER_PROGRAM.has(start.problem) &&
         pairingId === undefined
       ) {
         checkUnsupported ??= start;

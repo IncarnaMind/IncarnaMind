@@ -10,6 +10,7 @@ import {
   versionRowMeta,
   versionTitle,
 } from "../../src/renderer/src/components/versions/versionLabels";
+import { formatDateTime } from "../../src/shared/dates";
 import { translate } from "../../src/shared/i18n";
 
 const en = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -44,6 +45,36 @@ const makeList = (over: Partial<ItemVersionList> = {}): ItemVersionList => ({
 });
 
 describe("One version list labels (EN & zh-CN)", () => {
+  test("a restored autosave uses its time and includes the day when it differs", () => {
+    const at = new Date(2026, 11, 6, 14, 15).toISOString();
+    const version = makeVersion({
+      actor: { kind: "restore", fromNumber: null, fromName: null, fromAutosaveAt: at },
+    });
+    for (const [language, t] of [
+      ["en", en],
+      ["zh-CN", zh],
+    ] as const) {
+      const time = versionMoment(at, language, "time", t, NOW);
+      expect(versionActorLabel(version, 2, language, t)).toBe(
+        language === "en" ? `Put back from ${time}` : `从${time}的版本恢复`,
+      );
+      const earlier = new Date(2026, 11, 5, 14, 15).toISOString();
+      const previousDay = makeVersion({
+        actor: { kind: "restore", fromNumber: null, fromName: null, fromAutosaveAt: earlier },
+      });
+      const earlierTime = formatDateTime(earlier, language, {
+        now: new Date(previousDay.createdAt),
+      });
+      expect(versionActorLabel(previousDay, 2, language, t)).toBe(
+        language === "en" ? `Put back from ${earlierTime}` : `从${earlierTime}的版本恢复`,
+      );
+      const missing = makeVersion({
+        actor: { kind: "restore", fromNumber: null, fromName: null, fromAutosaveAt: null },
+      });
+      expect(versionActorLabel(missing, 2, language, t)).toBe(t("versions.actor.restore.plain"));
+    }
+  });
+
   test("chip label shows numbered version or dated version for unnumbered items", () => {
     const noteList = makeList();
     expect(versionChipLabel(noteList, null, "en", en, NOW)).toBe("Version 5");

@@ -64,6 +64,8 @@ export function CitationGroupCard({
             data-testid="citation-badge"
             data-check={check}
             data-recheck={recheck || undefined}
+            title={allFound ? t("citation.meaning") : undefined}
+            aria-description={allFound ? t("citation.meaning") : undefined}
             className="citation-badge"
           >
             {recheck ? (
@@ -99,7 +101,6 @@ export function CitationGroupCard({
           <StyledRuns runs={note} />
         </p>
       )}
-      {allFound && <p className="citation-card-note">{t("citation.meaning")}</p>}
       <div className="citation-card-actions">
         <button
           type="button"

@@ -208,6 +208,13 @@ for (const language of ["en", "zh-CN"] as const) {
       // One action, under both texts, inside the card and the window.
       const action = card.getByTestId("citation-use-document-wording");
       await expect(action).toHaveText(words.action);
+      await expect(card.getByTestId("citation-open-anyway")).toBeVisible();
+      await expect(card.getByTestId("citation-remove")).toHaveCount(0);
+      await card.getByTestId("citation-menu").click();
+      await expect(
+        card.getByTestId("citation-actions").getByTestId("citation.remove"),
+      ).toBeVisible();
+      await window.keyboard.press("Escape");
       const [actionBox, closestBox, cardBox] = await Promise.all([
         action.boundingBox(),
         card.getByTestId("citation-closest-words").boundingBox(),

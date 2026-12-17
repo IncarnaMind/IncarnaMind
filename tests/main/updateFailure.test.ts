@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { heldByAnotherCopy, lockInstance } from "../../src/main/instanceLock";
+import type { UpdateOffer } from "../../src/shared/bridge";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { refuseWrites } from "../helpers/failingStorage";
 import { note } from "../helpers/minds";
@@ -12,6 +13,7 @@ const fixture = vi.hoisted(() => ({
     autoDownload: false,
     autoInstallOnAppQuit: false,
     checkForUpdates: vi.fn(),
+    downloadUpdate: vi.fn(),
     quitAndInstall: vi.fn(),
     on: vi.fn(),
     once: vi.fn(),
@@ -63,19 +65,27 @@ beforeEach(async () => {
   fixture.updater.autoInstallOnAppQuit = true;
   fixture.showMessageBox.mockResolvedValue({ response: 0 });
   const { autoUpdater: native } = await import("electron");
-  fixture.updater.checkForUpdates.mockImplementation(async () => {
+  fixture.updater.checkForUpdates.mockImplementation(async () => ({
+    isUpdateAvailable: true,
+    updateInfo: { version: "0.1.0-test" },
+    downloadPromise: null,
+  }));
+  fixture.updater.downloadUpdate.mockImplementation(async () => {
     const listener = fixture.updater.on.mock.calls.find(
       ([event]) => event === "update-downloaded",
     )?.[1];
     if (typeof listener === "function") listener({ version: "0.1.0-test" });
     queueMicrotask(() => native.emit("update-downloaded"));
-    return {
-      isUpdateAvailable: true,
-      updateInfo: { version: "0.1.0-test" },
-      downloadPromise: Promise.resolve(),
-    };
+    return [];
   });
+  updates = null;
 });
+
+let updates: { restart(version: string): Promise<void> } | null = null;
+/** The update's card, its Restart pressed as soon as it shows. */
+const pressRestart = (offer: UpdateOffer | null) => {
+  if (offer?.kind === "ready") void updates?.restart(offer.version);
+};
 
 afterEach(async () => {
   const { app, autoUpdater } = await import("electron");
@@ -99,12 +109,13 @@ test("the real quit guard keeps SQLite ownership through the install attempt", a
   const failed = vi.fn();
   fixture.updater.quitAndInstall.mockImplementation(() => installed.resolve());
   try {
-    startAutoUpdates(
+    updates = startAutoUpdates(
       core,
       guardQuit(core, () => null, vi.fn()),
       failed,
       vi.fn(),
       vi.fn(),
+      pressRestart,
     );
     await installed.promise;
     expect(settled).toHaveBeenCalledOnce();
@@ -162,7 +173,7 @@ test.each(["throws", "emits", "emits then throws"] as const)(
     });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
-      startAutoUpdates(
+      updates = startAutoUpdates(
         core,
         guardQuit(core, () => null, vi.fn()),
         () => {
@@ -177,6 +188,7 @@ test.each(["throws", "emits", "emits then throws"] as const)(
         },
         vi.fn(),
         vi.fn(),
+        pressRestart,
       );
       await exited.promise;
       expect(settled).toHaveBeenCalledOnce();
@@ -213,12 +225,12 @@ test("Keep open with real refused writes retains ownership and never starts the 
   const settle = guardQuit(core, () => null, vi.fn());
   const restore = refuseWrites(dataDir);
   await core.addToNote({ mindId: mind.id, blocks: [note("WAITING")], origin: null, model: null });
-  fixture.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockResolvedValue({ response: 2 });
+  fixture.showMessageBox.mockResolvedValue({ response: 2 });
   const settled = Promise.withResolvers<boolean>();
   const failed = vi.fn();
   let restored = false;
   try {
-    startAutoUpdates(
+    updates = startAutoUpdates(
       core,
       async () => {
         const quits = await settle();
@@ -228,6 +240,7 @@ test("Keep open with real refused writes retains ownership and never starts the 
       failed,
       vi.fn(),
       vi.fn(),
+      pressRestart,
     );
     expect(await settled.promise).toBe(false);
     expect(fixture.updater.quitAndInstall).not.toHaveBeenCalled();

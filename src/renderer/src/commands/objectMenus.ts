@@ -220,8 +220,10 @@ registerMenu("citation", [
   "citation.update",
   "citation.keepOld",
   "citation.pageChecked",
+  "answer.regenerate",
   "citation.signOff",
   "citation.signOffRemove",
+  "document.openLivePage",
   "citation.remove",
 ]);
 

@@ -9,6 +9,7 @@ import { showBibliography } from "./bibliographyCommands";
 import { openDocumentPicker } from "./documentPicker";
 import { focusNow, insertFootnote } from "./footnoteSchema";
 import { insertBlock } from "./insertBlock";
+import { openNewMath } from "./mathVisit";
 import { insertEmptyTable } from "./tableCommands";
 
 /**
@@ -182,8 +183,9 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["math", "equation", "formula", "latex", "katex", "tex"],
     icon: "∑",
     run(editor, range) {
-      const pos = insertBlock(editor, range, { type: "blockMath", attrs: { latex: "" } });
-      if (pos !== null) editor.commands.editMath(pos);
+      openNewMath(editor, () =>
+        insertBlock(editor, range, { type: "blockMath", attrs: { latex: "" } }),
+      );
     },
   },
   {
@@ -192,12 +194,14 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["math", "equation", "formula", "latex", "katex", "tex", "inline"],
     icon: "x²",
     run(editor, range) {
-      editor
-        .chain()
-        .deleteRange(range)
-        .insertContent({ type: "inlineMath", attrs: { latex: "" } })
-        .run();
-      editor.commands.editMath(range.from);
+      openNewMath(editor, () => {
+        editor
+          .chain()
+          .deleteRange(range)
+          .insertContent({ type: "inlineMath", attrs: { latex: "" } })
+          .run();
+        return range.from;
+      });
     },
   },
   {

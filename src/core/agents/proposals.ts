@@ -114,7 +114,7 @@ import {
 } from "../proposals/write";
 import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
-import { blockUsersFor, classifyMeetingBlock, whoseRun } from "./meetingNotesGuard";
+import * as meetingUsers from "./meetingNotesGuard";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
 import {
@@ -158,7 +158,7 @@ export interface NamedParagraph {
   /** Why it can't be changed now: changes wait in it, or an Answer is being written there. */
   held: "waiting" | "busy" | null;
   /** Words the User wrote in it: all of them, some, or none that can be told (`NamedOptions.users`). */
-  users: "wrote" | "changed" | null;
+  users: "wrote" | "changed" | "others" | null;
   /** A picture or a chart (#3429): its rewrite replaces it whole. */
   visual?: true;
   /** A code block, display formula, or horizontal rule (#4033): its rewrite replaces it whole. */
@@ -209,6 +209,8 @@ export interface NamedNote {
   tables: ReadonlyMap<string, ReadTable>;
   /** Headings and tables in Note order, each in the named read's own form (#4033). */
   outline: readonly NamedOutlineItem[];
+  /** What writing meeting notes again may replace, as `NamedOptions.users` gave it (#4319). */
+  earlier?: meetingUsers.MeetingUsers["earlier"];
 }
 
 /** How the agent reads what isn't words. */
@@ -245,7 +247,7 @@ export interface NamedOptions {
    * text mark, which the User's typing never carries. A title line is never marked: the one a Note
    * is made with from its name carries no mark, whoever named it.
    */
-  users?: { wrote: string; changed: string; allBlocks?: true };
+  users?: meetingUsers.MeetingUsers;
   /**
    * The requests of this run whose changes apply in the Note once the request ends, as the window
    * that asked applies them (ADR-0034): read with their words in and what they add named in its
@@ -735,6 +737,8 @@ export function namedNote(
   const own = words.yours ? options.ownPending : undefined;
   const onceIn = own && hasOwnProposals(own) ? readerOnceIn(blocks, own, words) : null;
   const seen = new Set<string>();
+  // Each paragraph is read on its own: finding it among the Note's every time took a 500-paragraph Note 100 ms (#4392).
+  const textEntries = new Map(textBlocks(blocks).map((each) => [each.element, [each]]));
   const numbering = new Map<Y.XmlElement, HeldIds>();
   const numberedIn = (element: Y.XmlElement) => {
     const table = namedTableOf(element);
@@ -807,7 +811,7 @@ export function namedNote(
       blockId,
       text: "",
       held: others ? "waiting" : null,
-      users: options.users?.allBlocks && !added ? classifyMeetingBlock(table) : null,
+      users: meetingUsers.wholeBlockUsers(table, options.users, added),
       table: true,
       content: table
         .toArray()
@@ -838,7 +842,7 @@ export function namedNote(
         blockId,
         text: whole,
         held: busy ? "busy" : waits && !taken ? "waiting" : null,
-        users: options.users?.allBlocks && !added ? classifyMeetingBlock(element) : null,
+        users: meetingUsers.wholeBlockUsers(element, options.users, added),
         ...(isVisual ? { visual: true as const } : { whole: true as const }),
         content: wholeBlockContent(element),
         ...(added && { yours: "added" as const }),
@@ -854,7 +858,7 @@ export function namedNote(
     let text = added ? (onceIn?.(blockId) ?? "") : "";
     if (!added) {
       const { from, to } = wholeOf(element, blockId);
-      const read = readSelection(blocks, from, to, null, undefined, true);
+      const read = readSelection(blocks, from, to, null, undefined, true, textEntries.get(element));
       held = read.ok ? null : read.reason === "busy" ? "busy" : "waiting";
       // This run's own change in a paragraph of the Note reads as it will be, or as taken out.
       const changed =
@@ -886,7 +890,7 @@ export function namedNote(
       blockId,
       text,
       held,
-      users: blockUsersFor(element, options.users, added, title),
+      users: meetingUsers.blockUsersFor(element, options.users, added, title),
       ...(element.nodeName === "heading" && { heading: true as const }),
       ...(yours && { yours }),
       ...takes,
@@ -931,7 +935,7 @@ export function namedNote(
       ...tabs.map((tab) => `${NOTE_TAB_NODE}\u0000${tab.at}\u0000${tab.text}`),
     ].join("\u0001"),
   );
-  const labels = [words.waiting, words.busy, options.users?.wrote, options.users?.changed].filter(
+  const labels = [words.waiting, words.busy, ...meetingUsers.labelsOf(options.users)].filter(
     (label): label is string => typeof label === "string" && label !== "",
   );
   const emittedTables = new Set<Y.XmlElement>();
@@ -995,7 +999,7 @@ export function namedNote(
   const outline = outlineItems
     .sort((a, b) => a.at - b.at)
     .map(({ blockId, kind, line: itemLine }) => ({ blockId, kind, line: itemLine }));
-  return { paragraphs, text, version, tables, outline };
+  return { paragraphs, text, version, tables, outline, earlier: options.users?.earlier };
 }
 
 export interface WrittenSummary {
@@ -1068,6 +1072,8 @@ export interface KeptParagraph {
   users: string;
   /** Per Citation in it, in order, whether the pairing reaches its Document: "1" or "0". */
   reach: string;
+  /** What the version reads of this Block alone, so a write can tell it apart from the rest (#4392). */
+  content: string;
 }
 
 /** The Note as `settledOf` reads it. */
@@ -1170,7 +1176,7 @@ function settledIn(
               ended();
               same = { text: run.insert, look };
             }
-            if (whoseRun(attributes) === "user") users.push(run.insert);
+            if (meetingUsers.whoseRun(attributes) === "user") users.push(run.insert);
           }
           continue;
         }
@@ -1184,8 +1190,7 @@ function settledIn(
           reach.push(reaches(attributes) ? "1" : "0");
           continue;
         }
-        const latex = child.getAttribute("latex");
-        words.push(`<${child.nodeName}${typeof latex === "string" ? latex : ""}>`);
+        words.push(`<${child.nodeName}${wholeBlockContent(child)}>`);
         read(child);
         ended();
         words.push(`</${child.nodeName}>`);
@@ -1196,11 +1201,11 @@ function settledIn(
     if (inline === 0 && words.join("").trim() === "") return;
     const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     const level = element.getAttribute("level");
-    parts.push(
-      `${path}/${element.nodeName}${level ?? ""}:${proposalOf(element)}#${typeof id === "string" ? id : ""}`,
-      ...words,
-    );
-    if (typeof id === "string") kept.set(id, { users: users.join(""), reach: reach.join("") });
+    const head = `${path}/${element.nodeName}${level ?? ""}:${proposalOf(element)}#`;
+    parts.push(`${head}${typeof id === "string" ? id : ""}`, ...words);
+    const content = targetHash([head, ...words].join("\u0001"));
+    if (typeof id === "string")
+      kept.set(id, { users: users.join(""), reach: reach.join(""), content });
   };
   // Only what `namedNote` reads of a Block: a container's attributes (an Answer's state, a
   // list's), a Block's checks and the ids a window may give a container leave it as it was.
@@ -1215,10 +1220,11 @@ function settledIn(
         (!table && NON_PROSE_BLOCKS.has(child.nodeName))
       ) {
         const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
-        parts.push(
-          `${path}/${child.nodeName}:${proposalOf(child)}#${typeof id === "string" ? id : ""}`,
-          wholeBlockContent(child),
-        );
+        const head = `${path}/${child.nodeName}:${proposalOf(child)}#`;
+        const whole = wholeBlockContent(child);
+        parts.push(`${head}${typeof id === "string" ? id : ""}`, whole);
+        const content = targetHash(`${head}\u0001${whole}`);
+        if (typeof id === "string") kept.set(id, { users: "", reach: "", content });
       } else if (child.nodeName === NOTE_TAB_NODE) {
         const title = child.getAttribute(NOTE_TAB_TITLE_ATTRIBUTE);
         parts.push(
@@ -1228,14 +1234,16 @@ function settledIn(
         // Named as `namedNote` names it, a table holds what its cells hold (#3958).
         const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
         const named = typeof id === "string" && id !== "" && !kept.has(id) ? id : null;
-        if (named) kept.set(named, { users: "", reach: "" });
+        if (named) kept.set(named, { users: "", reach: "", content: "" });
         const from = kept.size;
+        const at = parts.length;
         visit(child, `${path}/${child.nodeName}:${proposalOf(child)}`, true);
         if (!named) continue;
         const cells = [...kept.values()].slice(from);
         kept.set(named, {
           users: cells.map((cell) => cell.users).join("\u0000"),
           reach: cells.map((cell) => cell.reach).join(""),
+          content: targetHash(parts.slice(at).join("\u0001")),
         });
       } else {
         const place = `${path}/${child.nodeName}:${proposalOf(child)}`;

@@ -11,6 +11,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import * as Y from "yjs";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import type {
@@ -483,6 +484,48 @@ describe("Streamed Note drafts through Core (#4046 Part 2)", () => {
     await codexEnv.ended(1);
     expect(codexEnv.drafts).toEqual([]);
     expect(readMind(codexEnv.mindClient).textContent).toContain("Added without streaming.");
+  });
+
+  // protects=a draft on screen stays when the User types in another paragraph, and lands there (#4392); fails_when=any edit to the Note clears the draft and refuses its call
+  it("keeps a draft on screen while the User types in another paragraph, and lands it", async () => {
+    const typed = gate();
+    const drawn = gate();
+    const run = scriptedRunner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      const changes = [{ paragraph: "¶2", text: "Second, rewritten." }];
+      request.progress?.({
+        kind: "draft",
+        callId: "c-beside",
+        mindId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Second, rewritten." }],
+      });
+      drawn.reached();
+      await typed.shut;
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: { mindId, version: read.version, changes },
+      });
+      return { kind: "finished", reply: "Rewrote the second paragraph." };
+    });
+    const env = await setupEnv(run);
+    await env.core.askInNote({ mindId: env.mindId, words: "rewrite paragraph 2" });
+    await drawn.at;
+    const first = env.mindClient.blocks.get(0);
+    const words = first instanceof Y.XmlElement ? first.get(0) : null;
+    if (!(words instanceof Y.XmlText)) throw new Error("The first paragraph has no words.");
+    words.insert(words.length, " Typed meanwhile.");
+    await env.mindClient.settled();
+    expect(await env.core.noteDrafts()).toHaveLength(1);
+    typed.open();
+    await env.ended(1);
+    const landed = readMind(env.mindClient).textContent;
+    expect(landed).toContain("Opening paragraph. Typed meanwhile.");
+    expect(landed).toContain(", rewritten.");
+    expect(env.drafts.some((each) => each.kind === "landing")).toBe(true);
   });
 
   // protects=real createOwnAi Claude Code input_json_delta stream decodes mid-word, escapes, UTF-16 surrogates, and a 100,000-character write incrementally as bounded deltas without re-emitting accumulated text (#4046); fails_when=escapes/surrogates break across chunks or deltas re-emit prior text
@@ -2357,7 +2400,7 @@ rl.on("line", (line) => {
       }
 
       // 3. Old version arriving BEFORE text (with version omitted on later chunks, matching StreamedWriteParser)
-      //    and old (user-invalidated) version arriving AFTER held text: never shown for any anchor form.
+      //    and an old version whose named paragraphs the User replaced, arriving AFTER held text: never shown.
       const vBeforeEdit = await readVer();
       beforeStaleReady();
       await waitForStaleEditDone;
@@ -2385,11 +2428,11 @@ rl.on("line", (line) => {
           version: vBeforeEdit,
           versionFirst: true,
           draftSteps: [
-            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old first chain 1." }] },
+            { changes: [{ index: 0, paragraph: "¶1+", textDelta: "Old first chain 1." }] },
             { changes: [{ index: 1, paragraph: "¶+", textDelta: "Old first chain 2." }] },
           ],
           toolChanges: [
-            { paragraph: "¶end+", text: "Old first chain 1." },
+            { paragraph: "¶1+", text: "Old first chain 1." },
             { paragraph: "¶+", text: "Old first chain 2." },
           ],
         },
@@ -2397,33 +2440,33 @@ rl.on("line", (line) => {
           callId: "old-late-end",
           version: vBeforeEdit,
           versionFirst: false,
-          draftSteps: [{ changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old late end." }] }],
-          toolChanges: [{ paragraph: "¶end+", text: "Old late end." }],
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶2+", textDelta: "Old late end." }] }],
+          toolChanges: [{ paragraph: "¶2+", text: "Old late end." }],
         },
         {
           callId: "old-late-zero",
           version: vBeforeEdit,
           versionFirst: false,
-          draftSteps: [{ changes: [{ index: 0, paragraph: "¶0+", textDelta: "Old late zero." }] }],
-          toolChanges: [{ paragraph: "¶0+", text: "Old late zero." }],
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶1", textDelta: "Old late zero." }] }],
+          toolChanges: [{ paragraph: "¶1", text: "Old late zero." }],
         },
         {
           callId: "old-late-bare",
           version: vBeforeEdit,
           versionFirst: false,
-          draftSteps: [{ changes: [{ index: 0, paragraph: "¶+", textDelta: "Old late bare." }] }],
-          toolChanges: [{ paragraph: "¶+", text: "Old late bare." }],
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶2", textDelta: "Old late bare." }] }],
+          toolChanges: [{ paragraph: "¶2", text: "Old late bare." }],
         },
         {
           callId: "old-late-chained",
           version: vBeforeEdit,
           versionFirst: false,
           draftSteps: [
-            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old late chain 1." }] },
+            { changes: [{ index: 0, paragraph: "¶1+", textDelta: "Old late chain 1." }] },
             { changes: [{ index: 1, paragraph: "¶+", textDelta: "Old late chain 2." }] },
           ],
           toolChanges: [
-            { paragraph: "¶end+", text: "Old late chain 1." },
+            { paragraph: "¶1+", text: "Old late chain 1." },
             { paragraph: "¶+", text: "Old late chain 2." },
           ],
         },

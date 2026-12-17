@@ -13,7 +13,7 @@ export interface MeetingNotesTemplateHost {
   documentName(documentId: string): string | null;
   listSkills(): readonly Skill[];
   skillDraft(skillId: string): Promise<{ steps: string }>;
-  passagesOf(documentId: string): readonly { text: string }[];
+  passagesOf(documentId: string): Promise<readonly { text: string }[]>;
   language(): Language;
 }
 
@@ -65,7 +65,7 @@ export function createMeetingNotesContext(host: MeetingNotesTemplateHost) {
     const selected = await writeupTemplate(templateId);
     if (!selected) return null;
     const documentId = meeting.transcript?.documentId ?? null;
-    const passages = documentId ? host.passagesOf(documentId) : [];
+    const passages = documentId ? await host.passagesOf(documentId) : [];
     const spoken = callLanguage(passages);
     const language = spoken ? CALL_LANGUAGES[spoken] : host.language();
     return writeupPlan(selected, language);
