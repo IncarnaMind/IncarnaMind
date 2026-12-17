@@ -33,7 +33,7 @@ export function UpdateCard({ offer }: { offer: UpdateOffer }) {
           <button
             type="button"
             data-testid="update-action"
-            onClick={() => (ready ? files.restartToUpdate() : files.openUpdatePage())}
+            onClick={() => (ready ? files.restartToUpdate(offer.version) : files.openUpdatePage())}
             className="rounded-sm text-ui leading-5 text-accent underline-offset-2 hover:underline focus-visible:outline-offset-0"
           >
             {t(ready ? "update.card.restart" : "update.card.download")}

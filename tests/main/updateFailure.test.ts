@@ -81,10 +81,10 @@ beforeEach(async () => {
   updates = null;
 });
 
-let updates: { restart(): Promise<void> } | null = null;
+let updates: { restart(version: string): Promise<void> } | null = null;
 /** The update's card, its Restart pressed as soon as it shows. */
 const pressRestart = (offer: UpdateOffer | null) => {
-  if (offer?.kind === "ready") void updates?.restart();
+  if (offer?.kind === "ready") void updates?.restart(offer.version);
 };
 
 afterEach(async () => {

@@ -189,7 +189,7 @@ const files: FilesBridge = {
     send(FILES_CHANNELS.updateOfferWanted);
     return stop;
   },
-  restartToUpdate: () => send(FILES_CHANNELS.updateRestart),
+  restartToUpdate: (version) => send(FILES_CHANNELS.updateRestart, version),
   openUpdatePage: () => send(FILES_CHANNELS.updateDownload),
 };
 

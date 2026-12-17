@@ -111,7 +111,7 @@ export function startAutoUpdates(
   prepareInstall: (targetVersion: string, reopens: boolean) => void,
   offer: (offer: UpdateOffer | null) => void,
   setup: { source?: UpdateSource; clock?: ScheduleClock } = {},
-): { due(): void; restart(): Promise<void> } | null {
+): { due(): void; restart(version: string): Promise<void> } | null {
   const source = setup.source ?? packagedSource();
   if (!source.active) return null;
   removeOldInstallId();
@@ -218,10 +218,10 @@ export function startAutoUpdates(
   };
 
   /** No check starts while it runs; Keep open or a failed install lets the next press work. */
-  const restart = async () => {
+  const restart = async (version: string) => {
     const update = downloaded;
     // `downloaded` is cleared while a download runs, so Restart never meets one.
-    if (!update || restarting) return;
+    if (!update || update.version !== version || restarting) return;
     restarting = true;
     let quitting = false;
     try {

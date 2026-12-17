@@ -77,10 +77,16 @@ export function serveUpdateOffers(options: {
   ipcMain.on(FILES_CHANNELS.updateOfferWanted, (event) => {
     if (options.trusted(event)) event.sender.send(FILES_CHANNELS.updateOffer, offers.shown());
   });
-  ipcMain.on(FILES_CHANNELS.updateRestart, (event) => {
-    if (!options.trusted(event) || offers.shown()?.kind !== "ready") return;
+  ipcMain.on(FILES_CHANNELS.updateRestart, (event, version: unknown) => {
+    if (!options.trusted(event)) return;
+    const shown = offers.shown();
+    if (shown?.kind !== "ready" || shown.version !== version) {
+      // A card left from before a newer version was ready: show the newer one instead.
+      event.sender.send(FILES_CHANNELS.updateOffer, shown);
+      return;
+    }
     checks
-      ?.restart()
+      ?.restart(shown.version)
       .catch((error: unknown) => options.log.exception("app.updateRestartFailed", error));
   });
   ipcMain.on(FILES_CHANNELS.updateDownload, (event) => {

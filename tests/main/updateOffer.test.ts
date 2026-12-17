@@ -3,10 +3,17 @@ import { expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
 import type { UpdateOffer } from "../../src/shared/bridge";
 
-vi.mock("electron", () => ({ ipcMain: { on: vi.fn() } }));
+const ipc = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
+vi.mock("electron", () => ({
+  ipcMain: {
+    on: (channel: string, listener: (...args: unknown[]) => void) => ipc.set(channel, listener),
+  },
+  powerMonitor: { on: vi.fn() },
+}));
 vi.mock("../../src/main/platform", () => ({ systemBrowser: { open: vi.fn() } }));
 
-const { createUpdateOffers } = await import("../../src/main/updateOffer");
+const { createUpdateOffers, serveUpdateOffers } = await import("../../src/main/updateOffer");
+const { FILES_CHANNELS } = await import("../../src/shared/bridge");
 
 const READY: UpdateOffer = { kind: "ready", version: "1.2.0" };
 
@@ -79,4 +86,31 @@ test("a request running in a Note's conversation holds the card back until it en
     null,
     { kind: "download", version: "1.2.0" },
   ]);
+});
+
+test("Restart pressed on a card whose version is no longer the one ready restarts nothing and shows the new one", () => {
+  const events = new EventEmitter();
+  const core: Pick<Core, "on"> = {
+    on: (event, listener) => {
+      events.on(event, listener);
+      return () => events.off(event, listener);
+    },
+  };
+  const served = serveUpdateOffers({
+    core,
+    appWindows: () => [],
+    trusted: () => true,
+    log: { exception: vi.fn() },
+  });
+  const restart = vi.fn(async (_version: string) => undefined);
+  served.follow({ due: vi.fn(), restart });
+  served.set({ kind: "ready", version: "1.3.0" });
+  const shown: unknown[] = [];
+  const event = { sender: { send: (_channel: string, offer: unknown) => shown.push(offer) } };
+  const press = ipc.get(FILES_CHANNELS.updateRestart);
+  press?.(event, "1.2.0");
+  expect(restart).not.toHaveBeenCalled();
+  expect(shown).toEqual([{ kind: "ready", version: "1.3.0" }]);
+  press?.(event, "1.3.0");
+  expect(restart).toHaveBeenCalledExactlyOnceWith("1.3.0");
 });

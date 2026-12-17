@@ -135,13 +135,13 @@ async function start(
   const settled = Promise.withResolvers<void>();
   const failure = Promise.withResolvers<void>();
   const order: string[] = [];
-  let updates: { restart(): Promise<void> } | null = null;
+  let updates: { restart(version: string): Promise<void> } | null = null;
   // The card shows as the dialog did; `response` 0 presses its Restart at once.
   const offer = vi.fn((shown: { kind: "ready" | "download"; version: string } | null) => {
     if (!shown) return;
     order.push(shown.kind);
     asked.resolve();
-    if (shown.kind === "ready" && options.response === 0) void updates?.restart();
+    if (shown.kind === "ready" && options.response === 0) void updates?.restart(shown.version);
   });
   fixture.quitAndInstall.mockImplementation(() => {
     order.push("install");
@@ -567,7 +567,7 @@ test("a newer version found while one waits replaces it, and Restart installs th
     [null],
     [{ kind: "ready", version: "0.2.0-test" }],
   ]);
-  await run.updates?.restart();
+  await run.updates?.restart("0.2.0-test");
   await run.installed;
   expect(run.prepared).toHaveBeenCalledExactlyOnceWith("0.2.0-test", true);
 });
@@ -607,8 +607,8 @@ test("two presses of Restart before the User answers quit once", async () => {
   const answer = Promise.withResolvers<boolean>();
   const run = await start({ response: 1, settles: answer.promise });
   await run.asked;
-  const first = run.updates?.restart();
-  const second = run.updates?.restart();
+  const first = run.updates?.restart("0.1.0-test");
+  const second = run.updates?.restart("0.1.0-test");
   answer.resolve(true);
   await Promise.all([first, second]);
   expect(run.settleQuit).toHaveBeenCalledOnce();
@@ -619,11 +619,11 @@ test("Restart works again after the User keeps the app open", async () => {
   let answer = false;
   const run = await start({ response: 1, settles: Promise.resolve().then(() => answer) });
   await run.asked;
-  await run.updates?.restart();
+  await run.updates?.restart("0.1.0-test");
   expect(fixture.quitAndInstall).not.toHaveBeenCalled();
   answer = true;
   run.settleQuit.mockImplementation(async () => answer);
-  await run.updates?.restart();
+  await run.updates?.restart("0.1.0-test");
   expect(fixture.quitAndInstall).toHaveBeenCalledOnce();
 });
 
@@ -655,7 +655,7 @@ test("a newer version found while Restart waits for the User's answer isn't down
     return [];
   });
   await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
-  const restarting = run.updates?.restart();
+  const restarting = run.updates?.restart("0.1.0-test");
   await run.settled;
   // The check's answer comes back, and a download would finish, while the question is open.
   found.resolve();
@@ -674,8 +674,16 @@ test("after the User keeps the app open, the checks go on as before", async () =
   const run = await start({ response: 1, settles: false, clock: time.clock });
   await run.asked;
   await checkpoint();
-  await run.updates?.restart();
+  await run.updates?.restart("0.1.0-test");
   await time.pass(CHECK_EVERY_MS + CHECK_SPREAD_MS);
   expect(fixture.checkForUpdates).toHaveBeenCalledTimes(2);
+  expect(fixture.quitAndInstall).not.toHaveBeenCalled();
+});
+
+test("Restart pressed for a version that isn't the one ready restarts nothing", async () => {
+  const run = await start({ response: 1 });
+  await run.asked;
+  await run.updates?.restart("0.0.9-test");
+  expect(run.settleQuit).not.toHaveBeenCalled();
   expect(fixture.quitAndInstall).not.toHaveBeenCalled();
 });

@@ -262,8 +262,8 @@ export interface FilesBridge {
   onPermissionGuide(listener: (state: PermissionGuideState | null) => void): () => void;
   /** Calls `listener` with the update's card, now and when it changes; null when none shows. Returns how to stop. */
   onUpdateOffer(listener: (offer: UpdateOffer | null) => void): () => void;
-  /** The card's Restart: quits as quitting does and installs the update. */
-  restartToUpdate(): void;
+  /** The card's Restart: quits as quitting does and installs `version`, the one the card shows, if it is still the one ready. */
+  restartToUpdate(version: string): void;
   /** The card's Download: opens the new version's page in the browser. */
   openUpdatePage(): void;
 }
