@@ -55,7 +55,9 @@ export function parseFolderChoice(folderId: unknown): string | null {
 }
 
 /** What the store needs to make a Mind; making it `headed` is the core's (`makeMind`). */
-export type NewMind = Required<Omit<CreateMindInput, "headed" | "model" | "scope">>;
+export type NewMind = Required<
+  Omit<CreateMindInput, "headed" | "model" | "scope" | "discardIfLeftEmpty">
+>;
 
 export function parseCreateMindInput(input: unknown): NewMind {
   if (input === undefined) return { title: "", kind: DEFAULT_MIND_KIND, folderId: null };
@@ -236,7 +238,24 @@ export function createMinds(db: Database, now: () => string) {
 
     /** Brings back a deleted Mind (the caller checks it may). Its content rows are the caller's. */
     restore(mindId: string): void {
-      db.run("UPDATE minds SET deleted_at = NULL, updated_at = ? WHERE id = ?", [now(), mindId]);
+      db.run(
+        "UPDATE minds SET deleted_at = NULL, discarded_at = NULL, updated_at = ? WHERE id = ?",
+        [now(), mindId],
+      );
+    },
+
+    /** Marks a Mind deleted at `at` as discarded: never listed, purged at the next start (#1337). */
+    discard(mindId: string, at: string): void {
+      db.run("UPDATE minds SET discarded_at = ? WHERE id = ? AND deleted_at = ?", [at, mindId, at]);
+    },
+
+    /** The discarded Minds not yet purged. */
+    discardedIds(): string[] {
+      return db
+        .all<{ id: string }>(
+          "SELECT id FROM minds WHERE discarded_at IS NOT NULL AND deleted_at IS NOT NULL AND purged_at IS NULL",
+        )
+        .map((row) => row.id);
     },
 
     /**

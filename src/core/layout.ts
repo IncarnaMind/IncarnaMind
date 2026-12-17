@@ -3,9 +3,6 @@ import { MOST_QUOTES_AT_ONCE } from "../shared/documentViewer";
 import { findOpenTab, firstOfOneTabEach, oneTabEach, sameTabItem } from "../shared/layoutReveal";
 import { parseCitedArea, parseLocation } from "../shared/locations";
 import {
-  type AssistantCorner,
-  type AssistantDock,
-  type AssistantFloat,
   type AssistantPlace,
   type CitationCheck,
   type CitationCheckReason,
@@ -21,6 +18,12 @@ import {
   type WindowLayout,
 } from "./api";
 import { InvalidInputError, isRecord, NotFoundError } from "./errors";
+import {
+  optionalBoolean,
+  parseAssistantPlace,
+  readPx,
+  readSavedAssistant,
+} from "./layoutAssistant";
 import { pruneTabs } from "./layoutPrune";
 
 /*
@@ -286,90 +289,6 @@ function parseWhere(value: unknown): OpenWhere {
     }
   }
   throw new InvalidInputError("Open it in place, to the side, beside or in a group.");
-}
-
-const optionalBoolean = (value: unknown, name: string): boolean | undefined => {
-  if (value === undefined || typeof value === "boolean") return value;
-  throw new InvalidInputError(`"${name}" is true or false.`);
-};
-
-const DOCKS: readonly AssistantDock[] = ["right", "left", "bottom", "float"];
-const CORNERS: readonly AssistantCorner[] = [
-  "top-left",
-  "top-right",
-  "bottom-left",
-  "bottom-right",
-];
-/** Larger than any screen: it bounds what a saved layout can hold. The window fits the rest. */
-const MAX_PX = 10_000;
-
-/** A size or distance in CSS pixels, whole; null if it isn't one. */
-function readPx(value: unknown, { min }: { min: number }): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > MAX_PX) {
-    return null;
-  }
-  return Math.round(value);
-}
-
-function readFloat(value: unknown): AssistantFloat | null {
-  if (!isRecord(value) || !CORNERS.includes(value.corner as AssistantCorner)) return null;
-  const width = readPx(value.width, { min: 1 });
-  const height = readPx(value.height, { min: 1 });
-  const x = readPx(value.x, { min: 0 });
-  const y = readPx(value.y, { min: 0 });
-  if (width === null || height === null || x === null || y === null) return null;
-  return { width, height, corner: value.corner as AssistantCorner, x, y };
-}
-
-/** The assistant's place as the renderer sent it: only what it changes, each part checked. */
-function parseAssistantPlace(value: unknown): Partial<AssistantPlace> {
-  if (!isRecord(value)) throw new InvalidInputError("The assistant's place is an object.");
-  const place: Partial<AssistantPlace> = {};
-  if (value.dock !== undefined) {
-    if (!DOCKS.includes(value.dock as AssistantDock)) {
-      throw new InvalidInputError("The assistant docks right, left or at the bottom, or floats.");
-    }
-    place.dock = value.dock as AssistantDock;
-  }
-  const folded = optionalBoolean(value.folded, "folded");
-  if (folded !== undefined) place.folded = folded;
-  const heightChosen = optionalBoolean(value.heightChosen, "heightChosen");
-  if (heightChosen !== undefined) place.heightChosen = heightChosen;
-  if (value.foldedBy !== undefined) {
-    if (value.foldedBy !== null && value.foldedBy !== "user" && value.foldedBy !== "agent") {
-      throw new InvalidInputError({ key: "error.layout.foldedBy" });
-    }
-    place.foldedBy = value.foldedBy;
-  }
-  for (const key of ["width", "height"] as const) {
-    if (value[key] === undefined) continue;
-    const px = readPx(value[key], { min: 1 });
-    if (px === null) throw new InvalidInputError(`The assistant's ${key} is a size in pixels.`);
-    place[key] = px;
-  }
-  if (value.float !== undefined) {
-    const float = readFloat(value.float);
-    if (!float)
-      throw new InvalidInputError("A floating assistant has a size, a corner and a place.");
-    place.float = float;
-  }
-  return place;
-}
-
-/** The assistant's place as any version saved it: what this one can't read is the default. */
-function readSavedAssistant(value: unknown): AssistantPlace {
-  if (!isRecord(value)) return structuredClone(DEFAULT_ASSISTANT);
-  return {
-    dock: DOCKS.includes(value.dock as AssistantDock)
-      ? (value.dock as AssistantDock)
-      : DEFAULT_ASSISTANT.dock,
-    folded: value.folded === true,
-    ...((value.foldedBy === "user" || value.foldedBy === "agent") && { foldedBy: value.foldedBy }),
-    width: readPx(value.width, { min: 1 }) ?? DEFAULT_ASSISTANT.width,
-    height: readPx(value.height, { min: 1 }) ?? DEFAULT_ASSISTANT.height,
-    ...(value.heightChosen === true && { heightChosen: true }),
-    float: readFloat(value.float) ?? { ...DEFAULT_ASSISTANT.float },
-  };
 }
 
 function requireId(value: unknown, name: string): string {
@@ -1000,6 +919,8 @@ export interface LayoutDependencies {
   /** Device sidebar defaults used as upgrade fallback for "main" when unset in its layout (#3937). */
   defaultSidebar?(): { hidden: boolean; width: number };
   mindExists(mindId: string): boolean;
+  /** A Note discarded when its tab closed, brought back for ⇧⌘T; whether it was one (#1337). */
+  reopenDiscarded?(mindId: string): boolean;
   documentExists(documentId: string): boolean;
   canvasExists(canvasId: string): boolean;
   changed(windowId: string, layout: WindowLayout): void;
@@ -1008,7 +929,7 @@ export interface LayoutDependencies {
 
 const WINDOW_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-function parseWindowId(value: unknown): string {
+export function parseWindowId(value: unknown): string {
   if (typeof value !== "string" || !WINDOW_ID.test(value)) {
     throw new InvalidInputError("A window is named by a short ID.");
   }
@@ -1111,6 +1032,18 @@ export function createLayouts(deps: LayoutDependencies) {
     return snapshot;
   };
 
+  /** The Notes a window's tabs show, each with whether a pinned tab shows it. */
+  const notesIn = (windowId: string): Map<string, boolean> => {
+    const shown = new Map<string, boolean>();
+    for (const group of windows.get(windowId)?.layout.groups ?? []) {
+      for (const tab of group.tabs) {
+        if (tab.item.kind !== "mind" && tab.item.kind !== "figures") continue;
+        shown.set(tab.item.mindId, tab.pinned || shown.get(tab.item.mindId) === true);
+      }
+    }
+    return shown;
+  };
+
   return {
     get(windowId: unknown): WindowLayout {
       const id = parseWindowId(windowId);
@@ -1139,8 +1072,21 @@ export function createLayouts(deps: LayoutDependencies) {
           throw new NotFoundError({ key: "error.mind.notFound" });
       }
       const state = stateOf(id);
-      state.apply(change, exists);
+      state.apply(
+        change,
+        change.type === "reopen"
+          ? (item) =>
+              exists(item) || (item.kind === "mind" && deps.reopenDiscarded?.(item.mindId) === true)
+          : exists,
+      );
       return save(id, state);
+    },
+
+    notesIn,
+
+    /** Whether a tab in any window open shows the Note. */
+    shows(mindId: string): boolean {
+      return [...windows.keys()].some((windowId) => notesIn(windowId).has(mindId));
     },
 
     /**

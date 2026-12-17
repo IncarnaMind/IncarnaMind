@@ -249,6 +249,11 @@ export interface CreateMindInput {
   model?: ChatModelChoice | null;
   /** The Search scope the Note starts with, stored in its Yjs settings (`setMindScope`, #4275). */
   scope?: SearchScope | null;
+  /**
+   * Made by New note: when its last tab closes, or the app quits, with nothing put in it, it is
+   * discarded, listed nowhere, Recently deleted included, until ⇧⌘T reopens its tab (#1337).
+   */
+  discardIfLeftEmpty?: boolean;
 }
 
 /**
@@ -15371,6 +15376,11 @@ export interface CoreApi extends VersionsApi {
    */
   changeLayout(windowId: string, change: LayoutChange): Promise<WindowLayout>;
   /**
+   * The Notes whose box holds words, or that wait on a request, in a window, all of them each
+   * time: a Note made by New note is never discarded while one is (#1337).
+   */
+  setNotesInUse(windowId: string, mindIds: string[]): Promise<void>;
+  /**
    * Adds PDF, TXT and Markdown files on their own, given their absolute
    * paths. Each is indexed where it is, never copied, and queued for
    * processing; "document.status" events report its progress. A file already
@@ -17967,6 +17977,7 @@ const methods: Record<CoreApiMethod, true> = {
   updateSettings: true,
   getLayout: true,
   changeLayout: true,
+  setNotesInUse: true,
   addDocuments: true,
   saveWebPage: true,
   keepWebPageLook: true,

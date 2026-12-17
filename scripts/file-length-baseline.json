@@ -80,7 +80,7 @@
   "src/core/connectors/index.ts": 1494,
   "src/core/consent.ts": 412,
   "src/core/conversations/index.ts": 1444,
-  "src/core/core.ts": 10602,
+  "src/core/core.ts": 10604,
   "src/core/cost/meter.ts": 790,
   "src/core/decks/places.ts": 457,
   "src/core/decks/proposals.ts": 536,
