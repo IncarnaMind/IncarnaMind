@@ -150,12 +150,12 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
   };
   try {
     await walk(library, "");
-    // The index goes last: while a copy is left, it is what shows the next Clear that copy is ours.
-    if (!kept) {
-      const info = await lstat(library).catch(() => null);
-      if (info) await removeIfOurs(library, info, CONVERSATION_INDEX_FILE, CONVERSATION_INDEX_FILE);
-      await rmdir(library).catch((error: unknown) => expectedGone(error, ["ENOTEMPTY", "EEXIST"]));
-    }
+    // The index goes last, once every copy that verifies is gone: a copy that couldn't be removed
+    // throws before it, so the index still shows the next layout or Clear that copy is ours. A
+    // copy changed since it was written is the person's now and doesn't hold it back (#4553).
+    const info = await lstat(library).catch(() => null);
+    if (info) await removeIfOurs(library, info, CONVERSATION_INDEX_FILE, CONVERSATION_INDEX_FILE);
+    await rmdir(library).catch((error: unknown) => expectedGone(error, ["ENOTEMPTY", "EEXIST"]));
   } finally {
     const left = Object.fromEntries(
       Object.entries(manifest.files).filter(([rel]) => !gone.has(rel)),

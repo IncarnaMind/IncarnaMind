@@ -77,6 +77,58 @@ describe("the person's files in a conversation's folder (#4392)", () => {
     });
   }
 
+  it("a layout over a restored library the person added to takes our index even when they changed a copy", async () => {
+    const { stateFile, open, folder } = await place();
+    await layOut(open());
+    await rm(stateFile);
+    const library = join(folder, CONVERSATION_LIBRARY_DIR);
+    await writeFile(join(library, "Docs/Report.txt"), THEIRS, "utf8");
+    await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
+
+    await layOut(open(), undefined, 2_000);
+    expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
+    expect(await readFile(join(library, "Docs/Report.txt"), "utf8")).toBe(THEIRS);
+    expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(false);
+    const laidOut = join(folder, CONVERSATION_LIBRARY_FALLBACK_DIR, "Docs/Report.txt");
+    expect(await readFile(laidOut, "utf8")).toBe(REPORT);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "a layout over a restored library stopped by a copy it can't remove yet fails, and the next one removes the rest",
+    async () => {
+      const { stateFile, open, folder } = await place();
+      await open().sync(
+        KEY,
+        [
+          { relPath: "Docs/Report.txt", contentKey: "report", readContent: () => REPORT },
+          { relPath: "Notes/Plan.txt", contentKey: "plan", readContent: () => REPORT },
+        ],
+        `${CONVERSATION_INDEX_HEADER}\n- Docs/Report.txt\n- Notes/Plan.txt\n`,
+      );
+      await rm(stateFile);
+      const library = join(folder, CONVERSATION_LIBRARY_DIR);
+      await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
+      await chmod(join(library, "Notes"), 0o555);
+      const first = await layOut(open(), undefined, 2_000).then(
+        () => "laid out",
+        () => "failed",
+      );
+      await chmod(join(library, "Notes"), 0o755);
+      expect(first).toBe("failed");
+      expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(true);
+      expect(JSON.parse(await readFile(join(folder, MANIFEST_FILE), "utf8")).libraryDir).toBe(
+        CONVERSATION_LIBRARY_DIR,
+      );
+
+      await layOut(open(), undefined, 3_000);
+      expect(existsSync(join(library, "Notes/Plan.txt"))).toBe(false);
+      expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(false);
+      expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
+      const laidOut = join(folder, CONVERSATION_LIBRARY_FALLBACK_DIR, "Docs/Report.txt");
+      expect(await readFile(laidOut, "utf8")).toBe(REPORT);
+    },
+  );
+
   it("a Clear of a restored library leaves a link named like a copy, and a folder that became a link", async () => {
     const { root, stateFile, open, folder } = await place();
     const store = open();
