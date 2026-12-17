@@ -174,7 +174,7 @@
   "src/core/outputFiles.ts": 498,
   "src/core/ownAiUsage.ts": 399,
   "src/core/proposals/ownWaiting.ts": 560,
-  "src/core/proposals/write.ts": 3524,
+  "src/core/proposals/write.ts": 3517,
   "src/core/providers/catalog/presets.ts": 362,
   "src/core/providers/catalog/providers.ts": 789,
   "src/core/providers/catalog/transcription.ts": 826,

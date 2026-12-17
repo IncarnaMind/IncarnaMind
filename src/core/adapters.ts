@@ -1870,6 +1870,8 @@ export type OwnAiFailure =
   | "unreadable"
   /** The agent's service ended the request with an error it gave no category for. */
   | "service"
+  /** The agent said it couldn't connect to its service: no answer came back at all. */
+  | "offline"
   /**
    * Before anything was sent, the agent didn't take what a Note's conversation needs of it (#3653):
    * Claude Code didn't register the hook that makes a write to its own instructions ask. An update
@@ -1985,6 +1987,11 @@ export type OwnAiDeliverPrompt = (() => string) & { readonly plain: string };
 export interface OwnAiRunner {
   /** Whether the agent's command is on this computer, found without starting anything of it. */
   installed(client: OwnAiClient): Promise<boolean>;
+  /**
+   * Whether this computer has a network connection now, as its system says: a run that fails
+   * while it hasn't is told as a lost connection. Absent: taken as connected.
+   */
+  online?(): boolean;
   /**
    * Whether a Note's input chooses the agent's permission mode for its conversation (#3765), as a
    * run's `modes`; where it doesn't, the agent keeps the User's own settings for it.

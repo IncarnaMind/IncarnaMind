@@ -52,6 +52,7 @@ export const messages = {
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",
   "agents.ownCheck.problem.no-marks.item":
     "{agent} 已结束，但没有做任何标记。再试一次，或在 {agent} 中提问。",
+  "agents.ownCheck.problem.offline": "{agent} 无法连接。请检查网络连接。",
   "agents.ownCheck.problem.outside":
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.partly-checked": "部分核对未能完成。其余标记保持不变。再试一次。",
