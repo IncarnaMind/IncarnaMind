@@ -495,6 +495,15 @@ describe("a writing in a table beside the User's edits (#4392)", () => {
       emptied: "Forecast words.",
     },
     {
+      where: "the Note's first paragraph, before a tab",
+      blocks: [
+        note("Overview words."),
+        { type: NOTE_TAB_NODE, attrs: { id: crypto.randomUUID(), title: "Forecast" } },
+        note("Forecast words."),
+      ],
+      emptied: "Overview words.",
+    },
+    {
       where: "a paragraph after a table",
       blocks: [
         note("Figures follow."),

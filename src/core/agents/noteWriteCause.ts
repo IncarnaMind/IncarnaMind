@@ -52,9 +52,9 @@ export function changedCause(input: {
 
 /**
  * Where an add goes after a Block the User emptied, still in the Note but with no name now: after
- * the paragraph or heading just before it, by its number today, or at the top when it is the
- * Note's first Block. Undefined when it is gone, or follows a tab's start, a table or any other
- * Block, as the add would land in that tab or table instead (#4392).
+ * the paragraph or heading just before it, by its number today. Undefined when it is gone, is the
+ * Note's first Block, or follows a tab's start, a table or any other Block, as the add would land
+ * in the next tab or in that table instead (#4392).
  */
 export function afterUnnamed(
   blocks: Y.XmlFragment,
@@ -65,7 +65,7 @@ export function afterUnnamed(
   const at = top.findIndex(
     (child) => child instanceof Y.XmlElement && child.getAttribute(BLOCK_ID_ATTRIBUTE) === blockId,
   );
-  if (at <= 0) return at === 0 ? 0 : undefined;
+  if (at <= 0) return undefined;
   const before = top[at - 1];
   if (!(before instanceof Y.XmlElement) || !TEXT_BLOCKS.has(before.nodeName)) return undefined;
   const id = before.getAttribute(BLOCK_ID_ATTRIBUTE);
