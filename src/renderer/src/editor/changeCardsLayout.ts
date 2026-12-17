@@ -4,7 +4,7 @@
  * Cards sit clear of `.margin-checks` and shift `.mind-measure` left only as far as needed.
  */
 import type { Editor } from "@tiptap/core";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { create } from "zustand";
 import { MIND_SETTINGS_FIELD } from "../../../core/api";
@@ -12,6 +12,7 @@ import {
   type AppliedChangeRecord,
   appliedChangeRecordOf,
 } from "../../../shared/appliedChangeRecord";
+import { move } from "../motion";
 
 const CARD_GAP = 64;
 const CARD_WIDTH = 256;
@@ -63,9 +64,28 @@ export function useAppliedChangeRecord(doc: Y.Doc): AppliedChangeRecord | null {
   return record;
 }
 
-/** Measures whether the Note column has room for margin Change Cards clear of `.margin-checks`. */
-export function useRoomBeside(editor: Editor, wanted: boolean): boolean {
+/**
+ * Where `element` stands in the page's layout, untouched by a spring's transform on it or an
+ * ancestor: measured from the moving box, the text's own glide reads as more shortage (#4291).
+ */
+function laidOut(element: HTMLElement): { left: number; right: number } {
+  let left = element.offsetLeft;
+  for (let at = element.offsetParent; at instanceof HTMLElement; at = at.offsetParent) {
+    left += at.offsetLeft + at.clientLeft;
+  }
+  return { left, right: left + element.offsetWidth };
+}
+
+/**
+ * Measures whether the Note column has room for margin Change Cards clear of `.margin-checks`.
+ * `glide`: the room comes for a card that arrived with none kept, so the text springs there once
+ * (#4291); the first measure, a resize and a room kept are placed at once.
+ */
+export function useRoomBeside(editor: Editor, wanted: boolean, glide = false): boolean {
   const [room, setRoom] = useState(false);
+  const glides = useRef(glide);
+  glides.current = glide;
+  const ran = useRef(false);
   useLayoutEffect(() => {
     const column = editor.view.dom.closest<HTMLElement>(".mind-column");
     const frame = editor.view.dom.closest<HTMLElement>(".mind-editor-frame");
@@ -75,31 +95,39 @@ export function useRoomBeside(editor: Editor, wanted: boolean): boolean {
       shifted.style.setProperty("--change-card-shift", "0px");
       delete frame.dataset.marginCards;
     };
+    const after = ran.current;
+    ran.current = true;
     if (!wanted) {
       reset();
       setRoom(false);
       return reset;
     }
     const needed = CARD_GAP + CARD_WIDTH + CARD_EDGE;
-    const measure = () => {
+    const measure = (springs: boolean) => {
       const cardShift =
         Number.parseFloat(shifted.style.getPropertyValue("--change-card-shift") || "0") || 0;
       const commentShift =
         Number.parseFloat(shifted.style.getPropertyValue("--comment-shift") || "0") || 0;
       const applied = Math.max(cardShift, commentShift);
-      const columnRect = column.getBoundingClientRect();
-      const frameRect = frame.getBoundingClientRect();
-      const natural = columnRect.right - frameRect.right - applied;
-      const leftRoom = Math.max(0, frameRect.left - columnRect.left + applied - LEFT_EDGE);
+      const columnBox = laidOut(column);
+      const frameBox = laidOut(frame);
+      const natural = columnBox.right - frameBox.right - applied;
+      const leftRoom = Math.max(0, frameBox.left - columnBox.left + applied - LEFT_EDGE);
       const shift = Math.max(0, Math.min(CARD_MOST_SHIFT, leftRoom, needed - natural));
       const fits = natural + shift >= needed - 0.5;
+      const movers = springs ? [...shifted.querySelectorAll<HTMLElement>(".mind-measure")] : [];
+      const from = movers.map((each) => each.getBoundingClientRect());
       shifted.style.setProperty("--change-card-shift", `${fits ? shift : 0}px`);
+      movers.forEach((each, at) => {
+        const was = from[at];
+        if (was) move(each, was, each.getBoundingClientRect(), { spring: "smooth" });
+      });
       if (fits) frame.dataset.marginCards = "true";
       else delete frame.dataset.marginCards;
       setRoom(fits);
     };
-    measure();
-    const observer = new ResizeObserver(measure);
+    measure(after && glides.current);
+    const observer = new ResizeObserver(() => measure(false));
     observer.observe(column);
     observer.observe(frame);
     return () => {
