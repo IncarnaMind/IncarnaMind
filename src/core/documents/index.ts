@@ -45,7 +45,7 @@ import {
   type UnitLabel,
   type UnitText,
 } from "../../shared/units";
-import { isContentKind, parseUnreadParts } from "../../shared/unreadFiles";
+import { isContentKind, keptReadingParts, parseUnreadParts } from "../../shared/unreadFiles";
 import { silentLogger } from "../activityLog";
 import type { Logger } from "../adapters";
 import { dropPurgedHanded, isKeptCopy } from "../agentFiles/kept";
@@ -90,6 +90,7 @@ import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
 import { checkKeywordSearch } from "./checkSearch";
 import { isPlaceholderDate } from "./creationDate";
+import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
 import { storedFileProperties } from "./fileProperties";
@@ -1337,12 +1338,15 @@ export function createDocuments(options: DocumentsOptions) {
    * indexed fails outright. Nothing is written if the Document was deleted
    * or queued again meanwhile. Returns what it wrote, if it did.
    */
-  function record(job: ProcessingJob, result: ProcessingResult): Recorded | undefined {
-    if (result.outcome === "stopped") return undefined;
+  function record(job: ProcessingJob, read: ProcessingResult): Recorded | undefined {
+    if (read.outcome === "stopped") return undefined;
+    let taken: ProcessingResult = read;
     const recorded = db.transaction((): Recorded | undefined => {
       const row = find(job.documentId);
       const early = row !== undefined && stillReading.early(row);
       if (!row || (!underWay(row) && !early)) return undefined;
+      const result = withNewDamage(row, () => indexedStatus(row) !== null, read);
+      taken = result;
       indexName(row.id, row.name);
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a
@@ -1374,16 +1378,7 @@ export function createDocuments(options: DocumentsOptions) {
         return storeTheRest(row, result, at);
       }
       if (keptReading !== null && result.outcome === "ready") {
-        const keptParts = result.parts
-          ? {
-              hiddenSheets: result.parts.hiddenSheets,
-              rowsCut: result.parts.rowsCut,
-              sheetsNotRead: result.parts.sheetsNotRead,
-              characters: true as const,
-              ...(result.parts.attachments && { attachments: result.parts.attachments }),
-              ...(result.parts.embedded && { embedded: result.parts.embedded }),
-            }
-          : null;
+        const keptParts = result.parts ? keptReadingParts(result.parts) : null;
         db.run(
           `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
              unread_parts = ?, processing_version = ?, updated_at = ?
@@ -1595,8 +1590,8 @@ export function createDocuments(options: DocumentsOptions) {
       return { status, replaced: !unchanged };
     });
     // After the row names this version, so each quote is cited against the pages it came with.
-    if (recorded && result.outcome === "ready" && result.fileAnnotations) {
-      options.fileAnnotations?.(job.documentId, result.contentHash, result.fileAnnotations);
+    if (recorded && taken.outcome === "ready" && taken.fileAnnotations) {
+      options.fileAnnotations?.(job.documentId, taken.contentHash, taken.fileAnnotations);
     }
     return recorded;
   }

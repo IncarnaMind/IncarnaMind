@@ -3162,7 +3162,14 @@ export type CitationLocation =
       lines?: { from: number; to: number };
     } & MaybeArea)
   | ({ kind: "slide"; from: number; to: number } & MaybeArea)
-  | ({ kind: "rows"; sheet: string | null; from: number; to: number } & MaybeArea)
+  | ({
+      kind: "rows";
+      sheet: string | null;
+      from: number;
+      to: number;
+      /** Every row quoted is one the workbook hides by hand (#3963). */
+      hidden?: true;
+    } & MaybeArea)
   | ({ kind: "lines"; from: number; to: number } & MaybeArea)
   | ({ kind: "time"; from: number; to: number; speaker?: string } & MaybeArea)
   | ({
@@ -6317,6 +6324,8 @@ export interface UnreadParts {
   rowsCut: { sheet: string; from: number }[];
   /** Sheets after the limit was reached, from which nothing was read. */
   sheetsNotRead: string[];
+  /** Sheets whose part is missing or broken, so the file may be damaged (#3963). */
+  damagedSheets?: string[];
   /** Some bytes could not be decoded and became the replacement character (#4032). */
   characters?: true;
   /** The encoding label used when a text file's encoding couldn't be told for sure (#4032). */

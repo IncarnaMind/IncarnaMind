@@ -12,16 +12,20 @@ import {
   isWorkbookClaimCell,
   isWorkbookFramingRow,
   isWorkbookSectionRow,
-  isWorkbookTextFigure,
   WORKBOOK_FRAMING_HEADING,
   WORKBOOK_WORDS,
   type WorkbookRowCell,
   workbookCellSpans,
 } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE, type WorkbookSheetChoice } from "../../api";
+
+export { isTyped } from "./workbookHeaderRow";
+
 import { formatNumber } from "../../documents/formats/numbers";
 import {
   cellIndex,
+  outOfViewSaid,
+  rowSaid,
   type WorkbookCell,
   type WorkbookModel,
   type WorkbookSheet,
@@ -31,74 +35,13 @@ import type { CellRange } from "../../workbooks/parse";
 import { cellsIn, placeKey, recalculate, WorkbookEngine } from "../../workbooks/recalculate";
 import { type Scalar, toText } from "../../workbooks/values";
 import type { NodeJSON } from "../blocks";
+import { findHeaderRowIndex, isTyped } from "./workbookHeaderRow";
 
 /** The most typed-in numbers (plus text rows) one workbook check takes: a bigger range is chosen smaller. */
 export const MOST_TYPED_NUMBERS = 1_000;
 
 /** The most checkable cell items one workbook check takes across all chosen sheets (#3920). */
 export const MOST_WORKBOOK_ITEMS = 4_000;
-
-const NUMBER_SHOWN = /^[\s(-]*[£$€¥]?\s*-?[\d,]*\.?\d+\s*[%)]?\s*[kKmMbB]?$/;
-
-/** A cell holding a number someone typed, not one a formula worked out. */
-export const isTyped = (cell: WorkbookCell): boolean =>
-  cell.formula === null && typeof cell.saved === "number" && NUMBER_SHOWN.test(cell.shown);
-
-const isHeaderRow = (cells: readonly WorkbookCell[]): boolean =>
-  cells.length > 0 &&
-  cells.every(
-    (cell) => cell.formula === null && !isTyped(cell) && !isWorkbookTextFigure(cell.shown),
-  );
-
-const MAX_PREAMBLE_ROWS = 10;
-
-const PREAMBLE_MULTIPLIER =
-  /(?:×|x\s*1[,0]+|\b(?:unit|units|scale|round|rounded|figures|amounts|basis|currency)\b|单位|币种|金额)/iu;
-
-function isPreambleRow(cells: readonly WorkbookCell[]): boolean {
-  if (cells.length <= 1) return true;
-  const hasNumeric = cells.some(
-    (cell) => cell.formula !== null || isTyped(cell) || isWorkbookTextFigure(cell.shown),
-  );
-  if (!hasNumeric) return true;
-  const firstText = cells[0]?.shown.trim() ?? "";
-  return PREAMBLE_MULTIPLIER.test(firstText);
-}
-
-function findHeaderRowIndex(
-  rowNumbers: readonly number[],
-  cellsOfRow: (row: number) => Iterable<WorkbookCell> | undefined,
-): number {
-  const first = rowNumbers[0];
-  if (first === undefined) return -1;
-  const firstCells = [...(cellsOfRow(first) ?? [])];
-  if (isHeaderRow(firstCells)) return 0;
-  const limit = Math.min(rowNumbers.length - 1, MAX_PREAMBLE_ROWS);
-  for (let idx = 1; idx < limit; idx++) {
-    const prevRow = rowNumbers[idx - 1];
-    if (prevRow === undefined || !isPreambleRow([...(cellsOfRow(prevRow) ?? [])])) return -1;
-    const rowNum = rowNumbers[idx];
-    if (rowNum === undefined) continue;
-    const cells = [...(cellsOfRow(rowNum) ?? [])];
-    if (cells.length < 2 || !isHeaderRow(cells)) continue;
-    const headerCols = new Set(cells.map((cell) => cell.column));
-    const hasDataBelow = rowNumbers.slice(idx + 1).some((below) => {
-      const belowCells = cellsOfRow(below);
-      if (!belowCells) return false;
-      for (const cell of belowCells) {
-        if (
-          headerCols.has(cell.column) &&
-          (cell.formula !== null || isTyped(cell) || isWorkbookTextFigure(cell.shown))
-        ) {
-          return true;
-        }
-      }
-      return false;
-    });
-    if (hasDataBelow) return idx;
-  }
-  return -1;
-}
 
 /** What a sheet or range holds, counted from occupied cells alone without building table nodes. */
 export interface SheetCounts {
@@ -312,8 +255,9 @@ export function sheetText(
       ? columns.map((column) => cellText(byRow.get(headerRow)?.get(column), worked).trim())
       : [];
   const header = range ? `Sheet "${sheet.name}" (${rangeName(range)}):` : `Sheet "${sheet.name}":`;
-  const lines = [header];
-  let size = header.length;
+  const lines = [header, ...outOfViewSaid(sheet)];
+  const lead = lines.length;
+  let size = lines.join("\n").length;
   let cutAt = -1;
   for (let index = 0; index < rowNumbers.length; index++) {
     const row = rowNumbers[index];
@@ -321,9 +265,9 @@ export function sheetText(
     const cells = columns.map((column) => cellText(byRow.get(row)?.get(column), worked).trim());
     while (cells.length > 0 && cells.at(-1) === "") cells.pop();
     if (cells.length === 0) continue;
-    const line = `Row ${row}: ${cells.join(" | ")}`;
+    const line = `${rowSaid(sheet, row)}: ${cells.join(" | ")}`;
     if (size + line.length + 1 > MAX_SHEET_TEXT_CHARS) {
-      lines.push(`… (${rowNumbers.length - (lines.length - 1)} more rows omitted)`);
+      lines.push(`… (${rowNumbers.length - (lines.length - lead)} more rows omitted)`);
       cutAt = index;
       break;
     }
@@ -354,7 +298,7 @@ export function sheetText(
           headerIdx > 0 && index < headerIdx,
         )
       ) {
-        extraFraming.push(`Row ${row}: ${texts.join(" | ")}`);
+        extraFraming.push(`${rowSaid(sheet, row)}: ${texts.join(" | ")}`);
       }
     }
     if (extraFraming.length > 0) {
