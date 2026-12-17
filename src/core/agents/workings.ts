@@ -250,6 +250,16 @@ export function createWorkOut(deps: WorkOutDeps) {
         failed: true,
       };
     }
+    const waitPhase = unrunAnalysisPhase(run.end);
+    if (waitPhase !== null) {
+      onPhase?.(waitPhase);
+      return {
+        result: { id: null, report },
+        documentIds: [],
+        codeReads: [],
+        touchedDocuments: false,
+      };
+    }
     const rows = rowsOf(run);
     const documentIds = [
       ...new Set([
@@ -263,16 +273,6 @@ export function createWorkOut(deps: WorkOutDeps) {
       codeReads.length > 0 ||
       listed.includes("documents") ||
       listed.includes("folders");
-    const waitPhase = unrunAnalysisPhase(run.end);
-    if (waitPhase !== null) {
-      onPhase?.(waitPhase);
-      return {
-        result: { id: null, report },
-        documentIds,
-        codeReads,
-        touchedDocuments,
-      };
-    }
     const counted = read && listed.some(isLibraryList) ? { ...read, listed } : null;
     const id = keep("run", {
       pairingId: to.pairingId,
