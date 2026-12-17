@@ -47,6 +47,18 @@ class TrackedPosition {
     this.remember();
   }
 
+  /** Where the spot is now, read through Yjs, as after an Undo that brought back what held it. */
+  now(): number | null {
+    const sync = ySyncPluginKey.getState(this.editor.state);
+    if (!sync?.binding || !this.relative) return null;
+    return relativePositionToAbsolutePosition(
+      sync.doc,
+      sync.type,
+      this.relative,
+      sync.binding.mapping,
+    );
+  }
+
   private remember(): void {
     const sync = ySyncPluginKey.getState(this.editor.state);
     this.relative = sync?.binding
@@ -78,6 +90,8 @@ export function visitMath(editor: Editor): MathVisit {
   let step: UndoStep | undefined;
   let whole = true;
   let made = false;
+  // The caret just after what was typed to ask for the formula, where taking it back leaves it.
+  let asked: TrackedPosition | null = null;
   const edit = <T>(change: () => T): T => {
     if (!history) return change();
     const top = history.undoStack.at(-1);
@@ -98,6 +112,7 @@ export function visitMath(editor: Editor): MathVisit {
       return made;
     },
     make(change) {
+      asked = new TrackedPosition(editor, editor.state.selection.head);
       const pos = edit(change);
       made = pos !== null;
       return pos;
@@ -112,6 +127,8 @@ export function visitMath(editor: Editor): MathVisit {
       const left = history.redoStack.at(-1);
       if (left && left !== before) takeOutOfHistory(history, new Set([left]));
       step = undefined;
+      const caret = made ? asked?.now() : null;
+      if (caret != null) editor.commands.setTextSelection(caret);
       return true;
     },
     end() {
@@ -190,18 +207,24 @@ export class MathField {
       return;
     }
     if (value !== node.attrs.latex) this.write(value);
-    if (refocus) {
-      this.editor.commands.command(({ tr }) => {
-        tr.setSelection(Selection.near(tr.doc.resolve(at + node.nodeSize)));
-        return true;
-      });
-    }
+    if (refocus) this.caretAfter();
   }
 
   /** Esc: puts back what the visit changed, or else the formula's text as it was. */
   cancel(): void {
-    if (!this.formula() || this.visit.takeBack()) return;
-    this.submit(this.original, true);
+    if (!this.formula()) return;
+    if (!this.visit.takeBack()) this.submit(this.original, true);
+    else if (!this.visit.made) this.caretAfter();
+  }
+
+  private caretAfter(): void {
+    const node = this.formula();
+    if (!node) return;
+    const after = this.position.pos + node.nodeSize;
+    this.editor.commands.command(({ tr }) => {
+      tr.setSelection(Selection.near(tr.doc.resolve(after)));
+      return true;
+    });
   }
 
   end(): void {

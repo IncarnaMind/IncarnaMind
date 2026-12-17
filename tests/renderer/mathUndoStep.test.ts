@@ -224,6 +224,7 @@ describe.each(Object.entries(KINDS))("a formula made with %s", (_, kind) => {
     opened().end();
     expect(read(editor)).toEqual(kind.before);
     expect(steps(editor)).toEqual(before);
+    expect(editor.state.selection.from).toBe(endOf(editor, kind.typed));
   });
 
   it("Esc after typing puts the query back too", () => {
@@ -234,6 +235,7 @@ describe.each(Object.entries(KINDS))("a formula made with %s", (_, kind) => {
     opened().cancel();
     expect(read(editor)).toEqual(kind.before);
     expect(steps(editor)).toEqual(before);
+    expect(editor.state.selection.from).toBe(endOf(editor, kind.typed));
   });
 
   it("a press elsewhere with text in the field keeps the formula, in one step", () => {
@@ -339,6 +341,8 @@ describe("a formula already in the Note", () => {
     opened().cancel();
     expect(read(editor)).toEqual(BEFORE);
     expect(steps(editor)).toEqual(before);
+    const after = formulaPos(editor) + (editor.state.doc.nodeAt(formulaPos(editor))?.nodeSize ?? 0);
+    expect(editor.state.selection.from).toBe(Selection.near(editor.state.doc.resolve(after)).from);
   });
 
   it("opened and closed with Esc untouched leaves no step", () => {
