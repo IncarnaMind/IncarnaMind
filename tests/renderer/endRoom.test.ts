@@ -68,4 +68,14 @@ describe("the room a docked change card holds at the Note's end (#4111)", () => 
     at.scroll(0);
     expect(room(at)).toBe("240px");
   });
+
+  test("given back twice and held again, no earlier wait takes the new room", () => {
+    const at = scroller(1200);
+    holdEndRoom(at, 240);
+    releaseEndRoom(at);
+    releaseEndRoom(at);
+    holdEndRoom(at, 260);
+    at.scroll(950);
+    expect(room(at)).toBe("260px");
+  });
 });

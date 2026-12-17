@@ -26,6 +26,7 @@ export function holdEndRoom(scroller: EndRoomScroller, px: number): void {
 
 /** Gives the room back once none of it is in sight, so the text doesn't move as the card goes. */
 export function releaseEndRoom(scroller: EndRoomScroller): void {
+  pending.get(scroller)?.();
   const room = heldOn(scroller);
   if (room <= 0) return;
   const stop = () => {
