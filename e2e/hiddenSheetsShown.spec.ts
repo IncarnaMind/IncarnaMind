@@ -154,6 +154,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await readAs(window, true);
     await expect(window.getByTestId("viewer-sheet-tab")).toHaveText([
       "Visible",
+      "Summary",
       "Q3 raw",
       "Q4 raw",
     ]);
