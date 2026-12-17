@@ -10,11 +10,7 @@ import {
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import type { ClearOneDeps } from "./conversationFilesStoreOptions";
 import { MAX_UNSAFE_RECORD_SKIPS, settleUnsafeRecordedSkip } from "./conversationFilesUnsafeSkip";
-import {
-  failedClear,
-  markPendingClearIfStillPresent,
-  noticeFolderPath,
-} from "./conversationFilesVerify";
+import { failedClear, markPendingClearIfStillPresent } from "./conversationFilesVerify";
 
 export { prepareSyncLibraryDir } from "./conversationFilesSyncDir";
 export { MAX_UNSAFE_RECORD_SKIPS };
@@ -37,6 +33,7 @@ export async function clearOneConversationFolder(
     readonly keepRecordOnSkip?: boolean;
     readonly logAmbiguousOrphans?: boolean;
     readonly onSkippedFolder?: (folderPath: string) => void;
+    readonly onLeft?: (folder: string) => void;
   },
 ): Promise<MirrorRemovalResult> {
   if (options?.shouldAbort?.()) return "skipped";
@@ -64,7 +61,7 @@ export async function clearOneConversationFolder(
       deps.log?.warn("agents.conversationFiles.skipUnsafeFolder", {
         reason: "unknown-root-and-folder",
       });
-      options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
+      options?.onSkippedFolder?.(recorded.folder);
     }
     if (stateError !== null) throw stateError;
     return recorded || deps.knownKeys.has(key) ? "skipped" : "already-absent";
@@ -78,6 +75,7 @@ export async function clearOneConversationFolder(
     loggedUnverifiedFolders: deps.loggedUnverifiedFolders,
     logAmbiguousOrphans: options?.logAmbiguousOrphans ?? deps.logAmbiguousOrphans,
     log: deps.log,
+    onLeft: options?.onLeft,
   };
   if (recorded && !sameFolder) options?.attemptedFolders?.add(recorded.folder);
   if (ownFolder) options?.attemptedFolders?.add(ownFolder);
@@ -130,7 +128,7 @@ export async function clearOneConversationFolder(
       return "already-absent" as const;
     });
     if (settled === "skipped" && !options?.shouldAbort?.()) {
-      options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
+      options?.onSkippedFolder?.(recorded.folder);
     }
     return settled;
   }
@@ -185,7 +183,7 @@ export async function clearOneConversationFolder(
         unsafeTarget: { readManifest: readManifestStatus },
       });
       if (settled === "skipped" && !options?.shouldAbort?.()) {
-        options?.onSkippedFolder?.(await noticeFolderPath(recorded.folder));
+        options?.onSkippedFolder?.(recorded.folder);
       }
       return settled;
     }

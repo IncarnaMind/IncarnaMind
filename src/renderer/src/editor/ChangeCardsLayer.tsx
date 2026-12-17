@@ -7,15 +7,17 @@
  */
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { heldReasonOf } from "../appliedEdits";
+import { useTabPlace } from "../components/tabs/tabItems";
 import { useLanguage, useT } from "../i18n";
 import { useReviewPanes } from "../reviewPane";
 import { useAppStore } from "../store";
 import { AppliedChangeCardView } from "./AppliedChangeCardView";
 import { appliedLineIn } from "./appliedEditLine";
 import { ChangeCardView } from "./ChangeCardView";
+import { useChangeCardRoom } from "./cardRoom";
 import {
   groupChangeCardsIn,
   selectedCardIdsIn,
@@ -31,11 +33,7 @@ import {
   stackMarginCards,
   type VerticalSlot,
 } from "./changeCards";
-import {
-  setChangeCardsLayoutInfo,
-  useAppliedChangeRecord,
-  useRoomBeside,
-} from "./changeCardsLayout";
+import { setChangeCardsLayoutInfo, useAppliedChangeRecord } from "./changeCardsLayout";
 import { activeChangeCardId } from "./changeStepperState";
 import { NarrowAnchoredCard, NarrowAppliedDock } from "./NarrowChangeCard";
 import { focusProposal } from "./ProposalBars";
@@ -110,16 +108,16 @@ export function ChangeCardsLayer({
     snapshot;
   const nonTheirsCount = useMemo(() => cards.filter((card) => !card.theirs).length, [cards]);
   const hasAnyCards = cards.length > 0 || appliedRecord !== null;
-  const beside = useRoomBeside(editor, hasAnyCards && !reviewing);
+  const beside = useChangeCardRoom(editor, mindId, useTabPlace()?.tabId, hasAnyCards, reviewing);
 
   useEffect(() => {
     setChangeCardsLayoutInfo(mindId, {
-      beside,
+      beside: beside && hasAnyCards,
       waitingCardCount: nonTheirsCount,
       hasApplied: appliedRecord !== null,
     });
     return () => setChangeCardsLayoutInfo(mindId, null);
-  }, [mindId, beside, nonTheirsCount, appliedRecord]);
+  }, [mindId, beside, hasAnyCards, nonTheirsCount, appliedRecord]);
 
   const activeCardId = useMemo(
     () =>
@@ -236,7 +234,7 @@ export function ChangeCardsLayer({
     );
   }, [editor]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const frameEl = layerRef.current?.parentElement ?? null;
     if (!beside || !hasAnyCards || cardsKey === "") {
       frameEl?.style.removeProperty("--change-cards-height");
@@ -248,7 +246,7 @@ export function ChangeCardsLayer({
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(measureMargin);
     };
-    later();
+    measureMargin();
     const observer = new ResizeObserver(later);
     for (const el of layerRef.current?.querySelectorAll("[data-change-card-slot]") ?? []) {
       observer.observe(el);
@@ -335,7 +333,9 @@ export function ChangeCardsLayer({
   };
 
   if (beside && hasAnyCards) {
-    const frameTop = layerRef.current?.parentElement?.getBoundingClientRect().top ?? 0;
+    // The layer isn't drawn yet the first time: measured from it, the card would move once it is (#4291).
+    const frame = layerRef.current?.parentElement ?? editor.view.dom.closest(".mind-editor-frame");
+    const frameTop = frame?.getBoundingClientRect().top ?? 0;
     const appliedAnchorPos = (() => {
       if (!appliedRecord) return 0;
       const firstId = appliedRecord.blockIds[0];

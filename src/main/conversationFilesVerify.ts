@@ -84,11 +84,6 @@ const HEADER_READ_FLAGS =
   (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0) |
   (typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0);
 
-/** Returns the path the User should inspect when a mirrored copy could not be cleared (#4392). */
-export async function noticeFolderPath(folder: string): Promise<string> {
-  return folder;
-}
-
 /** Verifies a conversation folder before syncing: refuses symlinks, non-dirs, and paths outside `root`. */
 export async function verifySyncConversationDir(
   folder: string,
@@ -197,7 +192,7 @@ export async function failedClear(
   if (error instanceof UnverifiedConversationFolderError) throw error;
   for (const folder of folders) {
     if (folder && (await holdsCopies(folder))) {
-      throw new UnverifiedConversationFolderError(await noticeFolderPath(folder), { cause: error });
+      throw new UnverifiedConversationFolderError(folder, { cause: error });
     }
   }
   log?.warn("agents.conversationFiles.clearFailedNothingLeft", {

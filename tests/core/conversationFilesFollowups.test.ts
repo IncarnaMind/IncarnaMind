@@ -371,9 +371,10 @@ describe("conversationFiles follow-ups (#4392)", () => {
       log,
     });
 
-    // Three passes over the same kept folder give exactly one warning line, without names.
-    await store.clearAll();
-    await store.clearAll();
+    // Three passes over the same kept folder give exactly one warning line, without names;
+    // each asked clear still says the folder is there.
+    await expect(store.clearAll()).rejects.toMatchObject({ folderPath: keptA });
+    await expect(store.clearAll()).rejects.toMatchObject({ folderPath: keptA });
     await store.evict?.({ nowMs: 1_000, idleMs: 1_000 });
 
     const orphanWarnings = warnings.filter(
@@ -392,8 +393,14 @@ describe("conversationFiles follow-ups (#4392)", () => {
       `${CONVERSATION_INDEX_HEADER}\n`,
       "utf8",
     );
-    await store.clearAll();
-    await store.clearAll();
+    const bothTold = {
+      errors: expect.arrayContaining([
+        expect.objectContaining({ folderPath: keptA }),
+        expect.objectContaining({ folderPath: keptB }),
+      ]),
+    };
+    await expect(store.clearAll()).rejects.toMatchObject(bothTold);
+    await expect(store.clearAll()).rejects.toMatchObject(bothTold);
     const afterSecond = warnings.filter(
       (w) => w.event === "agents.conversationFiles.ambiguousOrphan",
     );

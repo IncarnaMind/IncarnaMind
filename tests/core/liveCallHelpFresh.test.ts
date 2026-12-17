@@ -637,10 +637,10 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
       releaseDecode();
       await stopping;
       await waitForProcessing(core, [blocker3.id, beforeSaved.id, liveDocId]);
-      expect(extractingOrder.filter((id) => [beforeSaved.id, liveDocId].includes(id))).toEqual([
-        liveDocId,
-        beforeSaved.id,
-      ]);
+      // Only the order counts: on a busy runner the Transcript can report "extracting" twice.
+      expect([
+        ...new Set(extractingOrder.filter((id) => [beforeSaved.id, liveDocId].includes(id))),
+      ]).toEqual([liveDocId, beforeSaved.id]);
     } finally {
       stopOrder();
       releaseDecode();

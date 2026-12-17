@@ -160,3 +160,63 @@ describe("a change while a request runs (#4392)", () => {
     }
   }, 120_000);
 });
+
+describe("a request whose Document leaves reach while it runs (#4392)", () => {
+  // protects=while a request runs, a Document it may read moved out of the program's reach, or walled in its Folder from the Note, has its text gone from the copies within 2 s; the request lands when the Document is moved, and ends with the access problem when its Folder is walled, as today (#4392); fails_when=the text stays on disk, or the request ends otherwise
+  it.each(["moved out of reach", "walled in its Folder"] as const)(
+    "ends as it does today with the Document %s",
+    async (how) => {
+      await buildAgentShim();
+      const world = await startWorld();
+      try {
+        const alpha = await world.core.createLibraryGroup({ name: "Alpha", description: "" });
+        const beta = await world.core.createLibraryGroup({ name: "Beta", description: "" });
+        const src = await createSourceFolder();
+        const [harbour, ledger] = await addAndProcess(world.core, [
+          await writeSourceFile(src, "Harbour.md", `# Harbour\n\nThe fact ${OLD} holds.\n`),
+          await writeSourceFile(src, "Ledger.md", "# Ledger\n\nThe fact qd0v3q holds.\n"),
+        ]);
+        if (!harbour || !ledger) throw new Error("Could not add the Documents");
+        await world.core.assignDocumentGroup(harbour.id, beta.id);
+        await world.core.assignDocumentGroup(ledger.id, alpha.id);
+        const pairingId = await connectProgram(world, "claude-code", [alpha.id, beta.id]);
+        const mind = await world.core.createMind({
+          title: "Brief",
+          folderId: alpha.id,
+          scope: { folderIds: [alpha.id, beta.id], tagIds: [], documentIds: [] },
+        });
+        const gate = world.gateNext();
+        const start = await world.core.askInNote({
+          mindId: mind.id,
+          pairingId,
+          words: "Summarise it.",
+        });
+        if (start.kind !== "started") throw new Error(`Not started: ${start.kind}`);
+        await gate.entered;
+        expect(await holdsOld(world, start.conversationId)).toBe(true);
+        if (how === "moved out of reach") await world.core.assignDocumentGroup(harbour.id, null);
+        else {
+          await world.core.updateLibraryGroup(beta.id, {
+            name: "Beta",
+            description: "",
+            keepInside: true,
+          });
+        }
+        await expect
+          .poll(() => holdsOld(world, start.conversationId), { timeout: 2_000 })
+          .toBe(false);
+        gate.release();
+        const end = await turnEnd(world, start);
+        // A Note whose Search scope reaches into a Folder walled meanwhile is refused at once.
+        expect(end).toMatchObject(
+          how === "moved out of reach"
+            ? { state: "landed", problem: null }
+            : { state: "failed", problem: "access" },
+        );
+      } finally {
+        await world.close();
+      }
+    },
+    60_000,
+  );
+});

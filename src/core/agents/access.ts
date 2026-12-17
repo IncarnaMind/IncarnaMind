@@ -221,6 +221,7 @@ import {
   recordReplyCitations,
   unverifiedReplyCitation,
 } from "./citedPlaces";
+import { findReportableInlineTags } from "./codeSpanReports";
 import { conversationFilesAccessFields } from "./conversationFilesPrompt";
 import { allDocumentsOfGrant } from "./conversationFilesSession";
 import {
@@ -5195,15 +5196,16 @@ export function createAgentAccess(
    * on the page it holds (#4040): a Passage that changed since it was read, by its Documents' names,
    * and handles that aren't known.
    */
+  const citeSay = {
+    t,
+    units: (items: readonly string[]) => unitsOf(items, deps.language()),
+    names: namesSaid,
+  };
   const citeLines = (
     changed: readonly ({ n: number } & ChangedCite)[],
     unknown: readonly number[],
-  ) =>
-    reportCiteLines(changed, unknown, {
-      t,
-      units: (items) => unitsOf(items, deps.language()),
-      names: namesSaid,
-    });
+    removed: readonly string[] = [],
+  ) => reportCiteLines(changed, unknown, citeSay, removed);
 
   /** What a part of a plan says to a call whose `cited` is not the plan's (#3970). */
   const handlesSaid = (cited: boolean) =>
@@ -8715,7 +8717,7 @@ export function createAgentAccess(
   } => {
     const { byKey, failedReports, mintedFiles, read } = files;
     const scanOptions = codeSpanHandleOptions(pairing, inScope);
-    const foundTags = findInlineQuoteTags(texts, scanOptions);
+    const foundTags = findReportableInlineTags(texts, scanOptions, pairing.id, passageCites);
     const extraReportSources = new Map<
       AgentCheckedCitation,
       { documentId?: string; pendingAdvice?: PendingAdvice }
@@ -15439,7 +15441,7 @@ export function createAgentAccess(
                 ]
               : []),
             // The page a report's result hands on says these by its own numbers (#4040).
-            ...(sayAgain ? citeLines(changedOf(changedCites), unknownCites) : []),
+            ...(sayAgain ? citeLines(changedOf(changedCites), unknownCites, moved.removed()) : []),
             ...(again && sayAgain
               ? [
                   share

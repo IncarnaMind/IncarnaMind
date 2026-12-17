@@ -667,7 +667,7 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
     let turn2Report: { marked: number; unconfirmed: number[]; changedCites?: number[] } | undefined;
     let turn3Index = "";
     let turn3Path = "";
-    let turn3Report: { marked: number; unconfirmed: number[] } | undefined;
+    let turn3Report: { marked: number; unconfirmed: number[]; next?: string } | undefined;
     let turn4Report: { marked: number; unconfirmed: number[]; next?: string } | undefined;
     let reportToolSchema: unknown;
     let onBeforeTurn4Report: (() => Promise<void>) | undefined;
@@ -926,6 +926,10 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       expect(marks3).toHaveLength(1);
       // Old path bound to deleted docA -> refused as document-removed, NEVER supported against docC!
       expect(marks3[0]?.check?.state).not.toBe("supported");
+      // The AI is told the Document went and where to find what is there now, to quote that instead.
+      expect(turn3Report?.next ?? "").toContain(
+        `The Document at ${firstPath} was removed; ${CONVERSATION_INDEX_REL} lists the files there now`,
+      );
 
       // Turn 4: edit docC after its mirrored file is laid out and before report_check runs -> changed!
       writeMind(client2, [note("Quarterly port throughput reached 4200 containers before edit.")]);

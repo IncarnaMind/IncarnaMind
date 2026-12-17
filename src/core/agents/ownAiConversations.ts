@@ -1447,7 +1447,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       `SELECT id, read_versions, compacted
        FROM own_ai_turns
        WHERE conversation_id = ? AND deleted_at IS NULL
-       ORDER BY created_at, rowid`,
+       ORDER BY COALESCE(started_at, created_at), rowid`,
       [conversationId],
     );
     let active = fromTurnId === null;
@@ -3113,7 +3113,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     message.words = wordsNow;
     try {
       db.run(
-        "UPDATE own_ai_turns SET request = ?, outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
+        "UPDATE own_ai_turns SET request = ?1, outcome = 'working', started_at = ?2, updated_at = ?2 WHERE id = ?3 AND outcome = 'waiting'",
         [wordsNow, options.now(), message.turnId],
       );
     } catch (error) {
@@ -3623,7 +3623,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
       const onAbort = () => {
         unwatch();
-        if (check.startedBy === "conversation" || signal.reason === USER_STOP) check.stop();
+        if (!check.userJoined || signal.reason === USER_STOP) check.stop();
       };
       signal.addEventListener("abort", onAbort, { once: true });
       void check.result.then((outcome) => {
@@ -3946,8 +3946,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       current = latest;
       try {
         db.run(
-          "UPDATE own_ai_turns SET outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
-          [options.now(), id],
+          "UPDATE own_ai_turns SET outcome = 'working', started_at = ?1, updated_at = ?1 WHERE id = ?2 AND outcome = 'waiting'",
+          [latest.startedAt, id],
         );
       } catch (error) {
         options.log.warn("agents.ownAiConversation.takenNotKept", {
@@ -4019,7 +4019,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           return;
         }
         db.run(
-          "UPDATE own_ai_turns SET request = ?, outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
+          "UPDATE own_ai_turns SET request = ?1, outcome = 'working', started_at = ?2, updated_at = ?2 WHERE id = ?3 AND outcome = 'waiting'",
           [firstWords, options.now(), first.turnId],
         );
         const liveFirstRevise = resolveLiveRevise(first.mindId, first.reviseProposal);

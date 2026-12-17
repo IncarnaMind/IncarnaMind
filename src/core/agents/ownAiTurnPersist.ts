@@ -145,8 +145,8 @@ export function insertTurnRow(
   db.transaction(() => {
     db.run(
       `INSERT INTO own_ai_turns
-         (id, conversation_id, mind_id, mind_title, request, selection, purpose, request_payload, outcome, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, conversation_id, mind_id, mind_title, request, selection, purpose, request_payload, outcome, created_at, updated_at, started_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.conversationId,
@@ -159,6 +159,7 @@ export function insertTurnRow(
         input.outcome,
         input.at,
         input.at,
+        input.outcome === "working" ? input.at : null,
       ],
     );
     touchNote(input.conversationId, input.mindId, input.mindTitle, input.at);

@@ -59,7 +59,8 @@ export type Op =
   | { k: "quitSoon"; doc: number }
   | { k: "quitLayout"; note: number; prog: number }
   | { k: "removeOverLayout"; pick: number; note: number; prog: number; clear: boolean }
-  | { k: "quitClear"; what: number; note: number; prog: number };
+  | { k: "quitClear"; what: number; note: number; prog: number }
+  | { k: "overlapLayouts"; note: number; prog: number; doc: number };
 
 const NAMES = [
   "Report",
@@ -170,6 +171,7 @@ const WEIGHTS: [Op["k"], number][] = [
   ["quitLayout", 1],
   ["quitClear", 1],
   ["removeOverLayout", 2],
+  ["overlapLayouts", 1],
 ];
 
 /** Text the User took away is gone from every copy this long after the change (#4392). */
@@ -264,6 +266,9 @@ export function generate(seed: number, length: number): Op[] {
         break;
       case "removeOverLayout":
         ops.push({ k: kind, pick: r, note: int(2), prog: int(2), clear: int(2) === 0 });
+        break;
+      case "overlapLayouts":
+        ops.push({ k: kind, note: int(2), prog: int(2), doc: r });
         break;
       default:
         ops.push({ k: kind } as Op);
@@ -1141,7 +1146,117 @@ async function apply(state: State, op: Op): Promise<void> {
     case "removeOverLayout":
       await removeOverLayout(state, op);
       return;
+    case "overlapLayouts":
+      await overlapLayouts(state, op);
+      return;
   }
+}
+
+/** Which Document each copy in a conversation's folder holds, by the token in its text. */
+function copiesByPath(files: ReadonlyMap<string, string>): Map<string, string> {
+  const byPath = new Map<string, string>();
+  const lib = libraryOf(files);
+  if (!lib) return byPath;
+  const indexes = indexFiles(files, lib);
+  for (const [rel, text] of files) {
+    if (!rel.startsWith(`${lib}/`) || indexes.has(rel)) continue;
+    const token = tokensIn(text).find((each) => each.startsWith("qd"));
+    if (token) byPath.set(rel.slice(lib.length + 1), token.replace(/v\d+q$/, ""));
+  }
+  return byPath;
+}
+
+/**
+ * Two preparations of one conversation that overlap (#4392): a layout begun as the User types
+ * waits at its write while a Document of the same name as one laid out is added and a request is
+ * sent. Each runs in its own turn, so the later one starts from the paths the earlier pinned and
+ * no path ever holds a second Document, even once its own is deleted and a third of that name
+ * comes.
+ */
+async function overlapLayouts(
+  state: State,
+  op: Extract<Op, { k: "overlapLayouts" }>,
+): Promise<void> {
+  const { world } = state;
+  const own = state.notes[op.note];
+  const prog = state.progs[op.prog];
+  if (!own || own.deleted || !prog?.id || state.localOnly) return;
+  const { conv } = await conversationFor(state, op.note, op.prog, false);
+  if (!conv) return;
+  const folder = join(world.conversationsDir, conv.id);
+  const pinned = new Map<string, string>();
+  const pin = (files: ReadonlyMap<string, string>, label: string) => {
+    for (const [rel, doc] of copiesByPath(files)) {
+      const before = pinned.get(rel);
+      if (before !== undefined && before !== doc) {
+        state.violations.push({
+          step: state.step,
+          what: `${label}: ${rel} held ${before}, now ${doc}`,
+        });
+      }
+      pinned.set(rel, doc);
+    }
+  };
+  const laidOut = await filesUnder(folder, folder);
+  pin(laidOut, "before the overlap");
+  const copies = [...laidOut.values()].join("\n");
+  const doc = pick(
+    state.docs.filter((d) => !d.deleted && copies.includes(tokenOf("d", d.key, d.version))),
+    op.doc,
+  );
+  if (!doc) return;
+  const sameName = async () => {
+    const live = (await world.core.listDocuments()).find((d) => d.id === doc.id);
+    const group =
+      (await world.core.getLibrary()).assignments.find((a) => a.documentId === doc.id)?.groupId ??
+      null;
+    const added = await addDoc(state, group, "same");
+    if (live) await world.core.renameDocument(added.id, live.name);
+    return added;
+  };
+
+  world.faults.holdNextSync = true;
+  const typing = world.core.typedInNote({
+    mindId: own.id,
+    pairingId: prog.id,
+    conversationId: conv.id,
+  });
+  const deadline = Date.now() + 10_000;
+  while (!world.syncHeld() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  if (!world.syncHeld()) {
+    world.faults.holdNextSync = false;
+    await typing;
+    count(state, "overlapping layouts: the typed one never wrote");
+    return;
+  }
+  const second = await sameName();
+  const seenBefore = world.seen.length;
+  const start = await askOrRefused(world, {
+    mindId: own.id,
+    pairingId: prog.id,
+    words: "Sent while the typed layout writes.",
+    conversationId: conv.id,
+  });
+  // Long enough for the request's own layout to finish and its run to start, if it did not wait.
+  const waited = Date.now();
+  while (world.seen.length === seenBefore && Date.now() - waited < 1_000) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  world.releaseSync();
+  await typing;
+  await turnEnd(world, start);
+  for (const seen of world.seen.slice(seenBefore)) pin(seen.files, "request over a typed layout");
+
+  await world.core.deleteDocument(second.id);
+  second.deleted = true;
+  await sameName();
+  const seenAfter = world.seen.length;
+  await ask(state, op.note, op.prog, false);
+  for (const seen of world.seen.slice(seenAfter)) pin(seen.files, "request after the overlap");
+  pin(await filesUnder(folder, folder), "after the overlap");
+  count(state, "overlapping layouts");
 }
 
 /**

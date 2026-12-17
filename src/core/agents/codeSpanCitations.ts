@@ -1,8 +1,8 @@
 /**
  * Code-span Citation handle rule and streaming tail trimming (#4380, #4383):
  * An inline code span counts as a Citation tag only when its entire CommonMark content is a
- * single sentence handle, handle list/range, or passage quote tag whose handles/Passage this
- * conversation was given. Every other code span stays literal. Shared by writes, deck changes,
+ * single sentence handle, handle list/range with a given handle, or given passage quote tag.
+ * Every other code span stays literal. Shared by writes, deck changes,
  * replies, streamed drafts, and streaming tail trimming.
  */
 
@@ -84,7 +84,7 @@ export function stripRemovedTag(
 export interface InlineScanOptions {
   /**
    * When present, an inline code span whose entire CommonMark content is a sentence handle or
-   * list/range of sentence handles where every handle passes this predicate counts as that tag;
+   * list/range of sentence handles where any handle passes this predicate counts as that tag;
    * every other code span stays literal (#4380, #4383).
    */
   isGivenCodeSpanHandle?: (ref: SentenceRef) => boolean;
