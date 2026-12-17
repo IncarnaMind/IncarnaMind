@@ -32,8 +32,8 @@ export function repeatedNames(paths: Iterable<string>): Set<string> {
   return repeated;
 }
 
-const pathKey = (path: string): string => {
-  let trimmed = path;
+export const pathKey = (path: string): string => {
+  let trimmed = sep === "\\" ? path.replaceAll("/", sep) : path;
   while (trimmed.length > 1 && trimmed.endsWith(sep) && dirname(trimmed) !== trimmed) {
     trimmed = trimmed.slice(0, -1);
   }
@@ -42,7 +42,7 @@ const pathKey = (path: string): string => {
 
 /** The paths not inside another of them. */
 export function topmost(paths: string[]): string[] {
-  const sorted = [...new Set(paths)].sort((a, b) => a.length - b.length);
+  const sorted = [...new Set(paths)].sort((a, b) => pathKey(a).length - pathKey(b).length);
   const keptKeys = new Set<string>();
   const kept: string[] = [];
   for (const path of sorted) {

@@ -1,8 +1,16 @@
 import type { Editor } from "@tiptap/core";
 import { useSyncExternalStore } from "react";
-import type { CitationAttributes, RecheckResult, UpdateCitationTarget } from "../../core/api";
+import type {
+  AgentPairing,
+  CitationAttributes,
+  RecheckResult,
+  UpdateCitationTarget,
+} from "../../core/api";
+import { canShowPassage } from "../../core/checkRecord/wallGate";
 import { quoteNotAtItsPlace, whereQuoteStands } from "../../shared/citations";
 import { citationSentenceSpan } from "./editor/citationSentence";
+import { useAppStore } from "./store";
+import { rendererAgentReach, rendererWallGate } from "./walls";
 
 const MAX_UNCLIPPED_CONTEXT = 20_000;
 const CLIPPED_CONTEXT = 2_000;
@@ -210,4 +218,23 @@ export function waitForNoteTurn<E extends { state: string; changed: number; wait
       if (settled(state)) stop();
     });
   });
+}
+
+/** Filters a Citation update's new quote against the target agent's live Folder reach and walls. */
+export function visibleNewQuote(
+  mindId: string,
+  documentId: string,
+  newQuote: string | null,
+  agent?: Pick<AgentPairing, "folderIds">,
+): string | null {
+  if (!newQuote) return null;
+  const store = useAppStore.getState();
+  if (!store.library || !store.documents) return null;
+  const folderId = store.minds?.find((each) => each.id === mindId)?.folderId ?? null;
+  const reach = agent
+    ? rendererAgentReach(store.library, store.documents, agent.folderIds)
+    : undefined;
+  const gate = rendererWallGate(store.library, store.documents, folderId, reach);
+  if (gate.seesAllDocuments) return newQuote;
+  return canShowPassage({ documentId }, gate) ? newQuote : null;
 }

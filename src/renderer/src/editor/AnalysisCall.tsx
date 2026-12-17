@@ -1,5 +1,5 @@
 import type { AnswerToolCall } from "../../../core/api";
-import { UNAVAILABLE_LINES } from "../../../shared/analysis";
+import { UNAVAILABLE_LINES } from "../../../shared/analysisUnavailable";
 import { analysisCallText } from "../analysisCall";
 import { TableLineIcon } from "../components/icons";
 import { useT } from "../i18n";

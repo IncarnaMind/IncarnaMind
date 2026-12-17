@@ -61,6 +61,7 @@ import {
 } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
 import { type RetainVersion, retainedVersionProblem } from "../../documents/retention";
+import { MindReadOnlyError } from "../../errors";
 import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
@@ -443,6 +444,8 @@ export interface LandedCheck {
   results: ReadonlyMap<string, string>;
   /** Whether the task was given in a check of every sentence again (#3941). */
   again?: true;
+  /** True when the Note turned newer-version between landing marks and saving check settings (#4392). */
+  settingsReadOnly?: true;
   /**
    * What the Note has left to check once the report landed, as `task` would give it next, worked
    * out from what the report read (#3948): whether a sentence holds no result that stands, and the
@@ -2730,28 +2733,34 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             remainingUnmarkedBlockIds: remainingIds,
           };
         });
-        content.editSettings(mindId, (settings) =>
-          updateOutsideMindCheck(settings, {
-            narrow,
-            ...(narrow && {
-              taskKeys: new Set(
-                drawn.flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
-              ),
+        let settingsReadOnly = false;
+        try {
+          content.editSettings(mindId, (settings) =>
+            updateOutsideMindCheck(settings, {
+              narrow,
+              ...(narrow && {
+                taskKeys: new Set(
+                  drawn.flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
+                ),
+              }),
+              fileCheck,
+              at,
+              sentences,
+              skipped,
+              keys,
+              pendingUnmarkedKeys,
+              unsettledTaskKeys,
+              taskBlockIds,
+              unsettledTaskBlockIds,
+              uncoveredAiBlockIds,
+              remainingUnmarkedBlockIds,
+              uncoveredAiOwnBlockIds,
             }),
-            fileCheck,
-            at,
-            sentences,
-            skipped,
-            keys,
-            pendingUnmarkedKeys,
-            unsettledTaskKeys,
-            taskBlockIds,
-            unsettledTaskBlockIds,
-            uncoveredAiBlockIds,
-            remainingUnmarkedBlockIds,
-            uncoveredAiOwnBlockIds,
-          }),
-        );
+          );
+        } catch (error) {
+          if (!(error instanceof MindReadOnlyError)) throw error;
+          settingsReadOnly = true;
+        }
         // As `task` would read the Note next: with the skips just written, and without what this
         // run ended unkept.
         const skippedNow = new Set([...skipped].filter((key) => keys.has(key)));
@@ -2765,6 +2774,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ok: true,
           value: {
             ...landed.value,
+            ...(settingsReadOnly && { settingsReadOnly: true as const }),
             left: {
               pending: () =>
                 content.read(mindId, (blocks) => {

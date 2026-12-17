@@ -5,6 +5,7 @@ import {
   type AgentToolName,
   NOTE_WRITE_PROBLEMS,
   type NoteAction,
+  type NoteActionLibrary,
   type NoteAnswered,
   type NoteReadBatch,
   type NoteStep,
@@ -26,6 +27,8 @@ const ACTION_KINDS = new Set<string>([
   "write",
   "change",
   "read",
+  "find",
+  "list",
   "web",
   "search",
   "tool",
@@ -46,6 +49,20 @@ const HANDED_STATUSES = new Set<string>(["checked", "running", "not-checked"]);
 
 const parseDurationMs = (raw: unknown): number | undefined =>
   typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : undefined;
+
+const parseActionLibrary = (raw: unknown): NoteActionLibrary | undefined => {
+  if (!isRecord(raw) || typeof raw.kind !== "string") return undefined;
+  const query = typeof raw.query === "string" && raw.query !== "" ? raw.query : undefined;
+  if (raw.kind === "library") return { kind: "library" };
+  if (raw.kind === "documents") return { kind: "documents", ...(query && { query }) };
+  if (raw.kind === "folder" && typeof raw.name === "string" && raw.name !== "") {
+    return { kind: "folder", name: raw.name };
+  }
+  if (raw.kind === "document" && typeof raw.name === "string" && raw.name !== "") {
+    return { kind: "document", name: raw.name, ...(query && { query }) };
+  }
+  return undefined;
+};
 
 function parseReadBatch(raw: unknown): NoteReadBatch | undefined {
   if (!isRecord(raw) || !Array.isArray(raw.names) || typeof raw.total !== "number") {
@@ -129,6 +146,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
     if (step.kind === "own") {
       if (isOwnToolDescriptionRead(step.action)) continue;
       const size = parseActionSize(step.action.size);
+      const library = parseActionLibrary(step.action.library);
       const by = step.by !== undefined && OWN_ANSWERED.has(step.by) ? step.by : undefined;
       const durationMs = parseDurationMs(step.durationMs);
       out.push({
@@ -137,6 +155,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
           kind: step.action.kind,
           value: "",
           ...(size !== undefined && { size }),
+          ...(library !== undefined && { library }),
         },
         ...(by !== undefined && { by }),
         ...(step.failed === true && { failed: true as const }),
@@ -161,6 +180,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       ...(typeof step.waiting === "number" && { waiting: step.waiting }),
       ...(typeof step.done === "boolean" && { done: step.done }),
       ...(step.stillStarting && { stillStarting: true as const }),
+      ...(step.pythonBusy && { pythonBusy: true as const }),
       ...(durationMs !== undefined && { durationMs }),
       ...(step.writeProblem && { writeProblem: step.writeProblem }),
       ...(handed && { handed }),
@@ -195,6 +215,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
       ) {
         const actionKind = each.action.kind as NoteAction["kind"];
         const size = parseActionSize(each.action.size);
+        const library = parseActionLibrary(each.action.library);
         const by =
           typeof each.by === "string" && OWN_ANSWERED.has(each.by)
             ? (each.by as NoteAnswered)
@@ -206,6 +227,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
             kind: actionKind,
             value: "",
             ...(size !== undefined && { size }),
+            ...(library !== undefined && { library }),
           },
           ...(by !== undefined && { by }),
           ...(each.failed === true && { failed: true as const }),
@@ -237,6 +259,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           ...(typeof each.waiting === "number" && { waiting: each.waiting }),
           ...(typeof each.done === "boolean" && { done: each.done }),
           ...(each.stillStarting === true && { stillStarting: true as const }),
+          ...(each.pythonBusy === true && { pythonBusy: true as const }),
           ...(durationMs !== undefined && { durationMs }),
           ...(writeProblem && { writeProblem }),
           ...(handed && { handed }),

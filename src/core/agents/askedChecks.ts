@@ -288,8 +288,8 @@ export interface CallHears {
   }): void;
   /** Live bounded-set read count when the turn has unread Documents in scope (#3977). */
   coverageStatus?(): { read: number; total: number } | null;
-  /** Reports `run_analysis` startup phase so the User sees Python starting while waiting (#4213). */
-  analysisPhase?(phase: "starting" | "running" | "still-starting"): void;
+  /** Reports `run_analysis` wait/startup phase so the User sees plain-word status (#4213). */
+  analysisPhase?(phase: "starting" | "running" | "still-starting" | "busy"): void;
 }
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

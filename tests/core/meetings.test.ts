@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { Core, Embedder, Meeting } from "../../src/core";
+import { type Core, DATABASE_FILE, type Embedder, type Meeting } from "../../src/core";
 import { MEETING_AUDIO_KEPT_MS, type Settings } from "../../src/core/api";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
@@ -1151,6 +1152,46 @@ describe("What a Meeting needs", () => {
     });
     expect((await core.startMeeting({ meetingId: id })).status).toBe("recording");
     core.close();
+  });
+
+  // protects=Record and Resume ask the capture to open before the Meeting's change is written to disk, then write it once, with the first recording's notice, so a slow disk can't hold the microphone back (#1741); fails_when=a write is made before the capture is asked to start, or the notice is told before it is written
+  test("the capture is asked to open before starting or resuming is written to disk", async () => {
+    const dataDir = await createTempDataFolder();
+    const working = createFakeCapture();
+    const statusOnDisk = (id: string) =>
+      (written.prepare("SELECT status FROM meetings WHERE id = ?").get(id) as { status: string })
+        .status;
+    const told: Settings[] = [];
+    const atStart: { status: string; told: number }[] = [];
+    let meetingId = "";
+    const core = startCore(dataDir, {
+      audioCapture: {
+        systemAudio: working.systemAudio,
+        openSettings: (source) => working.openSettings(source),
+        start: (request, sink) => {
+          atStart.push({ status: statusOnDisk(meetingId), told: told.length });
+          return working.start(request, sink);
+        },
+      },
+    });
+    const written = new DatabaseSync(join(dataDir, DATABASE_FILE), { readOnly: true });
+    core.on("settings.changed", (settings) => told.push(settings));
+    try {
+      meetingId = (await core.createMeeting()).id;
+      await core.startMeeting({ meetingId });
+      expect(statusOnDisk(meetingId)).toBe("recording");
+      expect(told.map((settings) => settings.device.meetingNoticeAccepted)).toEqual([true]);
+      await core.pauseMeeting(meetingId);
+      await core.resumeMeeting(meetingId);
+      expect(statusOnDisk(meetingId)).toBe("recording");
+      expect(atStart).toEqual([
+        { status: "ready", told: 0 },
+        { status: "paused", told: 1 },
+      ]);
+    } finally {
+      core.close();
+      written.close();
+    }
   });
 
   test("one Meeting records at a time", async () => {

@@ -25,7 +25,7 @@ import type { RequestTraceChannel } from "../../src/core/agents/requestTrace";
 import { createStreamedDrafts } from "../../src/core/agents/streamedDrafts";
 import type { NoteAnswer, NoteDraftEvent } from "../../src/core/api";
 import { runClaudeCodeTurn } from "../../src/main/claudeCode";
-import { createHostConversationFilesAdapters } from "../../src/main/conversationFiles";
+import { createHostConversationFilesAdapters } from "../../src/main/conversationFilesHost";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { keptBytes } from "../../src/main/keptBytes";
 import { createOwnAi, createOwnAiWhenPlaced } from "../../src/main/ownAi";

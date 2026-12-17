@@ -425,65 +425,136 @@ describe.skipIf(process.platform === "win32")(
       expect(workerState.liveWorker).toBeNull();
     });
 
-    // protects=healthy folder re-arms share the 3-in-10s respawn limit so 100 forced ends in a row with a named path never start more than 3 workers in any 10 s window (#4407); fails_when=healthy re-arms bypass the respawn limit and start >3 workers in 10 s
-    test("100 forced ends in a row with a named path never start more than 3 workers in any 10 s", async () => {
-      const healthyRoot = await makeTempDir("limit-healthy");
-      const faultyRoot = await makeTempDir("limit-faulty");
+    test.each([true, false])(
+      "100 worker ends respect the limit (named path: %s)",
+      async (named) => {
+        const healthyRoot = await makeTempDir("limit-healthy");
+        const faultyRoot = await makeTempDir("limit-faulty");
+        const healthyId = await rootIdOf(healthyRoot);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        startFakeClock();
+
+        const healthyErrors: string[] = [];
+        const healthy = makeWatch(healthyRoot, healthyErrors);
+        const faultHandles: (() => void)[] = [];
+
+        try {
+          healthy.arm(healthyId);
+          await flushWork();
+          expect(healthy.isActive()).toBe(true);
+
+          let forcedEnds = 0;
+          let sawLimitWait = false;
+          while (forcedEnds < 100) {
+            if (workerState.liveWorker && !workerState.liveWorker.ended) {
+              // Attach a faulty watch to the live worker, then end the worker naming its root.
+              const closeFaulty = openOsWatch(
+                faultyRoot,
+                true,
+                () => undefined,
+                () => undefined,
+              );
+              faultHandles.push(closeFaulty);
+              await flushWork();
+              workerState.liveWorker?.crash(watchError("ENOSPC", named ? faultyRoot : undefined));
+              forcedEnds += 1;
+              await flushWork();
+              if (!healthy.isActive()) sawLimitWait = true;
+              continue;
+            }
+            // Advance fake time while waiting for the 10 s respawn limit; clean sweeps must not bypass it.
+            await vi.advanceTimersByTimeAsync(1_000);
+            await flushWork();
+            healthy.onCleanSweep(healthyId);
+            await flushWork();
+          }
+
+          // Advance past the final cooldown so healthy finishes re-arming cleanly.
+          for (let step = 0; step < 62 && !healthy.isActive(); step += 1) {
+            await vi.advanceTimersByTimeAsync(1_000);
+            await flushWork();
+            healthy.onCleanSweep(healthyId);
+            await flushWork();
+          }
+
+          expect(forcedEnds).toBe(100);
+          expect(sawLimitWait).toBe(true);
+          expect(healthy.isActive()).toBe(true);
+          if (named) expect(healthyErrors).toEqual([]);
+          expect(maxSpawnsInWindow(workerState.spawns, 10_000)).toBeLessThanOrEqual(3);
+        } finally {
+          for (const close of faultHandles) close();
+          healthy.close();
+          warn.mockRestore();
+        }
+      },
+    );
+
+    test("a newly armed folder stays inactive through clean sweeps until the restart limit ends", async () => {
+      const root = await makeTempDir("waiting-new");
+      const newRoot = await makeTempDir("waiting-added");
+      const newId = await rootIdOf(newRoot);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      startFakeClock();
+      const closes: (() => void)[] = [];
+      const added = makeWatch(newRoot, []);
+      try {
+        for (let i = 0; i < 3; i += 1) {
+          closes.push(
+            openOsWatch(
+              root,
+              true,
+              () => undefined,
+              () => undefined,
+            ),
+          );
+          workerState.liveWorker?.crash(watchError("EIO"));
+        }
+        added.arm(newId);
+        expect(added.isActive()).toBe(false);
+        added.onCleanSweep(newId);
+        expect(added.isActive()).toBe(false);
+        expect(workerState.liveWorker).toBeNull();
+        await vi.advanceTimersByTimeAsync(10_001);
+        expect(added.isActive()).toBe(true);
+        expect(workerState.adds.some((entry) => entry.root === newRoot)).toBe(true);
+      } finally {
+        added.close();
+        for (const close of closes) close();
+        warn.mockRestore();
+      }
+    });
+
+    test("a clean sweep cannot restart a healthy sibling during the restart limit", async () => {
+      const healthyRoot = await makeTempDir("waiting-healthy");
+      const faultyRoot = await makeTempDir("waiting-faulty");
       const healthyId = await rootIdOf(healthyRoot);
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       startFakeClock();
-
-      const healthyErrors: string[] = [];
-      const healthy = makeWatch(healthyRoot, healthyErrors);
-      const faultHandles: (() => void)[] = [];
-
+      const healthy = makeWatch(healthyRoot, []);
+      const closes: (() => void)[] = [];
       try {
         healthy.arm(healthyId);
-        await flushWork();
-        expect(healthy.isActive()).toBe(true);
-
-        let forcedEnds = 0;
-        let sawLimitWait = false;
-        while (forcedEnds < 100) {
-          if (workerState.liveWorker && !workerState.liveWorker.ended) {
-            // Attach a faulty watch to the live worker, then end the worker naming its root.
-            const closeFaulty = openOsWatch(
+        for (let i = 0; i < 3; i += 1) {
+          closes.push(
+            openOsWatch(
               faultyRoot,
               true,
               () => undefined,
               () => undefined,
-            );
-            faultHandles.push(closeFaulty);
-            await flushWork();
-            workerState.liveWorker?.crash(watchError("ENOSPC", faultyRoot));
-            forcedEnds += 1;
-            await flushWork();
-            if (!healthy.isActive()) sawLimitWait = true;
-            continue;
-          }
-          // Advance fake time while waiting for the 10 s respawn limit; clean sweeps must not bypass it.
-          await vi.advanceTimersByTimeAsync(1_000);
-          await flushWork();
-          healthy.onCleanSweep(healthyId);
-          await flushWork();
+            ),
+          );
+          workerState.liveWorker?.crash(watchError("EIO", faultyRoot));
         }
-
-        // Advance past the final cooldown so healthy finishes re-arming cleanly.
-        for (let step = 0; step < 12 && !healthy.isActive(); step += 1) {
-          await vi.advanceTimersByTimeAsync(1_000);
-          await flushWork();
-          healthy.onCleanSweep(healthyId);
-          await flushWork();
-        }
-
-        expect(forcedEnds).toBe(100);
-        expect(sawLimitWait).toBe(true);
+        expect(healthy.isActive()).toBe(false);
+        healthy.onCleanSweep(healthyId);
+        expect(healthy.isActive()).toBe(false);
+        expect(workerState.liveWorker).toBeNull();
+        await vi.advanceTimersByTimeAsync(10_001);
         expect(healthy.isActive()).toBe(true);
-        expect(healthyErrors).toEqual([]);
-        expect(maxSpawnsInWindow(workerState.spawns, 10_000)).toBeLessThanOrEqual(3);
       } finally {
-        for (const close of faultHandles) close();
         healthy.close();
+        for (const close of closes) close();
         warn.mockRestore();
       }
     });

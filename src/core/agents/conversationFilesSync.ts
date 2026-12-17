@@ -12,14 +12,14 @@ import {
   type SavedConversationPlan,
 } from "./conversationFilesGather";
 import { createCoreSliceYielder } from "./conversationFilesLayout";
-import { bindingsToRecord, lookupHistoricalBinding } from "./conversationFilesPaths";
+import { lookupSavedFile, lookupSavedPlace } from "./conversationFilesLook";
+import { bindingsToRecord } from "./conversationFilesPaths";
 import {
   CONVERSATION_LIBRARY_DIR,
-  type ConversationFileLookup,
   type ConversationFilePlan,
-  lookupConversationFile,
   planConversationFiles,
 } from "./conversationFilesPlan";
+import { savedFileOf } from "./conversationFilesSaved";
 
 export type {
   ConversationFileSourceDoc,
@@ -49,6 +49,22 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   };
 
   const readDocumentText = (id: string, notRead?: string) => documentTextOf(deps, id, notRead);
+
+  const inUse = (id: string): boolean =>
+    inFlight.has(id) || deps.activeConversationIds?.().has(id) === true;
+
+  /**
+   * The conversations in use first, then the most recently used, so their copies go soonest
+   * (#4392). `wereInUse` holds those in use when the change began, as a revoke stops them first.
+   */
+  const byUse = (ids: readonly string[], wereInUse?: ReadonlySet<string>): string[] => {
+    const first = (id: string) => inUse(id) || wereInUse?.has(id) === true;
+    return [...ids].sort(
+      (a, b) =>
+        Number(first(b)) - Number(first(a)) ||
+        (plans.get(b)?.usedAt ?? 0) - (plans.get(a)?.usedAt ?? 0),
+    );
+  };
 
   const dropState = (conversationId: string): void => {
     plans.delete(conversationId);
@@ -111,7 +127,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   ): Promise<LaidOut | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
-    const abandoned = () => isStale() || stillAllowed?.() === false;
+    const abandoned = () =>
+      isStale() || stillAllowed?.() === false || deps.closing?.aborted === true;
     inFlight.set(conversationId, (inFlight.get(conversationId) ?? 0) + 1);
     try {
       const target = await deps.store.resolveTarget?.(conversationId);
@@ -130,6 +147,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       await maybeYield();
       if (abandoned()) return null;
       const allDocs = deps.documents();
+      const liveTranscripts = deps.liveTranscripts?.();
       await maybeYield();
       if (abandoned()) return null;
 
@@ -137,6 +155,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         reach,
         documents: allDocs,
         folderByDocument: folderMap,
+        liveTranscripts,
         minds: deps.minds(),
         ownMindId: mindId,
         readNoteText: deps.readNoteText,
@@ -144,7 +163,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         abandoned,
       });
       if (!gathered) return null;
-      const { documents, unreadyDocuments, notes, noteTexts } = gathered;
+      const { documents, unreadyDocuments, notes, noteTexts, liveTexts, pendingOwnTranscript } =
+        gathered;
 
       const bindings = kept.before(conversationId, target);
 
@@ -169,6 +189,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           nothingShared: reach.nothingShared,
           scopeNotice: reach.scopeNotice,
           ownTranscriptId: reach.ownTranscriptId,
+          pendingOwnTranscript,
           previousBindings: bindingsToRecord(bindings.merged),
           ...(bindings.reservedPaths && { reservedPaths: bindings.reservedPaths }),
         });
@@ -177,7 +198,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         const nextBindingsMap = bindings.next(plan.entries);
         const items = syncItemsOf(plan, (entry) =>
           entry.kind === "document"
-            ? readDocumentText(entry.documentId, entry.notRead)
+            ? (liveTexts.get(entry.documentId) ?? readDocumentText(entry.documentId, entry.notRead))
             : (noteTexts.get(entry.mindId) ?? ""),
         );
         // An overtaken layout writes nothing: its reach may be older than a removal made since
@@ -195,6 +216,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           plans.delete(conversationId);
           return null;
         }
+        // A closing store writes nothing and says so with no result: no folder to hand on (#1741).
+        if (synced === undefined && deps.closing?.aborted) return null;
         const actualDir = synced?.libraryDir ?? plannedDir;
         if (actualDir !== plannedDir) {
           if (attempt === 0) {
@@ -240,23 +263,20 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       return plans.get(conversationId)?.libraryDir ?? null;
     },
 
-    lookup(
+    lookup: (
       conversationId: string,
       rawPath: string,
       options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
-    ): ConversationFileLookup | null {
-      const saved = plans.get(conversationId);
-      if (!saved) return null;
-      const live = lookupConversationFile(saved.plan, rawPath, {
-        roots: saved.roots,
-        allowRelative: options?.allowRelative,
-      });
-      if (live || !options?.includeHistorical) return live;
-      return lookupHistoricalBinding(saved.bindings, saved.libraryDir, rawPath, {
-        roots: saved.roots,
-        allowRelative: options.allowRelative,
-      });
-    },
+    ) => lookupSavedFile(plans.get(conversationId), rawPath, options),
+
+    lookupPlace: (
+      conversationId: string,
+      rawPath: string,
+      options?: { readonly allowRelative?: boolean },
+    ) => lookupSavedPlace(plans.get(conversationId), rawPath, options),
+
+    fileOf: (conversationId: string, documentId: string): string | null =>
+      savedFileOf(plans.get(conversationId), documentId),
 
     forgetPlan: dropState,
     saved: (conversationId: string): SavedConversationPlan | undefined => plans.get(conversationId),
@@ -280,17 +300,21 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     inFlightIds(): ReadonlySet<string> {
       return new Set(inFlight.keys());
     },
+    inUse,
+    byUse,
     clear(conversationId: string): Promise<void> {
       bump(conversationId);
       dropState(conversationId);
       return deps.store.clear(conversationId);
     },
-    clearMany(conversationIds: readonly string[]): Promise<void> {
-      for (const id of conversationIds) {
+    /** Clears the conversations in use first, then the most recently used (#4392). */
+    clearMany(conversationIds: readonly string[], wereInUse?: ReadonlySet<string>): Promise<void> {
+      const ordered = byUse(conversationIds, wereInUse);
+      for (const id of ordered) {
         bump(id);
         dropState(id);
       }
-      return clearManySettled(conversationIds, (id) => deps.store.clear(id));
+      return clearManySettled(ordered, (id) => deps.store.clear(id));
     },
     clearAll(): Promise<void> {
       for (const id of [...plans.keys(), ...generations.keys()]) bump(id);

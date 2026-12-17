@@ -28,7 +28,9 @@ import type { WindowedPassage } from "../documents/search";
 import { isLibraryList, type LibraryLists } from "../library/lists";
 import type { AgentCitations } from "./citations";
 import type { RunCallRead } from "./readCoverage";
-import { runCallReadsFromCode } from "./workingsReads";
+import { keepStoredReport, runCallReadsFromCode, unrunAnalysisPhase } from "./workingsReads";
+
+export { keepStoredReport };
 
 /** What a pairing may read now, as a run over the Library's lists reads it. */
 export interface AgentReach {
@@ -70,24 +72,6 @@ export const createAgentWorkings = (): AgentWorkings => ({
 
 /** The most kept, of every pairing: the oldest go first. */
 const KEPT = 500;
-/** Total characters kept across stored analysis reports in memory, evicting oldest first (#3941). */
-const MAX_REPORT_CHARS = 5 * 1024 * 1024;
-
-export function keepStoredReport(
-  reports: Map<string, StoredReport>,
-  id: string,
-  entry: StoredReport,
-): void {
-  reports.set(id, entry);
-  let keptChars = 0;
-  for (const each of reports.values()) keptChars += each.report.length;
-  for (const [old, each] of reports) {
-    if (reports.size <= KEPT && keptChars <= MAX_REPORT_CHARS) break;
-    if (old === id) continue;
-    keptChars -= each.report.length;
-    reports.delete(old);
-  }
-}
 
 export interface WorkOutDeps {
   /** Runs `run_analysis`'s code; absent where this computer can't run Python for IncarnaMind. */
@@ -196,7 +180,7 @@ export function createWorkOut(deps: WorkOutDeps) {
     given: Record<string, unknown>,
     to: WorkFor,
     signal: AbortSignal,
-    onPhase?: (phase: "starting" | "running" | "still-starting") => void,
+    onPhase?: (phase: "starting" | "running" | "still-starting" | "busy") => void,
   ): Promise<Done<AgentAnalysed>> {
     const { analysisRuntime } = deps;
     if (!pythonRuns(analysisRuntime)) throw new Error("No Python runtime.");
@@ -266,6 +250,16 @@ export function createWorkOut(deps: WorkOutDeps) {
         failed: true,
       };
     }
+    const waitPhase = unrunAnalysisPhase(run.end);
+    if (waitPhase !== null) {
+      onPhase?.(waitPhase);
+      return {
+        result: { id: null, report },
+        documentIds: [],
+        codeReads: [],
+        touchedDocuments: false,
+      };
+    }
     const rows = rowsOf(run);
     const documentIds = [
       ...new Set([
@@ -301,9 +295,7 @@ export function createWorkOut(deps: WorkOutDeps) {
         report: fullReport,
       });
     }
-    const stillStarting = run.end.kind === "unavailable" && run.end.reason === "starting";
-    if (stillStarting) onPhase?.("still-starting");
-    const failed = !stillStarting && run.end.kind !== "done" && run.end.kind !== "stopped";
+    const failed = run.end.kind !== "done" && run.end.kind !== "stopped";
     return {
       result: { id, report: fullReport },
       documentIds,

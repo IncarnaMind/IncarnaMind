@@ -6,6 +6,7 @@ import type {
   LaidOutConversationRecord,
 } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
+import type { FilesWork } from "../core/agents/conversationFilesWork";
 import {
   errorCode,
   MANIFEST_FILE,
@@ -57,7 +58,7 @@ export async function removeConversationCopies(params: {
   const manifestPath = join(params.folder, MANIFEST_FILE);
   const read = await readOwnerFileStatus(
     manifestPath,
-    manifestReadLimit(recorded?.fileCount ?? params.relPaths.length),
+    manifestReadLimit(recorded?.fileCount ?? params.relPaths.length, recorded?.manifestBytes),
   );
   const manifest = read.kind === "ok" ? parseManifest(read.text) : null;
   if (read.kind !== "ok" || !manifest || manifest.libraryDir !== params.libraryDir) {
@@ -139,7 +140,8 @@ export async function removeConversationCopies(params: {
     sha256(indexText),
   );
   totalBytes += (raw.index as { size: number }).size;
-  await writeOwnerFileAtomic(manifestPath, JSON.stringify(raw));
+  const manifestText = JSON.stringify(raw);
+  await writeOwnerFileAtomic(manifestPath, manifestText);
   // A clear marked while this ran must outlive it, or the next start lays the copies out again.
   await params.state.set(
     params.key,
@@ -148,6 +150,7 @@ export async function removeConversationCopies(params: {
       libraryDir: params.libraryDir,
       fileCount: Object.keys(manifest.files).length,
       totalBytes,
+      manifestBytes: Buffer.byteLength(manifestText, "utf8"),
       ...((params.usedAt ?? recorded?.lastUsedAt) !== undefined && {
         lastUsedAt: params.usedAt ?? recorded?.lastUsedAt,
       }),
@@ -167,11 +170,12 @@ export function createCopiesRemover(deps: {
   readonly resolveFolder: (key: string) => Promise<string | null>;
   readonly currentRoot: () => Promise<string | null>;
   readonly state: ConversationFilesState;
+  readonly work: FilesWork;
 }): NonNullable<ConversationFilesAdapter["remove"]> {
   return (key, relPaths, listings, renderIndex, libraryDir, usedAt) => {
     const genAtCall = deps.generations.get(key) ?? 0;
     const isStale = () => (deps.generations.get(key) ?? 0) !== genAtCall;
-    return deps.enqueue(key, async () => {
+    const removed = deps.enqueue(key, async () => {
       if (isStale()) return;
       const folder = await deps.resolveFolder(key);
       if (!folder || isStale()) return;
@@ -192,6 +196,7 @@ export function createCopiesRemover(deps: {
         });
       });
     });
+    return deps.work.track(removed, key);
   };
 }
 

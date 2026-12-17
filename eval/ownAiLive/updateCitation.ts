@@ -19,6 +19,7 @@ import * as Y from "yjs";
 import {
   type AgentClientId,
   type CitationAttributes,
+  CLAIM_CHECK_MARK,
   type Document,
   MIND_CONTENT_FIELD,
   type MindContentSnapshot,
@@ -304,6 +305,9 @@ export function evaluateUpdateCitationOutcome(input: {
   requests?: number;
   changed?: number;
   turnState: string;
+  /** Where Documents reach the AI as files (#4392): no write can cite. */
+  conversationFiles?: boolean;
+  supportedAfter?: boolean;
 }): string[] {
   const errors: string[] = [];
   const before = normalizeSentence(input.sentenceBefore);
@@ -355,6 +359,8 @@ export function evaluateUpdateCitationOutcome(input: {
     }
     return errors;
   }
+  // Where no write can cite, the accepted rewrite stands uncited and not checked (#4392).
+  const cites = !input.conversationFiles;
   if (citationSettled && !sentenceChanged) {
     errors.push(`Citation settled (${input.citationStateAfter}) without the sentence changing.`);
   }
@@ -370,7 +376,7 @@ export function evaluateUpdateCitationOutcome(input: {
   if (input.spaceBeforeCitationAfter === true) {
     errors.push("Rewritten paragraph added a space immediately before its Citation.");
   }
-  if (input.citationBeforeStopAfter === false) {
+  if (cites && input.citationBeforeStopAfter === false) {
     errors.push("Rewritten paragraph did not keep its Citation before the full stop.");
   }
   if (input.expectedSentence !== undefined && after !== normalizeSentence(input.expectedSentence)) {
@@ -396,6 +402,15 @@ export function evaluateUpdateCitationOutcome(input: {
       errors.push("Rewritten sentence still asserts the old delivery date (October 15, 2026).");
     }
   }
+  if (!cites) {
+    if (input.citationStateAfter !== "removed") {
+      errors.push(
+        `Expected the accepted rewrite to stand with no Citation ("removed"), got "${input.citationStateAfter}".`,
+      );
+    }
+    if (input.supportedAfter) errors.push("The rewritten sentence shows as supported unchecked.");
+    return errors;
+  }
   if (input.citationStateAfter !== "settled-new-version") {
     errors.push(
       `Expected Citation to move to v2 ("settled-new-version"), got "${input.citationStateAfter}".`,
@@ -419,6 +434,8 @@ interface ParagraphInspection {
     quote: string;
     check: string | null;
   }>;
+  /** Whether a check mark in it says supported. */
+  supported: boolean;
 }
 
 function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[] {
@@ -435,6 +452,7 @@ function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[]
     root.forEach((node) => {
       if (node.type.name !== "paragraph") return;
       const citations: ParagraphInspection["citations"] = [];
+      let supported = false;
       const children: Array<{ type: string; text?: string }> = [];
       node.forEach((child) => {
         children.push({
@@ -443,6 +461,11 @@ function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[]
         });
       });
       node.descendants((child) => {
+        for (const mark of child.marks) {
+          if (mark.type.name === CLAIM_CHECK_MARK && mark.attrs.state === "supported") {
+            supported = true;
+          }
+        }
         if (child.type.name === "citation") {
           const attrs = child.attrs as Partial<CitationAttributes>;
           citations.push({
@@ -478,6 +501,7 @@ function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[]
         citationBeforeStop,
         spaceBeforeCitation,
         citations,
+        supported,
       });
     });
     return out;
@@ -610,6 +634,7 @@ export interface RunUpdateCitationOptions {
   mode?: LiveConversationMode;
   model?: string;
   timeoutMs: number;
+  conversationFiles?: boolean;
 }
 
 export async function runUpdateCitation(
@@ -643,7 +668,10 @@ export async function runUpdateCitation(
   }
 
   // Locate passageIds for the seeded v1 clauses so the seeded Citations are real, verified v1 Citations.
-  const activeCases = dryRun ? [...LIVE_CASES, ...DRY_RUN_GUARD_CASES] : [...LIVE_CASES];
+  const files = options.conversationFiles === true;
+  // Where no write can cite, a rewrite without a new Citation is no refusal (#4392).
+  const guardCases = DRY_RUN_GUARD_CASES.filter((spec) => !files || spec.id !== "drop-new-cite");
+  const activeCases = dryRun ? [...LIVE_CASES, ...guardCases] : [...LIVE_CASES];
   const docTitle = v1Doc.title ?? DOC_FILENAME;
   const paraIds: string[] = [
     randomUUID(),
@@ -953,6 +981,8 @@ export async function runUpdateCitation(
             requests,
             changed: changedCount,
             turnState,
+            conversationFiles: files,
+            supportedAfter: paraAfter?.supported === true,
           });
 
       results.push({

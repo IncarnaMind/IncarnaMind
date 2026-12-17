@@ -107,6 +107,18 @@ export interface ConversationFilesAdapter {
   /** Every conversation whose copies an earlier run recorded, for the pass at the next start. */
   laidOut?(): Promise<readonly LaidOutConversationRecord[]>;
   evict?(options: ConversationFilesEvictOptions): Promise<number>;
+  /**
+   * Starts no new layout or sweep: one running stops at its next write. Removals go on, asked for
+   * before or after (#1741).
+   */
+  close?(): void;
+  /** Settles once what the store runs, and what it starts meanwhile, is done; null when nothing runs. */
+  settled?(): Promise<void> | null;
+  /**
+   * Marks each conversation whose layout or removal still runs to be removed at the next start,
+   * with those the core's own unfinished removals name (`EVERY_CONVERSATION` for all).
+   */
+  markUnfinished?(alsoUnfinished?: ReadonlySet<string>): Promise<void>;
 }
 
 /**

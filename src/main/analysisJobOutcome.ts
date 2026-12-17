@@ -53,8 +53,17 @@ export async function awaitTaskWithAbort<T>(
   });
 }
 
+export const ANALYSIS_STORAGE_CLEAN_LIMIT_MS = 45_000;
+
 export const stillStartingAnalysisResult = (): AnalysisResult =>
   endedBefore({ kind: "unavailable", reason: "starting", detail: "Python is still starting." });
+
+export const busyAnalysisResult = (): AnalysisResult =>
+  endedBefore({
+    kind: "unavailable",
+    reason: "busy",
+    detail: "Python was busy with other analyses.",
+  });
 
 export const earlyPendingResult = (
   waited: Exclude<AwaitPendingJobResult, { kind: "done" }>,
@@ -62,7 +71,7 @@ export const earlyPendingResult = (
   waited.kind === "still-starting"
     ? stillStartingAnalysisResult()
     : waited.kind === "wait-timed-out"
-      ? endedBefore({ kind: "timed-out", limitMs: ANALYSIS_STUCK_START_MS })
+      ? busyAnalysisResult()
       : endedBefore({ kind: "stopped" });
 
 export function resolveAnalysisOutcome(options: {
@@ -150,24 +159,63 @@ export async function acquireSandboxWithinBudgets<T>(
   return { kind: "result" as const, result: endedBefore(end) };
 }
 
-/** Starts one shared storage wipe on `sandbox`, closing it if clearing fails so an unwiped window is never reused (#4213). */
+/**
+ * Starts one shared storage wipe on `sandbox`, closing it if clearing fails or passes `limitMs`
+ * so an unwiped window is never reused (#4213). A late settlement of the old wipe is ignored and
+ * cannot affect any replacement window.
+ */
 export function startSandboxStorageClean(
-  sandbox: { cleaning: Promise<void> | null },
+  sandbox: { cleaning: Promise<void> | null; cancelCleaning?: (() => void) | null },
   clearStorage: () => Promise<void>,
   onFailed: () => void,
   log: Pick<Logger, "error">,
+  limitMs = ANALYSIS_STORAGE_CLEAN_LIMIT_MS,
 ): Promise<void> {
   if (sandbox.cleaning) return sandbox.cleaning;
-  const task = clearStorage()
-    .catch((error: unknown) => {
-      log.error("analysis.clearStorageFailed", {
-        message: error instanceof Error ? error.message : String(error),
-      });
-      onFailed();
-    })
-    .finally(() => {
-      if (sandbox.cleaning === task) sandbox.cleaning = null;
-    });
+  let settled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let finishTask: () => void = () => {};
+  const task = new Promise<void>((resolve) => {
+    finishTask = resolve;
+  });
+  const finish = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (sandbox.cleaning === task) {
+      sandbox.cleaning = null;
+      sandbox.cancelCleaning = null;
+    }
+    finishTask();
+  };
+  const failOnce = (message: string) => {
+    if (settled) return;
+    settled = true;
+    log.error("analysis.clearStorageFailed", { message });
+    onFailed();
+    finish();
+  };
+  sandbox.cancelCleaning = () => {
+    if (settled) return;
+    settled = true;
+    finish();
+  };
+  timer = setTimeout(
+    () => failOnce(`Storage clear timed out after ${Math.round(limitMs / 1000)} s.`),
+    limitMs,
+  );
+  if (typeof timer === "object" && "unref" in timer) timer.unref();
+  void clearStorage().then(
+    () => {
+      if (settled) return;
+      settled = true;
+      finish();
+    },
+    (error: unknown) => {
+      failOnce(error instanceof Error ? error.message : String(error));
+    },
+  );
   sandbox.cleaning = task;
   return task;
 }
@@ -181,6 +229,24 @@ export async function waitForSandboxCleaning(
   if (!cleaning) return null;
   const cleaned = await awaitTaskWithAbort(cleaning, signal, limitMs);
   return cleaned.kind === "done" ? null : earlyPendingResult(cleaned);
+}
+
+/** Deduplicates `"starting"` / `"running"` phase updates and clears `"starting"` once Python is busy or wiping (#4213). */
+export function createPhaseEmitter(onPhase?: (phase: "starting" | "running") => void) {
+  let lastPhase: "starting" | "running" | null = null;
+  const emit = onPhase
+    ? (phase: "starting" | "running") => {
+        if (phase === lastPhase) return;
+        lastPhase = phase;
+        onPhase(phase);
+      }
+    : undefined;
+  return {
+    emit,
+    leaveStarting: () => {
+      if (lastPhase === "starting") emit?.("running");
+    },
+  };
 }
 
 /** Waits for a previous job on the sandbox to finish and finalize, returning early on Stop/timeout (#4213). */
