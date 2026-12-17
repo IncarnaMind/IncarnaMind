@@ -16,12 +16,14 @@ import { type MessageKey, translate } from "../../src/shared/i18n";
 import { checkKeyOf } from "../../src/shared/markKeys";
 import { withPageChecked } from "../../src/shared/scanConfirmed";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
-import { checkingModel } from "../helpers/checks";
+import { checkGenerate, checkingModel, checkReply, sentenceOf } from "../helpers/checks";
+import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, NO_MODEL_FILES } from "../helpers/core";
 import { recordRows } from "../helpers/csv";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
+import { scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import {
   acceptConsents,
@@ -395,4 +397,77 @@ describe("the built-in Check on a scan's unsure quote (#4346)", { timeout: 90_00
       });
     },
   );
+
+  // protects=the built-in Check says a quote's Document was deleted, or its page has no text, as the User's own AI does (#4346); fails_when=either shows as "the model's quote isn't in that Document"
+  it("says a deleted Document and a page with no text", async () => {
+    const removed = "The old invoice totalled 310 pounds.";
+    const blank = "The harbour floor is mostly sand.";
+    const plans = {
+      [removed]: { verdict: "supported", quote: removed, says: "The invoice gives the total." },
+    } as const;
+    let deleting: Promise<void> | undefined;
+    let deleteInvoice = async () => {};
+    const model = scriptedModel(
+      (call) => {
+        if (sentenceOf(call) === blank) {
+          const searched = call.results.find((result) => result.tool === "search_documents");
+          const passage = shownPassages(searched?.text ?? "")[0];
+          if (!passage) return checkReply(call, {});
+          if (!call.results.some((result) => result.tool === "cite")) {
+            const cite = { marker: 1, passage: passage.id, pageFrom: 2, pageTo: 2, quote: blank };
+            return { calls: [{ tool: "cite", input: { citations: [cite] } }] };
+          }
+          return {
+            text: "Verdict: supported\nExplanation: The survey says so. [^1]\nEvidence: [1]",
+          };
+        }
+        const reply = checkReply(call, plans);
+        if (sentenceOf(call) !== removed || !("calls" in reply)) return reply;
+        if (!reply.calls?.some((each) => each.tool === "cite")) return reply;
+        deleting ??= deleteInvoice();
+        return { ...reply, pause: { after: 0, until: deleting } };
+      },
+      { generate: checkGenerate({ ...plans, [blank]: {} }) },
+    );
+    const { core } = await startAgentsCore(model, {
+      textRecognizer: recognizerFor({ pages: {} }),
+      textRecognitionModelSource: NO_MODEL_FILES,
+    });
+    const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    const sources = await createSourceFolder();
+    const [invoice, survey] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Old invoice.txt", `Old invoice\n\n${removed}\n`),
+      await writeSourceFile(
+        sources,
+        "Survey.pdf",
+        buildPdf([
+          { lines: ["Survey of the harbour", blank] },
+          { image: true },
+          { lines: ["The survey ended in March.", "Divers mapped the old wreck."] },
+        ]),
+      ),
+    ]);
+    if (!invoice || !survey) throw new Error("The Documents weren't added.");
+    await core.assignDocumentGroup(invoice.id, folder.id);
+    await core.assignDocumentGroup(survey.id, folder.id);
+    deleteInvoice = () => core.deleteDocument(invoice.id);
+    const mind = await core.createMind({ title: "Harbour check", folderId: folder.id });
+    const window = await connectToMind(core, mind.id);
+    writeMind(window, [note(removed), note(blank)]);
+    await window.settled();
+    expect(
+      await core.checkMind({ requestId: randomUUID(), mindId: mind.id, mode: "all" }),
+    ).toMatchObject({ kind: "checked" });
+    await window.settled();
+
+    expect(markIn(window, removed)).toMatchObject({
+      state: "not-checked",
+      reason: "document-removed",
+    });
+    expect(markIn(window, blank)).toMatchObject({
+      state: "not-checked",
+      reason: "no-text",
+      evidence: { documentId: survey.id, check: "cant-check", checkReason: "no-text" },
+    });
+  });
 });
