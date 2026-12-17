@@ -20,11 +20,12 @@ export const QUOTE_PAIRS: readonly (readonly [string, string])[] = [
  * Where a new Unit starts inside a Passage given to the model ("[p. 4]",
  * "[slide 4]", "[§ 2.1 Sensitivity]", "[Revenue, rows 2–41]", "[lines 51–100]"),
  * where a slide's speaker notes start ("[speaker notes]"), where a Word
- * comment starts ("[comment by Reviewer]"), and a row the file sets aside
- * ("[row 4, struck through]", core/answers/sheetRows).
+ * comment starts ("[comment by Reviewer]"), a row the file sets aside
+ * ("[row 4, struck through]", core/answers/sheetRows), and the line naming a sheet's rows out of
+ * view ("[rows out of view in the file but current: rows 5–9 filtered out]").
  */
 const LOCATION_MARK =
-  /\[(?:p\.\s*\d+(?:[–-]\d+)?|slides?\s+\d+(?:[–-]\d+)?|(?:[^\]\n]{1,100},\s*)?rows?\s+\d+(?:[–-]\d+)?(?:, (?:struck through|hidden))*|lines?\s+\d+(?:[–-]\d+)?|§[^\]\n]{0,200}|speaker notes|comment(?: by [^\]\n]{1,100})?|\d{1,2}:\d{2}(?::\d{2})?(?: [^\]\n]{1,60})?)\]/gi;
+  /\[(?:p\.\s*\d+(?:[–-]\d+)?|slides?\s+\d+(?:[–-]\d+)?|(?:[^\]\n]{1,100},\s*)?rows?\s+\d+(?:[–-]\d+)?(?:, (?:struck through|hidden))*|rows (?:out of view in the file|the file sets aside)[^\]\n]{0,300}|lines?\s+\d+(?:[–-]\d+)?|§[^\]\n]{0,200}|speaker notes|comment(?: by [^\]\n]{1,100})?|\d{1,2}:\d{2}(?::\d{2})?(?: [^\]\n]{1,60})?)\]/gi;
 
 /**
  * The quote as the model meant it: without location marks, without the

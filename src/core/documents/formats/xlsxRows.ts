@@ -1,0 +1,88 @@
+/**
+ * The rows of a sheet a workbook keeps out of view, settled once its rows, merges and filters are
+ * read: those it strikes through or hides by hand, which people set aside as an earlier version of
+ * a row (#1979), and those a filter or a collapsed group hides, which are current rows out of view
+ * (#3963). All of them are read; each is named so the text says what the grid alone doesn't.
+ */
+import { parseCellRef } from "../../../shared/units";
+import type { Sheet } from "./grid";
+import type { OfficePackage } from "./officePackage";
+import { child, descendants, parseXml, type XmlElement } from "./xml";
+
+/** What a sheet's rows need beside them to settle which it sets aside (`setAsideRows`). */
+export interface RowFacts {
+  /** Rows hidden by hand or by a filter, not by a collapsed group. */
+  hidden: readonly number[];
+  /** Rows some of whose cells are struck through: the columns of those that aren't. */
+  partlyStruck: ReadonlyMap<number, readonly number[]>;
+  /** Rows every cell of which is struck through: the columns that hold a value. */
+  struckColumns: ReadonlyMap<number, readonly number[]>;
+  /** The sheet says a filter hides some of its rows (`<sheetPr filterMode>`). */
+  filterMode: boolean;
+  /** The sheet's AutoFilter and its Tables', each with a criterion: the ranges they filter. */
+  filters: readonly XmlElement[];
+}
+
+/**
+ * Settles the rows a sheet sets aside, once its merges and filters are read (they follow its
+ * rows). A row struck through but for its revision's label is struck through: the label is
+ * merged down beside the rows, or written once above struck rows that leave its column empty. A
+ * row a filter hides is a current row the filter doesn't match: one inside a filter's range, or
+ * any hidden row when the sheet says a filter is on but no range with a criterion is known.
+ */
+export function setAsideRows(sheet: Sheet, facts: RowFacts): void {
+  const labels = new Set<string>();
+  for (const merge of sheet.merges) {
+    const [from, to] = merge.split(":").map((ref) => parseCellRef(ref));
+    if (from && to && to.row > from.row) labels.add(`${from.row}:${from.column}`);
+  }
+  const labelAbove = (row: number, column: number) => {
+    const below = facts.struckColumns.get(row + 1);
+    return below !== undefined && !below.includes(column);
+  };
+  for (const [row, plain] of facts.partlyStruck)
+    if (plain.every((column) => labels.has(`${row}:${column}`) || labelAbove(row, column)))
+      sheet.struckRows?.add(row);
+  const ranges = facts.filters.flatMap((filter) => {
+    if (descendants(filter, "filterColumn").length === 0) return [];
+    const [from, to] = (filter.attrs.ref ?? "").split(":").map((ref) => parseCellRef(ref));
+    return from && to ? [{ header: from.row, last: to.row }] : [];
+  });
+  const filtered = (row: number) =>
+    ranges.length === 0
+      ? facts.filterMode
+      : ranges.some((range) => row > range.header && row <= range.last);
+  for (const row of facts.hidden) (filtered(row) ? sheet.filteredRows : sheet.hiddenRows)?.add(row);
+}
+
+/** The AutoFilters of a sheet's Tables, which their own parts hold (`xl/tables/table1.xml`). */
+export async function tableFilters(pkg: OfficePackage, part: string): Promise<XmlElement[]> {
+  const { zip } = pkg;
+  const filters: XmlElement[] = [];
+  for (const { target, type } of (await pkg.internalRelationships(part)).values()) {
+    const xml = type.endsWith("/table") && zip.has(target) ? await zip.readText(target) : undefined;
+    const filter = xml ? child(parseXml(xml), "autoFilter") : undefined;
+    if (filter) filters.push(filter);
+  }
+  return filters;
+}
+
+/**
+ * A sheet part's text chunks, passed through, with whether the part ended as a whole worksheet
+ * does: a part cut short, as a damaged file's is, ends inside its rows and loses the ones after.
+ */
+export function watchedChunks(chunks: AsyncIterable<string>): {
+  chunks: AsyncIterable<string>;
+  whole: () => boolean;
+} {
+  let tail = "";
+  return {
+    chunks: (async function* () {
+      for await (const chunk of chunks) {
+        tail = (tail + chunk).slice(-64);
+        yield chunk;
+      }
+    })(),
+    whole: () => /<\/(?:[\w.-]+:)?worksheet>\s*$/.test(tail),
+  };
+}

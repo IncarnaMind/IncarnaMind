@@ -28,6 +28,8 @@ export const messages = {
   "location.section.start": "§ 开头",
   "location.sheetRows.one": "{sheet}，第 {range} 行",
   "location.sheetRows.other": "{sheet}，第 {range} 行",
+  "location.sheetRows.hidden.one": "{sheet}，第 {range} 行（已隐藏）",
+  "location.sheetRows.hidden.other": "{sheet}，第 {range} 行（已隐藏）",
   "location.slide.one": "第 {range} 张幻灯片",
   "location.slide.other": "第 {range} 张幻灯片",
   "location.time.speaker": "{speaker} · {time}",

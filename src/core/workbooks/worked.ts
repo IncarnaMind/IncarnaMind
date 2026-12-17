@@ -6,6 +6,7 @@
  * file holds it.
  */
 import { parseCellRef, type UnitText } from "../../shared/units";
+import { gridUnits, type Sheet } from "../documents/formats/grid";
 import { formatNumber } from "../documents/formats/numbers";
 import { cellIndex, workbookModel } from "./model";
 import { placeKey, recalculate, WorkbookEngine } from "./recalculate";
@@ -23,22 +24,27 @@ export function workedText(value: Scalar, format: string | undefined, date1904: 
 
 /**
  * Puts on `units` the values of the formulas they hold that the file saved no result for, and
- * which of those couldn't be worked out. `readHidden` gives the Units of the workbook's hidden
- * sheets, read only when there is a formula to work out, so one that reads them can be; each Unit
+ * which of those couldn't be worked out. When there is one to work out, the workbook is read
+ * again with its `hidden` sheets (`readAll`), so a formula that reads them can be; each Unit
  * names the hidden sheets its values read.
  */
 export async function putWorkedValues(
   units: UnitText[],
-  readHidden: () => Promise<readonly UnitText[]> = async () => [],
+  hidden: readonly string[],
+  readAll: () => Promise<{ sheets: Sheet[] }>,
   ms = WORKED_MS,
 ): Promise<void> {
   if (!units.some((unit) => unsavedIn(unit))) return;
-  const hidden = await readHidden();
-  const model = workbookModel("", "", [...units, ...hidden]);
+  const hiddenUnits =
+    hidden.length === 0
+      ? []
+      : gridUnits(
+          (await readAll()).sheets.filter((sheet) => hidden.includes(sheet.name)),
+          true,
+        );
+  const model = workbookModel("", "", [...units, ...hiddenUnits]);
   if (!model) return;
-  const hiddenNames = new Set(
-    hidden.flatMap((unit) => (unit.label?.sheet ? [unit.label.sheet.toUpperCase()] : [])),
-  );
+  const hiddenNames = new Set(hidden.map((name) => name.toUpperCase()));
   const targets: { key: number; ref: string; unit: UnitText }[] = [];
   for (const unit of units) {
     const sheet = model.byName.get((unit.label?.sheet ?? "").toUpperCase());

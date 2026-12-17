@@ -1326,6 +1326,7 @@ export function createDocuments(options: DocumentsOptions) {
               hiddenSheets: result.parts.hiddenSheets,
               rowsCut: result.parts.rowsCut,
               sheetsNotRead: result.parts.sheetsNotRead,
+              ...(result.parts.damagedSheets && { damagedSheets: result.parts.damagedSheets }),
               characters: true as const,
               ...(result.parts.attachments && { attachments: result.parts.attachments }),
               ...(result.parts.embedded && { embedded: result.parts.embedded }),

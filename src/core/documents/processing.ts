@@ -114,9 +114,11 @@ import type { PictureProblem } from "./web/pictures";
  * characters may be wrong records that in `unread_parts`; a file that is plainly
  * another kind than its name says is refused as misnamed). 35: #3989 (each
  * Passage's non-overlapping words are also indexed in `passages_own_fts`, see
- * `OWN_INDEX_CURRENT_SINCE`; Passages and Units themselves are unchanged).
+ * `OWN_INDEX_CURRENT_SINCE`; Passages and Units themselves are unchanged). 36:
+ * #3963 (a workbook's rows Units name the rows a filter or a collapsed group hides, and a sheet
+ * whose part is missing or broken is named in `unread_parts`).
  */
-export const PROCESSING_VERSION = 35;
+export const PROCESSING_VERSION = 36;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -183,7 +185,11 @@ export const PROCESSING_VERSION = 35;
  * without its mark reads as written, a PDF or Office file under such a name is
  * refused, and one whose characters may be wrong says so; a UTF-8, GBK or marked
  * UTF-16 file's text and Passages come out as they were, so it keeps its
- * embeddings (#4032).
+ * embeddings (#4032). Version 36 only workbooks': their rows Units name the rows a filter or a
+ * collapsed group hides, and a sheet whose part is missing or broken is named as not read whole,
+ * where it was left out without a word; one whose part won't inflate keeps the workbook's other
+ * sheets, where the whole workbook failed. Their text, Passages and embeddings come out as they
+ * were, so a Citation made before still finds its quote (#3963).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   pdf: 32,
@@ -191,7 +197,7 @@ export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   markdown: 34,
   docx: 27,
   pptx: 27,
-  xlsx: 28,
+  xlsx: 36,
   csv: 34,
   image: 22,
   rtf: 31,
