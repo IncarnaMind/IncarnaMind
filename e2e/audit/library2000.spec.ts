@@ -396,14 +396,13 @@ async function scrolls(window: Page, label: string) {
   for (let turn = 0; turn < 30; turn++) await window.mouse.wheel(0, 1200);
   for (let turn = 0; turn < 30; turn++) await window.mouse.wheel(0, -1200);
   await window.waitForTimeout(300);
-  const sidebar = await window.getByTestId("sidebar-panel").boundingBox();
-  if (sidebar) {
-    await window.mouse.move(sidebar.x + sidebar.width / 2, sidebar.y + sidebar.height / 2);
-    await phase(window, `${label}scroll sidebar`, true);
-    for (let turn = 0; turn < 20; turn++) await window.mouse.wheel(0, 800);
-    for (let turn = 0; turn < 20; turn++) await window.mouse.wheel(0, -800);
-    await window.waitForTimeout(300);
-  }
+  const sidebar = await window.getByTestId("sidebar").boundingBox();
+  if (!sidebar) throw new Error("The sidebar isn't showing.");
+  await window.mouse.move(sidebar.x + sidebar.width / 2, sidebar.y + sidebar.height / 2);
+  await phase(window, `${label}scroll sidebar`, true);
+  for (let turn = 0; turn < 20; turn++) await window.mouse.wheel(0, 800);
+  for (let turn = 0; turn < 20; turn++) await window.mouse.wheel(0, -800);
+  await window.waitForTimeout(300);
   await phase(window, `${label}idle`);
 }
 
@@ -593,7 +592,9 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
     );
     for (const each of byPhase) {
       const fmt = (s: ReturnType<typeof spread> | null) =>
-        s ? `${s.median?.toFixed(0)}/${s.p95?.toFixed(0)}/${s.max?.toFixed(0)} (n=${s.n})` : "-";
+        s && s.n > 0
+          ? `${s.median?.toFixed(0)}/${s.p95?.toFixed(0)}/${s.max?.toFixed(0)} (n=${s.n})`
+          : "-";
       console.log(
         `${each.phase.padEnd(44)} paint ${fmt(each.inputToPaint).padEnd(22)} result ${fmt(each.inputToResult).padEnd(22)} frames ${fmt(each.frameGaps).padEnd(22)} long ${each.longFrames}`,
       );
