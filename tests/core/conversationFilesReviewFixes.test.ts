@@ -283,6 +283,7 @@ describe("conversationFiles review fixes (#4392)", () => {
     });
     const { core } = await startAgentsCore(checkingModel({}), {
       ownAi: adapter,
+      conversationFiles: false,
       conversationFilesStore: store,
     });
     try {
@@ -623,6 +624,7 @@ describe("conversationFiles review fixes (#4392)", () => {
         purge: async () => true,
         run: async () => ({ kind: "finished", reply: "Done." }),
       },
+      conversationFiles: false,
       conversationFilesStore: store,
       log,
     });

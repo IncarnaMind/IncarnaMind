@@ -4,7 +4,7 @@
  * unread-Note safeguard on propose_changes/create_mind, and SQLite persistence/scrubbing (#3977).
  */
 
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Core, Logger } from "../../src/core";
@@ -30,6 +30,7 @@ import {
   startAgentsCore,
 } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -122,6 +123,23 @@ async function readWholeDocument(agent: Agent, documentId: string): Promise<void
   }
 }
 
+async function emitWholeFileRead(request: RunRequest, match: string, id: string): Promise<void> {
+  const folder = filesFolderOf(request);
+  expect(folder).not.toBeNull();
+  const index = await readFile(join(folder ?? "", "library", "INDEX.txt"), "utf8");
+  const rel = [...index.matchAll(/^- ([^|]+?) \| /gm)]
+    .map(([, path]) => (path ?? "").trim())
+    .find((path) => path.includes(match));
+  expect(rel, `Expected ${match} in INDEX.txt:\n${index}`).toBeTruthy();
+  const value = rel?.startsWith("library/") ? rel : `library/${rel ?? ""}`;
+  request.progress?.({
+    kind: "own",
+    id,
+    action: { kind: "read", value, inFolder: true },
+    state: "done",
+  });
+}
+
 async function setupFolder(
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
   options: {
@@ -130,14 +148,21 @@ async function setupFolder(
     analysis?: (job: AnalysisJob) => FakeAnswer;
     propose?: boolean;
     log?: Logger;
+    files?: boolean;
   },
 ) {
   const { adapter, runs } = makeRunner(act);
   const consents: ConsentRequest[] = [];
+  const filesAdapters =
+    options.files === undefined
+      ? { ownAi: adapter }
+      : options.files
+        ? await ownAiWithFiles(adapter, true)
+        : { ...(await ownAiWithFiles(adapter, false)), conversationFiles: false as const };
   const { core, dataDir } = await startAgentsCore(
     checkingModel({}),
     {
-      ownAi: adapter,
+      ...filesAdapters,
       ...(options.log && { log: options.log }),
       ...(options.analysis && {
         analysisRuntime: createFakeAnalysisRuntime({ answer: options.analysis }),
@@ -198,7 +223,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
   }, 60_000);
 
   // protects=true coverage distinguishes full reads across parts, partial reads, search-only matches, and untouched Documents; search never counts as read, and steps + workedMs + reading persist across restarts and scrub on delete; fails_when=search counts as read, partial reads count as full, or persisted reading/steps are lost on reopen
-  it("tracks full, partial, searched, and untouched Documents, persists across restart, and scrubs on delete", async () => {
+  it("tracks full, partial, searched, and untouched Documents, persists across restart, and scrubs on delete (switch off)", async () => {
     const ctx = await setupFolder(
       async (agent, request) => {
         if (request.prompt.includes("first check")) {
@@ -228,6 +253,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
           { name: "gamma.md", content: "Gamma signal lantern amber beacon operates from dusk." },
           { name: "delta.md", content: "Delta customs office closes at 17:30." },
         ],
+        files: false,
       },
     );
 
@@ -287,6 +313,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
     const reopened = startCore(ctx.dataDir, {
       ownAi: makeRunner(async () => ({ kind: "finished", reply: "ok" })).adapter,
       agents: await agentsAdapter(ctx.dataDir),
+      conversationFiles: false,
     });
     try {
       const turns = await reopened.noteConversation(convId);
@@ -338,7 +365,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
   });
 
   // protects=multi-Document read_passages(folderId) across multiple parts marks Documents full only once every part containing them has been read, and returns unreadDocuments warning on propose_changes/create_mind when Documents remain unread; fails_when=reading part 1 of a multi-part Folder marks all Documents read or propose_changes omits the unreadDocuments warning
-  it("tracks multi-Document readPart across parts and warns on propose_changes when Documents are unread", async () => {
+  it("tracks multi-Document readPart across parts and warns on propose_changes when Documents are unread (switch off)", async () => {
     const captured: {
       proposeWhileUnread?: { unreadDocuments?: string };
       createWhileComplete?: { unreadDocuments?: string };
@@ -404,6 +431,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
           { name: "filing-03.md", content: longParagraphs("Filing 3", 75) },
           { name: "filing-04.md", content: longParagraphs("Filing 4", 75) },
         ],
+        files: false,
       },
     );
 
@@ -444,280 +472,297 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
   });
 
   // protects=context compaction resets earlier read versions, unreadable Documents are excluded from total while listed in unreadable, and run_analysis workbook coverage distinguishes whole-sheet from partial-sheet/ranged reads; fails_when=compaction retains stale earlier reads, unreadable Documents inflate total, or partial workbook reads count as full
-  it("resets coverage on compaction, excludes unreadable Documents from total, and tracks workbook code reads", async () => {
-    const workbook = xlsxOf([
-      {
-        name: "Revenue",
-        rows: [
-          ["Quarter", "Amount"],
-          ["Q1", 120],
-          ["Q2", 145],
-        ],
-      },
-      {
-        name: "Costs",
-        rows: [
-          ["Quarter", "Amount"],
-          ["Q1", 80],
-          ["Q2", 90],
-        ],
-      },
-    ]);
-    let compactedOnce = false;
-    const ctx = await setupFolder(
-      async (agent, request) => {
-        if (request.prompt.includes("read before compaction")) {
-          await readWholeDocument(agent, ctx.docIds[0] ?? "");
-          return { kind: "finished", reply: "Read memo." };
-        }
-        if (request.prompt.includes("trigger compaction")) {
-          if (!compactedOnce) {
-            compactedOnce = true;
-            request.progress?.({ kind: "compacting" });
-            request.progress?.({ kind: "compacted" });
+  it.each([false, true])(
+    "resets coverage on compaction, excludes unreadable Documents from total, and tracks workbook code reads (conversation files %s)",
+    async (files) => {
+      const workbook = xlsxOf([
+        {
+          name: "Revenue",
+          rows: [
+            ["Quarter", "Amount"],
+            ["Q1", 120],
+            ["Q2", 145],
+          ],
+        },
+        {
+          name: "Costs",
+          rows: [
+            ["Quarter", "Amount"],
+            ["Q1", 80],
+            ["Q2", 90],
+          ],
+        },
+      ]);
+      let compactedOnce = false;
+      const ctx = await setupFolder(
+        async (agent, request) => {
+          if (request.prompt.includes("read before compaction")) {
+            if (files) {
+              await emitWholeFileRead(request, "memo", "read-memo");
+            } else {
+              await readWholeDocument(agent, ctx.docIds[0] ?? "");
+            }
+            return { kind: "finished", reply: "Read memo." };
           }
-          // Analyse only 1 of 2 sheets of the workbook -> partial!
+          if (request.prompt.includes("trigger compaction")) {
+            if (!compactedOnce) {
+              compactedOnce = true;
+              request.progress?.({ kind: "compacting" });
+              request.progress?.({ kind: "compacted" });
+            }
+            // Analyse only 1 of 2 sheets of the workbook -> partial!
+            await agent.callTool({
+              name: "run_analysis",
+              arguments: {
+                title: "Check revenue sheet",
+                inputs: [{ name: "rev", documentId: ctx.docIds[1] ?? "", sheet: "Revenue" }],
+                code: "print('Revenue sum:', 265)",
+              },
+            });
+            return { kind: "finished", reply: "Checked revenue sheet." };
+          }
+          // Read the second sheet in the next uncompacted turn -> completes the workbook across turns!
           await agent.callTool({
             name: "run_analysis",
             arguments: {
-              title: "Check revenue sheet",
-              inputs: [{ name: "rev", documentId: ctx.docIds[1] ?? "", sheet: "Revenue" }],
-              code: "print('Revenue sum:', 265)",
+              title: "Check costs sheet",
+              inputs: [{ name: "costs", documentId: ctx.docIds[1] ?? "", sheet: "Costs" }],
+              code: "print('Costs sum:', 170)",
             },
           });
-          return { kind: "finished", reply: "Checked revenue sheet." };
-        }
-        // Read the second sheet in the next uncompacted turn -> completes the workbook across turns!
-        await agent.callTool({
-          name: "run_analysis",
-          arguments: {
-            title: "Check costs sheet",
-            inputs: [{ name: "costs", documentId: ctx.docIds[1] ?? "", sheet: "Costs" }],
-            code: "print('Costs sum:', 170)",
-          },
+          return { kind: "finished", reply: "Checked costs sheet." };
+        },
+        {
+          docs: [
+            { name: "memo.md", content: "Memo confirms Q2 budget target." },
+            { name: "ledger.xlsx", content: workbook },
+            { name: "locked.xlsx", content: encryptedOfficeFile() },
+          ],
+          analysis: () => ({}),
+          files,
+        },
+      );
+
+      try {
+        const s1 = await ctx.core.askInNote({
+          mindId: ctx.mind.id,
+          words: "read before compaction",
+          pairingId: ctx.pairing.id,
         });
-        return { kind: "finished", reply: "Checked costs sheet." };
-      },
-      {
-        docs: [
-          { name: "memo.md", content: "Memo confirms Q2 budget target." },
-          { name: "ledger.xlsx", content: workbook },
-          { name: "locked.xlsx", content: encryptedOfficeFile() },
-        ],
-        analysis: () => ({}),
-      },
-    );
+        const e1 = await waitTurnEnded(ctx.core, s1, ctx.events);
+        // locked.xlsx is unreadable -> excluded from total (total is 2: memo.md + ledger.xlsx).
+        expect(e1.reading).toMatchObject({
+          total: 2,
+          read: 1,
+          untouched: 1,
+        });
+        expect(e1.reading?.unreadable?.map((u) => u.name)).toEqual(["locked"]);
 
-    try {
-      const s1 = await ctx.core.askInNote({
-        mindId: ctx.mind.id,
-        words: "read before compaction",
-        pairingId: ctx.pairing.id,
-      });
-      const e1 = await waitTurnEnded(ctx.core, s1, ctx.events);
-      // locked.xlsx is unreadable -> excluded from total (total is 2: memo.md + ledger.xlsx).
-      expect(e1.reading).toMatchObject({
-        total: 2,
-        read: 1,
-        untouched: 1,
-      });
-      expect(e1.reading?.unreadable?.map((u) => u.name)).toEqual(["locked"]);
+        if (s1.kind !== "started") throw new Error("Expected started");
+        const convId = s1.conversationId;
 
-      if (s1.kind !== "started") throw new Error("Expected started");
-      const convId = s1.conversationId;
+        // Turn 2 compacts mid-turn -> memo is no longer "earlier"; ledger read only 1 of 2 sheets -> partial.
+        const s2 = await ctx.core.askInNote({
+          mindId: ctx.mind.id,
+          conversationId: convId,
+          words: "trigger compaction and check revenue",
+          pairingId: ctx.pairing.id,
+        });
+        const e2 = await waitTurnEnded(ctx.core, s2, ctx.events);
+        expect(e2.reading).toMatchObject({
+          total: 2,
+          read: 0,
+          readEarlier: 0,
+          partial: 1,
+          untouched: 1,
+        });
+        expect(e2.reading?.documents.find((d) => d.name === "ledger")).toMatchObject({
+          state: "partial",
+          via: "code",
+        });
 
-      // Turn 2 compacts mid-turn -> memo is no longer "earlier"; ledger read only 1 of 2 sheets -> partial.
-      const s2 = await ctx.core.askInNote({
-        mindId: ctx.mind.id,
-        conversationId: convId,
-        words: "trigger compaction and check revenue",
-        pairingId: ctx.pairing.id,
-      });
-      const e2 = await waitTurnEnded(ctx.core, s2, ctx.events);
-      expect(e2.reading).toMatchObject({
-        total: 2,
-        read: 0,
-        readEarlier: 0,
-        partial: 1,
-        untouched: 1,
-      });
-      expect(e2.reading?.documents.find((d) => d.name === "ledger")).toMatchObject({
-        state: "partial",
-        via: "code",
-      });
-
-      // Turn 3 reads Costs sheet (uncompacted after Turn 2) -> ledger now completes as read via code!
-      const s3 = await ctx.core.askInNote({
-        mindId: ctx.mind.id,
-        conversationId: convId,
-        words: "check costs sheet",
-        pairingId: ctx.pairing.id,
-      });
-      const e3 = await waitTurnEnded(ctx.core, s3, ctx.events);
-      expect(e3.reading).toMatchObject({
-        total: 2,
-        read: 1,
-        readThisTurn: 1,
-        partial: 0,
-        untouched: 1,
-      });
-      expect(e3.reading?.documents.find((d) => d.name === "ledger")).toMatchObject({
-        state: "read",
-        via: "code",
-      });
-    } finally {
-      await ctx.core.close();
-    }
-  });
+        // Turn 3 reads Costs sheet (uncompacted after Turn 2) -> ledger now completes as read via code!
+        const s3 = await ctx.core.askInNote({
+          mindId: ctx.mind.id,
+          conversationId: convId,
+          words: "check costs sheet",
+          pairingId: ctx.pairing.id,
+        });
+        const e3 = await waitTurnEnded(ctx.core, s3, ctx.events);
+        expect(e3.reading).toMatchObject({
+          total: 2,
+          read: 1,
+          readThisTurn: 1,
+          partial: 0,
+          untouched: 1,
+        });
+        expect(e3.reading?.documents.find((d) => d.name === "ledger")).toMatchObject({
+          state: "read",
+          via: "code",
+        });
+      } finally {
+        await ctx.core.close();
+      }
+    },
+  );
 
   // protects=own_ai_turns.steps persists only an allowlist of display fields (never transient said text, file paths, write bodies, diffs, command values, or raw Tool inputs); fails_when=private paths, write bodies, command values, raw Tool inputs, or said text leak into own_ai_turns.steps
-  it("persists only allowlisted display fields in own_ai_turns.steps, never private paths, write bodies, command values, raw Tool inputs, or said text", async () => {
-    const privatePath = "/Users/private/secrets/tax-2026.txt";
-    const privateChangePath = "/Users/private/secrets/ledger.csv";
-    const privateWriteBody = "SECRET_WRITE_BODY_9941_PRIVATE";
-    const privateDiff = "- old balance\n+ SECRET_DIFF_LINE_4412";
-    const privateCommand = "cat /Users/private/secrets/id_rsa";
-    const privateCommandDescription = "Check totals in /Users/private/secrets/payroll-q4.csv";
-    const privateFolder = "/Users/private/secrets";
-    const privateReason = "SECRET_COMMAND_REASON_1182";
-    const privateToolName = "secret_internal_tool";
-    const privateServer = "private-mcp-server";
-    const privateToolInput = "RAW_TOOL_INPUT_TOKEN_7731";
-    const transientSaid = "TRANSIENT_SAID_REPLY_TEXT_5520";
+  it.each([false, true])(
+    "persists only allowlisted display fields in own_ai_turns.steps, never private paths, write bodies, command values, raw Tool inputs, or said text (conversation files %s)",
+    async (files) => {
+      const privatePath = "/Users/private/secrets/tax-2026.txt";
+      const privateChangePath = "/Users/private/secrets/ledger.csv";
+      const privateWriteBody = "SECRET_WRITE_BODY_9941_PRIVATE";
+      const privateDiff = "- old balance\n+ SECRET_DIFF_LINE_4412";
+      const privateCommand = "cat /Users/private/secrets/id_rsa";
+      const privateCommandDescription = "Check totals in /Users/private/secrets/payroll-q4.csv";
+      const privateFolder = "/Users/private/secrets";
+      const privateReason = "SECRET_COMMAND_REASON_1182";
+      const privateToolName = "secret_internal_tool";
+      const privateServer = "private-mcp-server";
+      const privateToolInput = "RAW_TOOL_INPUT_TOKEN_7731";
+      const transientSaid = "TRANSIENT_SAID_REPLY_TEXT_5520";
 
-    const ctx = await setupFolder(
-      async (agent, request) => {
-        request.progress?.({ kind: "said", text: transientSaid });
-        request.progress?.({
-          kind: "own",
-          id: "own-write",
-          action: {
-            kind: "write",
-            value: privatePath,
-            content: privateWriteBody,
-            size: { kind: "new", count: 4 },
-          },
-          state: "done",
-        });
-        request.progress?.({
-          kind: "own",
-          id: "own-change",
-          action: {
-            kind: "change",
-            value: privateChangePath,
-            change: privateDiff,
-            size: { kind: "changes", count: 2 },
-          },
-          state: "done",
-        });
-        request.progress?.({
-          kind: "own",
-          id: "own-command",
-          action: {
-            kind: "command",
-            value: privateCommand,
-            description: privateCommandDescription,
-            folder: privateFolder,
-            reason: privateReason,
-          },
-          state: "done",
-        });
-        request.progress?.({
-          kind: "own",
-          id: "own-tool",
-          action: {
-            kind: "tool",
-            value: privateToolName,
-            server: privateServer,
-            input: [{ name: "token", value: privateToolInput }],
-          },
-          state: "done",
-        });
-        await readWholeDocument(agent, ctx.docIds[0] ?? "");
-        return { kind: "finished", reply: "Done." };
-      },
-      {
-        docs: [{ name: "brief.md", content: "Harbour brief for Q4." }],
-      },
-    );
+      const ctx = await setupFolder(
+        async (agent, request) => {
+          request.progress?.({ kind: "said", text: transientSaid });
+          request.progress?.({
+            kind: "own",
+            id: "own-write",
+            action: {
+              kind: "write",
+              value: privatePath,
+              content: privateWriteBody,
+              size: { kind: "new", count: 4 },
+            },
+            state: "done",
+          });
+          request.progress?.({
+            kind: "own",
+            id: "own-change",
+            action: {
+              kind: "change",
+              value: privateChangePath,
+              change: privateDiff,
+              size: { kind: "changes", count: 2 },
+            },
+            state: "done",
+          });
+          request.progress?.({
+            kind: "own",
+            id: "own-command",
+            action: {
+              kind: "command",
+              value: privateCommand,
+              description: privateCommandDescription,
+              folder: privateFolder,
+              reason: privateReason,
+            },
+            state: "done",
+          });
+          request.progress?.({
+            kind: "own",
+            id: "own-tool",
+            action: {
+              kind: "tool",
+              value: privateToolName,
+              server: privateServer,
+              input: [{ name: "token", value: privateToolInput }],
+            },
+            state: "done",
+          });
+          if (files) {
+            await emitWholeFileRead(request, "brief", "read-brief");
+          } else {
+            await readWholeDocument(agent, ctx.docIds[0] ?? "");
+          }
+          return { kind: "finished", reply: "Done." };
+        },
+        {
+          docs: [{ name: "brief.md", content: "Harbour brief for Q4." }],
+          files,
+        },
+      );
 
-    const start = await ctx.core.askInNote({
-      mindId: ctx.mind.id,
-      words: "review brief and check files",
-      pairingId: ctx.pairing.id,
-    });
-    const ended = await waitTurnEnded(ctx.core, start, ctx.events);
-    expect(ended.state).toBe("landed");
-    const liveCmd = ended.steps.find(
-      (step): step is Extract<typeof step, { kind: "own" }> =>
-        step.kind === "own" && step.action.kind === "command",
-    );
-    expect(liveCmd?.action.description).toBe(privateCommandDescription);
-    if (start.kind !== "started") throw new Error("Expected started");
-    const convId = start.conversationId;
-    await ctx.core.close();
-
-    const rows = queryDatabase<{ steps: string; worked_ms: number | null }>(
-      ctx.dataDir,
-      "SELECT steps, worked_ms FROM own_ai_turns WHERE conversation_id = ?",
-      [convId],
-    );
-    expect(rows).toHaveLength(1);
-    const rawSteps = rows[0]?.steps ?? "";
-    expect(typeof rows[0]?.worked_ms).toBe("number");
-    for (const secret of [
-      privatePath,
-      privateChangePath,
-      privateWriteBody,
-      privateDiff,
-      privateCommand,
-      privateCommandDescription,
-      "payroll-q4.csv",
-      privateFolder,
-      privateReason,
-      privateToolName,
-      privateServer,
-      privateToolInput,
-      transientSaid,
-    ]) {
-      expect(rawSteps).not.toContain(secret);
-    }
-
-    const reopened = startCore(ctx.dataDir, {
-      ownAi: makeRunner(async () => ({ kind: "finished", reply: "ok" })).adapter,
-      agents: await agentsAdapter(ctx.dataDir),
-    });
-    try {
-      const turns = await reopened.noteConversation(convId);
-      const steps = turns[0]?.steps ?? [];
-      expect(steps.some((step) => step.kind === "said")).toBe(false);
-      const cmdStep = steps.find(
+      const start = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        words: "review brief and check files",
+        pairingId: ctx.pairing.id,
+      });
+      const ended = await waitTurnEnded(ctx.core, start, ctx.events);
+      expect(ended.state).toBe("landed");
+      const liveCmd = ended.steps.find(
         (step): step is Extract<typeof step, { kind: "own" }> =>
           step.kind === "own" && step.action.kind === "command",
       );
-      expect(cmdStep?.action).toEqual({
-        kind: "command",
-        value: "",
-      });
-      const writeStep = steps.find(
-        (step): step is Extract<typeof step, { kind: "own" }> =>
-          step.kind === "own" && step.action.kind === "write",
+      expect(liveCmd?.action.description).toBe(privateCommandDescription);
+      if (start.kind !== "started") throw new Error("Expected started");
+      const convId = start.conversationId;
+      await ctx.core.close();
+
+      const rows = queryDatabase<{ steps: string; worked_ms: number | null }>(
+        ctx.dataDir,
+        "SELECT steps, worked_ms FROM own_ai_turns WHERE conversation_id = ?",
+        [convId],
       );
-      expect(writeStep?.action).toEqual({
-        kind: "write",
-        value: "",
-        size: { kind: "new", count: 4 },
+      expect(rows).toHaveLength(1);
+      const rawSteps = rows[0]?.steps ?? "";
+      expect(typeof rows[0]?.worked_ms).toBe("number");
+      for (const secret of [
+        privatePath,
+        privateChangePath,
+        privateWriteBody,
+        privateDiff,
+        privateCommand,
+        privateCommandDescription,
+        "payroll-q4.csv",
+        privateFolder,
+        privateReason,
+        privateToolName,
+        privateServer,
+        privateToolInput,
+        transientSaid,
+      ]) {
+        expect(rawSteps).not.toContain(secret);
+      }
+
+      const reopened = startCore(ctx.dataDir, {
+        ownAi: makeRunner(async () => ({ kind: "finished", reply: "ok" })).adapter,
+        agents: await agentsAdapter(ctx.dataDir),
+        conversationFiles: files,
       });
-      expect(steps.some((step) => step.kind === "call" && step.tool === "read_passages")).toBe(
-        true,
-      );
-    } finally {
-      await reopened.close();
-    }
-  });
+      try {
+        const turns = await reopened.noteConversation(convId);
+        const steps = turns[0]?.steps ?? [];
+        expect(steps.some((step) => step.kind === "said")).toBe(false);
+        const cmdStep = steps.find(
+          (step): step is Extract<typeof step, { kind: "own" }> =>
+            step.kind === "own" && step.action.kind === "command",
+        );
+        expect(cmdStep?.action).toEqual({
+          kind: "command",
+          value: "",
+        });
+        const writeStep = steps.find(
+          (step): step is Extract<typeof step, { kind: "own" }> =>
+            step.kind === "own" && step.action.kind === "write",
+        );
+        expect(writeStep?.action).toEqual({
+          kind: "write",
+          value: "",
+          size: { kind: "new", count: 4 },
+        });
+        expect(steps.some((step) => step.kind === "call" && step.tool === "read_passages")).toBe(
+          true,
+        );
+      } finally {
+        await reopened.close();
+      }
+    },
+  );
 
   // protects=Documents whose read Tool reports undecoded/unread text (notRead) never count as read in full in single-Document, multi-Document, or passageId reads; fails_when=a Document with notRead is reported as read in full
-  it("never counts a Document with undecoded text (notRead) as read in full", async () => {
+  it("never counts a Document with undecoded text (notRead) as read in full (switch off)", async () => {
     const damagedBytes = new Uint8Array(
       new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
     );
@@ -770,6 +815,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
           { name: "clean.md", content: "Clean harbour schedule for Q1." },
           { name: "damaged.txt", content: Buffer.from(damagedBytes) },
         ],
+        files: false,
       },
     );
 
@@ -834,7 +880,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
   });
 
   // protects=Documents whose read Tool result was truncated by the runner (onOutputTruncated) or cut by fitResult never count as read in full until cleanly re-read; fails_when=a truncated Tool result counts as a full read or persists as readEarlier
-  it("never counts a runner-truncated (onOutputTruncated) or fitResult-cut Tool result as read in full", async () => {
+  it("never counts a runner-truncated (onOutputTruncated) or fitResult-cut Tool result as read in full (switch off)", async () => {
     let longPassageId = "";
     const ctx = await setupFolder(
       async (agent, request) => {
@@ -883,6 +929,7 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
           { name: "harbour.md", content: longParagraphs("Harbour log", 5) },
           { name: "berths.md", content: "Berth 4 holds vessels up to 140 metres." },
         ],
+        files: false,
       },
     );
 
@@ -1170,52 +1217,60 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
   });
 
   // protects=a throwing coverage lookup during close still settles the turn via endTurn with reply, steps, worked time, and reading null, logging the failure; fails_when=the turn stays stuck in working or drops reply/steps/workedMs
-  it("settles the turn and logs when coverage lookup throws during close", async () => {
-    const log = captureLog();
-    const ctx = await setupFolder(
-      async (agent) => {
-        await readWholeDocument(agent, ctx.docIds[0] ?? "");
-        return { kind: "finished", reply: "Settled despite coverage error." };
-      },
-      {
-        docs: [{ name: "brief.md", content: "Harbour brief for Q4." }],
-        log,
-      },
-    );
+  it.each([false, true])(
+    "settles the turn and logs when coverage lookup throws during close (conversation files %s)",
+    async (files) => {
+      const log = captureLog();
+      const ctx = await setupFolder(
+        async (agent, request) => {
+          if (files) {
+            await emitWholeFileRead(request, "brief", "read-brief");
+          } else {
+            await readWholeDocument(agent, ctx.docIds[0] ?? "");
+          }
+          return { kind: "finished", reply: "Settled despite coverage error." };
+        },
+        {
+          docs: [{ name: "brief.md", content: "Harbour brief for Q4." }],
+          log,
+          files,
+        },
+      );
 
-    const boom = vi.spyOn(readCoverage, "earlierReadingFrom").mockImplementation(() => {
-      throw new Error("coverage lookup boom");
-    });
-    try {
-      const start = await ctx.core.askInNote({
-        mindId: ctx.mind.id,
-        words: "read brief",
-        pairingId: ctx.pairing.id,
+      const boom = vi.spyOn(readCoverage, "earlierReadingFrom").mockImplementation(() => {
+        throw new Error("coverage lookup boom");
       });
-      const ended = await waitTurnEnded(ctx.core, start, ctx.events);
-      expect(ended.state).toBe("landed");
-      expect(ended.reply).toBe("Settled despite coverage error.");
-      expect(ended.reading).toBeNull();
-      expect(typeof ended.workedMs).toBe("number");
-      expect(
-        ended.steps.some((step) => step.kind === "call" && step.tool === "read_passages"),
-      ).toBe(true);
-      if (start.kind !== "started") throw new Error("Expected started");
-      const persisted = await ctx.core.noteConversation(start.conversationId);
-      expect(persisted).toHaveLength(1);
-      expect(persisted[0]?.outcome).toBe("landed");
-      expect(persisted[0]?.reply).toBe("Settled despite coverage error.");
-      expect(persisted[0]?.reading ?? null).toBeNull();
-      expect(typeof persisted[0]?.workedMs).toBe("number");
-      expect(persisted[0]?.steps?.length).toBeGreaterThanOrEqual(1);
-      expect(
-        log.lines.some((line) => line.includes("agents.ownAiConversation.readingFailed")),
-      ).toBe(true);
-    } finally {
-      boom.mockRestore();
-      await ctx.core.close();
-    }
-  });
+      try {
+        const start = await ctx.core.askInNote({
+          mindId: ctx.mind.id,
+          words: "read brief",
+          pairingId: ctx.pairing.id,
+        });
+        const ended = await waitTurnEnded(ctx.core, start, ctx.events);
+        expect(ended.state).toBe("landed");
+        expect(ended.reply).toBe("Settled despite coverage error.");
+        expect(ended.reading).toBeNull();
+        expect(typeof ended.workedMs).toBe("number");
+        expect(
+          ended.steps.some((step) => step.kind === "call" && step.tool === "read_passages"),
+        ).toBe(true);
+        if (start.kind !== "started") throw new Error("Expected started");
+        const persisted = await ctx.core.noteConversation(start.conversationId);
+        expect(persisted).toHaveLength(1);
+        expect(persisted[0]?.outcome).toBe("landed");
+        expect(persisted[0]?.reply).toBe("Settled despite coverage error.");
+        expect(persisted[0]?.reading ?? null).toBeNull();
+        expect(typeof persisted[0]?.workedMs).toBe("number");
+        expect(persisted[0]?.steps?.length).toBeGreaterThanOrEqual(1);
+        expect(
+          log.lines.some((line) => line.includes("agents.ownAiConversation.readingFailed")),
+        ).toBe(true);
+      } finally {
+        boom.mockRestore();
+        await ctx.core.close();
+      }
+    },
+  );
 
   // protects=a coverage lookup that throws after propose_changes or create_mind has written keeps the write's result, logs the failure, and omits unreadDocuments instead of returning a Tool error; fails_when=a completed write turns into a Tool error
   it("keeps propose_changes and create_mind results when coverage lookup throws after writing", async () => {

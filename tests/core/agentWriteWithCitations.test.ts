@@ -1047,7 +1047,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
   });
 
   // protects=sentence handles resolve cleanly in propose_deck_changes, save_as_word, and conversation reply chips instead of landing raw or disappearing; fails_when=deck text keeps raw [cite:…], Word drops citations, or reply turns omit the citation chip
-  it("resolves sentence handles across propose_deck_changes, save_as_word, and chat-reply citations", async () => {
+  it("resolves sentence handles across propose_deck_changes, save_as_word, and chat-reply citations (conversation files switch off)", async () => {
     const { core, coast, writer, files, added } = await startedHanded();
     const survey = added[0];
     if (!survey) throw new Error("Survey wasn't added.");
@@ -1177,6 +1177,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     const kept = await createTempDataFolder();
     const { core: convCore, dataDir: convDataDir } = await startAgentsCore(replyingModel(), {
       ownAi: ownRunner,
+      conversationFiles: false,
       canvasFiles: createCanvasFiles(join(kept, "Canvases")),
     });
     const folder = await convCore.createLibraryGroup({ name: "Coast", description: "" });
