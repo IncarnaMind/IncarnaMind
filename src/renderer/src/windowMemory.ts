@@ -1,5 +1,6 @@
 import { useComposer, withReloaded } from "./composer";
 import { followShownConversation, showKeptConversation } from "./conversations";
+import { logCaught } from "./errorLog";
 import { useNoteColumns, withReloadedNoteDrafts } from "./noteConversations";
 import { useAppStore } from "./store";
 
@@ -14,11 +15,21 @@ const NOTE_DRAFTS_KEY = "incarnamind.window.noteDrafts";
 /** Whether the window follows the assistant's moves, once per page however often it is installed. */
 let following = false;
 
+/**
+ * Logs the key and the kind of error only: a JSON error's message quotes the text it read, which
+ * is what the User typed (#1732).
+ */
+function logUnkept(doing: "read" | "keep", key: string, error: unknown): void {
+  const kind = error instanceof Error ? error.name : typeof error;
+  logCaught(new Error(`Couldn't ${doing} ${key} for a reload: ${kind}`));
+}
+
 function read(key: string): unknown {
   try {
     const text = sessionStorage.getItem(key);
     return text === null ? null : (JSON.parse(text) as unknown);
-  } catch {
+  } catch (error) {
+    logUnkept("read", key, error);
     return null;
   }
 }
@@ -27,8 +38,9 @@ function write(key: string, value: unknown): void {
   try {
     if (value === null) sessionStorage.removeItem(key);
     else sessionStorage.setItem(key, JSON.stringify(value));
-  } catch {
+  } catch (error) {
     // Not kept, then: a reload starts without it.
+    logUnkept("keep", key, error);
   }
 }
 

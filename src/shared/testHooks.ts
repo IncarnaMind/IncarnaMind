@@ -3,7 +3,7 @@
  * when the app is launched with INCARNAMIND_TEST_HOOKS=1.
  */
 import type { DocumentLocation } from "./documentViewer";
-import type { PanelName } from "./panels";
+import type { PanelFaultOptions, PanelName } from "./panels";
 
 export interface TestHooks {
   /**
@@ -24,9 +24,10 @@ export interface TestHooks {
   addPaths(paths: string[]): Promise<void>;
   /**
    * Makes a part of the window fail while it draws, as an error in it would (#1500): it shows
-   * "This panel stopped working" with Reload, and the rest stays.
+   * "This panel stopped working" with Reload, and the rest stays. `tabId` fails that tab's
+   * content alone; `inEffect` throws from an effect rather than while drawing (#1732).
    */
-  failPanel(name: PanelName): void;
+  failPanel(name: PanelName, options?: PanelFaultOptions): void;
   /**
    * The command registry as plain data, for the conformance spec (e2e/conformance.spec.ts):
    * the menu groups in order, each kind's menu as command IDs with their sections, and what

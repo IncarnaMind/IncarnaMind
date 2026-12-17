@@ -4,6 +4,7 @@ import {
   createElement,
   type ErrorInfo,
   type ReactNode,
+  useEffect,
 } from "react";
 import { create } from "zustand";
 import type { PanelName } from "../../../shared/panels";
@@ -20,11 +21,27 @@ export interface PanelFrame {
 }
 
 /** A test makes a panel fail by name (`window.incarnamindTestHooks.failPanel`). */
-export const usePanelFault = create<{ failing: PanelName | null }>()(() => ({ failing: null }));
+export const usePanelFault = create<{
+  failing: PanelName | null;
+  /** Only this tab's content fails; null: every panel of the name. */
+  tabId: string | null;
+  inEffect: boolean;
+}>()(() => ({ failing: null, tabId: null, inEffect: false }));
 
-function Fault({ name }: { name: PanelName }): null {
-  const failing = usePanelFault((state) => state.failing === name);
-  if (failing) throw new Error(`The ${name} panel was made to fail.`);
+const NO_FAULT = { failing: null, tabId: null, inEffect: false } as const;
+
+function Fault({ name, tabId }: { name: PanelName; tabId: string | undefined }): null {
+  const fault = usePanelFault((state) =>
+    state.failing === name && (state.tabId === null || state.tabId === tabId)
+      ? state.inEffect
+        ? "effect"
+        : "draw"
+      : null,
+  );
+  useEffect(() => {
+    if (fault === "effect") throw new Error(`The ${name} panel was made to fail in an effect.`);
+  }, [fault, name]);
+  if (fault === "draw") throw new Error(`The ${name} panel was made to fail.`);
   return null;
 }
 
@@ -81,7 +98,15 @@ function PanelFailed({
  * page again. The error goes to the log, with its stack, as one nothing caught does.
  */
 export class PanelBoundary extends Component<
-  { name: PanelName; children: ReactNode; frame?: PanelFrame },
+  {
+    name: PanelName;
+    children: ReactNode;
+    frame?: PanelFrame;
+    /** The tab whose content this is: a test can fail it alone. */
+    tabId?: string;
+    /** After Reload has drawn the panel again: where the focus goes back to (#1732). */
+    onReloaded?: () => void;
+  },
   { failed: boolean }
 > {
   override state = { failed: false };
@@ -95,17 +120,17 @@ export class PanelBoundary extends Component<
   }
 
   private reload = (): void => {
-    usePanelFault.setState({ failing: null });
+    usePanelFault.setState(NO_FAULT);
     if (this.props.name === "window") window.location.reload();
-    else this.setState({ failed: false });
+    else this.setState({ failed: false }, this.props.onReloaded);
   };
 
   override render(): ReactNode {
-    const { name, children, frame } = this.props;
+    const { name, children, frame, tabId } = this.props;
     if (this.state.failed) return <PanelFailed name={name} frame={frame} onReload={this.reload} />;
     return (
       <>
-        <Fault name={name} />
+        <Fault name={name} tabId={tabId} />
         {children}
       </>
     );
