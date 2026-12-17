@@ -44,6 +44,7 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollback";
+import { spanOf } from "./tableRows";
 import { setTextOrigin } from "./textOrigins";
 
 export { followsOf };
@@ -420,10 +421,6 @@ export function cellsInColumnsOf(grid: TableGrid): {
 
 const elementsOf = (parent: Y.XmlElement) =>
   parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
-
-/** How many columns a cell with this `colspan` spans. */
-export const spanOf = (colspan: unknown): number =>
-  typeof colspan === "number" && Number.isInteger(colspan) && colspan > 1 ? colspan : 1;
 
 /** A table's rows and cells as its changes' decisions meet them (`TableGrid`). */
 export function gridOf(table: Y.XmlElement): TableGrid {

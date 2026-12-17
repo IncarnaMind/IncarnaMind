@@ -20,6 +20,7 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollbackText";
+import { dropRows } from "./tableRows";
 
 export { diffStateVectors, isStagedItem, resolveProposalText, type StagedClockRanges };
 
@@ -72,11 +73,16 @@ const holdsAiWords = (node: Y.XmlElement | Y.XmlText): boolean =>
  * words keeps them (`resolveProposalText`): not when its target says it takes something out
  * (`addOnly` holds those that don't), since what it writes over the User's text may copy their
  * words, nor from a Word file, which marks none of its words as the AI's. One made before targets
- * were recorded keeps them when `part` holds words marked as the AI's, as main kept a list's items.
+ * were recorded keeps them when one of its `parts` holds words marked as the AI's, as main kept a
+ * list's items.
  */
-function keepsTyped(ref: ProposalRef, addOnly: ReadonlySet<string>, part: Y.XmlElement): boolean {
+function keepsTyped(
+  ref: ProposalRef,
+  addOnly: ReadonlySet<string>,
+  parts: readonly Y.XmlElement[],
+): boolean {
   if (ref.id.startsWith(WORD_CHANGE_ID)) return false;
-  return ref.target === undefined ? holdsAiWords(part) : addOnly.has(ref.target);
+  return ref.target === undefined ? parts.some(holdsAiWords) : addOnly.has(ref.target);
 }
 
 function hasUserContent(node: Y.XmlElement | Y.XmlText, ranges: StagedClockRanges): boolean {
@@ -152,23 +158,37 @@ export function keepTypedColumns(
     const ref = readAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
     return ref?.kind === "insert" && wanted(ref) ? ref : null;
   };
-  const writings = new Map<string, { columns: Y.XmlElement[]; typed: boolean }>();
+  interface Writing {
+    refs: ProposalRef[];
+    parts: Y.XmlElement[];
+    columns: Y.XmlElement[];
+    typed: boolean;
+  }
+  const writings = new Map<string, Writing>();
   for (const row of table.toArray()) {
     if (!(row instanceof Y.XmlElement)) continue;
     const newRow = added(row);
     for (const cell of row.toArray()) {
       if (!(cell instanceof Y.XmlElement)) continue;
       const ref = newRow ?? added(cell);
-      if (!ref || !(ranges || keepsTyped(ref, addOnly, newRow ? row : cell))) continue;
-      const writing = writings.get(ref.request) ?? { columns: [], typed: false };
+      if (!ref) continue;
+      const writing = writings.get(ref.request) ?? {
+        refs: [],
+        parts: [],
+        columns: [],
+        typed: false,
+      };
+      writing.refs.push(ref);
+      writing.parts.push(newRow ? row : cell);
       if (!newRow) writing.columns.push(cell);
       writing.typed ||= hasUserContent(cell, ranges ?? REJECTED);
       writings.set(ref.request, writing);
     }
   }
   const staying = new Set<string>();
-  for (const [request, { columns, typed }] of writings) {
-    if (!typed) continue;
+  for (const [request, { refs, parts, columns, typed }] of writings) {
+    // One writing's columns stay or go whole, so no row is left a cell short.
+    if (!typed || !(ranges || refs.every((ref) => keepsTyped(ref, addOnly, parts)))) continue;
     staying.add(request);
     for (const cell of columns) kept.add(cell);
   }
@@ -184,15 +204,13 @@ function pruneStagedTable(
   items: Set<Y.XmlElement>,
 ): boolean {
   if (!hasUserContent(table, ranges)) return false;
-  const rows = table.toArray();
-  for (let r = rows.length - 1; r >= 0; r--) {
-    const row = rows[r];
-    if (!(row instanceof Y.XmlElement)) continue;
-    if (!pruneStagedRow(row, ranges, wanted, readRef, narrowed, items)) {
-      table.delete(r, 1);
-    }
+  const rows = table.toArray().filter((row): row is Y.XmlElement => row instanceof Y.XmlElement);
+  const dropped = new Set<number>();
+  for (const [at, row] of rows.entries()) {
+    if (!pruneStagedRow(row, ranges, wanted, readRef, narrowed, items)) dropped.add(at);
   }
-  if (table.length === 0) return false;
+  if (dropped.size === rows.length) return false;
+  dropRows(table, dropped);
   table.removeAttribute(PROPOSAL_ATTRIBUTE);
   return true;
 }
@@ -268,7 +286,7 @@ export function removeRejectedElement(opts: {
   let kept = false;
   if (opts.outcome === "reject" && attribute.kind === "insert") {
     const keeps =
-      keepsTyped(attribute, opts.addOnly, child) && opts.revisedIds(attribute.request).size === 0;
+      keepsTyped(attribute, opts.addOnly, [child]) && opts.revisedIds(attribute.request).size === 0;
     const ranges = staged ?? (keeps ? REJECTED : undefined);
     if (ranges)
       kept = pruneStagedElement(child, ranges, opts.wanted, opts.readRef, narrowed, items);
@@ -292,6 +310,10 @@ export function removeRejectedElement(opts: {
   if (parent === blocks) {
     opts.removedAt.set(attribute.request, index);
     opts.removedFrom.set(attribute.request, opts.answerOf(child));
+  }
+  if (parent instanceof Y.XmlElement && parent.nodeName === "table") {
+    dropRows(parent, new Set([index]));
+    return;
   }
   parent.delete(index, 1);
   if (parent instanceof Y.XmlElement) narrowed.add(parent);

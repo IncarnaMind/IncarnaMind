@@ -403,8 +403,8 @@ describe("the rollback of one writing among others", () => {
 });
 
 describe.each(DECISIONS)("%s of a new row a merged cell reaches into", (decision) => {
-  // protects=a new row without the User's words goes, as on main, though a cell of a row that stays was merged down into it; main leaves that cell spanning two rows, which the windows then pad, and so does this; fails_when=the decision keeps the row or loses the column the User typed in
-  it("takes the row out as main does and keeps the column the User typed in", () => {
+  // protects=a new row without the User's words goes, as on main, though a cell of a row that stays was merged down into it; that cell then spans only the rows that stay, where main left it spanning two and the windows padded the table; fails_when=the decision keeps the row, leaves the span, or loses the column the User typed in
+  it("takes the row out, the merged cell spanning only the rows that stay, and keeps the column the User typed in", () => {
     const n = oneTable((table) => {
       addColumn(1)(table);
       addRow(2, ["x1", "xc", "x2", "x3"])(table);
@@ -415,7 +415,7 @@ describe.each(DECISIONS)("%s of a new row a merged cell reaches into", (decision
     expect(stored(n.blocks)).toEqual([
       [
         ["h1", "", "h2", "h3"],
-        ["a1", "U", "a2", "a3x3^2"],
+        ["a1", "U", "a2", "a3x3"],
         ["b1", "", "b2", "b3"],
       ],
     ]);
