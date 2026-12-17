@@ -43,6 +43,8 @@ export const messages = {
   "claim.reason.out-of-credit": "模型服务提示余额不足。",
   "claim.reason.outside-scope": "“{detail}”不在这篇笔记的搜索范围内。",
   "claim.reason.outside-scope.unnamed": "有一份文档不在这篇笔记的搜索范围内。",
+  "claim.reason.pages-reading": "尚未核对：“{detail}”还有页面在识别。",
+  "claim.reason.pages-reading-many": "尚未核对：{detail} 个文档还有页面在识别。",
   "claim.reason.plan-limit": "已达到套餐的用量上限。",
   "claim.reason.rate-limit": "模型服务暂时繁忙，请稍后重新核对。",
   "claim.reason.read-budget": "已停止 · 已花费{spent}",

@@ -46,6 +46,9 @@ export const messages = {
   "claim.reason.out-of-credit": "The model’s service says the credit balance is too low.",
   "claim.reason.outside-scope": "“{detail}” is outside this note’s Search scope.",
   "claim.reason.outside-scope.unnamed": "A Document is outside this note’s Search scope.",
+  "claim.reason.pages-reading": "Not checked yet: pages of “{detail}” are still being read.",
+  "claim.reason.pages-reading-many":
+    "Not checked yet: pages of {detail} Documents are still being read.",
   "claim.reason.plan-limit": "Your plan’s usage limit is reached.",
   "claim.reason.rate-limit": "The model’s service is busy for now. Check again in a moment.",
   "claim.reason.read-budget": "Stopped · {spent} spent",
