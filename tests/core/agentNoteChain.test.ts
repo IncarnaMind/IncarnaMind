@@ -4531,7 +4531,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     expect(subReport?.text).toContain(
       "South pier closes whenever gale warnings exceed forty knots.",
     );
-    expect(subReport?.text).toContain("If this is not the sentence you meant, read that paragraph");
+    expect(subReport?.text).toContain("Closest given:");
 
     const rangeMultiReport = byCite.get(outOfRangeMulti);
     expect(rangeMultiReport?.check).toBe("unknown");
@@ -4545,9 +4545,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     expect(rangeOneReport?.check).toBe("unknown");
     expect(rangeOneReport?.text).toContain(soloTag1);
     expect(rangeOneReport?.text).toContain("Beacon light flashes green every four seconds.");
-    expect(rangeOneReport?.text).toContain(
-      "If this is not the sentence you meant, read that paragraph",
-    );
+    expect(rangeOneReport?.text).toContain("Closest given:");
     expect(rangeOneReport?.text).toMatch(/^In ¶\d+:/);
 
     const tokenSubReport = byCite.get(typoTokenSub);
@@ -4633,7 +4631,8 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     for (const tag of [typoTokenTranspose, typoTokenDel, typoTokenIns]) {
       expect(byCite2.get(tag)?.text, tag).toContain(mintedTag);
     }
-    expect(byCite2.get(typoHandleDist2)?.text).not.toContain(harbourTag2);
+    // Two edits away: not read, but named as the closest given handle (#4131).
+    expect(byCite2.get(typoHandleDist2)?.text).toContain(`Closest given: ${harbourTag2}`);
     expect(byCite2.get(typoTokenDist2)?.text).not.toContain(mintedToken);
     expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain(secretTag1);
     expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain("Private merger");
@@ -4700,7 +4699,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const zhSub = zhWrite.citations.find((item) => item.cite === typoHandleSub);
     expect(zhSub?.text).toContain("在 ¶2 中：");
     expect(zhSub?.text).toContain(harbourTag2);
-    expect(zhSub?.text).toContain("如果这不是你要引用的句子");
+    expect(zhSub?.text).toContain("最接近的是：");
     const zhRange = zhWrite.citations.find((item) => item.cite === outOfRangeMulti);
     expect(zhRange?.text).toContain("在 ¶3 中：");
     expect(zhRange?.text).toContain("共 3 句（编号 1–3）");
@@ -4820,7 +4819,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
   });
 
   // protects=when two in-scope short sentence handles share a check bigram so a mistyped out-of-range handle sits at edit distance 1 from both, near advice is suppressed and out-of-range bounds are reported instead of guessing (#3000); fails_when=the ambiguous handle guesses either candidate
-  it("falls back to out-of-range advice instead of guessing when two short handles sit at distance 1", async () => {
+  it("names both instead of guessing when two given short handles sit at distance 1", async () => {
     const harbourText = [
       "North pier handles twelve cargo ferries each morning.",
       "South pier closes whenever gale warnings exceed forty knots.",
@@ -4929,19 +4928,19 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
 
     const harbourRead = await access.readPassages({ documentId: "doc-harbour", cited: true });
     const soloRead = await access.readPassages({ documentId: "doc-solo", cited: true });
+    // As the Tool server does with every result it sends (#4131).
+    access.shown?.(JSON.stringify([harbourRead, soloRead]));
     const harbourTag2 = /\[:1\.2[a-z]{2}\]/.exec(harbourRead.passages[0]?.text ?? "")?.[0] ?? "";
     const soloTag1 = /\[:2\.1[a-z]{2}\]/.exec(soloRead.passages[0]?.text ?? "")?.[0] ?? "";
     expect(harbourTag2).toBe(`[:1.2${harbourCheck2}]`);
     expect(soloTag1).toBe(`[:2.1${harbourCheck2}]`);
 
-    // `[:2.2xx]` is edit distance 1 from both `[:1.2xx]` and `[:2.1xx]`: refuse to guess and report Solo's range.
+    // `[:2.2xx]` is edit distance 1 from both `[:1.2xx]` and `[:2.1xx]`: refuse to guess and name both (#4131).
     const ambiguous = await access.checkCitations({ text: `Ambiguous [:2.2${harbourCheck2}].` });
+    expect(ambiguous.citations[0]?.check).toBe("unknown");
     const ambiguousText = ambiguous.citations[0]?.text ?? "";
-    expect(ambiguousText).toContain(
-      "sentence 2 is out of range for “Solo”, which has only 1 sentence",
-    );
-    expect(ambiguousText).not.toContain(harbourTag2);
-    expect(ambiguousText).not.toContain(soloTag1);
+    expect(ambiguousText).toContain(harbourTag2);
+    expect(ambiguousText).toContain(soloTag1);
 
     // `[:2.9xx]` stays uniquely distance 1 from `[:2.1xx]` even with matching check bigrams.
     const unique = await access.checkCitations({ text: `Unique [:2.9${harbourCheck2}].` });
@@ -5588,7 +5587,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
   });
 
   // protects=out-of-range sentence handles apply the same unique distance-1 candidate rule across both own sentences and near handles: suggest only when exactly 1 in-scope candidate matches (with its quote and read-again fallback), otherwise state the range without naming a candidate; fails_when=a one-sentence handle suggests [cite:h.1] without its quote, ignores a colliding near handle h'.2, or suggests on distance >= 2
-  it("applies the unique distance-1 candidate rule to out-of-range sentence handles across own sentences and near handles", async () => {
+  it("gives only out-of-range advice for sentence handles this connection was never given", async () => {
     const soloQuote = "Beacon light flashes green every four seconds.";
     const multiS1 = "North pier handles twelve cargo ferries each morning.";
     const multiS2 = "South pier closes whenever gale warnings exceed forty knots.";
@@ -5783,14 +5782,13 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     );
 
     try {
-      // Case 1: Only Solo.md (1 sentence) in scope — [cite:solo.2] has UNIQUE distance-1 candidate [cite:solo.1]
-      //         -> suggest WITH its quote and read-again wording on both check_citations and propose_changes!
+      // The handles were given in an earlier session, never in this connection, so no sentence of
+      // theirs is named, even one edit away (#4131); only the Passage's range is.
+      // Case 1: Only Solo.md (1 sentence) in scope — [cite:solo.2] is one edit from [cite:solo.1].
       const uniqueOne = await access.checkCitations({ text: `Beacon [cite:${soloHandle}.2].` });
-      expect(uniqueOne.citations[0]?.text).toContain(`[cite:${soloHandle}.1]`);
-      expect(uniqueOne.citations[0]?.text).toContain(soloQuote);
-      expect(uniqueOne.citations[0]?.text).toContain(
-        "If this is not the sentence you meant, read that paragraph",
-      );
+      expect(uniqueOne.citations[0]?.text).toContain("only 1 sentence");
+      expect(uniqueOne.citations[0]?.text).not.toContain(`[cite:${soloHandle}.1]`);
+      expect(uniqueOne.citations[0]?.text).not.toContain(soloQuote);
       expect(uniqueOne.citations[0]?.text).not.toContain(multiHandle);
       expect(uniqueOne.citations[0]?.text).not.toContain("Harbour");
 
@@ -5800,11 +5798,8 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
         version: initialRead.version ?? "",
         changes: [{ paragraph: "¶0+", text: `Beacon [cite:${soloHandle}.2].` }],
       });
-      expect(proposedUnique.citations[0]?.text).toContain(`[cite:${soloHandle}.1]`);
-      expect(proposedUnique.citations[0]?.text).toContain(soloQuote);
-      expect(proposedUnique.citations[0]?.text).toContain(
-        "If this is not the sentence you meant, read that paragraph",
-      );
+      expect(proposedUnique.citations[0]?.text).toContain("only 1 sentence");
+      expect(proposedUnique.citations[0]?.text).not.toContain(`[cite:${soloHandle}.1]`);
 
       // Case 2: Solo.md (1 sentence) alone with distance >= 2 index ([cite:solo.25]) -> 0 distance-1 candidates
       //         -> out-of-range WITHOUT naming [cite:solo.1]!
@@ -5830,26 +5825,20 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       expect(multiAmbig.citations[0]?.text).not.toContain(`[cite:${multiHandle}.1]`);
       expect(multiAmbig.citations[0]?.text).not.toContain(`[cite:${multiHandle}.3]`);
 
-      // Case 5: Multi.md (3 sentences) with [cite:multi.30] -> ONLY sentence 3 is distance 1 ("3" vs "30")
-      //         -> uniquely suggests [cite:multi.3] WITH its quote!
+      // Case 5: Multi.md (3 sentences) with [cite:multi.30] -> only sentence 3 is distance 1 ("3" vs "30").
       const multiUnique = await access.checkCitations({
         text: `Unique3 [cite:${multiHandle}.30].`,
       });
-      expect(multiUnique.citations[0]?.text).toContain(`[cite:${multiHandle}.3]`);
-      expect(multiUnique.citations[0]?.text).toContain(multiS3);
-      expect(multiUnique.citations[0]?.text).toContain(
-        "If this is not the sentence you meant, read that paragraph",
-      );
+      expect(multiUnique.citations[0]?.text).toContain("1–3");
+      expect(multiUnique.citations[0]?.text).not.toContain(`[cite:${multiHandle}.3]`);
+      expect(multiUnique.citations[0]?.text).not.toContain(multiS3);
 
-      // Case 6: Long.md (25 sentences, 1 edit from soloHandle) in scope: [cite:solo.25] has distance 2 from
-      //         solo.1 and distance 1 from long.25 -> uniquely suggests [cite:long.25] WITH its quote!
+      // Case 6: Long.md (25 sentences, 1 edit from soloHandle) in scope: [cite:solo.25] is one edit from long.25.
       inScopeIds = ["doc-solo", "doc-multi", "doc-long"];
       const crossNear = await access.checkCitations({ text: `Cross [cite:${soloHandle}.25].` });
-      expect(crossNear.citations[0]?.text).toContain(`[cite:${longHandle}.25]`);
-      expect(crossNear.citations[0]?.text).toContain(longSentences[24] ?? "");
-      expect(crossNear.citations[0]?.text).toContain(
-        "If this is not the sentence you meant, read that paragraph",
-      );
+      expect(crossNear.citations[0]?.text).toContain("only 1 sentence");
+      expect(crossNear.citations[0]?.text).not.toContain(`[cite:${longHandle}.25]`);
+      expect(crossNear.citations[0]?.text).not.toContain(longSentences[24] ?? "");
     } finally {
       doc.destroy();
       db.close();
