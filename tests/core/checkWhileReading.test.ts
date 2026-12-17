@@ -4,8 +4,7 @@ import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import type { MockLanguageModelV4 } from "ai/test";
 import { beforeAll, describe, expect, onTestFinished, test } from "vitest";
-import type { Core, Document, RecognizedLine, TextRecognizer } from "../../src/core";
-import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
+import type { Core, Document } from "../../src/core";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { reasonText } from "../../src/shared/claimReason";
 import { translate } from "../../src/shared/i18n";
@@ -19,6 +18,7 @@ import { readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
 import { scriptedModels } from "../helpers/models";
 import { buildPdf, type PdfPage } from "../helpers/pdf";
+import { heldRecognizerFor } from "../helpers/scanChecks";
 
 /*
  * A sentence no Passage backs yet, while the scanned pages of a Document it rests on are still
@@ -47,25 +47,10 @@ const HARBOUR: PdfPage[] = [
 ];
 const TIDES = "# Tides\n\nNeap tides come between the spring tides.\n";
 
-function heldRecognizer() {
-  const fake = createFakeTextRecognizer({
-    script: { pages: { 2: { lines: ["The scanned page says quokkas live on the island."] } } },
+const heldRecognizer = () =>
+  heldRecognizerFor({
+    pages: { 2: { lines: ["The scanned page says quokkas live on the island."] } },
   });
-  let open = () => {};
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  const recognizer: TextRecognizer = {
-    load: (files) => fake.load(files),
-    read: async (shown, page): Promise<RecognizedLine[]> => {
-      await opened;
-      return fake.read(shown, page);
-    },
-    readFile: (file, page) => fake.readFile(file, page),
-    close: () => fake.close(),
-  };
-  return { recognizer, open };
-}
 
 function waitFor(core: Core, check: (documents: Document[]) => boolean): Promise<void> {
   return new Promise((resolve) => {
