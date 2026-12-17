@@ -20,7 +20,7 @@ import type {
   TranscriptionModelFiles,
 } from "../adapters";
 import type { EmbeddingModelStatus } from "../api";
-import { downloadModel, isModelDownloaded } from "../embedding/download";
+import { isModelDownloaded } from "../embedding/download";
 import { createDownloadableModel } from "../embedding/downloadable";
 import type { ModelSources } from "../embedding/modelSources";
 import { QWEN3_ASR, STREAMING_TRANSDUCER } from "./sherpa";
@@ -289,12 +289,8 @@ export function createTranscriptionModel(options: TranscriptionModelOptions) {
     )
       return;
     fetchingLive = true;
-    downloadModel({
-      ...livePart,
-      ...(options.sources && { sources: options.sources }),
-      signal: lifetime.signal,
-      onProgress: () => {},
-    })
+    model
+      .fetchPart(speechParts.length)
       .catch((error: unknown) => {
         if (!lifetime.signal.aborted) liveMissed(error);
       })
