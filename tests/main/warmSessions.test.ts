@@ -16,6 +16,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createGrantReadiness } from "../../src/core/agents/agentTransport";
 import type { OwnAiProgress } from "../../src/core/agents/ownAiProgress";
 import type { AgentLaunch } from "../../src/core/api";
 import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
@@ -932,6 +933,83 @@ rl.on("line", (line) => {
         .toBe(0);
     } finally {
       spawnSpy.mockRestore();
+      await pool.close();
+    }
+  });
+
+  it("waits for the replacement OpenCode process to list Tools under the same lease", async () => {
+    const pool = createAcpSharedServerPool({ idleMs: 30_000 });
+    const { OPENCODE_ACP_PROGRAM } = await import("../../src/main/opencodeAcp");
+    const readiness = createGrantReadiness(false);
+    const waits: (boolean | undefined)[] = [];
+    const waitForToolsListed = (signal: AbortSignal, fresh?: boolean) => {
+      waits.push(fresh);
+      return readiness.waitForToolsListed(signal, fresh);
+    };
+    const run = () =>
+      pool.run("opencode", OPENCODE_ACP_PROGRAM, {
+        path: opencodeCmd,
+        version: "2.4.2",
+        cwd: root,
+        scratchRoot: acpScratchRoot,
+        server: DUMMY_SERVER,
+        instructions: "Be brief.",
+        prompt: "A request",
+        session: null,
+        kept: async () => undefined,
+        own: DUMMY_OWN,
+        waitForToolsListed,
+        toolsReadyMs: 10_000,
+        toolsSettleMs: 0,
+        signal: AbortSignal.timeout(20_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 20_000,
+        leaseKey: "lease-replacement",
+        conversationKey: "conv-replacement",
+      });
+    try {
+      const first = run();
+      await vi.waitFor(() => expect(waits).toHaveLength(1));
+      readiness.observe("listed");
+      await expect(first).resolves.toMatchObject({ kind: "finished" });
+      const firstPid = (await readEvents()).find(
+        (event) => event.program === "opencode" && event.event === "spawn",
+      )?.pid;
+      if (!firstPid) throw new Error("First process did not start");
+      process.kill(firstPid, "SIGTERM");
+      await waitUntilDead(firstPid);
+      await vi.waitFor(() => expect(pool.size("opencode")).toBe(0));
+
+      const second = run();
+      void second.catch(() => undefined);
+      await vi.waitFor(async () => {
+        expect(waits).toHaveLength(2);
+        const events = await readEvents();
+        expect(
+          events.filter((event) => event.program === "opencode" && event.method === "session/new"),
+        ).toHaveLength(2);
+      });
+      expect(waits).toEqual([true, true]);
+      await expect(
+        Promise.race([
+          second.then(() => "ended"),
+          new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 500)),
+        ]),
+      ).resolves.toBe("waiting");
+      expect(
+        (await readEvents()).filter(
+          (event) => event.program === "opencode" && event.method === "session/prompt",
+        ),
+      ).toHaveLength(1);
+      readiness.observe("listed");
+      await expect(second).resolves.toMatchObject({ kind: "finished" });
+      expect(
+        (await readEvents()).filter(
+          (event) => event.program === "opencode" && event.method === "session/prompt",
+        ),
+      ).toHaveLength(2);
+    } finally {
+      readiness.observe("listed");
       await pool.close();
     }
   });

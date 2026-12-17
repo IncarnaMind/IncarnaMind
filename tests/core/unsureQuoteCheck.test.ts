@@ -3,14 +3,12 @@
  * `outside-scope`, and `changed-cite` on both handle kinds) rather than flattening them into
  * `no-evidence` ("the model's quote isn't in that Document") (#4346).
  */
-import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import type { Core, Document, OwnAiCheckEnd, TextRecognizer } from "../../src/core";
-import type { OwnAiRunner } from "../../src/core/adapters";
-import type { AgentLaunch, ConsentRequest, NoteTurnEvent } from "../../src/core/api";
-import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
+import type { Document, OwnAiCheckEnd } from "../../src/core";
+import type { NoteTurnEvent } from "../../src/core/api";
+import type { FakeScanScript } from "../../src/core/documents/scan/fake";
 import type { Language } from "../../src/core/language";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { reasonText } from "../../src/shared/claimReason";
@@ -29,75 +27,17 @@ import { connectToFileCheck } from "../helpers/fileChecks";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
-
-const SCANS = join(import.meta.dirname, "../fixtures/scans");
-const picture = (id: string) => readFileSync(join(SCANS, `${id}.jpg`));
-
-type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
-type RunRequest = Parameters<OwnAiRunner["run"]>[0];
-type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
-
-const structured = <T>(result: unknown): T => {
-  const { isError, structuredContent, content } = result as {
-    isError?: boolean;
-    structuredContent?: unknown;
-    content?: { text?: string }[];
-  };
-  expect(isError ?? false, content?.[0]?.text).toBe(false);
-  return structuredContent as T;
-};
-
-interface DrawnTask {
-  task: string;
-  sentences: { n: number; text: string }[];
-}
-
-interface ReportOut {
-  marked: number;
-  unconfirmed: number[];
-  unreported: number[];
-  how?: string;
-}
-
-const handlesIn = (text: string): string[] =>
-  [...text.matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map((m) => m[0]);
-
-function recognizerFor(script: FakeScanScript): TextRecognizer {
-  const fake = createFakeTextRecognizer({ script });
-  return {
-    load: (files) => fake.load(files),
-    read: (img, page) => fake.read(img, page),
-    readFile: (file, page) => fake.readFile(file, page),
-    close: () => fake.close(),
-  };
-}
-
-function scriptedRunner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>) {
-  const runs: RunRequest[] = [];
-  const errors: unknown[] = [];
-  const adapter: OwnAiRunner = {
-    installed: async () => true,
-    status: async () => ({ kind: "ready" }),
-    choosesModes: (client: string) => client === "claude-code",
-    async purge() {
-      return true;
-    },
-    async run(request) {
-      runs.push(request);
-      request.started?.();
-      const agent = await connectLegacyAgent(request.server as AgentLaunch);
-      try {
-        return await act(agent, request);
-      } catch (error) {
-        errors.push(error);
-        throw error;
-      } finally {
-        await agent.close();
-      }
-    },
-  };
-  return { adapter, runs, errors };
-}
+import {
+  acceptConsents,
+  type DrawnTask,
+  handlesIn,
+  picture,
+  type ReportOut,
+  readScanHandles,
+  recognizerFor,
+  scriptedRunner,
+  structured,
+} from "../helpers/scanChecks";
 
 const FIXTURES: Record<
   Language,
@@ -152,30 +92,6 @@ const FIXTURES: Record<
     expectedReason: "无法核对这段引文：扫描件中的“61,200”可能识别有误，请对照原页核对。",
   },
 };
-
-function acceptConsents(core: Core): ConsentRequest[] {
-  const consents: ConsentRequest[] = [];
-  core.on("consent.requested", (request) => {
-    consents.push(request);
-    void core.respondToConsent(request.requestId, true);
-  });
-  return consents;
-}
-
-async function readScanHandles(agent: Agent, documentId: string) {
-  const read = structured<{ passages: { text: string }[] }>(
-    await agent.callTool({
-      name: "read_passages",
-      arguments: { documentId, cited: true },
-    }),
-  );
-  const fullText = read.passages.map((each) => each.text).join("\n");
-  const handles = handlesIn(fullText);
-  if (handles.length < 2) {
-    throw new Error(`Expected at least two handles in scanned passage, got: ${fullText}`);
-  }
-  return { unsureHandle: handles[0] ?? "", cleanHandle: handles[1] ?? "" };
-}
 
 beforeAll(async () => {
   await buildAgentShim();

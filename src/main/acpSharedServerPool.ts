@@ -37,6 +37,7 @@ import {
   poolSpawnCwdOf,
   staticSpawnSpec,
 } from "./acpPoolPrograms";
+import { joinPrewarms } from "./acpPrewarmJoin";
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -223,7 +224,7 @@ export function createAcpSharedServerPool(
     return OPENCODE_ACP_PROGRAM.prepareRun(run, environment);
   };
 
-  return {
+  return joinPrewarms<AcpSharedServerPool>({
     async prewarm(request): Promise<AcpPrewarmResult> {
       if (request.signal?.aborted) return { kind: "failed" };
       const launchKey = launchModeKeyOf(request.client, request.startMode);
@@ -673,5 +674,5 @@ export function createAcpSharedServerPool(
       }
       return count;
     },
-  };
+  });
 }

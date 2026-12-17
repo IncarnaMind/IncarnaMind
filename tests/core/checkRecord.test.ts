@@ -2126,6 +2126,107 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     await agent.close();
   });
 
+  // protects=a sentence Not checked because its page has no text shows no quote in the record, as its card shows none, while the Document and page stay (#4346); fails_when=the record prints the quote the card hides
+  test("shows no quote for a sentence whose page has no text, as its card does", async () => {
+    const setup = await setUp();
+    const { client, tides, localModel } = setup;
+    const sentence = "Spring tides come at new moon.";
+    const mark = checked(tides, sentence, "not-checked", localModel, {
+      reason: "no-text",
+      evidence: {
+        passageId: "passage-1",
+        documentId: tides.id,
+        documentName: "Tides",
+        contentHash: tides.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote: QUOTE,
+        check: "cant-check",
+        checkReason: "no-text",
+      },
+    });
+    writeMind(client, [
+      paragraph(randomUUID(), text(sentence, { type: "claimCheck", attrs: mark })),
+    ]);
+    await client.settled();
+    const record = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: await setup.core.listDocuments(),
+      kept: [],
+      folderId: setup.folderId,
+      title: "",
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      reach: null,
+    });
+    expect(record.sentences[0]).toMatchObject({
+      result: "notChecked",
+      evidence: { name: "Tides", quote: null },
+    });
+  });
+
+  // protects=a scan's quote the User confirmed reads behind a Folder wall exactly as a found quote of the same Document does, in the one record the CSV, the record page and an AI read (#4346); fails_when=the confirmed verdict is worked out past the wall and shows more, or less, than a found quote's row
+  test("reads a confirmed scan quote behind a wall as it reads a found quote", async () => {
+    const setup = await setUp();
+    const { client, tides, localModel, folderId } = setup;
+    const plain = checked(tides, "Spring tides come at new moon.", "supported", localModel);
+    if (!plain.evidence) throw new Error("No found quote.");
+    const confirmed = checked(
+      tides,
+      "Spring tides come at the new moon.",
+      "not-checked",
+      localModel,
+      {
+        reason: "unsure-word",
+        detail: "new",
+        evidence: {
+          ...plain.evidence,
+          check: "cant-check",
+          checkReason: "unsure-word",
+          unsure: ["new"],
+          pageChecked: true,
+        },
+        given: {
+          verdict: "supported",
+          says: plain.says,
+          unsupported: null,
+          calculation: null,
+          found: [],
+        },
+      },
+    );
+    writeMind(client, [
+      paragraph(randomUUID(), text(plain.text, { type: "claimCheck", attrs: plain })),
+      paragraph(randomUUID(), text(confirmed.text, { type: "claimCheck", attrs: confirmed })),
+    ]);
+    await client.settled();
+    const walled = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: await setup.core.listDocuments(),
+      kept: [],
+      folderId,
+      title: "",
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      reach: null,
+      keptInside: (id) => (id === tides.id ? "Private Folder" : null),
+    });
+    const [found, held] = walled.sentences;
+    expect(held).toEqual({ ...found, text: confirmed.text });
+    expect(found).toMatchObject({
+      result: "supported",
+      says: null,
+      evidence: { name: "Kept inside Private Folder", quote: null },
+    });
+  });
+
   // protects=every Passage (primary and further Passages) in a check record is gated by reach and walling so a reader never sees a Passage they could not open in the app (#3973); fails_when=moreEvidence leaks a Passage outside reach or inside a walled Folder.
   test("never includes a further Passage outside reach or inside a walled Folder", async () => {
     const setup = await setUp();

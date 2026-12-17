@@ -26,11 +26,11 @@ import {
   writeSourceFile,
 } from "./documents";
 import { connectToMind } from "./mindClient";
-import { note, writeMind } from "./minds";
+import { note, readMind, writeMind } from "./minds";
 
 export type Op =
   | { k: "addDoc"; folder: number; name: number }
-  | { k: "bulk"; folder: number }
+  | { k: "bulk"; folder: number; count?: number }
   | { k: "changeText"; doc: number }
   | { k: "rename"; doc: number; name: number }
   | { k: "deleteDoc"; doc: number }
@@ -61,7 +61,18 @@ export type Op =
   | { k: "removeOverLayout"; pick: number; note: number; prog: number; clear: boolean }
   | { k: "quitClear"; what: number; note: number; prog: number };
 
-const NAMES = ["Report", "report", "Résumé 简历", "Résumé 简历", "Minutes", "季度报告", "Index"];
+const NAMES = [
+  "Report",
+  "report",
+  "Résumé 简历",
+  "Résumé 简历",
+  "Minutes",
+  "季度报告",
+  "Index",
+  "Straße",
+  "STRASSE",
+  `Long ${"Harbour quarterly review ".repeat(15)}`,
+];
 /** Enough Documents at once for the index to be split by Folder (CONVERSATION_INDEX_SPLIT_BYTES). */
 const BULK = 200;
 const FOLDER_NAMES = ["Alpha", "Beta", "Gamma"];
@@ -197,7 +208,7 @@ export function generate(seed: number, length: number): Op[] {
         ops.push({ k: kind, doc: r, folder: int(4) });
         break;
       case "bulk":
-        ops.push({ k: kind, folder: int(4) });
+        ops.push({ k: kind, folder: int(4), count: 130 });
         break;
       case "linkedAdd":
         ops.push({ k: kind, name: int(NAMES.length) });
@@ -289,6 +300,14 @@ async function setUp(): Promise<State> {
   for (const name of FOLDER_NAMES) {
     folders.push((await world.core.createLibraryGroup({ name, description: "" })).id);
   }
+  const alpha = folders[0];
+  if (!alpha) throw new Error("Missing the top Folder");
+  const nested = await world.core.createLibraryGroup({
+    name: `Long ${"Harbour folder ".repeat(6)}`,
+    description: "",
+    parentId: alpha,
+  });
+  folders.push(nested.id);
   const notes: NoteM[] = [];
   for (const key of NOTE_KEYS) {
     const folderId = key === "A" ? null : (folders[key === "B" ? 0 : 1] ?? null);
@@ -349,15 +368,17 @@ const docText = (doc: DocM) =>
 async function addDoc(state: State, folderId: string | null, name: string, inLinked = false) {
   const key = state.docs.length;
   const dir = inLinked && state.linked ? state.linked.dir : join(state.src, `d${key}`);
+  const requestedName = `${name}.md`;
+  const diskName = Buffer.byteLength(requestedName, "utf8") > 200 ? "source.md" : requestedName;
   const draft: DocM = {
     key,
     id: "",
     version: 1,
-    path: join(dir, `${name}.md`),
+    path: join(dir, diskName),
     deleted: false,
     purged: false,
   };
-  await writeSourceFile(dir, `${name}.md`, docText(draft));
+  await writeSourceFile(dir, diskName, docText(draft));
   if (inLinked) {
     await state.world.core.reconcileDocuments();
     const docs = await waitForDocuments(state.world.core, (all) => {
@@ -369,17 +390,18 @@ async function addDoc(state: State, folderId: string | null, name: string, inLin
     const [doc] = await addAndProcess(state.world.core, [draft.path]);
     if (!doc) throw new Error(`Could not add ${name}`);
     draft.id = doc.id;
+    if (diskName !== requestedName) await state.world.core.renameDocument(doc.id, requestedName);
     if (folderId) await state.world.core.assignDocumentGroup(doc.id, folderId);
   }
   state.docs.push(draft);
   return draft;
 }
 
-async function addMany(state: State, folderId: string | null) {
+async function addMany(state: State, folderId: string | null, count = BULK) {
   const drafts: DocM[] = [];
-  for (let n = 0; n < BULK; n += 1) {
+  for (let n = 0; n < count; n += 1) {
     const key = state.docs.length + n;
-    const name = `${NAMES[n % NAMES.length] ?? "Doc"}.md`;
+    const name = `${n === 0 ? "Straße" : n === 1 ? "STRASSE" : (NAMES[n % 7] ?? "Doc")}.md`;
     const draft: DocM = { key, id: "", version: 1, path: "", deleted: false, purged: false };
     draft.path = await writeSourceFile(join(state.src, `d${key}`), name, docText(draft));
     drafts.push(draft);
@@ -560,8 +582,11 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
           )
           .map((m) => m.id);
   for (const id of otherIds) {
-    const model = state.notes.find((n) => n.id === id);
-    if (model && !model.deleted) notes.set(id, tokenOf("n", model.key, model.version));
+    const client = await connectToMind(core, id);
+    const text = readMind(client).textContent;
+    client.doc.destroy();
+    if (tokensIn(text).length !== 1) throw new Error("Expected one token in the other Note");
+    notes.set(id, text);
   }
   return {
     allowed: true,
@@ -663,12 +688,28 @@ function compare(state: State, seen: RunSeen, expected: Expected, label: string)
     return;
   }
   const indexes = indexFiles(seen.files, lib);
+  const foldedPaths = new Set<string>();
+  for (const rel of seen.files.keys()) {
+    if (!rel.startsWith(`${lib}/`)) continue;
+    const folded = rel.normalize("NFC").toLowerCase().toUpperCase().toLowerCase();
+    if (foldedPaths.has(folded)) bad(`${rel} shares a name on a case-insensitive disk`);
+    foldedPaths.add(folded);
+    const path = `${seen.folder}/${rel}`;
+    if (path.length > 259 || path.slice(0, path.lastIndexOf("/")).length > 247) {
+      bad(`${rel} exceeds the path limit`);
+    }
+    if (rel.split("/").some((part) => part.length > 255 || Buffer.byteLength(part, "utf8") > 255)) {
+      bad(`${rel} exceeds the name limit`);
+    }
+  }
   const docByToken = new Map<string, string>();
   for (const [id, pages] of expected.docs) {
     for (const t of tokensIn(pages.join("\n"))) docByToken.set(t, id);
   }
   const noteByToken = new Map<string, string>();
-  for (const [id, token] of expected.notes) noteByToken.set(token, id);
+  for (const [id, text] of expected.notes) {
+    for (const token of tokensIn(text)) noteByToken.set(token, id);
+  }
   const found = new Map<string, string>();
   for (const [rel, text] of seen.files) {
     if (!rel.startsWith(`${lib}/`)) {
@@ -693,6 +734,8 @@ function compare(state: State, seen: RunSeen, expected: Expected, label: string)
     if (pages?.some((page) => !text.includes(page))) {
       bad(`${rel} does not hold the current text of its Document`);
     }
+    const noteText = expected.notes.get(owner);
+    if (noteText && !text.includes(noteText)) bad(`${rel} does not hold the current Note text`);
   }
   for (const id of [...expected.docs.keys(), ...expected.notes.keys()]) {
     if (!found.has(id)) bad(`no file for ${id} that the program may read`);
@@ -761,7 +804,33 @@ async function ask(state: State, noteAt: number, progAt: number, fresh: boolean)
     conversationId,
   });
   count(state, start.kind === "problem" ? `ask ${start.problem}` : `ask ${start.kind}`);
-  if (start.kind !== "started" && start.kind !== "sent") return;
+  if (start.kind !== "started" && start.kind !== "sent") {
+    const expected = await expectedFor(
+      state,
+      conv ?? {
+        id: conversationId ?? "",
+        note: noteAt,
+        prog: progAt,
+        pairingId,
+        deleted: false,
+      },
+    );
+    const pairing = (await state.world.core.getAgents()).pairings.find((p) => p.id === pairingId);
+    const groups = (await state.world.core.getLibrary()).groups;
+    const ancestry = new Set<string>();
+    for (let id = own.folderId; id; id = groups.find((g) => g.id === id)?.parentId ?? null) {
+      ancestry.add(id);
+    }
+    const shared =
+      pairing?.folderIds.includes(ALL_SHARED_ID) ||
+      (own.folderId === null
+        ? pairing?.folderIds.includes(NOT_IN_A_FOLDER_ID)
+        : pairing?.folderIds.some((id) => ancestry.has(id)));
+    if (expected.allowed && shared) {
+      state.violations.push({ step: state.step, what: `request unexpectedly ${start.kind}` });
+    }
+    return;
+  }
   const tracked =
     conv ??
     state.convs.find((c) => c.id === start.conversationId) ??
@@ -797,7 +866,7 @@ async function apply(state: State, op: Op): Promise<void> {
       await addDoc(state, folderAt(op.folder), NAMES[op.name] ?? "Doc");
       return;
     case "bulk":
-      await addMany(state, folderAt(op.folder));
+      await addMany(state, folderAt(op.folder), op.count);
       return;
     case "changeText": {
       const doc = liveDoc(state, op.doc);
@@ -1480,7 +1549,9 @@ async function checkSettled(state: State, sinceMs: number): Promise<void> {
     for (const pages of expected.docs.values()) {
       for (const t of tokensIn(pages.join("\n"))) allowedTokens.add(t);
     }
-    for (const token of expected.notes.values()) allowedTokens.add(token);
+    for (const text of expected.notes.values()) {
+      for (const token of tokensIn(text)) allowedTokens.add(token);
+    }
     const indexes = indexFiles(files, lib);
     for (const [rel, text] of files) {
       if (!rel.startsWith(`${lib}/`) || indexes.has(rel)) continue;

@@ -2294,6 +2294,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
                 citedOutside: options.citedOutside,
                 length: sentence.said.length,
+                sentence: sentence.said,
                 values,
                 libraryVersions,
               });

@@ -287,6 +287,7 @@ function citationOf(value: unknown): CitationAttributes | null {
     check,
     checkReason,
     ...(read.unsure && read.unsure.length > 0 && { unsure: read.unsure }),
+    ...(read.pageChecked && { pageChecked: true }),
     ...(typeof value.id === "string" && value.id && { id: value.id }),
     ...(read.verdict !== undefined && { verdict: read.verdict }),
     ...(quotedWords && { quotedWords }),
@@ -1227,7 +1228,7 @@ function cantCheckCitation(citation: CitationAttributes | undefined): Citation |
     quote,
     quotedWords,
     unsure,
-    pageChecked: _pageChecked,
+    pageChecked,
     verdictDocuments: _verdictDocuments,
     ...rest
   } = citation;
@@ -1240,6 +1241,8 @@ function cantCheckCitation(citation: CitationAttributes | undefined): Citation |
     quote,
     ...(quotedWords && { quotedWords }),
     ...(unsure && unsure.length > 0 && { unsure }),
+    // The User's word that it matches its page (#4346): what shows the verdict it holds back.
+    ...(pageChecked === true && { pageChecked: true }),
   };
 }
 
@@ -1682,6 +1685,8 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
     readDocuments: _read,
     correction: _correction,
     detailDocumentId: _detailDoc,
+    given: _given,
+    scanQuotes: _scanQuotes,
     ...old
   } = basis;
   const common = {
@@ -1692,6 +1697,8 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
     ...(result.verdict !== "checking" &&
       result.readDocuments !== undefined && { readDocuments: result.readDocuments }),
     ...(result.kept && { kept: true as const }),
+    ...(result.verdict !== "checking" &&
+      result.scanQuotes?.length && { scanQuotes: result.scanQuotes }),
   };
   return result.verdict === "checking" || result.verdict === "not-checked"
     ? {
@@ -1702,6 +1709,7 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
         ...(result.verdict === "not-checked" &&
           result.detailDocumentId && { detailDocumentId: result.detailDocumentId }),
         evidence: result.verdict === "not-checked" ? (result.evidence ?? null) : null,
+        ...(result.verdict === "not-checked" && result.given && { given: result.given }),
         says: null,
         unsupported: null,
         calculation: null,
