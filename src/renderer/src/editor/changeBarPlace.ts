@@ -233,12 +233,8 @@ export function narrowCardPlace(options: NarrowCardOptions): ChangeBarPlace {
   }
   if (best) return { kind: best.kind, x: best.x, y: best.y, maxWidth };
 
-  // Nowhere clear of the change: its words that show win over the Note's input (#4111).
-  const shownBottom = Math.min(anchorBottom, effectiveBottom);
-  const y = clamp(
-    Math.round(shownBottom + UNDER_GAP_PX),
-    minTop,
-    Math.round(page.bottom - GAP_PX - card.height),
-  );
-  return { kind: "under", x: centerX, y, maxWidth };
+  // Nowhere clear of the change: dock just above the input, or the bulk bar over it, covering the
+  // change's last lines that show; text can be scrolled clear, the input and its buttons can't (#4111).
+  const dockY = Math.round(effectiveBottom - UNDER_GAP_PX - card.height);
+  return { kind: "under", x: centerX, y: Math.max(minTop, dockY), maxWidth };
 }

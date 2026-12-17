@@ -1,9 +1,9 @@
 /**
- * Where a waiting change's card stands (#4111): never over the words of its change nor over the
- * Note's input grown to its tallest, at 1440, 1100 and 900 wide, for a change at the top of the
- * page, one taller than the page, one at the Note's end and one that adds a table. Beside the
- * text it is never wider than the room there is, and scrolling or typing doesn't make it jump
- * back and forth between two places.
+ * Where a waiting change's card stands (#4111), at 1440, 1100 and 900 wide with the Note's input
+ * grown to its tallest, for a change at the top of the page, one taller than the page, one at the
+ * Note's end and one that adds a table: never over the input nor the change's first line, and over
+ * none of its words unless the change fills the page. Beside the text it is never wider than the
+ * room there is, and scrolling or typing doesn't make it jump back and forth between two places.
  */
 import { expect, type Page, test } from "@playwright/test";
 import { openFromAll } from "./all";
@@ -138,11 +138,8 @@ test("a waiting change's card stays clear of its words and the Note's input", as
       }
     };
     // Asked with words selected, a change outside them waits for the User's answer.
-    const propose = async (paragraph: string, text: string) => {
-      await writeOwnAiScenario(scenarioDir, {
-        mode: "propose-existing",
-        changes: [{ paragraph, text }],
-      });
+    const propose = async (...changes: { paragraph: string; text: string }[]) => {
+      await writeOwnAiScenario(scenarioDir, { mode: "propose-existing", changes });
       await editor.evaluate((board) => board.closest(".mind-scroller")?.scrollTo({ top: 0 }));
       await pointAndClick(window, editor.getByText("Paragraph 3.", { exact: false }));
       await window.waitForTimeout(600);
@@ -165,7 +162,7 @@ test("a waiting change's card stays clear of its words and the Note's input", as
 
       for (const change of CASES) {
         const where = `${each.width} ${each.language} ${change.name}`;
-        await propose(change.paragraph, change.text);
+        await propose(change);
         const parts = editor.locator("[data-proposal-id]");
         await expect(parts.first()).toBeAttached();
         await editor.evaluate((board, scroll) => {
@@ -189,66 +186,106 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         await expect(bar).toBeVisible();
         await window.waitForTimeout(500);
 
-        const card = await boxOf(bar);
-        const lines = await changeLines(window);
-        const input = await boxOf(askBox);
         const page = await boxOf(window.locator(".mind-tab-page:visible").first());
         const text = await boxOf(frontMind(window).locator(".mind-editor-frame").first());
-        // The words that show: those the input covers are already out of sight.
-        const shown = lines.filter((line) => line.y < input.y);
-        const overWords = shown.reduce(
-          (sum, line) =>
-            sum + overlap(card, { ...line, height: Math.min(boxBottom(line), input.y) - line.y }),
-          0,
-        );
-        const overInput = overlap(card, input);
-        const wordsReachInput = lines.some((line) => boxBottom(line) > input.y - card.height);
-        const beside = card.x >= boxRight(text);
-        const wordsTop = Math.min(...lines.map((line) => line.y));
-        const wordsBottom = Math.max(...lines.map((line) => boxBottom(line)));
-        console.log(
-          `change-bar ${where}: card ${Math.round(card.x)},${Math.round(card.y)} ${Math.round(card.width)}x${Math.round(card.height)}; words ${Math.round(wordsTop)} to ${Math.round(wordsBottom)}; input from ${Math.round(input.y)}; over words ${Math.round(overWords)}; over input ${Math.round(overInput)}; ${beside ? `beside, room ${Math.round(boxRight(page) - card.x)}` : "in the column"}`,
-        );
-        expect
-          .soft(
-            boxBottom(card) > page.y && card.y < boxBottom(page),
-            `${where}: card on the page with its change`,
-          )
-          .toBe(true);
-        await window.screenshot({
-          path: test.info().outputPath(`4111-${each.language}-${each.width}-${change.name}.png`),
-        });
-        expect.soft(overWords, `${where}: over its change's words`).toBe(0);
-        if (!wordsReachInput) {
-          expect.soft(overInput, `${where}: over the Note's input`).toBe(0);
-        }
-        if (beside) {
+        const beside = (await boxOf(bar)).x >= boxRight(text);
+        // A change that fills the page in the column leaves no clear place: its card docks above
+        // the input over the change's last lines that show, its first line and the input clear.
+        const fills = change.name === "taller" && !beside;
+        const measure = async (inputSize: string) => {
+          const card = await boxOf(bar);
+          const lines = await changeLines(window);
+          const inputBox = await boxOf(askBox);
+          // The words that show: those the input covers are already out of sight.
+          const shown = lines
+            .filter((line) => line.y < inputBox.y)
+            .map((line) => ({ ...line, height: Math.min(boxBottom(line), inputBox.y) - line.y }));
+          const first = [...shown].sort((a, b) => a.y - b.y)[0];
+          const overWords = shown.reduce((sum, line) => sum + overlap(card, line), 0);
+          const overInput = overlap(card, inputBox);
+          const at = `${where}, input ${inputSize}`;
+          console.log(
+            `change-bar ${at}: card ${Math.round(card.x)},${Math.round(card.y)} ${Math.round(card.width)}x${Math.round(card.height)}; words ${Math.round(first?.y ?? 0)} to ${Math.round(Math.max(...lines.map((line) => boxBottom(line))))}; input from ${Math.round(inputBox.y)}; over words ${Math.round(overWords)}; over input ${Math.round(overInput)}; ${beside ? `beside, room ${Math.round(boxRight(page) - card.x)}` : "in the column"}`,
+          );
+          await window.screenshot({
+            path: test
+              .info()
+              .outputPath(
+                `4111-${each.language}-${each.width}-${change.name}${inputSize === "at its tallest" ? "" : "-input-one-line"}.png`,
+              ),
+          });
           expect
-            .soft(boxRight(card), `${where}: wider than the room beside the text`)
-            .toBeLessThanOrEqual(boxRight(page) + 1);
-        } else {
-          expect
-            .soft(card.width, `${where}: wider than the text column`)
-            .toBeLessThanOrEqual(text.width + 1);
+            .soft(boxBottom(card) > page.y && card.y < boxBottom(page), `${at}: card on the page`)
+            .toBe(true);
+          expect.soft(overInput, `${at}: over the Note's input`).toBe(0);
+          if (first) expect.soft(overlap(card, first), `${at}: over its first line`).toBe(0);
+          if (!fills) expect.soft(overWords, `${at}: over its change's words`).toBe(0);
+          if (beside) {
+            expect
+              .soft(boxRight(card), `${at}: wider than the room beside the text`)
+              .toBeLessThanOrEqual(boxRight(page) + 1);
+          } else {
+            expect
+              .soft(card.width, `${at}: wider than the text column`)
+              .toBeLessThanOrEqual(text.width + 1);
+          }
+        };
+        await measure("at its tallest");
+        if (fills) {
+          await pointAndClick(window, input);
+          await input.fill("Line 1");
+          await window.waitForTimeout(400);
+          await measure("at one line");
+          await growInput();
+          await window.waitForTimeout(400);
         }
 
-        // Scrolling a little each way, the card follows its change: no back and forth.
+        // Scrolling a little each way: no back and forth, and inside a change that fills the
+        // page the card doesn't move.
         const sides: string[] = [];
+        const tops = new Set<number>();
         for (const delta of [40, 40, 40, 40, -40, -40, -40, -40]) {
           await window.mouse.move(page.x + page.width / 2, page.y + page.height / 3);
           await window.mouse.wheel(0, delta);
           await window.waitForTimeout(150);
-          if (await bar.isVisible()) sides.push(await placeOf(window));
+          if (!(await bar.isVisible())) continue;
+          sides.push(await placeOf(window));
+          tops.add(Math.round((await boxOf(bar)).y));
         }
-        console.log(`change-bar ${where}: while scrolling ${sides.join(" ")}`);
+        console.log(
+          `change-bar ${where}: while scrolling ${sides.join(" ")}, at ${[...tops].join(" ")}`,
+        );
         expect.soft(backAndForth(sides), `${where}: back and forth while scrolling`).toEqual([]);
+        if (fills) expect.soft([...tops], `${where}: moved while scrolling inside`).toHaveLength(1);
+
+        if (fills) {
+          // Its last line in view with room under it, the card goes under that line.
+          await editor.evaluate((board) => {
+            const scroller = board.closest<HTMLElement>(".mind-scroller");
+            const rects = [...board.querySelectorAll("[data-proposal-id]")].flatMap((part) => [
+              ...part.getClientRects(),
+            ]);
+            if (!scroller || rects.length === 0) return;
+            const last = Math.max(...rects.map((rect) => rect.bottom));
+            const view = scroller.getBoundingClientRect();
+            scroller.scrollTop += last - (view.top + view.height * 0.3);
+          });
+          await window.waitForTimeout(400);
+          const last = Math.max(...(await changeLines(window)).map((line) => boxBottom(line)));
+          const card = await boxOf(bar);
+          console.log(
+            `change-bar ${where}, last line in view: ${await placeOf(window)} at ${Math.round(card.y)}, last line ends ${Math.round(last)}`,
+          );
+          expect.soft(await placeOf(window), `${where}: under its last line`).toBe("under");
+          expect.soft(card.y, `${where}: under its last line`).toBeGreaterThanOrEqual(last - 1);
+        }
 
         await pointAndClick(window, window.getByTestId("change-reject").first());
         await expect(parts).toHaveCount(0);
       }
 
       // Typing in the Note below a waiting change doesn't move its card from its change.
-      await propose("¶6", "Tide tables now come out every week.");
+      await propose({ paragraph: "¶6", text: "Tide tables now come out every week." });
       const bar = window.getByTestId("change-bar");
       /** The change scrolled to the middle of the page, and its card shown. */
       const showCard = async () => {
@@ -315,6 +352,51 @@ test("a waiting change's card stays clear of its words and the Note's input", as
       await showCard();
       await pointAndClick(window, window.getByTestId("change-reject").first());
       await expect(editor.locator("[data-proposal-id]")).toHaveCount(0);
+    }
+
+    // Two changes waiting at the smallest window: the card of the one that fills the page docks
+    // clear of the bulk bar, whose every control still takes a click.
+    await setWindowSize(app, window, 900, 560);
+    await setLanguage(window, "en");
+    await propose(
+      { paragraph: "¶10", text: LONG },
+      { paragraph: "¶20+", text: "The pilots meet on Fridays." },
+    );
+    await editor.evaluate((board) => {
+      const scroller = board.closest<HTMLElement>(".mind-scroller");
+      const first = [...board.querySelectorAll("[data-proposal-id]")].find(
+        (part) => part.getClientRects().length > 0,
+      );
+      if (!scroller || !first) return;
+      scroller.scrollTop +=
+        first.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 24;
+    });
+    await window.waitForTimeout(400);
+    const firstLine = (await changeLines(window)).sort((a, b) => a.y - b.y)[0];
+    if (firstLine) await window.mouse.click(firstLine.x + 4, firstLine.y + firstLine.height / 2);
+    const bar = window.getByTestId("change-bar");
+    await expect(bar).toBeVisible();
+    const foot = window.getByTestId("changes-foot-bar");
+    await expect(foot).toBeVisible();
+    await window.waitForTimeout(400);
+    const unreachable = await foot.evaluate((footBar) =>
+      [...footBar.querySelectorAll("button")]
+        .filter((button) => button.getBoundingClientRect().width > 0)
+        .filter((button) => {
+          const at = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
+          return !button.contains(hit);
+        })
+        .map((button) => button.textContent?.trim() ?? ""),
+    );
+    const card = await boxOf(bar);
+    console.log(
+      `change-bar 900x560 two changes: card ${Math.round(card.x)},${Math.round(card.y)} ${Math.round(card.width)}x${Math.round(card.height)}; bulk bar from ${Math.round((await boxOf(foot)).y)}; out of reach: ${unreachable.join(", ") || "none"}`,
+    );
+    await window.screenshot({ path: test.info().outputPath("4111-en-900x560-two-changes.png") });
+    expect.soft(unreachable, "900 x 560: bulk controls under the card").toEqual([]);
+    if (firstLine) {
+      expect.soft(overlap(card, firstLine), "900 x 560: over its first line").toBe(0);
     }
   } finally {
     await app.close();
