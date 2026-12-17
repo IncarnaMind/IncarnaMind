@@ -111,6 +111,7 @@ import { matchingTerms } from "../answers/citing";
 import { estimateTokens, tokenParts, tokensOfParts } from "../answers/context";
 import { saidBetween, withCueMarks } from "../answers/cueMarks";
 import { repeatedLength, withoutOverlap } from "../answers/documentText";
+import { withSheetRowMarks } from "../answers/sheetRows";
 import {
   type AgentActivity,
   type AgentCitationShown,
@@ -298,7 +299,12 @@ import {
   sentenceSpansOf,
   sentenceTag,
 } from "./passageCites";
-import { createPassageWindowFormatter, excerpt, PASSAGE_CHARS } from "./passageWindowFormat";
+import {
+  createPassageWindowFormatter,
+  excerpt,
+  PASSAGE_CHARS,
+  type PassageReading,
+} from "./passageWindowFormat";
 import {
   type DocumentHits,
   documentHits,
@@ -4102,16 +4108,27 @@ export function createAgentAccess(
   const passageReading = (
     passage: WindowedPassage,
     window = { start: 0, end: passage.text.length },
-  ) => {
-    if (passage.documentKind !== "transcript")
-      return {
-        location: label(
-          deps.citing.locate(passage),
-          passage.pageFrom,
-          passage.pageTo,
-          passage.documentId,
-        ),
-      };
+  ): PassageReading => {
+    if (passage.documentKind !== "transcript") {
+      const location = label(
+        deps.citing.locate(passage),
+        passage.pageFrom,
+        passage.pageTo,
+        passage.documentId,
+      );
+      const { pageFrom, pageTo } = passage;
+      if (passage.documentKind !== "xlsx" || pageFrom === null || pageTo === null)
+        return { location };
+      // A sheet's rows set aside or out of view are marked as an agent reads them (#3963).
+      const sheetRows = (shown: string, start: number) =>
+        withSheetRowMarks(
+          shown,
+          passage.text,
+          deps.pageTexts(passage.documentId, passage.contentHash, pageFrom, pageTo),
+          start,
+        );
+      return { location, sheetRows };
+    }
     if (passage.pageFrom === null || passage.pageTo === null) return { location: null };
     const units = deps.pageTexts(
       passage.documentId,
@@ -4265,6 +4282,7 @@ export function createAgentAccess(
         timedShown = formatCitedTimedText(timedShown, indexed);
       }
     }
+    if (reading.sheetRows) textShown = reading.sheetRows(textShown, window.start);
     return {
       passageId: passage.passageId,
       location: reading.location,

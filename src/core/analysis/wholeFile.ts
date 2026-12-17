@@ -43,6 +43,8 @@ export interface WholeTableFile {
   sheetsNotRead: string[];
   /** Rows cut at `WHOLE_TABLE_LIMITS`, by sheet name (empty string for CSV). */
   rowsCut: { sheet: string; from: number }[];
+  /** Sheets whose part is missing or broken in the file (#3963). */
+  damagedSheets?: string[];
   /** True when any rows or sheets were left out at `WHOLE_TABLE_LIMITS`. */
   truncated: boolean;
   /** Approximate cell count for bounded cache eviction. */
@@ -142,6 +144,9 @@ export function workbookToWholeTable(workbook: Workbook, named: boolean): WholeT
     hiddenSheets: [...workbook.hiddenSheets],
     sheetsNotRead,
     rowsCut,
+    ...((workbook.damagedSheets?.length ?? 0) > 0 && {
+      damagedSheets: [...(workbook.damagedSheets ?? [])],
+    }),
     truncated,
     cellCount,
   };

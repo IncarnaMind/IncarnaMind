@@ -486,11 +486,15 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         ...file.sheetsNotRead.map((name) => ({ name })),
       ];
       const remainingUnread: UnreadParts | null =
-        file.hiddenSheets.length > 0 || file.rowsCut.length > 0 || file.sheetsNotRead.length > 0
+        file.hiddenSheets.length > 0 ||
+        file.rowsCut.length > 0 ||
+        file.sheetsNotRead.length > 0 ||
+        file.damagedSheets !== undefined
           ? {
               hiddenSheets: file.hiddenSheets,
               rowsCut: file.rowsCut,
               sheetsNotRead: file.sheetsNotRead,
+              ...(file.damagedSheets && { damagedSheets: file.damagedSheets }),
             }
           : null;
       return {
@@ -536,9 +540,12 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         parts && parts.hiddenSheets.length > 0
           ? `; hidden sheets: ${sheetListText(parts.hiddenSheets)}`
           : "";
+      const damagedSuffix = parts?.damagedSheets
+        ? `; sheets that couldn't be read whole, the file may be damaged: ${sheetListText(parts.damagedSheets)}`
+        : "";
       return {
         ok: false,
-        problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(visibleIndexed)}${unreadSuffix}${hiddenSuffix}`,
+        problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(visibleIndexed)}${unreadSuffix}${hiddenSuffix}${damagedSuffix}`,
       };
     }
 
@@ -556,7 +563,10 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
     const visibleSheets = indexedSheetList(units, sheets, parts);
     const remainingParts =
       parts &&
-      (parts.hiddenSheets.length > 0 || parts.sheetsNotRead.length > 0 || parts.rowsCut.length > 0)
+      (parts.hiddenSheets.length > 0 ||
+        parts.sheetsNotRead.length > 0 ||
+        parts.rowsCut.length > 0 ||
+        parts.damagedSheets !== undefined)
         ? parts
         : null;
     return {

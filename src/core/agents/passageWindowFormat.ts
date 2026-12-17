@@ -42,11 +42,16 @@ export function excerpt(text: string, quote: string | null): string {
   return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
 }
 
+/** A Passage as an agent reads it: its place, a Transcript's text with times, a sheet's rows marked. */
+export interface PassageReading {
+  location: string | null;
+  timedText?: string;
+  /** Marks the rows of `shown`, the part of a sheet's Passage from `start` on (#3963). */
+  sheetRows?: (shown: string, start: number) => string;
+}
+
 export interface PassageWindowFormatterDeps {
-  passageReading(
-    passage: WindowedPassage,
-    window: { start: number; end: number },
-  ): { location: string | null; timedText?: string };
+  passageReading(passage: WindowedPassage, window: { start: number; end: number }): PassageReading;
   notCited(passageId: string): boolean;
   indexPassage(
     pairingId: string,
@@ -97,6 +102,7 @@ export function formatAgentPassageWindow(
       timedShown = formatCitedTimedText(timedShown, indexed);
     }
   }
+  if (reading.sheetRows) textShown = reading.sheetRows(textShown, window.start);
   return {
     passageId: passage.passageId,
     documentId: passage.documentId,

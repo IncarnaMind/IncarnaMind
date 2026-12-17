@@ -64,9 +64,20 @@ export function notReadLineOfParts(
   unknown = false,
   options?: { atWholeLimit?: boolean; includeHidden?: boolean },
 ): string | null {
-  const sheets = sheetsNotReadLine(parts, unknown, options);
-  const others = parts ? otherPartsLine(parts) : null;
-  return sheets && others ? `${sheets} ${others}` : (sheets ?? others);
+  const said = [
+    sheetsNotReadLine(parts, unknown, options),
+    damagedLine(parts?.damagedSheets ?? []),
+    parts ? otherPartsLine(parts) : null,
+  ].filter((each): each is string => each !== null);
+  return said.length > 0 ? said.join(" ") : null;
+}
+
+/** The sheets whose part is missing or broken (#3963): read up to the damage, or not at all. */
+function damagedLine(sheets: readonly string[]): string | null {
+  if (sheets.length === 0) return null;
+  const which =
+    sheets.length === 1 ? `The sheet "${shortName(sheets[0] ?? "")}"` : `${sheets.length} sheets`;
+  return `${which} couldn't be read whole: the file may be damaged.`;
 }
 
 /** What else of a file wasn't read (#4032): its characters that may be wrong, and the files in it. */

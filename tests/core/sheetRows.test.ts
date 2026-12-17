@@ -794,6 +794,7 @@ test("rows an AutoFilter hides are read as ordinary rows, and a row hidden outsi
     ],
   });
   expect(linesOf(await shownToModel("en", file, "Taxi Lunch Hotel"))).toEqual([
+    "[rows out of view in the file but current: row 3 filtered out]",
     "Item\tAmount",
     "Taxi\t18.4",
     "Lunch\t12.5",
@@ -890,7 +891,13 @@ describe("filters, as Excel and LibreOffice keep them", () => {
   const rows = `<row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Amount</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Taxi</t></is></c><c r="B2"><v>18.4</v></c></row><row r="3" hidden="1"><c r="A3" t="inlineStr"><is><t>Lunch</t></is></c><c r="B3"><v>12.5</v></c></row><row r="4" hidden="1"><c r="A4" t="inlineStr"><is><t>Hotel</t></is></c><c r="B4"><v>140</v></c></row>`;
   const criterion = `<filterColumn colId="0"><filters><filter val="Taxi"/></filters></filterColumn>`;
   const shown = async (file: Buffer) => linesOf(await shownToModel("en", file, "Taxi Lunch Hotel"));
-  const expected = ["Item\tAmount", "Taxi\t18.4", "Lunch\t12.5", "[row 4, hidden] Hotel\t140"];
+  const expected = [
+    "[rows out of view in the file but current: row 3 filtered out]",
+    "Item\tAmount",
+    "Taxi\t18.4",
+    "Lunch\t12.5",
+    "[row 4, hidden] Hotel\t140",
+  ];
 
   test("a custom view's filter after the sheet's own doesn't replace it", async () => {
     const file = xlsxPackage({
