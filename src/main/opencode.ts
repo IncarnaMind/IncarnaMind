@@ -565,22 +565,31 @@ export async function verifyOpenCodeSealedPermissions(
   signal?: AbortSignal,
   isolatedEnv: Readonly<Record<string, string>> = OPENCODE_CHECK_DISABLED_ENV,
 ): Promise<"ok" | "isolation" | "unsupported"> {
-  const result = await short(path, ["debug", "agents", "--standalone"], {
-    cwd,
-    env: {
-      ...isolatedEnv,
-      OPENCODE_CONFIG_CONTENT: configContent,
-    },
-    ...(signal && { signal }),
-  });
-  if (signal?.aborted || result.kind !== "exited" || result.code !== 0) return "unsupported";
-  const agents = parseOpenCodeAgents(result.stdout);
-  if (!agents) return "unsupported";
-  const checkAgent = agents.find(
-    (each) => each.id === OPENCODE_CHECK_AGENT && (each.mode === "primary" || each.mode === "all"),
-  );
-  if (!checkAgent) return "isolation";
-  return isOpenCodeSealedPermissions(checkAgent.permissions, runServer, tools) ? "ok" : "isolation";
+  let failed: "unsupported" | "isolation" = "unsupported";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await short(path, ["debug", "agents", "--standalone"], {
+      cwd,
+      env: { ...isolatedEnv, OPENCODE_CONFIG_CONTENT: configContent },
+      ...(signal && { signal }),
+    });
+    if (signal?.aborted) return "unsupported";
+    const agents =
+      result.kind === "exited" && result.code === 0 ? parseOpenCodeAgents(result.stdout) : null;
+    if (!agents) {
+      failed = "unsupported";
+      continue;
+    }
+    const checkAgent = agents.find((each) => each.id === OPENCODE_CHECK_AGENT);
+    if (!checkAgent) {
+      failed = "isolation";
+      continue;
+    }
+    if (checkAgent.mode !== "primary" && checkAgent.mode !== "all") return "isolation";
+    return isOpenCodeSealedPermissions(checkAgent.permissions, runServer, tools)
+      ? "ok"
+      : "isolation";
+  }
+  return failed;
 }
 
 /** Resolves `command` on the login shell's PATH first, falling back to `~/.opencode/bin/opencode`. */

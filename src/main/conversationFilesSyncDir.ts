@@ -154,6 +154,8 @@ export async function finalizeSyncManifest(params: {
   readonly renderIndex: string | ((sizes: ReadonlyMap<string, number>) => string);
   readonly dirty: boolean;
   readonly bindings?: Readonly<Record<string, ConversationFilePathBinding>>;
+  /** Files whose copy before stayed: listed nowhere and bound as before, until written (#4392). */
+  readonly kept?: ReadonlySet<string>;
   readonly abortIfStale: () => Promise<boolean>;
   readonly maybeYield: () => Promise<void>;
 }): Promise<
@@ -167,9 +169,12 @@ export async function finalizeSyncManifest(params: {
   const sizes = new Map<string, number>();
   let totalBytes = 0;
   for (const [rel, entry] of Object.entries(params.nextFiles)) {
-    sizes.set(rel, entry.size);
+    if (!params.kept?.has(rel)) sizes.set(rel, entry.size);
     totalBytes += entry.size;
   }
+  const bindings = params.kept?.size
+    ? keptBound(params.bindings, params.prevManifest?.bindings, params.kept)
+    : params.bindings;
   const indexText =
     typeof params.renderIndex === "function" ? params.renderIndex(sizes) : params.renderIndex;
   const indexKey = sha256(indexText);
@@ -186,7 +191,7 @@ export async function finalizeSyncManifest(params: {
   await params.maybeYield();
 
   const prevSerialized = resolveSerializedBindings(params.prevManifest, undefined);
-  const nextSerialized = resolveSerializedBindings(params.prevManifest, params.bindings);
+  const nextSerialized = resolveSerializedBindings(params.prevManifest, bindings);
   if (JSON.stringify(nextSerialized ?? null) !== JSON.stringify(prevSerialized ?? null)) {
     dirty = true;
   }
@@ -200,7 +205,7 @@ export async function finalizeSyncManifest(params: {
           conversationKey: params.conversationKey,
           ...(nextIndex && { index: nextIndex }),
           files: params.nextFiles,
-          ...(params.bindings !== undefined && { bindings: { ...params.bindings } }),
+          ...(bindings !== undefined && { bindings: { ...bindings } }),
         },
         params.prevManifest,
       )
@@ -259,4 +264,19 @@ export async function removeStaleWrite(write: StaleWrite): Promise<boolean> {
     await state.set(conversationKey, existing);
   }
   return true;
+}
+
+/** `bindings`, with each file in `kept` bound as it was before, or not at all. */
+function keptBound(
+  bindings: Readonly<Record<string, ConversationFilePathBinding>> | undefined,
+  before: Readonly<Record<string, ConversationFilePathBinding>> | undefined,
+  kept: ReadonlySet<string>,
+): Record<string, ConversationFilePathBinding> | undefined {
+  if (!bindings) return undefined;
+  const out: Record<string, ConversationFilePathBinding> = {};
+  for (const [rel, binding] of Object.entries(bindings)) {
+    const was = kept.has(rel) ? before?.[rel] : binding;
+    if (was) out[rel] = was;
+  }
+  return out;
 }

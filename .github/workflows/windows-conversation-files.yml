@@ -21,6 +21,9 @@ on:
       - tests/core/conversationFilesScale.test.ts
       - tests/core/conversationFilesTypedScale.test.ts
       - tests/helpers/conversationFilesScale.ts
+      - src/core/documents/unitsInPages.ts
+      - tests/core/documentTextInPagesScale.test.ts
+      - tests/helpers/documentText.ts
   workflow_dispatch:
     inputs:
       sequences:
@@ -112,6 +115,12 @@ jobs:
         run: npx --no-install vitest run tests/core/conversationFilesScale.test.ts --silent=false
       - name: Run the typed-request scale test
         run: npx --no-install vitest run tests/core/conversationFilesTypedScale.test.ts --silent=false
+      - name: Read a large Document's text in parts
+        shell: bash
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: npx --no-install vitest run tests/core/documentTextInPagesScale.test.ts --silent=false
       # A second conversation took 6.1 s with a 111 ms block on macOS once, against 1.2 s and 2.9 s
       # elsewhere: run the 2,000-Document case twice more there before reading it as real (#4392).
       - name: Run the 2,000-Document case again
