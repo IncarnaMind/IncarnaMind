@@ -38,6 +38,9 @@ interface Frame {
   at: number;
   duration: number;
   blocking: number;
+  /** From the frame's start: when rendering began, and when style and layout began. */
+  render: number;
+  layout: number;
   phase: string;
   scripts: { invoker: string; fn: string; src: string; ms: number }[];
 }
@@ -91,7 +94,12 @@ async function record(window: Page): Promise<void> {
       sourceURL?: string;
       duration: number;
     };
-    type LongFrame = PerformanceEntry & { blockingDuration: number; scripts: Script[] };
+    type LongFrame = PerformanceEntry & {
+      blockingDuration: number;
+      renderStart: number;
+      styleAndLayoutStart: number;
+      scripts: Script[];
+    };
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries() as LongFrame[]) {
         if (entry.duration <= 50) continue;
@@ -99,6 +107,8 @@ async function record(window: Page): Promise<void> {
           at: entry.startTime,
           duration: entry.duration,
           blocking: entry.blockingDuration,
+          render: entry.renderStart > 0 ? entry.renderStart - entry.startTime : -1,
+          layout: entry.styleAndLayoutStart > 0 ? entry.styleAndLayoutStart - entry.startTime : -1,
           phase: state.phase,
           scripts: entry.scripts.map((script) => ({
             invoker: script.invoker ?? "",
@@ -601,7 +611,7 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
     }
     for (const frame of report.longFrames.slice(0, 25)) {
       console.log(
-        `long ${frame.duration.toFixed(0)} ms (blocking ${frame.blocking.toFixed(0)}) in ${frame.phase}: ${frame.scripts.map((s) => `${s.fn || s.invoker}@${s.src} ${s.ms}`).join(", ")}`,
+        `long ${frame.duration.toFixed(0)} ms (blocking ${frame.blocking.toFixed(0)}, render at ${frame.render.toFixed(0)}, style and layout at ${frame.layout.toFixed(0)}) in ${frame.phase}: ${frame.scripts.map((s) => `${s.fn || s.invoker}@${s.src} ${s.ms}`).join(", ")}`,
       );
     }
   } finally {
