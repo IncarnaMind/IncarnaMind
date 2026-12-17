@@ -10,6 +10,7 @@ import { InvalidNoteWrite } from "./noteWriteRefusal";
 import { resolveVersionedChanges, type ValidNoteVersion } from "./noteWriteVersion";
 import type { NamedChange } from "./proposals";
 import { AgentRefusedError } from "./refusals";
+import type { DraftTargetResolver } from "./streamedDraftTypes";
 
 const NOOP_SAY: Say = () => "";
 
@@ -59,9 +60,43 @@ export function replayDrawnParts(
   return { ok: true, lastAnchor: cursor };
 }
 
-/** Resolves streamed draft anchors through the same version and placement rules as landed writes. */
+const sameAnchor = (a: NoteDraftAnchor, b: NoteDraftAnchor): boolean =>
+  a.kind === b.kind && ("blockId" in a ? "blockId" in b && a.blockId === b.blockId : true);
+
+/**
+ * A streamed draft checked again on `next` after its Note changed: the resolver and last anchor to
+ * keep, or null when it could no longer land where its parts are drawn (#4392). A draft drawn
+ * without a version was drawn only because the Note was empty.
+ */
+export function redrawnOn(
+  draft: {
+    version?: string;
+    parts: ReadonlyMap<
+      number,
+      { index: number; paragraph: string; remove: boolean; anchor: NoteDraftAnchor }
+    >;
+    lastAnchor: NoteDraftAnchor | null;
+  },
+  next: DraftTargetResolver | null,
+): { resolver: DraftTargetResolver; lastAnchor: NoteDraftAnchor | null } | null {
+  if (!next) return null;
+  if (draft.parts.size === 0) return { resolver: next, lastAnchor: draft.lastAnchor };
+  if (draft.version === undefined && !next.emptyNote) return null;
+  let cursor: NoteDraftAnchor | null = null;
+  for (const part of [...draft.parts.values()].sort((a, b) => a.index - b.index)) {
+    cursor = next.resolveAnchor(part.paragraph, cursor, part.remove);
+    if (!cursor || !sameAnchor(cursor, part.anchor)) return null;
+  }
+  return { resolver: next, lastAnchor: cursor };
+}
+
+/**
+ * Resolves streamed draft anchors through the same version and placement rules as landed writes.
+ * `emptyNote`: the Note holds no text yet, as a first write sees it.
+ */
 export function createDraftAnchorResolver(
   inspected: ValidNoteVersion,
+  emptyNote = false,
 ): (
   paragraph: string,
   previous: NoteDraftAnchor | null,
@@ -88,14 +123,20 @@ export function createDraftAnchorResolver(
       const block = note.paragraphs[placed.at];
       return block ? { kind: "replace", blockId: block.blockId } : null;
     }
-    if (resolvedChange.kind === "add" && resolvedChange.end) return { kind: "end" };
+    // On an empty titled Note an end add lands after the title, above the empty line, which
+    // has no name; drawn at the end it would sit under that line and jump as it lands (#4392).
+    const atEnd = (): NoteDraftAnchor => {
+      const block = placed.after === null ? undefined : note.paragraphs[placed.after];
+      return emptyNote && block ? { kind: "after", blockId: block.blockId } : { kind: "end" };
+    };
+    if (resolvedChange.kind === "add" && resolvedChange.end) return atEnd();
     if (resolvedChange.kind === "add" && resolvedChange.n === null) {
       if (previous) {
         return previous.kind === "replace"
           ? { kind: "after", blockId: previous.blockId }
           : previous;
       }
-      return { kind: "end" };
+      return atEnd();
     }
     if (placed.after === null) return { kind: "top" };
     const block = note.paragraphs[placed.after];

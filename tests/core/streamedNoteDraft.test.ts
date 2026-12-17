@@ -3949,7 +3949,10 @@ rl.on("line", (line) => {
         return { kind: "finished", reply: "Done." };
       }
       const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId: targetMindId, named: true } }),
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: targetMindId, named: true },
+        }),
       );
       request.progress?.({
         kind: "draft",
@@ -4010,9 +4013,9 @@ rl.on("line", (line) => {
 
     await writeMind(emptyClient, [note("User started writing first.")]);
     expect(await core.noteDrafts()).toEqual([]);
-    expect(
-      drafts.some((e) => e.kind === "clear" && e.draftId.endsWith(":empty-edit-race")),
-    ).toBe(true);
+    expect(drafts.some((e) => e.kind === "clear" && e.draftId.endsWith(":empty-edit-race"))).toBe(
+      true,
+    );
 
     emptyAfterEdit.open();
     await new Promise((resolve) => setTimeout(resolve, 20));

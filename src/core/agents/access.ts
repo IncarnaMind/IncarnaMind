@@ -11631,7 +11631,7 @@ export function createAgentAccess(
           }
           return askedChangeApplies(frontForNote, placed, note) ? "apply" : "waiting";
         },
-        resolveAnchor: createDraftAnchorResolver(versionState),
+        resolveAnchor: createDraftAnchorResolver(versionState, emptyNote),
       };
     },
 

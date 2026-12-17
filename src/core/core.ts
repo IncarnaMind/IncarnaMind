@@ -8936,6 +8936,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const id = writableMind(mindId).id;
       if (!usageData.isSending()) {
         content.apply(id, update);
+        ownAiConversations.noteChanged(id);
         return;
       }
       const before = content.read(id, (blocks) =>
@@ -8948,6 +8949,7 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const requestId of after) {
         if (!before.has(requestId)) recordFixAskLanded(requestId);
       }
+      ownAiConversations.noteChanged(id);
     },
     unsavedChanges: async () => unsaved.summary(),
     saveChangesAgain: async () => {

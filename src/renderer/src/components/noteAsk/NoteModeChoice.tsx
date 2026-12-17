@@ -25,7 +25,8 @@ const REFUSED = new Set([
  * (#3765, #3731). It starts on the User's own settings for the AI and names the mode they say,
  * whichever it is; a choice holds for this conversation only (following across Notes) and writes
  * nothing into the AI's own settings, and while a request runs the AI takes it from its next step.
- * Nothing until a request has named the AI's mode.
+ * Nothing until a request has named the AI's mode; after a restart, Your setting until one names it
+ * again, as the mode it named before may have changed since (#4392).
  */
 export function NoteModeChoice({
   mindId,
@@ -52,6 +53,7 @@ export function NoteModeChoice({
     client: AgentClientId | null;
     mode: string | null;
     chosen: boolean;
+    yours: boolean;
     refused: string | null;
     offeredModes: readonly NoteMode[];
   }>({
@@ -59,6 +61,7 @@ export function NoteModeChoice({
     client: null,
     mode: null,
     chosen: false,
+    yours: false,
     refused: null,
     offeredModes: NOTE_MODES,
   });
@@ -90,6 +93,7 @@ export function NoteModeChoice({
         client: null,
         mode: null,
         chosen: false,
+        yours: false,
         refused: null,
         offeredModes: NOTE_MODES,
       });
@@ -103,6 +107,7 @@ export function NoteModeChoice({
             client: null,
             mode: null,
             chosen: false,
+            yours: false,
             refused: null,
             offeredModes: NOTE_MODES,
           },
@@ -110,13 +115,14 @@ export function NoteModeChoice({
     let current = true;
     core
       .noteModels(mindId, conversationId, activePairingId)
-      .then(({ pairingId, client, mode, chosen, refused, offeredModes }) => {
+      .then(({ pairingId, client, mode, chosen, yours, refused, offeredModes }) => {
         if (current) {
           setSeen({
             pairingId: pairingId ?? null,
             client: client ?? null,
             mode,
             chosen,
+            yours: yours === true,
             refused,
             offeredModes: offeredModes ?? NOTE_MODES,
           });
@@ -127,7 +133,7 @@ export function NoteModeChoice({
     };
   }, [mindId, conversationId, activePairingId, running, reads]);
   const mode = seen.mode;
-  if (mode === null) return null;
+  if (mode === null && !seen.yours) return null;
   const isClaude =
     seen.pairingId !== null
       ? seen.client === null || seen.client === "claude-code"
@@ -187,12 +193,14 @@ export function NoteModeChoice({
         {...menu.buttonProps}
         type="button"
         data-testid="note-ask-mode-choice"
-        data-mode={mode}
+        data-mode={mode ?? ""}
         title={t("noteAsk.mode.title", { agent })}
         onMouseDown={(event) => event.preventDefault()}
         className="note-ask-model note-ask-model--button"
       >
-        <span className="note-ask-model-name">{nameOf(mode)}</span>
+        <span className="note-ask-model-name">
+          {mode === null ? t("noteAsk.mode.yours") : nameOf(mode)}
+        </span>
         <ChevronRightLineIcon className="flex-none rotate-90" aria-hidden="true" />
       </button>
       <div
@@ -206,10 +214,12 @@ export function NoteModeChoice({
           <>
             <p className={menuTitleClass}>{t("noteAsk.mode.title", { agent })}</p>
             {!seen.chosen &&
-              !(offered as readonly string[]).includes(mode) &&
+              (mode === null || !(offered as readonly string[]).includes(mode)) &&
               row(
                 "note-ask-mode-yours",
-                `${nameOf(mode)} · ${t("noteAsk.mode.yours")}`,
+                mode === null
+                  ? t("noteAsk.mode.yours")
+                  : `${nameOf(mode)} · ${t("noteAsk.mode.yours")}`,
                 t("noteAsk.mode.yours.about", { agent }),
                 true,
                 () => menu.close(),

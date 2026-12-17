@@ -836,7 +836,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
           inputVersion: "v1",
           land: () =>
             new Promise((resolve) => {
-              finishHangingLand = () => resolve({ kind: "refused", message: "timed out" });
+              finishHangingLand = () => resolve(null);
             }),
         });
         controller.onSaid(turn, "First hung text.");
@@ -848,7 +848,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
           paragraph: "¶0+",
           version: "v1",
           inputVersion: "v1",
-          land: async () => ({ kind: "landed", version: "v2", settled: "s2" }),
+          land: async () => ({ version: "v2", settled: "s2" }),
         });
         const arriving = "Arriving words never landed in the Note.";
         controller.onSaid(turn, arriving);

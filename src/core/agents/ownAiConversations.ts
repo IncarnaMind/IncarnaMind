@@ -5914,6 +5914,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (found) options.changed?.();
     },
 
+    /** Clears the streamed drafts on a Note that its latest change leaves unable to land (#4392). */
+    noteChanged(mindId: string): void {
+      try {
+        drafts.noteChanged(mindId);
+      } catch (error) {
+        // The User's edit is in already; a draft not checked against it stays until its writing ends.
+        console.error(`Note ${mindId}: checking its streamed drafts after an edit failed`, error);
+      }
+    },
+
     /** Every active streamed Note draft right now, for a window or Note opened mid-write (#4046). */
     noteDrafts(): NoteDraftSnapshot[] {
       return drafts.snapshots();

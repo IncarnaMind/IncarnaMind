@@ -203,7 +203,8 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
     await first.waitForTurns(1);
     first.core.close();
 
-    // Restart: reading noteModels starts nothing and returns the saved list, last-ran model, and mode.
+    // Restart: reading noteModels starts nothing and returns the saved list and last-ran model; the
+    // saved mode may be out of date, so it says Your setting until a request names one (#4392).
     run.resetCounts();
     const second = await env.open(run.adapter);
     expect(await second.core.noteModels(note.id, convId, claudeId)).toMatchObject({
@@ -211,7 +212,8 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
       models: CLAUDE_MODELS,
       chosenModel: null,
       ran: "claude-sonnet-5-5",
-      mode: "default",
+      mode: null,
+      yours: true,
       chosen: false,
     });
     expect(run.counts()).toEqual({ statusCalls: 0, installedCalls: 0, runCalls: 0 });
@@ -237,11 +239,13 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
       mode: "auto",
       chosen: true,
     });
-    // A blank conversation keeps the program's chosen model but runs the program's own mode.
+    // A blank conversation keeps the program's chosen model but runs the program's own mode, Your
+    // setting until a request names it in this start (#4392).
     expect(await third.core.noteModels(note.id, null, claudeId)).toMatchObject({
       chosenModel: "haiku",
-      mode: "default",
+      mode: null,
       chosen: false,
+      yours: true,
     });
     expect(run.counts()).toEqual({ statusCalls: 0, installedCalls: 0, runCalls: 0 });
 
@@ -260,6 +264,59 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
       mode: "auto",
       chosen: true,
     });
+  });
+
+  // protects=after a restart, before a request names the AI's own mode, a blank Note's picker says Your setting instead of the mode saved before the restart, which may be out of date, and choosing Your setting sends no mode; once a request names the live mode, that one shows (#4392); fails_when=noteModels gives the saved own mode as the mode before any request ran in this start, or choosing Your setting sends a mode
+  it("says Your setting for a blank Note after restart until a request names the AI's own mode", async () => {
+    const env = await createEnv();
+    let liveOwnMode = "acceptEdits";
+    const run = makeRunner();
+    run.setOnRun(async (request) => {
+      if (request.listModels) request.progress?.({ kind: "models", models: CLAUDE_MODELS });
+      request.progress?.({ kind: "mode", mode: request.modes?.start ?? liveOwnMode });
+      request.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const first = await env.open(run.adapter);
+    const note = await first.core.createMind({ title: "Mode after restart" });
+    await first.core.setOwnAiProgram("claude-code", true);
+    const claudeId =
+      (await first.core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id ?? "";
+    await first.core.askInNote({ mindId: note.id, pairingId: claudeId, words: "First" });
+    await first.waitForTurns(1);
+    const live = await first.core.noteModels(note.id, null, claudeId);
+    expect(live).toMatchObject({ mode: "acceptEdits", chosen: false });
+    expect(live.yours).toBeUndefined();
+    first.core.close();
+
+    // The User changes the program's own mode outside IncarnaMind while it is closed.
+    liveOwnMode = "default";
+    run.resetCounts();
+    const second = await env.open(run.adapter);
+    expect(await second.core.noteModels(note.id, null, claudeId)).toMatchObject({
+      mode: null,
+      chosen: false,
+      yours: true,
+    });
+
+    await second.core.chooseNoteMode(note.id, null, null, claudeId);
+    expect(await second.core.noteModels(note.id, null, claudeId)).toMatchObject({
+      mode: null,
+      chosen: false,
+      yours: true,
+    });
+    const started = await second.core.askInNote({
+      mindId: note.id,
+      pairingId: claudeId,
+      words: "After restart",
+    });
+    expect(started.kind).toBe("started");
+    await second.waitForTurns(1);
+    expect(run.runs[0]?.mode).toBeUndefined();
+    const named = await second.core.noteModels(note.id, null, claudeId);
+    expect(named).toMatchObject({ mode: "default", chosen: false });
+    expect(named.yours).toBeUndefined();
   });
 
   // protects=a saved model the program no longer offers at the next run is dropped and the program's default runs instead, updating the box and saved state (#4442); fails_when=the run fails on the retired model or keeps showing the retired choice
@@ -411,7 +468,8 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
       models: CLAUDE_MODELS,
       chosenModel: "haiku",
       ran: "claude-sonnet-5-5",
-      mode: "default",
+      mode: null,
+      yours: true,
     });
     expect(await second.core.noteModels(sharedNote.id, null, codexId)).toMatchObject({
       pairingId: codexId,
@@ -601,8 +659,9 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
       chosen: true,
     });
     expect(await second.core.noteModels(noteZ.id, null, claudeId)).toMatchObject({
-      mode: "acceptEdits",
+      mode: null,
       chosen: false,
+      yours: true,
     });
 
     await second.core.askInNote({
@@ -773,8 +832,9 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
     // After restart: Note B stayed on the program's own mode, while Note A kept its chosen "auto".
     const second = await env.open(run.adapter);
     expect(await second.core.noteModels(noteB.id, convB, claudeId)).toMatchObject({
-      mode: "default",
+      mode: null,
       chosen: false,
+      yours: true,
     });
     expect(await second.core.noteModels(noteA.id, convA, claudeId)).toMatchObject({
       mode: "auto",
