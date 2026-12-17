@@ -643,8 +643,14 @@ describe("one Check renderer follow-ups (#4188)", () => {
     await show(4, 7);
     expect(pdfMocks.release.has(7)).toBe(true);
     expect(scroller.scrollTop).toBe(6384);
+    expect(container.querySelector('[data-page-number="9"]')?.getAttribute("data-drawn")).toBe(
+      "true",
+    );
     await show(5, 11);
     expect(pdfMocks.release.has(11)).toBe(true);
+    expect(container.querySelector('[data-page-number="9"]')?.getAttribute("data-drawn")).toBe(
+      "true",
+    );
     await act(async () => pdfMocks.release.get(7)?.());
     await settled();
     expect(scroller.scrollTop).toBe(6384);
@@ -662,12 +668,24 @@ describe("one Check renderer follow-ups (#4188)", () => {
     await settled();
     expect(scroller.scrollTop).toBe(7000);
 
+    pdfMocks.held.add(10);
+    await show(7, 10, "Spring tides happen");
+    expect(pdfMocks.release.has(10)).toBe(true);
+    await act(() => {
+      scroller.scrollTop = 6900;
+      scroller.dispatchEvent(new window.Event("scroll", { bubbles: true }));
+    });
+    await act(async () => pdfMocks.release.get(10)?.());
+    await settled();
+    expect(scroller.scrollTop).toBe(6900);
+
     // A page past the end lands at the last page.
-    await show(7, 99);
+    await show(8, 99, "Spring tides happen");
     expect(scroller.scrollTop).toBe(8784);
+    expect(container.querySelector("[data-quote-highlight]")).toBeNull();
 
     // A scanned page's quote is found while paint waits, then centered once drawn.
-    await show(8, 8, "Spring tides happen");
+    await show(9, 8, "Spring tides happen");
     expect(pdfMocks.release.has(8)).toBe(true);
     expect(scroller.scrollTop).toBe(8784);
     await act(async () => pdfMocks.release.get(8)?.());
@@ -680,7 +698,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
     pdfMocks.held.add(4);
     pdfMocks.held.add(5);
     const beforeRange = scroller.scrollTop;
-    await show(9, 4, "Spring tides happen", 5);
+    await show(10, 4, "Spring tides happen", 5);
     expect(pdfMocks.release.has(4)).toBe(true);
     expect(pdfMocks.release.has(5)).toBe(true);
     await act(async () => pdfMocks.release.get(4)?.());
