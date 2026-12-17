@@ -4,6 +4,7 @@ import { core } from "../core";
 import { useGap, useT } from "../i18n";
 import { useAppStore } from "../store";
 import { CloseLineIcon } from "./icons";
+import { Switch } from "./Switch";
 import { buttonStyle } from "./ui";
 
 export const USAGE_DATA_DETAILS_URL =
@@ -77,16 +78,13 @@ export function UsageDataCard() {
         {t(tester ? "usageData.card.tester.body" : "usageData.card.body")}
       </p>
       {tester ? (
+        // biome-ignore lint/a11y/noLabelWithoutControl: Switch renders the input inside this label.
         <label className="flex items-center justify-between gap-2 text-ui leading-5 text-ink">
           {t("usageData.card.tester.switch")}
-          <input
-            type="checkbox"
-            role="switch"
-            data-testid="usage-data-switch"
-            className="switch"
+          <Switch
+            testId="usage-data-switch"
             checked={usageData.enabled}
-            aria-checked={usageData.enabled}
-            onChange={(event) => void setSwitch(event.target.checked)}
+            onChange={(checked) => void setSwitch(checked)}
           />
         </label>
       ) : (

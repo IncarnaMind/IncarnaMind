@@ -173,7 +173,7 @@ export const pictureCommands: readonly Command[] = [
         if (pos === null) return;
         editor.commands.setNodeSelection(pos);
       }
-      requestAnimationFrame(() => openSelectedPictureSize(editor));
+      openSelectedPictureSize(editor);
     },
   },
   {

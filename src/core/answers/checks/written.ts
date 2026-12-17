@@ -30,6 +30,7 @@
  * flow isn't asked about here: each sentence lands not checked, waiting for the User to allow the
  * more (#2525).
  */
+
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { citationBackstep } from "../../../shared/citationStop";
@@ -83,6 +84,7 @@ import type { RepliesOut } from "../../runs/replies";
 import { slots } from "../../runs/stop";
 import { inStep } from "../../timing/flows";
 import { marksOfRun, type NodeJSON, syncContent, topLevelBlocks } from "../blocks";
+import { checkingMark } from "./checkingMark";
 import type { CheckedCitation, ClaimCheckRequest } from "./claimCheck";
 import { type FirstLook, type FirstLookResult, quickLook } from "./fastPaths";
 import { claimsAmong } from "./findClaims";
@@ -999,31 +1001,18 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
       blocks: [...done.blocks],
       ...(done.blocked && { blocked: { ...done.blocked } }),
     });
-    const markOf = (
-      sentence: Sentence,
-      by: PreparedChatModel = prepared,
-    ): ClaimCheckAttributes => ({
-      id: markIds.get(sentence) ?? randomUUID(),
-      request,
-      action: "check-against-documents",
-      state: "checking",
-      reason: null,
-      detail: null,
-      providerId: by.provider.id,
-      modelId: by.modelId,
-      text: reads.get(sentence)?.claim ?? sentence.text,
-      evidence: null,
-      says: null,
-      unsupported: null,
-      calculation: null,
-      citedCaseUnchecked: false,
-      citedCaseFound: false,
-      scope: scope.marked,
-      versions: [],
-      excluded: [],
-      checkedAt: startedAt,
-      ...judged.get(sentence),
-    });
+    const markOf = (sentence: Sentence, by: PreparedChatModel = prepared): ClaimCheckAttributes =>
+      checkingMark({
+        id: markIds.get(sentence) ?? randomUUID(),
+        request,
+        action: "check-against-documents",
+        providerId: by.provider.id,
+        modelId: by.modelId,
+        text: reads.get(sentence)?.claim ?? sentence.text,
+        scope: scope.marked,
+        checkedAt: startedAt,
+        ...judged.get(sentence),
+      });
     const begun = (sentence: Sentence, by: PreparedChatModel): ClaimCheckAttributes =>
       markOf(sentence, by);
     // A Note a newer version wrote refuses every edit, so once one is refused the rest aren't tried.
