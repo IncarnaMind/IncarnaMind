@@ -129,20 +129,12 @@ async function openPanel(window: Page, viewer: Locator): Promise<Locator> {
   const panel = window.getByTestId("annotations-panel");
   // It stays open across a viewer's reload, as a new version makes.
   if (await panel.isVisible()) return panel;
-  // Its button in the toolbar, or the Document's menu where a narrow toolbar folds it away.
-  const toggle = viewer.getByTestId("viewer-annotations-toggle");
-  if (await toggle.isVisible()) {
-    if ((await toggle.getAttribute("aria-pressed")) !== "true") await pointAndClick(window, toggle);
-  } else {
-    // Where a narrow toolbar folds the button away, the Document's menu has it: opened by the
-    // keyboard, which the window takes before its first pointer press does.
-    const more = viewer.getByTestId("document-file-menu").first();
-    await more.focus();
-    await window.keyboard.press("Enter");
-    const item = window.getByTestId("document.showAnnotations").first();
-    await expect(item).toBeVisible({ timeout: 5_000 });
-    await item.click();
-  }
+  const more = viewer.getByTestId("document-file-menu").first();
+  await more.focus();
+  await window.keyboard.press("Enter");
+  const item = window.getByTestId("document.showAnnotations").first();
+  await expect(item).toBeVisible({ timeout: 5_000 });
+  await item.click();
   await expect(panel).toBeVisible();
   return panel;
 }
@@ -658,15 +650,10 @@ test("the list takes the page's place below 760 and sits beside it from 760, in 
   };
   const words = "4% is held";
   await highlight(window, viewer, words);
-  const toggle = viewer.getByTestId("viewer-annotations-toggle");
   const panel = window.getByTestId("annotations-panel");
   const panelClose = window.getByTestId("annotations-close");
-  // The three ways close the list in either form: its ×, Esc, and the pressed toolbar button.
   const close = async () => {
-    if (await panel.isVisible()) {
-      if (await toggle.isVisible()) await pointAndClick(window, toggle);
-      else await pointAndClick(window, panelClose);
-    }
+    if (await panel.isVisible()) await pointAndClick(window, panelClose);
     await expect(panel).toHaveCount(0);
   };
   const listName = (language: "en" | "zh-CN") =>
@@ -678,25 +665,24 @@ test("the list takes the page's place below 760 and sits beside it from 760, in 
       await viewerWidth(window, width);
       await ensureViewer();
       await close();
-      await pointAndClick(window, toggle);
+      await openPanel(window, viewer);
       await expect(panel).toBeVisible();
       expect((await header.boundingBox())?.height, `header at ${width}`).toBe(36);
-      await expect(viewer.getByTestId("viewer-open-externally")).toBeVisible();
       await expect(header.getByTestId("document-file-menu").first()).toBeVisible();
+      await pointAndClick(window, header.getByTestId("document-file-menu").first());
+      await expect(window.getByTestId("document.openExternally").first()).toBeVisible();
+      await window.keyboard.press("Escape");
       if (width < 760) {
         await expect(panel).toHaveClass(/annotations-panel--in-place/);
         const panelBox = await panel.boundingBox();
         const headerBox = await header.boundingBox();
         if (!panelBox || !headerBox) throw new Error("The list or the toolbar has no box.");
         expect(panelBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 1);
-        // The page's own controls are dimmed and out of reach; the list's own stay live.
-        expect(
-          await header
-            .locator("[inert] > *")
-            .first()
-            .evaluate((element) => getComputedStyle(element).opacity),
-        ).toBe("0.4");
-        await expect(viewer.getByTestId("viewer-open-externally")).toBeEnabled();
+        // The page's own controls are out of reach; the list's own stay live.
+        await expect(header.locator("[inert]")).toHaveCount(1);
+        await pointAndClick(window, header.getByTestId("document-file-menu").first());
+        await expect(window.getByTestId("document.openExternally").first()).toBeEnabled();
+        await window.keyboard.press("Escape");
       } else {
         await expect(panel).not.toHaveClass(/annotations-panel--in-place/);
         const pageBox = await viewer.getByTestId("viewer-text").boundingBox();
@@ -714,18 +700,12 @@ test("the list takes the page's place below 760 and sits beside it from 760, in 
       await pointAndClick(window, panelClose);
       await expect(panel).toHaveCount(0);
       // Esc, from the list.
-      await pointAndClick(window, toggle);
+      await openPanel(window, viewer);
       await window.getByTestId("annotations-list").click();
       await window.keyboard.press("Escape");
       await expect(panel).toHaveCount(0);
-      // The pressed toolbar button, where the toolbar still shows it.
-      await pointAndClick(window, toggle);
-      if (await toggle.isVisible()) {
-        await expect(toggle).toHaveAttribute("aria-pressed", "true");
-        await pointAndClick(window, toggle);
-      } else {
-        await pointAndClick(window, panelClose);
-      }
+      await openPanel(window, viewer);
+      await pointAndClick(window, panelClose);
       await expect(panel).toHaveCount(0);
     }
   }
@@ -734,19 +714,19 @@ test("the list takes the page's place below 760 and sits beside it from 760, in 
   await viewerWidth(window, 700);
   await ensureViewer();
   await expect(panel).toHaveCount(0);
-  await pointAndClick(window, toggle);
+  await openPanel(window, viewer);
   await pointAndClick(window, panel.getByTestId("annotation-quote").first());
   await expect(panel).toHaveCount(0);
   await expect(viewer.locator("[data-annotation-id]").first()).toContainText(words);
 
   // Resizing: a widened in-place list becomes the pane; a narrowed pane closes and keeps the page.
-  await pointAndClick(window, toggle);
+  await openPanel(window, viewer);
   await expect(panel).toHaveClass(/annotations-panel--in-place/);
   await viewerWidth(window, 800);
   await ensureViewer();
   await expect(panel).not.toHaveClass(/annotations-panel--in-place/);
   await close();
-  await pointAndClick(window, toggle);
+  await openPanel(window, viewer);
   await expect(panel).not.toHaveClass(/annotations-panel--in-place/);
   await viewerWidth(window, 700);
   await ensureViewer();
@@ -825,26 +805,24 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
     await viewerWidth(window, 760);
     const left = viewers.nth(0);
     const right = viewers.nth(1);
-    const leftToggle = left.getByTestId("viewer-annotations-toggle");
-    const rightToggle = right.getByTestId("viewer-annotations-toggle");
     // One viewer's list opens in that viewer only; the same Document's other viewer is untouched.
-    await pointAndClick(window, rightToggle);
+    await openPanel(window, right);
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
-    await expect(rightToggle).toHaveAttribute("aria-pressed", "true");
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(right.getByTestId("annotations-panel")).toBeVisible();
+    await expect(left.getByTestId("annotations-panel")).toHaveCount(0);
     await pointAndClick(window, window.getByTestId("annotations-close"));
     await expect(window.getByTestId("annotations-panel")).toHaveCount(0);
-    await pointAndClick(window, leftToggle);
+    await openPanel(window, left);
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
-    await expect(rightToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(left.getByTestId("annotations-panel")).toBeVisible();
+    await expect(right.getByTestId("annotations-panel")).toHaveCount(0);
     await pointAndClick(window, window.getByTestId("annotations-close"));
 
     // A narrow copy never disables or closes the wide viewer's list.
     await viewerWidth(window, 405);
-    await expect(rightToggle).toBeHidden();
-    await pointAndClick(window, leftToggle);
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
+    await openPanel(window, left);
+    await expect(left.getByTestId("annotations-panel")).toBeVisible();
+    await expect(right.getByTestId("annotations-panel")).toHaveCount(0);
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await pointAndClick(window, window.getByTestId("annotations-close"));
 
@@ -852,7 +830,7 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
     await pointAndClick(window, left);
     await pointAndClick(window, left.getByTestId("document-file-menu").first());
     await pointAndClick(window, window.getByTestId("document.showAnnotations").first());
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(left.getByTestId("annotations-panel")).toBeVisible();
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await pointAndClick(window, window.getByTestId("annotations-close"));
     await runCommand(
@@ -862,7 +840,7 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
         ? "Show this Document’s highlights and comments"
         : "显示这个文档的高亮和批注",
     );
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(left.getByTestId("annotations-panel")).toBeVisible();
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await pointAndClick(window, window.getByTestId("annotations-close"));
 
@@ -900,8 +878,7 @@ test("the in-place list fills the viewer, scrolls, and its × closes it", async 
   };
   await viewerWidth(window, 700);
   await showViewer();
-  const toggle = viewer.getByTestId("viewer-annotations-toggle");
-  await pointAndClick(window, toggle);
+  await openPanel(window, viewer);
   const panel = window.getByTestId("annotations-panel");
   await expect(panel).toBeVisible();
   await expect(panel).toHaveClass(/annotations-panel--in-place/);

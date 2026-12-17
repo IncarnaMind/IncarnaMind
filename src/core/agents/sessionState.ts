@@ -8,11 +8,15 @@
  * conversation unknown for the rest of its life — it never returns to known.
  */
 
+import { createGivenHandles, type GivenHandles } from "./handleRepair";
+
 export interface ConversationSession {
   /** True only while every turn of this conversation stayed within IncarnaMind's own Tools in this app lifetime. */
   known: boolean;
   /** Non-Library Document ids shown through our Tools in this conversation. */
   readonly documentsRead: Set<string>;
+  /** The sentence handles given in this conversation in this app lifetime, known or not (#4131). */
+  readonly handlesGiven: GivenHandles;
 }
 
 export function createConversationSessions() {
@@ -20,6 +24,7 @@ export function createConversationSessions() {
   const fresh = (known: boolean): ConversationSession => ({
     known,
     documentsRead: new Set(),
+    handlesGiven: createGivenHandles(),
   });
   return {
     /**
@@ -61,6 +66,14 @@ export function createConversationSessions() {
     reads(conversationId: string): readonly string[] | null {
       const existing = byId.get(conversationId);
       return existing?.known ? [...existing.documentsRead] : null;
+    },
+    /** The sentence handles given in this conversation, kept with it until it is deleted. */
+    givenHandles(conversationId: string): GivenHandles {
+      const existing = byId.get(conversationId);
+      if (existing) return existing.handlesGiven;
+      const unknown = fresh(false);
+      byId.set(conversationId, unknown);
+      return unknown.handlesGiven;
     },
     /** Permanently marks a conversation's read set unknown for the life of the conversation. */
     markUnknown(conversationId: string): void {

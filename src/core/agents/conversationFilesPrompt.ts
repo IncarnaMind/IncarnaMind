@@ -2,7 +2,11 @@ import { clockTime } from "../../shared/clock";
 import type { AgentToolName } from "../api";
 import { LANGUAGE_NAMES } from "../language";
 import { CONVERSATION_LIBRARY_DIR, conversationIndexRel } from "./conversationFilesFormat";
-import { rewriteInlineQuoteTags, trimIncompleteCitationTail } from "./inlineCitations";
+import {
+  type ParsedInlineTag,
+  rewriteInlineQuoteTags,
+  trimIncompleteCitationTail,
+} from "./inlineCitations";
 import type { AgentNoteSearchScope, OwnAiLiveMeeting } from "./noteRequestPrompt";
 import {
   CHECK_DATA_TAG,
@@ -39,12 +43,18 @@ export interface ConversationFilesPromptOptions {
   readonly examplesNotShared?: string;
 }
 
+const MINTED_TAG = /^\[cite:[a-z0-9]{8}\\?\]$/;
+
+/** Text with the exact shape of a tag the AI is told to write; a lookalike stays as written (#4392). */
+const isWrittenTagShape = (tag: ParsedInlineTag): boolean =>
+  tag.kind !== "malformed" || MINTED_TAG.test(tag.raw);
+
 /** Strips any stray raw citation handles from a plain reply in conversation-files mode (#4392). */
 export function stripRawHandlesFromReply(raw: string, landed: boolean): string {
   const safe = trimIncompleteCitationTail(raw, { landed, stripEscaped: true });
   if (!safe.includes("[cite:") && !safe.includes("[:")) return safe;
   return (
-    rewriteInlineQuoteTags([safe], () => null, {
+    rewriteInlineQuoteTags([safe], (tag) => (isWrittenTagShape(tag) ? null : tag.raw), {
       includeMinted: true,
       preserveSpacing: true,
       stripEscaped: true,

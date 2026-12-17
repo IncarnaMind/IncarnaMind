@@ -16,13 +16,7 @@ import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { CountItLine } from "../components/CountItLine";
 import { YourNoteLabel } from "../components/DocumentLabels";
 import { InlineName } from "../components/InlineName";
-import {
-  AreaIcon,
-  DocumentLineIcon,
-  NoteLineIcon,
-  OpenExternallyIcon,
-  PinLineIcon,
-} from "../components/icons";
+import { AreaIcon, DocumentLineIcon } from "../components/icons";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
 import { DocumentTagChips } from "../components/TagChips";
@@ -38,7 +32,7 @@ import { pageDate } from "../webPages";
 import { AreaModeContext } from "./areaSelection";
 import { citedPlaceGoneLine } from "./citedPlace";
 import { checksFile, FileCheckButton } from "./FileCheckButton";
-import { narrowMenuTools } from "./narrowToolsMenu";
+import { viewerMenuTools } from "./narrowToolsMenu";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 
 /** What every view's toolbar needs from its tab: the Document shown, and whether it is a preview. */
@@ -127,10 +121,8 @@ export function ViewerHeader(props: ViewerHeaderProps) {
 
 /**
  * A Document tab's 36px toolbar, under its group's tab strip: the outline
- * toggle (`leading`), the Document's kind and name, its Tags, the view's own
- * controls (`children`: where it is, page navigation and zoom for a PDF),
- * then Keep open for a preview, and "Open in default app" (for a web page,
- * when it was fetched and "Open the live page"). Under it, for a file
+ * toggle (`leading`), the Document's kind and name and the view's own
+ * controls (`children`: where it is, page navigation and zoom for a PDF). Under it, for a file
  * IncarnaMind wrote, that checks don't count it as evidence, with Count it (#80).
  */
 function Toolbar({
@@ -210,10 +202,7 @@ function Toolbar({
   const { open: openExternally, problem } = useOpenExternally(document);
   const leftOut = useLeftOutOfEvidence(document);
   const objectMenu = useObjectMenu({ kind: "document", id: document?.id ?? "" });
-  const panelOpen = useAnnotations((state) => state.panelOpen[tabId] === true);
-  const room = useAnnotations((state) => state.room[tabId] ?? true);
   const listInPlace = useAnnotations((state) => state.listInPlace[tabId] === true);
-  const togglePanel = useAnnotations((state) => state.togglePanel);
   const areaMode = useContext(AreaModeContext);
   const rename = useRename<HTMLButtonElement>(`viewer:${document?.id}`);
   const header = useRef<HTMLElement>(null);
@@ -249,11 +238,11 @@ function Toolbar({
         data-toolbar
         {...(document ? objectMenu.rowProps : {})}
         ref={header}
-        className={`viewer-header${areaMode ? " viewer-header--area" : ""}${
-          hasCheck ? " viewer-header--check" : ""
-        }${hasCheckPill ? " viewer-header--check-pill" : ""}${
+        className={`viewer-header${hasCheck ? " viewer-header--check" : ""}${
+          hasCheckPill ? " viewer-header--check-pill" : ""
+        }${
           listInPlace ? " viewer-header--list-only" : ""
-        }`}
+        }${viewingOldVersion ? " viewer-header--old-version" : ""}`}
       >
         {leading}
         {document && (
@@ -317,34 +306,10 @@ ${sourceOf(document)}`
             <AreaIcon />
           </button>
         )}
-        {preview && (
-          <button
-            type="button"
-            data-testid="viewer-keep"
-            title={t("viewer.keepTip")}
-            onClick={keep}
-            className="viewer-keep"
-          >
-            <PinLineIcon />
-            <span>{t("viewer.keep")}</span>
-          </button>
-        )}
         {fetchedAt && (
           <span data-testid="viewer-web-fetched" className="viewer-meta">
             {t("webPages.fetched", { date: pageDate(fetchedAt, language) })}
           </span>
-        )}
-        {document && canOpenExternally(document, openable) && (
-          <button
-            type="button"
-            data-testid="viewer-open-externally"
-            aria-label={t(document.web ? "webPages.openLive" : "documents.copy.open")}
-            title={document.web ? document.web.address : t("documents.copy.open")}
-            onClick={openExternally}
-            className="viewer-icon-button viewer-open-externally"
-          >
-            <OpenExternallyIcon />
-          </button>
         )}
         {document && !viewingOldVersion && (
           <FileCheckButton
@@ -356,39 +321,23 @@ ${sourceOf(document)}`
           <VersionChip tabId={tabId} target={{ kind: "document", id: document.id }} />
         )}
         {document && (
-          <button
-            type="button"
-            data-testid="viewer-annotations-toggle"
-            aria-pressed={panelOpen}
-            aria-label={t("annotations.open")}
-            title={
-              !room && !panelOpen
-                ? t("annotations.needsRoom")
-                : t(panelOpen ? "annotations.close" : "annotations.open")
-            }
-            disabled={!room && !panelOpen}
-            onClick={() => togglePanel(!panelOpen, tabId)}
-            className="viewer-icon-button viewer-annotations-toggle"
-          >
-            <NoteLineIcon />
-          </button>
-        )}
-        {document && (
           <ObjectMenu
             target={{ kind: "document", id: document.id }}
             label={t("documents.more", { name: displayName(document) })}
             here={{
               ...(onRetry && { "document.retry": onRetry }),
               "document.rename": rename.start,
+              ...(canOpenExternally(document, openable) && {
+                [document.web ? "document.openLivePage" : "document.openExternally"]:
+                  openExternally,
+              }),
               "document.moveTo": () =>
                 moveFromMenu(header.current, { kind: "document", id: document.id }),
             }}
             first={(close) => {
               const width =
                 header.current?.getBoundingClientRect().width ?? Number.POSITIVE_INFINITY;
-              return narrowMenuTools({
-                width,
-                hasCheck: hasCheckPill,
+              return viewerMenuTools({
                 preview,
                 keep,
                 areaActive: areaMode?.active,

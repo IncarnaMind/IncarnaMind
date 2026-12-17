@@ -193,12 +193,13 @@ test("a Citation opens its Document as a preview in the group to the right, the 
   await window.keyboard.press("ControlOrMeta+2");
   await openDocumentAt(window, { documentId: ids.paper, quote: "Parks were about 1 degree" });
   await expect(titlesIn(viewerGroup)).toHaveText(["Field notes", "Bowler 2010"]);
-  // Keep open, in its toolbar, keeps it too.
+  // Keep open in the Document's menu keeps it too.
   await expect(viewerGroup.getByTestId("document-tab").last()).toHaveAttribute(
     "data-preview",
     "true",
   );
-  await viewerGroup.getByTestId("viewer-keep").click();
+  await viewerGroup.getByTestId("document-file-menu").click();
+  await window.getByTestId("viewer-menu-keep").click();
   await expect(viewerGroup.locator('[data-preview="true"]')).toHaveCount(0);
   await expect(viewerGroup.getByTestId("viewer-keep")).toHaveCount(0);
 

@@ -337,10 +337,12 @@ function useFootBarPlace(
       const pageOf = editor.view.dom.closest(".mind-tab-page");
       const page = pageOf?.getBoundingClientRect();
       if (!page) return;
-      const pill = editor.view.dom
-        .closest(".workbench")
-        ?.querySelector("[data-ask-pill]")
-        ?.getBoundingClientRect();
+      const askPill = editor.view.dom.closest(".workbench")?.querySelector("[data-ask-pill]");
+      // The line saying the agent is asked in its own window stands above the pill: the bar goes
+      // above both.
+      const pill = (
+        askPill?.closest(".note-foot-ask")?.querySelector(".note-foot-elsewhere") ?? askPill
+      )?.getBoundingClientRect();
       const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
       const inputBox: ChangeBarBox | null = inputRect
         ? {

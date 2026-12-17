@@ -156,6 +156,9 @@ export function recordedTarget(text: string): string {
   return targetHash(`${FIGURES_COUNT}${text}`);
 }
 
+export const addOnlyTargets = (): ReadonlySet<string> =>
+  new Set([recordedTarget(""), targetHash("")]);
+
 /**
  * Whether a recorded target is of the text a Proposal changes now: `text` as `targetText` reads
  * it, or, for a target recorded before calculated figures counted, `before`, read without them,
@@ -595,7 +598,7 @@ function resolveExactly(
   /** List items a decision took a Block out of, which may no longer start with their own paragraph. */
   const items = new Set<Y.XmlElement>();
   const kept = new Set<Y.XmlElement>();
-  const addOnly = new Set([recordedTarget(""), targetHash("")]);
+  const addOnly = addOnlyTargets();
   const fitted = (table: Y.XmlElement) =>
     keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept, addOnly);
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>

@@ -8,6 +8,7 @@ import {
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { type ChangedParagraph, uncitedSpans } from "../../../shared/uncitedSentences";
+import { isAiText, onlyAiWords } from "./aiWords";
 import type { PendingProposal } from "./proposalReview";
 
 /** A sentence of the Note, as a range of the editor's document. */
@@ -43,8 +44,9 @@ export function uncitedSentences(
   for (const at of [...paragraphs].sort((a, b) => a - b)) {
     const paragraph = doc.nodeAt(at);
     if (!paragraph) continue;
-    // A Block a change adds whole decides for every word in it.
+    // A Block a change adds whole decides for every word in it, or for the AI's (`onlyAiWords`).
     let wholly = false;
+    let aiOnly = false;
     let skipped = false;
     let kind: ChangedParagraph["kind"] =
       paragraph.type.name === "heading" ? "heading" : "paragraph";
@@ -53,8 +55,10 @@ export function uncitedSentences(
       if (CELLS.has(place.node(depth).type.name)) kind = "cell";
       const whole = proposalOf(place.node(depth));
       if (!whole) continue;
-      if (whole.kind === "insert" && whole.request === request) wholly ||= whole.id === id;
-      else if (whole.kind === "insert" || whole.request === request) skipped = true;
+      if (whole.kind === "insert" && whole.request === request) {
+        wholly ||= whole.id === id;
+        aiOnly ||= whole.id === id && onlyAiWords(place.node(depth), whole);
+      } else if (whole.kind === "insert" || whole.request === request) skipped = true;
     }
     if (skipped) continue;
     let text = "";
@@ -73,7 +77,7 @@ export function uncitedSentences(
         if ((adds && adds.request !== request) || removes?.request === request) return;
         const words = child.text ?? "";
         for (let index = 0; index < words.length; index++) {
-          if (wholly || adds?.id === id) mine.add(text.length);
+          if ((wholly && (!aiOnly || isAiText(child))) || adds?.id === id) mine.add(text.length);
           positions.push(start + index);
           text += words[index];
         }
