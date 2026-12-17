@@ -5,6 +5,7 @@
  * the core, which adds to a Mind that isn't open, and the renderer, whose
  * editor adds at its cursor.
  */
+
 import {
   BLOCK_ID_ATTRIBUTE,
   CALCULATED_FIGURE_NODE,
@@ -18,13 +19,11 @@ import { figureShownText, readCalculatedFigureAttributes } from "./calculatedFig
 import { parseQuotedWords, parseQuotedWordsCheck } from "./citations";
 import { parseLocation } from "./locations";
 import { cutTitle, cutTitleShown } from "./naming";
+import { isRecord } from "./record";
 
 /** At most this many Blocks go into a note at once, and this deep. */
 export const MAX_BLOCKS = 2_000;
 const MAX_DEPTH = 24;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function parseNode(value: unknown, depth: number): NodeJSON | null {
   if (!isRecord(value) || typeof value.type !== "string" || value.type === "") return null;

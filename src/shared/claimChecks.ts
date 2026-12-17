@@ -4,6 +4,7 @@
  * and whether it still holds: a check made from text, Documents or a scope
  * that have changed since needs a re-check.
  */
+
 import {
   type CheckedVersion,
   type Citation,
@@ -57,6 +58,7 @@ import {
   readLibraryVersion,
 } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
 import { comparableCheckSentence, comparableSentence, isClaim } from "./sentences";
@@ -74,9 +76,6 @@ const STATES: readonly ClaimCheckAttributes["state"][] = [
   "contradicted",
   "not-checked",
 ];
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 

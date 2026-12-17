@@ -9,6 +9,7 @@
  * older version leaves it as it is, and reads a run with no Document as one
  * with an unnamed Document.
  */
+
 import type * as Y from "yjs";
 import {
   type ContradictionWatchRun,
@@ -18,11 +19,9 @@ import {
   type RunStop,
   type WatchStop,
 } from "../core/api";
+import { isRecord } from "./record";
 
 const KEY = "contradictionWatch";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const count = (value: unknown) =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;

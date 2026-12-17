@@ -64,6 +64,7 @@
  * never cited. With Skills or Connector Tools but no Documents, the loop runs with
  * those alone; a model that can't call Tools answers without.
  */
+
 import {
   generateText,
   jsonSchema,
@@ -72,6 +73,7 @@ import {
   parsePartialJson,
   streamText,
 } from "ai";
+import { messageOf } from "../../shared/errorMessage";
 import { FiguresNotRead } from "../../shared/figures";
 import type {
   AnswerPhase,
@@ -1054,8 +1056,6 @@ export function parseRecords(value: unknown): CitationRecordInput[] {
     ];
   });
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * The JSON a model is writing, parsed as far as it goes, even inside a Markdown code fence: only

@@ -24,6 +24,7 @@
 import { randomUUID } from "node:crypto";
 import { open, readdir, readFile, rename, rm, stat, statfs } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { messageOf } from "../../shared/errorMessage";
 import type {
   CpuFallbackReason,
   CrossEncoder,
@@ -193,8 +194,6 @@ function pairTemplate(tokenizer: Tokenizer, tokens: (text: string) => number[]) 
   }
   return null;
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** onnxruntime-node's sessions, opening the model they are given. */
 export const createOrtSession: PairSessionFactory = async (model, device) => {
