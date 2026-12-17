@@ -413,6 +413,7 @@ import type {
 import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
+  fitInWindows,
   fitWhile as fitWhileBound,
   type JsonSize,
   joinedFits,
@@ -6673,6 +6674,7 @@ export function createAgentAccess(
    * shown a cleared result, its own report of more sentences than the page holds and nothing after
    * it, told the User it had made up its earlier results (#3948).
    */
+  const holdsSaid = new WeakMap<object, { language: Language; text: string }>();
   const checkFacts = (
     held: readonly { task: string; numbers: readonly number[] }[],
     page: { task: string; numbers: readonly number[]; total: number; left?: number } | null,
@@ -6680,7 +6682,15 @@ export function createAgentAccess(
     const language = deps.language();
     const count = held.reduce((sum, each) => sum + each.numbers.length, 0);
     const separator = language === "zh-CN" ? "；" : "; ";
+    // A page is sized at many lengths, each saying the same results held (#1741).
     const holds = (): string => {
+      const kept = holdsSaid.get(held);
+      if (kept?.language === language) return kept.text;
+      const text = holdsOf();
+      holdsSaid.set(held, { language, text });
+      return text;
+    };
+    const holdsOf = (): string => {
       const sentences = held
         .map(({ task, numbers }) =>
           t("agents.check.holdsOfTask", { numbers: numberRuns(numbers), task }),
@@ -7910,11 +7920,15 @@ export function createAgentAccess(
           );
         };
         const isWorkbookDirect = hasWorkbookCells(eligible);
-        const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number => {
+        const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number =>
+          fitInWindows(eligible.length, fittingIn(how, wrap));
+        const fittingIn = (
+          how: string,
+          wrap: (page: AgentCheckTask) => object,
+        ): ((window: number) => number) => {
           if (!sheets || sheets.length === 0) {
-            return fitWhile(eligible.length, (count) =>
-              wrap(pageOf(count, undefined, undefined, [], how)),
-            ).count;
+            return (window) =>
+              fitWhile(window, (count) => wrap(pageOf(count, undefined, undefined, [], how))).count;
           }
           const sheetNotes = omittedSheetLines(
             sheetFraming && sheetFraming.length > 0
@@ -7924,19 +7938,19 @@ export function createAgentAccess(
           const paged = (count: number) =>
             wrap(pageOf(count, [], Number.MAX_SAFE_INTEGER, sheetNotes, how));
           const beside = sentencesBesideSheets(paged(0), sheets);
-          return fitWorkbookDirectSheetCount({
-            isWorkbookDirect,
-            besideWhole: beside.whole,
-            eligibleCount: eligible.length,
-            fitWithSheets: () =>
-              fitWhile(eligible.length, (each) =>
-                wrap(pageOf(each, sheets, undefined, sheetNotes, how)),
-              ).count,
-            fitBeside: () => fitWhileBound(eligible.length, paged, beside.within).count,
-            fitsWholeAt: (each) =>
-              resultFitsBound(wrap(pageOf(each, sheets, undefined, sheetNotes, how)), bound),
-            fitPagedFallback: () => fitWhile(eligible.length, paged).count,
-          });
+          return (window) =>
+            fitWorkbookDirectSheetCount({
+              isWorkbookDirect,
+              besideWhole: beside.whole,
+              eligibleCount: eligible.length,
+              fitWithSheets: () =>
+                fitWhile(window, (each) => wrap(pageOf(each, sheets, undefined, sheetNotes, how)))
+                  .count,
+              fitBeside: () => fitWhileBound(window, paged, beside.within).count,
+              fitsWholeAt: (each) =>
+                resultFitsBound(wrap(pageOf(each, sheets, undefined, sheetNotes, how)), bound),
+              fitPagedFallback: () => fitWhile(window, paged).count,
+            });
         };
         const rawShownCount = fitting(rules.how, handedOn);
         const shownCount =
@@ -11659,7 +11673,7 @@ export function createAgentAccess(
           }
           return askedChangeApplies(frontForNote, placed, note) ? "apply" : "waiting";
         },
-        resolveAnchor: createDraftAnchorResolver(versionState),
+        resolveAnchor: createDraftAnchorResolver(versionState, emptyNote),
       };
     },
 

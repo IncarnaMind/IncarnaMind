@@ -619,6 +619,77 @@ describe("file check counts at start and end (#4374)", () => {
     ui.stop();
   });
 
+  test("a built-in Check with a hung final read offers another try", async () => {
+    const { FINAL_READ_TIMEOUT_MS } = await import("../../src/renderer/src/fileCheckStore");
+    const doc = docxDocument("doc-app-hung", "hash-app-hung");
+    const targetId = "file:app-hung";
+    const mid = makeCheckDoc(doc.id, doc.contentHash, targetId, ["contradicted"], false);
+    const retry = deferred<CheckDoc | null>();
+    let reads = 0;
+    let runs = 0;
+    readCheckDocImpl = () => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve(mid);
+      if (reads === 2) return new Promise<CheckDoc | null>(() => undefined);
+      if (reads === 3) return new Promise<CheckDoc | null>(() => undefined);
+      return retry.promise;
+    };
+    checkItemImpl = async () => {
+      runs += 1;
+      return {
+        kind: "app",
+        targetId,
+        result: { kind: "checked", claims: 1, checked: 1, stop: null },
+      };
+    };
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const ui = await mountButton("zh-CN", doc);
+      await act(() => ui.button()?.click());
+      await flushMicrotasks();
+      expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+      await act(async () => vi.advanceTimersByTime(FINAL_READ_TIMEOUT_MS));
+      await flushMicrotasks();
+      expect(ui.button()?.getAttribute("title")).toContain("无法读取核对结果");
+      expect(ui.button()?.textContent).toContain("核对失败");
+      expect(ui.card()?.querySelector('[data-testid="file-check-problem"]')?.textContent).toContain(
+        "无法读取核对结果",
+      );
+      expect(ui.card()?.querySelector('[data-testid="file-health-look"]')).toBeNull();
+      await act(() =>
+        ui
+          .card()
+          ?.querySelector<HTMLButtonElement>('[data-testid="file-check-try-again"]')
+          ?.click(),
+      );
+      await flushMicrotasks();
+      expect(runs).toBe(1);
+      expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+      expect(ui.card()?.querySelector('[data-testid="file-health-look"]')).toBeNull();
+      await act(async () => vi.advanceTimersByTime(FINAL_READ_TIMEOUT_MS));
+      await flushMicrotasks();
+      expect(ui.button()?.getAttribute("data-state")).toBe("failed");
+      expect(ui.button()?.getAttribute("title")).toContain("无法读取核对结果");
+      await act(() =>
+        ui
+          .card()
+          ?.querySelector<HTMLButtonElement>('[data-testid="file-check-try-again"]')
+          ?.click(),
+      );
+      await flushMicrotasks();
+      expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+      expect(ui.card()?.querySelector('[data-testid="file-health-look"]')).toBeNull();
+      await act(() => retry.resolve(null));
+      await flushMicrotasks();
+      expect(runs).toBe(1);
+      expect(ui.card()?.querySelector('[data-testid="file-check-problem"]')).toBeNull();
+      expect(ui.button()?.getAttribute("data-state")).toBe("check");
+      ui.stop();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   // protects=stopping an own-AI file Check reads landed marks before clearing checking and does not auto-open the card (#4374); fails_when=forced final read is skipped, button stays checking, or card auto-opens on stopped
   test("stopping an own-AI file Check lands partial counts at once without opening the card", async () => {
     const doc = docxDocument("doc-stop", "hash-stop");
@@ -735,6 +806,39 @@ describe("file check counts at start and end (#4374)", () => {
     ui.stop();
   });
 
+  test("a Check finishing after a version change does not refresh the new version", async () => {
+    const first = docxDocument("doc-version-change", "version-1");
+    const second = docxDocument(first.id, "version-2");
+    const started = deferred<CheckItemStart>();
+    const reads: CheckItem[] = [];
+    readCheckDocImpl = (item) => {
+      reads.push(item);
+      return Promise.resolve(null);
+    };
+    checkItemImpl = () => started.promise;
+    const ui = await mountButton("en", first);
+    await act(() => ui.button()?.click());
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { FileCheckButton } = await import("../../src/renderer/src/viewer/FileCheckButton");
+    await act(() => {
+      useAppStore.setState({ documents: [second] } as never);
+      mounted?.root.render(createElement(FileCheckButton, { document: second, contentHash: null }));
+    });
+    await flushMicrotasks();
+    const before = reads.length;
+    await act(() =>
+      started.resolve({
+        kind: "app",
+        targetId: "file:version-1",
+        result: { kind: "checked", claims: 1, checked: 1, stop: null },
+      }),
+    );
+    await flushMicrotasks();
+    expect(reads).toHaveLength(before);
+    expect(ui.button()?.getAttribute("data-state")).toBe("check");
+    ui.stop();
+  });
+
   // protects=remounting a file view while its final read is pending never flashes Check when the discarded read lands (#4374); fails_when=discarded read clears checking before the remounted view's read lands
   test("remount while final read is pending stays Checking until the remounted read lands", async () => {
     const doc = docxDocument("doc-remount", "hash-remount");
@@ -815,8 +919,8 @@ describe("file check counts at start and end (#4374)", () => {
     ui.stop();
   });
 
-  // protects=a final read that never returns is bounded by timeout, shows the last state read, and logs with the file's id; a rejected final read stays as on main (#4374); fails_when=button stays Checking forever on hung read or loses last state on rejection
-  test("hung final read times out to last read state with file id logged, and rejected read behaves as on main", async () => {
+  // protects=a timed-out final read does not present mid-run counts as final (#4374); fails_when=the last state is shown as if it were complete
+  test("a hung final read shows a problem until its results arrive", async () => {
     const { FINAL_READ_TIMEOUT_MS } = await import("../../src/renderer/src/fileCheckStore");
     const docHung = docxDocument("doc-hung-1", "hash-hung-1");
     const targetHung = "file:hung-1";
@@ -827,12 +931,20 @@ describe("file check counts at start and end (#4374)", () => {
       ["contradicted", "supported"],
       false,
     );
+    const finalRead = deferred<CheckDoc | null>();
+    const finalDoc = makeCheckDoc(
+      docHung.id,
+      docHung.contentHash,
+      targetHung,
+      ["contradicted", "contradicted", "supported"],
+      true,
+    );
     let hungReads = 0;
     readCheckDocImpl = () => {
       hungReads += 1;
       if (hungReads === 1) return Promise.resolve(null);
       if (hungReads === 2) return Promise.resolve(midHung);
-      return new Promise<CheckDoc | null>(() => undefined);
+      return finalRead.promise;
     };
     checkItemImpl = async () => ({
       kind: "own-ai",
@@ -867,24 +979,28 @@ describe("file check counts at start and end (#4374)", () => {
         vi.advanceTimersByTime(FINAL_READ_TIMEOUT_MS);
       });
       await flushMicrotasks();
-      // Left "checking" and displays the last read state (midHung: 1 needs a look, 4 not checked yet).
-      expect(ui.button()?.getAttribute("data-state")).toBe("check");
-      expect(ui.button()?.getAttribute("title")).toContain("1 needs a look");
-      expect(
-        ui.card()?.querySelector('[data-testid="file-health-look"]')?.getAttribute("data-count"),
-      ).toBe("1");
-      expect(
-        ui.card()?.querySelector('[data-testid="file-health-toCheck"]')?.getAttribute("data-count"),
-      ).toBe("4");
+      expect(ui.button()?.getAttribute("title")).toContain("Couldn’t read the results");
+      expect(ui.button()?.textContent).toContain("Check failed");
+      expect(ui.card()?.querySelector('[data-testid="file-check-problem"]')?.textContent).toContain(
+        "Couldn’t read the results",
+      );
+      expect(ui.card()?.querySelector('[data-testid="file-check-try-again"]')).not.toBeNull();
+      expect(ui.card()?.querySelector('[data-testid="file-health-look"]')).toBeNull();
+      expect(ui.card()?.querySelector('[data-testid="file-health-toCheck"]')).toBeNull();
       expect(errorSpy.mock.calls.some((args) => String(args[0] ?? "").includes(docHung.id))).toBe(
         true,
       );
+      await act(() => finalRead.resolve(finalDoc));
+      await flushMicrotasks();
+      expect(ui.button()?.getAttribute("data-state")).toBe("look");
+      expect(ui.button()?.getAttribute("title")).toContain("2 need a look");
+      expect(ui.card()?.querySelector('[data-testid="file-check-problem"]')).toBeNull();
       ui.stop();
     } finally {
       errorSpy.mockRestore();
     }
 
-    // Rejected final read stays as on main: clears checking immediately, reports error, keeps last state read.
+    // A rejected final read also leaves no trustworthy final count.
     const docRej = docxDocument("doc-rej-1", "hash-rej-1");
     const targetRej = "file:rej-1";
     const midRej = makeCheckDoc(
@@ -931,11 +1047,9 @@ describe("file check counts at start and end (#4374)", () => {
         problem: null,
       });
       await flushMicrotasks();
-      expect(ui.button()?.getAttribute("data-state")).toBe("check");
-      expect(ui.button()?.getAttribute("title")).toContain("1 needs a look");
-      expect(
-        ui.card()?.querySelector('[data-testid="file-health-look"]')?.getAttribute("data-count"),
-      ).toBe("1");
+      expect(ui.button()?.getAttribute("title")).toContain("Couldn’t read the results");
+      expect(ui.card()?.querySelector('[data-testid="file-check-try-again"]')).not.toBeNull();
+      expect(ui.card()?.querySelector('[data-testid="file-health-look"]')).toBeNull();
       expect(reported.length).toBeGreaterThan(0);
       ui.stop();
     } finally {

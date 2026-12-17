@@ -88,6 +88,7 @@ export const messages = {
   "checks.running.reading": "正在等待文档读取完成…",
   "checks.smallModel": "模型较小，结论可能不准，换更大的模型更可靠。",
   "checks.stop": "停止",
+  "checks.resultsUnreadable": "无法读取核对结果",
   "checks.tryAgain": "重试",
   "checks.uncovered": "你的文档基本没有涉及这些内容",
 } satisfies Record<keyof typeof english, string>;

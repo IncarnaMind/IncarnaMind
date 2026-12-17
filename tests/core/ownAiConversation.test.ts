@@ -6958,9 +6958,11 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         mode: "default",
         chosen: true,
       });
+      // Before a request names the AI's own mode in this start, the other Note says Your setting (#4392).
       expect(await again.noteModels(otherId, null)).toMatchObject({
-        mode: "acceptEdits",
+        mode: null,
         chosen: false,
+        yours: true,
       });
       await again.askInNote({ mindId: otherId, words: "in another Note", conversationId: null });
       await expect.poll(() => turns.filter((turn) => turn.state !== "working").length).toBe(1);

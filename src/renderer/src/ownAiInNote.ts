@@ -1071,7 +1071,7 @@ export async function askInNote(
       ) {
         putConversation(targetConversationId, null);
       }
-    } else if (useNoteAsks.getState().pendingByPairing[pendingKey]?.turnId === null) {
+    } else if (waiting()) {
       putPending(pendingKey, null);
     }
   }

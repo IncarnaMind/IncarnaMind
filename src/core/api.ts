@@ -14046,8 +14046,8 @@ export interface NoteTurn {
   /**
    * "held": sent while another request ran, and held by IncarnaMind until that reply ends: the User
    * may still send it at once, change it or discard it (#3765). "waiting": sent at once into the
-   * request running, and not yet taken by its AI. "unsent": it could never be sent (its run
-   * failed, IncarnaMind quit, the AI went), so it never reached the AI.
+   * request running (or still being prepared), and not yet taken by its AI. "unsent": it could
+   * never be sent (its run failed, IncarnaMind quit, the AI went), so it never reached the AI.
    */
   outcome: "working" | "landed" | "stopped" | "failed" | "held" | "waiting" | "unsent";
   problem: NoteTurnProblem | null;
@@ -14485,6 +14485,11 @@ export interface NoteModels {
   mode: string | null;
   /** Whether `mode` was chosen by the input rather than the User's own settings for the AI. */
   chosen: boolean;
+  /**
+   * True while `mode` is null only because no request has named the AI's own mode since IncarnaMind
+   * started, though one did before: the picker shows Your setting (#4392).
+   */
+  yours?: boolean;
   /** Modes offered in the conversation's mode picker (defaults to `NOTE_MODES`). */
   offeredModes?: readonly NoteMode[];
   /** Why the AI last refused a mode chosen by the input, by its own code; null for none. */
