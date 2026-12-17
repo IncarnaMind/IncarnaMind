@@ -465,6 +465,7 @@ import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
 import { assertUpdateCitationScope } from "./updateCitationGuard";
+import { withNamedWords } from "./updateCitationSpan";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { within } from "./within";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
@@ -901,6 +902,8 @@ export interface AgentChange {
   text?: string;
   /** Take the paragraph out, with "¶n". */
   remove?: boolean;
+  /** Update the sentence: the paragraph's words this rewrite replaces (#4637). */
+  replaces?: string;
 }
 
 export interface AgentProposeInput {
@@ -13448,7 +13451,7 @@ export function createAgentAccess(
           notFound: t("agents.answer.notFound"),
           visuals,
           newId: deps.newId,
-          updateCitation: madeFor?.purpose,
+          updateCitation: withNamedWords(madeFor?.purpose, input?.changes),
           cannotCite: conversationFiles,
         };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).

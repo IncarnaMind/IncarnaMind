@@ -2556,3 +2556,104 @@ describe("Update the sentence where the AI reads Documents as files (#4392)", ()
     },
   );
 });
+
+describe("#4637 the program names the words its Update replaces", () => {
+  const citePos = (pmDoc: ReturnType<typeof schema.nodeFromJSON>) => {
+    let found: number | undefined;
+    pmDoc.descendants((node, pos) => {
+      if (node.type.name === CITATION_NODE && node.attrs.id === "c-stale") found = pos;
+      return found === undefined;
+    });
+    if (found === undefined) throw new Error("Citation c-stale not found.");
+    return found;
+  };
+  const paragraph = (head: string, quote: string, tail: string): JSONContent[] => [
+    {
+      type: "paragraph",
+      attrs: { id: "p-abbr" },
+      content: [
+        { type: "text", text: head },
+        citeNode("c-stale", "docA", V1, quote),
+        { type: "text", text: tail },
+      ],
+    },
+  ];
+  const propose = (content: JSONContent[], text: string, replaces?: string) => {
+    const span = citationSentenceSpan(
+      schema.nodeFromJSON({ type: "doc", content }),
+      citePos(schema.nodeFromJSON({ type: "doc", content })),
+    );
+    if (!span) throw new Error("Expected a span.");
+    const { doc, blocks } = makeNote(content);
+    return runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], {
+      ...span,
+      documentId: "docA",
+      newContentHash: V2,
+      citationId: "c-stale",
+      ...(replaces === undefined ? {} : { replaces }),
+    });
+  };
+  const outside = { ok: false, key: "agents.propose.updateCitationOutside" };
+
+  const approx = paragraph(
+    "Sales held. Costs were approx.",
+    "Costs were approx. US$40m in 2025.",
+    " US$40m in 2025. Prices stayed.",
+  );
+  const approxRewrite = "Sales held. Costs were approx. US$45m in 2025[cite:v2tok]. Prices stayed.";
+  const treasury = paragraph(
+    "Rates moved. The U.K. Treasury set the rate at 4%",
+    "The U.K. Treasury set the rate at 4%.",
+    ". Banks followed.",
+  );
+  const treasuryRewrite =
+    "Rates moved. From 2026 the U.K. Treasury sets the rate at 5%[cite:v2tok]. Banks followed.";
+
+  test("a Citation right after an abbreviation: the named sentence is rewritten whole, and without names today's rule refuses", () => {
+    expect(propose(approx, approxRewrite)).toEqual(outside);
+    expect(
+      propose(approx, approxRewrite, "Costs were approx.[kept:1] US$40m in 2025."),
+    ).toMatchObject({ ok: true });
+    expect(propose(treasury, treasuryRewrite)).toEqual(outside);
+    expect(
+      propose(treasury, treasuryRewrite, "The U.K. Treasury set the rate at 4%[cite:abc]."),
+    ).toMatchObject({ ok: true });
+  });
+
+  test("named words count only when they stand once, hold the Citation, and nothing outside them changes", () => {
+    expect(
+      propose(
+        approx,
+        approxRewrite.replace("Prices stayed.", "Prices fell."),
+        "Costs were approx. US$40m in 2025.",
+      ),
+    ).toEqual(outside);
+    expect(propose(approx, approxRewrite, "Costs were approx.")).toEqual(outside);
+    expect(propose(approx, approxRewrite, "Sales held. Costs were")).toEqual(outside);
+    expect(propose(approx, approxRewrite, "Costs fell approx. US$40m in 2025.")).toEqual(outside);
+    const twice = paragraph(
+      "Costs were approx.",
+      "Costs were approx. US$40m in 2025.",
+      " US$40m in 2025. Costs were approx. US$40m in 2025.",
+    );
+    expect(
+      propose(
+        twice,
+        "Costs were approx. US$45m in 2025[cite:v2tok]. Costs were approx. US$40m in 2025.",
+        "Costs were approx. US$40m in 2025.",
+      ),
+    ).toEqual(outside);
+    const elsewhere = paragraph(
+      "Stock fell approx. US$3m. Costs were approx.",
+      "Costs were approx. US$40m.",
+      " US$40m.",
+    );
+    expect(
+      propose(
+        elsewhere,
+        "Stock fell approx. US$4m. Costs were approx. US$45m[cite:v2tok].",
+        "Stock fell approx. US$3m.",
+      ),
+    ).toEqual(outside);
+  });
+});

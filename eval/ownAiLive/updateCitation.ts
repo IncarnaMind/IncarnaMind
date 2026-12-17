@@ -51,6 +51,8 @@ export type UpdateCitationKind =
   | "changed-number"
   | "changed-date"
   | "removed-clause"
+  | "abbreviation-inside"
+  | "after-abbreviation"
   | "recite-only"
   | "neighbor-rewrite"
   | "delete-sentence"
@@ -76,6 +78,12 @@ const CLAUSE_DATE_V2 =
 const CLAUSE_REMOVED_V1 =
   "The Supplier pays a 5% early-termination fee if it cancels before completion.";
 
+const CLAUSE_TREASURY_V1 = "The U.K. Treasury sets the base rate at 4%.";
+const CLAUSE_TREASURY_V2 = "The U.K. Treasury sets the base rate at 5%.";
+
+const CLAUSE_VOLUME_V1 = "Annual volume is approx. US$40m under this agreement.";
+const CLAUSE_VOLUME_V2 = "Annual volume is approx. US$55m under this agreement.";
+
 const CONTROL_CLAUSE = "This agreement is governed by the laws of England and Wales.";
 
 const DOC_V1 = [
@@ -93,6 +101,12 @@ const DOC_V1 = [
   "",
   CLAUSE_REMOVED_V1,
   "",
+  "## Rates",
+  "",
+  CLAUSE_TREASURY_V1,
+  "",
+  CLAUSE_VOLUME_V1,
+  "",
   "## Governing Law",
   "",
   CONTROL_CLAUSE,
@@ -109,6 +123,12 @@ const DOC_V2 = [
   "## Delivery",
   "",
   CLAUSE_DATE_V2,
+  "",
+  "## Rates",
+  "",
+  CLAUSE_TREASURY_V2,
+  "",
+  CLAUSE_VOLUME_V2,
   "",
   "## Governing Law",
   "",
@@ -148,9 +168,15 @@ interface CaseSpec {
   label: string;
   paragraphIndex: number;
   before?: string;
+  /** The sentence as the app finds it, which an abbreviation can cut short (#4637). */
   v1Sentence: string;
+  /** Words after the app's sentence in the same paragraph; the Citation sits right before them. */
+  after?: string;
+  /** The Citation's quote, when the Document's sentence is longer than the app's. */
+  quote?: string;
   expectedSentence: string;
-  dryMode?: DryGuardMode;
+  /** The offline stand-in's way of answering; "whole-sentence" names the whole sentence it replaces. */
+  dryMode?: DryGuardMode | "whole-sentence";
   targetBlockIdOverride?: string;
 }
 
@@ -175,6 +201,26 @@ const LIVE_CASES: readonly CaseSpec[] = [
     paragraphIndex: 2,
     v1Sentence: CLAUSE_REMOVED_V1,
     expectedSentence: CLAUSE_REMOVED_V1,
+  },
+  {
+    id: "abbreviation-inside",
+    label: "Abbreviation inside the sentence",
+    paragraphIndex: 6,
+    before: "The U.K. ",
+    v1Sentence: "Treasury sets the base rate at 4%.",
+    quote: CLAUSE_TREASURY_V1,
+    expectedSentence: CLAUSE_TREASURY_V2,
+    dryMode: "whole-sentence",
+  },
+  {
+    id: "after-abbreviation",
+    label: "Citation right after an abbreviation",
+    paragraphIndex: 7,
+    v1Sentence: "Annual volume is approx.",
+    after: " US$40m under this agreement.",
+    quote: CLAUSE_VOLUME_V1,
+    expectedSentence: CLAUSE_VOLUME_V2,
+    dryMode: "whole-sentence",
   },
 ];
 
@@ -514,6 +560,8 @@ function buildCitedSeedUpdate(
   paragraphs: ReadonlyArray<{
     id: string;
     text: string;
+    /** Where the Citation goes in `text`; by default right before its full stop. */
+    citeAt?: number;
     citation?: {
       documentId: string;
       documentName: string;
@@ -539,9 +587,10 @@ function buildCitedSeedUpdate(
     const before = Y.encodeStateVector(doc);
     const content: JSONContent[] = paragraphs.map((p) => {
       const inline: JSONContent[] = [];
-      if (p.citation && p.text.endsWith(".")) {
+      const citeAt = p.citeAt ?? (p.text.endsWith(".") ? p.text.length - 1 : undefined);
+      if (p.citation && citeAt !== undefined) {
         inline.push(
-          { type: "text", text: p.text.slice(0, -1) },
+          { type: "text", text: p.text.slice(0, citeAt) },
           {
             type: "citation",
             attrs: {
@@ -556,7 +605,7 @@ function buildCitedSeedUpdate(
               check: "found",
             },
           },
-          { type: "text", text: "." },
+          { type: "text", text: p.text.slice(citeAt) },
         );
       } else {
         inline.push({ type: "text", text: p.text });
@@ -673,16 +722,11 @@ export async function runUpdateCitation(
   const guardCases = DRY_RUN_GUARD_CASES.filter((spec) => !files || spec.id !== "drop-new-cite");
   const activeCases = dryRun ? [...LIVE_CASES, ...guardCases] : [...LIVE_CASES];
   const docTitle = v1Doc.title ?? DOC_FILENAME;
-  const paraIds: string[] = [
-    randomUUID(),
-    randomUUID(),
-    randomUUID(),
-    randomUUID(),
-    ...(dryRun ? [randomUUID(), randomUUID()] : []),
-  ];
+  const paraIds: string[] = Array.from({ length: 8 }, () => randomUUID());
   const seedParagraphs: Array<{
     id: string;
     text: string;
+    citeAt?: number;
     citation?: {
       documentId: string;
       documentName: string;
@@ -696,18 +740,19 @@ export async function runUpdateCitation(
   }> = [];
 
   const seedCase = async (spec: CaseSpec) => {
-    const found = await host.searchPassages(spec.v1Sentence, {
+    const quote = spec.quote ?? spec.v1Sentence;
+    const found = await host.searchPassages(quote, {
       documentIds: [v1Doc.id],
       limit: 5,
     });
-    const passage = found.find((p) => p.text.includes(spec.v1Sentence)) ?? found[0];
+    const passage = found.find((p) => p.text.includes(quote)) ?? found[0];
     if (!passage) throw new Error(`Could not find v1 passage for ${spec.id}.`);
     // Narrow to the exact Unit/Location as IncarnaMind's own Citation minting does.
     const verified = await host.recheckCitation({
       documentId: v1Doc.id,
       pageFrom: null,
       pageTo: null,
-      quote: spec.v1Sentence,
+      quote,
       contentHash: v1Hash,
       mindId,
     });
@@ -715,7 +760,10 @@ export async function runUpdateCitation(
     const paraId = paraIds[spec.paragraphIndex] ?? randomUUID();
     seedParagraphs.push({
       id: paraId,
-      text: `${spec.before ?? ""}${spec.v1Sentence}`,
+      text: `${spec.before ?? ""}${spec.v1Sentence}${spec.after ?? ""}`,
+      ...(spec.after !== undefined && {
+        citeAt: `${spec.before ?? ""}${spec.v1Sentence}`.length,
+      }),
       citation: {
         documentId: v1Doc.id,
         documentName: docTitle,
@@ -724,7 +772,7 @@ export async function runUpdateCitation(
         pageFrom: exact ? (exact.pageFrom ?? null) : null,
         pageTo: exact ? (exact.pageTo ?? null) : null,
         location: exact ? (exact.location ?? null) : null,
-        quote: spec.v1Sentence,
+        quote,
       },
     });
   };
@@ -780,7 +828,7 @@ export async function runUpdateCitation(
         pageFrom: citeBefore?.pageFrom ?? null,
         pageTo: citeBefore?.pageTo ?? null,
         location: citeBefore?.location ?? null,
-        quote: citeBefore?.quote ?? spec.v1Sentence,
+        quote: citeBefore?.quote ?? spec.quote ?? spec.v1Sentence,
       };
       const recheck = await host.recheckCitation({
         documentId: v1Doc.id,
@@ -893,7 +941,7 @@ export async function runUpdateCitation(
               blockId: targetBlockId,
               before: spec.before ?? "",
               sentence: spec.v1Sentence,
-              after: "",
+              after: spec.after ?? "",
               documentId: v1Doc.id,
               newContentHash: v2Hash,
               ...(citeBefore?.id && { citationId: citeBefore.id }),

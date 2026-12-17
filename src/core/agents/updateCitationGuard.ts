@@ -6,15 +6,14 @@ import { refusalOf, type WriteReport } from "../proposals/apply";
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./noteAskPurpose";
 import { invalidNoteWrite } from "./noteWriteRefusal";
 import {
-  type BlockRead,
   type CitationInfo,
   findBlockById,
   hasOtherRequestProposal,
   type InlineRef,
   normalizeWords,
   readBlock,
-  stripBracketJoiners,
 } from "./updateCitationBlockRead";
+import { citationBelongsToSpan, currentAffixes, hasAffixes } from "./updateCitationSpan";
 
 const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
 
@@ -40,75 +39,6 @@ function sameInlineList(
       );
     })
   );
-}
-
-const hasAffixes = (prose: string, before: string, after: string): boolean =>
-  prose.startsWith(before) && prose.endsWith(after) && prose.length >= before.length + after.length;
-
-export function citationBelongsToSpan(
-  cite: CitationInfo,
-  start: number,
-  end: number,
-  leadingStart: boolean,
-): boolean {
-  return (leadingStart ? cite.offset >= start : cite.offset > start) && cite.offset <= end;
-}
-
-export function resolveCurrentAffixes(
-  beforeState: BlockRead,
-  guard: UpdateCitationTarget,
-): { before: string; after: string } | null {
-  const expectedBefore = stripBracketJoiners(guard.before);
-  const expectedSentence = stripBracketJoiners(guard.sentence);
-  const expectedAfter = stripBracketJoiners(guard.after);
-  if (
-    !guard.beforeClipped &&
-    !guard.afterClipped &&
-    hasAffixes(beforeState.prose, expectedBefore, expectedAfter)
-  ) {
-    return { before: expectedBefore, after: expectedAfter };
-  }
-  if (expectedSentence === "") return null;
-  const allMatches: number[] = [];
-  const anchored: number[] = [];
-  let from = 0;
-  while (from <= beforeState.prose.length - expectedSentence.length) {
-    const idx = beforeState.prose.indexOf(expectedSentence, from);
-    if (idx === -1) break;
-    allMatches.push(idx);
-    const beforeOk =
-      !guard.beforeClipped || beforeState.prose.slice(0, idx).endsWith(expectedBefore);
-    const afterOk =
-      !guard.afterClipped ||
-      beforeState.prose.slice(idx + expectedSentence.length).startsWith(expectedAfter);
-    if (beforeOk && afterOk) anchored.push(idx);
-    from = idx + 1;
-  }
-  // Always validate that the matched sentence still carries the original target Citation
-  // (even when only one text match remains, so deleting the cited copy can't redirect to another).
-  const byIdentity = (list: readonly number[]) =>
-    list.filter((idx) => {
-      const leading = idx === 0 || beforeState.prose[idx - 1] === "\n";
-      const end = idx + expectedSentence.length;
-      return beforeState.citations.some(
-        (cite) =>
-          citationBelongsToSpan(cite, idx, end, leading) &&
-          (guard.citationId
-            ? cite.id === guard.citationId
-            : cite.documentId === guard.documentId && cite.contentHash !== guard.newContentHash),
-      );
-    });
-  let matched = byIdentity(anchored);
-  if (matched.length === 0 && (guard.beforeClipped || guard.afterClipped) && guard.citationId) {
-    matched = byIdentity(allMatches);
-  }
-  if (matched.length !== 1) return null;
-  const idx = matched[0];
-  if (idx === undefined) return null;
-  return {
-    before: beforeState.prose.slice(0, idx),
-    after: beforeState.prose.slice(idx + expectedSentence.length),
-  };
 }
 
 function checkLegacyWithoutTarget(
@@ -211,7 +141,7 @@ export function checkUpdateCitation(
   }
 
   // (b) Exact prefix and suffix byte-equality on the cited Block against its current text.
-  const affixes = resolveCurrentAffixes(beforeState, guard);
+  const affixes = currentAffixes(beforeState, guard);
   if (!affixes) return "agents.propose.updateCitationTargetGone";
   const { before: actualBefore, after: actualAfter } = affixes;
   if (!hasAffixes(afterState.prose, actualBefore, actualAfter)) {

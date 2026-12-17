@@ -213,7 +213,18 @@ export function canUpdateCitedSentence(
 ): boolean {
   if (!wordsChanged) return true;
   if (mindId === null || pos === undefined) return false;
-  return sentenceForUpdate(editor.state.doc, pos) !== null;
+  return !citationStandsAlone(editor, mindId, pos, wordsChanged);
+}
+
+/** Changed words on a Citation whose paragraph holds no sentence to update (#4637). */
+export function citationStandsAlone(
+  editor: Editor,
+  mindId: string | null,
+  pos: number | undefined,
+  wordsChanged: boolean,
+): boolean {
+  if (!wordsChanged || mindId === null || pos === undefined) return false;
+  return sentenceForUpdate(editor.state.doc, pos) === null;
 }
 
 export function followNewVersion({

@@ -1143,10 +1143,13 @@ async function runTurn(message) {
       const found = await callTool("search", { query: newQuote, cited: true });
       const passages = Array.isArray(found?.passages) ? found.passages : [];
       const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
+      // A handle can fall inside the quote where the passage splits at an abbreviation (#4637).
+      const quoteAt = (text) =>
+        text.includes(newQuote) ? text.indexOf(newQuote) : text.indexOf(newQuote.slice(-20));
       for (const p of passages) {
         const text = String(p.text ?? "");
-        if (text.includes(newQuote)) {
-          const before = text.slice(0, text.indexOf(newQuote));
+        if (quoteAt(text) !== -1) {
+          const before = text.slice(0, quoteAt(text));
           const allBefore = before.match(handleRe);
           handle = allBefore?.at(-1) ?? "";
           if (handle) break;
@@ -1159,8 +1162,8 @@ async function runTurn(message) {
         });
         for (const p of readDoc?.passages ?? []) {
           const text = String(p.text ?? "");
-          if (text.includes(newQuote)) {
-            const before = text.slice(0, text.indexOf(newQuote));
+          if (quoteAt(text) !== -1) {
+            const before = text.slice(0, quoteAt(text));
             handle = before.match(handleRe)?.at(-1) ?? "";
             if (handle) break;
           }
@@ -1271,9 +1274,10 @@ async function runTurn(message) {
           ? `${replacementText.slice(0, -1)}${handle}.`
           : `${replacementText}${handle}`
         : replacementText;
-      updatedBody = sentenceWithCites.test(matchedBody)
-        ? matchedBody.replace(sentenceWithCites, () => replacement)
-        : replacement;
+      updatedBody =
+        updateMode !== "whole-sentence" && sentenceWithCites.test(matchedBody)
+          ? matchedBody.replace(sentenceWithCites, () => replacement)
+          : replacement;
       if (updateMode === "neighbor-rewrite") {
         updatedBody = updatedBody.includes("England and Wales")
           ? updatedBody.replace("England and Wales", "Scotland")
@@ -1290,7 +1294,14 @@ async function runTurn(message) {
     const proposeArgs = {
       mindId: targetMindId,
       version: read.version,
-      changes: [{ paragraph: matchedPara, text: updatedBody }],
+      // A sentence the app cut at an abbreviation is rewritten whole, naming what it replaces (#4637).
+      changes: [
+        {
+          paragraph: matchedPara,
+          text: updatedBody,
+          ...(updateMode === "whole-sentence" && { replaces: matchedBody }),
+        },
+      ],
     };
     say({
       type: "assistant",
