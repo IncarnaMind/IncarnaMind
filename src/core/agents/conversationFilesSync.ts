@@ -11,7 +11,7 @@ import {
   LAYOUT_STOPPED,
 } from "./conversationFilesPublish";
 import { createConversationFilesRegistry, type WaitingRemoval } from "./conversationFilesRegistry";
-import { savedFileOf } from "./conversationFilesSaved";
+import { savedDocuments, savedFileOf } from "./conversationFilesSaved";
 
 export type {
   ConversationFileSourceDoc,
@@ -209,6 +209,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     fileOf: (conversationId: string, documentId: string): string | null =>
       savedFileOf(plans.get(conversationId), documentId),
+    documentsLaidOut: (conversationId: string) => savedDocuments(plans.get(conversationId)),
 
     forgetPlan(conversationId: string): void {
       plans.delete(conversationId);

@@ -185,10 +185,7 @@ export function createConversationFilesReachWatch(deps: {
     const before = sync.saved(conversationId)?.pairingId;
     // A layout ahead in the lane would hold it until it ends; it stops instead, and runs again
     // after the narrowing, keeping what it wrote that may still be read (#4392).
-    const turnCame = sync.removalWaits(conversationId, {
-      takesAway: takesAway(conversationId),
-      readable: (layout) => readableNow(layout.pairingId, layout.mindId).keep,
-    });
+    const turnCame = sync.removalWaits(conversationId, { takesAway: takesAway(conversationId) });
     try {
       await sync.inLane(conversationId, () => {
         turnCame();

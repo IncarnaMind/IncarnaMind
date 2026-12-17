@@ -38,9 +38,21 @@ export const messages = {
   "agents.check.changedCites.fallbackDocument": "that Document",
   "agents.check.changedCites.one":
     "Sentence {sentences} wasn’t marked because that passage in {documents} changed since it was read. Read {documents} again with cited: true, then report again.",
+  "agents.check.changedFiles":
+    "Sentences {sentences} weren’t marked because {documents} changed since they were read. Their new versions are in {files}: read those files again, then report again.",
+  "agents.check.changedFiles.one":
+    "Sentence {sentences} wasn’t marked because {documents} changed since it was read. Its new version is in {files}: read that file again, then report again.",
   "agents.check.chosenOmitted": "Some Documents in this note’s Search scope weren’t searched.",
   "agents.check.chosenOmitted.all":
     "None of the Documents in this note’s Search scope could be searched here.",
+  "agents.check.citedDeleted":
+    "Deleted while you worked: {documents}. Sentences {sentences} weren’t marked; cite another Document for them or leave them unmarked.",
+  "agents.check.citedDeleted.one":
+    "Deleted while you worked: {documents}. Sentence {sentences} wasn’t marked; cite another Document for it or leave it unmarked.",
+  "agents.check.citedUnshared":
+    "No longer shared with you: {documents}. Sentences {sentences} weren’t marked; cite another Document for them or leave them unmarked.",
+  "agents.check.citedUnshared.one":
+    "No longer shared with you: {documents}. Sentence {sentences} wasn’t marked; cite another Document for it or leave it unmarked.",
   "agents.check.claimsLeft.one":
     "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.claimsLeft.other":
@@ -122,6 +134,10 @@ export const messages = {
     "The note’s next sentence is too long to come with this report. Call {call} for it.",
   "agents.check.nextPageFailed":
     "Your report landed, but the note’s next sentences couldn’t be given; call {call} to continue.",
+  "agents.check.documentsDeleted":
+    "Deleted while you worked: {documents}. This note has no Documents left to check it against; tell the User.",
+  "agents.check.documentsUnshared":
+    "No longer shared with you: {documents}. This note has no Documents left to check it against; tell the User.",
   "agents.check.noDocuments": "The note’s Folder has no Documents to check it against.",
   "agents.check.noDocuments.unfiled":
     "There are no Documents to check this note against yet. The User can add some in IncarnaMind.",

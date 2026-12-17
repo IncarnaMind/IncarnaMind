@@ -3,25 +3,17 @@ export interface ConversationFilesOwner {
   readonly pairingId: string;
 }
 
-/**
- * The layout running in a conversation (#4392): what it lays out once its inputs are gathered,
- * and the removal that stopped it, if one did.
- */
+/** The layout running in a conversation (#4392): what it lays out once its inputs are gathered. */
 export interface RunningLayout extends ConversationFilesOwner {
   documentIds: ReadonlySet<string> | null;
   mindIds: ReadonlySet<string> | null;
   stopped: boolean;
-  stoppedBy: WaitingRemoval | null;
 }
 
 /** A removal waiting for its turn in a conversation's lane (#4392). */
 export interface WaitingRemoval {
   /** Whether it takes away a copy on disk or something the layout lays out. */
   readonly takesAway: (layout: RunningLayout) => boolean;
-  /** Whether the layout's program may still read a Document or Note, asked when it is called. */
-  readonly readable: (
-    layout: RunningLayout,
-  ) => (item: { readonly documentId?: string; readonly mindId?: string }) => boolean;
 }
 
 /**
@@ -66,7 +58,6 @@ export function createConversationFilesRegistry() {
         documentIds: null,
         mindIds: null,
         stopped: false,
-        stoppedBy: null,
       };
       running.set(id, run);
       return run;
@@ -92,7 +83,6 @@ export function createConversationFilesRegistry() {
       for (const removal of removals.get(id) ?? []) {
         if (!removal.takesAway(run)) continue;
         run.stopped = true;
-        run.stoppedBy = removal;
         return;
       }
     },

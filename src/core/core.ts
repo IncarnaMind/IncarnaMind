@@ -102,9 +102,13 @@ import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
 import { formatDocumentUnitsText } from "./agents/conversationFilesFormat";
+import { documentTextOf } from "./agents/conversationFilesGather";
 import { createCoreConversationFiles } from "./agents/conversationFilesHooks";
 import { wireCoreConversationFilesLifecycle } from "./agents/conversationFilesLifecycle";
-import { snapshotLiveMeetingTranscripts } from "./agents/conversationFilesMeeting";
+import {
+  snapshotLiveMeetingTranscripts,
+  transcriptTextKey,
+} from "./agents/conversationFilesMeeting";
 import { createFilesClosing } from "./agents/conversationFilesWork";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
@@ -7573,6 +7577,16 @@ export function createCore(adapters: CoreAdapters): Core {
         allOpenSearchableCount: () => documents.allOpenSearchableCount(),
       }),
       noteTranscripts: () => noteTranscripts(db),
+      transcriptKeyNow: (documentId) =>
+        transcriptTextKey(
+          documentTextOf(
+            {
+              readUnits: (id) => documents.readUnits(id).units,
+              speakersOf: (id) => documents.speakersOf(id),
+            },
+            documentId,
+          ),
+        ),
       refreshLiveTranscripts: (documentIds) => {
         if (!transcripts) return;
         const live = [...liveMeetings].flatMap(([meetingId, documentId]) =>

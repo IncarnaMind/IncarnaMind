@@ -15,6 +15,7 @@ import {
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import {
   BLOCK_ID_ATTRIBUTE,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   type Mind,
   PROPOSAL_DELETE_MARK,
@@ -43,6 +44,7 @@ function noteWithWaitingProposal(requestId: string): Y.Doc {
   });
   text.insert(text.length, "Waiting rewrite.", {
     [PROPOSAL_INSERT_MARK]: { id: "prop-1", request: requestId },
+    [GENERATED_MARK]: {},
   });
   recordProposalRequest(doc, requestId, {
     source: "outside-agent",
@@ -515,6 +517,7 @@ describe("Change Card follow-up revision helpers", () => {
       t.insert(t.length, newText, {
         [PROPOSAL_DELETE_MARK]: null,
         [PROPOSAL_INSERT_MARK]: { id: propId, request: "req-shared" },
+        [GENERATED_MARK]: {},
       });
     };
     addPara("blk-1", "prop-1", "First old.", "First waiting.");

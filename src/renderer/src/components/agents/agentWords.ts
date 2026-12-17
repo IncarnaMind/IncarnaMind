@@ -199,13 +199,15 @@ export function activityWords(activity: AgentActivity, t: Translate): string {
     activity.tool === "propose_changes" && activity.outcome === "done" && activity.count === null;
   if (applied) return t("agents.activity.changed", { text });
   const what =
-    activity.tool === "read_request" && text === ""
-      ? t("agents.activity.read_request.none")
-      : t(`agents.activity.${activity.tool}`, { text });
+    activity.tool === "create_mind" && activity.outcome !== "done"
+      ? t("agents.activity.create_mind.failed", { text })
+      : activity.tool === "read_request" && text === ""
+        ? t("agents.activity.read_request.none")
+        : t(`agents.activity.${activity.tool}`, { text });
   if (activity.outcome !== "done") {
-    const reason = activity.writeProblem
-      ? t(`noteColumn.writeProblem.${activity.writeProblem}`)
-      : t(`agents.reason.${activity.problem ?? "failed"}`);
+    if (activity.writeProblem)
+      return `${what} · ${t(`noteColumn.writeProblem.${activity.writeProblem}`)}`;
+    const reason = t(`agents.reason.${activity.problem ?? "failed"}`);
     return `${what} · ${t(
       activity.outcome === "refused" ? "agents.activity.refused" : "agents.activity.failed",
       { reason },

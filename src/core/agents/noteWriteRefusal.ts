@@ -13,7 +13,8 @@ const writeProblemOf: Partial<Record<AgentProblem, NoteWriteProblem>> = {
   off: "connection",
   "local-mode": "connection",
   consent: "connection",
-  "no-folders": "connection",
+  "no-folders": "no-folders",
+  "too-many": "too-many",
   invalid: "invalid",
 };
 
@@ -33,7 +34,17 @@ const changeProblemOf: Partial<Record<ChangeRefused["key"], NoteWriteProblem>> =
   "agents.propose.tableFigureHandle": "figure",
   "agents.propose.emptyTab": "empty-text",
   "agents.propose.tableGone": "reread",
+  "agents.propose.tableAlign": "table-align",
 };
+
+export function noteWriteProblemForTool(
+  tool: string,
+  error: unknown,
+): { writeProblem?: NoteWriteProblem } {
+  return tool === "propose_changes" || tool === "create_mind"
+    ? { writeProblem: noteWriteProblem(error) }
+    : {};
+}
 
 export class InvalidNoteWrite extends AgentRefusedError {
   constructor(

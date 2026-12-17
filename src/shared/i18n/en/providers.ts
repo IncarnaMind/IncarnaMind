@@ -111,6 +111,7 @@ export const messages = {
     "No keyring is running: keys would be saved as plain text. Start GNOME Keyring or KWallet, then restart IncarnaMind.",
 
   "providers.secrets.plainText.title": "No keyring is running",
+  "providers.secrets.readFailed": "Couldn’t check key storage",
   "providers.secrets.unavailable":
     "This system can’t encrypt API keys, so they can’t be saved. Use Ollama or a server that needs no key.",
   "providers.sends.chat":

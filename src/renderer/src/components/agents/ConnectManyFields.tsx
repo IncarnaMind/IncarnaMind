@@ -154,7 +154,8 @@ export function ConnectManyFields({
   const [previews, setPreviews] = useState<Partial<Record<AgentClientId, AgentSetupPreview>>>({});
   const reportError = useAppStore((state) => state.reportError);
   const clientKey = clients.map((client) => client.id).join(",");
-  const { storage, canKeepKey, accept: acceptPlainText } = useSecretStorage(clientKey);
+  const secretState = useSecretStorage(clientKey);
+  const { canKeepKey } = secretState;
   const fileClientIds = useMemo(
     () => clients.filter((client) => client.setup === "file").map((client) => client.id),
     [clients],
@@ -365,7 +366,7 @@ export function ConnectManyFields({
       {selectedClients.length === 0 && (
         <p className={hintClass}>{t("agents.connectAll.pickApp")}</p>
       )}
-      <AgentSecretNotice storage={storage} onAccept={acceptPlainText} />
+      <AgentSecretNotice state={secretState} />
       {problem && (
         <p data-testid="connect-many-problem" role="alert" className={errorTextClass}>
           <ProblemMark />
