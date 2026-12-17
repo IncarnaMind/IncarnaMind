@@ -26,6 +26,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { generateText, NoObjectGeneratedError, Output } from "ai";
+import { numbersBacked } from "../../shared/numbersBacked";
 import type { Citing, FoundPassage } from "../answers/citing";
 import { replyJson } from "../answers/judge";
 import { createWindowBudget } from "../answers/window";
@@ -45,7 +46,6 @@ import { keywordTerms } from "../documents/keywords";
 import { ConsentDeclinedError, InvalidInputError, isRecord, LocalModeError } from "../errors";
 import type { createEventHub } from "../events";
 import { parseIds, parseMindId } from "../minds";
-import { numbersBacked } from "../../shared/numbersBacked";
 import { givesStructuredOutput } from "../providers/capabilities";
 import type { PreparedChatModel } from "../providers/chat";
 import { outputTokens } from "../providers/outputLimits";

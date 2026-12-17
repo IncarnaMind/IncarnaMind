@@ -28,7 +28,6 @@ import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures"
 import { chartCheckText, chartPoints, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
 import { asCitedNow } from "../../../shared/citedNow";
-import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import {
   analysisFigureShown,
   type ClaimCheckNow,
@@ -48,6 +47,7 @@ import {
 import { firstReadingOf } from "../../../shared/claimParts";
 import { type InlineTextPiece, inlineRange, projectInlineText } from "../../../shared/inlineText";
 import { ySyncOf } from "../../../shared/markKeys";
+import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";

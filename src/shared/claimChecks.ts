@@ -406,6 +406,7 @@ export {
   checkJudges,
   inheritJudgeIdentity,
 } from "./claimCheckJudges";
+export { withPageConfirmed } from "./scanConfirmed";
 
 /**
  * Why a check no longer holds: its sentence was edited (an accepted change

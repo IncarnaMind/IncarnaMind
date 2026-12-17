@@ -14,10 +14,13 @@ import type {
   ScannedQuote,
   ScannedText,
 } from "../../src/core/api";
+import { CLAIM_CHECK_MARK } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { type ClaimCheckShown, readClaimCheck, storedCheck } from "../../src/shared/claimChecks";
 import { reasonText } from "../../src/shared/claimReason";
 import { translate } from "../../src/shared/i18n";
+import { withPageConfirmed } from "../../src/shared/scanConfirmed";
 import { unsureStretches, unsureWordsDetail, unsureWordsOf } from "../../src/shared/unsureWords";
 
 const PNG_1X1 = new Uint8Array([
@@ -122,6 +125,8 @@ async function renderCard(options: {
   sentence: string;
   evidence?: CitationAttributes | null;
   documents?: { id: string; name: string; contentHash: string }[];
+  check?: Partial<ClaimCheckAttributes>;
+  shown?: ClaimCheckShown;
 }) {
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({
@@ -134,9 +139,19 @@ async function renderCard(options: {
     reason: options.reason,
     detail: options.detail,
     evidence: options.evidence ?? null,
+    ...options.check,
   };
   const content: JSONContent[] = [
-    { type: "paragraph", content: [{ type: "text", text: options.sentence }] },
+    {
+      type: "paragraph",
+      content: [
+        {
+          type: "text",
+          text: options.sentence,
+          marks: [{ type: CLAIM_CHECK_MARK, attrs: storedCheck(check) }],
+        },
+      ],
+    },
   ];
   editor = new Editor({
     element: globalThis.document.createElement("div"),
@@ -145,11 +160,11 @@ async function renderCard(options: {
   });
   const claim = {
     check,
-    reads: check,
-    from: 0,
-    to: options.sentence.length,
-    sentence: { from: 0, to: options.sentence.length, text: options.sentence },
-    shown: { state: "not-checked" as const, reason: options.reason },
+    reads: withPageConfirmed(check),
+    from: 1,
+    to: options.sentence.length + 1,
+    sentence: { from: 1, to: options.sentence.length + 1, text: options.sentence },
+    shown: options.shown ?? { state: "not-checked" as const, reason: options.reason },
   };
   const noop = () => undefined;
   const onCheckAgain = vi.fn();
@@ -200,7 +215,17 @@ async function renderCard(options: {
     await Promise.resolve();
     await Promise.resolve();
   });
-  return { onCheckAgain };
+  return { onCheckAgain, editor };
+}
+
+/** The check the sentence's mark stores now, as the app reads it back. */
+function markedCheck(): ClaimCheckAttributes | null {
+  let found: ClaimCheckAttributes | null = null;
+  editor?.state.doc.descendants((node) => {
+    const mark = node.marks.find((each) => each.type.name === CLAIM_CHECK_MARK);
+    if (mark && !found) found = readClaimCheck(mark.attrs);
+  });
+  return found;
 }
 
 describe("Check card scan and lookup reasons (#4346)", () => {
@@ -332,7 +357,8 @@ describe("Check card scan and lookup reasons (#4346)", () => {
       expect(container.querySelector('[data-testid="claim-check-again"]')?.textContent).toBe(
         checkAgainLabel,
       );
-      // Matches the page is intentionally not offered on the Check card (#4346).
+      // A mark that kept no verdict has nothing to show on the User's word: a new Check instead.
+      expect(container.querySelector('[data-testid="claim-matches-page"]')).toBeNull();
       expect(container.querySelector('[data-testid="citation-page-checked"]')).toBeNull();
       expect(container.textContent).not.toContain(translate(language, "citation.pageChecked"));
     },
@@ -514,4 +540,121 @@ describe("Check card scan and lookup reasons (#4346)", () => {
     ]);
     expect(unsureWordsOf(unsureWordsDetail(["[30]"]))).toEqual(["[30]"]);
   });
+});
+
+describe("Matches the page on a Check card (#4346)", () => {
+  const word = "£2.4";
+  const docName = "Utility bill";
+  const documents = [{ id: "doc-scan", name: docName, contentHash: "hash-scan-1" }];
+  const sentence = "Water charges for Q3 totalled £2.4 million across 14 depots.";
+  const unsureQuote: CitationAttributes = {
+    passageId: "p-scan",
+    documentId: "doc-scan",
+    documentName: docName,
+    contentHash: "hash-scan-1",
+    pageFrom: 1,
+    pageTo: 1,
+    location: { kind: "page", from: 1, to: 1 },
+    quote: "Water charges for Q3 totalled £2.4 million.",
+    check: "cant-check",
+    checkReason: "unsure-word",
+    unsure: [word],
+  };
+  const foundQuote: CitationAttributes = {
+    passageId: "p-depots",
+    documentId: "doc-scan",
+    documentName: docName,
+    contentHash: "hash-scan-1",
+    pageFrom: 2,
+    pageTo: 2,
+    location: { kind: "page", from: 2, to: 2 },
+    quote: "Charges cover 14 depots.",
+    check: "found",
+    checkReason: null,
+  };
+  const given = {
+    verdict: "supported" as const,
+    says: "The bill puts Q3 water charges at £2.4 million across 14 depots.",
+    unsupported: null,
+    calculation: null,
+    found: [foundQuote],
+  };
+
+  beforeEach(() => {
+    bridgeAnswers.readScannedQuote = async () => ({ from: "scan", unsure: [word] });
+  });
+
+  // protects=a Not checked card whose Check kept a verdict offers Matches the page with the Citation card's words, shows the quote it found beside, and pressing it keeps the User's word on that quote so the mark reads as the verdict, the card then saying it was checked on the page, in EN and ZH (#4346); fails_when=the control is missing, writes nothing, asks for a new Check, or the card still shows Not checked
+  test.each(["en", "zh-CN"] as const)(
+    "keeps the User's word and shows the verdict held back (%s)",
+    async (language) => {
+      await renderCard({
+        language,
+        reason: "unsure-word",
+        detail: word,
+        sentence,
+        evidence: unsureQuote,
+        documents,
+        check: { given },
+      });
+      const press = container.querySelector<HTMLButtonElement>(
+        '[data-testid="claim-matches-page"]',
+      );
+      expect(press?.textContent).toBe(translate(language, "citation.pageChecked"));
+      expect(
+        container.querySelector('[data-testid="claim-found-beside"] [data-testid="claim-quote"]')
+          ?.textContent,
+      ).toBe(foundQuote.quote);
+
+      await act(async () => press?.click());
+      const stored = markedCheck();
+      expect(stored?.state).toBe("not-checked");
+      expect(stored?.evidence?.pageChecked).toBe(true);
+      if (!stored) throw new Error("the mark is gone");
+      expect(withPageConfirmed(stored).state).toBe("supported");
+
+      await renderCard({
+        language,
+        reason: "unsure-word",
+        detail: word,
+        sentence,
+        documents,
+        check: stored,
+        shown: { state: "supported" },
+      });
+      expect(container.querySelector('[data-testid="claim-matches-page"]')).toBeNull();
+      expect(container.querySelector('[data-testid="claim-page-checked"]')?.textContent).toBe(
+        translate(language, "citation.pageChecked.done"),
+      );
+      expect(container.textContent).not.toContain(translate(language, "claim.checkAgain"));
+    },
+  );
+
+  // protects=a verdict that stands on its found quote keeps the scan's unsure quote on the card beside it, naming its word, in EN and ZH (#4346); fails_when=the unsure quote is dropped or its word isn't named
+  test.each(["en", "zh-CN"] as const)(
+    "keeps an unsure quote beside a verdict its found quote holds (%s)",
+    async (language) => {
+      await renderCard({
+        language,
+        reason: "unsure-word",
+        detail: null,
+        sentence,
+        documents,
+        check: {
+          state: "supported",
+          reason: null,
+          says: given.says,
+          evidence: foundQuote,
+          scanQuotes: [unsureQuote],
+        },
+        shown: { state: "supported" },
+      });
+      const beside = container.querySelector('[data-testid="claim-scan-beside"]');
+      expect(beside?.querySelector('[data-testid="citation-unsure-word"]')?.textContent).toBe(word);
+      expect(beside?.querySelector('[data-testid="citation-scan"]')?.textContent).toBe(
+        translate(language, "citation.scan.unsure.one"),
+      );
+      expect(container.querySelector('[data-testid="claim-matches-page"]')).toBeNull();
+    },
+  );
 });

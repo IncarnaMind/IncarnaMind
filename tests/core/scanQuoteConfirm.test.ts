@@ -3,6 +3,8 @@
  * the Check gave is kept on the Not checked mark, and shows once the User confirms the page.
  */
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { Document, OwnAiCheckEnd } from "../../src/core";
@@ -10,11 +12,13 @@ import type { ClaimCheckAttributes } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown, storedCheck } from "../../src/shared/claimChecks";
+import { type MessageKey, translate } from "../../src/shared/i18n";
 import { checkKeyOf } from "../../src/shared/markKeys";
 import { withPageChecked } from "../../src/shared/scanConfirmed";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { NO_MODEL_FILES } from "../helpers/core";
+import { createTempDataFolder, NO_MODEL_FILES } from "../helpers/core";
+import { recordRows } from "../helpers/csv";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
@@ -100,6 +104,24 @@ function writeCheck(client: MindClient, check: ClaimCheckAttributes): void {
 /** The mark as the Note holds it, unread: what a build that doesn't know the verdict kept reads. */
 function storedMark(client: MindClient, check: ClaimCheckAttributes): unknown {
   return textOf(client, check.text).toDelta()[0]?.attributes?.[checkKeyOf(check.id)];
+}
+
+type Core = Awaited<ReturnType<typeof startAgentsCore>>["core"];
+
+/** The check record CSV's row for `text`: its result and the quote it shows. */
+async function recordRow(core: Core, mindId: string, language: Language, text: string) {
+  const outDir = await createTempDataFolder();
+  await core.setOutputLocation(outDir);
+  const saved = await core.saveCheckRecord(mindId);
+  if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+  const csv = readFileSync(join(outDir, saved.file.name.replace(/\.(pdf|csv)$/, ".csv")), "utf8");
+  const column = (key: MessageKey) => translate(language, key);
+  const row = recordRows(csv).find((each) => each[column("checkRecord.column.sentence")] === text);
+  return {
+    result: row?.[column("checkRecord.column.result")],
+    quote: row?.[column("checkRecord.column.quote")],
+    says: row?.[column("checkRecord.column.says")],
+  };
 }
 
 function markIn(client: MindClient, text: string): ClaimCheckAttributes {
@@ -248,6 +270,11 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
       expect(held.given?.verdict).toBe("supported");
       expect(held.given?.found.map((each) => each.quote)).toEqual([fx.cleanLine]);
 
+      // The check record says what the card does: Not checked on the unsure quote, then the verdict.
+      expect(await recordRow(core, mind.id, language, fx.noFigureClaim)).toMatchObject({
+        result: translate(language, "aiStatement.sentences.notChecked"),
+        quote: fx.unsureLine,
+      });
       const unsureQuote = held.evidence;
       if (!unsureQuote) throw new Error("No unsure quote.");
       writeCheck(window, withPageChecked(held, unsureQuote));
@@ -255,6 +282,10 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
       for (const client of [window, other]) {
         expect(shown(markIn(client, fx.noFigureClaim))).toEqual({ state: "supported" });
       }
+      expect(await recordRow(core, mind.id, language, fx.noFigureClaim)).toMatchObject({
+        result: translate(language, "aiStatement.sentences.supported"),
+        quote: fx.unsureLine,
+      });
       const confirmed = markIn(other, fx.noFigureClaim);
       // A build from before this reads what is stored: Not checked, for the word.
       expect(storedMark(other, held)).toMatchObject({
@@ -292,8 +323,13 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
       expect(shown(contradicted)).toEqual({ state: "not-checked", reason: "unsure-word" });
       const contradictedQuote = contradicted.evidence;
       if (!contradictedQuote) throw new Error("No unsure quote.");
-      expect(shown(withPageChecked(contradicted, contradictedQuote))).toEqual({
-        state: "contradicted",
+      writeCheck(window, withPageChecked(contradicted, contradictedQuote));
+      await window.settled();
+      expect(shown(markIn(window, fx.contradictedClaim))).toEqual({ state: "contradicted" });
+      expect(await recordRow(core, mind.id, language, fx.contradictedClaim)).toEqual({
+        result: translate(language, "aiStatement.sentences.contradicted"),
+        quote: fx.unsureLine,
+        says: fx.explanation,
       });
 
       const notFound = markIn(window, fx.notFoundClaim);

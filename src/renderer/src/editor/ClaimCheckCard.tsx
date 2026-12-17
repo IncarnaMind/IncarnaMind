@@ -173,6 +173,7 @@ import {
   showsEveryQuote,
 } from "./ClaimPartRows";
 import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
+import { confirmScanQuote, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
 import { ClaimSentence } from "./ClaimSentence";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import { type CardAction, splitActions } from "./cardActions";
@@ -1701,6 +1702,7 @@ export function ClaimCard({
       : null;
   const awaiting = foundElsewhere(claim);
   const scanCantCheck = scanNotChecked(shown, check);
+  const toConfirm = quoteToConfirm(claim);
   const evidence =
     (decided && fromPassage) || differs || scanCantCheck !== null
       ? check.evidence
@@ -2168,6 +2170,15 @@ export function ClaimCard({
         },
       // Checked again, a ✓ waiting on its found Passage gets the same answer: adding it is the way (#3019).
       canEdit &&
+        toConfirm && {
+          key: "matches-page",
+          testId: "claim-matches-page",
+          icon: CheckLineIcon,
+          label: t("citation.pageChecked"),
+          primary: true,
+          onClick: () => confirmScanQuote(editor, claim, toConfirm),
+        },
+      canEdit &&
         (state === "needs-recheck" ||
           searchFirst ||
           (state === "not-checked" &&
@@ -2182,7 +2193,7 @@ export function ClaimCard({
           testId: "claim-check-again",
           icon: RetryLineIcon,
           label: t("claim.checkAgain"),
-          primary: scanCantCheck === null,
+          primary: scanCantCheck === null || (scanCantCheck === "unsure-word" && !check.given),
           disabled: checking,
           onClick: () => onCheckAgain(),
         },
@@ -2836,6 +2847,7 @@ export function ClaimCard({
               </p>
             )}
             {quoteGroupsShown}
+            <ScanQuotesBeside check={check} documents={documents} />
             <ReplacedQuotes quotes={replaced.quotes} onOpen={onOpen} />
             {noneLine}
             {soleRow?.part.citedCaseUnchecked && soleRow.part.verdict === "unsupported" && (

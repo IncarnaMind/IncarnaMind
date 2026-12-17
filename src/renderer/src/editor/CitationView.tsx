@@ -120,6 +120,7 @@ import {
   useCitedOrigin,
 } from "./mindContext";
 import { Popover } from "./Popover";
+import { confirmPage } from "./pageCheck";
 import {
   type CitationRun,
   onPeek,
@@ -598,8 +599,7 @@ export function CitationView({
     !inFootnote
       ? () => {
           dismiss();
-          asOneStep(editor, () => updateAttributes({ pageChecked: true }));
-          offerEditorUndo(editor, (t) => t("citation.pageChecked.undo"));
+          confirmPage(editor, () => updateAttributes({ pageChecked: true }));
           editor.view.focus();
         }
       : null;

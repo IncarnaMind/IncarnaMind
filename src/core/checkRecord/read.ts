@@ -48,6 +48,7 @@ import {
 } from "../../shared/noteHealth";
 import { readOpinionSentences, resolveOpinions } from "../../shared/opinions";
 import { workingAddsUp } from "../../shared/plainFigures";
+import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
 import {
   citationSignOffBasis,
@@ -621,7 +622,18 @@ export function readRecord(sources: RecordSources): {
   const recordCites: RecordCiteItem[] = [];
   const requests: string[] = [];
   const checked = checkedSentences(fragment);
-  for (const { element, from, to, check, sentence, cited, citations, place, noteText } of checked) {
+  for (const {
+    element,
+    from,
+    to,
+    sentence,
+    cited,
+    citations,
+    place,
+    noteText,
+    ...marked
+  } of checked) {
+    const check = withPageConfirmed(marked.check);
     requests.push(check.request);
     const shown = reading.ofMarked(
       {
