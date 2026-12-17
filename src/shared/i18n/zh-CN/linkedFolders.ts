@@ -14,7 +14,7 @@ export const messages = {
   "linkedFolders.pick.title": "选择要关联的文件夹",
   "linkedFolders.preview.already": "“{name}”已是关联文件夹，其中的文件已在 IncarnaMind 中。",
   "linkedFolders.preview.becomesFolder":
-    "其中的文件会放进同名文件夹，新文件也会自动加入。IncarnaMind 不会移动或删除其中已有的文件；只有你亲手编辑，或确认你的 AI 提出的修改时才会修改文件，且可以一步恢复原样。",
+    "文件留在原处，新文件会自动加入。只有你编辑文件或接受 AI 的修改时，文件才会改动，并且可以恢复。",
   "linkedFolders.preview.cancel": "取消",
   "linkedFolders.preview.close": "关闭",
   "linkedFolders.preview.confirm": "关联文件夹",
@@ -31,7 +31,7 @@ export const messages = {
   "linkedFolders.preview.noFiles": "还没有支持的文件。之后放进去的文件会自动读取。",
   "linkedFolders.preview.onlineOnly.one": "1 个仅在云端的文件暂时跳过。",
   "linkedFolders.preview.onlineOnly.other": "{count} 个仅在云端的文件暂时跳过。",
-  "linkedFolders.preview.time": "读取需要{time}，从最新的文件开始。",
+  "linkedFolders.preview.time": "读取{time}",
   "linkedFolders.preview.title": "关联这个文件夹？",
   "linkedFolders.preview.titleLinked": "已在 IncarnaMind 中",
   "linkedFolders.resume": "继续读取",

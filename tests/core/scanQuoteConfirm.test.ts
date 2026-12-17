@@ -49,6 +49,8 @@ const FIXTURES: Record<
     noFigureClaim: string;
     /** Cites a found line that holds its figure and the unsure one. */
     figureClaim: string;
+    /** Writes its figure in words, citing the line without it and the unsure one. */
+    wordsClaim: string;
     contradictedClaim: string;
     notFoundClaim: string;
     explanation: string;
@@ -63,6 +65,7 @@ const FIXTURES: Record<
     figureLine: "The audited Q3 water total stands at £2.4 million.",
     noFigureClaim: "Water charges for Q3 totalled £2.4 million across all depots.",
     figureClaim: "Q3 water charges came to £2.4 million.",
+    wordsClaim: "Water charges came to two point four million pounds.",
     contradictedClaim: "Water charges for Q3 totalled £5.0 million across all depots.",
     notFoundClaim: "Sewerage rebates exceeded £9 million in December.",
     explanation: "The scanned utility bill states the water charges.",
@@ -76,6 +79,7 @@ const FIXTURES: Record<
     figureLine: "经审计的第三季度水费总额为 61,200 元。",
     noFigureClaim: "第三季度水费合计 61,200 元，覆盖全部库区。",
     figureClaim: "第三季度水费为 61,200 元。",
+    wordsClaim: "水费为六万一千二百元。",
     contradictedClaim: "第三季度水费合计 95,000 元，覆盖全部库区。",
     notFoundClaim: "十二月污水处理退费超过九十万元。",
     explanation: "扫描水电账单记载了水费。",
@@ -155,6 +159,7 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
         const cites: Record<string, [string, (string | undefined)[]]> = {
           [fx.noFigureClaim]: ["supported", [clean, unsure]],
           [fx.figureClaim]: ["supported", [figure, unsure]],
+          [fx.wordsClaim]: ["supported", [clean, unsure]],
           [fx.contradictedClaim]: ["contradicted", [unsure]],
           [fx.notFoundClaim]: ["not found", [unsure]],
         };
@@ -225,6 +230,7 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
       writeMind(window, [
         note(fx.noFigureClaim),
         note(fx.figureClaim),
+        note(fx.wordsClaim),
         note(fx.contradictedClaim),
         note(fx.notFoundClaim),
       ]);
@@ -271,6 +277,11 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
       expect(held.evidence).toMatchObject({ quote: fx.unsureLine, checkReason: "unsure-word" });
       expect(held.given?.verdict).toBe("supported");
       expect(held.given?.found.map((each) => each.quote)).toEqual([fx.cleanLine]);
+      // A figure in words or Chinese numerals is a figure too: the found line doesn't hold it.
+      expect(shown(markIn(window, fx.wordsClaim))).toEqual({
+        state: "not-checked",
+        reason: "unsure-word",
+      });
 
       // The check record says what the card does: Not checked on the unsure quote, then the verdict.
       expect(await recordRow(core, mind.id, language, fx.noFigureClaim)).toMatchObject({

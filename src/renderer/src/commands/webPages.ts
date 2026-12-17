@@ -1,6 +1,7 @@
 import { writeClipboardText } from "../clipboard";
 import { useAppStore } from "../store";
 import { useWebPages } from "../webPages";
+import { citationHandle } from "./handles";
 import { openDocument } from "./openDocument";
 import type { Command, CommandContext } from "./registry";
 import { documentsOf, everyDocument } from "./targets";
@@ -36,15 +37,24 @@ export const webPageCommands: readonly Command[] = [
     id: "document.openLivePage",
     label: "webPages.openLive",
     group: "file",
-    appliesTo: ["document"],
-    when: onWebPages,
+    when: (ctx) =>
+      onWebPages(ctx) ||
+      !!ctx.here?.["document.openLivePage"] ||
+      (ctx.surface === "palette" && !!citationHandle.current?.here()?.["document.openLivePage"]),
     reversible: true,
-    run: (ctx) =>
-      openDocument(
-        ctx,
-        "document.openLivePage",
-        webPagesOf(ctx).map((each) => each.id),
-      ),
+    run: (ctx) => {
+      const citation =
+        ctx.surface === "palette" && !onWebPages(ctx)
+          ? citationHandle.current?.here()?.["document.openLivePage"]
+          : undefined;
+      if (citation) citation();
+      else
+        openDocument(
+          ctx,
+          "document.openLivePage",
+          webPagesOf(ctx).map((each) => each.id),
+        );
+    },
   },
   {
     id: "document.copyAddress",

@@ -1,4 +1,5 @@
 import type { MeetingHelpTemplate, NoteEvent } from "../api";
+import { LANGUAGE_NAMES, LANGUAGES } from "../language";
 
 const calendarTitles = [
   [/\binterview\b|面试|访谈/iu, "meeting-interview"],
@@ -58,6 +59,8 @@ export interface WriteupTemplate {
 
 export interface WriteupPlan extends WriteupTemplate {
   sections: readonly string[];
+  /** The language the notes are written in: the call's, else the interface's. */
+  language?: string;
 }
 
 export function writeupPlan(template: WriteupTemplate, language: string): WriteupPlan {
@@ -78,6 +81,7 @@ export function writeupPlan(template: WriteupTemplate, language: string): Writeu
   );
   return {
     ...template,
+    language,
     sections: (rightLanguage.length > 0 ? rightLanguage : written).slice(0, 12),
   };
 }
@@ -103,10 +107,16 @@ export function writeupInstructions(plan: WriteupPlan): string {
  * `citesHandles` is false where the agent reads the Library as files and has no handles (#4392).
  */
 export function ownAiWriteupInstructions(plan: WriteupPlan, citesHandles: boolean): string[] {
+  const language = LANGUAGES.find((each) => each === plan.language);
   return [
     plan.sections.length > 0
       ? `A Meeting template was chosen. Organize the meeting notes under these exact level-2 Markdown headings (## Heading), in this order, omitting any section not supported by the Transcript: ${JSON.stringify(plan.sections)}.`
       : "A Meeting template was chosen. Follow the section order described by the template below, using level-2 Markdown headings (## Heading) and omitting any section not supported by the Transcript.",
+    ...(language
+      ? [
+          `Write the notes in ${LANGUAGE_NAMES[language]}, whatever language this request or the template guidance is in.`,
+        ]
+      : []),
     plan.fillUncovered
       ? "Keep every heading and line marked as the User's first. For remaining supported facts from the Transcript, put them under the matching template section heading. Omit unsupported sections; never invent material to fill them."
       : "Only fill under the headings and lines marked as the User's; leave out facts that do not answer a line or belong under a heading the User wrote.",
