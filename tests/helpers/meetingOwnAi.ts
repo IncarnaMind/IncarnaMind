@@ -4,6 +4,7 @@ import * as Y from "yjs";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import { createElement } from "../../src/core/answers/blocks";
 import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, type NoteTurnEvent } from "../../src/core/api";
+import { decideProposals } from "../../src/shared/proposals";
 import { connectLegacyAgent } from "./agents";
 import { startLiveAgentMeeting } from "./liveAgentMeeting";
 import { until } from "./transcription";
@@ -87,24 +88,41 @@ export async function noteXml(core: MeetingCore, mindId: string): Promise<string
   return xml;
 }
 
-/** Types a paragraph of the User's own at the Note's end, as the editor sends it. */
-export async function typeLine(core: MeetingCore, mindId: string, text: string): Promise<void> {
+/** Changes the Note's Blocks as the editor does, sending only what changed. */
+async function editNote(
+  core: MeetingCore,
+  mindId: string,
+  edit: (blocks: Y.XmlFragment) => void,
+): Promise<void> {
   const [snapshot] = await core.readMindContents([mindId]);
   if (!snapshot) throw new Error("Expected the Note's contents.");
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, snapshot.state);
     const before = Y.encodeStateVector(doc);
-    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    doc.transact(() => edit(doc.getXmlFragment(MIND_CONTENT_FIELD)));
+    await core.applyMindUpdate(mindId, Y.encodeStateAsUpdate(doc, before));
+  } finally {
+    doc.destroy();
+  }
+}
+
+/** Types a paragraph of the User's own at the Note's end, as the editor sends it. */
+export function typeLine(core: MeetingCore, mindId: string, text: string): Promise<void> {
+  return editNote(core, mindId, (blocks) =>
     blocks.insert(blocks.length, [
       createElement({
         type: "paragraph",
         attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
         content: [{ type: "text", text }],
       }),
-    ]);
-    await core.applyMindUpdate(mindId, Y.encodeStateAsUpdate(doc, before));
-  } finally {
-    doc.destroy();
-  }
+    ]),
+  );
+}
+
+/** The User presses Reject on every change waiting in the Note. */
+export function rejectWaiting(core: MeetingCore, mindId: string): Promise<void> {
+  return editNote(core, mindId, (blocks) => {
+    decideProposals(blocks, () => true, "reject");
+  });
 }
