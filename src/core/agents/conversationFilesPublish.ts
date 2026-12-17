@@ -178,7 +178,7 @@ export function createConversationLayOut(
         const nextBindings = bindings.next(plan.entries);
         const items = syncItemsOf(plan, (entry) =>
           entry.kind === "document"
-            ? documentTextOf(deps, entry.documentId)
+            ? documentTextOf(deps, entry.documentId, entry.notRead)
             : (noteTexts.get(entry.mindId) ?? ""),
         );
         const synced = await deps.store.sync(

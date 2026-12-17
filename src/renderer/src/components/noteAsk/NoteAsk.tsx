@@ -397,7 +397,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     }
     if (event.key === "Escape") {
       if (event.nativeEvent.isComposing) return;
-      if (canStop && stopKey !== null) void stopInNote(stopKey);
+      if (canStop && stopKey !== null) void stopInNote(stopKey, footAsk);
       else if (open) setColumnOpen(false);
       else if (meetingNoteViewFor(tabId, mindId) !== "transcript")
         readMindHandle.current?.returnToNote();
@@ -561,7 +561,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       stopping={stopping}
       onSend={() => void send()}
       onStop={() => {
-        if (stopKey !== null) void stopInNote(stopKey);
+        if (stopKey !== null) void stopInNote(stopKey, footAsk);
       }}
       onKeyDown={onKeyDown}
       carry={carry}

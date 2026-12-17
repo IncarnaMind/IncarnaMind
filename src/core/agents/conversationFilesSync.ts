@@ -204,7 +204,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     inLane: <T>(conversationId: string, job: () => Promise<T>): Promise<T> =>
       registry.queue(conversationId, () => slots(job)),
 
-    readDocumentText: (documentId: string): string => documentTextOf(deps, documentId),
+    readDocumentText: (id: string, notRead?: string): string => documentTextOf(deps, id, notRead),
 
     inFlightIds(): ReadonlySet<string> {
       return new Set([...inFlight, ...layouts.keys()]);
