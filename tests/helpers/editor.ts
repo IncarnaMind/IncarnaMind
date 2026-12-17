@@ -14,11 +14,15 @@ import type { MindClient } from "./mindClient";
 export const editorExtensions = (): Extensions => [...noteExtensions(), SmartTypography];
 
 /** A headless Tiptap editor, starting with an empty paragraph: the Mind editor minus the screen. */
-export function headlessEditor(extensions = editorExtensions()): Editor {
+export function headlessEditor(extensions = editorExtensions(), mounted = false): Editor {
   const content = { type: "doc", content: [{ type: "paragraph" }] };
-  const editor = new Editor({ element: null, extensions, content });
+  const element = mounted ? document.body.appendChild(document.createElement("div")) : null;
+  const editor = new Editor({ element, extensions, content });
   editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
-  onTestFinished(() => editor.destroy());
+  onTestFinished(() => {
+    editor.destroy();
+    element?.remove();
+  });
   return editor;
 }
 
@@ -38,12 +42,15 @@ export function boundEditor(client: MindClient, extra: Extensions = []): Editor 
  * module graph's note extensions, so a test with two windows can give each its own
  * store and lock, and the document a window's own copy holds.
  */
-export function boundEditorTo(doc: Y.Doc, extra: Extensions = []): Editor {
-  const editor = headlessEditor([
-    ...editorExtensions(),
-    ...extra,
-    Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
-  ]);
+export function boundEditorTo(doc: Y.Doc, extra: Extensions = [], mounted = false): Editor {
+  const editor = headlessEditor(
+    [
+      ...editorExtensions(),
+      ...extra,
+      Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+    ],
+    mounted,
+  );
   const sync = editor.state.plugins.find((plugin) => plugin.spec.key === ySyncPluginKey);
   const view = {
     get state() {

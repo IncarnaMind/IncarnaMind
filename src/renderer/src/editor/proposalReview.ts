@@ -39,13 +39,13 @@ import {
   type ResolvedProposal,
   readProposalAttribute,
   readProposalRef,
-  spanOf,
   TABLE_PARTS,
   type TableGrid,
   type TargetReading,
   targetTextIn,
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
+import { spanOf } from "../../../shared/tableRows";
 import { iconMarkup } from "../components/icons";
 import { hasCardMarksPlugin } from "./changeStepperState";
 import { outOfDateWithFollowed } from "./followedOutOfDate";
