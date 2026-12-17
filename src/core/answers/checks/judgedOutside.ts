@@ -1342,14 +1342,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     agentLibraryVersion?: string | null,
     allDocuments = false,
   ) => {
-    const { empty, check, folderId } = options.scopeOf(mindId, allDocuments);
+    const { empty, check } = options.scopeOf(mindId, allDocuments);
     if (empty?.unsearchable === "reading") return { ok: false, reason: "reading" } as const;
     if (empty) return { ok: false, reason: "no-documents" } as const;
     const admitted = admitReachDocuments(check, reach, options.searched, allDocuments);
     if (!admitted.ok) return admitted;
     const reader: Reader = {
       versions: versionsWithLibrary(options.documentVersions(), agentLibraryVersion),
-      folderId,
+      // The Note's own Folder, not the one its chosen scope searches: a scope of one Folder would
+      // read as none, and every mark just made as stale (#4292).
+      folderId: check.marked.folderId,
       scope: content.readSettings(mindId, mindScopeIn),
       reach,
       title: options.titleOf?.(mindId) ?? "",

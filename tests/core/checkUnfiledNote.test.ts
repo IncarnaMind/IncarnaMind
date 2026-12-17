@@ -36,6 +36,29 @@ const structured = <T>(result: unknown): T => {
   return structuredContent as T;
 };
 
+/** The AI judges every sentence it is handed, following `next` until nothing is left. */
+async function judgeAll(agent: Agent, request: RunRequest, seen: string[]) {
+  const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+  for (let round = 0; round < 5; round += 1) {
+    const given = structured<{ task?: string; sentences?: { n: number; text: string }[] }>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+    if (!given.task || !given.sentences?.length) return;
+    seen.push(...given.sentences.map((each) => `handed: ${each.text}`));
+    const report = structured<{ next?: string | null }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId,
+          task: given.task,
+          results: given.sentences.map(({ n }) => ({ n, verdict: "not found", cites: [] })),
+        },
+      }),
+    );
+    if (!report.next) return;
+  }
+}
+
 /** The AI checks the one sentence it is given against what it finds, and tries to read more. */
 async function checkAsTold(agent: Agent, request: RunRequest, seen: string[]) {
   const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
@@ -69,7 +92,7 @@ async function checkAsTold(agent: Agent, request: RunRequest, seen: string[]) {
   });
 }
 
-async function setup() {
+async function setup(judge = checkAsTold) {
   const dataDir = await createTempDataFolder();
   const sources = await createSourceFolder();
   const shim = await buildAgentShim();
@@ -85,7 +108,7 @@ async function setup() {
       request.started?.();
       const agent = await connectLegacyAgent(request.server);
       try {
-        await checkAsTold(agent, request, seen);
+        await judge(agent, request, seen);
       } finally {
         await agent.close();
       }
@@ -315,6 +338,35 @@ describe("a Check pressed on a Note in no Folder (#4292)", () => {
       expect(start).toMatchObject({ kind: "problem", problem: "beyond-reach" });
       expect(env.prompts).toEqual([]);
       expect(await env.marks()).toEqual([]);
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it.each([
+    ["in no Folder, with a Search scope within reach", false, true],
+    ["in no Folder, with no Search scope", false, false],
+    ["in a Folder, with that Folder as its Search scope", true, true],
+  ])("hands each sentence over once a press, %s", async (_label, filed, scoped) => {
+    const env = await setup(judgeAll);
+    try {
+      await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
+      const scope = { folderIds: [env.harbor.id], tagIds: [], documentIds: [] };
+      const mindId = await env.noteIn(
+        filed ? env.harbor.id : null,
+        "Plan",
+        scoped ? scope : undefined,
+      );
+      for (const press of [1, 2]) {
+        const before = env.ended.length;
+        expect((await env.core.checkWithOwnAi(mindId)).kind).toBe("started");
+        await expect.poll(() => env.ended.length > before, { timeout: 15_000 }).toBe(true);
+        expect(env.ended.at(-1)).toMatchObject({ outcome: "landed" });
+        const handed = env.seen.filter((line) => line.startsWith("handed: "));
+        const once = [`handed: ${CLAIM}`, `handed: ${PRIVATE}`];
+        expect(handed, `press ${press}`).toEqual(press === 1 ? once : []);
+        env.seen.length = 0;
+      }
     } finally {
       await env.core.close();
     }
