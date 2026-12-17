@@ -6,10 +6,12 @@
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  MIND_PROPOSAL_REQUESTS_FIELD,
   PROPOSAL_ATTRIBUTE,
   type ProposalAttribute,
   type ProposalRef,
 } from "../core/api";
+import { recordRolledBackStaged, shellItemKey } from "./proposalRollbackRecord";
 import {
   collectStagedOrAiSpans,
   diffStateVectors,
@@ -21,9 +23,44 @@ import {
 
 export { diffStateVectors, isStagedItem, resolveProposalText, type StagedClockRanges };
 
+export interface StagedRollback {
+  readonly ranges: StagedClockRanges;
+  recordShell(element: Y.XmlElement): void;
+  finish(resolvedRequests: Iterable<string>): void;
+}
+
+/** Tracks kept AI-shell blocks during a staged rollback and records the rollback on `doc` (#4392). */
+export function createStagedRollback(
+  doc: Y.Doc | null,
+  outcome: "accept" | "reject",
+  staged: StagedClockRanges | undefined,
+  picked: (proposal: ProposalRef) => boolean,
+): StagedRollback | undefined {
+  if (!staged || outcome !== "reject") return undefined;
+  const ids = new Set<string>();
+  const itemKeys = new Set<string>();
+  return {
+    ranges: staged,
+    recordShell(element) {
+      if (!CONTAINER_ELEMENTS.has(element.nodeName)) return;
+      const finalId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (typeof finalId === "string" && finalId !== "") ids.add(finalId);
+      if (element._item) itemKeys.add(shellItemKey(element._item.id.client, element._item.id.clock));
+    },
+    finish(resolvedRequests) {
+      if (!doc) return;
+      const requests = new Set<string>(resolvedRequests);
+      for (const request of doc.getMap<unknown>(MIND_PROPOSAL_REQUESTS_FIELD).keys()) {
+        if (picked({ id: "", request })) requests.add(request);
+      }
+      recordRolledBackStaged(doc, { requests, staged, shellIds: ids, shellItemKeys: itemKeys });
+    },
+  };
+}
+
 const LIST_ITEMS: ReadonlySet<string> = new Set(["listItem", "taskItem"]);
 
-const CONTAINER_ELEMENTS: ReadonlySet<string> = new Set([
+export const CONTAINER_ELEMENTS: ReadonlySet<string> = new Set([
   "paragraph",
   "heading",
   "listItem",
@@ -164,7 +201,7 @@ export function removeRejectedElement(opts: {
   blocks: Y.XmlFragment;
   attribute: ProposalAttribute;
   outcome: "accept" | "reject";
-  staged: StagedClockRanges | undefined;
+  rollback: StagedRollback | undefined;
   wanted: (ref: ProposalRef) => boolean;
   readRef: (value: unknown) => ProposalRef | null;
   revisedIds: (request: string) => ReadonlySet<string>;
@@ -174,9 +211,16 @@ export function removeRejectedElement(opts: {
   narrowed: Set<Y.XmlElement>;
   items: Set<Y.XmlElement>;
 }): void {
-  const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
-  if (opts.outcome === "reject" && attribute.kind === "insert" && staged) {
-    const kept = pruneStagedElement(child, staged, opts.wanted, opts.readRef, narrowed, items);
+  const { parent, index, child, blocks, attribute, rollback, narrowed, items } = opts;
+  if (opts.outcome === "reject" && attribute.kind === "insert" && rollback) {
+    const kept = pruneStagedElement(
+      child,
+      rollback.ranges,
+      opts.wanted,
+      opts.readRef,
+      narrowed,
+      items,
+    );
     if (kept) {
       if (parent === blocks) {
         const currentId = child.getAttribute(BLOCK_ID_ATTRIBUTE);
@@ -187,6 +231,7 @@ export function removeRejectedElement(opts: {
           opts.removedFrom.set(attribute.request, opts.answerOf(child));
         }
       }
+      rollback.recordShell(child);
       return;
     }
   }

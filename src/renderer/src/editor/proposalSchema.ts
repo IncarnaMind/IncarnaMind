@@ -12,6 +12,7 @@ import {
 } from "../../../core/api";
 import { ySyncOf } from "../../../shared/markKeys";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
+import { proposalRollbackUndoPlugin } from "./proposalRollbackUndo";
 import { carryEscapedProposalText, isLocalEdit, ownProposalMarksPlugin } from "./proposalTyping";
 
 /**
@@ -137,6 +138,7 @@ export const ProposalAttributes = Extension.create({
   addProseMirrorPlugins() {
     return [
       ownProposalMarksPlugin(),
+      proposalRollbackUndoPlugin(),
       new Plugin({
         key: new PluginKey("proposalBlocksTyped"),
         // Enter at the end of a Block the assistant proposes makes an empty one that would carry

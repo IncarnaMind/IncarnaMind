@@ -37,6 +37,7 @@ import { originOf, restoreOrigins } from "./blockOrigins";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
 import {
+  createStagedRollback,
   removeRejectedElement,
   resolveProposalText,
   type StagedClockRanges,
@@ -593,8 +594,8 @@ function resolveExactly(
 
   /** Where a decision took text or an inline node out: texts it leaves side by side are joined. */
   const narrowed = new Set<Y.XmlElement>();
-  /** List items a decision took a Block out of, which may no longer start with their own paragraph. */
   const items = new Set<Y.XmlElement>();
+  const rollback = createStagedRollback(blocks.doc, outcome, staged, picked);
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>
     resolveProposalText(
       text,
@@ -639,7 +640,7 @@ function resolveExactly(
             blocks,
             attribute,
             outcome,
-            staged,
+            rollback,
             wanted,
             readRef: readProposalRef,
             revisedIds: (request) => revisedBlockIds(blocks, request),
@@ -666,12 +667,8 @@ function resolveExactly(
   };
   for (const item of [...items].sort((a, b) => depth(b) - depth(a))) liftNested(item);
   for (const element of narrowed) joinTexts(element);
-  const restored = settleRevisions(
-    blocks,
-    new Set([...resolved.values()].map((each) => each.request)),
-    outcome,
-    removedAt,
-  );
+  const resolvedRequests = new Set([...resolved.values()].map((each) => each.request));
+  const restored = settleRevisions(blocks, resolvedRequests, outcome, removedAt);
   // What a rejected revision brings back that the same Answer wrote goes too, so an Answer that
   // revised the text it had just written is taken back whole, while an earlier Answer's text
   // comes back waiting. It never waited for the User, so it isn't in what this returns.
@@ -690,6 +687,7 @@ function resolveExactly(
       const done = [...tops].filter((top) => !waitsIn(blocks, top, request));
       restoreOrigins(blocks.doc, request, done);
     }
+    rollback?.finish(resolvedRequests);
   }
   // Walked from the end: the first one met is the last in the Mind.
   return order.reverse().map((id) => resolved.get(id) as ResolvedProposal);
