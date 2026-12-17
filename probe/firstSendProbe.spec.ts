@@ -31,16 +31,19 @@ const bridge = (window: Page) =>
   window.evaluateHandle(() => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind);
 
 async function landed(window: Page, mindId: string, count: number) {
-  await expect
-    .poll(
-      async () =>
-        (await (await bridge(window)).evaluate((c, id) => c.noteTurnsForMind(id), mindId)).filter(
-          (turn) =>
-            turn.outcome === "landed" || turn.outcome === "failed" || turn.outcome === "stopped",
-        ).length,
-      { timeout: 60_000 },
-    )
-    .toBeGreaterThanOrEqual(count);
+  const ended = async () =>
+    (await (await bridge(window)).evaluate((c, id) => c.noteTurnsForMind(id), mindId)).filter(
+      (turn) =>
+        turn.outcome === "landed" || turn.outcome === "failed" || turn.outcome === "stopped",
+    ).length;
+  try {
+    await expect.poll(ended, { timeout: 60_000 }).toBeGreaterThanOrEqual(count);
+  } catch (error) {
+    const turns = await (await bridge(window)).evaluate((c, id) => c.noteTurnsForMind(id), mindId);
+    await writeFile(test.info().outputPath("turns.json"), JSON.stringify(turns, null, 2));
+    await window.screenshot({ path: test.info().outputPath("screen.png") });
+    throw error;
+  }
 }
 
 test("first Send after a restart", async () => {
