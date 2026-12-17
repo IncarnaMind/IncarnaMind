@@ -143,6 +143,41 @@ async function writeTree(root: string, files: string[], text?: string): Promise<
   }
 }
 
+for (const language of ["en", "zh-CN"] as const) {
+  for (const width of [900, 1440]) {
+    test(`Linked folder preview at ${width} (${language})`, async () => {
+      const short = join(sources, "Library");
+      const long = join(
+        sources,
+        "A long folder name with research material",
+        "Another long folder name with project documents",
+        "The final folder",
+      );
+      await writeTree(short, ["Notes.txt"]);
+      await writeTree(long, ["Notes.txt"]);
+      const { app, window } = await launchApp(dataDir);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, width, 900);
+      for (const [name, path] of [
+        ["short", short],
+        ["long", long],
+      ] as const) {
+        const dialog = await previewLink(app, window, path);
+        await expect(dialog.getByTestId("link-folder-path")).toHaveText(path);
+        await expect(dialog.getByTestId("link-folder-promise")).toBeVisible();
+        await test.info().attach(`linked-folder-${name}-${width}-${language}`, {
+          body: await window.screenshot(),
+          contentType: "image/png",
+        });
+        await window.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+      }
+      await app.close();
+    });
+  }
+}
+
 /** Three short pages: the line about spring tides is on page 2. */
 const TIDES = buildPdf([
   { lines: ["Tides and the Moon", "The Moon raises two bulges of water on the Earth."] },

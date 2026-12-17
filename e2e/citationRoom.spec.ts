@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
@@ -101,6 +102,45 @@ async function draftCiting(window: Page, lines: number): Promise<void> {
 }
 
 const editorOf = (window: Page) => window.getByTestId("mind-editor").filter({ visible: true });
+
+for (const language of ["en", "zh-CN"] as const) {
+  for (const width of [900, 1440]) {
+    test(`Citation card at ${width} (${language})`, async () => {
+      const { app, window } = await launchApp(dataDir, ownAiOptions());
+      await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, width, 900);
+      await draftCiting(window, 0);
+      const editor = editorOf(window);
+      await pointAndClick(window, editor.getByTestId("citation-chip"));
+      const card = window.getByTestId("citation-card");
+      await expect(card).toHaveAttribute("data-check", "found");
+      await motionSettled(window);
+      await test.info().attach(`citation-found-${width}-${language}`, {
+        body: await window.screenshot(),
+        contentType: "image/png",
+      });
+      await editor.evaluate((dom) => {
+        const { view } = (dom as unknown as { editor: Editor }).editor;
+        view.state.doc.descendants((node, pos) => {
+          if (node.type.name !== "citation") return true;
+          view.dispatch(
+            view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, check: "not-found" }),
+          );
+          return false;
+        });
+      });
+      await expect(card).toHaveAttribute("data-check", "not-found");
+      await motionSettled(window);
+      await test.info().attach(`citation-not-found-${width}-${language}`, {
+        body: await window.screenshot(),
+        contentType: "image/png",
+      });
+      await app.close();
+    });
+  }
+}
 
 async function openOthers(window: Page, names: readonly string[]): Promise<void> {
   for (const name of names) {
