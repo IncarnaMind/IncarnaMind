@@ -16,6 +16,47 @@ vi.stubGlobal("document", page);
 
 describe("Note write reasons", () => {
   test.each(["en", "zh-CN"] as const)(
+    "unsuccessful Note creation never says it was written in %s",
+    async (language) => {
+      const { activityWords } = await import("../../src/renderer/src/components/agents/agentWords");
+      const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+        translate(language, key, params);
+      const base = {
+        id: "a",
+        pairingId: "p",
+        tool: "create_mind" as const,
+        summary: "Harbour",
+        problem: "invalid" as const,
+        count: null,
+        request: null,
+        documentIds: [],
+        effects: [],
+        durationMs: 0,
+        at: "2026-01-01T00:00:00.000Z",
+      };
+      for (const outcome of ["refused", "failed"] as const) {
+        for (const writeProblem of [undefined, "no-folders"] as const) {
+          const line = activityWords(
+            { ...base, outcome, ...(writeProblem && { writeProblem }) },
+            t,
+          );
+          expect(line).toContain(
+            language === "en" ? "Didn’t write the note “Harbour”" : "没有新建笔记“Harbour”",
+          );
+          expect(line).not.toContain(language === "en" ? "Wrote the note" : "新建了笔记");
+          if (!writeProblem && outcome === "refused")
+            expect(line).toContain(language === "en" ? "Refused:" : "已拒绝：");
+        }
+      }
+      expect(activityWords({ ...base, outcome: "done" }, t)).toContain(
+        language === "en" ? "Wrote the note “Harbour”" : "新建了笔记“Harbour”",
+      );
+      expect(activityWords({ ...base, tool: "propose_changes", outcome: "refused" }, t)).toContain(
+        language === "en" ? "Proposed changes to “Harbour”" : "对“Harbour”提出了修改",
+      );
+    },
+  );
+  test.each(["en", "zh-CN"] as const)(
     "each refused step and its activity retain their own reason in %s",
     async (language) => {
       const { activityWords } = await import("../../src/renderer/src/components/agents/agentWords");

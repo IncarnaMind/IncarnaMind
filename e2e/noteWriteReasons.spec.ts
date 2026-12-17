@@ -94,6 +94,8 @@ test("Note write problems say what to do", async () => {
       ).toBe(true);
       const noFolders = activity.filter({ hasText: "Share a Folder with it in Settings" });
       await expect(noFolders).toBeVisible();
+      await expect(noFolders).toContainText("Didn’t write the note “No folder”");
+      await expect(noFolders).not.toContainText("Wrote the note");
       await noFolders.scrollIntoViewIfNeeded();
       await capture(window, "note-write-sharing");
       await window.evaluate(
@@ -117,6 +119,8 @@ test("Note write problems say what to do", async () => {
         hasText: "This AI wrote too many notes in the last hour.",
       });
       await expect(limited).toBeVisible();
+      await expect(limited).toContainText("Didn’t write the note “One more”");
+      await expect(limited).not.toContainText("Wrote the note");
       await limited.scrollIntoViewIfNeeded();
       await capture(window, "note-write-limit");
     } finally {
