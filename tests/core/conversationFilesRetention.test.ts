@@ -717,8 +717,9 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
     expect(existsSync(join(convOrphan, CONVERSATION_LIBRARY_DIR, "Docs", "Secret.txt"))).toBe(true);
 
     // clearAll removes incarnamind-library/ (owned by valid manifest/record) while keeping unowned library/
-    // (no record and no valid manifest) and User's conv-user/library/mine.txt intact, logging ambiguousOrphan once!
-    await c9Store2.clearAll();
+    // (no record and no valid manifest) and User's conv-user/library/mine.txt intact, logging ambiguousOrphan once,
+    // and says the kept folder is still there.
+    await expect(c9Store2.clearAll()).rejects.toMatchObject({ folderPath: convOrphan });
     expect(existsSync(join(convOrphan, CONVERSATION_LIBRARY_FALLBACK_DIR))).toBe(false);
     expect(existsSync(join(convOrphan, CONVERSATION_LIBRARY_DIR))).toBe(true);
     expect(existsSync(join(convOrphan, MANIFEST_FILE))).toBe(false);

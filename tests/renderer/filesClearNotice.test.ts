@@ -76,13 +76,12 @@ describe("unverified conversation folder notice and Activity wording", () => {
     );
   });
 
-  it("reports agents.filesClearLeftBehind once per folder per run as a plain Problem notice in both languages", () => {
+  it("reports agents.filesClearLeftBehind each time as a plain Problem notice in both languages", () => {
     installFilesClearNotice();
     expect(mocks.handler).not.toBeNull();
 
     const folderA = "/tmp/conversations/conv-alpha";
     const folderB = "/tmp/conversations/conv-beta";
-    mocks.handler?.({ path: folderA });
     mocks.handler?.({ path: folderA });
     mocks.handler?.({ path: "   " });
     expect(mocks.reportError).toHaveBeenCalledTimes(1);
@@ -97,7 +96,9 @@ describe("unverified conversation folder notice and Activity wording", () => {
       `无法完成操作：未能清除 ${folderA} 中的文档副本。查看该文件夹，删除不再需要的副本。`,
     );
 
+    // A second clear that leaves the same folder says so again (#4392).
+    mocks.handler?.({ path: folderA });
     mocks.handler?.({ path: folderB });
-    expect(mocks.reportError).toHaveBeenCalledTimes(2);
+    expect(mocks.reportError).toHaveBeenCalledTimes(3);
   });
 });

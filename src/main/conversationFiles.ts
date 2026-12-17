@@ -29,6 +29,7 @@ import {
   clearAllConversationFolders,
   evictOneConversationKey,
   evictUnrecordedRootFolders,
+  leftBehind,
   markConversationPendingClear,
   markUnfinishedPendingClear,
 } from "./conversationFilesRootSweep";
@@ -249,16 +250,21 @@ export function createConversationFilesStore(
       bump(conversationKey);
       const cleared = enqueue(conversationKey, async () => {
         let skippedFolder: string | undefined;
+        const left = new Set<string>();
         const outcome = await clearOneConversationFolder(clearDeps, conversationKey, {
           onSkippedFolder: (folderPath) => {
             skippedFolder = folderPath;
           },
+          onLeft: (folder) => left.add(folder),
         });
         if (outcome === "skipped") {
           throw skippedFolder
             ? new UnverifiedConversationFolderError(skippedFolder)
             : new Error("Mirrored Library folder could not be verified or cleared.");
         }
+        const [first, ...more] = await leftBehind(left);
+        if (more.length > 0) throw new AggregateError([first, ...more], "Folders were left.");
+        if (first) throw first;
       });
       return work.track(cleared, conversationKey);
     },

@@ -968,7 +968,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
         expect(existsSync(join(convFail, MANIFEST_FILE))).toBe(false);
         expect(await readFile(stateFile, "utf8")).not.toContain("conv-fail");
 
-        // Box 15a: without an app-data record, sync/resolveTarget report an unreadable manifest, while clear leaves it alone without error;
+        // Box 15a: without an app-data record, sync/resolveTarget report an unreadable manifest, while clear leaves it alone and names it;
         // WITH an app-data record, the app-data record decides and clear still removes our owned folder.
         const convUnreadable = join(convsDir, "conv-unreadable");
         await store.sync(
@@ -990,7 +990,9 @@ describe("conversationFilesPlan & store (#4392)", () => {
               "Index 2\n",
             ),
           ).rejects.toThrow();
-          await expect(freshNoState.clear("conv-unreadable")).resolves.toBeUndefined();
+          await expect(freshNoState.clear("conv-unreadable")).rejects.toMatchObject({
+            folderPath: convUnreadable,
+          });
           expect(existsSync(join(convUnreadable, CONVERSATION_LIBRARY_DIR))).toBe(true);
           // With our app-data record, clear removes our owned folder even while manifest is unreadable.
           await store.clear("conv-unreadable");

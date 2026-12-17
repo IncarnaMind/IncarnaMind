@@ -152,6 +152,8 @@ export async function removeMirroredFolder(
     readonly loggedUnverifiedFolders?: Set<string>;
     readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
+    /** Told when the folder still holds copies laid out from the User's Documents (#4392). */
+    readonly onLeft?: (folder: string) => void;
   },
 ): Promise<MirrorRemovalResult> {
   if (options?.shouldAbort?.()) return "skipped";
@@ -241,7 +243,9 @@ export async function removeMirroredFolder(
     }
   }
   let sawUnverified = false;
-  if (!options?.manifestOnly && options?.logAmbiguousOrphans !== false) {
+  let left = verifiedRemoveSkipped;
+  const logs = options?.logAmbiguousOrphans !== false;
+  if (!options?.manifestOnly && (logs || options?.onLeft)) {
     if (
       verifiedRemoveSkipped ||
       (!anyRemoved &&
@@ -259,12 +263,14 @@ export async function removeMirroredFolder(
       if (hasIndex || (manifest.kind === "invalid" && !anyRemoved)) {
         sawUnverified = true;
       }
+      if (hasIndex) left = true;
     }
   }
   if (!manifestRemovedByVerified && !anySkipped && (anyRemoved || manifestOwned !== null)) {
     await removeManifestFile(folder);
   }
-  if (sawUnverified) {
+  if (left) options?.onLeft?.(folder);
+  if (sawUnverified && logs) {
     if (!options?.loggedUnverifiedFolders?.has(checked.realFolder)) {
       options?.loggedUnverifiedFolders?.add(checked.realFolder);
       options?.log?.warn("agents.conversationFiles.ambiguousOrphan", {
