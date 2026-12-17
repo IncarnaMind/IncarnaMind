@@ -109,15 +109,17 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       mindId: string,
       scope?: SearchScope,
       stillAllowed?: () => boolean,
-      usedAt = deps.nowMs?.(),
+      options?: { readonly allDocuments?: boolean; readonly usedAt?: number },
     ): Promise<{ libraryDir: string; documentCount: number } | null> {
       const generation = asked(conversationId, pairingId, mindId);
+      const usedAt = options?.usedAt ?? deps.nowMs?.();
       return queueLayout(conversationId, () =>
         layOut({
           conversationId,
           pairingId,
           mindId,
           scope,
+          ...(options?.allDocuments && { allDocuments: true }),
           generation,
           warm: false,
           usedAt,

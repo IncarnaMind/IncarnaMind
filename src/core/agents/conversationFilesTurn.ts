@@ -24,6 +24,7 @@ export {
   applySentFiles,
   createTurnFilesSession,
   filesTurnHears,
+  isAllDocumentsTurn,
   prepareTurnFiles,
   type SentFilesEntry,
   sentFilesHooks,

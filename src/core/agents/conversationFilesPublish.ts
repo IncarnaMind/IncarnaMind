@@ -34,6 +34,8 @@ export interface LayoutRequest {
   readonly pairingId: string;
   readonly mindId: string;
   readonly scope: SearchScope | undefined;
+  /** A request that widens the files to every shared Document. */
+  readonly allDocuments?: boolean;
   /** The registry's mark when it was asked for: a clear since cancels it. */
   readonly generation: number;
   readonly warm: boolean;
@@ -96,7 +98,7 @@ export function createConversationLayOut(
   const layOut = async (
     request: LayoutRequest,
   ): Promise<{ libraryDir: string; documentCount: number } | null> => {
-    const { conversationId, pairingId, mindId, scope, usedAt } = request;
+    const { conversationId, pairingId, mindId, scope, allDocuments, usedAt } = request;
     const isStale = () => registry.generation(conversationId) !== request.generation;
     const abandoned = () => isStale() || request.superseded();
     const refused = () => request.allowed?.() === false;
@@ -118,6 +120,7 @@ export function createConversationLayOut(
         pairingId,
         mindId,
         scope,
+        allDocuments,
         maybeYield,
         abandoned,
       );
@@ -165,6 +168,8 @@ export function createConversationLayOut(
           notes,
           notSharedCount: reach.notSharedCount,
           nothingShared: reach.nothingShared,
+          scopeNotice: reach.scopeNotice,
+          ownTranscriptId: reach.ownTranscriptId,
           previousBindings,
           ...(reservedPaths && { reservedPaths }),
         });

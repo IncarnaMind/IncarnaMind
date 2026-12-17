@@ -1,9 +1,15 @@
 import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
-import { clearManySettled } from "./conversationFilesClearMany";
+import {
+  CLEAR_CONCURRENCY,
+  clearManyCollectingFailures,
+  clearManySettled,
+} from "./conversationFilesClearMany";
 import type {
   ConversationFilesCleaner,
   ConversationFilesTurnHooks,
 } from "./conversationFilesReply";
+
+export { CLEAR_CONCURRENCY, clearManyCollectingFailures, clearManySettled };
 
 /** Builds a cleaner wired even when the switch is off so earlier mirrored files are still removed (#4392). */
 export function createConversationFilesCleaner(

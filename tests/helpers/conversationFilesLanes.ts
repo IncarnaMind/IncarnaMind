@@ -137,12 +137,20 @@ export async function startLaneWorld(
   const gates = new Map<Hold, PromiseWithResolvers<void>>();
 
   /** Its index lists every other Note: the one left out, apart from deleted ones, is its own. */
+  const folderNames = new Map(
+    (await env.core.getLibrary()).groups.map((group) => [group.id, group.name]),
+  );
   const noteOfIndex = (index: string): number | null => {
     const listed = new Set([...index.matchAll(/mindId: ([0-9a-f-]+)/g)].map((each) => each[1]));
     const missing = notes.flatMap((id, k) => (listed.has(id) ? [] : [k]));
     const live = missing.filter((k) => !allowed.deletedNotes.has(k));
     if (live.length === 1) return live[0] ?? null;
-    return live.length === 0 ? (missing[0] ?? null) : null;
+    if (live.length === 0) return missing[0] ?? null;
+    // A Note whose Folder holds Documents is scoped to that Folder, so its index lists no other
+    // Note; the Scope line names the Folder, and each Note has its own (#4392).
+    const scoped = index.match(/^(?:Scope: |当前范围：)[^“\n]*“([^”]+)”/m)?.[1];
+    const k = library.folderIds.findIndex((id) => folderNames.get(id) === scoped);
+    return k >= 0 && k < notes.length ? k : null;
   };
   const indexOf = (key: string): string => {
     try {

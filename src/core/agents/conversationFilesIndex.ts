@@ -1,6 +1,7 @@
 import {
   CONVERSATION_INDEX_FILE,
   type ConversationIndexFolder,
+  type ConversationScopeNotice,
   formatConversationIndex,
   utf8BytesOf,
 } from "./conversationFilesFormat";
@@ -18,6 +19,11 @@ type IndexInput = Parameters<typeof formatConversationIndex>[0];
 type IndexDocument = IndexInput["documents"][number] & { readonly relPath: string };
 type IndexUnready = IndexInput["unready"][number];
 type IndexNote = IndexInput["notes"][number] & { readonly relPath: string };
+type IndexOwnTranscript =
+  | (Extract<NonNullable<IndexInput["ownTranscript"]>, { ready: true }> & {
+      readonly relPath: string;
+    })
+  | Extract<NonNullable<IndexInput["ownTranscript"]>, { ready: false }>;
 
 /** A Folder's own INDEX.txt, written after its Documents so it gives their laid-out sizes. */
 export interface ConversationFolderListing {
@@ -45,10 +51,44 @@ const sized = <T extends { readonly relPath: string; readonly size: number }>(
  * Chooses between one INDEX.txt listing every Document and a short one listing Folders, each with
  * its own INDEX.txt, by the full list's size in bytes (#4392).
  */
+export function splitOwnTranscript<
+  TDoc extends { readonly documentId: string },
+  TUnready extends { readonly id: string },
+>(
+  transcriptId: string | null | undefined,
+  documents: readonly TDoc[],
+  unready: readonly TUnready[],
+): {
+  readonly ownTranscript:
+    | ({ readonly ready: true } & TDoc)
+    | ({ readonly ready: false } & TUnready)
+    | null;
+  readonly documents: readonly TDoc[];
+  readonly unready: readonly TUnready[];
+} {
+  const id = transcriptId ?? null;
+  const readyDoc = id !== null ? (documents.find((doc) => doc.documentId === id) ?? null) : null;
+  const unreadyDoc =
+    id !== null && !readyDoc ? (unready.find((doc) => doc.id === id) ?? null) : null;
+  return {
+    ownTranscript: readyDoc
+      ? { ready: true as const, ...readyDoc }
+      : unreadyDoc
+        ? { ready: false as const, ...unreadyDoc }
+        : null,
+    documents: readyDoc
+      ? documents.filter((doc) => doc.documentId !== readyDoc.documentId)
+      : documents,
+    unready: unreadyDoc ? unready.filter((doc) => doc.id !== unreadyDoc.id) : unready,
+  };
+}
+
 export function planConversationIndex(input: {
   readonly libraryDir: string;
   readonly nothingShared: boolean;
   readonly notSharedCount: number;
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscript?: IndexOwnTranscript | null;
   readonly notes: readonly IndexNote[];
   readonly documents: readonly (IndexDocument & { readonly dir: string })[];
   readonly unready: readonly (IndexUnready & { readonly dir: string })[];
@@ -56,10 +96,17 @@ export function planConversationIndex(input: {
   readonly listings: readonly ConversationFolderListing[];
   renderIndex(sizes?: ReadonlyMap<string, number>): string;
 } {
+  const sizedTranscript = (sizes?: ReadonlyMap<string, number>) => {
+    const t = input.ownTranscript;
+    if (!t?.ready) return t ?? null;
+    return { ...t, size: sizes?.get(t.relPath) ?? t.size };
+  };
   const flat = (sizes?: ReadonlyMap<string, number>) =>
     formatConversationIndex({
       nothingShared: input.nothingShared,
       notSharedCount: input.notSharedCount,
+      scopeNotice: input.scopeNotice,
+      ownTranscript: sizedTranscript(sizes),
       documents: sized(input.documents, sizes),
       notes: sized(input.notes, sizes),
       unready: input.unready,
@@ -114,6 +161,8 @@ export function planConversationIndex(input: {
       return formatConversationIndex({
         nothingShared: input.nothingShared,
         notSharedCount: input.notSharedCount,
+        scopeNotice: input.scopeNotice,
+        ownTranscript: sizedTranscript(sizes),
         documents: input.documents,
         notes: sized(input.notes, sizes),
         unready: input.unready,

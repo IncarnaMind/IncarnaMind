@@ -10,6 +10,7 @@ import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileLookup,
+  type ConversationScopeNotice,
   DEFAULT_MAX_DIR_CHARS,
   DEFAULT_MAX_REL_PATH_CHARS,
   foldFileKey,
@@ -119,6 +120,8 @@ export function planConversationFiles(input: {
   readonly notes: readonly ConversationFileNoteMeta[];
   readonly notSharedCount: number;
   readonly nothingShared: boolean;
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscriptId?: string | null;
   /** Earlier relPath -> Document bindings for this conversation so no other Document steals a path (#4392). */
   readonly previousBindings?: Readonly<Record<string, ConversationFilePathBinding>>;
   /** Extra paths reserved by unrecognized manifest bindings so no new Document takes them (#4392). */
@@ -276,6 +279,8 @@ export function planConversationFiles(input: {
     unready,
     notSharedCount: input.notSharedCount,
     nothingShared: input.nothingShared,
+    scopeNotice: input.scopeNotice,
+    ownTranscriptId: input.ownTranscriptId,
     lookups: lookupsOf(libraryDir, docEntries, noteEntries),
   });
 }

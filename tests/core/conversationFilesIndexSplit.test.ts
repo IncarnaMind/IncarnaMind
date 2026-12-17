@@ -149,4 +149,51 @@ describe("the conversation's index by Folder (#4392)", () => {
     expect(root).toContain("mindId: mind-399");
     expect(root).not.toContain("Documents (");
   });
+
+  // protects=split top INDEX.txt keeps the Scope line and "This meeting's Transcript:" section while excluding the own Transcript from Folder sub-indexes (#4392); fails_when=split index drops scopeNotice or ownTranscript or double-lists the Transcript inside a Folder's INDEX.txt
+  it("carries the Scope line and This meeting's Transcript into the split top index", () => {
+    const documents = docs(400, (i) => (i % 2 === 0 ? "f-a" : "f-b"));
+    documents.push({
+      id: "doc-own-transcript",
+      name: "Transcript · Harbour sync",
+      kind: "transcript",
+      folderId: "f-a",
+      contentHash: "ht",
+      contentKey: "kt",
+      size: 0,
+    });
+    const plan = planConversationFiles({
+      folders,
+      documents,
+      unreadyDocuments: [],
+      notes: [note],
+      notSharedCount: 0,
+      nothingShared: false,
+      scopeNotice: { kind: "narrow", label: "Folder “Interviews”", language: "en" },
+      ownTranscriptId: "doc-own-transcript",
+    });
+
+    expect(plan.listings.length).toBeGreaterThan(0);
+    const sizes = new Map<string, number>();
+    for (const entry of plan.entries) {
+      sizes.set(
+        entry.relPath,
+        entry.kind === "document" && entry.documentId === "doc-own-transcript" ? 4096 : 1024,
+      );
+    }
+    const root = plan.renderIndex(sizes);
+    expect(root).toContain(
+      "Scope: Folder “Interviews” (only these files are laid out here; the User can widen the scope in the Note’s box).",
+    );
+    expect(root).toContain("This meeting's Transcript:");
+    expect(root).toContain("Transcript · Harbour sync | transcript | Folder: Interviews | 4.0 KB");
+    expect(root).toContain("Documents (400), listed in each Folder's own INDEX.txt:");
+
+    const interviews = plan.listings.find((each) => each.relPath === "Interviews/INDEX.txt");
+    const interviewsText = interviews?.render(sizes) ?? "";
+    expect(interviewsText).toContain("Documents (200):");
+    expect(interviewsText).not.toContain("Transcript · Harbour sync");
+    expect(interviewsText).not.toContain("This meeting's Transcript:");
+    expect(interviewsText).not.toContain("Scope:");
+  });
 });

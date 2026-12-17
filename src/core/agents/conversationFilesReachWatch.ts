@@ -1,12 +1,13 @@
 import { isListedMind } from "../../shared/listedMinds";
 import type { Logger } from "../adapters";
-import type { CoreEventListener, CoreEventName, Unsubscribe } from "../api";
+import type { CoreEventListener, CoreEventName, SearchScope, Unsubscribe } from "../api";
 import type { Database } from "../storage";
 import {
   CONVERSATION_FILES_IDLE_MS,
   type ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
 import { syncItemsOf } from "./conversationFilesAssemble";
+import type { ConversationReachOptions } from "./conversationFilesReach";
 import type {
   ConversationFilesSync,
   ConversationFilesSyncDeps,
@@ -45,10 +46,10 @@ export function createConversationFilesReachWatch(deps: {
     conversationReach(
       pairingId: string,
       mindId: string,
-      chosenScope: null,
-      explicitScopeDocs: null,
+      options?: ConversationReachOptions,
     ): ConversationReachSnapshot;
   };
+  readonly resolveScope?: (scope: SearchScope, mindId: string) => readonly string[] | null;
   /** Whether a program may hold copies now: consent given and Local mode off. */
   readonly mayHoldFiles?: (pairingId: string) => boolean;
   /**
@@ -78,7 +79,10 @@ export function createConversationFilesReachWatch(deps: {
     if (!saved || lifetime.aborted) return;
     // Working reach out again takes tens of milliseconds a conversation; a deletion names its own.
     const reach = pending.reach
-      ? deps.agents.conversationReach(saved.pairingId, saved.mindId, null, null)
+      ? deps.agents.conversationReach(saved.pairingId, saved.mindId, {
+          allDocuments: true,
+          ...(deps.resolveScope && { resolveScopeDocs: deps.resolveScope }),
+        })
       : null;
     const liveDocuments = reach && new Set(source.documents().map((doc) => doc.id));
     const listedNotes =
@@ -203,14 +207,9 @@ export function createConversationFilesReachWatch(deps: {
     }
     try {
       if (deps.mayHoldFiles?.(owner.pairingId) ?? true) {
-        await sync.prepare(
-          conversationId,
-          owner.pairingId,
-          owner.mindId,
-          undefined,
-          undefined,
-          laidOut.lastUsedAt,
-        );
+        await sync.prepare(conversationId, owner.pairingId, owner.mindId, undefined, undefined, {
+          usedAt: laidOut.lastUsedAt,
+        });
       } else {
         await clearOrKeep(conversationId, owner.pairingId);
       }
