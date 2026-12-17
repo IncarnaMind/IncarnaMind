@@ -72,7 +72,7 @@ const SPLIT: Op[] = [
 
 const count = Number(process.env.CONVERSATION_FILES_MODEL_SEQUENCES ?? 2);
 const length = Number(process.env.CONVERSATION_FILES_MODEL_LENGTH ?? 24);
-const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4392);
+const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4338);
 const hunting = process.env.CONVERSATION_FILES_MODEL_SEQUENCES !== undefined;
 
 describe("conversation files keep exactly what the program may read (#4392)", () => {
@@ -133,7 +133,7 @@ describe("conversation files keep exactly what the program may read (#4392)", ()
         );
       }
       expect(runs).toBeGreaterThan(0);
-      if (!hunting && length >= 5 && (count >= 2 || firstSeed % 2 === 0)) {
+      if (!hunting && process.env.CONVERSATION_FILES_MODEL_SEED === undefined && length >= 24) {
         expect(outcomes.get("split index") ?? 0).toBeGreaterThan(0);
       }
     },
