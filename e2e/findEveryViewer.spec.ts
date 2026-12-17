@@ -33,7 +33,15 @@ import {
 } from "./app";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
-const picture = readFileSync(join(__dirname, "../tests/fixtures/scans/en-clean.jpg"));
+const scanFixtures = join(__dirname, "../tests/fixtures/scans");
+const readScans = JSON.parse(readFileSync(join(scanFixtures, "read.json"), "utf8")) as {
+  pages: Record<string, { lines: unknown[] }>;
+};
+/** A real scan, the lines the text model read on it, and a word in it with its count. */
+const PICTURE = {
+  en: { scan: "en-clean", query: "agreement", total: 3 },
+  "zh-CN": { scan: "zh-clean", query: "押金", total: 4 },
+} as const;
 
 /** What each language looks for, and how its count reads. */
 const QUERY = { en: "tide", "zh-CN": "潮汐" } as const;
@@ -240,12 +248,13 @@ for (const [language, width] of [
     await writeFile(files.memo, memo);
     await writeFile(files.deck, deck);
     await writeFile(files.ledger, ledger);
-    await writeFile(files.picture, picture);
+    const scanned = PICTURE[language];
+    await writeFile(files.picture, readFileSync(join(scanFixtures, `${scanned.scan}.jpg`)));
     await writeFile(files.guide, guide);
     const scans = join(sources, "picture.json");
     await writeFile(
       scans,
-      JSON.stringify({ pages: { "1": { lines: ["Tide chart for the harbour", "潮汐 表 44.9"] } } }),
+      JSON.stringify({ pages: { "1": { lines: readScans.pages[scanned.scan]?.lines ?? [] } } }),
     );
     const port = (server.address() as AddressInfo).port;
     const { app, window } = await launchApp(dataDir, { scans, web: port });
@@ -354,7 +363,7 @@ for (const [language, width] of [
     const image = viewerOf(window, "Whiteboard");
     await expect(image.getByTestId("image-picture")).toBeVisible();
     await expect(image.locator(".textLayer span").first()).toBeAttached();
-    await findWith(window, image, language, 1);
+    await findWith(window, image, language, scanned.total, scanned.query);
     await still(app, window, `find-picture-${language}`);
     await closeWithEsc(window, image);
 
