@@ -15,6 +15,7 @@ import {
   type ReportFilePassage,
   type ReportFileQuoteRef,
 } from "./reportFileQuoteMatch";
+import { onQuotedPage, placeOnQuotedPage, quotedPage } from "./reportFileQuotePage";
 
 export type { CachedDocumentText, ReportFilePassage, ReportFileQuoteRef };
 export { parseReportFileQuote };
@@ -127,6 +128,7 @@ function resolveWithUnits(
   quote: string,
   ranges: readonly TextRange[],
   deps: ResolveReportFileQuoteDeps,
+  page: number | null,
 ): { outcome: ReportCiteOutcome | null; allNotCited: boolean } {
   const pages = coveredPagesOf(docText, ranges);
   const firstPage = pages.length > 0 ? Math.min(...pages) : null;
@@ -156,9 +158,13 @@ function resolveWithUnits(
       (p.pageFrom <= firstPage && p.pageTo >= lastPage),
   );
   if (whole.length > 0) {
+    const placed = deps.citeUnit && placeOnQuotedPage(docText, ranges, page);
+    const citeUnit = deps.citeUnit;
     const found = tryCitePassages(
       whole.map((p) => ({ passageId: p.passageId, quote })),
-      deps.citeQuote,
+      placed && citeUnit
+        ? (passageId, quoted) => citeUnit(passageId, quoted, placed.page, placed.at)
+        : deps.citeQuote,
     );
     if (found) return { outcome: found, allNotCited: false };
   }
@@ -231,18 +237,27 @@ export function resolveReportFileQuote(
     );
   }
 
+  const asked = quotedPage(ref.quote);
+  const find = (rejectedStarts: readonly number[]) => {
+    const first = findQuoteOnce(docText.joinedText, asked.quote, docText.matchOptions, [
+      ...rejectedStarts,
+    ]);
+    // Where the quote named its page, the place on that page, else the first.
+    const skipped = [...rejectedStarts];
+    for (let at = first; at; ) {
+      if (onQuotedPage(docText, at.ranges, asked.page)) return { matched: at, page: asked.page };
+      skipped.push(at.ranges[0]?.start ?? -1);
+      at = findQuoteOnce(docText.joinedText, asked.quote, docText.matchOptions, skipped);
+    }
+    return { matched: first, page: null };
+  };
   const rejectedStarts: number[] = [];
   for (let attempt = 0; attempt <= MAX_NOT_CITED_RETRIES; attempt += 1) {
-    const matched = findQuoteOnce(
-      docText.joinedText,
-      ref.quote,
-      docText.matchOptions,
-      rejectedStarts,
-    );
+    const { matched, page } = find(rejectedStarts);
     if (!matched) return { kind: "not-found" };
     const resolved =
       docText.units.length > 0
-        ? resolveWithUnits(entry.documentId, docText, matched.quote, matched.ranges, deps)
+        ? resolveWithUnits(entry.documentId, docText, matched.quote, matched.ranges, deps, page)
         : resolveUnitless(docText, matched.quote, matched.ranges, deps);
     if (resolved.outcome) return resolved.outcome;
     if (!resolved.allNotCited) return { kind: "not-found" };

@@ -1,0 +1,81 @@
+/**
+ * A phrase a Passage holds on two of its pages, quoted from a Document's file: cited on the page
+ * the quote names, and with the Passage's pages when it names none (#4392).
+ */
+import { describe, expect, it } from "vitest";
+import type { Citation } from "../../src/core/api";
+import { resolveReportFileQuote } from "../../src/core/agents/reportFileQuote";
+
+const PHRASE = "The ferry runs twice a day.";
+const PAGE_1 = `Summer timetable. ${PHRASE} Tickets are sold on board.`;
+const PAGE_2 = `Winter timetable. ${PHRASE} Tickets are sold at the pier.`;
+
+const citation = (passageId: string, quote: string, from: number, to: number): Citation => ({
+  documentId: "doc-ferry",
+  documentName: "Ferry.pdf",
+  passageId,
+  contentHash: "h-ferry",
+  quote,
+  pageFrom: from,
+  pageTo: to,
+  location: null,
+  check: "found",
+  checkReason: null,
+});
+
+function resolve(quote: string) {
+  const units: { page: number; at: { start: number; end: number } }[] = [];
+  const outcome = resolveReportFileQuote(
+    { file: "library/Harbour/Ferry.txt", quote },
+    {
+      lookupFile: () => ({
+        kind: "document",
+        documentId: "doc-ferry",
+        name: "Ferry.pdf",
+        contentHash: "h-ferry",
+        fullRelPath: "library/Harbour/Ferry.txt",
+      }),
+      liveById: new Map([["doc-ferry", { name: "Ferry.pdf", contentHash: "h-ferry" }]]),
+      usableInScope: () => true,
+      notCited: () => false,
+      pageTexts: () => [
+        { page: 1, kind: "page", text: PAGE_1, label: null, anchors: null },
+        { page: 2, kind: "page", text: PAGE_2, label: null, anchors: null },
+      ],
+      passagesOf: () => [
+        { passageId: "p-both", text: `${PAGE_1}\n${PAGE_2}`, pageFrom: 1, pageTo: 2 },
+      ],
+      // As the Passage's own check does: a phrase it holds on two pages can't say which one.
+      citeQuote: (passageId, given) => citation(passageId, given, 1, 2),
+      citeUnit: (passageId, given, page, at) => {
+        units.push({ page, at });
+        return citation(passageId, given, page, page);
+      },
+    },
+  );
+  const cited = outcome.kind === "found" ? outcome.citation : null;
+  return { pages: cited && [cited.pageFrom, cited.pageTo], units };
+}
+
+describe("a phrase on two pages of one Passage (#4392)", () => {
+  // protects=a quote that names its page, with the file's page line or a page mark, is cited on that page and at its place there; fails_when=the page line makes the quote unfound, or it is cited on the Passage's pages or on the first page holding the phrase
+  it.each([
+    ["the file's page line", `[Page 2]\n${PHRASE}`],
+    ["a page mark", `${PHRASE} [p. 2]`],
+  ])("cites the page the quote names by %s", (_, quote) => {
+    const { pages, units } = resolve(quote);
+    expect(pages).toEqual([2, 2]);
+    const start = PAGE_2.indexOf(PHRASE);
+    expect(units).toEqual([{ page: 2, at: { start, end: start + PHRASE.length } }]);
+  });
+
+  // protects=a quote that names no page is cited with the Passage's pages: the quote alone can't say which of the two places was meant, and no page is guessed; fails_when=the first page holding the phrase is cited as if the quote said so
+  it("keeps the Passage's pages when the quote names none", () => {
+    expect(resolve(PHRASE)).toEqual({ pages: [1, 2], units: [] });
+  });
+
+  // protects=a page named where the phrase isn't is no reason to refuse the quote: it is cited as one naming none; fails_when=the quote is refused, or cited on a page that doesn't hold it
+  it("keeps the Passage's pages when the named page doesn't hold the phrase", () => {
+    expect(resolve(`[Page 3]\n${PHRASE}`)).toEqual({ pages: [1, 2], units: [] });
+  });
+});
