@@ -2,17 +2,29 @@ import { useT } from "../../i18n";
 import {
   BookLineIcon,
   DocumentLineIcon,
+  FolderLineIcon,
   PencilLineIcon,
   ScriptIcon,
+  SearchLineIcon,
   SparkLineIcon,
 } from "../icons";
 import { ProblemMark } from "../ProblemLine";
 
 export type StepStatus = "running" | "stopped" | "failed";
-export type StepIconKind = "read" | "changed" | "command" | "file" | "thought" | StepStatus;
+export type StepIconKind =
+  | "read"
+  | "search"
+  | "list"
+  | "changed"
+  | "command"
+  | "file"
+  | "thought"
+  | StepStatus;
 
 const KINDS = {
   read: <BookLineIcon />,
+  search: <SearchLineIcon />,
+  list: <FolderLineIcon />,
   changed: <PencilLineIcon />,
   command: <ScriptIcon />,
   file: <DocumentLineIcon kind="text" />,
