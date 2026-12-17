@@ -4,7 +4,13 @@
  */
 import { verdictBackedBy } from "../../../shared/scanBacked";
 import { unsureStretches, unsureWordsDetail } from "../../../shared/unsureWords";
-import type { CheckedVersion, Citation, ClaimChange, ClaimCheckResult, GivenVerdict } from "../../api";
+import type {
+  CheckedVersion,
+  Citation,
+  ClaimChange,
+  ClaimCheckResult,
+  GivenVerdict,
+} from "../../api";
 
 export interface ScanQuotesInput {
   /** The sentence as checked. */
@@ -46,6 +52,8 @@ export function withScanQuotes(result: ClaimCheckResult, input: ScanQuotesInput)
     unsupported: asGiven.unsupported,
     calculation: asGiven.calculation,
     ...(input.change && { change: input.change }),
+    ...(asGiven.verdict === "contradicted" &&
+      asGiven.correction && { correction: asGiven.correction }),
     found: [...input.found],
   };
   const quotes = input.found.map((citation) => citation.quote);

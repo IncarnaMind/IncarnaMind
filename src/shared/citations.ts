@@ -239,6 +239,18 @@ export function withShownName<T extends Named>(
 }
 
 /**
+ * Whether the User said a scan's quote matches the page (#535): it is found on their word, though a
+ * word of it may have been misread. It stands only for the check it was given for: a later check
+ * that isn't that one isn't found by it.
+ */
+export const pageConfirmed = (
+  attributes: Pick<Partial<CitationAttributes>, "pageChecked" | "check" | "checkReason">,
+): boolean =>
+  attributes.pageChecked === true &&
+  attributes.check === "cant-check" &&
+  attributes.checkReason === "unsure-word";
+
+/**
  * The badge state of a Citation, given the User's live Documents (null while
  * they are loading) and the text kept of Documents unlinked with their Linked
  * folder. The check result stored when the Answer finished stands, unless the
@@ -253,13 +265,7 @@ export function citationState(
   keptInside: string | null = null,
   screens: readonly string[] = [],
 ): CitationState {
-  // Matches the page makes it found on the User's word, though a word of it may have been misread
-  // (#535). It stands only for the check it was given for: a later check that isn't that one isn't
-  // found by it.
-  const confirmed =
-    attributes.pageChecked === true &&
-    attributes.check === "cant-check" &&
-    attributes.checkReason === "unsure-word";
+  const confirmed = pageConfirmed(attributes);
   const check = confirmed ? "found" : (attributes.check ?? "checking");
   const reason = confirmed ? null : (attributes.checkReason ?? null);
   const location = citationLocation(attributes);

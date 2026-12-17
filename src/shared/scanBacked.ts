@@ -4,7 +4,7 @@ import { numbersBacked } from "./numbersBacked";
 /** What a verdict stands on beside its quotes: the words it gives and how it worked a figure out. */
 export type VerdictWords = Pick<
   GivenVerdict,
-  "verdict" | "says" | "unsupported" | "calculation" | "change"
+  "verdict" | "says" | "unsupported" | "calculation" | "change" | "correction"
 > & {
   /** The verdict's one line of working, where it worked a figure out from its quotes. */
   workedOut?: string;
@@ -24,15 +24,17 @@ export function verdictBackedBy(
   quotes: readonly string[],
 ): boolean {
   if (quotes.length === 0) return false;
-  const calculation = given.calculation;
-  const worked =
-    calculation && calculation.figure.inputs.every((input) => input.citation.check === "found")
-      ? [calculation.figure.shown]
-      : [];
+  const figure = given.calculation?.figure;
+  const worked = figure?.inputs.every((input) => input.citation.check === "found")
+    ? [figure.shown]
+    : [];
   const backing = [...quotes, ...worked, ...(given.workedOut ? [given.workedOut] : [])];
   if (given.verdict === "supported") return numbersBacked(sentence, ...backing);
-  const said = [given.says, given.unsupported?.reason, given.change?.with].filter(
-    (words): words is string => typeof words === "string",
-  );
+  const said = [
+    given.says,
+    given.unsupported?.reason,
+    given.change?.with,
+    ...(given.correction?.choices.map((choice) => choice.wording) ?? []),
+  ].filter((words): words is string => typeof words === "string");
   return said.every((words) => numbersBacked(words, ...backing));
 }

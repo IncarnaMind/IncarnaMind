@@ -573,7 +573,9 @@ function withResult(
   } = resultMark(check, result, at, sourceText, priorParts);
   // A mark's parts don't carry them: the verdict a scan's unsure quote holds back, and those quotes.
   const given =
-    result.verdict === "not-checked" && result.reason === "unsure-word" && mark.state === "not-checked"
+    result.verdict === "not-checked" &&
+    result.reason === "unsure-word" &&
+    mark.state === "not-checked"
       ? result.given
       : undefined;
   return {

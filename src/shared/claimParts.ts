@@ -287,6 +287,7 @@ function citationOf(value: unknown): CitationAttributes | null {
     check,
     checkReason,
     ...(read.unsure && read.unsure.length > 0 && { unsure: read.unsure }),
+    ...(read.pageChecked && { pageChecked: true }),
     ...(typeof value.id === "string" && value.id && { id: value.id }),
     ...(read.verdict !== undefined && { verdict: read.verdict }),
     ...(quotedWords && { quotedWords }),
@@ -1227,7 +1228,7 @@ function cantCheckCitation(citation: CitationAttributes | undefined): Citation |
     quote,
     quotedWords,
     unsure,
-    pageChecked: _pageChecked,
+    pageChecked,
     verdictDocuments: _verdictDocuments,
     ...rest
   } = citation;
@@ -1240,6 +1241,8 @@ function cantCheckCitation(citation: CitationAttributes | undefined): Citation |
     quote,
     ...(quotedWords && { quotedWords }),
     ...(unsure && unsure.length > 0 && { unsure }),
+    // The User's word that it matches its page (#4346): what shows the verdict it holds back.
+    ...(pageChecked === true && { pageChecked: true }),
   };
 }
 

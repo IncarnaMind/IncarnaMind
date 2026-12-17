@@ -58,6 +58,7 @@ import {
   readLibraryVersion,
 } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
 import { comparableCheckSentence, comparableSentence, isClaim } from "./sentences";
 
@@ -247,7 +248,6 @@ export const sameJudgedWith = (
     !!b &&
     (Object.keys({ ...a, ...b }) as JudgedWithKind[]).every((kind) => a[kind] === b[kind]));
 
-/** A check's attributes as a mark holds them, or null when they aren't one's. Unknown values read safely. */
 const citationList = (value: unknown): CitationAttributes[] =>
   Array.isArray(value)
     ? value.filter(
@@ -263,16 +263,19 @@ function readGivenVerdict(value: unknown): GivenVerdict | null {
   );
   if (!verdict) return null;
   const change = readClaimChange(value.change);
+  const correction = verdict === "contradicted" ? readClaimCorrection(value.correction) : null;
   return {
     verdict,
     says: text(value.says),
     unsupported: readUnsupportedReason(value.unsupported),
     calculation: readClaimCalculation(value.calculation),
     ...(change && { change }),
+    ...(correction && { correction }),
     found: citationList(value.found),
   };
 }
 
+/** A check's attributes as a mark holds them, or null when they aren't one's. Unknown values read safely. */
 function readCheckBasis(value: unknown): ClaimCheckBasis | null {
   if (!isRecord(value)) return null;
   const id = text(value.id);
@@ -403,8 +406,16 @@ export function readClaimCheck(value: unknown): ClaimCheckAttributes | null {
   if (!basis || !isRecord(value)) return null;
   if (basis.parts) {
     const { recordCites, ...check } = basis;
+    if (check.kept) return keepRecordCites(keepCheckAsView(check), recordCites);
+    const read = checkWithParts(check, check.parts ?? []);
+    // A mark's parts don't carry them: the verdict a scan's unsure quote holds back, and those quotes.
+    const { given, scanQuotes } = check;
     return keepRecordCites(
-      check.kept ? keepCheckAsView(check) : checkWithParts(check, check.parts ?? []),
+      {
+        ...read,
+        ...(given && read.state === "not-checked" && read.reason === "unsure-word" && { given }),
+        ...(scanQuotes && read.state !== "checking" && { scanQuotes }),
+      },
       recordCites,
     );
   }
@@ -739,6 +750,8 @@ export function restsOn(check: ClaimCheckAttributes): (CitationAttributes | Cita
   const inputs = check.calculation ? citedInputs(check.calculation.figure) : [];
   return [
     check.evidence,
+    ...(check.scanQuotes ?? []),
+    ...(check.given?.found ?? []),
     ...(check.correction?.choices.map((choice) => choice.evidence) ?? []),
     check.unsupported?.quoted ?? null,
     ...inputs.flatMap((input) => [input.citation, input.unitStatement?.citation ?? null]),
@@ -1131,7 +1144,7 @@ export function judgedShown(
 
 function shownNow(check: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckShown {
   if (!check.figures?.length || check.kept) {
-    return basisShown(asCitedNow(check, now.citations ?? [], now.text), now);
+    return basisShown(asCitedNow(withPageConfirmed(check), now.citations ?? [], now.text), now);
   }
   if (
     comparableCheckSentence(now.text) === comparableCheckSentence(check.text) &&

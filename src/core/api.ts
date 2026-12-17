@@ -8471,6 +8471,8 @@ export interface GivenVerdict {
   calculation: ClaimCalculation | null;
   /** The words the Check gave in place of the sentence's, for a verdict that needs a look. */
   change?: ClaimChange;
+  /** A contradiction's wording from the Document, offered in place of the sentence's. */
+  correction?: ClaimCorrection;
   found: CitationAttributes[];
 }
 
