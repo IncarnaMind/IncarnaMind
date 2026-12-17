@@ -82,6 +82,7 @@ for (const language of ["en", "zh-CN"] as const) {
         { name: "Visible", rows: [["Region"], ["North"]] },
         { name: "Q3 raw", state: "hidden", rows: [["Secret"], ["1"]] },
         { name: "Q4 raw", state: "veryHidden", rows: [["Secret"], ["2"]] },
+        { name: "Summary", rows: [["Total"], ["3"]] },
       ]),
     );
     const first = await open(language);
@@ -122,8 +123,11 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await openDocumentFromAll(window, "Budget 2026");
       const tabs = window.getByTestId("viewer-sheet-tab");
-      await expect(tabs).toHaveText(["Visible", "Q3 raw", "Q4 raw"]);
-      await expect(tabs.filter({ hasText: "Visible" })).not.toHaveAttribute("data-hidden");
+      // Hidden sheets are read after the visible ones, which keep their Unit numbers (#740).
+      await expect(tabs).toHaveText(["Visible", "Summary", "Q3 raw", "Q4 raw"]);
+      for (const name of ["Visible", "Summary"]) {
+        await expect(tabs.filter({ hasText: name })).not.toHaveAttribute("data-hidden");
+      }
       for (const name of ["Q3 raw", "Q4 raw"]) {
         await expect(tabs.filter({ hasText: name })).toHaveAttribute("data-hidden", "true");
       }
@@ -143,7 +147,7 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     await window.keyboard.press("Escape");
     await openDocumentFromAll(window, "Budget 2026");
-    await expect(window.getByTestId("viewer-sheet-tab")).toHaveText(["Visible"]);
+    await expect(window.getByTestId("viewer-sheet-tab")).toHaveText(["Visible", "Summary"]);
 
     // Undo reads them again.
     await window.keyboard.press("ControlOrMeta+z");
