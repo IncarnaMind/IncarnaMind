@@ -5,6 +5,8 @@ export const messages = {
   "sidebar.conversations": "对话",
   "sidebar.conversation.more": "“{name}”的更多操作",
   "sidebar.conversation.renameLabel": "“{name}”的新名称",
+  "sidebar.conversation.ended.landed": "已完成",
+  "sidebar.conversation.ended.failed": "未完成",
   "sidebar.conversations.empty": "还没有对话。",
   "sidebar.folders": "文件夹",
   "sidebar.hidden.announce": "侧边栏已隐藏",
