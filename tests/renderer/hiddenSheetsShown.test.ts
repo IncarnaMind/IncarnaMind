@@ -48,6 +48,25 @@ test("turning hidden sheets off can be undone, and redone", async () => {
   expect(readHiddenSheets).toHaveBeenLastCalledWith("w", false);
 });
 
+// protects=Undo of turning a workbook's hidden sheets on leaves them off again (#2338); fails_when=Undo reads them whichever way they were turned
+test("turning hidden sheets on can be undone, and redone", async () => {
+  const { useAppStore } = await import("../../src/renderer/src/store");
+  useAppStore.setState({ documents: [workbook(false)] });
+  pushed.length = 0;
+
+  await useAppStore.getState().readHiddenSheets("w", true);
+  expect(readHiddenSheets).toHaveBeenLastCalledWith("w", true);
+  const [entry] = pushed;
+  if (!entry) throw new Error("Nothing was pushed to Undo.");
+
+  await entry.undo();
+  expect(readHiddenSheets).toHaveBeenLastCalledWith("w", false);
+  expect(useAppStore.getState().documents[0]?.readHiddenSheets).toBe(false);
+  await entry.redo();
+  expect(readHiddenSheets).toHaveBeenLastCalledWith("w", true);
+  expect(useAppStore.getState().documents[0]?.readHiddenSheets).toBe(true);
+});
+
 // protects=a workbook's details say it is read with its hidden sheets, only while a version with hidden sheets is (#2338); fails_when=the line is missing, or shows for a version with none or one left out; no_claim=where the panel puts it, in the window spec.
 test("the details say a workbook is read with its hidden sheets", async () => {
   const { readWithHiddenSheets } = await import("../../src/renderer/src/documentFacts");
