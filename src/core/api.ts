@@ -17418,8 +17418,12 @@ export interface CoreApi extends VersionsApi {
   noteRunningTurns(): Promise<NoteTurnEvent[]>;
   /** Finished own-AI turns the User has not yet seen, newest per Note. */
   noteUnseenTurns(): Promise<NoteUnseenTurn[]>;
-  /** Marks finished own-AI turns seen by Note id or turn id. */
-  markNoteTurnsSeen(target: { mindId?: string; turnId?: string }): Promise<void>;
+  /** Marks finished own-AI turns seen by Note id, conversation id or turn id. */
+  markNoteTurnsSeen(target: {
+    mindId?: string;
+    turnId?: string;
+    conversationId?: string;
+  }): Promise<void>;
   /** Every live streamed Note draft active right now, for a window or Note opened mid-write (#4046). */
   noteDrafts(): Promise<NoteDraftSnapshot[]>;
   /** The conversation's turns with the User's own AI, as IncarnaMind keeps them, oldest first. */

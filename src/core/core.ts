@@ -11287,7 +11287,8 @@ export function createCore(adapters: CoreAdapters): Core {
         !isRecord(target) ||
         (target.mindId !== undefined && typeof target.mindId !== "string") ||
         (target.turnId !== undefined && typeof target.turnId !== "string") ||
-        (!target.mindId && !target.turnId)
+        (target.conversationId !== undefined && typeof target.conversationId !== "string") ||
+        (!target.mindId && !target.turnId && !target.conversationId)
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
