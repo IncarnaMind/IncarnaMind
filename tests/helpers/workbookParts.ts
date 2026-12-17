@@ -62,6 +62,12 @@ export const filtered =
       : placed.replace(/(<worksheet[^>]*>)/, '$1<sheetPr filterMode="1"/>');
   };
 
+/** A row of the part broken mid-way, the part still ending as a whole one does. */
+export const brokenRow =
+  (row: number): PartChange =>
+  (xml) =>
+    xml.replace(new RegExp(`(<row [^>]*?r="${row}"[^>]*>)`), "$1<c><v></c>");
+
 /** The part left out, as a copy that lost it. */
 export const gone: PartChange = () => null;
 

@@ -15,7 +15,7 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { structured } from "../helpers/handedFiles";
 import { replyingModel } from "../helpers/models";
-import { corrupted, cutAfterRow, gone, withParts } from "../helpers/workbookParts";
+import { brokenRow, corrupted, cutAfterRow, gone, withParts } from "../helpers/workbookParts";
 
 const FIXTURES = join(import.meta.dirname, "../fixtures");
 const fixture = (path: string) => readFileSync(join(FIXTURES, path));
@@ -30,6 +30,7 @@ const BOOKS = {
   "ledger, a sheet gone.xlsx": withParts(ledger, { [SHEET2]: gone }),
   "台账，工作表损坏.xlsx": corrupted(ledgerZh, SHEET2),
   "DCF, cut short.xlsx": withParts(dcf, { [SHEET2]: cutAfterRow(3) }),
+  "DCF, a broken row.xlsx": withParts(dcf, { [SHEET2]: brokenRow(4) }),
   "Cedar, damaged.xlsx": corrupted(cedar, SHEET1),
   "ledger, no sheets.xlsx": withParts(ledger, { [SHEET1]: gone, [SHEET2]: gone }),
 };
@@ -81,6 +82,14 @@ test("a damaged sheet is named where the Library and an agent say what wasn't re
   const pages = (await core.readDocumentText(cut.id)).pages.map((page) => page.text).join("\n");
   expect(pages).toContain("DCF ($m)");
   expect(pages).not.toContain("EBITDA\t");
+
+  // A row broken mid-way in a part that still ends whole: the rows before it kept, the sheet named.
+  const brokenAt = byName("DCF, a broken row.xlsx");
+  expect(brokenAt.status).toBe("ready");
+  expect(brokenAt.unreadParts?.damagedSheets).toEqual(["DCF"]);
+  const kept = (await core.readDocumentText(brokenAt.id)).pages.map((page) => page.text).join("\n");
+  expect(kept).toContain("DCF ($m)");
+  expect(kept).not.toContain("EBITDA\t");
 
   // Excel's file of one sheet that won't inflate, and a file with no sheet parts: damaged files.
   for (const name of ["Cedar, damaged.xlsx", "ledger, no sheets.xlsx"]) {

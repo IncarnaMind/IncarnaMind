@@ -262,6 +262,7 @@ export async function readWorkbook(
     const struckColumns = new Map<number, number[]>();
     const stream = watchedChunks(zip.textChunks(part, MAX_STREAMED_BYTES));
     let stopped = false;
+    let broken = false;
     try {
       for await (const element of streamElements(
         stream.chunks,
@@ -336,9 +337,10 @@ export async function readWorkbook(
       }
     } catch (error) {
       if (!brokenPart(error)) throw error;
+      broken = true;
     }
     // A damaged sheet keeps the rows read before the damage, so a Citation of them still holds.
-    if (!stopped && !stream.whole()) damagedSheets.push(name);
+    if (broken || (!stopped && !stream.whole())) damagedSheets.push(name);
     setAsideRows(sheet, {
       hidden: hiddenRows,
       partlyStruck,

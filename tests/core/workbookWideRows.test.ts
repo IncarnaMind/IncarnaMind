@@ -239,3 +239,73 @@ describe("a wide sheet's rows read with their labels", { timeout: 180_000 }, () 
     library.close();
   });
 });
+
+/** Rows of words, each cell's words naming its row and column; row 3's 15th column 5,000 characters long. */
+function wordGrid(): string[][] {
+  const word = (r: number, c: number, k: number) => `r${r}c${c}w${String(k).padStart(4, "0")}`;
+  const rows = [["Item", ...Array.from({ length: 29 }, (_, c) => `Col ${c + 1}`)]];
+  for (let r = 2; r <= 4; r++)
+    rows.push([
+      `Line ${r}`,
+      ...Array.from({ length: 29 }, (_, c) => {
+        const count = r === 3 && c + 1 === 15 ? 455 : 8;
+        return Array.from({ length: count }, (_, k) => word(r, c + 1, k + 1)).join(" ");
+      }),
+    ]);
+  return rows;
+}
+
+test("a cell longer than a Passage, or cut at a Passage's edge, is read in pieces under its label", {
+  timeout: 120_000,
+}, async () => {
+  const grid = wordGrid();
+  expect(grid[2]?.[15]?.length).toBeGreaterThan(5000);
+  const books = {
+    "Cedar words.xlsx": withParts(fixture("comparisons/Cedar Q3 2026 final.xlsx"), {
+      [SHEET1]: gridOf(grid),
+    }),
+    "DCF words.xlsx": withParts(fixture("workbooks/dcf.xlsx"), { [SHEET1]: gridOf(grid) }),
+  };
+  const { core } = await startAgentsCore(replyingModel("ok"));
+  const sources = await createSourceFolder();
+  const added = await addAndProcess(
+    core,
+    await Promise.all(
+      Object.entries(books).map(([name, bytes]) => writeSourceFile(sources, name, bytes)),
+    ),
+  );
+  const folder = await core.createLibraryGroup({ name: "Books", description: "" });
+  for (const doc of added) await core.assignDocumentGroup(doc.id, folder.id);
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({ name: "Claude Code", folderIds: [folder.id] });
+  const agent = await connectLegacyAgent(launch);
+  const read = structured<Read>(
+    await agent.callTool({ name: "read_passages", arguments: { folderId: folder.id } }),
+  );
+  for (const name of Object.keys(books)) {
+    const passages =
+      read.documents.find((each) => `${each.document}.xlsx` === name)?.passages ?? [];
+    const words = new Set<string>();
+    for (const { text } of passages) {
+      // Each word reads under its own column's label.
+      for (const line of text.split("\n")) {
+        let label = "";
+        for (const [, mark, row, column] of line.matchAll(/\[([^\]]+)\]|r(\d)c(\d+)w\d{4}/g)) {
+          if (mark !== undefined) label = mark;
+          else expect(label, `${name}: r${row}c${column}`).toBe(`Col ${column}`);
+        }
+      }
+      for (const [word] of text.matchAll(/r\dc\d+w\d{4}/g)) words.add(word);
+    }
+    const missing = grid
+      .slice(1)
+      .flatMap((cells) => cells.slice(1).flatMap((cell) => cell.split(" ")))
+      .filter((word) => !words.has(word));
+    expect(missing, name).toEqual([]);
+    // The long cell says where it goes on.
+    const text = passages.map((passage) => passage.text).join("\n");
+    expect(text, name).toMatch(/\[Col 15\] …r3c15w\d{4}/);
+    expect(text, name).toMatch(/r3c15w\d{4}…/);
+  }
+  core.close();
+});
