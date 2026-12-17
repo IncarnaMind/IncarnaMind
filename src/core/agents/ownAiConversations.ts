@@ -5704,23 +5704,27 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const checkTyped = async (pairing: AgentPairing, conversationId: string, mindId: string) => {
     const client = clientOf(pairing);
     const runner = options.runner;
-    if (!runner || !client || preflightReady.has(client)) return;
-    // Background work never asks: only a consent already given lets the program start.
-    if (options.heldBack(pairing, mindId) !== null || !(await runner.installed(client))) return;
-    if (options.lifetime.aborted) return;
+    // Background work never asks: only a consent and reach that still hold let it go on.
+    const held = () => options.heldBack(pairing, mindId) !== null || options.lifetime.aborted;
+    if (!runner || !client || preflightReady.has(client) || held()) return;
+    if (!(await runner.installed(client)) || held()) return;
     // The Send reports a socket it can't reach when it asks for it.
     const unreachable = await options.ensureReachable?.().catch(() => true);
+    if (held()) return;
     const prewarm = unreachable
       ? null
       : getOrCreatePrewarmLease(pairing.id, client, conversationId, mindId);
-    const status = await runner.status(
-      client,
-      prewarm
-        ? { ...prewarm.warm, conversationKey: conversationId, signal: options.lifetime }
-        : undefined,
-    );
-    if (status.kind !== "ready" && prewarm && !prewarm.entry.inUse) {
-      await closeLeaseEntry(prewarm.entry);
+    const lost = new AbortController();
+    const offReach = options.onReachChange(() => held() && lost.abort());
+    const signal = AbortSignal.any([lost.signal, options.lifetime]);
+    try {
+      const warm = prewarm && { ...prewarm.warm, conversationKey: conversationId, signal };
+      const status = await runner.status(client, warm ?? undefined);
+      if ((status.kind !== "ready" || held()) && prewarm && !prewarm.entry.inUse) {
+        await closeLeaseEntry(prewarm.entry);
+      }
+    } finally {
+      offReach();
     }
   };
   const typing = convFiles.createConversationFilesTyping(db, options, {

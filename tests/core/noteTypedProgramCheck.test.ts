@@ -20,9 +20,11 @@ function programOf(script: { installed?: boolean; status?: OwnAiStatus } = {}) {
   const warms: NonNullable<Warm>[] = [];
   const runLeases: (string | undefined)[] = [];
   let hold: Promise<void> | null = null;
+  const lookup: { at: number; held: Promise<void> | null } = { at: 0, held: null };
   const runner: OwnAiRunner = {
     installed: async () => {
       counts.installed += 1;
+      if (counts.installed === lookup.at) await lookup.held;
       return script.installed ?? true;
     },
     status: (each, warm) => {
@@ -53,7 +55,13 @@ function programOf(script: { installed?: boolean; status?: OwnAiStatus } = {}) {
       held.resolve();
     };
   };
-  return { runner, counts, warms, runLeases, holdChecks };
+  /** Holds the `at`-th executable lookup until the returned function is called. */
+  const holdLookup = (at: number) => {
+    const held = Promise.withResolvers<void>();
+    Object.assign(lookup, { at, held: held.promise });
+    return () => held.resolve();
+  };
+  return { runner, counts, warms, runLeases, holdChecks, holdLookup };
 }
 
 async function openCore(runner: OwnAiRunner, consent: boolean, dataDir?: string) {
@@ -220,6 +228,53 @@ describe("the program checked at the first character typed (#4392)", { timeout: 
     expect(start.kind === "started" && start.conversationId).toBe(typedWarm?.conversationKey);
     expect(new Set(env.warms.map((each) => each.leaseKey))).toEqual(new Set([typedWarm?.leaseKey]));
     expect(env.counts.probes).toBe(1);
+  });
+
+  const losses = [
+    [
+      "the consent taken back",
+      (env: Awaited<ReturnType<typeof startProgram>>) =>
+        env.core.revokeConsent("hosted-agents", `agent:${env.pairing.id}`),
+    ],
+    [
+      "the Note moved out of the program's reach",
+      async (env: Awaited<ReturnType<typeof startProgram>>) => {
+        const away = await env.core.createLibraryGroup({ name: "Away", description: "" });
+        await env.core.updateAgent(env.pairing.id, { folderIds: [away.id] });
+      },
+    ],
+  ] as const;
+
+  it.each(losses)(
+    "%s during the executable lookup: nothing of the program starts",
+    async (_, lose) => {
+      const env = await startProgram("opencode");
+      const release = env.holdLookup(2);
+      const typing = env.core.typedInNote({ mindId: env.mind.id });
+      await until(() => env.counts.installed === 2);
+
+      await lose(env);
+      release();
+      await typing;
+
+      expect(env.counts.probes).toBe(0);
+      expect(env.warms).toEqual([]);
+    },
+  );
+
+  it.each(losses)("%s during the handshake: the start ends then", async (_, lose) => {
+    const env = await startProgram("opencode");
+    const release = env.holdChecks();
+    const typing = env.core.typedInNote({ mindId: env.mind.id });
+    await until(() => env.counts.probes === 1);
+    const [warm] = env.warms;
+    expect(warm?.signal?.aborted).toBe(false);
+
+    await lose(env);
+    expect(warm?.signal?.aborted).toBe(true);
+    release();
+    await typing;
+    expect(env.counts.runs).toBe(0);
   });
 
   describe("a program started by typing and never sent to", () => {

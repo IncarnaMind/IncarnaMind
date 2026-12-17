@@ -5,6 +5,7 @@ interface SharedStart {
   readonly result: Promise<AcpPrewarmResult>;
   readonly abort: AbortController;
   waiting: number;
+  replaced?: boolean;
 }
 
 const FAILED: AcpPrewarmResult = { kind: "failed" };
@@ -53,10 +54,16 @@ export function joinPrewarms<T extends Pick<AcpSharedServerPool, "prewarm">>(poo
     const running = starting.get(slot);
     if (running?.startedWith === startedWith) {
       const joined = await wait(slot, running, signal);
-      if (joined.kind !== "failed" || signal?.aborted || joinedOnce) return joined;
+      // A start a newer request replaced did not fail: the newest keeps its start.
+      if (joined.kind !== "failed" || signal?.aborted || joinedOnce || running.replaced) {
+        return joined;
+      }
       return prewarm(request, true);
     }
-    if (running) stop(slot, running);
+    if (running) {
+      running.replaced = true;
+      stop(slot, running);
+    }
     const abort = new AbortController();
     const result = prewarmAlone({ ...rest, signal: abort.signal });
     const start: SharedStart = { startedWith, result, abort, waiting: 0 };

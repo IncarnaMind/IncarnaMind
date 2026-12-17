@@ -80,6 +80,22 @@ describe("a prewarm joining one already starting (#4392)", () => {
     },
   );
 
+  it("a start replaced while two callers wait: neither starts it again, and the newest is left", async () => {
+    const { pool, starts } = scriptedPool();
+    const typed = pool.prewarm(request(new AbortController().signal));
+    const send = pool.prewarm(request(new AbortController().signal));
+    const moved = pool.prewarm(request(new AbortController().signal, { cwd: "/elsewhere" }));
+
+    expect(await typed).toEqual({ kind: "failed" });
+    expect(await send).toEqual({ kind: "failed" });
+    await settled();
+    starts[1]?.finish(READY);
+    expect(await moved).toEqual(READY);
+    expect(starts).toHaveLength(2);
+    expect(starts.map((each) => each.alive)).toEqual([false, true]);
+    expect(starts[1]?.request.cwd).toBe("/elsewhere");
+  });
+
   it("the typed check ending never ends the Send's start; the last to leave stops it", async () => {
     const { pool, starts } = scriptedPool();
     const typedEnds = new AbortController();
