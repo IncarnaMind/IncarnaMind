@@ -1,12 +1,14 @@
 import type { TextRange } from "../../shared/quoteMatch";
+import { runSteps } from "../../shared/quoteWindows";
 import type { Citation } from "../api";
 import type { PageText } from "../documents/passages";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
+import type { QuoteReading, ResolveStep } from "./reportFileQuoteInParts";
 import {
   type CachedDocumentText,
   coveredPagesOf,
-  findQuoteOnce,
+  findQuoteOnceInWindows,
   loadDocumentText,
   type PartitionedQuotePart,
   parseReportFileQuote,
@@ -204,6 +206,14 @@ export function resolveReportFileQuote(
   ref: ReportFileQuoteRef,
   deps: ResolveReportFileQuoteDeps,
 ): ReportCiteOutcome {
+  return runSteps(resolveInSteps(ref, deps));
+}
+
+/** `resolveReportFileQuote`, yielding where a driver may give other work a turn. */
+export function* resolveInSteps(
+  ref: ReportFileQuoteRef,
+  deps: ResolveReportFileQuoteDeps,
+): Generator<ResolveStep, ReportCiteOutcome, void> {
   const entry = deps.lookupFile(ref.file);
   if (entry?.kind !== "document") return { kind: "not-found" };
   const live = deps.liveById.get(entry.documentId);
@@ -223,7 +233,19 @@ export function resolveReportFileQuote(
     return { kind: "changed", document: live.name ?? entry.name, documentId: entry.documentId };
   }
 
+  const name = live.name ?? entry.name;
+  const reading: QuoteReading = {
+    documentId: entry.documentId,
+    contentHash,
+    changed: { kind: "changed", document: name, documentId: entry.documentId },
+  };
+  yield { kind: "text", reading };
   const docText = loadDocumentText(entry.documentId, contentHash, deps);
+  const search = (quote: string, rejectedStarts: readonly number[]) =>
+    turns(
+      findQuoteOnceInWindows(docText.joinedText, quote, docText.matchOptions, rejectedStarts),
+      reading,
+    );
   if (docText.joinedText.trim() === "") {
     const first = (
       deps.passagesCovering
@@ -238,21 +260,15 @@ export function resolveReportFileQuote(
   }
 
   const marked = quotedPage(ref.quote);
-  const literal =
-    marked.quote === ref.quote
-      ? null
-      : findQuoteOnce(docText.joinedText, ref.quote, docText.matchOptions, []);
+  const literal = marked.quote === ref.quote ? null : yield* search(ref.quote, []);
   // Words in brackets may be the Document's own text: found as they stand, they are not a page.
   const asked =
     literal &&
-    (quotedPage(literal.quote).quote !== literal.quote ||
-      !findQuoteOnce(docText.joinedText, marked.quote, docText.matchOptions, []))
+    (quotedPage(literal.quote).quote !== literal.quote || !(yield* search(marked.quote, [])))
       ? { quote: ref.quote, page: null }
       : marked;
-  const find = (rejectedStarts: readonly number[]) => {
-    const first = findQuoteOnce(docText.joinedText, asked.quote, docText.matchOptions, [
-      ...rejectedStarts,
-    ]);
+  function* find(rejectedStarts: readonly number[]) {
+    const first = yield* search(asked.quote, [...rejectedStarts]);
     // Where the quote named its page, the place on that page, else the first.
     const skipped = [...rejectedStarts];
     for (let at = first; at; ) {
@@ -260,13 +276,13 @@ export function resolveReportFileQuote(
       const start = at.ranges[0]?.start;
       if (start === undefined) break;
       skipped.push(start);
-      at = findQuoteOnce(docText.joinedText, asked.quote, docText.matchOptions, skipped);
+      at = yield* search(asked.quote, skipped);
     }
     return { matched: first, page: null };
-  };
+  }
   const rejectedStarts: number[] = [];
   for (let attempt = 0; attempt <= MAX_NOT_CITED_RETRIES; attempt += 1) {
-    const { matched, page } = find(rejectedStarts);
+    const { matched, page } = yield* find(rejectedStarts);
     if (!matched) return { kind: "not-found" };
     const resolved =
       docText.units.length > 0
@@ -281,21 +297,14 @@ export function resolveReportFileQuote(
   return { kind: "not-found" };
 }
 
-/** Per-`report_check` file-quote resolver sharing cached Document text and quote outcomes (#4392). */
-export function createReportFileQuoteResolver(
-  deps: Omit<ResolveReportFileQuoteDeps, "docCache"> & {
-    outcomes?: Map<string, ReportCiteOutcome>;
-  },
-) {
-  const docCache = new Map<string, CachedDocumentText>();
-  const outcomes = deps.outcomes ?? new Map<string, ReportCiteOutcome>();
-  const fullDeps: ResolveReportFileQuoteDeps = { ...deps, docCache };
-  return (ref: ReportFileQuoteRef): ReportCiteOutcome => {
-    const key = `file\u0000${ref.file}\u0000${ref.quote}`;
-    const cached = outcomes.get(key);
-    if (cached) return cached;
-    const outcome = resolveReportFileQuote(ref, fullDeps);
-    outcomes.set(key, outcome);
-    return outcome;
-  };
+/** A search's steps, each a turn of the version `reading` reads. */
+function* turns<T>(
+  steps: Generator<void, T, void>,
+  reading: QuoteReading,
+): Generator<ResolveStep, T, void> {
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
+    yield { kind: "turn", reading };
+  }
 }

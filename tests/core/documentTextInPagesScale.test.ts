@@ -15,7 +15,7 @@ import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { documentTextOf } from "../../src/core/agents/conversationFilesGather";
 import { copyTextOf, documentTextInPages } from "../../src/core/agents/conversationFilesPagedText";
-import { createSliceYielder } from "../../src/main/conversationFilesDirs";
+import { createSliceYielder } from "../../src/core/sliceYielder";
 import { writeOwnerFile } from "../../src/main/conversationFilesIo";
 import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
 import { libraryOf, oneUnit } from "../helpers/documentText";

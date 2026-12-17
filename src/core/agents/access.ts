@@ -403,8 +403,9 @@ import {
   placeOfResolve,
   type ReportCiteOutcome,
 } from "./reportCiteOutcome";
-import { createReportFileQuoteResolver, parseReportFileQuote } from "./reportFileQuote";
+import { parseReportFileQuote } from "./reportFileQuote";
 import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
+import { conversationFileQuotes, type InPartsDeps } from "./reportFileQuoteResolver";
 import {
   type ChangedCite,
   createMovedFiles,
@@ -1819,6 +1820,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   ): Promise<readonly string[] | undefined> | undefined;
   /** A Transcript Document's text key as it stands now (#4392). */
   transcriptKeyNow?(documentId: string): string | null;
+  /** How `report_check` reads a Document's text and looks for file quotes in parts (#4392). */
+  fileQuotesInParts?: InPartsDeps;
   /** The search Answers use, without reranking, over these Documents. */
   search(
     query: string,
@@ -14886,28 +14889,21 @@ export function createAgentAccess(
               reached: () => checkReach(deps.reachOf(pairing.id)),
             },
           );
-          const resolveFileQuote =
+          const fileQuotes =
             grant?.kind === "conversation" && grant.lookupFile
-              ? moved.track(
-                  createReportFileQuoteResolver({
-                    lookupFile: grant.lookupFile,
-                    liveById,
-                    usableInScope: (id) => usable(inScope, id),
-                    notCited: deps.notCited,
-                    pageTexts: deps.pageTexts,
-                    passagesCovering: deps.passagesCovering,
-                    passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
-                    citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
-                    ...(deps.citing.citeUnit && {
-                      citeUnit: (passageId, quote, page, at) =>
-                        deps.citing.citeUnit?.(passageId, quote, page, at) ?? null,
-                    }),
-                    outcomes: resolvedCites,
-                    ...(liveRefreshed && { liveRefreshed }),
-                    ...(deps.transcriptKeyNow && { transcriptKeyNow: deps.transcriptKeyNow }),
-                  }),
-                )
+              ? conversationFileQuotes(deps, {
+                  lookupFile: grant.lookupFile,
+                  liveById,
+                  usableInScope: (id) => usable(inScope, id),
+                  outcomes: resolvedCites,
+                  ...(liveRefreshed && { liveRefreshed }),
+                })
               : null;
+          const resolveFileQuote = fileQuotes ? moved.track(fileQuotes) : null;
+          // A large Document is read and searched in parts here, so the results below find each
+          // file quote's outcome ready (#4392).
+          await fileQuotes?.allAhead(input.results, conversationFiles, hears);
+          if (fileQuotes) notStopped(hears);
           const resolveReportCite = (given: ReportCiteInput): ReportCiteOutcome => {
             const fileQuote = resolveFileQuote
               ? parseReportFileQuote(given, conversationFiles)

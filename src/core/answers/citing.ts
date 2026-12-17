@@ -25,6 +25,7 @@ import {
   checkCitation,
   cleanQuote,
   locateQuote,
+  type Matching,
   matchingOf,
   type PageRange,
   quoteAsIn,
@@ -89,6 +90,11 @@ export interface Citing {
     page: number,
     at: { start: number; end: number },
   ): Citation | null;
+  /**
+   * Keeps how quotes are matched in a version's text (`matchingOf`), worked out from all of it
+   * elsewhere: a large Document's, read in parts, so citing it reads it whole no more (#4392).
+   */
+  keepMatching(documentId: string, contentHash: string, matching: Matching): void;
   /** Where a Passage is, as a Citation of all of it would say; null as for `FoundPassage.location`. */
   locate(
     passage: Pick<
@@ -179,18 +185,20 @@ function spanInUnits(
 export function createCiting(documents: CitingDocuments): Citing {
   const matchings = new Map<string, ReturnType<typeof matchingOf>>();
   /** How quotes are matched in a Document version's text: worked out once from all of it. */
-  const matchingFor = (source: Pick<CitationSource, "documentId" | "contentHash">) => {
-    const key = `${source.documentId}\n${source.contentHash}`;
-    let matching = matchings.get(key);
-    if (matching) {
-      matchings.delete(key);
-    } else {
-      matching = matchingOf(documents.pageTexts(source.documentId, source.contentHash, null, null));
-    }
+  const keep = (key: string, matching: Matching) => {
+    matchings.delete(key);
     matchings.set(key, matching);
     const oldest = matchings.keys().next().value;
     if (matchings.size > MATCHINGS_KEPT && oldest !== undefined) matchings.delete(oldest);
     return matching;
+  };
+  const matchingFor = (source: Pick<CitationSource, "documentId" | "contentHash">) => {
+    const key = `${source.documentId}\n${source.contentHash}`;
+    return keep(
+      key,
+      matchings.get(key) ??
+        matchingOf(documents.pageTexts(source.documentId, source.contentHash, null, null)),
+    );
   };
 
   /** The stored text of these Units of the Passage's version: every Unit when the range is null. */
@@ -291,6 +299,10 @@ export function createCiting(documents: CitingDocuments): Citing {
   };
 
   return {
+    keepMatching(documentId, contentHash, matching) {
+      keep(`${documentId}\n${contentHash}`, matching);
+    },
+
     async findPassages(text, documentIds, signal, background = false) {
       const found = await documents.search(text, documentIds, signal, background);
       const terms = keywordTerms(text);

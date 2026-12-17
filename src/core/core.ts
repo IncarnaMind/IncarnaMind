@@ -7579,6 +7579,12 @@ export function createCore(adapters: CoreAdapters): Core {
         allOpenSearchableCount: () => documents.allOpenSearchableCount(),
       }),
       noteTranscripts: () => noteTranscripts(db),
+      fileQuotesInParts: {
+        readUnitsInPages: (documentId, pace) => documents.readUnitsInPages(documentId, pace),
+        versionNow: (documentId) => documents.versionNow(documentId),
+        keepMatching: (documentId, contentHash, lostLigatures) =>
+          citing.keepMatching(documentId, contentHash, { lostLigatures }),
+      },
       transcriptKeyNow: (documentId) =>
         transcriptTextKey(
           documentTextOf(
