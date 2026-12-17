@@ -45,6 +45,8 @@ export interface ConversationFilesHooks {
   beforeClear?: (key: string) => Promise<void>;
   beforeTouch?: (key: string) => Promise<void>;
   beforeRecorded?: () => Promise<void>;
+  /** As a layout reads a file's text to write it, by its path in the conversation's library. */
+  onRead?: (relPath: string) => void;
 }
 
 /**
@@ -126,6 +128,7 @@ export async function startConversationFilesCore(
           ...item,
           readContent: () => {
             counts.reads += 1;
+            hooks.onRead?.(item.relPath);
             return item.readContent();
           },
         }));

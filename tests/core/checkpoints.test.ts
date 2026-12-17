@@ -5,6 +5,7 @@ import {
   CHECKPOINT_IDLE_MS,
   type ComparisonRow,
   type Core,
+  GENERATED_MARK,
   InvalidInputError,
   MIND_ORIGINS_FIELD,
   MIND_SIGN_OFFS_FIELD,
@@ -548,7 +549,11 @@ describe("Comparing and restoring", () => {
         content: [
           { type: "text", text: "The tides are " },
           { type: "text", text: "very", marks: [{ type: "proposalDelete", attrs: change }] },
-          { type: "text", text: "a bit", marks: [{ type: "proposalInsert", attrs: change }] },
+          {
+            type: "text",
+            text: "a bit",
+            marks: [{ type: "proposalInsert", attrs: change }, { type: GENERATED_MARK }],
+          },
           { type: "text", text: " strong." },
         ],
       },

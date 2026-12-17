@@ -123,6 +123,38 @@ describe("a removal stops the layout it would wait for (#4392)", { timeout: 120_
     },
   );
 
+  it("a Send's layout waiting behind typing's: a Document deleted meanwhile is gone within 2 s, and the Send has the rest", async () => {
+    const env = await startTypedNote();
+    const conversationId = await env.send("The first request.");
+    const slow = slowLayouts(env);
+    const typed = slow.nextLayout();
+    const typing = env.core.typedInNote({
+      mindId: env.mind.id,
+      pairingId: env.pairing.id,
+      conversationId,
+    });
+    await typed;
+    const held = atRun(env, () => conversationId);
+    const { start } = await started(env, {
+      mindId: env.mind.id,
+      conversationId,
+      words: "Sent while typing's layout runs.",
+    });
+
+    const deletedAt = performance.now();
+    await env.core.deleteDocument(env.library.documentIds[2] ?? "");
+    await vi.waitFor(async () => expect(await documentsIn(env, conversationId)).not.toContain(2), {
+      timeout: SLOW_LAYOUT_MS,
+      interval: 10,
+    });
+    expect(performance.now() - deletedAt).toBeLessThan(TAKEN_AWAY_WITHIN_MS);
+    slow.fast();
+    await typing;
+
+    expect((await ended(env.core, start, env.events)).state).toBe("landed");
+    expect(held.documents).toEqual([0, 1, 3, 4, 5]);
+  });
+
   it("a Folder unshared during a first layout of many Documents: the Send starts with every file of the other", async () => {
     const env = await startConversationFilesCore();
     const DOCUMENTS = 200;

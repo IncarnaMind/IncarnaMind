@@ -7,6 +7,7 @@ import type { createKeptBindings } from "./conversationFilesBindingsKept";
 import { relPathBudgetFor } from "./conversationFilesFormat";
 import {
   type ConversationFilesGatherDeps,
+  type ConversationReachSnapshot,
   conversationFilesInputsKey,
   documentTextOf,
   gatherConversationFiles,
@@ -19,6 +20,7 @@ import {
   planConversationFiles,
 } from "./conversationFilesPlan";
 import type { ConversationFilesRegistry } from "./conversationFilesRegistry";
+import { entryLeft, leftReach } from "./conversationFilesTakenAway";
 
 export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   readonly store: ConversationFilesAdapter;
@@ -103,6 +105,23 @@ export function createConversationLayOut(
     }
   };
 
+  /**
+   * Which files of a stopped layout its program may still read, by the reach read again when the
+   * write stops: a copy it wrote of what was taken away is not left for the run after (#4392).
+   */
+  const readableOf = (
+    plan: ConversationFilePlan,
+    planned: ConversationReachSnapshot,
+    reachNow: () => ConversationReachSnapshot,
+  ) => {
+    const now = reachNow();
+    const entries = new Map(plan.entries.map((entry) => [entry.relPath, entry]));
+    return (relPath: string) => {
+      const entry = entries.get(relPath);
+      return !entry || !entryLeft(entry, planned, now);
+    };
+  };
+
   const layOut = async (
     request: LayoutRequest,
   ): Promise<{ libraryDir: string; documentCount: number } | null | typeof LAYOUT_STOPPED> => {
@@ -141,10 +160,10 @@ export function createConversationLayOut(
       );
       if (!inputs) return ended();
       const { reach, folders, documents, unreadyDocuments, notes, noteTexts, liveTexts } = inputs;
+      const reachNow = () => deps.reach(pairingId, mindId, scope, allDocuments);
       run.documentIds = new Set([...documents, ...unreadyDocuments].map((each) => each.id));
       run.mindIds = new Set(notes.map((each) => each.id));
-      if (run.recheck?.(run)) run.stopped = true;
-      run.recheck = null;
+      registry.stopIfTaken(conversationId, run);
       const inputsKey = conversationFilesInputsKey(inputs, libraryDir);
       const warmedNow = warmed.get(conversationId);
       warmed.delete(conversationId);
@@ -202,6 +221,11 @@ export function createConversationLayOut(
               documentTextOf(deps, entry.documentId, entry.notRead))
             : (noteTexts.get(entry.mindId) ?? ""),
         );
+        // Taken away while this was planned: never written, laid out again with the reach now.
+        if (leftReach(plan.entries, reach, reachNow())) {
+          run.stopped = true;
+          return ended();
+        }
         const synced = await deps.store.sync(
           conversationId,
           items,
@@ -209,7 +233,7 @@ export function createConversationLayOut(
           plannedDir,
           usedAt,
           bindingsToRecord(nextBindings),
-          { stopped: () => run.stopped },
+          { stopped: () => run.stopped, readable: () => readableOf(plan, reach, reachNow) },
         );
         if (synced === undefined) {
           // Stopped, the copies last published stay with their plan, for the removal to narrow.

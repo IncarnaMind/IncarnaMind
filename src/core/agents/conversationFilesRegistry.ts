@@ -3,15 +3,17 @@ export interface ConversationFilesOwner {
   readonly pairingId: string;
 }
 
-/**
- * The layout running in a conversation (#4392): what it lays out once its inputs are gathered,
- * whether a removal asked it to stop, and a change to check once it knows what it lays out.
- */
+/** The layout running in a conversation (#4392): what it lays out once its inputs are gathered. */
 export interface RunningLayout extends ConversationFilesOwner {
   documentIds: ReadonlySet<string> | null;
   mindIds: ReadonlySet<string> | null;
   stopped: boolean;
-  recheck: ((layout: RunningLayout) => boolean) | null;
+}
+
+/** A removal waiting for its turn in a conversation's lane (#4392). */
+export interface WaitingRemoval {
+  /** Whether it takes away a copy on disk or something the layout lays out. */
+  readonly takesAway: (layout: RunningLayout) => boolean;
 }
 
 /**
@@ -26,6 +28,7 @@ export function createConversationFilesRegistry() {
   const generations = new Map<string, number>();
   const lanes = new Map<string, Promise<void>>();
   const running = new Map<string, RunningLayout>();
+  const removals = new Map<string, Set<WaitingRemoval>>();
   const generation = (id: string): number => generations.get(id) ?? 0;
 
   return {
@@ -55,10 +58,33 @@ export function createConversationFilesRegistry() {
         documentIds: null,
         mindIds: null,
         stopped: false,
-        recheck: null,
       };
       running.set(id, run);
       return run;
+    },
+
+    /** Holds a removal until its turn in the lane; returns what ends the wait. */
+    removalWaits(id: string, removal: WaitingRemoval): () => void {
+      const waiting = removals.get(id) ?? new Set<WaitingRemoval>();
+      waiting.add(removal);
+      removals.set(id, waiting);
+      return () => {
+        waiting.delete(removal);
+        if (waiting.size === 0 && removals.get(id) === waiting) removals.delete(id);
+      };
+    },
+
+    /**
+     * Stops a layout that knows what it lays out when a removal waiting behind it takes from it,
+     * so the removal never waits for that layout to end.
+     */
+    stopIfTaken(id: string, run: RunningLayout): void {
+      if (run.stopped || run.documentIds === null) return;
+      for (const removal of removals.get(id) ?? []) {
+        if (!removal.takesAway(run)) continue;
+        run.stopped = true;
+        return;
+      }
     },
 
     endRun(id: string, run: RunningLayout): void {

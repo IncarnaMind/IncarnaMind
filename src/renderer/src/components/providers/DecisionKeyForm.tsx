@@ -1,9 +1,5 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import type {
-  DecisionHostStatus,
-  SecretStorageStatus,
-  SetDecisionKeyInput,
-} from "../../../../core/api";
+import type { DecisionHostStatus, SetDecisionKeyInput } from "../../../../core/api";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
@@ -11,6 +7,7 @@ import { useMounted } from "../../useMounted";
 import { KeyCharacterLine } from "../KeyCharacterLine";
 import { ProblemLine } from "../ProblemLine";
 import { buttonStyle, fieldLabelClass, hintClass, inputClass } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { SecretStorageNotice } from "./ProviderForm";
 import { useProviderKey } from "./shared";
 
@@ -39,13 +36,11 @@ export function DecisionKeyForm({
   const [account, setAccount] = useState(host.account?.value ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [storage, setStorage] = useState<SecretStorageStatus | null>(null);
+  const secretState = useSecretStorage();
+  const { storage, accept: acceptPlainText } = secretState;
   const first = useRef<HTMLInputElement>(null);
   const mounted = useMounted();
   useEffect(() => {
-    core.getSecretStorage().then(setStorage, (failure: unknown) => {
-      console.error("The keychain's state couldn't be read.", failure);
-    });
     first.current?.focus({ preventScroll: true });
     first.current?.scrollIntoView({ block: "nearest" });
   }, []);
@@ -79,14 +74,6 @@ export function DecisionKeyForm({
       if (mounted()) setProblem(errorMessage(failure, t));
     } finally {
       if (mounted()) setBusy(false);
-    }
-  };
-
-  const acceptPlainText = async () => {
-    try {
-      setStorage(await core.acceptPlainTextSecretStorage());
-    } catch (failure) {
-      setProblem(errorMessage(failure, t));
     }
   };
 
@@ -146,6 +133,7 @@ export function DecisionKeyForm({
           </span>
         </label>
       )}
+      {ownKey && <SecretStorageProblem state={secretState} />}
       {storage && !storage.canSave && (
         <SecretStorageNotice status={storage} onAccept={() => void acceptPlainText()} />
       )}

@@ -1,6 +1,9 @@
 import type { Database } from "../storage";
+import { indexedTextSql } from "./indexedText";
 import { OWN_INDEX_CURRENT_SINCE } from "./processing";
 import type { RankedPage } from "./search";
+
+const indexedDocument = indexedTextSql("d", "coalesce(d.content_hash, 'id:' || d.id)");
 
 /**
  * The SQL of keyword search over `passages_own_fts`, each Passage's own non-overlapping words,
@@ -65,9 +68,9 @@ export const rankedResultsSql = (byDocument: boolean): string =>
        docs AS MATERIALIZED (
          SELECT * FROM (
            SELECT b.seq, b.document_id, b.matched, b.position,
-             min(b.score) OVER (PARTITION BY coalesce(d.content_hash, d.id)) AS score,
+             min(b.score) OVER (PARTITION BY ${indexedDocument}) AS score,
              row_number() OVER (
-               PARTITION BY coalesce(d.content_hash, d.id)
+               PARTITION BY ${indexedDocument}
                ORDER BY d.file_status <> 'available', d.created_at, d.rowid
              ) AS copy
            FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL
@@ -94,9 +97,9 @@ export const rankedResultsSql = (byDocument: boolean): string =>
        docs AS MATERIALIZED (
          SELECT * FROM (
            SELECT b.seq, b.document_id, b.matched, b.position,
-             min(b.score) OVER (PARTITION BY coalesce(d.content_hash, d.id)) AS score,
+             min(b.score) OVER (PARTITION BY ${indexedDocument}) AS score,
              row_number() OVER (
-               PARTITION BY coalesce(d.content_hash, d.id)
+               PARTITION BY ${indexedDocument}
                ORDER BY d.file_status <> 'available', d.created_at, d.rowid
              ) AS copy
            FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL

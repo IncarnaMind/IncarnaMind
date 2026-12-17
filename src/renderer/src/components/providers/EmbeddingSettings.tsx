@@ -1,13 +1,13 @@
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 import {
   type EmbeddingConnectionTestResult,
   type EmbeddingProviderKind,
   type EmbeddingSettings,
   type SaveEmbeddingProviderInput,
-  type SecretStorageStatus,
   SUGGESTED_EMBEDDING_MODELS,
 } from "../../../../core/api";
 import type { MessageKey, MessageParams } from "../../../../shared/i18n";
+import { isLoopbackHost } from "../../../../shared/loopback";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
 import { useT } from "../../i18n";
@@ -31,6 +31,7 @@ import {
   successTextClass,
 } from "../ui";
 import { useModal } from "../useModal";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { SecretStorageNotice, TestResult } from "./ProviderForm";
 import { useProviderKey } from "./shared";
 
@@ -49,14 +50,7 @@ const CLOUD_KINDS: ReadonlySet<EmbeddingProviderKind> = new Set(["openai", "goog
 /** Loopback addresses: a server there runs on this computer. */
 function isOnThisComputer(url: string): boolean {
   try {
-    const host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    return (
-      host === "localhost" ||
-      host.endsWith(".localhost") ||
-      host === "::1" ||
-      host === "0.0.0.0" ||
-      /^127(\.\d{1,3}){3}$/.test(host)
-    );
+    return isLoopbackHost(new URL(url).hostname);
   } catch {
     return false;
   }
@@ -104,11 +98,8 @@ export function EmbeddingServerForm({
   const [test, setTest] = useState<EmbeddingConnectionTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [secretStorage, setSecretStorage] = useState<SecretStorageStatus | null>(null);
-
-  useEffect(() => {
-    core.getSecretStorage().then(setSecretStorage, () => undefined);
-  }, []);
+  const secretState = useSecretStorage();
+  const { storage: secretStorage, accept: acceptPlainText } = secretState;
 
   const saved = current.provider;
   const sameServer =
@@ -172,14 +163,6 @@ export function EmbeddingServerForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setConfirming(true);
-  };
-
-  const acceptPlainText = async () => {
-    try {
-      setSecretStorage(await core.acceptPlainTextSecretStorage());
-    } catch (failure) {
-      setError(errorMessage(failure, t));
-    }
   };
 
   const kindId = `${id}-kind`;
@@ -293,6 +276,7 @@ export function EmbeddingServerForm({
         </SettingsHelp>
       </div>
 
+      {takesKey && <SecretStorageProblem state={secretState} />}
       {takesKey && secretStorage && !secretStorage.canSave && (
         <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
       )}

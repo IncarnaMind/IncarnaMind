@@ -1,5 +1,5 @@
-import { type ChangeEvent, useEffect, useId, useState } from "react";
-import type { ConnectorImportEntry, SecretStorageStatus } from "../../../../core/api";
+import { type ChangeEvent, useId, useState } from "react";
+import type { ConnectorImportEntry } from "../../../../core/api";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
@@ -14,6 +14,7 @@ import {
   ghostButtonClass,
   primaryButtonClass,
 } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { commandLine } from "./commandLine";
 import { importEnvLine, importHeadersLine } from "./connectorLines";
 import { importNeedsKeychain } from "./importNeeds";
@@ -31,11 +32,8 @@ export function ConnectorImport({ onDone }: { onDone(): void }) {
   const [preview, setPreview] = useState<ConnectorImportEntry[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [secretStorage, setSecretStorage] = useState<SecretStorageStatus | null>(null);
-
-  useEffect(() => {
-    core.getSecretStorage().then(setSecretStorage, () => undefined);
-  }, []);
+  const secretState = useSecretStorage();
+  const { storage: secretStorage, accept: acceptPlainText } = secretState;
 
   const showPreview = async (text: string) => {
     setError(null);
@@ -70,14 +68,6 @@ export function ConnectorImport({ onDone }: { onDone(): void }) {
       setError(errorMessage(failure, t));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const acceptPlainText = async () => {
-    try {
-      setSecretStorage(await core.acceptPlainTextSecretStorage());
-    } catch (failure) {
-      setError(errorMessage(failure, t));
     }
   };
 
@@ -186,6 +176,7 @@ export function ConnectorImport({ onDone }: { onDone(): void }) {
               />
             ))}
           </SettingsGroup>
+          {needsKeychain && <SecretStorageProblem state={secretState} />}
           {needsKeychain && secretStorage && !secretStorage.canSave && (
             <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
           )}

@@ -270,7 +270,8 @@ function FoundList({
   const installsNow = chosen.some((client) => client.id === "claude-desktop") ? installs : null;
   const asked = pressed?.apps ?? chosen;
   const askedInstalls = pressed ? pressed.installs : installsNow;
-  const { storage, canKeepKey, accept } = useSecretStorage(asked.map((each) => each.id).join(","));
+  const secretState = useSecretStorage(asked.map((each) => each.id).join(","));
+  const { canKeepKey } = secretState;
   const shown = shownApps(found, ticked, open);
   const folded = found.length - shown.length;
   const anyConnected = pairings.some((pairing) => {
@@ -466,7 +467,7 @@ function FoundList({
                 onPropose={setPropose}
               />
             )}
-            <AgentSecretNotice storage={storage} onAccept={accept} />
+            <AgentSecretNotice state={secretState} />
             {problemLine && (
               <p data-testid="setup-connect-problem" role="alert" className={dialogTextClass}>
                 <ProblemMark />
