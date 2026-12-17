@@ -260,6 +260,7 @@ const deviceScope: Scope<DeviceSettings> = {
     noteColumnWidth: 360,
     sidebarHidden: false,
     sandboxNoticeDismissed: false,
+    updateDismissed: null,
     openedBefore: false,
     gettingStarted: {
       started: false,
@@ -307,6 +308,7 @@ const deviceScope: Scope<DeviceSettings> = {
     noteColumnWidth: isPaneWidth,
     sidebarHidden: isBoolean,
     sandboxNoticeDismissed: isBoolean,
+    updateDismissed: (value): value is string | null => value === null || isNonBlankText(value),
     openedBefore: isBoolean,
     gettingStarted: isGettingStarted,
     work: (value): value is WorkKind[] => pickedWork(value) !== null,
