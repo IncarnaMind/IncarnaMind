@@ -8,11 +8,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { actionOf as claudeActionOf, steeringAnswer } from "../../src/main/claudeCodeAsks";
-import { questionOf as codexQuestionOf } from "../../src/main/codexAsks";
-import { actionOf as actionOfClaudeCode } from "../../src/main/claudeCodeAsks";
 import { questionOfAcp } from "../../src/main/acpAsks";
-import { isOwnToolDescriptionRead } from "../../src/shared/ownToolDescriptionRead";
+import {
+  actionOf as actionOfClaudeCode,
+  actionOf as claudeActionOf,
+  steeringAnswer,
+} from "../../src/main/claudeCodeAsks";
+import { questionOf as codexQuestionOf } from "../../src/main/codexAsks";
 import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
@@ -23,6 +25,7 @@ import {
   refusalOfOpenCode,
 } from "../../src/main/opencodeAsks";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
+import { isOwnToolDescriptionRead } from "../../src/shared/ownToolDescriptionRead";
 
 const SANDBOX = realpathSync(mkdtempSync(join(tmpdir(), "opencode-asks-")));
 const HOME = join(SANDBOX, "home");
@@ -974,7 +977,9 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
       { scopeProgram: "kimi" },
     );
     expect(kimiSearch?.action.kind).toBe("find");
-    expect(kimiSearch?.options.find((opt) => opt.kind === "allow_always")?.scope).toBe("kimi-path");
+    expect(kimiSearch?.options?.find((opt) => opt.kind === "allow_always")?.scope).toBe(
+      "kimi-path",
+    );
 
     const kimiList = questionOfAcp(
       { options: OPTIONS },
@@ -989,6 +994,6 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
       { scopeProgram: "kimi" },
     );
     expect(kimiList?.action.kind).toBe("list");
-    expect(kimiList?.options.find((opt) => opt.kind === "allow_always")?.scope).toBe("kimi-path");
+    expect(kimiList?.options?.find((opt) => opt.kind === "allow_always")?.scope).toBe("kimi-path");
   });
 });

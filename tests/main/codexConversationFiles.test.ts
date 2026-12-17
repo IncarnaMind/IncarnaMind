@@ -6,11 +6,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { Core } from "../../src/core";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
-import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import {
   isReadOnlyListCommand,
   isReadOnlySearchCommand,
 } from "../../src/main/codexReadOnlyCommand";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createOwnAi } from "../../src/main/ownAi";
 import { agentsAdapter, buildAgentShim } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
