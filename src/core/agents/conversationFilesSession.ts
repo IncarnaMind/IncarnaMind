@@ -152,10 +152,12 @@ export async function prepareTurnFiles(
       undefined,
       allDocuments,
     );
+    // Nothing usable is on disk: the program is not pointed at a folder that isn't there (#4392).
+    if (!prepared) return { filesUnavailable: true, documentsReadable: false };
     return {
-      libraryDir: prepared?.libraryDir,
+      libraryDir: prepared.libraryDir,
       filesUnavailable: false,
-      documentsReadable: (prepared?.documentCount ?? 0) > 0,
+      documentsReadable: (prepared.documentCount ?? 0) > 0,
     };
   } catch (error) {
     log.warn("agents.ownAiConversation.filesPrepareFailed", {

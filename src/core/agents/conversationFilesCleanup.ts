@@ -2,6 +2,7 @@ import type { Logger } from "../adapters";
 import type { Database } from "../storage";
 import { collectFailedClearPaths, unverifiedFolderPathsOf } from "./conversationFilesAdapter";
 import { CLEAR_CONCURRENCY, clearManyCollectingFailures } from "./conversationFilesClearMany";
+import { withOwned } from "./conversationFilesRegistry";
 import type { ConversationFilesCleaner } from "./conversationFilesReply";
 
 export { createCoreConversationFilesLifecycle } from "./conversationFilesLifecycle";
@@ -37,9 +38,13 @@ export function markPairingPendingClear(
   if (!files?.markPendingClear || aborted) return Promise.resolve();
   let ids: string[];
   try {
-    ids = db
-      .all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId])
-      .map((row) => row.id);
+    ids = withOwned(
+      files?.owned?.(),
+      db.all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [
+        pairingId,
+      ]),
+      (each) => each.pairingId === pairingId,
+    ).map((row) => row.id);
   } catch (error) {
     log?.warn("agents.conversationFiles.markPendingClearFailed", {
       error: error instanceof Error ? error.name : "unknown",
@@ -49,18 +54,22 @@ export function markPairingPendingClear(
   return markPendingClearMany(files, ids, aborted, log);
 }
 
-export function clearPairingConversationFiles(
+/** Marked pending first, so a clear that fails is retried by the next sweep (#4392). */
+export async function clearPairingConversationFiles(
   db: Database,
   files: ConversationFilesCleaner | undefined,
   pairingId: string,
   aborted = false,
   inUse?: ReadonlySet<string>,
 ): Promise<void> {
-  if (!files || aborted) return Promise.resolve();
-  const ids = db
-    .all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId])
-    .map((row) => row.id);
-  return files.clearMany(ids, inUse);
+  if (!files || aborted) return;
+  const ids = withOwned(
+    files?.owned?.(),
+    db.all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId]),
+    (each) => each.pairingId === pairingId,
+  ).map((row) => row.id);
+  await markPendingClearMany(files, ids, aborted);
+  await files.clearMany(ids, inUse);
 }
 
 /** Removes mirrored files for live conversations tied to one or more Notes with bounded concurrency (#4392). */
@@ -80,8 +89,11 @@ export async function clearMindsConversationFiles(
     return { failedPairings: [], failedPathsByPairing: new Map(), unverifiedPaths: [], errors: [] };
   }
   const placeholders = uniqueMinds.map(() => "?").join(", ");
-  const rows = db.all<{ id: string; pairing_id: string }>(
-    `SELECT DISTINCT c.id, c.pairing_id FROM own_ai_conversations c
+  const minds = new Set(uniqueMinds);
+  const rows = withOwned(
+    files?.owned?.(),
+    db.all<{ id: string; pairing_id: string }>(
+      `SELECT DISTINCT c.id, c.pairing_id FROM own_ai_conversations c
      WHERE c.deleted_at IS NULL
        AND (
          c.mind_id IN (${placeholders})
@@ -90,15 +102,23 @@ export async function clearMindsConversationFiles(
            WHERE n.conversation_id = c.id AND n.deleted_at IS NULL AND n.mind_id IN (${placeholders})
          )
        )`,
-    [...uniqueMinds, ...uniqueMinds],
+      [...uniqueMinds, ...uniqueMinds],
+    ),
+    (each) => minds.has(each.mindId),
   );
   if (rows.length === 0) {
     return { failedPairings: [], failedPathsByPairing: new Map(), unverifiedPaths: [], errors: [] };
   }
-  const pairingById = new Map(rows.map((row) => [row.id, row.pairing_id]));
+  const pairingById = new Map(
+    rows.flatMap((row) => (row.pairing_id ? [[row.id, row.pairing_id] as const] : [])),
+  );
   // Marked first: a clear cut short by a quit is finished at the next start, not laid out again
   // (#4392).
-  await markPendingClearMany(files, [...pairingById.keys()], aborted);
+  await markPendingClearMany(
+    files,
+    rows.map((row) => row.id),
+    aborted,
+  );
   const { failedIds, errors } = await clearManyCollectingFailures(
     rows.map((row) => row.id),
     (id) => files.clear(id),
@@ -248,12 +268,20 @@ export function conversationFilesCleanup(
       }
     },
     clearConversationFiles: (): Promise<void> => files?.clearAll() ?? Promise.resolve(),
+    /** After a program's rows are forgotten: its typed-only conversations have none (#4392). */
+    async clearOwnedByPairing(pairingId: string): Promise<void> {
+      const owned = files?.owned?.() ?? [];
+      const ids = owned.filter((each) => each.pairingId === pairingId).map((each) => each.id);
+      if (!files || lifetime?.aborted || ids.length === 0) return;
+      await files.clearMany(ids).catch((error: unknown) => {
+        log?.warn("agents.conversationFiles.clearOnForgetFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      });
+    },
     markPairingConversationFilesPendingClear: (pairingId: string): Promise<void> =>
       markPairingPendingClear(db, files, pairingId, lifetime?.aborted, log),
-    clearPairingConversationFiles: (
-      pairingId: string,
-      inUse?: ReadonlySet<string>,
-    ): Promise<void> =>
+    clearPairingConversationFiles: (pairingId: string, inUse?: ReadonlySet<string>) =>
       clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted, inUse),
     clearMindConversationFiles: (mindId: string): Promise<void> =>
       clearMindConversationFiles(db, files, mindId, lifetime?.aborted),

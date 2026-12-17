@@ -6,6 +6,7 @@ import type { ConversationFilePathBinding } from "../core/agents/conversationFil
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import { resolveSerializedBindings } from "../core/agents/conversationFilesPaths";
 import {
+  canSafelyClearDir,
   claimNewLibraryDir,
   readManifestStatus,
   removeManifestFile,
@@ -213,4 +214,47 @@ export async function finalizeSyncManifest(params: {
     kind: "ok",
     sizes: { fileCount, totalBytes, ...(manifestBytes !== undefined && { manifestBytes }) },
   };
+}
+
+/** A write under way in a conversation's folder, and what removing it once it is stale needs. */
+export interface StaleWrite {
+  readonly folder: string;
+  readonly root: string | null;
+  readonly libraryDir: string;
+  readonly readBudget: number;
+  readonly conversationKey: string;
+  readonly state: ConversationFilesState;
+  readonly isStale: () => boolean;
+  readonly closed: () => boolean;
+  readonly loggedUnverifiedFolders: Set<string>;
+  readonly logAmbiguousOrphans?: boolean;
+  readonly log?: Logger;
+}
+
+/** Removes what a write a clear overtook put down, keeping the record a pending clear needs. */
+export async function removeStaleWrite(write: StaleWrite): Promise<boolean> {
+  const { folder, root, conversationKey, state } = write;
+  if (!write.isStale()) return false;
+  // Closing: what it has written stays, and the conversation's next layout finishes it (#1741).
+  if (write.closed()) return true;
+  const existing = await state.get(conversationKey).catch(() => null);
+  if (!(await canSafelyClearDir(folder, root, folder))) return true;
+  if (!existing?.pendingClear) await state.delete(conversationKey);
+  const outcome = await removeMirroredFolder(
+    folder,
+    { folder, libraryDir: write.libraryDir, fileCount: write.readBudget },
+    {
+      root,
+      expectedFolder: folder,
+      loggedUnverifiedFolders: write.loggedUnverifiedFolders,
+      logAmbiguousOrphans: write.logAmbiguousOrphans,
+      log: write.log,
+    },
+  );
+  if (existing?.pendingClear && outcome !== "skipped") {
+    await state.delete(conversationKey);
+  } else if (!existing?.pendingClear && outcome === "skipped" && existing) {
+    await state.set(conversationKey, existing);
+  }
+  return true;
 }
