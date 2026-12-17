@@ -180,18 +180,21 @@ export function admitReachDocuments<
   };
 }
 
+type EmptyCheck = { scope: EvidenceScope; marked: ClaimCheckScope };
+
 /**
  * Why a run with `reach` would search no Document of this check, as `admitReachDocuments` refuses
  * it, told before any request is spent (#4292); null when it would search one, or refuse otherwise.
  */
 export function emptyInReach(
-  check: { scope: EvidenceScope; marked: ClaimCheckScope },
-  reach: ReadonlySet<string>,
+  found: { empty: NoDocuments | null; check: EmptyCheck; folderId: string | null },
+  reach: ReadonlySet<string> | undefined,
   searched: Searched,
   allDocuments: boolean,
-  folderId: string | null,
   documents: { unsearchable(documentIds: readonly string[]): { reading: number } },
 ): NoDocuments | null {
+  const { empty, check, folderId } = found;
+  if (empty || reach === undefined) return empty;
   const admitted = admitReachDocuments(check, reach, searched, allDocuments);
   if (admitted.ok || admitted.reason !== "no-documents") return null;
   const wanted = check.scope.documentIds;

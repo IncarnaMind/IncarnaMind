@@ -505,6 +505,8 @@ export interface JudgedOutsideOptions {
     mindId: string,
     sourceText?: string,
     searchedFrom?: string,
+    /** The Documents the AI that judged it may search; none: every Document (#4292). */
+    reach?: ReadonlySet<string>,
   ): ClaimCheckAttributes;
   /**
    * Persists `versions` for `mindId` before any mark referencing them is written (#3961).
@@ -1946,6 +1948,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const contextOf = contextReader(verification, tableCache, title);
           const framing = framingReader(title);
           const kept = given.get(task);
+          const givenAt = kept?.givenAt;
           const taskLines = sentencesOf(
             task,
             mindId,
@@ -2355,7 +2358,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const change =
               givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
             const fullMark = attachOutsideMarkExtras(
-              options.withResult(mark, result, at, blocks, mindId, sentence.said, kept?.givenAt),
+              options.withResult(mark, result, at, blocks, mindId, sentence.said, givenAt, reach),
               result,
               change,
               confirmedOtherwise,

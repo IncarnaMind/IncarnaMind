@@ -762,7 +762,7 @@ export function createChecks(given: ChecksOptions) {
     previous: ClaimCheckAttributes | null = null,
     sameText?: EarlierCheck,
     alreadyInNote = true,
-    searchedFrom = check.checkedAt,
+    outside?: { from?: string; reach?: ReadonlySet<string> },
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
     const before = previous?.text === check.text ? previous : check;
@@ -820,7 +820,11 @@ export function createChecks(given: ChecksOptions) {
         carried = sameText;
       }
     }
-    const reading = () => [...options.documents.stillReading(), ...landings.since(searchedFrom)];
+    const searchedFrom = outside?.from ?? check.checkedAt;
+    // Pages the AI that judged it may not read wouldn't back it once read either (#4292).
+    const inReach = (id: string) => outside?.reach?.has(id) ?? true;
+    const reading = () =>
+      [...options.documents.stillReading(), ...landings.since(searchedFrom)].filter(inReach);
     result = heldWhileRead(result, options.documents, { blocks, check, mindId, reading }, scopeOf);
     // A mark not in the Note yet is the assistant's own write's, which says whose it is itself.
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
@@ -1694,7 +1698,7 @@ export function createChecks(given: ChecksOptions) {
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
     titleOf,
-    withResult: (check, result, at, blocks, targetId, text, from) => {
+    withResult: (check, result, at, blocks, targetId, text, from, reach) => {
       const id = scopeMindOf(targetId);
       const next = enrichOutsideResult(
         check.text,
@@ -1703,7 +1707,8 @@ export function createChecks(given: ChecksOptions) {
         () => scopeOf(id, check.scope.widened).check.scope.documentIds,
         options.documents,
       );
-      return noteResult(check, next, at, blocks, id, text, undefined, null, undefined, false, from);
+      const ran = { from, reach };
+      return noteResult(check, next, at, blocks, id, text, undefined, null, undefined, false, ran);
     },
     keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
@@ -2209,15 +2214,8 @@ export function createChecks(given: ChecksOptions) {
      * Why the Note's Check would search no Document, a file's copies left out; null if it has one.
      * `reach`: the Documents the AI that runs it may search, which a run admits (#4292).
      */
-    emptyScope: (
-      mindId: string,
-      allDocuments: boolean,
-      reach?: ReadonlySet<string>,
-    ): NoDocuments | null => {
-      const { empty, check, folderId } = scopeOf(mindId, allDocuments);
-      if (empty || reach === undefined) return empty;
-      return emptyInReach(check, reach, searched, allDocuments, folderId, options.documents);
-    },
+    emptyScope: (mindId: string, allDocuments: boolean, reach?: ReadonlySet<string>) =>
+      emptyInReach(scopeOf(mindId, allDocuments), reach, searched, allDocuments, options.documents),
 
     /** Built-in Note Checks running right now, for windows opening mid-check (#3937). */
     runningChecks(): RunningNoteCheck[] {
