@@ -493,7 +493,8 @@ async function inkUnder(page: Locator, target: Locator): Promise<number> {
     const pixels = context.getImageData(x, y, width, height).data;
     let ink = 0;
     for (let index = 0; index < pixels.length; index += 4) {
-      if ((pixels[index] as number) < 128) ink++;
+      // Small words are drawn grey at their edges: anything darker than the paper is ink.
+      if ((pixels[index] as number) < 200) ink++;
     }
     return ink;
   }, box);
@@ -547,19 +548,19 @@ test("on a turned page and a page Fit width drew smaller, a highlight lands on i
       page.locator(".textLayer span").filter({ hasText: text }).first();
     await expect(line(words)).toBeInViewport();
 
-    // Words selected along their line, as a person drags over them: down a turned page's.
+    // Words selected along their line from inside it, as a person drags over them: down a
+    // turned page's.
     const box = await line(words).boundingBox();
     if (!box) throw new Error("The words aren't in view.");
     const across = box.width >= box.height;
-    await window.mouse.move(
-      across ? box.x - 4 : box.x + box.width / 2,
-      across ? box.y + box.height / 2 : box.y - 4,
-      { steps: 4 },
-    );
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await window.mouse.move(across ? box.x + 2 : middle.x, across ? middle.y : box.y + 2, {
+      steps: 4,
+    });
     await window.mouse.down();
     await window.mouse.move(
-      across ? box.x + box.width + 4 : box.x + box.width / 2,
-      across ? box.y + box.height / 2 : box.y + box.height + 4,
+      across ? box.x + box.width - 2 : middle.x,
+      across ? middle.y : box.y + box.height - 2,
       { steps: 12 },
     );
     await window.mouse.up();

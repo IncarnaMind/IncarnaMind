@@ -962,7 +962,8 @@ const pictureOf = (thumbnail: Locator) =>
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
     let ink = 0;
     for (let index = 0; index < pixels.length; index += 4) {
-      if ((pixels[index] as number) < 128 && (pixels[index + 3] as number) > 0) ink++;
+      // Small words are drawn grey at their edges: anything darker than the paper is ink.
+      if ((pixels[index] as number) < 200 && (pixels[index + 3] as number) > 0) ink++;
     }
     return { width: picture.naturalWidth / density, height: picture.naturalHeight / density, ink };
   });
