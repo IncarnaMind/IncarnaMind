@@ -6,7 +6,18 @@ import type {
   NoteReadBatch,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
+import type { NotePartRead } from "./noteStep";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
+
+/**
+ * Where a `read_passages` call goes on from, and where it starts again if delivery is cut (#3948):
+ * a part read starts again from its part (#4132).
+ */
+export interface ReadCursor {
+  next?: string;
+  restart?: string;
+  replay?: NotePartRead;
+}
 
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */
 export type RunCall = Pick<
@@ -20,7 +31,7 @@ export type RunCall = Pick<
   handed?: AgentHandedFileInfo;
   readBatch?: NoteReadBatch;
   /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
-  readCursor?: { next?: string; restart?: string };
+  readCursor?: ReadCursor;
   nothingLeft?: true;
   /** Exact Document coverage delivered by read Tools during this call (#3977). */
   reads?: readonly RunCallRead[];

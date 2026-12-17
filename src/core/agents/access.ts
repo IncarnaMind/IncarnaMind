@@ -433,6 +433,7 @@ import {
   sizesAdded,
 } from "./resultBound";
 import * as revise from "./reviseProposal";
+import type { ReadCursor } from "./runCallTypes";
 import { scopeLanguageHint } from "./searchLanguages";
 import { createSearchResultBuilder, prioritizePartials, searchPageMore } from "./searchNotes";
 import {
@@ -2692,8 +2693,8 @@ export interface PartPlan {
   reread: Set<string>;
   /** Outer plan's `later` target for Documents whose passages after `segment.to` live in later outer parts (#3948). */
   continued?: ReadonlyMap<string, LaterParts | undefined>;
-  /** Outer plan's target when this plan continues an overflowing stored part (#3948). */
-  parentAsked?: PartsAsked;
+  /** The outermost plan a continuation continues (#3948), and the Documents it counted (#4132). */
+  parent?: { asked: PartsAsked; ids: readonly string[] };
   /** Its whole text's size by the estimate: from `ONE_READ_TOKENS` its parts are read a few at a time. */
   tokens: number;
 }
@@ -2837,7 +2838,7 @@ export interface Done<T> {
   /** Bounded Document names and total count for a multi-Document read step (#3977). */
   readBatch?: NoteReadBatch;
   /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
-  readCursor?: { next?: string; restart?: string };
+  readCursor?: ReadCursor;
   /** `check_mind_yourself` found no unchecked sentences left to judge. */
   nothingLeft?: true;
   /** Exact Document coverage delivered by read Tools during this call (#3977). */
@@ -3716,7 +3717,7 @@ export function createAgentAccess(
       changeCounts?: ChangeCounts,
       changeFilled?: true,
       blockIds?: string[],
-      readCursor?: { next?: string; restart?: string },
+      readCursor?: ReadCursor,
       canvasId?: string,
       canvasVersion?: number,
       fileId?: string,
@@ -5319,7 +5320,7 @@ export function createAgentAccess(
         narrowTo === undefined &&
         given !== undefined &&
         askedKey(given) !== askedKey(kept.asked) &&
-        (kept.parentAsked === undefined || askedKey(given) !== askedKey(kept.parentAsked)))
+        (kept.parent === undefined || askedKey(given) !== askedKey(kept.parent.asked)))
     ) {
       throw new AgentRefusedError("invalid", t("agents.read.planGone", { part: askedPart }));
     }
@@ -5332,6 +5333,16 @@ export function createAgentAccess(
         throw new AgentRefusedError("outside-scope", t("agents.problem.outside-scope"));
       }
       documentIds = filedIn(asked.folderId, reach);
+    } else if (kept?.parent !== undefined && "folderId" in kept.parent.asked) {
+      // A continuation reads its Folder as the read it continues does: what left it, or the AI's
+      // reach, is gone, and what was filed in it since is new (#4132).
+      const { asked: outer, ids } = kept.parent;
+      const counted = new Set(ids);
+      const continuing = new Set(asked.documentIds);
+      const reached = reachedFolders(deps, pairing).has(outer.folderId);
+      documentIds = (reached ? filedIn(outer.folderId, reach) : []).filter(
+        (id) => continuing.has(id) || (narrowTo === undefined && !counted.has(id)),
+      );
     } else {
       documentIds = asked.documentIds;
       const gone = documentIds.filter((id) => !reach.has(id));
@@ -5747,7 +5758,7 @@ export function createAgentAccess(
         split,
         ends,
         ...(continued.size > 0 && { continued }),
-        parentAsked: using.parentAsked ?? using.asked,
+        parent: using.parent ?? { asked: using.asked, ids: using.ids },
         reread: new Set(),
         tokens: using.tokens,
       };
@@ -10810,18 +10821,11 @@ export function createAgentAccess(
             folder,
             t,
           );
-          const firstDocId = result.documents[0]?.documentId;
           const firstNext = result.documents.find((each) => each.next !== undefined)?.next;
-          const restart =
-            firstNext ??
-            (firstDocId ? deps.passagesBetween(firstDocId, 0, 0)[0]?.passageId : undefined);
-          const readCursor =
-            firstNext !== undefined || restart !== undefined
-              ? {
-                  ...(firstNext !== undefined && { next: firstNext }),
-                  ...(restart !== undefined && { restart }),
-                }
-              : undefined;
+          const readCursor: ReadCursor = {
+            ...(firstNext !== undefined && { next: firstNext }),
+            replay: { plan: result.plan, part: result.part },
+          };
           return {
             result,
             bound: limit,
@@ -10830,7 +10834,7 @@ export function createAgentAccess(
             ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
             summary: named.summary,
             ...(named.readBatch && { readBatch: named.readBatch }),
-            ...(readCursor && { readCursor }),
+            readCursor,
             ...(reads.length > 0 && { reads }),
             ...(declared && { declared }),
           };
