@@ -46,6 +46,12 @@ export function createTranscriptRetries(
         )
         .map((each) => each.id),
 
+    /** The Meeting records again: a Stop that leaves it unfinished counts its tries afresh. */
+    recorded(meetingId: string): void {
+      retrying.delete(meetingId);
+      audioGone.delete(meetingId);
+    },
+
     /**
      * Records that the Meeting's audio was deleted `at`. A Transcript left unfinished is saved now,
      * with its gaps; one being finished, at the next tick if that finish fails.

@@ -129,20 +129,23 @@ describe("A Transcript that stopped before the end is finished by the app itself
     await triesAfter(MINUTE, 3);
   });
 
-  // protects=a Transcript finished after its tries is counted afresh when the Meeting is resumed and stops unfinished again; fails_when=the old count is kept, so the new stretch gets fewer tries or none; no_claim=a real engine.
+  // protects=a Transcript finished after its tries is counted afresh when the Meeting is resumed and stops unfinished again, also when no minute's sweep came between the finish and the resume; fails_when=the old count is kept, so the new stretch gets fewer tries or none; no_claim=a real engine.
   test("a resumed Meeting that stops unfinished again gets its three tries afresh", async () => {
     const { core, meetingId, engine, engineHost, later, record } = await failedAtStop();
     await core.keepMeetingAudio({ meetingId, kept: true });
     const afterStop = engine.built;
-    for (const ms of [MINUTE, MINUTE, 10 * MINUTE, 60 * MINUTE]) {
+    const triesAfter = async (ms: number, count: number) => {
       later(ms);
+      await vi.waitFor(() => expect(engine.built - afterStop).toBe(count));
       await until(core, meetingId, (transcript) => transcript.state === "failed");
-    }
-    await vi.waitFor(() => expect(engine.built - afterStop).toBe(3));
+    };
+    await triesAfter(MINUTE, 0);
+    await triesAfter(MINUTE, 1);
+    await triesAfter(10 * MINUTE, 2);
+    await triesAfter(60 * MINUTE, 3);
     engine.failing = false;
     await core.retryTranscript(meetingId);
     await until(core, meetingId, (transcript) => transcript.state === "saved");
-    later(MINUTE);
 
     await core.resumeMeeting(meetingId);
     record(5 * SECOND);

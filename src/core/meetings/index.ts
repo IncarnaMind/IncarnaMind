@@ -836,6 +836,7 @@ export function createMeetings(options: MeetingsOptions) {
     live = current;
     options.onCapturingChange(true);
     transcripts?.begin(row.id, period.offsetMs, () => current.systemSignal);
+    retries.recorded(row.id);
     const silenced = microphonePausedAt.has(row.id);
     if (silenced) transcripts?.microphonePaused(row.id, period.offsetMs);
     if (!silenced) {
