@@ -161,6 +161,21 @@ test("documentsUnder searches documents_by_path for a single file, a folder subt
 
       const trailingRows = queryDocumentsUnder<{ path: string }>(db, "path", `${reportsDir}${sep}`);
       expect(trailingRows.map((row) => row.path).sort()).toEqual([inReports, inNested].sort());
+      const doubledRows = queryDocumentsUnder<{ path: string }>(
+        db,
+        "path",
+        `${reportsDir}${sep}${sep}`,
+      );
+      expect(doubledRows.map((row) => row.path).sort()).toEqual([inReports, inNested].sort());
+      if (sep === "\\") {
+        const slashDir = `${reportsDir.replaceAll("\\", "/")}//`;
+        expect(
+          queryDocumentsUnder<{ path: string }>(db, "path", slashDir)
+            .map((row) => row.path)
+            .sort(),
+        ).toEqual([inReports, inNested].sort());
+        expect(topmost([inNested, slashDir])).toEqual([slashDir]);
+      }
 
       const [from, to] = insideRange(reportsDir);
       const unionPlan = db
@@ -298,6 +313,7 @@ test("topmost handles prefix collisions, nested folders, trailing separators, an
   expect(topmost([abc, a, ab])).toEqual([a]);
   expect(topmost([a, aDashB, ac])).toEqual([a, aDashB]);
   expect(topmost([`${a}${sep}`, ab])).toEqual([`${a}${sep}`]);
+  expect(topmost([ab, `${a}${sep.repeat(5)}`])).toEqual([`${a}${sep.repeat(5)}`]);
   expect(topmost([a, `${a}${sep}`])).toEqual([a]);
   expect(topmost([root, a, ab])).toEqual([root]);
 

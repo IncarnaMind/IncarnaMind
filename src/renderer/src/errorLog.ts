@@ -36,6 +36,8 @@ export const logPanelFailure = (panel: PanelName, reason: unknown, componentStac
 
 /** Expected User-input refusals: shown where they happened, never logged as uncaught window errors (#822). */
 const PROGRAM_OR_SELECTION_REFUSAL_KEYS: ReadonlySet<string> = new Set([
+  "error.noteAsk.documentNotShared",
+  "error.noteAsk.quoteUnverifiable",
   "error.noteAsk.tooMuchForProgram",
   "error.noteAsk.fixAllTooMuchForProgram",
   "error.agent.selectionTooLong",

@@ -811,6 +811,9 @@ describe("Length and host-bound refusals show plain words once and never log win
     );
     expect(logError).toHaveBeenCalledTimes(1);
 
+    report(ipcWrap(new InvalidInputError({ key: "error.noteAsk.quoteUnverifiable" })));
+    expect(logError).toHaveBeenCalledTimes(1);
+
     report(
       ipcWrap(new InvalidInputError({ key: "error.noteAsk.tooLong", values: { max: "20,000" } })),
     );

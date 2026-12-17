@@ -1,4 +1,5 @@
 /** Builds a conversation's file plan from laid-out entries, and narrows it without renaming (#4392). */
+import type { DocumentKind } from "../api";
 import type { ConversationFileSyncItem } from "./conversationFilesAdapter";
 import {
   type ConversationScopeNotice,
@@ -6,6 +7,12 @@ import {
   foldFileKey,
 } from "./conversationFilesFormat";
 import { planConversationIndex, splitOwnTranscript } from "./conversationFilesIndex";
+import { NAME_COLLATOR } from "./conversationFilesLayout";
+import type {
+  ConversationDocPlace,
+  LiveTranscriptStatus,
+  MeetingTranscriptMeta,
+} from "./conversationFilesMeeting";
 import type {
   ConversationFileEntry,
   ConversationFileLookup,
@@ -13,18 +20,80 @@ import type {
   ConversationFileUnreadyMeta,
 } from "./conversationFilesPlan";
 
+export interface PendingLiveOwnTranscript {
+  readonly name: string;
+  readonly kind: DocumentKind;
+  readonly folderId: string | null;
+  readonly meeting: MeetingTranscriptMeta;
+  readonly live: LiveTranscriptStatus;
+}
+
 export interface UnreadyLine {
   readonly name: string;
   readonly kind: string;
   readonly id: string;
   readonly folderLabel: string;
+  readonly placeLabel?: string;
+  readonly live?: LiveTranscriptStatus;
   readonly dir: string;
+  readonly groupLabel?: string;
+  readonly groupPlacePrefix?: string;
   readonly reason: ConversationFileUnreadyMeta["reason"];
+}
+
+export function buildUnreadyLines(
+  unreadyDocuments: readonly ConversationFileUnreadyMeta[],
+  placeOf: (doc: ConversationFileUnreadyMeta) => ConversationDocPlace,
+): UnreadyLine[] {
+  return unreadyDocuments
+    .map((doc) => {
+      const place = placeOf(doc);
+      return {
+        name: doc.name,
+        kind: doc.kind,
+        id: doc.id,
+        folderLabel: place.folderLabel,
+        ...(place.placeLabel !== undefined && { placeLabel: place.placeLabel }),
+        ...(doc.live && { live: doc.live }),
+        dir: place.dir,
+        ...(place.groupLabel !== undefined && { groupLabel: place.groupLabel }),
+        ...(place.groupPlacePrefix !== undefined && { groupPlacePrefix: place.groupPlacePrefix }),
+        reason: doc.reason,
+      };
+    })
+    .sort(
+      (a, b) =>
+        NAME_COLLATOR.compare(a.folderLabel, b.folderLabel) ||
+        NAME_COLLATOR.compare(a.name, b.name) ||
+        NAME_COLLATOR.compare(a.id, b.id),
+    );
+}
+
+export function pendingOwnTranscriptLine(
+  pending: PendingLiveOwnTranscript | null | undefined,
+  placeOf: (doc: PendingLiveOwnTranscript) => ConversationDocPlace,
+): UnreadyLine | null {
+  if (!pending) return null;
+  const place = placeOf(pending);
+  return {
+    name: pending.name,
+    kind: pending.kind,
+    id: "",
+    folderLabel: place.folderLabel,
+    ...(place.placeLabel !== undefined && { placeLabel: place.placeLabel }),
+    live: pending.live,
+    dir: place.dir,
+    reason: "reading",
+  };
 }
 
 /** A Document's entry with the folder it is laid out in, which a split index groups by. */
 export type DocEntry = Extract<ConversationFileEntry, { kind: "document" }> & {
   readonly dir: string;
+  readonly placeLabel?: string;
+  readonly live?: LiveTranscriptStatus;
+  readonly groupLabel?: string;
+  readonly groupPlacePrefix?: string;
 };
 export type NoteEntry = Extract<ConversationFileEntry, { kind: "note" }>;
 interface PlanLookups {
@@ -37,7 +106,14 @@ const register = (lookups: PlanLookups, fullRelPath: string, target: Conversatio
   lookups.byPathLower.set(foldFileKey(fullRelPath), target);
 };
 
-const entryOf = ({ dir: _dir, ...entry }: DocEntry): ConversationFileEntry => entry;
+const entryOf = ({
+  dir: _dir,
+  placeLabel: _placeLabel,
+  live: _live,
+  groupLabel: _groupLabel,
+  groupPlacePrefix: _groupPlacePrefix,
+  ...entry
+}: DocEntry): ConversationFileEntry => entry;
 
 export function lookupsOf(
   libraryDir: string,
@@ -77,14 +153,16 @@ export function assemblePlan(input: {
   readonly nothingShared: boolean;
   readonly scopeNotice?: ConversationScopeNotice | null;
   readonly ownTranscriptId?: string | null;
+  readonly pendingOwnTranscript?: UnreadyLine | null;
   readonly lookups: PlanLookups;
+  readonly folderNames: ReadonlyMap<string, string>;
 }): ConversationFilePlan {
-  const { libraryDir, docEntries, noteEntries, unready, lookups } = input;
+  const { libraryDir, docEntries, noteEntries, unready, lookups, folderNames } = input;
   const {
     ownTranscript,
     documents: scopeDocs,
     unready: scopeUnready,
-  } = splitOwnTranscript(input.ownTranscriptId, docEntries, unready);
+  } = splitOwnTranscript(input.ownTranscriptId, docEntries, unready, input.pendingOwnTranscript);
   const index = planConversationIndex({
     libraryDir,
     nothingShared: input.nothingShared,
@@ -111,12 +189,16 @@ export function assemblePlan(input: {
     listings: index.listings,
     byPath: lookups.byPath,
     byPathLower: lookups.byPathLower,
+    folderNames,
     narrowed: (keep, shared) =>
       assemblePlan({
         ...input,
         ...(shared && {
           notSharedCount: shared.notSharedCount,
           nothingShared: shared.nothingShared,
+          ...(shared.nothingShared || shared.ownNoteReachable === false
+            ? { pendingOwnTranscript: null }
+            : {}),
         }),
         docEntries: docEntries.filter((doc) => keep({ documentId: doc.documentId })),
         noteEntries: noteEntries.filter((note) => keep({ mindId: note.mindId })),

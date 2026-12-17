@@ -243,6 +243,7 @@ export async function runCodexConversation(
   // Codex's own steps going, by their item's id, and its file changes, which its question names.
   const ownSteps = createCodexOwnSteps(progress);
   const startedItems = new Set<string>();
+  const deniedItems = new Set<string>();
   const fileItems = new Map<string, Record<string, unknown>>();
   // When each began: one whose end never comes stops keeping the run from stalling (STEP_MS).
   const going = new Map<string, number>();
@@ -480,6 +481,10 @@ export async function runCodexConversation(
           ourTools.delete(step);
           progress?.({ kind: "tool", name: refusedOurTool, id: step, done: true, failed: true });
         } else {
+          if (step !== "") {
+            deniedItems.add(step);
+            ownSteps.forgetMapped(step);
+          }
           ownSteps.refuse(step, {
             kind: "other",
             value: text(meta.tool_name) || text(params.reason) || method,
@@ -494,6 +499,7 @@ export async function runCodexConversation(
     const finishRefusedStep = () => {
       const step = text(params.itemId);
       if (step === "") return;
+      deniedItems.add(step);
       ownSteps.forgetMapped(step);
       const toolName = ourTools.get(step);
       if (toolName === undefined) return;
@@ -541,8 +547,14 @@ export async function runCodexConversation(
 
   const actionsForItem = (
     item: Record<string, unknown>,
+    denied = false,
   ): { actions: NoteAction[]; mapped: boolean; search?: true } => {
-    if (run.filesMode === true && item.type === "commandExecution") {
+    if (
+      run.filesMode === true &&
+      item.type === "commandExecution" &&
+      !denied &&
+      !deniedItems.has(text(item.id))
+    ) {
       const mapped = codexCommandActionsOf(item, places);
       if (mapped)
         return {
@@ -681,11 +693,14 @@ export async function runCodexConversation(
       (item.type === "commandExecution" &&
         typeof item.exitCode === "number" &&
         item.exitCode !== 0);
+    const wasDenied = id !== "" && deniedItems.delete(id);
     const output = previews.takeOutput(id, item);
     if (ownSteps.finishExisting(id, failed, output)) return;
     if (wasStarted) return;
     const { actions, mapped, search } =
-      id === "" ? { actions: [], mapped: false, search: undefined } : actionsForItem(item);
+      id === ""
+        ? { actions: [], mapped: false, search: undefined }
+        : actionsForItem(item, wasDenied);
     if (mapped && item.status === "declined") return;
     if (actions.length > 0) {
       ownSteps.finishDirect(id, actions, failed, output, search);

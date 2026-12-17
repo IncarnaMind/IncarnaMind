@@ -290,6 +290,9 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     const [, asked, opts] = askInNote.mock.calls[0] ?? [];
     expect(asked.fixAsk).toBe(true);
     expect(asked.purpose).toEqual({ kind: "update-citation" });
+    expect(asked.composed).toEqual(
+      expect.objectContaining({ kind: "update-citation", documentId: "doc-1" }),
+    );
     expect(asked.words).toContain("Amendment");
     expect(asked.words).toContain("sixty (60)");
     expect(asked.words).toContain("forty-five (45)");

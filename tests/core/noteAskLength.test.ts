@@ -16,7 +16,8 @@ import { InvalidInputError } from "../../src/core/errors";
 import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFixQuoteDocument, writeFixQuoteMarks } from "../helpers/fixQuoteMarks";
 import { transcribingCore, until } from "../helpers/transcription";
 
 function instantRunner(prompts: string[], fullBytes?: number[]): OwnAiRunner {
@@ -131,9 +132,11 @@ function makeFlaggedSentences(count: number, language: "en" | "zh-CN"): AskedSen
 describe("Note conversation request length limits (#822)", () => {
   // protects=Fix all with 132 flagged English sentences each carrying a 300-character quote delivers every sentence and every quote whole to the AI program (#822); fails_when=fix all is refused for length, truncated to 30 sentences, or clips any sentence or quote
   it("sends Fix all with 132 English sentences and 300-character quotes whole", async () => {
-    const { core, mind, pairing, prompts } = await setupCore("claude-code");
+    const { core, folder, mind, pairing, prompts } = await setupCore("claude-code");
     try {
       const sentences = makeFlaggedSentences(132, "en");
+      const document = await createFixQuoteDocument(core, folder.id, sentences);
+      await writeFixQuoteMarks(core, mind.id, document, sentences);
       for (const each of sentences) expect(each.quote?.length).toBe(300);
 
       await askAndLand(core, {
@@ -156,9 +159,11 @@ describe("Note conversation request length limits (#822)", () => {
 
   // protects=Fix all with 132 flagged Chinese sentences each carrying a 300-character quote delivers every sentence and every quote whole to the AI program (#822); fails_when=Chinese fix all is refused for length, truncated to 30 sentences, or clips any sentence or quote
   it("sends Fix all with 132 Chinese sentences and 300-character quotes whole", async () => {
-    const { core, mind, pairing, prompts } = await setupCore("claude-code");
+    const { core, folder, mind, pairing, prompts } = await setupCore("claude-code");
     try {
       const sentences = makeFlaggedSentences(132, "zh-CN");
+      const document = await createFixQuoteDocument(core, folder.id, sentences);
+      await writeFixQuoteMarks(core, mind.id, document, sentences);
       for (const each of sentences) expect(each.quote?.length).toBe(300);
 
       await askAndLand(core, {
@@ -181,8 +186,14 @@ describe("Note conversation request length limits (#822)", () => {
 
   // protects=app-composed web search, citation update, and meeting notes send 5,000-character sentences, quotes, and titles whole without cutting (#822); fails_when=any composed request is refused or truncated
   it("sends web search, citation update, and meeting notes with 5,000-character parts whole", async () => {
-    const { core, mind, pairing, prompts } = await setupCore("claude-code");
+    const { core, folder, mind, pairing, prompts } = await setupCore("claude-code");
     try {
+      const sources = await createSourceFolder();
+      const [citedDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Board Audit.txt", "Board audit source passage."),
+      ]);
+      if (!citedDoc) throw new Error("Expected cited Document");
+      await core.assignDocumentGroup(citedDoc.id, folder.id);
       const longSentence = `START-S ${"consolidated financial statement sentence ".repeat(125)}END-S`;
       const longQuote = `START-Q ${"updated source passage wording ".repeat(162)}END-Q`;
       const longTitle = `START-T ${"Quarterly Board Audit Review ".repeat(175)}END-T`;
@@ -207,6 +218,7 @@ describe("Note conversation request length limits (#822)", () => {
         composed: {
           kind: "update-citation",
           sentence: longSentence,
+          documentId: citedDoc.id,
           documentName: longTitle,
           newQuote: longQuote,
           language: "en",
@@ -336,11 +348,13 @@ describe("Note conversation request length limits (#822)", () => {
 
   // protects=a composed request over the connected program's host request bound (Antigravity 160,000 UTF-8 bytes) is refused before sending with plain words, nothing sent and nothing cut (#822); fails_when=the oversized request is sent, cut, or creates a turn
   it("refuses a composed request over the program's bound before sending, with nothing sent", async () => {
-    const { core, mind, pairing, prompts } = await setupCore("antigravity");
+    const { core, folder, mind, pairing, prompts } = await setupCore("antigravity");
     try {
       // 170 Chinese sentences with 300-char Chinese quotes (~183 kB UTF-8 with instructions)
       // exceed Antigravity's 160,000-byte whole-request bound.
       const tooManyZh = makeFlaggedSentences(170, "zh-CN");
+      const document = await createFixQuoteDocument(core, folder.id, tooManyZh);
+      await writeFixQuoteMarks(core, mind.id, document, tooManyZh);
       let fixErr: unknown;
       try {
         await core.askInNote({
@@ -575,8 +589,8 @@ describe("Note conversation request length limits (#822)", () => {
     }
   });
 
-  // protects=restoreDiscardedInNote restores a 132-sentence Not-sent Fix all (>50,000 chars) whole on Claude Code and checks Antigravity restores against the 160,000-byte host bound instead of the 20,000 typed limit (#822); fails_when=restoreDiscardedInNote refuses stored Fix all requests with error.noteAsk.tooLong or drops the discarded row on a host-bound refusal
-  it("restores a discarded 132-sentence Not-sent Fix all whole and checks against host bound, never 20,000", async () => {
+  // protects=restoreDiscardedInNote restores a 132-sentence Not-sent Fix all (>50,000 chars) whole on Claude Code and never refuses on content size for Antigravity either (size is checked on Send) (#822); fails_when=restoreDiscardedInNote refuses stored Fix all or oversized requests on Undo
+  it("restores a discarded 132-sentence Not-sent Fix all whole without refusing on content size", async () => {
     const signedOutRunner: OwnAiRunner = {
       installed: async () => true,
       status: async () => ({ kind: "signed-out" }),
@@ -609,6 +623,8 @@ describe("Note conversation request length limits (#822)", () => {
       await core.allowDataFlow("hosted-agents", `agent:${claude.id}`);
 
       const sentences = makeFlaggedSentences(132, "en");
+      const document = await createFixQuoteDocument(core, folder.id, sentences);
+      await writeFixQuoteMarks(core, mind.id, document, sentences);
       const start = await core.askInNote({
         mindId: mind.id,
         pairingId: claude.id,
@@ -641,8 +657,7 @@ describe("Note conversation request length limits (#822)", () => {
         expect(turnsAfter[0]?.request).toContain(each.quote ?? "");
       }
 
-      // On Antigravity, restore accepts a >20,000 stored Fix all within 160,000 bytes and refuses
-      // a request over Antigravity's 160,000-byte bound without losing the discarded row.
+      // On Antigravity, Undo never refuses on content size (even over 160,000 bytes); size is checked on Send.
       const { pairing: agy } = await core.connectAgent({
         name: "Antigravity",
         client: "antigravity",
@@ -668,9 +683,17 @@ describe("Note conversation request length limits (#822)", () => {
       expect(agySaved.length).toBeGreaterThan(25_000);
       expect(await core.discardInNote(agyStart.conversationId, agyStart.turnId)).toBe(true);
 
-      await expect(
-        core.restoreDiscardedInNote(agyStart.conversationId, agyStart.turnId, "z".repeat(160_000)),
-      ).rejects.toThrow(InvalidInputError);
+      expect(
+        await core.restoreDiscardedInNote(
+          agyStart.conversationId,
+          agyStart.turnId,
+          "z".repeat(160_000),
+        ),
+      ).toBe("restored");
+      expect((await core.noteConversation(agyStart.conversationId))[0]?.request).toBe(
+        "z".repeat(160_000),
+      );
+      expect(await core.discardInNote(agyStart.conversationId, agyStart.turnId)).toBe(true);
       expect(
         await core.restoreDiscardedInNote(agyStart.conversationId, agyStart.turnId, agySaved),
       ).toBe("restored");

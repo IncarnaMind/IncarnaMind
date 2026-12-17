@@ -6,6 +6,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { Core } from "../../src/core";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
+import {
+  isReadOnlyListCommand,
+  isReadOnlySearchCommand,
+} from "../../src/main/codexReadOnlyCommand";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createOwnAi } from "../../src/main/ownAi";
 import { agentsAdapter, buildAgentShim } from "../helpers/agents";
@@ -95,10 +99,9 @@ lines.on("line", async (line) => {
         status: "inProgress",
         ...(step.commandActions !== undefined && { commandActions: step.commandActions }),
       };
-      notify("item/started", { threadId, turnId, item });
       let status = step.status ?? "completed";
       let exitCode = step.exitCode ?? 0;
-      if (step.approval) {
+      const runApproval = async () => {
         const res = await ask("item/commandExecution/requestApproval", {
           threadId,
           turnId,
@@ -111,7 +114,10 @@ lines.on("line", async (line) => {
           status = "declined";
           exitCode = 1;
         }
-      }
+      };
+      if (step.approval && step.approvalBeforeStart) await runApproval();
+      notify("item/started", { threadId, turnId, item });
+      if (step.approval && !step.approvalBeforeStart) await runApproval();
       notify("item/completed", {
         threadId,
         turnId,
@@ -140,6 +146,7 @@ interface CodexPlanItem {
   commandActions?: Record<string, unknown>[];
   output?: string;
   approval?: boolean;
+  approvalBeforeStart?: boolean;
   status?: string;
   exitCode?: number;
 }
@@ -491,11 +498,23 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       expect(workSteps(e4)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: "library/Harbour", inFolder: true },
+          action: expect.objectContaining({
+            kind: "list",
+            value: "library/Harbour",
+            inFolder: true,
+            command: "ls library/Harbour",
+            library: { kind: "folder", name: "Harbour" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: "library/Harbour berth", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour berth",
+            inFolder: true,
+            command: "rg berth library/Harbour",
+            library: { kind: "documents", query: "berth" },
+          }),
         }),
         expect.objectContaining({ kind: "libraryIndex" }),
         expect.objectContaining({
@@ -777,13 +796,16 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
         }),
         expect.objectContaining({
           kind: "own",
-          action: expect.objectContaining({ kind: "read", inFolder: false }),
+          action: expect.objectContaining({ kind: "find", inFolder: false }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: expect.objectContaining({ kind: "read", inFolder: false }),
+          action: expect.objectContaining({ kind: "list", inFolder: false }),
         }),
       ]);
+      for (const s of workSteps(outEnd)) {
+        if (s.kind === "own") expect(s.action.library).toBeUndefined();
+      }
       expect(outEnd.reading?.kind).toBe("unknown");
       const act = await env.core.listAgentActivity(env.pairing.id);
       expect(
@@ -858,8 +880,36 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
             }),
           }),
         ]);
+        expect(askEnd.reading?.kind).toBe("unknown");
         const actAfterDeny = await env.core.listAgentActivity(env.pairing.id);
         expect(actAfterDeny.some((row) => row.documentIds?.includes(env.alpha.id))).toBe(false);
+
+        // 4b. Ask denied BEFORE item/started, then item/started + item/completed arrive: still
+        // shows the denied command (never a failed Read "Alpha") and "unknown" reading coverage.
+        askedActions.length = 0;
+        await env.setPlan([
+          { ...approvalItem, id: "exec-ask-deny-before-start", approvalBeforeStart: true },
+        ]);
+        const preDenyStart = await env.core.askInNote({
+          mindId: env.mind.id,
+          pairingId: env.pairing.id,
+          conversationId: convId,
+          words: "Ask approval before item starts (deny)",
+        });
+        const preDenyEnd = await waitTurnEnded(env.core, preDenyStart, env.events);
+        expect(workSteps(preDenyEnd)).toEqual([
+          expect.objectContaining({
+            kind: "own",
+            by: "deny",
+            action: expect.objectContaining({
+              kind: "command",
+              value: "cat library/Harbour/Alpha.txt",
+            }),
+          }),
+        ]);
+        expect(preDenyEnd.reading?.kind).toBe("unknown");
+        const actAfterPreDeny = await env.core.listAgentActivity(env.pairing.id);
+        expect(actAfterPreDeny.some((row) => row.documentIds?.includes(env.alpha.id))).toBe(false);
 
         askedActions.length = 0;
         answerWith = "once";
@@ -899,7 +949,7 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
     try {
       await env.setPlan([
         {
-          id: "exec-off",
+          id: "exec-off-read",
           command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt'",
           commandActions: [
             {
@@ -908,6 +958,25 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
               name: "Alpha.txt",
               path: "library/Harbour/Alpha.txt",
             },
+          ],
+        },
+        {
+          id: "exec-off-search",
+          command: "/bin/zsh -lc 'rg berth library/Harbour'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg berth library/Harbour",
+              query: "berth",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-off-list",
+          command: "/bin/zsh -lc 'ls library/Harbour'",
+          commandActions: [
+            { type: "listFiles", command: "ls library/Harbour", path: "library/Harbour" },
           ],
         },
       ]);
@@ -924,6 +993,20 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
           action: expect.objectContaining({
             kind: "command",
             value: "cat library/Harbour/Alpha.txt",
+          }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({
+            kind: "command",
+            value: "rg berth library/Harbour",
+          }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({
+            kind: "command",
+            value: "ls library/Harbour",
           }),
         }),
       ]);
@@ -1007,27 +1090,49 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       expect(workSteps(e1)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: "library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: "library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: "./library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "./library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: {
-            kind: "read",
+          action: expect.objectContaining({
+            kind: "find",
             value: "library/Harbour library/Harbour/Alpha.txt",
             inFolder: true,
-          },
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: "library/Harbour/Alpha.txt berth", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt berth",
+            inFolder: true,
+            command: "rg berth library/Harbour/Alpha.txt",
+            library: { kind: "document", name: "Alpha", query: "berth" },
+          }),
         }),
       ]);
       expect(e1.reading).toMatchObject({
@@ -1079,6 +1184,28 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
           ],
         },
         {
+          id: "exec-s2-list-lib",
+          command: "/bin/zsh -lc 'ls library'",
+          commandActions: [
+            {
+              type: "listFiles",
+              command: "ls library",
+              path: "library",
+            },
+          ],
+        },
+        {
+          id: "exec-s2-rg-no-query",
+          command: "/bin/zsh -lc 'rg 11.4 library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg 11.4 library/Harbour/Alpha.txt",
+              path: "library/Harbour/Alpha.txt",
+            },
+          ],
+        },
+        {
           id: "exec-s2-read",
           command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt'",
           commandActions: [
@@ -1102,19 +1229,50 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       expect(workSteps(e2)).toEqual([
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: "library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: { kind: "read", value: "library/Harbour/Alpha.txt", inFolder: true },
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          }),
         }),
         expect.objectContaining({
           kind: "own",
-          action: {
-            kind: "read",
+          action: expect.objectContaining({
+            kind: "find",
             value: "library/Harbour library/Harbour/Alpha.txt",
             inFolder: true,
-          },
+            library: { kind: "document", name: "Alpha" },
+          }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({
+            kind: "list",
+            value: "library",
+            inFolder: true,
+            command: "ls library",
+            library: { kind: "library" },
+          }),
+        }),
+        expect.objectContaining({
+          kind: "own",
+          action: expect.objectContaining({
+            kind: "find",
+            value: "library/Harbour/Alpha.txt 11.4",
+            inFolder: true,
+            command: "rg 11.4 library/Harbour/Alpha.txt",
+            library: { kind: "document", name: "Alpha", query: "11.4" },
+          }),
         }),
         expect.objectContaining({
           kind: "call",
@@ -1132,6 +1290,74 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       });
       const act2 = await env.core.listAgentActivity(env.pairing.id);
       expect(act2.filter((row) => row.documentIds?.includes(env.alpha.id))).toHaveLength(1);
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("reads a copy through a grouped or semicolon-ended command and keeps other shapes raw", async () => {
+    const env = await startCodexCore(true);
+    try {
+      const readOf = (id: string, inner: string) => ({
+        id,
+        command: `/bin/zsh -lc '${inner}'`,
+        commandActions: [
+          {
+            type: "read",
+            command: inner,
+            name: "Alpha.txt",
+            path: "library/Harbour/Alpha.txt",
+          },
+        ],
+      });
+      const alpha = "library/Harbour/Alpha.txt";
+      const reads = [
+        readOf("exec-semi", `cat ${alpha};`),
+        readOf("exec-subshell", `(cat ${alpha})`),
+        readOf("exec-brace", `{ cat ${alpha}; }`),
+        readOf("exec-nested", `( { head -n 5 ${alpha}; } ; tail -n 5 ${alpha};)`),
+      ];
+      await env.setPlan(reads);
+      const s1 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        words: "Grouped reads",
+      });
+      const e1 = await waitTurnEnded(env.core, s1, env.events);
+      expect(e1.state).toBe("landed");
+      expect(workSteps(e1)).toHaveLength(reads.length);
+      expect(
+        workSteps(e1).every(
+          (s) => s.kind === "call" && s.tool === "read_passages" && s.documentId === env.alpha.id,
+        ),
+      ).toBe(true);
+
+      const raw = [
+        readOf("exec-command-cat", `command cat ${alpha}`),
+        readOf("exec-env-cat", `env cat ${alpha}`),
+        readOf("exec-after-group", `(cat ${alpha}) cat ${alpha}`),
+        readOf("exec-double-semi", `cat ${alpha};;`),
+        readOf("exec-brace-word", `{cat ${alpha}}`),
+        readOf("exec-brace-no-semi", `{ cat ${alpha} }`),
+        readOf("exec-open-group", `(cat ${alpha}`),
+        readOf("exec-close-group", `cat ${alpha})`),
+        readOf("exec-empty-group", `cat ${alpha}; ( )`),
+        readOf("exec-and-end", `cat ${alpha} &&`),
+      ];
+      await env.setPlan(raw);
+      const s2 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Other shapes",
+      });
+      const e2 = await waitTurnEnded(env.core, s2, env.events);
+      expect(e2.state).toBe("landed");
+      expect(workSteps(e2)).toHaveLength(raw.length);
+      expect(workSteps(e2).every((s) => s.kind === "own" && s.action.kind === "command")).toBe(
+        true,
+      );
+      expect(e2.reading?.kind).toBe("unknown");
     } finally {
       await env.core.close();
     }
@@ -1155,6 +1381,14 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
         {
           id: "exec-cat-touch",
           command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt && touch marker.txt'",
+        },
+        {
+          id: "exec-env-cat",
+          command: "/bin/zsh -lc 'env cat library/Harbour/Alpha.txt'",
+        },
+        {
+          id: "exec-env-i-cat",
+          command: "/bin/zsh -lc 'env -i cat library/Harbour/Alpha.txt'",
         },
       ];
       await env.setPlan(
@@ -1260,6 +1494,271 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       });
       const act2 = await env.core.listAgentActivity(env.pairing.id);
       expect(act2.filter((row) => row.documentIds?.includes(env.alpha.id))).toHaveLength(1);
+
+      // Chained or mutating commands labelled all-search or all-listFiles stay raw commands.
+      await env.setPlan([
+        {
+          id: "exec-rg-rm",
+          command: "/bin/zsh -lc 'rg berth library/Harbour && rm library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg berth library/Harbour",
+              query: "berth",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-find-delete",
+          command: "/bin/zsh -lc 'find library/Harbour -name Alpha.txt -delete'",
+          commandActions: [
+            {
+              type: "search",
+              command: "find library/Harbour -name Alpha.txt -delete",
+              query: "Alpha.txt",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-rg-pre",
+          command: "/bin/zsh -lc 'rg --pre sh berth library/Harbour'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg --pre sh berth library/Harbour",
+              query: "berth",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-ls-rm",
+          command: "/bin/zsh -lc 'ls library/Harbour && rm library/Harbour/Alpha.txt'",
+          commandActions: [
+            {
+              type: "listFiles",
+              command: "ls library/Harbour",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-tree-out",
+          command: "/bin/zsh -lc 'tree -o listing.txt library/Harbour'",
+          commandActions: [
+            {
+              type: "listFiles",
+              command: "tree -o listing.txt library/Harbour",
+              path: "library/Harbour",
+            },
+          ],
+        },
+      ]);
+      const s3 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Chained search and list commands with writes",
+      });
+      const e3 = await waitTurnEnded(env.core, s3, env.events);
+      expect(e3.state).toBe("landed");
+      expect(workSteps(e3)).toHaveLength(5);
+      expect(workSteps(e3).every((s) => s.kind === "own" && s.action.kind === "command")).toBe(
+        true,
+      );
+      expect(e3.reading?.kind).toBe("unknown");
+
+      // Option-value `--` bypasses, program-executing flags, file-writing tree flags, and unknown
+      // options on rg/grep/fd/find/tree/ls are refused by the positive allowlist.
+      for (const unsafeSearch of [
+        "rg -e -- --pre ./pre.sh library/Harbour",
+        "rg -ie -- --pre ./pre.sh library/Harbour",
+        "rg --regexp -- --pre ./pre.sh library/Harbour",
+        "rg --regexp=-- --pre ./pre.sh library/Harbour",
+        "rg -f -- --pre ./pre.sh library/Harbour",
+        "rg -g -- --pre ./pre.sh library/Harbour",
+        "rg -t -- --pre ./pre.sh library/Harbour",
+        "rg --hostname-bin=./host.sh --hyperlink-format=default berth library/Harbour",
+        "rg --unknown-future-flag berth library/Harbour",
+        "grep -e -- --unknown-flag library/Harbour",
+        "fd -E -- -x rm library/Harbour",
+        "fd --unknown-flag library/Harbour",
+        "find library/Harbour -exec rm {} +",
+        "find library/Harbour -unknown-flag",
+      ]) {
+        expect(isReadOnlySearchCommand(unsafeSearch), unsafeSearch).toBe(false);
+      }
+      for (const unsafeList of [
+        "tree -P -- -o out.txt library/Harbour",
+        "tree -I -- -o out.txt library/Harbour",
+        "tree -H -- -o out.txt library/Harbour",
+        "tree -T -- -o out.txt library/Harbour",
+        "tree -R -L 1 library/Harbour",
+        "tree -Po '*' out.txt library/Harbour",
+        "tree -Io '*.tmp' out.txt library/Harbour",
+        "tree -L1o out.txt library/Harbour",
+        "tree -Lo 1 out.txt library/Harbour",
+        "tree -aPo '*' out.txt library/Harbour",
+        "tree -LR 1 library/Harbour",
+        "tree -PR '*' -L 1 library/Harbour",
+        "tree -Po '*' library/Harbour/Alpha.txt library/Harbour",
+        "tree --unknown-flag library/Harbour",
+        "ls -I -- --unknown-flag library/Harbour",
+        "fd -E -- --exec rm library/Harbour",
+        "rg -e -- --files --pre ./pre.sh library/Harbour",
+      ]) {
+        expect(isReadOnlyListCommand(unsafeList), unsafeList).toBe(false);
+      }
+      for (const safeSearch of [
+        "rg -- --pre library/Harbour",
+        "rg -n -i -C 2 --glob '*.txt' berth library/Harbour",
+        "grep -rn -e berth library/Harbour",
+        "fd -e txt -d 2 library/Harbour",
+        "find library/Harbour -maxdepth 2 -name '*.txt'",
+      ]) {
+        expect(isReadOnlySearchCommand(safeSearch), safeSearch).toBe(true);
+      }
+      for (const safeList of [
+        "ls -la library/Harbour",
+        "tree -L 2 -P '*.txt' library/Harbour",
+        "tree -L2 library/Harbour",
+        "tree -aL 1 library/Harbour",
+        "tree -P '*' library/Harbour",
+        "tree -aL2 library/Harbour",
+        "rg --files library/Harbour",
+      ]) {
+        expect(isReadOnlyListCommand(safeList), safeList).toBe(true);
+      }
+
+      // End-to-end Codex turn with the exact bypass shapes: all stay raw commands, unknown reading.
+      await env.setPlan([
+        {
+          id: "exec-rg-e-dashdash",
+          command: "/bin/zsh -lc 'rg -e -- --pre ./pre.sh library/Harbour'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg -e -- --pre ./pre.sh library/Harbour",
+              query: "--",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-rg-hostname-bin",
+          command:
+            "/bin/zsh -lc 'rg --hostname-bin=./host.sh --hyperlink-format=default berth library/Harbour'",
+          commandActions: [
+            {
+              type: "search",
+              command:
+                "rg --hostname-bin=./host.sh --hyperlink-format=default berth library/Harbour",
+              query: "berth",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-tree-P-dashdash",
+          command: "/bin/zsh -lc 'tree -P -- -o out.txt library/Harbour'",
+          commandActions: [
+            {
+              type: "listFiles",
+              command: "tree -P -- -o out.txt library/Harbour",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-tree-R",
+          command: "/bin/zsh -lc 'tree -R -L 1 library/Harbour'",
+          commandActions: [
+            {
+              type: "listFiles",
+              command: "tree -R -L 1 library/Harbour",
+              path: "library/Harbour",
+            },
+          ],
+        },
+      ]);
+      const s4 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Bypass flags on rg and tree",
+      });
+      const e4 = await waitTurnEnded(env.core, s4, env.events);
+      expect(e4.state).toBe("landed");
+      expect(workSteps(e4)).toHaveLength(4);
+      expect(workSteps(e4).every((s) => s.kind === "own" && s.action.kind === "command")).toBe(
+        true,
+      );
+      expect(e4.reading?.kind).toBe("unknown");
+
+      // Codex search and listing refused AFTER item/started match refusal before start:
+      // raw command step with by: "deny" and reading.kind === "unknown" (never "Didn't search files").
+      const denyNextAsk = () => {
+        const off = env.core.on("agents.noteTurn", (ev) => {
+          for (const q of ev.questions ?? []) {
+            void env.core.answerInNote(ev.conversationId, q.id, "deny");
+          }
+        });
+        return off;
+      };
+      for (const approvalBeforeStart of [false, true]) {
+        const stopDenying = denyNextAsk();
+        try {
+          await env.setPlan([
+            {
+              id: `exec-deny-search-${approvalBeforeStart ? "before" : "after"}`,
+              command: "/bin/zsh -lc 'rg berth library/Harbour'",
+              commandActions: [
+                {
+                  type: "search",
+                  command: "rg berth library/Harbour",
+                  query: "berth",
+                  path: "library/Harbour",
+                },
+              ],
+              approval: true,
+              approvalBeforeStart,
+            },
+            {
+              id: `exec-deny-list-${approvalBeforeStart ? "before" : "after"}`,
+              command: "/bin/zsh -lc 'ls library/Harbour'",
+              commandActions: [
+                {
+                  type: "listFiles",
+                  command: "ls library/Harbour",
+                  path: "library/Harbour",
+                },
+              ],
+              approval: true,
+              approvalBeforeStart,
+            },
+          ]);
+          const sDeny = await env.core.askInNote({
+            mindId: env.mind.id,
+            pairingId: env.pairing.id,
+            conversationId: null,
+            words: `Denied search and list (${approvalBeforeStart ? "before" : "after"} start)`,
+          });
+          const eDeny = await waitTurnEnded(env.core, sDeny, env.events);
+          expect(eDeny.state).toBe("landed");
+          const deniedSteps = workSteps(eDeny);
+          expect(deniedSteps).toHaveLength(2);
+          expect(
+            deniedSteps.every(
+              (s) => s.kind === "own" && s.action.kind === "command" && s.by === "deny",
+            ),
+          ).toBe(true);
+          expect(eDeny.reading?.kind).toBe("unknown");
+        } finally {
+          stopDenying();
+        }
+      }
     } finally {
       await env.core.close();
     }

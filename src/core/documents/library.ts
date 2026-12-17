@@ -117,12 +117,13 @@ export interface FileRow {
   file_device: string | null;
   file_number: string | null;
   file_created_ns: string | null;
+  created_at: string;
   updated_at: string;
 }
 
 const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, file_status,
   linked_folder_id, folder_id, source_kind, relative_path, status, failure_reason,
-  file_device, file_number, file_created_ns, updated_at`;
+  file_device, file_number, file_created_ns, created_at, updated_at`;
 
 export { FORGET_FILE_IDENTITY, IDENTITY_COLUMNS, identityValues };
 
@@ -752,17 +753,22 @@ export function createLibrary(options: LibraryOptions) {
     single = false,
   ): Promise<FileRow | undefined> {
     const name = basename(path);
+    const byNameAndAge = (a: FileRow, b: FileRow) =>
+      Number(basename(b.path) === name) - Number(basename(a.path) === name) ||
+      a.created_at.localeCompare(b.created_at) ||
+      a.id.localeCompare(b.id);
     const inPass = removed
       .filter((row) => row.content_hash === contentHash && (!single || !row.linked_folder_id))
-      .sort((a, b) => Number(basename(b.path) === name) - Number(basename(a.path) === name))[0];
+      .sort(byNameAndAge)[0];
     if (inPass) return inPass;
-    const candidates = db.all<FileRow>(
-      `SELECT ${FILE_COLUMNS} FROM documents
+    const candidates = db
+      .all<FileRow>(
+        `SELECT ${FILE_COLUMNS} FROM documents
        WHERE content_hash = ? AND path <> ? AND deleted_at IS NULL
-         ${single ? "AND linked_folder_id IS NULL" : ""}
-       ORDER BY file_status = 'missing' DESC, created_at`,
-      [contentHash, path],
-    );
+         ${single ? "AND linked_folder_id IS NULL" : ""}`,
+        [contentHash, path],
+      )
+      .sort(byNameAndAge);
     for (const row of candidates) {
       if (single && isLegacyCopy(options.dataDir, row.path)) continue;
       if (row.file_status === "missing" || isLegacyCopy(options.dataDir, row.path)) return row;

@@ -403,6 +403,7 @@ import {
   type ReportCiteOutcome,
 } from "./reportCiteOutcome";
 import { createReportFileQuoteResolver, parseReportFileQuote } from "./reportFileQuote";
+import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
 import type {
   AgentRequests,
   KeptRequest,
@@ -14870,6 +14871,16 @@ export function createAgentAccess(
               t("agents.check.rulesOnlyTask", { task, call: rulesOnly }),
             );
           }
+          const liveRefreshed =
+            grant?.kind === "conversation" && grant.lookupFile
+              ? await refreshQuotedLiveTranscripts(
+                  input.results,
+                  conversationFiles,
+                  grant.lookupFile,
+                  deps.refreshLiveTranscripts,
+                )
+              : undefined;
+          if (liveRefreshed && liveRefreshed.size > 0) stillReaching(liveRefreshed);
           const reach = reachOf(pairing);
           const inScope = reach.documentIds;
           const liveDocs = deps.liveDocuments();
@@ -14894,6 +14905,7 @@ export function createAgentAccess(
                       deps.citing.citeUnit?.(passageId, quote, page, at) ?? null,
                   }),
                   outcomes: resolvedCites,
+                  ...(liveRefreshed && { liveRefreshed }),
                 })
               : null;
           const resolveReportCite = (given: ReportCiteInput): ReportCiteOutcome => {
