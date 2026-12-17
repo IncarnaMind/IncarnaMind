@@ -401,8 +401,16 @@ test("with no model, a press checks the Note on the User's own Codex in the back
       "Codex’s settings couldn’t be read, so the check didn’t start. Try again.",
     );
     await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("Try again");
+    await test.info().attach("codex-settings-unreadable-en", {
+      body: await window.screenshot({ animations: "disabled" }),
+      contentType: "image/png",
+    });
     await both(app, window, "codex-settings-unreadable", async () => {
       await expect(asked).toHaveText("无法读取 Codex 的设置，核对没有开始。再试一次。");
+      await test.info().attach("codex-settings-unreadable-zh-CN", {
+        body: await window.screenshot({ animations: "disabled" }),
+        contentType: "image/png",
+      });
     });
     await nextRun("limit");
     await pointAndClick(window, window.getByTestId("checks-asked-line-ask"));
