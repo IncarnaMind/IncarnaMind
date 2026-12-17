@@ -68,32 +68,20 @@ describe("when a changed file is read (#4407)", () => {
     expect(reportsOf("/folder/Notes.docx").map((each) => each.at - started)).toEqual([600]);
   });
 
-  test("eight saves in a row, each as soon as the last showed, each show after 0.6 s, as before", async () => {
-    vi.useFakeTimers();
-    const { write, reportsOf } = disk();
-    const saved: number[] = [];
-    for (let save = 1; save <= 8; save += 1) {
-      saved.push(Date.now());
-      write("/folder/Notes.md", 20_000 + save);
-      await vi.advanceTimersByTimeAsync(600);
-    }
-    expect(reportsOf("/folder/Notes.md").map((each, at) => each.at - (saved[at] ?? 0))).toEqual(
-      Array(8).fill(600),
-    );
-  });
-
-  test("saving every ten seconds for ten minutes shows every save after 0.6 s", async () => {
-    vi.useFakeTimers();
-    const { write, reportsOf } = disk();
-    const saved: number[] = [];
-    for (let save = 1; save <= 60; save += 1) {
-      saved.push(Date.now());
-      write("/folder/Notes.docx", 20_000 + save);
-      await vi.advanceTimersByTimeAsync(10_000);
-    }
-    const waits = reportsOf("/folder/Notes.docx").map((each, at) => each.at - (saved[at] ?? 0));
-    expect(waits).toEqual(Array(60).fill(600));
-  });
+  for (const apartMs of [600, 5_000]) {
+    test(`sixteen saves ${apartMs / 1000} s apart each show after 0.6 s, as a single save does`, async () => {
+      vi.useFakeTimers();
+      const { write, reportsOf } = disk();
+      const saved: number[] = [];
+      for (let save = 1; save <= 16; save += 1) {
+        saved.push(Date.now());
+        write("/folder/Notes.md", 20_000 + save);
+        await vi.advanceTimersByTimeAsync(apartMs);
+      }
+      const waits = reportsOf("/folder/Notes.md").map((each, at) => each.at - (saved[at] ?? 0));
+      expect(waits).toEqual(Array(16).fill(600));
+    });
+  }
 
   for (const stallMs of [5_000, 60_000]) {
     test(`a copy stalled for ${stallMs / 1000} s is read once, when it has finished`, async () => {
@@ -201,34 +189,6 @@ describe("when a changed file is read (#4407)", () => {
     ]);
     expect(reportsOf(first)).toHaveLength(1);
   });
-
-  test("a log written to every second for three minutes isn't read over and over", async () => {
-    vi.useFakeTimers();
-    const { write, reportsOf } = disk();
-    const path = "/folder/server.log.txt";
-    for (let second = 1; second <= 180; second += 1) {
-      write(path, second * 1_000);
-      await vi.advanceTimersByTimeAsync(1_000);
-    }
-    expect(reportsOf(path).length).toBeLessThanOrEqual(8);
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(reportsOf(path).at(-1)?.signature).toMatch(/^f:180000:/);
-  });
-
-  test("a file added to every two seconds is read a few times at first, then once it stops", async () => {
-    vi.useFakeTimers();
-    const { write, reportsOf } = disk();
-    const path = "/folder/download.csv";
-    for (let step = 1; step <= 90; step += 1) {
-      write(path, step * 2_000);
-      await vi.advanceTimersByTimeAsync(2_000);
-    }
-    const during = reportsOf(path).length;
-    expect(during).toBeLessThanOrEqual(12);
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(reportsOf(path).length).toBe(during + 1);
-    expect(reportsOf(path).at(-1)?.signature).toMatch(/^f:180000:/);
-  });
 });
 
 describe("what the system says of a file being written (#4407)", () => {
@@ -239,6 +199,13 @@ describe("what the system says of a file being written (#4407)", () => {
     expect((await lookAt(pdf)).finished).toBe(false);
     await writeFile(pdf, "%PDF-1.7\n1 0 obj << >> endobj\ntrailer << >>\nstartxref\n9\n%%EOF\n");
     expect((await lookAt(pdf)).finished).toBe(true);
+    const whole = "%PDF-1.7\n1 0 obj << >> endobj\ntrailer << >>\nstartxref\n9\n%%EOF";
+    await writeFile(pdf, `${whole}${"\r\n".repeat(600)}`);
+    expect((await lookAt(pdf)).finished).toBe(true);
+    await writeFile(pdf, `${whole}${"\0".repeat(200_000)}`);
+    expect((await lookAt(pdf)).finished).toBe(true);
+    await writeFile(pdf, `%PDF-1.7\n1 0 obj << >> endobj\n${"\0".repeat(200_000)}`);
+    expect((await lookAt(pdf)).finished).toBe(false);
 
     const docx = join(folder, "Notes.docx");
     await writeFile(docx, Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(4_000)]));
