@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { TEXT_BLOCKS } from "../../shared/proposals";
 import { BLOCK_ID_ATTRIBUTE } from "../api";
 import {
   type ToldVersionEntry,
@@ -50,27 +51,25 @@ export function changedCause(input: {
 }
 
 /**
- * Where an add goes after a Block that is still in the Note but has no name now, as a paragraph the
- * User emptied: after the last named paragraph before it, by its number today; 0 with none before
- * it, undefined once the Block is gone.
+ * Where an add goes after a Block the User emptied, still in the Note but with no name now: after
+ * the paragraph or heading just before it, by its number today, or at the top when it is the
+ * Note's first Block. Undefined when it is gone, or follows a tab's start, a table or any other
+ * Block, as the add would land in that tab or table instead (#4392).
  */
 export function afterUnnamed(
   blocks: Y.XmlFragment,
   now: ReadonlyMap<string, number>,
   blockId: string,
 ): number | undefined {
-  let last = 0;
-  const visit = (node: Y.XmlFragment | Y.XmlElement): boolean => {
-    for (const child of node.toArray()) {
-      if (!(child instanceof Y.XmlElement)) continue;
-      const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
-      if (id === blockId) return true;
-      last = (typeof id === "string" && now.get(id)) || last;
-      if (visit(child)) return true;
-    }
-    return false;
-  };
-  return visit(blocks) ? last : undefined;
+  const top = blocks.toArray();
+  const at = top.findIndex(
+    (child) => child instanceof Y.XmlElement && child.getAttribute(BLOCK_ID_ATTRIBUTE) === blockId,
+  );
+  if (at <= 0) return at === 0 ? 0 : undefined;
+  const before = top[at - 1];
+  if (!(before instanceof Y.XmlElement) || !TEXT_BLOCKS.has(before.nodeName)) return undefined;
+  const id = before.getAttribute(BLOCK_ID_ATTRIBUTE);
+  return typeof id === "string" ? now.get(id) : undefined;
 }
 
 /** What a write beside other edits needs to know of the Note: who changed it, and where an add goes. */

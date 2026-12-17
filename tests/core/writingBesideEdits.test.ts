@@ -6,7 +6,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { CALCULATED_FIGURE_NODE, CITATION_NODE } from "../../src/core/api";
+import { CALCULATED_FIGURE_NODE, CITATION_NODE, NOTE_TAB_NODE } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { pendingProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -480,6 +480,43 @@ describe("a writing in a table beside the User's edits (#4392)", () => {
     );
     await expect.poll(() => linesOf(client)).toContain(`${typed}!`);
     expect(linesOf(client).includes("1,200")).toBe(lands);
+  });
+
+  // protects=an add after a paragraph the User emptied that follows a tab's start or a table is refused, never written into the other tab or into the table; fails_when=the add lands in the tab before or in the table's rows
+  it.each([
+    {
+      where: "the first paragraph of a tab",
+      blocks: [
+        note("Overview words."),
+        { type: NOTE_TAB_NODE, attrs: { id: crypto.randomUUID(), title: "Forecast" } },
+        note("Forecast words."),
+        note("More forecast."),
+      ],
+      emptied: "Forecast words.",
+    },
+    {
+      where: "a paragraph after a table",
+      blocks: [
+        note("Figures follow."),
+        table(["Item", "Amount"], ["Rent", "1,000"]),
+        note("After the table."),
+      ],
+      emptied: "After the table.",
+    },
+  ])("refuses an add after $where the User emptied", async ({ blocks, emptied }) => {
+    const { agent, mindId, client } = await paired(blocks);
+    const { version, markdown } = await read(agent, mindId);
+    const before = linesOf(client);
+    clearIn(client, emptied);
+    await client.settled();
+    const answer = await propose(agent, mindId, version, [
+      {
+        paragraph: `${nameOf(markdown, emptied)}+`,
+        text: "| Item | Amount |\n| --- | --- |\n| Fees | 20 |",
+      },
+    ]);
+    expect(told(answer)).toEqual({ refused: say("agents.problem.changedByUser") });
+    expect(linesOf(client)).toEqual(before.filter((line) => line !== emptied));
   });
 });
 
