@@ -43,6 +43,11 @@ export interface DownloadableModelOptions<Files> {
   /** What the runner loads, from the model's folder (an absolute path). */
   runnerFiles(directory: string): Files;
   source: EmbeddingModelSource;
+  parts?: {
+    directory: string;
+    source: EmbeddingModelSource;
+    onFailure?: (error: unknown) => void;
+  }[];
   /** Where else its files may come from (#1578). */
   sources?: ModelSources;
   dataDir: string;
@@ -58,11 +63,14 @@ export function createDownloadableModel<Files>(
   const { source, emitStatus } = options;
   const reportError = options.reportError ?? ((error) => console.error(error));
   const directory = join(options.dataDir, "models", options.folder);
-  const totalBytes = source.files.reduce((sum, file) => sum + file.size, 0);
+  const parts = options.parts ?? [{ directory, source }];
+  const totalBytes = parts
+    .flatMap((part) => part.source.files)
+    .reduce((sum, file) => sum + file.size, 0);
   const host = new URL(source.baseUrl).host;
-  const files = options.runnerFiles(directory);
-
-  const ready = isModelDownloaded(directory, source.files);
+  const ready = parts.every(
+    (part) => part.onFailure || isModelDownloaded(part.directory, part.source.files),
+  );
   let status: EmbeddingModelStatus = {
     name: options.name,
     host,
@@ -88,16 +96,28 @@ export function createDownloadableModel<Files>(
     downloading = true;
     update({ state: "downloading", error: null, downloadedBytes: 0 });
     const report = progressReporter(() => update({}));
-    void downloadModel({
-      directory,
-      source,
-      ...(options.sources && { sources: options.sources }),
-      signal: lifetime.signal,
-      onProgress(downloadedBytes) {
-        status = { ...status, downloadedBytes };
-        report();
-      },
-    }).then(
+    const download = async () => {
+      let base = 0;
+      for (const part of parts) {
+        try {
+          await downloadModel({
+            directory: part.directory,
+            source: part.source,
+            ...(options.sources && { sources: options.sources }),
+            signal: lifetime.signal,
+            onProgress(downloadedBytes) {
+              status = { ...status, downloadedBytes: base + downloadedBytes };
+              report();
+            },
+          });
+        } catch (error) {
+          if (!part.onFailure || lifetime.signal.aborted) throw error;
+          part.onFailure(error);
+        }
+        base += part.source.files.reduce((sum, file) => sum + file.size, 0);
+      }
+    };
+    void download().then(
       () => {
         downloading = false;
         if (lifetime.signal.aborted) return;
@@ -130,7 +150,7 @@ export function createDownloadableModel<Files>(
 
   async function loadOnce(): Promise<boolean> {
     try {
-      await options.loadRunner(files);
+      await options.loadRunner(options.runnerFiles(directory));
       return true;
     } catch (error) {
       if (error instanceof ChannelClosedError) return false;

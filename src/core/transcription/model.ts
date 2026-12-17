@@ -19,13 +19,9 @@ import type {
   Transcriber,
   TranscriptionModelFiles,
 } from "../adapters";
-import type { EmbeddingModelError, EmbeddingModelStatus } from "../api";
-import {
-  downloadModel,
-  isModelDownloaded,
-  ModelDownloadError,
-  progressReporter,
-} from "../embedding/download";
+import type { EmbeddingModelStatus } from "../api";
+import { downloadModel, isModelDownloaded } from "../embedding/download";
+import { createDownloadableModel } from "../embedding/downloadable";
 import type { ModelSources } from "../embedding/modelSources";
 import { QWEN3_ASR, STREAMING_TRANSDUCER } from "./sherpa";
 import { transcriptionThreads } from "./speechRecovery";
@@ -250,97 +246,47 @@ export function createTranscriptionModel(options: TranscriptionModelOptions) {
     { directory: vadFolder, source: vadSource },
     { directory: modelFolder, source: modelSource },
   ];
-  const parts = livePart ? [...speechParts, livePart] : speechParts;
-  const totalBytes = parts
-    .flatMap((part) => part.source.files)
-    .reduce((sum, file) => sum + file.size, 0);
   const here = (part: { directory: string; source: EmbeddingModelSource }) =>
     isModelDownloaded(part.directory, part.source.files);
-  const downloaded = () => speechParts.every(here);
-
-  let status: EmbeddingModelStatus = {
-    name: definition.name,
-    host: new URL(modelSource.baseUrl).host,
-    state: downloaded() ? "ready" : "not-downloaded",
-    downloadedBytes: 0,
-    totalBytes,
-    error: null,
-  };
-  if (status.state === "ready") status.downloadedBytes = totalBytes;
   const lifetime = new AbortController();
-  const readyListeners = new Set<() => void>();
-  let downloading = false;
   let fetchingLive = false;
 
-  const update = (patch: Partial<EmbeddingModelStatus>) => {
-    status = { ...status, ...patch };
-    if (!lifetime.signal.aborted) options.emitStatus(status);
-  };
-  const fail = (error: EmbeddingModelError) => update({ state: "failed", error });
-
-  async function download(): Promise<void> {
-    let base = 0;
-    const report = progressReporter(() => update({}));
-    const progress = (bytes: number) => {
-      status = { ...status, downloadedBytes: base + bytes };
-      report();
-    };
-    for (const part of parts) {
-      try {
-        await downloadModel({
-          directory: part.directory,
-          source: part.source,
-          ...(options.sources && { sources: options.sources }),
-          signal: lifetime.signal,
-          onProgress: progress,
-        });
-      } catch (error) {
-        if (part !== livePart || lifetime.signal.aborted) throw error;
-        liveMissed(error);
-      }
-      base += part.source.files.reduce((sum, file) => sum + file.size, 0);
-    }
-  }
-
-  /** Transcription goes on without the streaming model, its live words read again; it is asked for again at the next Meeting. */
   function liveMissed(error: unknown): void {
     options.log.warn("transcription.liveModelDownload", {
       message: error instanceof Error ? error.message : String(error),
     });
   }
 
-  function start(): void {
-    if (downloading || lifetime.signal.aborted) return;
-    downloading = true;
-    update({ state: "downloading", error: null, downloadedBytes: 0 });
-    download().then(
-      () => {
-        downloading = false;
-        if (lifetime.signal.aborted) return;
-        update({ state: "ready", downloadedBytes: totalBytes, error: null });
-        for (const listener of readyListeners) listener();
-      },
-      (error: unknown) => {
-        downloading = false;
-        if (lifetime.signal.aborted) return;
-        if (error instanceof ModelDownloadError) {
-          fail({
-            kind: error.kind,
-            message: error.message,
-            ...(error.sources && { sources: error.sources }),
-          });
-        } else
-          fail({
-            kind: "storage",
-            message: error instanceof Error ? error.message : String(error),
-          });
-      },
-    );
-  }
+  const files = (): TranscriptionModelFiles => {
+    const { live, ...speech } = transcriptionModelFiles(options.dataDir, definition);
+    return live && livePart && here(livePart) ? { ...speech, live } : speech;
+  };
+
+  const model = createDownloadableModel({
+    name: definition.name,
+    folder: definition.folder,
+    source: modelSource,
+    parts: [...speechParts, ...(livePart ? [{ ...livePart, onFailure: liveMissed }] : [])],
+    ...(options.sources && { sources: options.sources }),
+    dataDir: options.dataDir,
+    runnerFiles: files,
+    loadRunner: (paths) => options.transcriber.load(paths),
+    emitStatus: options.emitStatus,
+    reportError: (error) =>
+      options.log.warn("transcription.readyListener", {
+        message: error instanceof Error ? error.message : String(error),
+      }),
+  });
 
   /** The streaming model alone, once the speech model is here: transcription goes on without it meanwhile. */
   function fetchLive(): void {
-    if (!livePart || fetchingLive || downloading || here(livePart) || lifetime.signal.aborted)
+    if (
+      !livePart ||
+      fetchingLive ||
+      model.status().state === "downloading" ||
+      here(livePart) ||
+      lifetime.signal.aborted
+    )
       return;
     fetchingLive = true;
     downloadModel({
@@ -357,33 +303,17 @@ export function createTranscriptionModel(options: TranscriptionModelOptions) {
       });
   }
 
-  /** The files the engine loads: the streaming model's only once it is all here. */
-  const files = (): TranscriptionModelFiles => {
-    const { live, ...speech } = transcriptionModelFiles(options.dataDir, definition);
-    return live && livePart && here(livePart) ? { ...speech, live } : speech;
-  };
-
   return {
     definition,
-    status: () => status,
-    /** Starts the download if it isn't downloaded or downloading, or after a failed download. */
+    status: model.status,
     ensure(): void {
-      if (
-        status.state === "not-downloaded" ||
-        (status.state === "failed" && status.error?.kind !== "load")
-      ) {
-        start();
-      } else if (status.state === "ready") {
-        fetchLive();
-      }
+      model.ensure();
+      if (model.isReady()) fetchLive();
     },
-    /** Starts the download again after any failure, a failed load included: the files are checked again. */
     retry(): void {
-      if (status.state !== "ready" && status.state !== "downloading") start();
+      model.retry();
     },
-    onReady(listener: () => void): void {
-      readyListeners.add(listener);
-    },
+    onReady: model.onReady,
     /** Silero VAD's file, downloaded first if it isn't yet: a cloud service's turns need it alone (#141). */
     async vadFile(): Promise<string> {
       if (!isModelDownloaded(vadFolder, vadSource.files)) {
@@ -397,20 +327,10 @@ export function createTranscriptionModel(options: TranscriptionModelOptions) {
       }
       return files().vad;
     },
-    /** Starts the engine with the model. False, with the failure in the status, if it can't; false once closed. */
-    async load(): Promise<boolean> {
-      if (status.state !== "ready" || lifetime.signal.aborted) return false;
-      try {
-        await options.transcriber.load(files());
-        return true;
-      } catch (error) {
-        fail({ kind: "load", message: error instanceof Error ? error.message : String(error) });
-        return false;
-      }
-    },
+    load: model.load,
     close(): void {
       lifetime.abort();
-      readyListeners.clear();
+      model.close();
       options.transcriber.close();
     },
   };
