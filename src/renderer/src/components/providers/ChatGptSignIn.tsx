@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import type { ChatGptPlanStatus, SecretStorageStatus } from "../../../../core/api";
+import type { ChatGptPlanStatus } from "../../../../core/api";
 import { continueWithChatGpt, type SignedIn, useSignIn, useWelcome } from "../../chatGptSignIn";
 import { CHATGPT_USAGE_URL } from "../../chatGptUsage";
 import { core } from "../../core";
 import { useT } from "../../i18n";
-import { useAppStore } from "../../store";
 import { ProblemMark } from "../ProblemLine";
 import {
   buttonStyle,
@@ -17,6 +16,7 @@ import {
   primaryButtonClass,
 } from "../ui";
 import { useModal } from "../useModal";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { ChatGptMark } from "./ChatGptMark";
 import { PasteSignInAddress } from "./PasteSignInAddress";
 import { SecretStorageNotice } from "./ProviderForm";
@@ -72,15 +72,13 @@ export function ContinueWithChatGptButton({
  * opens for a sign-in that would then have nowhere to go.
  */
 export function useChatGptStorage() {
-  const [status, setStatus] = useState<SecretStorageStatus | null>(null);
-  useEffect(() => {
-    core.getSecretStorage().then(setStatus, () => undefined);
-  }, []);
-  const acceptPlainText = () =>
-    void core
-      .acceptPlainTextSecretStorage()
-      .then(setStatus, (error: unknown) => useAppStore.getState().reportError(error));
-  return { status, canSave: status?.canSave === true, acceptPlainText };
+  const state = useSecretStorage();
+  return {
+    state,
+    status: state.storage,
+    canSave: state.storage?.canSave === true,
+    acceptPlainText: state.accept,
+  };
 }
 
 /**
@@ -96,6 +94,7 @@ export function ChatGptStorageNotice({
 }) {
   const t = useT();
   const { status } = storage;
+  if (storage.state.problem) return <SecretStorageProblem state={storage.state} />;
   if (!status || status.canSave) return null;
   if (status.protection === "unavailable") {
     return (

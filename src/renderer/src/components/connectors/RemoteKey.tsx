@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import type { RemoteConnector, SecretStorageStatus } from "../../../../core/api";
+import type { RemoteConnector } from "../../../../core/api";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
 import { useT } from "../../i18n";
@@ -7,6 +7,7 @@ import { ProblemMark } from "../ProblemLine";
 import { SecretStorageNotice } from "../providers/ProviderForm";
 import { SettingsGroup, SettingsRow } from "../settings/SettingsGroup";
 import { errorTextClass, ghostButtonClass, primaryButtonClass, rowFieldClass } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 
 export const keyHeader = (name: string, value: string) => ({
   [name.trim()]:
@@ -89,7 +90,8 @@ export function RemoteKeyForm({
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [storage, setStorage] = useState<SecretStorageStatus | null>(null);
+  const secretState = useSecretStorage();
+  const { storage } = secretState;
   const firstField = useRef<HTMLInputElement>(null);
   const fieldId = useId();
   useEffect(
@@ -104,8 +106,7 @@ export function RemoteKeyForm({
   );
   useEffect(() => {
     firstField.current?.focus();
-    core.getSecretStorage().then(setStorage, (failure) => setError(errorMessage(failure, t)));
-  }, [t]);
+  }, []);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -154,15 +155,9 @@ export function RemoteKeyForm({
           />
         ))}
       </SettingsGroup>
+      <SecretStorageProblem state={secretState} />
       {storage && !storage.canSave && (
-        <SecretStorageNotice
-          status={storage}
-          onAccept={() => {
-            void core
-              .acceptPlainTextSecretStorage()
-              .then(setStorage, (failure) => setError(errorMessage(failure, t)));
-          }}
-        />
+        <SecretStorageNotice status={storage} onAccept={secretState.accept} />
       )}
       <div className="flex flex-wrap gap-2">
         <button

@@ -1,5 +1,5 @@
-import { type FormEvent, useEffect, useId, useState } from "react";
-import type { Connector, LocalConnector, SecretStorageStatus } from "../../../../core/api";
+import { type FormEvent, useId, useState } from "react";
+import type { Connector, LocalConnector } from "../../../../core/api";
 import { nameInLine } from "../../../../shared/naming";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
@@ -17,6 +17,7 @@ import {
   primaryButtonClass,
   rowFieldClass,
 } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { splitCommandLine } from "./commandLine";
 import { envKeptLine } from "./connectorLines";
 import { ConnectorKeyFields, HeaderNameField, keyHeader } from "./RemoteKey";
@@ -84,12 +85,9 @@ export function ConnectorForm({
   const [headerName, setHeaderName] = useState("Authorization");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [secretStorage, setSecretStorage] = useState<SecretStorageStatus | null>(null);
+  const secretState = useSecretStorage();
+  const { storage: secretStorage, accept: acceptPlainText } = secretState;
   const problems = useFieldProblems();
-
-  useEffect(() => {
-    core.getSecretStorage().then(setSecretStorage, () => undefined);
-  }, []);
 
   const remote = kind === "remote";
   const variables = parseEnvLines(env);
@@ -139,14 +137,6 @@ export function ConnectorForm({
       setError(errorMessage(failure, t));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const acceptPlainText = async () => {
-    try {
-      setSecretStorage(await core.acceptPlainTextSecretStorage());
-    } catch (failure) {
-      setError(errorMessage(failure, t));
     }
   };
 
@@ -272,6 +262,7 @@ export function ConnectorForm({
         </>
       )}
 
+      <SecretStorageProblem state={secretState} />
       {hasSecrets && secretStorage && !secretStorage.canSave && (
         <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
       )}

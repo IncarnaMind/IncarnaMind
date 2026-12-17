@@ -1,9 +1,5 @@
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
-import type {
-  ConnectorClientInput,
-  RemoteConnector,
-  SecretStorageStatus,
-} from "../../../../core/api";
+import { type FormEvent, useId, useState } from "react";
+import type { ConnectorClientInput, RemoteConnector } from "../../../../core/api";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
 import { useT } from "../../i18n";
@@ -18,6 +14,7 @@ import {
   SettingsRowAction,
 } from "../settings/SettingsGroup";
 import { buttonStyle, errorTextClass, noticeClass, rowFieldClass } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { storageReady } from "./signInStorage";
 
 /** A text button inside a line, e.g. "Sign out". */
@@ -42,32 +39,10 @@ export function RemoteSignIn({ connector }: { connector: RemoteConnector }) {
   const t = useT();
   const { id, state, signIn, clientId } = connector;
   const [editingClient, setEditingClient] = useState(false);
-  const [storage, setStorage] = useState<SecretStorageStatus | null>(null);
-  const [storageProblem, setStorageProblem] = useState<string | null>(null);
+  const secretState = useSecretStorage(id, state === "needs-sign-in");
+  const { storage, problem: storageProblem } = secretState;
   const needsClient = signIn.error?.kind === "client-id-required";
-  const errorKind = storageProblem !== null ? "secret-storage" : signIn.error?.kind;
-  const storageRead = useRef(0);
-  const readStorage = useCallback(() => {
-    const read = ++storageRead.current;
-    setStorageProblem(null);
-    core.getSecretStorage().then(
-      (next) => {
-        if (read !== storageRead.current) return;
-        setStorage(next);
-        setStorageProblem(null);
-      },
-      (failure) => {
-        if (read !== storageRead.current) return;
-        // The old status can't stand for a failed read: the button waits on the next answer.
-        setStorage(null);
-        setStorageProblem(errorMessage(failure, t));
-      },
-    );
-  }, [t]);
-  useEffect(() => {
-    if (state !== "needs-sign-in") return;
-    readStorage();
-  }, [state, readStorage]);
+  const errorKind = signIn.error?.kind;
 
   // The page's head shows the wait, with Cancel.
   if (state === "signing-in") return null;
@@ -131,31 +106,19 @@ export function RemoteSignIn({ connector }: { connector: RemoteConnector }) {
             />
           )}
         </SettingsGroup>
-        {errorKind && (errorKind !== "secret-storage" || storage === null) && (
+        <SecretStorageProblem state={secretState} />
+        {!storageProblem && errorKind && (errorKind !== "secret-storage" || storage === null) && (
           <p
             role="alert"
             data-testid="connector-sign-in-error"
             className={`px-4 ${errorTextClass}`}
           >
             <ProblemMark />
-            {storageProblem ?? t(`remoteConnectors.signIn.error.${errorKind}`)}
-            {storageProblem !== null && (
-              <>
-                {" "}
-                <button type="button" onClick={readStorage} className={linkButtonClass}>
-                  {t("remoteConnectors.storage.tryAgain")}
-                </button>
-              </>
-            )}
+            {t(`remoteConnectors.signIn.error.${errorKind}`)}
           </p>
         )}
         {storage && !storage.canSave && (
-          <SecretStorageNotice
-            status={storage}
-            onAccept={() =>
-              void act(async () => setStorage(await core.acceptPlainTextSecretStorage()))
-            }
-          />
+          <SecretStorageNotice status={storage} onAccept={secretState.accept} />
         )}
         {askingForClient && (
           <ClientForm
