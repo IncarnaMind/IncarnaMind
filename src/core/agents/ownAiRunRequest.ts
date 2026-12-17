@@ -80,4 +80,10 @@ export interface OwnAiRunRequest {
    */
   started?(): void;
   signal: AbortSignal;
+  /**
+   * How `signal` ended (#4144): `stopSignal` aborts, before it, only when the User pressed Stop,
+   * which may let the agent end its turn gracefully; `hardStop` on any other stop, as a Note leaving
+   * its reach, even one that comes while the User's Stop lets the turn end, and stops it at once.
+   */
+  stops?: { stopSignal: AbortSignal; hardStop: AbortSignal };
 }

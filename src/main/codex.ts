@@ -34,6 +34,7 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
+import { serializeCodexProviderConfig } from "./codexProvider";
 import { keptBytes, told } from "./keptBytes";
 import { traceProgram } from "./requestProgramTrace";
 import { bareNames, codexStrayItem } from "./sealedRunCalls";
@@ -121,11 +122,6 @@ const toml = (value: string | readonly string[]) =>
     /[&|<>^%!()]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
-
-const tomlInlineStringTable = (entries: Readonly<Record<string, string>>) =>
-  `{ ${Object.entries(entries)
-    .map(([key, value]) => `${JSON.stringify(key)} = ${JSON.stringify(value)}`)
-    .join(", ")} }`;
 
 interface CodexProviderSpec {
   name?: string;
@@ -322,58 +318,6 @@ const needsProviderConfigFile = (userProvider: CodexUserProvider): boolean =>
   userProvider.provider !== null ||
   userProvider.providerInvalid === true;
 
-/**
- * Serializes the User's active Codex provider into TOML for a private `0o600` `config.toml` inside
- * the Check's own temporary `CODEX_HOME`, quoting the provider table key so dotted ids stay exact
- * and keeping every secret-bearing field (`query_params`, `http_headers`,
- * `experimental_bearer_token`) out of command-line arguments.
- */
-export function serializeCodexProviderConfig(userProvider: CodexUserProvider): string | null {
-  if (userProvider.providerInvalid) return null;
-  const lines: string[] = [];
-  if (userProvider.model) lines.push(`model = ${JSON.stringify(userProvider.model)}`);
-  if (userProvider.modelProvider) {
-    lines.push(`model_provider = ${JSON.stringify(userProvider.modelProvider)}`);
-  }
-  const spec = userProvider.provider;
-  if (spec) {
-    const providerKey = userProvider.modelProvider ?? "openai";
-    if (lines.length > 0) lines.push("");
-    lines.push(`[model_providers.${JSON.stringify(providerKey)}]`);
-    for (const key of [
-      "name",
-      "base_url",
-      "env_key",
-      "wire_api",
-      "project_id",
-      "location",
-      "credential_file",
-      "experimental_bearer_token",
-    ] as const) {
-      const val = spec[key];
-      if (val !== undefined) lines.push(`${key} = ${JSON.stringify(val)}`);
-    }
-    for (const key of ["requires_openai_auth", "supports_websockets"] as const) {
-      const val = spec[key];
-      if (val !== undefined) lines.push(`${key} = ${val ? "true" : "false"}`);
-    }
-    for (const key of [
-      "request_max_retries",
-      "stream_max_retries",
-      "stream_idle_timeout_ms",
-      "websocket_connect_timeout_ms",
-    ] as const) {
-      const val = spec[key];
-      if (val !== undefined) lines.push(`${key} = ${String(val)}`);
-    }
-    for (const key of ["query_params", "http_headers", "env_http_headers"] as const) {
-      const val = spec[key];
-      if (val !== undefined) lines.push(`${key} = ${tomlInlineStringTable(val)}`);
-    }
-  }
-  return `${lines.join("\n")}\n`;
-}
-
 interface ProviderLaunch {
   args: string[];
   useTempCodexHome: boolean;
@@ -383,7 +327,9 @@ async function prepareProviderLaunch(
   userProvider: CodexUserProvider,
   environment: Readonly<Record<string, string | undefined>>,
   folder: Folder,
-): Promise<ProviderLaunch | null> {
+  path: string,
+  signal: AbortSignal,
+): Promise<ProviderLaunch | "managed-settings" | "settings-invalid" | "check-unsupported"> {
   if (!needsProviderConfigFile(userProvider)) {
     return {
       args: userProvider.model ? ["-c", `model=${toml(userProvider.model)}`] : [],
@@ -394,10 +340,11 @@ async function prepareProviderLaunch(
   // which is absent from the Check's isolated temp CODEX_HOME; fail closed rather than putting
   // provider settings in argv or falling back to OpenAI.
   if (userProvider.provider?.requires_openai_auth === true && !environment.OPENAI_API_KEY) {
+    const login = await short(path, ["login", "status"], { signal });
     console.info(
       "Codex custom provider requires OpenAI account sign-in and cannot run in an isolated temp CODEX_HOME.",
     );
-    return null;
+    return login.kind === "exited" && login.code === 0 ? "managed-settings" : "settings-invalid";
   }
   if (
     userProvider.provider?.env_key &&
@@ -405,18 +352,18 @@ async function prepareProviderLaunch(
     !userProvider.provider.experimental_bearer_token
   ) {
     console.info("Codex custom provider API key is missing; the check did not start.");
-    return null;
+    return "settings-invalid";
   }
   const tomlConfig = serializeCodexProviderConfig(userProvider);
   if (tomlConfig === null) {
     console.info("Codex custom provider configuration could not be serialized safely.");
-    return null;
+    return "settings-invalid";
   }
   try {
     await writeFile(join(folder.codexHome, "config.toml"), tomlConfig, { mode: 0o600 });
   } catch (error) {
     console.info("Could not write temporary Codex provider config:", errorCode(error));
-    return null;
+    return "check-unsupported";
   }
   return { args: [], useTempCodexHome: true };
 }
@@ -441,22 +388,32 @@ export type CodexAuthState = "account" | "custom-provider" | "signed-out" | "inc
  * - `"inconclusive"`: `codex login status` timed out or could not be read
  * - `"signed-out"`: confirmed signed out with no ready custom provider
  */
-export async function codexAuthState(
-  path: string,
-  onEnvKey?: (key: string) => void,
-): Promise<CodexAuthState> {
+async function inspectCodexAuth(path: string): Promise<{
+  state: CodexAuthState;
+  userProvider?: CodexUserProvider | null;
+  environment?: Readonly<Record<string, string | undefined>>;
+}> {
   const login = await short(path, ["login", "status"]);
-  if (login.kind === "exited" && login.code === 0) return "account";
-  if (login.kind === "no-answer") return "inconclusive";
+  if (login.kind === "exited" && login.code === 0) return { state: "account" };
+  if (login.kind === "no-answer") return { state: "inconclusive" };
   const [userProvider, environment] = await Promise.all([
     readCodexUserProvider(path),
     processes.environment(),
   ]);
   if (isCustomProviderReady(userProvider, environment)) {
-    if (userProvider?.provider?.env_key) onEnvKey?.(userProvider.provider.env_key);
-    return "custom-provider";
+    return { state: "custom-provider", userProvider, environment };
   }
-  return "signed-out";
+  return { state: "signed-out", userProvider, environment };
+}
+
+export async function codexAuthState(
+  path: string,
+  onEnvKey?: (key: string) => void,
+): Promise<CodexAuthState> {
+  const auth = await inspectCodexAuth(path);
+  if (auth.state === "custom-provider" && auth.userProvider?.provider?.env_key)
+    onEnvKey?.(auth.userProvider.provider.env_key);
+  return auth.state;
 }
 
 /**
@@ -472,8 +429,7 @@ export async function codexStillSignedIn(
 }
 
 /**
- * Whether Codex can run a check here: `--version` at least LOWEST_CODEX and `codex login status`
- * exiting 0, nothing else of what they print read. Anything else is "unsupported", for the link.
+ * Whether Codex can run a check here, including a custom provider's readiness.
  */
 export async function codexStatus(
   path: string,
@@ -489,10 +445,33 @@ export async function codexStatus(
     );
     return { kind: "unsupported" };
   }
-  const auth = await codexAuthState(path, onEnvKey);
-  if (auth === "account" || auth === "custom-provider") {
-    onAuthMode?.(auth);
+  const auth = await inspectCodexAuth(path);
+  if (auth.state === "account" || auth.state === "custom-provider") {
+    if (auth.state === "custom-provider" && auth.userProvider?.provider?.env_key)
+      onEnvKey?.(auth.userProvider.provider.env_key);
+    onAuthMode?.(auth.state);
     return { kind: "ready" };
+  }
+  if (auth.state === "signed-out") {
+    const { userProvider, environment = {} } = auth;
+    if (userProvider == null) return { kind: "settings-unreadable" };
+    const provider = userProvider.provider;
+    if (userProvider.providerInvalid) {
+      console.info("Codex custom provider definition is invalid; the check did not start.");
+      return { kind: "settings-invalid" };
+    }
+    if (
+      provider?.env_key &&
+      !environment[provider.env_key] &&
+      !provider.experimental_bearer_token
+    ) {
+      console.info("Codex custom provider API key is missing; the check did not start.");
+      return { kind: "settings-invalid" };
+    }
+    if (provider?.requires_openai_auth === true && !environment.OPENAI_API_KEY) {
+      console.info("Codex custom provider needs an account sign-in; the check did not start.");
+      return { kind: "settings-invalid" };
+    }
   }
   console.info("Codex isn't signed in here, or didn't say; the check goes by its link.");
   return { kind: "unsupported" };
@@ -839,13 +818,19 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
     run.signal.throwIfAborted();
     if (userProvider === null) {
       console.info("Could not read Codex provider configuration; the check did not start.");
-      return { kind: "failed", reason: "check-unsupported" };
+      return { kind: "failed", reason: "settings-unreadable" };
     }
     const customProvider = isCustomProviderConfigured(userProvider, environment);
-    const providerLaunch = await prepareProviderLaunch(userProvider, environment, folder);
+    const providerLaunch = await prepareProviderLaunch(
+      userProvider,
+      environment,
+      folder,
+      run.path,
+      run.signal,
+    );
     run.signal.throwIfAborted();
-    if (providerLaunch === null) {
-      return { kind: "failed", reason: "check-unsupported" };
+    if (typeof providerLaunch === "string") {
+      return { kind: "failed", reason: providerLaunch };
     }
     const defaults = await writeCatalog(models, folder, userProvider, customProvider);
     run.signal.throwIfAborted();

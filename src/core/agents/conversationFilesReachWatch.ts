@@ -4,6 +4,7 @@ import type { CoreEventListener, CoreEventName, SearchScope, Unsubscribe } from 
 import { CONVERSATION_FILES_IDLE_MS } from "./conversationFilesAdapter";
 import { syncItemsOf } from "./conversationFilesAssemble";
 import type { LaidOutConversation } from "./conversationFilesLaidOut";
+import { copyTextInPages } from "./conversationFilesPagedText";
 import type { ConversationReachOptions } from "./conversationFilesReach";
 import type { RunningLayout } from "./conversationFilesRegistry";
 import type {
@@ -142,10 +143,13 @@ export function createConversationFilesReachWatch(deps: {
         saved.usedAt,
       );
     } else {
-      const items = syncItemsOf(next, (entry) =>
-        entry.kind === "document"
-          ? sync.readDocumentText(entry.documentId, entry.notRead)
-          : source.readNoteText(entry.mindId, reach.documentIds),
+      const items = syncItemsOf(
+        next,
+        (entry) =>
+          entry.kind === "document"
+            ? sync.readDocumentText(entry.documentId, entry.notRead)
+            : source.readNoteText(entry.mindId, reach.documentIds),
+        (entry, pace) => copyTextInPages(source, entry, pace),
       );
       await source.store.sync(conversationId, items, renderIndex, saved.libraryDir, saved.usedAt);
     }

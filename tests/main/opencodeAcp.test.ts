@@ -912,13 +912,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     shell.OPENCODE_CONFIG_CONTENT = undefined;
 
     await mode("debug-config-fail");
-    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "managed-settings" });
 
     await mode("debug-config-leak-global");
-    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "managed-settings" });
 
     await mode("debug-config-leak-dir");
-    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "managed-settings" });
 
     await mode("check-perm-leak");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });

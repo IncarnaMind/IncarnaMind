@@ -9,6 +9,7 @@ import { Editor, getSchema, type JSONContent } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
+import { CellSelection, mergeCells } from "@tiptap/pm/tables";
 import { prosemirrorToYXmlFragment, yUndoPluginKey } from "@tiptap/y-tiptap";
 import { DOMParser } from "linkedom";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -37,6 +38,7 @@ import {
   targetText,
 } from "../../src/shared/proposals";
 import { optionsWith, QUOTES } from "../helpers/agentChanges";
+import { typeText } from "../helpers/editor";
 
 const page = new DOMParser().parseFromString(
   "<!doctype html><html><head></head><body></body></html>",
@@ -873,5 +875,89 @@ describe("a chart drawn from a table's change a row the User typed into puts out
     expect(redraw()?.outOfDate).toBe(true);
     const line = editor.view.dom.querySelector('[data-testid="change-out-of-date"]');
     expect(line?.closest("td")?.textContent).toContain("18400");
+  });
+});
+
+describe("a column put in and another moved by one change, the User typing in the new column (#4392)", () => {
+  // protects=a Reject keeps the column put in where the User typed, every cell of it and empty but for their words, though the same change moved another column, which goes back; every other value stays under its heading; fails_when=the moved column makes the new one go cell by cell, so the typed cell alone stays and the values after it slide a column
+  it.each(["all", "each"] as const)("Reject %s keeps the values under their headings", (which) => {
+    const sent = pipe(
+      ["Item", "Year", "Source", "Figure"],
+      ["Licence", "2024", "Finance", LICENCE[1] ?? ""],
+      ["Payback", "2025", "Board", PAYBACK[1] ?? ""],
+    );
+    const editor = editorOf(noteWith(sent));
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (at < 0 && node.isText && node.text === "2024") at = pos + node.nodeSize;
+      return at < 0;
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)));
+    typeText(editor, " My year");
+    const ids = new Set(pendingIn(editor.state).map((each) => each.id));
+    resolveInEditor(editor, which === "all" ? "all" : ids, "reject");
+    const rows = rowsIn(editor.state.doc);
+    for (const row of rows) expect(row, JSON.stringify(rows)).toHaveLength(rows[0]?.length ?? 0);
+    expect(underHeadings(rows)).toEqual([
+      "Item=Licence",
+      "Figure=1,150 ‹cite›",
+      "=My year",
+      "Source=Finance",
+      "Item=Payback",
+      "Figure=14 months ‹cite›",
+      "=",
+      "Source=Board",
+    ]);
+  });
+});
+
+describe("a column put in and a column moved by one change, their headings merged by the User (#4392)", () => {
+  // protects=when the User merges the heading of a column a change put in with the heading of a column it moved, a Reject takes both back whole, as on main, and every value the User's table held stays under its heading; fails_when=the typed cell of the new column stays alone and the values after it slide a column
+  it("Reject all puts the table back as it was", () => {
+    const sent = pipe(
+      ["Item", "Source", "Year", "Figure"],
+      ["Licence", "Finance", "2024", LICENCE[1] ?? ""],
+      ["Payback", "Board", "2025", PAYBACK[1] ?? ""],
+    );
+    const editor = editorOf(noteWith(sent));
+    const cellAt = (words: string) => {
+      let at = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (at < 0 && node.type.name.startsWith("table") && node.textContent === words) {
+          if (node.type.name === "tableHeader" || node.type.name === "tableCell") at = pos;
+        }
+        return at < 0;
+      });
+      return at;
+    };
+    const headings = rowsIn(editor.state.doc)[0] ?? [];
+    const figure = headings.lastIndexOf("Figure");
+    expect(figure).toBe(headings.length - 1);
+    let moved = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "tableHeader" && node.textContent === "Figure") moved = pos;
+      return true;
+    });
+    const { state } = editor;
+    const merging = state.tr.setSelection(CellSelection.create(state.doc, cellAt("Year"), moved));
+    mergeCells(state.apply(merging), (tr) => editor.view.dispatch(tr));
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (at < 0 && node.isText && node.text === "2024") at = pos + node.nodeSize;
+      return at < 0;
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)));
+    typeText(editor, " My year");
+    resolveInEditor(editor, "all", "reject");
+    const rows = rowsIn(editor.state.doc);
+    for (const row of rows) expect(row, JSON.stringify(rows)).toHaveLength(rows[0]?.length ?? 0);
+    expect(underHeadings(rows)).toEqual([
+      "Item=Licence",
+      "Figure=1,150 ‹cite›",
+      "Source=Finance",
+      "Item=Payback",
+      "Figure=14 months ‹cite›",
+      "Source=Board",
+    ]);
   });
 });

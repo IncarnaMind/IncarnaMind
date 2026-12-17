@@ -117,7 +117,7 @@ export async function executeSimpleAcpOwn(
       ...(request.progress && { progress: request.progress }),
       ...(request.started && { started: request.started }),
       signal,
-      stopSignal: request.signal,
+      ...(request.stops ?? { stopSignal: request.signal }),
       maxBytes: runtime.maxRunBytes,
       stallMs: runtime.stallMs,
       ...(runtime.acpStepMs !== undefined && { stepMs: runtime.acpStepMs }),
