@@ -78,9 +78,9 @@ async function setAppearance(window: Page, appearance: "light" | "dark"): Promis
 }
 
 async function shot(window: Page, name: string): Promise<void> {
-  if (!STILLS_DIR) return;
-  await mkdir(STILLS_DIR, { recursive: true });
-  await window.screenshot({ path: join(STILLS_DIR, `${name}.png`), animations: "disabled" });
+  if (STILLS_DIR) await mkdir(STILLS_DIR, { recursive: true });
+  const path = STILLS_DIR ? join(STILLS_DIR, `${name}.png`) : test.info().outputPath(`${name}.png`);
+  await window.screenshot({ path, animations: "disabled" });
 }
 
 async function shotAllModes(window: Page, prefix: string, widthLabel = "1440"): Promise<void> {
@@ -341,6 +341,33 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
     await expect(editor.locator(".applied-change-block")).toHaveCount(1);
     const appliedCard = second.window.getByTestId("applied-change-card");
     await expect(appliedCard).toBeVisible();
+
+    // Words typed into the changed paragraph take the card's Undo: one quiet line says where the
+    // note from before it is (#4200).
+    await pointAndClick(second.window, editor.locator(":scope > p").first());
+    await second.window.keyboard.press("End");
+    await second.window.keyboard.type(" Mind the gap.");
+    await expect(appliedCard.getByTestId("applied-card-undo")).toHaveCount(0);
+    const noUndo = appliedCard.getByTestId("applied-card-no-undo");
+    await expect(noUndo).toHaveText(
+      "Can’t undo this here. The version list has the note from before it.",
+    );
+    await settle(second.window);
+    await shot(second.window, "change-card-no-undo-en-light-1440");
+    await setLanguage(second.window, "zh-CN");
+    await expect(noUndo).toHaveText("无法在这里撤销。版本列表里有这次修改前的笔记。");
+    await settle(second.window);
+    await shot(second.window, "change-card-no-undo-zh-light-1440");
+    await setLanguage(second.window, "en");
+    await pointAndClick(second.window, appliedCard.getByTestId("applied-card-version-list"));
+    await expect(second.window.getByTestId("version-list-popover")).toBeVisible();
+    await second.window.keyboard.press("Escape");
+    await expect(second.window.getByTestId("version-list-popover")).toHaveCount(0);
+    await pointAndClick(second.window, editor.locator(":scope > p").first());
+    await second.window.keyboard.press("ControlOrMeta+z");
+    await expect(editor.locator(":scope > p").first()).toHaveText(
+      "Tides rise TWICE a day along the pier.",
+    );
 
     // Clicking Undo reverses ONLY the AI edit in paragraph 1 and preserves " Updated." in paragraph 2!
     await pointAndClick(second.window, appliedCard.getByTestId("applied-card-undo"));
@@ -669,6 +696,20 @@ test("narrow review bar stepper owns Accept/Reject after typing & hover, restore
     await expect(position).toHaveText("2/5");
     await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
 
+    // While the bar is up, the narrow card is only ever the bar's change: hovering another one
+    // leaves the card, the bar's number and the marked sentence on the same change (#4200).
+    const narrowCard = window.locator(".change-card-narrow");
+    await pointAndClick(window, paragraphs.nth(1).locator("ins.proposal-insert").first());
+    await expect(narrowCard).toContainText("Neap tides arrive");
+    await paragraphs.nth(3).locator("ins.proposal-insert").first().hover();
+    await settle(window);
+    await expect(position).toHaveText("2/5");
+    await expect(narrowCard).toHaveCount(1);
+    await expect(narrowCard).toContainText("Neap tides arrive");
+    await expect(narrowCard).not.toContainText("At low water");
+    await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
+    await expect(paragraphs.nth(3).locator(".proposal-current")).toHaveCount(0);
+
     await pointAndClick(window, paragraphs.nth(1));
     await window.keyboard.press("End");
     await window.keyboard.type(" TYPED");
@@ -748,3 +789,133 @@ test("narrow review bar stepper owns Accept/Reject after typing & hover, restore
     await app.close();
   }
 });
+
+const LONG_AGENT = "Claude Code on the harbour office's shared workstation";
+const FOOTS = { box: "the Ask box", pill: "the Ask pill", neither: "neither" } as const;
+
+for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string][]) {
+  test(`the bar of waiting changes stands on the foot's text column, inside the page and clear of the cards, with ${said}, at 1440, 1100 and 900 (#4200)`, async () => {
+    test.setTimeout(180_000);
+    const { app, window } =
+      foot === "box"
+        ? await launchWithOwnAi(dataDir, { home })
+        : await launchApp(dataDir, { home });
+    try {
+      await acceptPlainTextKeys(window);
+      await dismissChatSetup(window);
+      await setWindowSize(app, window, 1440, 900);
+      const launch = await window.evaluate(
+        async ({ allShared, client, name }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.setAgentsEnabled(true);
+          const connected = await bridge.connectAgent({
+            name,
+            client,
+            folderIds: [allShared],
+            propose: true,
+          });
+          return connected.launch;
+        },
+        {
+          allShared: ALL_SHARED_ID,
+          client: foot === "pill" ? ("claude-desktop" as const) : ("claude-code" as const),
+          name: LONG_AGENT,
+        },
+      );
+      const mindId = await writeNote(
+        window,
+        "Tide notes",
+        [
+          "Spring tides reach their peak at full moon and new moon.",
+          "Neap tides arrive seven days later at first and third quarter.",
+          "The estuary narrows past the outer breakwater and amplifies the swell.",
+          "At low water the inner channel drops below three metres.",
+        ].map((text) => ({ text })),
+      );
+      await openFromAllByKey(window, `mind:${mindId}`);
+      await expect(window.getByTestId("mind-editor").locator(":scope > p")).toHaveCount(4);
+      await proposeRewrite(launch, mindId, [
+        { paragraph: "¶1", text: "Highest tides occur during full moon and new moon phases." },
+        { paragraph: "¶2", text: "Moderate neap tides follow a week later at quarter moons." },
+        { paragraph: "¶3", text: "Incoming swells grow larger as the outer estuary narrows." },
+        { paragraph: "¶4", text: "Channel depth falls under three metres at low tide." },
+      ]);
+      await expect(window.getByTestId("change-card")).toHaveCount(4, { timeout: 60_000 });
+      if (foot === "neither") {
+        await window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.setAgentsEnabled(false);
+        });
+      }
+      await expect(window.getByTestId("note-ask-input")).toHaveCount(foot === "box" ? 1 : 0);
+      await expect(window.getByTestId("own-ai-pill")).toHaveCount(foot === "pill" ? 1 : 0);
+
+      for (const width of [1440, 1100, 900]) {
+        await setWindowSize(app, window, width, 820);
+        const bar = window.getByTestId("changes-foot-bar");
+        await expect(bar).toBeVisible();
+        // The text column glides beside the cards; the stills wait for it to stand still.
+        await expect
+          .poll(() =>
+            window.evaluate(() =>
+              [...document.querySelectorAll(".mind-measure")].some(
+                (each) => getComputedStyle(each).transform !== "none",
+              ),
+            ),
+          )
+          .toBe(false);
+        await settle(window);
+        const placed = await window.evaluate(() => {
+          const box = (el: Element | null | undefined) => {
+            const r = el?.getBoundingClientRect();
+            return r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null;
+          };
+          const page = [...document.querySelectorAll(".mind-tab-page")].find(
+            (each) => each.getClientRects().length > 0,
+          );
+          return {
+            bar: box(document.querySelector('[data-testid="changes-foot-bar"]')),
+            page: box(page),
+            column: box(page?.querySelector(".note-ask-foot > .mind-measure")),
+            footAsk: box(page?.querySelector(".note-ask-foot > .note-foot-ask")),
+            cards: [
+              ...document.querySelectorAll('[data-testid="change-card"], .change-card-narrow'),
+            ]
+              .map((el) => box(el))
+              .filter((each) => each !== null && each.right > each.left),
+          };
+        });
+        await shot(window, `change-foot-bar-${foot}-en-light-${width}`);
+        const { bar: barBox, page, column } = placed;
+        if (!barBox || !page || !column) throw new Error(`Nothing measured at ${width}.`);
+        expect(barBox.left, `inside the page at ${width}`).toBeGreaterThanOrEqual(page.left);
+        expect(barBox.right, `inside the page at ${width}`).toBeLessThanOrEqual(page.right);
+        expect(barBox.bottom, `inside the page at ${width}`).toBeLessThanOrEqual(page.bottom);
+        expect(
+          barBox.right - barBox.left,
+          `no wider than the column at ${width}`,
+        ).toBeLessThanOrEqual(column.right - column.left + 1);
+        expect(
+          Math.abs((barBox.left + barBox.right) / 2 - (column.left + column.right) / 2),
+          `centred on the column at ${width}`,
+        ).toBeLessThanOrEqual(1);
+        if (placed.footAsk) {
+          expect(
+            boxesOverlap(barBox, placed.footAsk),
+            `clear of the pill or line at ${width}`,
+          ).toBe(false);
+        }
+        for (const card of placed.cards) {
+          if (card)
+            expect(boxesOverlap(barBox, card), `clear of the cards at ${width}`).toBe(false);
+        }
+        await setLanguage(window, "zh-CN");
+        await settle(window);
+        await shot(window, `change-foot-bar-${foot}-zh-light-${width}`);
+        await setLanguage(window, "en");
+      }
+    } finally {
+      await app.close();
+    }
+  });
+}

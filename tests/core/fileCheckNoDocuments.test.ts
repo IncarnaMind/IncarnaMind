@@ -22,12 +22,21 @@ beforeAll(async () => {
 const STUDY =
   "The ferry carried 41,200 passengers in 2025.\n\nCrossings fell by a tenth in the winter storms.\n";
 const LOG = "The harbour log notes 41,200 ferry passengers in 2025.\n";
+const NOT_A_PDF = "This is not a PDF at all.";
 
 /**
  * Checks "Ferry study.md" in a Folder that also holds `copies` copies of it, and the Harbour log
- * when `other`, on the User's own Claude Code with no model set up.
+ * when `other` (outside that Folder when `outside`), on the User's own Claude Code with no model
+ * set up; the Folder keeps its Documents inside when `walled`, and holds a PDF that can't be read
+ * when `broken`.
  */
-async function checkStudy({ copies = 0, other = false }) {
+async function checkStudy({
+  copies = 0,
+  other = false,
+  outside = false,
+  walled = false,
+  broken = false,
+}) {
   const own = runner(async () => ({ kind: "finished", reply: "" }));
   const { core } = await startAgentsCore(
     checkingModel({}, []),
@@ -43,18 +52,27 @@ async function checkStudy({ copies = 0, other = false }) {
           writeSourceFile(sources, `Ferry study (${at + 2}).md`, STUDY),
         ),
       )),
+      ...(broken ? [await writeSourceFile(sources, "Survey.pdf", NOT_A_PDF)] : []),
       ...(other ? [await writeSourceFile(sources, "Harbour log.md", LOG)] : []),
     ];
     const added = await addAndProcess(core, files);
     expect(added).toHaveLength(files.length);
     const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
-    for (const each of added) await core.assignDocumentGroup(each.id, coast.id);
+    const filed = outside ? added.slice(0, -1) : added;
+    for (const each of filed) await core.assignDocumentGroup(each.id, coast.id);
+    if (walled) {
+      await core.updateLibraryGroup(coast.id, {
+        name: coast.name,
+        description: coast.description,
+        keepInside: true,
+      });
+    }
     await core.setAgentsEnabled(true);
     await core.connectAgent({ name: "Claude Code", client: "claude-code", folderIds: [coast.id] });
     const [study] = added;
     if (!study) throw new Error("The study wasn't added.");
     const start = await core.checkItem({ item: { kind: "file", documentId: study.id } });
-    return { start, runs: () => own.runs.length };
+    return { start, runs: () => own.runs.length, folderId: coast.id };
   } finally {
     core.close();
   }
@@ -78,6 +96,40 @@ describe("a file with nothing to check it against (#4244)", () => {
   test("with copies and one other Document, checks it", async () => {
     const { start } = await checkStudy({ copies: 1, other: true });
     expect(start).toMatchObject({ kind: "own-ai", start: { kind: "started" } });
+  });
+
+  // protects=a file alone in a walled Folder is told that Folder holds nothing to check it against, so its card adds into that Folder rather than to the Library, where the next Check still wouldn't look; fails_when=the refusal names no Folder and the User adds Documents outside the wall, to be told the same again
+  test("alone in a walled Folder, names that Folder", async () => {
+    const { start, runs, folderId } = await checkStudy({
+      other: true,
+      outside: true,
+      walled: true,
+    });
+    expect(start).toMatchObject({
+      kind: "own-ai",
+      start: { kind: "problem", problem: "no-documents", folderId },
+    });
+    expect(runs()).toBe(0);
+  });
+
+  // protects=a file's Check looks in its own Folder, which holds the file, so a Document outside it doesn't count and the refusal names that Folder too; fails_when=the refusal names no Folder and the User adds Documents to the Library, to be told the same again
+  test("alone in an unwalled Folder with a Document outside it, names that Folder", async () => {
+    const { start, runs, folderId } = await checkStudy({ other: true, outside: true });
+    expect(start).toMatchObject({
+      kind: "own-ai",
+      start: { kind: "problem", problem: "no-documents", folderId },
+    });
+    expect(runs()).toBe(0);
+  });
+
+  // protects=a file whose Folder's other Document couldn't be read is told that, not to add Documents, so its card says so with Try again; fails_when=the refusal drops the reason and the card tells the User to add Documents they already added
+  test("with only a Document that couldn't be read beside it, says it couldn't be read", async () => {
+    const { start, runs, folderId } = await checkStudy({ broken: true });
+    expect(start).toMatchObject({
+      kind: "own-ai",
+      start: { kind: "problem", problem: "no-documents", folderId, unsearchable: "unreadable" },
+    });
+    expect(runs()).toBe(0);
   });
 
   // protects=the card's words for it are the Note's Check's own, in English and Chinese, and never call a file a note; fails_when=the card says "note" or the problem has no words

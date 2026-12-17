@@ -1,13 +1,10 @@
 import type * as Y from "yjs";
-import {
-  type AppliedBlockRevertEntry,
-  diffFragmentSnapshots,
-  snapshotFragment,
-} from "../../shared/appliedBlockRevert";
+import type { AppliedBlockRevertEntry } from "../../shared/appliedBlockRevert";
 import {
   type AppliedChangeRecord,
   writeAppliedChangeRecord,
 } from "../../shared/appliedChangeRecord";
+import { revertOfChange } from "../../shared/changeRevert";
 import type { ProposalSummary } from "../../shared/changeSummary";
 import { decideProposals, pendingProposals, type ResolvedProposal } from "../../shared/proposals";
 import { MIND_SETTINGS_FIELD, type NoteReviseProposal } from "../api";
@@ -244,9 +241,10 @@ export function acceptCoreProposals(
   appliedAt: string,
   summary: ProposalSummary | null,
 ): ResolvedProposal[] {
-  const before = snapshotFragment(blocks, mine);
-  const resolved = decideProposals(blocks, mine, "accept");
-  const revert = diffFragmentSnapshots(before, snapshotFragment(blocks));
+  let resolved: ResolvedProposal[] = [];
+  const revert = revertOfChange(blocks, mine, "agent", () => {
+    resolved = decideProposals(blocks, mine, "accept");
+  });
   recordCoreAppliedChange(blocks.doc, id, agent, appliedAt, summary, resolved, revert);
   return resolved;
 }
@@ -285,6 +283,7 @@ export function recordCoreAppliedChange(
     }),
     checkpointId: null,
     ...(revert && revert.length > 0 && { revert }),
+    requests: [...new Set(resolved.map((item) => item.request))],
   };
   writeAppliedChangeRecord(doc.getMap<unknown>(MIND_SETTINGS_FIELD), record);
 }

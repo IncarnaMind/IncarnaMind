@@ -276,7 +276,8 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
         )}
         {!open && (
           <>
-            {writable && unsent && notesAgentId && (
+            {/* With no AI to ask at all, the line at the Note's foot says why (#4319). */}
+            {writable && unsent && notesAgentId && hasOwnAi && (
               <div className="meeting-foot-card">
                 <MeetingAgentUnavailable meeting={meeting} agentId={notesAgentId} role="alert" />
               </div>

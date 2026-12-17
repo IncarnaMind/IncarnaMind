@@ -67,10 +67,11 @@ async function stoppedMeeting(own: ReturnType<typeof program>) {
   await core.stopMeeting(meeting.id);
   await until(core, meeting.id, (state) => state.state === "saved" && !!state.documentId);
   const mindId = meeting.mindId;
+  const who = { pairingId: started.pairing.id };
   const ask = async (words: string, purpose?: NoteRequestPurpose) =>
     core.askInNote({
       mindId,
-      pairingId: started.pairing.id,
+      pairingId: who.pairingId,
       conversationId: await core.latestNoteConversation(mindId),
       words,
       ...(purpose && { purpose }),
@@ -80,7 +81,18 @@ async function stoppedMeeting(own: ReturnType<typeof program>) {
     const turns = conversationId ? await core.noteConversation(conversationId) : [];
     return turns.map((turn) => [turn.request.split("\n")[0], turn.outcome, turn.problem ?? null]);
   };
-  return { core, mindId, pairingId: started.pairing.id, ask, lines };
+  /**
+   * The Note's AI runs only in the app, where nothing can take a request by its link: ticked in
+   * Settings › AI, or set up outside with outside agents turned off since (`outside`).
+   */
+  const inAppOnly = async (outside = false) => {
+    if (!outside) await core.disconnectAgent(started.pairing.id);
+    const ticked = await core.setOwnAiProgram("claude-code", true);
+    await core.setAgentsEnabled(false);
+    who.pairingId = outside ? started.pairing.id : (ticked.pairings[0]?.id ?? "");
+    expect(await core.listAgentsToAsk(mindId)).toEqual([]);
+  };
+  return { core, mindId, pairingId: started.pairing.id, ask, lines, inAppOnly };
 }
 
 const PRESS = "Write the notes from the call";
@@ -241,4 +253,96 @@ describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, (
       ]);
     },
   );
+});
+
+describe("a press no AI can take by its link says why (#4319)", { timeout: 60_000 }, () => {
+  test.each([
+    [
+      "the program isn't installed and never was",
+      (own: ReturnType<typeof program>) => {
+        own.state.installed = false;
+      },
+      "missing",
+      true,
+    ],
+    [
+      "its settings can't be read",
+      (own: ReturnType<typeof program>) => {
+        own.state.status = { kind: "settings-unreadable" };
+      },
+      "settings-unreadable",
+      false,
+    ],
+    [
+      "its settings are wrong",
+      (own: ReturnType<typeof program>) => {
+        own.state.status = { kind: "settings-invalid" };
+      },
+      "settings-invalid",
+      false,
+    ],
+    [
+      "its version can't work in a note",
+      (own: ReturnType<typeof program>) => {
+        own.state.status = { kind: "unsupported" };
+      },
+      "update",
+      false,
+    ],
+  ] as const)(
+    "%s: the press keeps one line, with the reason",
+    async (_why, state, problem, outside) => {
+      const own = program();
+      const meeting = await stoppedMeeting(own);
+      await meeting.inAppOnly(outside);
+      state(own);
+      expect(await meeting.ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "problem", problem });
+      expect(await meeting.ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "problem", problem });
+      expect(await meeting.lines()).toEqual([[PRESS, "unsent", problem]]);
+    },
+  );
+
+  test("“Keep everything on this computer” turned on as the press starts: the line says so", async () => {
+    const own = program();
+    const meeting = await stoppedMeeting(own);
+    await meeting.inAppOnly();
+    let status = (_: OwnAiStatus) => {};
+    own.adapter.status = () =>
+      new Promise((resolve) => {
+        status = resolve;
+      });
+    const pressed = meeting.ask(PRESS, WRITE_NOTES);
+    await vi.waitFor(() => expect(status).not.toBe(undefined));
+    await meeting.core.setLocalOnly(true);
+    status({ kind: "ready" });
+    expect(await pressed).toMatchObject({ kind: "problem", problem: "local-mode" });
+    expect(await meeting.lines()).toEqual([[PRESS, "unsent", "local-mode"]]);
+  });
+
+  // protects=with “Keep everything on this computer” on, a press for its chosen AI goes as one with no AI to ask, so the notice says why as the Note's foot does, while a request the User typed still names the AI (#4319); fails_when=the press says its chosen AI isn't connected while it is only paused
+  test("“Keep everything on this computer” on before a press for its chosen AI: no line, and the notice says why", async () => {
+    const own = program();
+    const meeting = await stoppedMeeting(own);
+    await meeting.core.setLocalOnly(true);
+    expect(await meeting.core.listAgentsToAsk(null)).toEqual([]);
+    expect(await meeting.ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "link" });
+    expect(await meeting.lines()).toEqual([]);
+    await expect(meeting.ask("Add the owners to each point")).rejects.toThrow();
+  });
+
+  test("with an AI that can take it by its link, the press goes there and leaves no line", async () => {
+    const own = program();
+    own.state.installed = false;
+    const meeting = await stoppedMeeting(own);
+    expect(await meeting.ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "link" });
+    expect(await meeting.lines()).toEqual([]);
+  });
+
+  test("a request the User typed still goes by the link with no AI to take it there", async () => {
+    const own = program();
+    const meeting = await stoppedMeeting(own);
+    await meeting.inAppOnly();
+    own.state.status = { kind: "settings-unreadable" };
+    expect(await meeting.ask("Add the owners to each point")).toMatchObject({ kind: "link" });
+  });
 });

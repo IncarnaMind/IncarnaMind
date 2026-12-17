@@ -51,6 +51,7 @@ const check = vi.hoisted(() => vi.fn<typeof checkFromAssistant>());
 const applied = vi.hoisted(() => vi.fn<typeof turnApplied>());
 const selectPairing = vi.hoisted(() => vi.fn());
 const reportError = vi.hoisted(() => vi.fn());
+const noneNotice = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const storeState = vi.hoisted(() => ({
   skills: [] as Skill[],
   settings: { language: "en" as "en" | "zh-CN" },
@@ -73,6 +74,9 @@ vi.mock("../../src/renderer/src/ownAiInNote", () => ({
 vi.mock("../../src/renderer/src/askYourAi", () => ({
   askAgent: askByPairing,
   askFirstAgent: link,
+}));
+vi.mock("../../src/renderer/src/askScopeReach", () => ({
+  showNoAskableAgentNotice: noneNotice,
 }));
 vi.mock("../../src/renderer/src/mindCheck", () => ({ checkFromAssistant: check }));
 vi.mock("../../src/renderer/src/askedChanges", () => ({
@@ -286,7 +290,7 @@ describe("Write notes", () => {
     expect(reportError).toHaveBeenCalledWith(failure);
   });
 
-  // protects=an AI that can't run the request here gets it by its link, as the Note's input sends one, with the meeting, and no Check runs; the press is sent only when the link was asked (#3762); fails_when=Write notes says nothing while the User's AI could take it by its link, or loses the meeting it is for
+  // protects=an AI that can't run the request here gets it by its link, as the Note's input sends one, with the meeting, and no Check runs; the press is sent only when the link was asked (#3762); with no AI to take it at all, the notice says why, for its state (#4319); fails_when=Write notes says nothing while the User's AI could take it by its link, ends in silence with none, or loses the meeting it is for
   test.each([
     ["asked", true],
     ["none", false],
@@ -294,7 +298,11 @@ describe("Write notes", () => {
     ask.mockResolvedValue("link");
     link.mockResolvedValue(answer);
     expect(await writeMeetingNotes(meeting, WORDS)).toBe(sent);
-    expect(link).toHaveBeenCalledWith(meeting.mindId, { kind: "meeting", meetingId: meeting.id });
+    expect(link).toHaveBeenCalledWith(
+      meeting.mindId,
+      { kind: "meeting", meetingId: meeting.id },
+      { reportNone: true },
+    );
     expect(check).not.toHaveBeenCalled();
   });
 
@@ -445,6 +453,21 @@ describe("Write notes", () => {
     expect(followMeetingFillUndo).not.toHaveBeenCalled();
   });
 
+  // protects=a press for its chosen AI that no AI can take, with no AI to ask at all, shows the notice that says why, as the Note's foot does; with another AI connected, the card over the control says it instead (#4319); fails_when=the press ends in silence, or names the AI as gone while it is only paused
+  test.each([
+    ["no AI to ask at all", [], 1],
+    ["another AI connected", [{ id: "other" }], 0],
+  ] as const)("“link” for a chosen AI that can't take it, %s", async (_why, connected, notices) => {
+    ask.mockResolvedValue("link");
+    listAgentsToAsk.mockImplementation(async (mindId?: string | null) =>
+      mindId === null ? ([...connected] as unknown as AgentPairing[]) : [],
+    );
+    expect(await writeMeetingNotes(meeting, WORDS, "chosen")).toBe(false);
+    expect(noneNotice).toHaveBeenCalledTimes(notices);
+    expect(askByPairing).not.toHaveBeenCalled();
+    expect(link).not.toHaveBeenCalled();
+  });
+
   // protects=link fallback carries the chosen templateId (including explicit null) into askAgent and askFirstAgent (#4319); fails_when=templateId is dropped on link-only handoff
   test("forwards explicit templateId through link fallback to askAgent and askFirstAgent", async () => {
     const desktop = {
@@ -467,11 +490,11 @@ describe("Write notes", () => {
     });
 
     expect(await writeMeetingNotes(meeting, WORDS, null, { templateId: null })).toBe(true);
-    expect(link).toHaveBeenCalledWith(meeting.mindId, {
-      kind: "meeting",
-      meetingId: meeting.id,
-      templateId: null,
-    });
+    expect(link).toHaveBeenCalledWith(
+      meeting.mindId,
+      { kind: "meeting", meetingId: meeting.id, templateId: null },
+      { reportNone: true },
+    );
   });
 
   // protects=a template picked while no AI was connected is carried into writeMeetingNotes when Try again moves the meeting onto the User's own AI (#4319); fails_when=Try again drops the chosen template

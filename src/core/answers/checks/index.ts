@@ -133,6 +133,7 @@ import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./m
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import { recordOutsideCheckUse } from "./outsideMark";
+import { heldWhileRead, scannedPagesLanded } from "./pagesReading";
 import {
   judgeResolvedRecordCites,
   notJudgedError,
@@ -339,6 +340,8 @@ export interface ChecksOptions
       unsearchable(documentIds: readonly string[] | null): { reading: number; unreadable: number };
       /** Every live Document's names: what the Citations a sentence already has are named by. */
       names(): readonly LiveDocument[];
+      /** The Documents usable while their scanned pages are still read (#3289). */
+      stillReading(): readonly string[];
       /** The live Documents of these, in the order given. */
       live(documentIds: readonly string[]): Document[];
       /** A live Document's Passages, in reading order. */
@@ -746,6 +749,7 @@ export function createChecks(given: ChecksOptions) {
   const titleOf = (targetId: string) =>
     replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
 
+  const landings = scannedPagesLanded(options.now);
   function noteResult(
     check: ClaimCheckAttributes,
     result: ClaimCheckResult,
@@ -757,6 +761,7 @@ export function createChecks(given: ChecksOptions) {
     previous: ClaimCheckAttributes | null = null,
     sameText?: EarlierCheck,
     alreadyInNote = true,
+    searchedFrom = check.checkedAt,
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
     const before = previous?.text === check.text ? previous : check;
@@ -814,6 +819,8 @@ export function createChecks(given: ChecksOptions) {
         carried = sameText;
       }
     }
+    const reading = () => [...options.documents.stillReading(), ...landings.since(searchedFrom)];
+    result = heldWhileRead(result, options.documents, { blocks, check, mindId, reading }, scopeOf);
     // A mark not in the Note yet is the assistant's own write's, which says whose it is itself.
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
@@ -1592,6 +1599,7 @@ export function createChecks(given: ChecksOptions) {
         leftOutOf(mindId, { documentIds: [...citedIds] }),
       ),
     searchableCount: (documentIds) => options.documents.searchableCount(documentIds),
+    stillReading: () => options.documents.stillReading(),
     prepare,
     waitsForRemovedModel: (own) => options.chat.waitsForRemovedModel(own),
     prepareQuietly: (choice) => prepareQuietly(choice, WATCH_SENDS),
@@ -1685,7 +1693,7 @@ export function createChecks(given: ChecksOptions) {
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
     titleOf,
-    withResult: (check, result, at, blocks, targetId, sourceText) => {
+    withResult: (check, result, at, blocks, targetId, text, from) => {
       const id = scopeMindOf(targetId);
       const next = enrichOutsideResult(
         check.text,
@@ -1694,7 +1702,7 @@ export function createChecks(given: ChecksOptions) {
         () => scopeOf(id, check.scope.widened).check.scope.documentIds,
         options.documents,
       );
-      return noteResult(check, next, at, blocks, id, sourceText, undefined, null, undefined, false);
+      return noteResult(check, next, at, blocks, id, text, undefined, null, undefined, false, from);
     },
     keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
@@ -1985,25 +1993,15 @@ export function createChecks(given: ChecksOptions) {
       judgedOutside.trim(task, share, mindId, kept),
     keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
       judgedOutside.keepOnly(mindId, task, ns),
-    markTooLongOutside: (
-      mindId: string,
-      reach: ReadonlySet<string>,
-      agent: string,
-      task: string,
-      ns: readonly number[],
-      agentLibraryVersion?: string | null,
-      share?: CheckShare,
-    ) =>
-      withScopeMind(mindId, () =>
-        judgedOutside.markTooLong(mindId, reach, agent, task, ns, agentLibraryVersion, share),
-      ),
+    markTooLongOutside: (...args: Parameters<typeof judgedOutside.markTooLong>) =>
+      withScopeMind(args[0], () => judgedOutside.markTooLong(...args)),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
     heldEarlyOutside: (mindId: string, share: CheckShare) => judgedOutside.heldEarly(mindId, share),
     toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 
     /** A Document's status changed: a new version has its Folder's Minds checked for contradictions. */
-    documentChanged: (document: Document) => watch.documentChanged(document),
+    documentChanged: (document: Document) => watch.documentChanged(landings.changed(document)),
 
     /** A Note joined a Folder: the background watch a change in the Folder's contents starts. */
     mindJoinedFolder: (mindId: string) => watch.mindJoinedFolder(mindId),

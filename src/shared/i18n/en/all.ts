@@ -20,6 +20,7 @@ export const messages = {
   "all.filterSort.folder": "Folder",
   "all.filterSort.format": "Format",
   "all.filterSort.sort": "Sort by",
+  "all.filterSort.tag": "Tag",
   "all.kind.deck": "Deck",
   "all.kind.meeting": "Meeting",
   "all.kind.note": "Note",

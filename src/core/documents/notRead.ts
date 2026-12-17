@@ -54,6 +54,13 @@ export function notReadLineOfPages(pages: readonly number[], forms = false): str
   return `${clause} not read: ${singular ? "scanned page" : "scanned pages"} the text reader couldn't read.`;
 }
 
+/** One short line saying which of a PDF's scanned pages are still being read (#3289). */
+export function stillReadingLineOfPages(pages: readonly number[]): string {
+  const clause = pageRangeClause(pages) ?? "Some pages";
+  const one = clause.startsWith("Page ");
+  return `${clause} not read yet: ${one ? "its picture is" : "their pictures are"} still being read.`;
+}
+
 /**
  * One short line saying what parts of a Document were not read (#3962); null when everything was
  * read (or, unless `includeHidden` is set, when only hidden sheets were left out). Stays bounded
@@ -142,10 +149,23 @@ function sheetsNotReadLine(
 /** One short line for a Document's unread parts or unread PDF pages/forms, or null when read whole. */
 export function notReadLineOfDocument(
   document: Pick<Document, "fileStatus" | "unreadParts" | "unreadPartsUnknown"> &
-    Partial<Pick<Document, "kind" | "status" | "failure">>,
+    Partial<Pick<Document, "kind" | "status" | "failure" | "stillReading">>,
   options?: { hasPassages?: boolean },
 ): string | null {
   if (document.fileStatus === "missing") return null;
+  const line = unreadLineOf(document, options);
+  // Usable while its scanned pages are read (#3289): a quote not found may be on one of them.
+  const pending = document.stillReading?.pages ?? [];
+  if (pending.length === 0) return line;
+  const still = stillReadingLineOfPages(pending);
+  return line === null ? still : `${line} ${still}`;
+}
+
+function unreadLineOf(
+  document: Pick<Document, "unreadParts" | "unreadPartsUnknown"> &
+    Partial<Pick<Document, "kind" | "status" | "failure">>,
+  options?: { hasPassages?: boolean },
+): string | null {
   const partsLine = notReadLineOfParts(document.unreadParts, document.unreadPartsUnknown);
   if (partsLine !== null) {
     return document.status === "no-text" && document.kind

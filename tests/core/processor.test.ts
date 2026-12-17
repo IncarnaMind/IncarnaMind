@@ -13,6 +13,7 @@ const handlersWith = (
   onStart: () => undefined,
   onWaiting() {},
   onHead() {},
+  onEarly() {},
   onResult() {},
   onMetadata() {},
   onKeywords() {},

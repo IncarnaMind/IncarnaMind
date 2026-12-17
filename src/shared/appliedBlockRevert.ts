@@ -36,7 +36,25 @@ export interface AppliedBlockRevertEntry {
   nextBlockId: string | null;
 }
 
-const MAX_REVERT_JSON = 524_288;
+/** Largest revert kept on a record, in UTF-8 bytes: a Chinese character is three. */
+export const MAX_REVERT_BYTES = 524_288;
+
+/** Whether `text` takes more than `limit` bytes as UTF-8, stopping as soon as it does. */
+export function utf8Over(text: string, limit: number): boolean {
+  if (text.length > limit) return true;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+    if (bytes > limit) return true;
+  }
+  return false;
+}
 
 const isOptionalId = (value: unknown): value is string | null =>
   value === null || (typeof value === "string" && value !== "");
@@ -56,12 +74,16 @@ export interface FragmentBlockSnapshot {
   nextBlockId: string | null;
 }
 
-/** Snapshots top-level blocks of `blocks` in document order, keyed by `BLOCK_ID_ATTRIBUTE`. */
+/**
+ * Snapshots top-level blocks of `blocks` in document order, keyed by `BLOCK_ID_ATTRIBUTE`: all of
+ * them, or only those in `only`, each still with its neighbours in the whole order.
+ */
 export function snapshotFragment(
   blocks: Y.XmlFragment,
   beforeAcceptMatch?: ProposalMatch,
+  only?: ReadonlySet<string>,
 ): Map<string, FragmentBlockSnapshot> {
-  const ordered: FragmentBlockSnapshot[] = [];
+  const ordered: { id: string; child: Y.XmlElement }[] = [];
   for (const child of blocks.toArray()) {
     if (!(child instanceof Y.XmlElement)) continue;
     const rawAttr = beforeAcceptMatch
@@ -70,20 +92,18 @@ export function snapshotFragment(
     if (rawAttr && beforeAcceptMatch?.(rawAttr) && rawAttr.kind === "insert") continue;
     const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (typeof id !== "string" || id === "") continue;
-    ordered.push({
-      id,
-      snapshot: snapshotXmlElement(child, beforeAcceptMatch),
-      prevBlockId: null,
-      nextBlockId: null,
-    });
+    ordered.push({ id, child });
   }
   const result = new Map<string, FragmentBlockSnapshot>();
   for (let i = 0; i < ordered.length; i++) {
     const entry = ordered[i];
-    if (!entry) continue;
-    entry.prevBlockId = ordered[i - 1]?.id ?? null;
-    entry.nextBlockId = ordered[i + 1]?.id ?? null;
-    result.set(entry.id, entry);
+    if (!entry || (only && !only.has(entry.id))) continue;
+    result.set(entry.id, {
+      id: entry.id,
+      snapshot: snapshotXmlElement(entry.child, beforeAcceptMatch),
+      prevBlockId: ordered[i - 1]?.id ?? null,
+      nextBlockId: ordered[i + 1]?.id ?? null,
+    });
   }
   return result;
 }
@@ -151,7 +171,7 @@ export function diffFragmentSnapshots(
     });
   }
   if (entries.length === 0) return undefined;
-  if (JSON.stringify(entries).length > MAX_REVERT_JSON) return undefined;
+  if (utf8Over(JSON.stringify(entries), MAX_REVERT_BYTES)) return undefined;
   return entries;
 }
 

@@ -7,12 +7,18 @@
  * deleted since leaves its entry unused. Shared by the core and the renderer.
  */
 import type * as Y from "yjs";
-import { type BlockOrigin, MIND_ORIGINS_FIELD, MIND_REPLACED_ORIGINS_FIELD } from "../core/api";
+import {
+  type BlockOrigin,
+  MIND_GIVEN_ORIGINS_FIELD,
+  MIND_ORIGINS_FIELD,
+  MIND_REPLACED_ORIGINS_FIELD,
+} from "../core/api";
 import { isRecord } from "../core/errors";
 import { parseReference } from "../core/references";
 
 const originsOf = (doc: Y.Doc): Y.Map<unknown> => doc.getMap(MIND_ORIGINS_FIELD);
 const replacedOf = (doc: Y.Doc): Y.Map<unknown> => doc.getMap(MIND_REPLACED_ORIGINS_FIELD);
+const givenOf = (doc: Y.Doc): Y.Map<unknown> => doc.getMap(MIND_GIVEN_ORIGINS_FIELD);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** The maps beside the Blocks that say where they came from, which an Undo of a decision takes back with the text. */
@@ -80,19 +86,41 @@ export function setOriginsOf(
   }
   doc.transact(() => {
     if (Object.keys(before).length > 0) replaced.set(request, before);
+    givenOf(doc).set(request, { from: origin.from, question: origin.question });
     setOrigins(doc, blockIds, origin);
   });
 }
 
-/** Puts back the origins `request`'s change replaced in these Blocks (`setOriginsOf`), in the caller's transaction. */
-export function restoreOrigins(doc: Y.Doc, request: string, blockIds: Iterable<string>): void {
-  const before = replacedOf(doc).get(request);
-  if (!isRecord(before)) return;
+/**
+ * Puts back in each of these Blocks the origin it had before all of `requests` changed it
+ * (`setOriginsOf`), in the caller's transaction. It walks back from the Block's origin through the
+ * request that gave it, so the order the requests stand in doesn't matter (#4612). A request from
+ * an older version, which kept no record of what it gave, is followed when no other one matches.
+ */
+export function restoreOrigins(
+  doc: Y.Doc,
+  requests: readonly string[],
+  blockIds: Iterable<string>,
+): void {
   const origins = originsOf(doc);
+  const given = givenOf(doc);
   for (const blockId of blockIds) {
-    if (blockId in before && !same(origins.get(blockId), before[blockId])) {
-      origins.set(blockId, before[blockId]);
+    const replacedBy = new Map<string, unknown>();
+    for (const request of requests) {
+      const before = replacedOf(doc).get(request);
+      if (isRecord(before) && blockId in before) replacedBy.set(request, before[blockId]);
     }
+    let origin = origins.get(blockId);
+    while (replacedBy.size > 0) {
+      const waiting = [...replacedBy.keys()];
+      const next =
+        waiting.find((request) => same(given.get(request), origin)) ??
+        waiting.find((request) => !given.has(request));
+      if (next === undefined) break;
+      origin = replacedBy.get(next);
+      replacedBy.delete(next);
+    }
+    if (!same(origins.get(blockId), origin)) origins.set(blockId, origin);
   }
 }
 

@@ -3,7 +3,9 @@ import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import type { Words, WordsInLine } from "../lineNames";
 import { type Undoable, useUndo } from "../undo";
+import { unlessCancelled } from "./compositionSteps";
 import { historyEditor, keptHistory, onHistoryEnd, onHistoryShown } from "./keptHistories";
+import { onTakenOut, takeOutOfHistory } from "./takenOut";
 
 type StackEvent = "stack-item-added" | "stack-item-popped";
 type StackListener = (event: { stackItem: UndoStep; type: "undo" | "redo" }) => void;
@@ -34,9 +36,9 @@ export interface UndoStack {
   /** Whether Undo or Redo deletes this item it inserted: a paragraph that isn't empty it keeps. */
   deleteFilter(item: Y.Item): boolean;
   on(event: StackEvent, listener: StackListener): void;
-  on(event: "stack-cleared", listener: () => void): void;
+  on(event: "stack-cleared", listener: (cleared: { undoStackCleared: boolean }) => void): void;
   off(event: StackEvent, listener: StackListener): void;
-  off(event: "stack-cleared", listener: () => void): void;
+  off(event: "stack-cleared", listener: (cleared: { undoStackCleared: boolean }) => void): void;
 }
 
 export const undoStackOf = (editor: Editor): UndoStack | undefined =>
@@ -84,32 +86,6 @@ const editorReach = (editor: Editor): Reach => ({
  */
 const reachOf = (editor: Editor, manager: UndoStack): Reach =>
   keptHistory(manager) ? keptReach(manager) : editorReach(editor);
-
-const takenOutListeners = new WeakMap<object, Set<(steps: ReadonlySet<UndoStep>) => void>>();
-
-/**
- * Takes steps out of a Note's history, from both of its stacks: ⌘Z and ⇧⌘Z no longer reach them,
- * and what follows them hears it (`onTakenOut`). What is done next is a step of its own.
- */
-export function takeOutOfHistory(manager: UndoStack, steps: ReadonlySet<UndoStep>): void {
-  if (steps.size === 0) return;
-  const without = (stack: UndoStep[]) =>
-    stack.splice(0, stack.length, ...stack.filter((step) => !steps.has(step)));
-  without(manager.undoStack);
-  without(manager.redoStack);
-  manager.stopCapturing();
-  for (const listener of [...(takenOutListeners.get(manager) ?? [])]) listener(steps);
-}
-
-export function onTakenOut(
-  manager: UndoStack,
-  listener: (steps: ReadonlySet<UndoStep>) => void,
-): () => void {
-  const listeners = takenOutListeners.get(manager) ?? new Set();
-  takenOutListeners.set(manager, listeners);
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
-}
 
 /**
  * Keeps an entry of the app's Undo that belongs to a tab's kept history (#3115) in that tab's
@@ -256,7 +232,7 @@ function offerWith(
   };
   const onAdded = (event: { stackItem: UndoStep; type: "undo" | "redo" }) => {
     if (event.type === "redo" || manager.redoing) added = event.stackItem;
-    else forget();
+    else unlessCancelled(manager, forget);
   };
   const onPopped = (event: { stackItem: UndoStep; type: "undo" | "redo" }) => {
     if (event.type === "undo" && event.stackItem === step) {
@@ -270,11 +246,11 @@ function offerWith(
       reversal = undefined;
       onRedone?.();
       followHere("redo");
-    } else forget();
+    } else unlessCancelled(manager, forget);
   };
   const onCleared = () => {
     const held = reversal ? manager.redoStack.includes(reversal) : manager.undoStack.includes(step);
-    if (!held) forget();
+    if (!held) unlessCancelled(manager, forget);
   };
   manager.on("stack-item-added", onAdded);
   manager.on("stack-item-popped", onPopped);
