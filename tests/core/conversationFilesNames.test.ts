@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { CONVERSATION_INDEX_FILE } from "../../src/core/agents/conversationFilesFormat";
+import { foldFileKey } from "../../src/core/agents/conversationFilesPaths";
 import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -293,9 +294,7 @@ describe("conversation copies' file names on this operating system (#4392)", () 
       problems.push(...nameProblems(String(each.n), each.fullPath, each.rel));
       expect((await stat(each.fullPath)).isFile()).toBe(true);
     }
-    const paths = found.map((each) =>
-      each.rel.normalize("NFC").toLowerCase().toUpperCase().toLowerCase(),
-    );
+    const paths = found.map((each) => foldFileKey(each.rel));
     expect(new Set(paths).size, "two titles share one file").toBe(paths.length);
 
     expect(report?.unconfirmed ?? [], "quotes not confirmed").toEqual([]);
@@ -370,7 +369,7 @@ describe("conversation copies' file names on this operating system (#4392)", () 
 
     expect(seen.listings.length, "the index was not split").toBeGreaterThan(0);
     expect(problems).toEqual([]);
-    const folded = seen.indexCopies.map((rel) => rel.toLowerCase());
+    const folded = seen.indexCopies.map(foldFileKey);
     expect(new Set(folded).size, "two index titles share one file").toBe(indexTitled.length);
     for (const rel of folded) expect(rel.endsWith("/index.txt"), rel).toBe(false);
   }, 120_000);
