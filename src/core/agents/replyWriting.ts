@@ -138,8 +138,10 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     const entry = active;
     active = null;
     const trimmed = entry.chunks.join("").trim();
-    entry.segment.text = trimmed;
+    // Words that never landed stay in the finished reply unless Stop keeps them in their own place;
+    // a writing's text is what gets taken out of the reply (#4392).
     if (keepIfStopped && trimmed !== "" && deps.isStopped() && !deps.isLost?.()) {
+      entry.segment.text = trimmed;
       entry.segment.stoppedText = trimmed;
     }
     deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);

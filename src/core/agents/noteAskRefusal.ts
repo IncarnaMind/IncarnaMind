@@ -10,21 +10,27 @@ import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import { payloadFieldsOf } from "./noteAskPayload";
 
-/** Maps a document-not-shared refusal into its persisted `NoteTurnProblem`, or null. */
-export function documentNotSharedProblem(error: unknown): NoteTurnProblem | null {
+/** Maps a quote refusal into its persisted `NoteTurnProblem`, or null. */
+export function quoteRefusalProblem(error: unknown): NoteTurnProblem | null {
   if (
     error instanceof InvalidInputError &&
     error.wording?.key === "error.noteAsk.documentNotShared"
   ) {
     return "document-not-shared";
   }
+  if (
+    error instanceof InvalidInputError &&
+    error.wording?.key === "error.noteAsk.quoteUnverifiable"
+  ) {
+    return "quote-unverifiable";
+  }
   return null;
 }
 
 /** Maps a host-bound or quote-sharing refusal into its persisted `NoteTurnProblem`, or null. */
 export function oversizedTurnProblem(error: unknown): NoteTurnProblem | null {
-  const unshared = documentNotSharedProblem(error);
-  if (unshared !== null) return unshared;
+  const quoteProblem = quoteRefusalProblem(error);
+  if (quoteProblem !== null) return quoteProblem;
   if (!(error instanceof InvalidInputError)) return null;
   if (error.wording?.key === "error.noteAsk.fixAllTooMuchForProgram") {
     return "fix-too-much-for-program";
@@ -48,7 +54,7 @@ export function storedQuoteCheckOf(
     [turnId],
   );
   if (!row) return undefined;
-  return payloadFieldsOf(row.request_payload, maxTypedWords, log, row.request).quoteCheck;
+  return payloadFieldsOf(row.request_payload, maxTypedWords, log, row.request, turnId).quoteCheck;
 }
 
 /** Marks one oversized or unshared queued/working turn as `unsent` with its problem, keeping words and payload intact. */
@@ -117,10 +123,10 @@ export function prepareOrRefuseQueuedTurn(deps: {
 }
 
 /**
- * Records a document-not-shared refusal on `askInNote` without starting the AI (#822): updates an
+ * Records a quote refusal on `askInNote` without starting the AI (#822): updates an
  * existing `Not sent` turn in place when `replacingTurnId` matches, else inserts one `unsent` row.
  */
-export function refuseUnsharedAsk(
+export function refuseQuoteAsk(
   deps: {
     db: Database;
     now(): string;
@@ -143,7 +149,7 @@ export function refuseUnsharedAsk(
     replacingTurnId?: string;
   },
 ): NoteRequestStart | null {
-  const problem = documentNotSharedProblem(input.error);
+  const problem = quoteRefusalProblem(input.error);
   if (problem === null) return null;
   const detail = JSON.stringify({
     agent: input.agent,

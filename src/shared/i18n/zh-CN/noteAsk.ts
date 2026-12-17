@@ -184,6 +184,7 @@ export const messages = {
     "这篇笔记要核对的文档超出了 {agent} 的可读范围。请在“设置”中检查它的文件夹权限。",
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",
   "noteAsk.problem.compaction": "{agent} 压缩这篇笔记的对话十分钟仍未完成，已停止。",
+  "noteAsk.problem.quote-unverifiable": "无法再核对这条请求，请从原句重新发起。",
   "noteAsk.problem.document-not-shared": "这个文档现在未共享给 {agent}，没有发送任何内容。",
   "noteAsk.problem.failed": "{agent} 未完成就停止了。",
   "noteAsk.problem.files-unavailable":

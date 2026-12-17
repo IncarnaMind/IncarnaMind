@@ -101,8 +101,11 @@ import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
+import { formatDocumentUnitsText } from "./agents/conversationFilesFormat";
 import { createCoreConversationFiles } from "./agents/conversationFilesHooks";
 import { wireCoreConversationFilesLifecycle } from "./agents/conversationFilesLifecycle";
+import { snapshotLiveMeetingTranscripts } from "./agents/conversationFilesMeeting";
+import { createFilesClosing } from "./agents/conversationFilesWork";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
@@ -463,6 +466,7 @@ import { createModelSpend } from "./modelSpend";
 import { newestReads, readNewest } from "./newest";
 import { createNoteAdding, insertBlocks } from "./noteAdding";
 import { createNoteConversations } from "./noteConversations";
+import { touchedBy } from "./noteTouches";
 import {
   createOrganizeReview,
   type OrganizeReviewRun,
@@ -751,6 +755,13 @@ export interface Core extends CoreApi, CoreEventSource {
    * can be asked and the User has accepted its data flow. Throws otherwise.
    */
   prepareChatModel(choice?: ChatModelChoice): Promise<PreparedChatModel>;
+  /**
+   * Stops new conversation-file layouts and resolves once the work on those files still running
+   * has finished, removals included (#1741); null when none runs. Call before `close`.
+   */
+  closingFiles(): Promise<void> | null;
+  /** Marks the conversations whose files `closingFiles` left unfinished, for the next start to remove. */
+  markFilesUnfinished(): Promise<void>;
   /** Closes the database and drops all listeners. The core can't be used afterwards. Safe to call twice. */
   close(): void;
 }
@@ -1317,6 +1328,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const consent = createConsent(db, events, now);
   /** Aborts work still running (model downloads, a ChatGPT sign-in, provider requests) when the core closes. */
   const lifetime = new AbortController();
+  const filesClosing = createFilesClosing(adapters.conversationFilesStore);
   const downloads = adapters.modelDownloads;
   const modelCopies = downloads?.copies ?? MODEL_COPIES;
   const modelSources = createModelSources({
@@ -6070,8 +6082,9 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     recorded: () => {
       if (settings.get().device.meetingNoticeAccepted) return;
+      const updated = settings.update({ device: { meetingNoticeAccepted: true } });
       // Home's line offering to take notes in calls waits for this, in the window too.
-      events.emit("settings.changed", settings.update({ device: { meetingNoticeAccepted: true } }));
+      return () => events.emit("settings.changed", updated);
     },
     systemAudioByDefault: () => settings.get().device.meetingSystemAudio,
     keepAudioByDefault: () => settings.get().device.keepMeetingAudio,
@@ -8268,7 +8281,7 @@ export function createCore(adapters: CoreAdapters): Core {
         (fragment) => fragment.doc !== null && verificationOf(fragment.doc) !== null,
       ),
   });
-  const { allowDocumentQuote, allowFixQuote } = createNoteQuoteGate({
+  const { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable } = createNoteQuoteGate({
     liveDocuments: () => documents.names(),
     readableDocumentIds: (pairingId, mindId, documentIds) =>
       agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds,
@@ -8297,6 +8310,17 @@ export function createCore(adapters: CoreAdapters): Core {
       askScope: resolveAskScope,
       library,
       documents,
+      liveTranscripts: () =>
+        snapshotLiveMeetingTranscripts({
+          meetings: meetings.list(),
+          minds: minds.list(),
+          docById: new Map(documents.rows().map((row) => [row.id, row])),
+          transcriptName: (meetingId) => transcriptName(meetingRecord(db, meetingId)),
+          confirmedCues: (meetingId) => transcripts?.confirmedCues(meetingId) ?? [],
+          linesEndAt: (meetingId) => transcripts?.linesEndAt(meetingId) ?? 0,
+          speakersOf: (documentId) => documents.speakersOf(documentId),
+          formatUnits: formatDocumentUnitsText,
+        }),
       minds,
       mindMarkdown: agentMarkdown,
       activeConversationIds: () => ownAiConversations.activeConversationIds(),
@@ -8309,6 +8333,8 @@ export function createCore(adapters: CoreAdapters): Core {
           ),
       onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
       lifetime: lifetime.signal,
+      filesClosing: filesClosing.signal,
+      filesWork: filesClosing.flows,
       events,
     });
   const ownAiConversations = createOwnAiConversations({
@@ -8321,6 +8347,7 @@ export function createCore(adapters: CoreAdapters): Core {
     recordAiUse: (inputs) => aiUse.recordAll(inputs),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
+    fixQuoteVerifiable,
     allowDocumentQuote,
     isHostedEnabled: (pairing) =>
       consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
@@ -8523,6 +8550,7 @@ export function createCore(adapters: CoreAdapters): Core {
     onClearLeftBehind: reportClearLeftBehind,
     lifetime: lifetime.signal,
     log: adapters.log,
+    work: filesClosing.flows,
   });
   clearMindsFiles = convFilesLifecycle.clearMinds;
   clearFilesOnLocalMode = convFilesLifecycle.onLocalMode;
@@ -8891,14 +8919,20 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     applyMindUpdate: async (mindId, update) => {
       const id = writableMind(mindId).id;
-      if (!usageData.isSending()) {
-        content.apply(id, update);
-        return;
-      }
+      const apply = () => content.apply(id, update);
+      const applied = () =>
+        ownAiConversations.noteChanged(
+          id,
+          touchedBy(
+            content.read(id, (b) => b.doc),
+            apply,
+          ),
+        );
+      if (!usageData.isSending()) return applied();
       const before = content.read(id, (blocks) =>
         blocks.doc ? acceptedFixAskRequests(blocks.doc) : new Set<string>(),
       );
-      content.apply(id, update);
+      applied();
       const after = content.read(id, (blocks) =>
         blocks.doc ? acceptedFixAskRequests(blocks.doc) : new Set<string>(),
       );
@@ -9573,7 +9607,7 @@ export function createCore(adapters: CoreAdapters): Core {
       embedding.retry();
       return embeddingSettings();
     },
-    setLocalOnly: (enabled) => setLocalOnly(enabled),
+    setLocalOnly: (enabled) => filesClosing.localMode(setLocalOnly(enabled), enabled),
 
     getRerankSettings: () => rerank.status(),
     downloadRerankingModel: async () => {
@@ -11316,6 +11350,8 @@ export function createCore(adapters: CoreAdapters): Core {
       probeOwnAiRunsHere(adapters.ownAi, NOTE_CONVERSATION_CLIENTS, everInstalledOwnAi),
     frontAgent: (pairingId) => agentAsk.front(pairingId),
     ...versions.deckApi,
+    closingFiles: () => filesClosing.closingFiles(),
+    markFilesUnfinished: () => filesClosing.markUnfinished(),
     writingDecks: () =>
       decksBeingWritten.size === 0
         ? null
@@ -11440,6 +11476,8 @@ export function createCore(adapters: CoreAdapters): Core {
     close: () => {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
+      // First, so no layout reads a Document after the database below has closed.
+      filesClosing.close();
       checkItems.close();
       candidateReviews.close();
       // What a Meeting has captured is saved before anything else stops, a line left unsent too.

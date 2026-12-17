@@ -94,6 +94,7 @@ import {
   TranslatableError,
 } from "../errors";
 import { LANGUAGE_NAMES } from "../language";
+import type { NoteTouch } from "../noteTouches";
 import {
   checkRunFields,
   conversationRequestOutcome,
@@ -341,6 +342,7 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   askable(mindId: string | null): AgentPairing[];
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
+  fixQuoteVerifiable?(mindId: string, sentence: AskedSentence): boolean;
   /** Whether a Document's quote may be sent to `pairingId` for `mindId` under walls and reach (#822). */
   allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
   /** Whether a pairing's hosted Note switch is currently on (full hosted-agents consent accepted). */
@@ -1880,7 +1882,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       targetQuote: string,
       error: unknown,
     ): NoteRequestStart | null =>
-      noteAskRefusal.refuseUnsharedAsk(
+      noteAskRefusal.refuseQuoteAsk(
         {
           db,
           now: options.now,
@@ -5750,6 +5752,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             MAX_WORDS,
             options.log,
             row.request,
+            row.id,
           ),
           reply: row.reply,
           ...(meta.newest !== undefined && { newest: meta.newest }),
@@ -5806,6 +5809,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       if (found) options.changed?.();
+    },
+
+    /** Clears the streamed drafts on a Note that its latest change leaves unable to land (#4392). */
+    noteChanged(mindId: string, touch: NoteTouch): void {
+      try {
+        drafts.noteChanged(mindId, touch);
+      } catch (error) {
+        // The User's edit is in already; a draft not checked against it stays until its writing ends.
+        console.error(`Note ${mindId}: checking its streamed drafts after an edit failed`, error);
+      }
     },
 
     /** Every active streamed Note draft right now, for a window or Note opened mid-write (#4046). */

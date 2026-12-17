@@ -30,16 +30,19 @@ export function findThisNoteRunningAsk(
   shownAsk: NoteAsk | undefined,
 ): NoteAsk | undefined {
   if (shownAsk && shownAsk.mindId === mindId && isGoing(shownAsk)) return shownAsk;
-  for (const entry of Object.values(state.byConversation)) {
-    if (entry.mindId === mindId && isGoing(entry)) return entry;
-  }
+  const inThisNote = (entry: NoteAsk | undefined): entry is NoteAsk =>
+    entry !== undefined && entry.mindId === mindId && isGoing(entry);
+  const running = Object.values(state.byConversation).filter(inThisNote);
+  // The program the box asks first, running or still waiting for its conversation; another
+  // program's run in this Note only when it has none (#4392).
   const pending =
     (pairingId ? state.pendingByPairing[pairingId] : undefined) ?? state.pendingByPairing[mindId];
-  if (pending !== undefined && pending.mindId === mindId && isGoing(pending)) return pending;
-  for (const entry of Object.values(state.pendingByPairing)) {
-    if (entry.mindId === mindId && isGoing(entry)) return entry;
-  }
-  return undefined;
+  return (
+    running.find((entry) => entry.pairingId === pairingId) ??
+    (inThisNote(pending) ? pending : undefined) ??
+    running[0] ??
+    Object.values(state.pendingByPairing).find(inThisNote)
+  );
 }
 
 export function resolveNoteAskStopTarget({

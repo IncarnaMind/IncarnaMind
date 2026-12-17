@@ -17,6 +17,7 @@ import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFixQuoteDocument, writeFixQuoteMarks } from "../helpers/fixQuoteMarks";
 import { transcribingCore, until } from "../helpers/transcription";
 
 function instantRunner(prompts: string[], fullBytes?: number[]): OwnAiRunner {
@@ -131,9 +132,11 @@ function makeFlaggedSentences(count: number, language: "en" | "zh-CN"): AskedSen
 describe("Note conversation request length limits (#822)", () => {
   // protects=Fix all with 132 flagged English sentences each carrying a 300-character quote delivers every sentence and every quote whole to the AI program (#822); fails_when=fix all is refused for length, truncated to 30 sentences, or clips any sentence or quote
   it("sends Fix all with 132 English sentences and 300-character quotes whole", async () => {
-    const { core, mind, pairing, prompts } = await setupCore("claude-code");
+    const { core, folder, mind, pairing, prompts } = await setupCore("claude-code");
     try {
       const sentences = makeFlaggedSentences(132, "en");
+      const document = await createFixQuoteDocument(core, folder.id, sentences);
+      await writeFixQuoteMarks(core, mind.id, document, sentences);
       for (const each of sentences) expect(each.quote?.length).toBe(300);
 
       await askAndLand(core, {
@@ -156,9 +159,11 @@ describe("Note conversation request length limits (#822)", () => {
 
   // protects=Fix all with 132 flagged Chinese sentences each carrying a 300-character quote delivers every sentence and every quote whole to the AI program (#822); fails_when=Chinese fix all is refused for length, truncated to 30 sentences, or clips any sentence or quote
   it("sends Fix all with 132 Chinese sentences and 300-character quotes whole", async () => {
-    const { core, mind, pairing, prompts } = await setupCore("claude-code");
+    const { core, folder, mind, pairing, prompts } = await setupCore("claude-code");
     try {
       const sentences = makeFlaggedSentences(132, "zh-CN");
+      const document = await createFixQuoteDocument(core, folder.id, sentences);
+      await writeFixQuoteMarks(core, mind.id, document, sentences);
       for (const each of sentences) expect(each.quote?.length).toBe(300);
 
       await askAndLand(core, {
@@ -343,11 +348,13 @@ describe("Note conversation request length limits (#822)", () => {
 
   // protects=a composed request over the connected program's host request bound (Antigravity 160,000 UTF-8 bytes) is refused before sending with plain words, nothing sent and nothing cut (#822); fails_when=the oversized request is sent, cut, or creates a turn
   it("refuses a composed request over the program's bound before sending, with nothing sent", async () => {
-    const { core, mind, pairing, prompts } = await setupCore("antigravity");
+    const { core, folder, mind, pairing, prompts } = await setupCore("antigravity");
     try {
       // 170 Chinese sentences with 300-char Chinese quotes (~183 kB UTF-8 with instructions)
       // exceed Antigravity's 160,000-byte whole-request bound.
       const tooManyZh = makeFlaggedSentences(170, "zh-CN");
+      const document = await createFixQuoteDocument(core, folder.id, tooManyZh);
+      await writeFixQuoteMarks(core, mind.id, document, tooManyZh);
       let fixErr: unknown;
       try {
         await core.askInNote({
@@ -616,6 +623,8 @@ describe("Note conversation request length limits (#822)", () => {
       await core.allowDataFlow("hosted-agents", `agent:${claude.id}`);
 
       const sentences = makeFlaggedSentences(132, "en");
+      const document = await createFixQuoteDocument(core, folder.id, sentences);
+      await writeFixQuoteMarks(core, mind.id, document, sentences);
       const start = await core.askInNote({
         mindId: mind.id,
         pairingId: claude.id,

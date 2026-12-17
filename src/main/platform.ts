@@ -63,7 +63,7 @@ import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
 import { cliSearchFolders } from "./cliPresence";
-import { createHostConversationFilesAdapters } from "./conversationFiles";
+import { createHostConversationFilesAdapters } from "./conversationFilesHost";
 import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";

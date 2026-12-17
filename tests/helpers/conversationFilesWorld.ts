@@ -62,6 +62,8 @@ export interface World {
     holdNextSync: boolean;
     /** Each removal of copies waits this long before it starts, as on a slow disk. */
     removeDelayMs: number;
+    /** Each removal of copies waits before it starts until `releaseRemoves`. */
+    holdRemoves: boolean;
   };
   /** How many clears are waiting under `holdClears`. */
   heldClears(): number;
@@ -69,6 +71,8 @@ export interface World {
   syncHeld(): boolean;
   /** Lets the layout held by `holdNextSync` write. */
   releaseSync(): void;
+  /** Lets the removals held by `holdRemoves` start. */
+  releaseRemoves(): void;
   /** Closes the core, waits for its store, runs `between`, then starts the core again. */
   restart(between?: () => Promise<void>): Promise<void>;
   close(): Promise<void>;
@@ -134,6 +138,7 @@ export async function startWorld(
   const gates: { entered: (seen: RunSeen) => void; released: Promise<void> }[] = [];
   const held: ((error: Error) => void)[] = [];
   let heldSync: (() => void) | null = null;
+  const heldRemoves: (() => void)[] = [];
   const folderOf = async (key: string) => {
     const dir = join(conversationsDir, key);
     await mkdir(dir, { recursive: true });
@@ -172,7 +177,13 @@ export async function startWorld(
         },
       };
     },
-    faults: { holdClears: false, dropMarks: false, holdNextSync: false, removeDelayMs: 0 },
+    faults: {
+      holdClears: false,
+      dropMarks: false,
+      holdNextSync: false,
+      removeDelayMs: 0,
+      holdRemoves: false,
+    },
     heldClears: () => held.length,
     syncHeld: () => heldSync !== null,
     releaseSync() {
@@ -180,15 +191,20 @@ export async function startWorld(
       heldSync = null;
       release?.();
     },
+    releaseRemoves() {
+      for (const release of heldRemoves.splice(0)) release();
+    },
     async restart(between) {
       for (const fail of held.splice(0)) fail(new Error("The app quit before the clear ran."));
-      await world.core.close();
+      await world.core.closingFiles();
+      world.core.close();
       await settled();
       await between?.();
       world.core = await launch();
     },
     async close() {
-      await world.core.close();
+      await world.core.closingFiles();
+      world.core.close();
       await settled();
     },
   };
@@ -279,9 +295,11 @@ export async function startWorld(
           world.removed.push(args[0]);
           const delayMs = world.faults.removeDelayMs;
           return tracked(
-            (delayMs > 0
-              ? new Promise((resolve) => setTimeout(resolve, delayMs))
-              : Promise.resolve()
+            (world.faults.holdRemoves
+              ? new Promise<void>((resolve) => heldRemoves.push(resolve))
+              : delayMs > 0
+                ? new Promise((resolve) => setTimeout(resolve, delayMs))
+                : Promise.resolve()
             ).then(() => real.remove?.(...args)),
           );
         },
