@@ -6,6 +6,7 @@ import type { ClaimCheckAttributes, ClaimCheckScope, SearchScope } from "../../a
 import type { EvidenceScope } from "../../documents/evidence";
 import type { MindContent } from "../../mindContent";
 import { readsWithin, type Searched } from "./judgedOutside";
+import type { NoDocuments } from "./verify";
 
 export type ChosenScopeCovered = (chosen: SearchScope) => boolean;
 
@@ -76,6 +77,27 @@ export function chosenScopeAccess(
       });
     },
   };
+}
+
+/**
+ * A check mark's scope in the User's chosen Search scope: `searched` without the chosen Documents it
+ * couldn't search, deleted, walled, blank or not read yet, so no record names them as searched
+ * (#4292). `resolved`: what the chosen scope resolves to now; null for every Document.
+ */
+export function chosenMark(
+  folderId: string | null,
+  chosen: SearchScope,
+  resolved: readonly string[] | null,
+  searchable: Searched,
+): ClaimCheckScope {
+  const mark = { folderId, widened: false, chosen };
+  if (chosen.documentIds.length === 0) return mark;
+  const inScope = resolved === null ? null : new Set(resolved);
+  const named = chosen.documentIds.filter((id) => inScope === null || inScope.has(id));
+  const read = new Set(searchable(named));
+  const documentIds = chosen.documentIds.filter((id) => read.has(id));
+  if (documentIds.length === chosen.documentIds.length) return mark;
+  return { ...mark, searched: { ...chosen, documentIds } };
 }
 
 /** Plain line telling the AI that chosen Documents in a Note's Search scope weren't searched (#4292). */
@@ -156,6 +178,42 @@ export function admitReachDocuments<
     documentIds: new Set(admitted),
     check: { ...check, scope: { ...scope, documentIds: admitted } },
   };
+}
+
+type EmptyCheck = { scope: EvidenceScope; marked: ClaimCheckScope };
+
+/** A Note's chosen Search scope reaches past what the AI may read. */
+export type BeyondReach = { kind: "beyond-reach" };
+
+/** Why a Check is refused before it starts: nothing to search, or a scope past reach. */
+export type ScopeRefusal = NoDocuments | BeyondReach;
+
+/**
+ * Why a run with `reach` would search no Document of this check, as `admitReachDocuments` refuses
+ * it, told before any request is spent (#4292); null when it would search one, or refuse otherwise.
+ * A Note in no Folder is refused here for a chosen scope beyond reach too, since the run it would
+ * start could mark nothing.
+ */
+export function emptyInReach(
+  found: { empty: NoDocuments | null; check: EmptyCheck; folderId: string | null },
+  reach: ReadonlySet<string> | undefined,
+  searched: Searched,
+  allDocuments: boolean,
+  documents: { unsearchable(documentIds: readonly string[]): { reading: number } },
+): ScopeRefusal | null {
+  const { empty, check, folderId } = found;
+  if (empty || reach === undefined) return empty;
+  const admitted = admitReachDocuments(check, reach, searched, allDocuments);
+  if (admitted.ok) return null;
+  if (admitted.reason === "beyond-reach") {
+    // `reach` holds only searchable Documents, so a chosen one not read yet doesn't count here.
+    const past = searched(check.scope.documentIds).some((id) => !reach.has(id));
+    return folderId === null && check.marked.chosen && past ? { kind: "beyond-reach" } : null;
+  }
+  const wanted = check.scope.documentIds;
+  const inReach = [...reach].filter((id) => wanted === null || wanted.includes(id));
+  const none: NoDocuments = { kind: "no-documents", folderId };
+  return documents.unsearchable(inReach).reading > 0 ? { ...none, unsearchable: "reading" } : none;
 }
 
 /**

@@ -7,6 +7,7 @@ export const messages = {
   "meetings.foot.micEnded": "Your mic stopped",
   "meetings.foot.micMissing": "No mic found",
   "meetings.foot.micSilent": "Your mic isn’t heard",
+  "meetings.foot.micWaiting": "Waiting for your mic…",
   "meetings.foot.pause": "Pause recording",
   "meetings.foot.resume": "Resume",
   "meetings.foot.resumeTip": "Record more of this meeting",

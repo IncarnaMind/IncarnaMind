@@ -117,6 +117,7 @@ import { lookResult } from "./answerLook";
 import { inCheck } from "./checkedText";
 import { checkingMark } from "./checkingMark";
 import { asPassage, checkSession, NO_DATE } from "./checkSetup";
+import { chosenMark, emptyInReach } from "./chosenScopeReach";
 import {
   type CheckedCitation,
   type ClaimCheckDependencies,
@@ -133,7 +134,7 @@ import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./m
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import { recordOutsideCheckUse } from "./outsideMark";
-import { heldWhileRead, scannedPagesLanded } from "./pagesReading";
+import { heldWhileRead, SEARCHED_BEFORE_START, scannedPagesLanded } from "./pagesReading";
 import {
   judgeResolvedRecordCites,
   notJudgedError,
@@ -761,14 +762,16 @@ export function createChecks(given: ChecksOptions) {
     previous: ClaimCheckAttributes | null = null,
     sameText?: EarlierCheck,
     alreadyInNote = true,
-    searchedFrom = check.checkedAt,
+    outside?: { from?: string; reach?: ReadonlySet<string> },
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
     const before = previous?.text === check.text ? previous : check;
-    const behindAnotherWall = (citation: CitationAttributes | null | undefined) => {
-      const wall = citation?.documentId ? options.walledDocument(citation.documentId) : null;
+    const walledOff = (documentId: string) => {
+      const wall = options.walledDocument(documentId);
       return wall !== null && wall !== options.walledFolder(mindId);
     };
+    const behindAnotherWall = (citation: CitationAttributes | null | undefined) =>
+      !!citation?.documentId && walledOff(citation.documentId);
     if (
       result.verdict === "not-checked" &&
       result.reason === "kept-inside" &&
@@ -819,8 +822,13 @@ export function createChecks(given: ChecksOptions) {
         carried = sameText;
       }
     }
-    const reading = () => [...options.documents.stillReading(), ...landings.since(searchedFrom)];
-    result = heldWhileRead(result, options.documents, { blocks, check, mindId, reading }, scopeOf);
+    const searchedFrom = outside?.from ?? check.checkedAt;
+    // Pages the AI that judged it may not read wouldn't back it once read either (#4292).
+    const inReach = (id: string) => outside?.reach?.has(id) ?? true;
+    const reading = () =>
+      [...options.documents.stillReading(), ...landings.since(searchedFrom)].filter(inReach);
+    const sentence = { blocks, check, mindId, reading, readable: (id: string) => !walledOff(id) };
+    result = heldWhileRead(result, options.documents, sentence, scopeOf);
     // A mark not in the Note yet is the assistant's own write's, which says whose it is itself.
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
@@ -1156,11 +1164,11 @@ export function createChecks(given: ChecksOptions) {
     const folderId = oneFolderOf(wanted);
     const inChosen = chosen !== null && wanted !== null && (own === null || folderId !== own);
     // An own Folder that holds no Document searches everything, as "Search all Documents" does.
-    const marked: ClaimCheckScope = inChosen
-      ? { folderId: own, widened: false, chosen: wanted }
-      : { folderId: own, widened: walled ? false : allDocuments || own !== folderId };
     const leftOut = leftOutOf(mindId, checked);
     const resolved = options.scopeDocuments(wanted, mindId);
+    const marked: ClaimCheckScope = inChosen
+      ? chosenMark(own, wanted, resolved, searched)
+      : { folderId: own, widened: walled ? false : allDocuments || own !== folderId };
     const scope = options.evidence.scope(mindId, resolved, leftOut);
     const searchable = options.documents.searchableCount(scope.documentIds);
     // A Document not read yet has no Passages, so it counted as none (#3906).
@@ -1693,7 +1701,7 @@ export function createChecks(given: ChecksOptions) {
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
     titleOf,
-    withResult: (check, result, at, blocks, targetId, text, from) => {
+    withResult: (check, result, at, blocks, targetId, text, from, reach) => {
       const id = scopeMindOf(targetId);
       const next = enrichOutsideResult(
         check.text,
@@ -1702,7 +1710,8 @@ export function createChecks(given: ChecksOptions) {
         () => scopeOf(id, check.scope.widened).check.scope.documentIds,
         options.documents,
       );
-      return noteResult(check, next, at, blocks, id, text, undefined, null, undefined, false, from);
+      const ran = { from: from ?? SEARCHED_BEFORE_START, reach };
+      return noteResult(check, next, at, blocks, id, text, undefined, null, undefined, false, ran);
     },
     keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
@@ -2204,9 +2213,12 @@ export function createChecks(given: ChecksOptions) {
     /** Updates retained Document versions for any ClaimCheck marks currently in `mindId` (#3889). */
     retainEvidence,
 
-    /** Why the Note's Check would search no Document, a file's copies left out; null if it has one. */
-    emptyScope: (mindId: string, allDocuments: boolean): NoDocuments | null =>
-      scopeOf(mindId, allDocuments).empty,
+    /**
+     * Why the Note's Check would search no Document, a file's copies left out; null if it has one.
+     * `reach`: the Documents the AI that runs it may search, which a run admits (#4292).
+     */
+    emptyScope: (mindId: string, allDocuments: boolean, reach?: ReadonlySet<string>) =>
+      emptyInReach(scopeOf(mindId, allDocuments), reach, searched, allDocuments, options.documents),
 
     /** Built-in Note Checks running right now, for windows opening mid-check (#3937). */
     runningChecks(): RunningNoteCheck[] {

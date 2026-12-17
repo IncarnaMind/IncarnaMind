@@ -40,6 +40,7 @@ import {
   Columns2,
   Columns3,
   Copy,
+  CornerDownRight,
   Download,
   Ellipsis,
   Eraser,
@@ -60,7 +61,6 @@ import {
   Globe,
   GripHorizontal,
   GripVertical,
-  Hash,
   Highlighter,
   House,
   Image,
@@ -248,6 +248,7 @@ export const CommentLineIcon = line(MessageSquareText);
 export const ComputerLineIcon = line(Laptop);
 export const ConversationLineIcon = line(MessageSquare);
 export const CopyLineIcon = line(Copy);
+export const CornerDownRightLineIcon = line(CornerDownRight);
 /** Points right; turned a quarter to point down when its entry is open. */
 export const DisclosureIcon = line(ChevronRight);
 export const DockBottomLineIcon = line(PanelBottom);
@@ -349,7 +350,6 @@ export const EraseIcon = line(Eraser);
 export const EyeLineIcon = line(Eye);
 export const FilePlusIcon = line(FilePlus);
 export const FolderOpenIcon = line(FolderOpen);
-export const HashLineIcon = line(Hash);
 export const HeaderRowIcon = line(PanelTop);
 export const HighlightIcon = line(Highlighter);
 export const ListAddIcon = line(ListPlus);

@@ -1448,10 +1448,17 @@ describe("Cloud transcription with the User's own key", { timeout: 60_000 }, () 
     // protects=a healthy Qwen connection, whose heartbeats show it keeps up, stays live through a silence longer than the lag allows, and speech after it is in the saved Transcript when the connection then drops; fails_when=the silence reads as falling behind and closes the socket, or the drop leaves the speech out; no_claim=how often the real service sends heartbeats, which needs a real key.
     test("a silence longer than the lag allows stays live on Qwen, and speech after it survives a dropped connection", async () => {
       const dataDir = await createTempDataFolder();
-      const { core, record } = await transcribingCore(dataDir, {
+      const { core, record, capture, clock } = await transcribingCore(dataDir, {
         capture: { system: "silent" },
         engine: { cloud: { dropAfterMs: 40 * SECOND } },
       });
+      const silence = () => {
+        for (let half = 0; half < 2; half++) {
+          clock.advance(SECOND / 2);
+          capture.push("system", SECOND / 2);
+          capture.push("microphone", SECOND / 2, true);
+        }
+      };
       // The time between chunks, in which the service and the transcription process answer.
       const answered = async () => {
         for (let turn = 0; turn < 10; turn++) await new Promise((done) => setTimeout(done, 0));
@@ -1462,7 +1469,7 @@ describe("Cloud transcription with the User's own key", { timeout: 60_000 }, () 
       await until(core, meeting.id, (transcript) => transcript.cloud === "qwen");
 
       for (let second = 0; second < 36; second++) {
-        record(SECOND, ["system"]);
+        silence();
         await answered();
       }
       expect(await transcriptOf(core, meeting.id)).toMatchObject({

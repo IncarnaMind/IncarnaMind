@@ -1,6 +1,7 @@
 import { type AnalysisInput, noAnalysisOutput } from "../../shared/analysis";
 import { DOCUMENT_KINDS } from "../../shared/libraryFacts";
 import type { UnitText } from "../../shared/units";
+import { sheetRowsUnread } from "../../shared/unreadFiles";
 import type { AnalysisRuntime } from "../adapters";
 import { setAsideRowsOf } from "../answers/sheetRows";
 import type {
@@ -486,11 +487,15 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         ...file.sheetsNotRead.map((name) => ({ name })),
       ];
       const remainingUnread: UnreadParts | null =
-        file.hiddenSheets.length > 0 || file.rowsCut.length > 0 || file.sheetsNotRead.length > 0
+        file.hiddenSheets.length > 0 ||
+        file.rowsCut.length > 0 ||
+        file.sheetsNotRead.length > 0 ||
+        file.damagedSheets !== undefined
           ? {
               hiddenSheets: file.hiddenSheets,
               rowsCut: file.rowsCut,
               sheetsNotRead: file.sheetsNotRead,
+              ...(file.damagedSheets && { damagedSheets: file.damagedSheets }),
             }
           : null;
       return {
@@ -536,9 +541,12 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         parts && parts.hiddenSheets.length > 0
           ? `; hidden sheets: ${sheetListText(parts.hiddenSheets)}`
           : "";
+      const damagedSuffix = parts?.damagedSheets
+        ? `; sheets that couldn't be read whole, the file may be damaged: ${sheetListText(parts.damagedSheets)}`
+        : "";
       return {
         ok: false,
-        problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(visibleIndexed)}${unreadSuffix}${hiddenSuffix}`,
+        problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(visibleIndexed)}${unreadSuffix}${hiddenSuffix}${damagedSuffix}`,
       };
     }
 
@@ -556,7 +564,10 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
     const visibleSheets = indexedSheetList(units, sheets, parts);
     const remainingParts =
       parts &&
-      (parts.hiddenSheets.length > 0 || parts.sheetsNotRead.length > 0 || parts.rowsCut.length > 0)
+      (parts.hiddenSheets.length > 0 ||
+        parts.sheetsNotRead.length > 0 ||
+        parts.rowsCut.length > 0 ||
+        parts.damagedSheets !== undefined)
         ? parts
         : null;
     return {
@@ -721,9 +732,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
               read.workbook.sheets.length > 0
                 ? read.workbook.sheets.filter((each) => !each.empty).map((each) => each.name)
                 : [""];
-            const sheetRowsCut =
-              read.record.cut ||
-              (read.workbook.unread?.rowsCut.some((each) => each.sheet === sheetKey) ?? false);
+            const sheetRowsCut = read.record.cut || sheetRowsUnread(read.workbook.unread, sheetKey);
             const wholeSheet =
               usable &&
               !read.workbook.ranged &&

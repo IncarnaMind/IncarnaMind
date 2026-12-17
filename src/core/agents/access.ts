@@ -111,6 +111,7 @@ import { matchingTerms } from "../answers/citing";
 import { estimateTokens, tokenParts, tokensOfParts } from "../answers/context";
 import { saidBetween, withCueMarks } from "../answers/cueMarks";
 import { repeatedLength, withoutOverlap } from "../answers/documentText";
+import { sheetRowsGivenOut } from "../answers/wideRows";
 import {
   type AgentActivity,
   type AgentCitationShown,
@@ -298,7 +299,12 @@ import {
   sentenceSpansOf,
   sentenceTag,
 } from "./passageCites";
-import { createPassageWindowFormatter, excerpt, PASSAGE_CHARS } from "./passageWindowFormat";
+import {
+  createPassageWindowFormatter,
+  excerpt,
+  PASSAGE_CHARS,
+  type PassageReading,
+} from "./passageWindowFormat";
 import {
   type DocumentHits,
   documentHits,
@@ -1900,6 +1906,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
    * undefined for any other id. Never a Note: no Tool but a check's reads or writes it.
    */
   fileCheckTarget?(targetId: string): Mind | undefined;
+  /** Whether `targetId` is a file's check (`file:<id>`), not a Canvas's. */
+  checksAFile?(targetId: string): boolean;
   /** The pairing that handed over the file a file's check (`file:<id>`) is of; null for any other. */
   handedPairing?(targetId: string): string | null;
   /** The examples' Minds: never the User's, so no share of everything reaches one in no Folder. */
@@ -4103,16 +4111,28 @@ export function createAgentAccess(
   const passageReading = (
     passage: WindowedPassage,
     window = { start: 0, end: passage.text.length },
-  ) => {
-    if (passage.documentKind !== "transcript")
-      return {
-        location: label(
-          deps.citing.locate(passage),
-          passage.pageFrom,
-          passage.pageTo,
-          passage.documentId,
-        ),
-      };
+  ): PassageReading => {
+    if (passage.documentKind !== "transcript") {
+      const location = label(
+        deps.citing.locate(passage),
+        passage.pageFrom,
+        passage.pageTo,
+        passage.documentId,
+      );
+      const { pageFrom, pageTo } = passage;
+      const sheet = passage.documentKind === "xlsx" || passage.documentKind === "csv";
+      if (!sheet || pageFrom === null || pageTo === null) return { location };
+      // A sheet's rows set aside or out of view are marked, and its wide rows labelled, as an agent reads them (#3963).
+      const sheetRows = (shown: string, start: number, focus?: number) =>
+        sheetRowsGivenOut(
+          shown,
+          passage.text,
+          deps.pageTexts(passage.documentId, passage.contentHash, pageFrom, pageTo),
+          start,
+          focus,
+        );
+      return { location, sheetRows };
+    }
     if (passage.pageFrom === null || passage.pageTo === null) return { location: null };
     const units = deps.pageTexts(
       passage.documentId,
@@ -4266,6 +4286,7 @@ export function createAgentAccess(
         timedShown = formatCitedTimedText(timedShown, indexed);
       }
     }
+    if (reading.sheetRows) textShown = reading.sheetRows(textShown, window.start);
     return {
       passageId: passage.passageId,
       location: reading.location,
@@ -5643,9 +5664,12 @@ export function createAgentAccess(
             })),
           });
         }
-        const given = entries.map(({ passage, window }) =>
-          readEntry(pairing, passage, window, cited, measuring ? standIn : undefined),
-        );
+        // A wide sheet's Passage that held only its header repeated gives nothing (#3963).
+        const given = entries
+          .map(({ passage, window }) =>
+            readEntry(pairing, passage, window, cited, measuring ? standIn : undefined),
+          )
+          .filter((entry) => entry.text.trim() !== "" || entry.timedText !== undefined);
         return {
           documentId: each.documentId,
           document: each.document,
@@ -9247,6 +9271,19 @@ export function createAgentAccess(
     if (!reaches(pairing, file)) throw new NotReachedError(t("agents.problem.not-found"));
     return file;
   };
+  /**
+   * `checkTargetInScope`, and the Note or Canvas in no Folder the User pressed Check on, for that
+   * run's grant alone: its sentences go to this run, never to `read_mind` or a conversation
+   * (#4292, ADR-0013). A file stays out, as its check would send a Document never given.
+   */
+  const pressedTargetInScope = (pairing: AdmittedPairing, mindId: string): Mind => {
+    if (grant?.kind === "check" && !grant.reply && grant.mindId === mindId) {
+      const target =
+        deps.fileCheckTarget?.(mindId) ?? deps.minds().find((each) => each.id === mindId);
+      if (target?.folderId === null && !deps.checksAFile?.(mindId)) return target;
+    }
+    return checkTargetInScope(pairing, mindId);
+  };
   const noteToCheck = (pairing: AdmittedPairing, mindId: unknown): Mind => {
     if (grant?.kind === "check") {
       if (mindId !== grant.mindId) {
@@ -9256,7 +9293,7 @@ export function createAgentAccess(
         const scopeMind = mindInScope(pairing, grant.reply.scopeMindId);
         return { ...scopeMind, id: grant.mindId };
       }
-      return checkTargetInScope(pairing, grant.mindId);
+      return pressedTargetInScope(pairing, grant.mindId);
     }
     if (grant?.kind === "conversation" && mindId === grant.front.mindId) {
       return mindInScope(pairing, grant.front.mindId);
@@ -10236,13 +10273,13 @@ export function createAgentAccess(
     // read: a result resting on a Document the agent doesn't reach doesn't stand for it, so the
     // record is read again with what it reaches once it is read, and nothing told goes beyond.
     let granted = deps.admit(pairingId);
-    checkTargetInScope(granted, mindId);
+    pressedTargetInScope(granted, mindId);
     let inScope = checkReach(granted);
     let libVersion = libraryVersionOf(granted, mindId);
     let record = await deps.checkRecord(mindId, inScope, libVersion);
     for (let reads = 1; ; reads++) {
       granted = deps.admit(pairingId);
-      checkTargetInScope(granted, mindId);
+      pressedTargetInScope(granted, mindId);
       const now = checkReach(granted);
       const nowLib = libraryVersionOf(granted, mindId);
       if (
@@ -15124,6 +15161,7 @@ export function createAgentAccess(
             unconfirmed,
             unreported,
             unknown,
+            heldElsewhere = [],
             changed,
             unknownCites = [],
             changedCites = [],
@@ -15336,6 +15374,16 @@ export function createAgentAccess(
                       ? "agents.check.alreadyReported.one"
                       : "agents.check.alreadyReported",
                     { sentences: numberRuns([...landedBefore]) },
+                  ),
+                ]
+              : []),
+            ...(heldElsewhere.length > 0
+              ? [
+                  t(
+                    heldElsewhere.length === 1
+                      ? "agents.check.heldElsewhere.one"
+                      : "agents.check.heldElsewhere",
+                    { sentences: numberRuns(heldElsewhere) },
                   ),
                 ]
               : []),
