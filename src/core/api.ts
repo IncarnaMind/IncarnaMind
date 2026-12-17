@@ -885,7 +885,9 @@ export interface ProposalAttribute extends ProposalRef {
   /**
    * The Proposals of a top-level Block's change that was made from them, such as a chart drawn
    * again from its table's change (#3958). Accepting or rejecting it decides them too; rejecting
-   * one of them rejects it, and accepting the last of them that waits accepts it.
+   * one of them rejects it, and accepting the last of them that waits accepts it. Inside a Block,
+   * such as a stale Citation's removal following the rewrite of its sentence, they and it are one
+   * change, out of date together (#4392).
    */
   follows?: string[];
 }

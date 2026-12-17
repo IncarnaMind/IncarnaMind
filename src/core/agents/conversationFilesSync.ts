@@ -20,6 +20,7 @@ import {
   lookupConversationFile,
   planConversationFiles,
 } from "./conversationFilesPlan";
+import { savedFileOf } from "./conversationFilesSaved";
 
 export type {
   ConversationFileSourceDoc,
@@ -273,6 +274,9 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         allowRelative: options.allowRelative,
       });
     },
+
+    fileOf: (conversationId: string, documentId: string): string | null =>
+      savedFileOf(plans.get(conversationId), documentId),
 
     forgetPlan: dropState,
     saved: (conversationId: string): SavedConversationPlan | undefined => plans.get(conversationId),

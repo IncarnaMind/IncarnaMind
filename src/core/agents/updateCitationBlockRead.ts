@@ -19,6 +19,7 @@ export interface CitationInfo {
   id: string | null;
   documentId: string | null;
   contentHash: string | null;
+  node: Y.XmlElement;
 }
 
 export interface BlockRead {
@@ -127,6 +128,7 @@ export function readBlock(
         id: stringAttr(child, "id"),
         documentId: stringAttr(child, "documentId"),
         contentHash: stringAttr(child, "contentHash"),
+        node: child,
       });
     }
     inlines.push({ offset: prose.length, signature: inlineSignature(child) });
