@@ -612,12 +612,13 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
     documentId,
   );
   // All lists it once, as a Document; it takes a Tag as any Document does, from its viewer's
-  // header, in English and in Chinese.
+  // menu, in English and in Chinese.
   await openAll(window);
   await expect(documentInAll(window, documentName)).toHaveCount(1);
   await openDocumentFromAll(window, documentName);
   const tagIt = async (name: string) => {
-    await pointAndClick(window, apartHeader.getByTestId("document-tags-menu"));
+    await pointAndClick(window, apartHeader.getByTestId("document-file-menu"));
+    await pointAndClick(window, window.getByTestId("document.tags"));
     await expect(window.getByTestId("tag-picker-input")).toBeFocused();
     await window.keyboard.type(name);
     await window.keyboard.press("Enter");

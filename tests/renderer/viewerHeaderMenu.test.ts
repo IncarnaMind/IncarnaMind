@@ -3,13 +3,11 @@ import { describe, expect, test, vi } from "vitest";
 
 vi.mock("../../src/renderer/src/i18n", () => ({ useT: () => (key: string) => key }));
 
-import { narrowMenuTools } from "../../src/renderer/src/viewer/narrowToolsMenu";
+import { viewerMenuTools } from "../../src/renderer/src/viewer/narrowToolsMenu";
 
 describe("the Document viewer's menu", () => {
-  test.each([900, 1440])("offers Keep open and Select area at %i pixels", (width) => {
-    const content = narrowMenuTools({
-      width,
-      hasCheck: true,
+  test("offers Keep open and Select area", () => {
+    const content = viewerMenuTools({
       preview: true,
       keep: () => undefined,
       areaActive: false,

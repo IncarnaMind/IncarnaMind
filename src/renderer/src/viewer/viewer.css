@@ -68,47 +68,23 @@
   .viewer-kind {
     @apply size-4 shrink-0 text-ink-meta;
   }
-  /*
-   * The name and its Tags take what the other controls leave. The name gives
-   * way first, down to 3.75rem, which with the 14px controls keeps the Tags in
-   * the bar at 630px in both languages; then the Tags fold into "+N" (see
-   * `useFittingChips`). The room keeps 6rem: that, its 4px margin, the gap and
-   * the 28px Tags button.
-   */
   .viewer-title-slot {
     @apply flex min-w-0 shrink items-center gap-1 overflow-hidden;
   }
   .viewer-name-area {
-    @apply flex min-w-7 flex-1 basis-0 items-center gap-1 overflow-hidden;
+    @apply flex min-w-0 flex-1 basis-0 items-center gap-1 overflow-hidden;
   }
   .viewer-title {
     @apply ml-0.5 min-w-16 shrink truncate text-ui text-ink;
   }
-  /* Keep open, on a preview: a small secondary button, as on the design. */
-  .viewer-keep {
-    @apply mx-1 flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-sheet px-2 text-small whitespace-nowrap text-ink-secondary shadow-[inset_0_0_0_1px_var(--color-rule-strong)];
-
-    &:hover {
-      @apply bg-frame text-ink;
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 0;
-    }
-  }
-  @container viewer (width < 760px) {
-    .viewer-keep > span {
-      @apply sr-only;
-    }
-  }
-  @container viewer (width < 790px) {
-    .viewer-header--check .viewer-keep > span {
-      @apply sr-only;
-    }
-  }
-  /* The Document's Tags after its name: chips while there is room, then "+N", then only their button. */
   .viewer-tags {
     @apply shrink-0;
+  }
+  .viewer-header:not(.viewer-header--old-version) .version-chip {
+    @apply hidden;
+  }
+  .viewer-area-select[aria-pressed="false"] {
+    @apply hidden;
   }
   .viewer-icon-button {
     @apply flex size-7 shrink-0 items-center justify-center rounded-md text-ink-secondary;
@@ -174,20 +150,12 @@
   .viewer-zoom-level {
     @apply min-w-9 shrink-0 text-center whitespace-nowrap tabular-nums;
   }
-  /*
-   * One toolbar for every viewer, giving way by the viewer's own width in the design's order:
-   * the zoom percentage, Tags, Keep's label, the page count, the dividers. The name truncates
-   * and never goes; the arrows, zoom, Select area, Open externally and ⋯ always stay.
-   */
   @container viewer (width < 760px) {
     .viewer-header {
       @apply gap-px;
     }
     .viewer-divider {
       @apply mx-0.5;
-    }
-    .viewer-keep {
-      @apply mx-0.5 px-1.5;
     }
     .viewer-zoom-level {
       @apply sr-only;
@@ -201,23 +169,9 @@
     .viewer-header--check .viewer-divider {
       @apply mx-0.5;
     }
-    .viewer-header--check .viewer-keep {
-      @apply mx-0.5 px-1.5;
-    }
     .viewer-header--check .viewer-zoom-level {
       @apply sr-only;
       min-width: 0;
-    }
-  }
-  /* Fifth, after the page count and before the dividers: then it is in the ⋯ menu too. */
-  @container viewer (width < 590px) {
-    .viewer-annotations-toggle {
-      @apply hidden;
-    }
-  }
-  @container viewer (width < 680px) {
-    .viewer-header--check .viewer-annotations-toggle {
-      @apply hidden;
     }
   }
   @container viewer (width < 600px) {
@@ -234,29 +188,10 @@
     .viewer-divider {
       @apply hidden;
     }
-    .viewer-header .version-chip {
-      @apply hidden;
-    }
   }
   @container viewer (width < 750px) {
     .viewer-header--check .viewer-divider {
       @apply hidden;
-    }
-  }
-  @container viewer (width < 660px) {
-    .viewer-header--check .version-chip {
-      @apply hidden;
-    }
-  }
-  /* Once the Tags leave the bar (below 630px, or 800px with Check), the Tags slot needs no minimum width. */
-  @container viewer (width < 630px) {
-    .viewer-name-area {
-      @apply min-w-0;
-    }
-  }
-  @container viewer (width < 800px) {
-    .viewer-header--check .viewer-name-area {
-      @apply min-w-0;
     }
   }
   /*
@@ -274,13 +209,11 @@
     }
   }
   @container viewer (width < 460px) {
-    .viewer-header .viewer-area-select,
     .viewer-header .viewer-secondary-tool {
       @apply hidden;
     }
   }
   @container viewer (width < 500px) {
-    .viewer-header--check-pill .viewer-area-select,
     .viewer-header--check-pill .viewer-secondary-tool,
     .viewer-header--check-pill .viewer-title-slot:not(:has(input)) {
       @apply hidden;
@@ -299,18 +232,6 @@
   }
   @container viewer (width < 410px) {
     .viewer-header--check-pill .viewer-zoom-tool {
-      @apply hidden;
-    }
-  }
-  @container viewer (width < 300px) {
-    .viewer-header .viewer-open-externally,
-    .viewer-header .viewer-keep {
-      @apply hidden;
-    }
-  }
-  @container viewer (width < 355px) {
-    .viewer-header--check-pill .viewer-open-externally,
-    .viewer-header--check-pill .viewer-keep {
       @apply hidden;
     }
   }
@@ -1225,34 +1146,16 @@
   text-underline-offset: 2px;
 }
 
-/*
- * Tags leave the bar at their step in the give-way order; they stay in the Document's ⋯ menu.
- * The row folds to nothing rather than `display: none`, so the picker it holds can still open
- * from that menu: the row keeps its popover, and hides only the chips and its button.
- * The row's `display` comes from a utility class, so this rule is in the utilities layer too.
- */
+/* The picker stays mounted so the Document's menu can open it. */
 @layer utilities {
-  @container viewer (width < 630px) {
-    .viewer-header .viewer-tags {
-      width: 0;
-      min-width: 0;
-      gap: 0;
-      overflow: visible;
-    }
-    .viewer-header .viewer-tags > :not([popover]) {
-      @apply hidden;
-    }
+  .viewer-header .viewer-tags {
+    width: 0;
+    min-width: 0;
+    gap: 0;
+    overflow: visible;
   }
-  @container viewer (width < 800px) {
-    .viewer-header--check .viewer-tags {
-      width: 0;
-      min-width: 0;
-      gap: 0;
-      overflow: visible;
-    }
-    .viewer-header--check .viewer-tags > :not([popover]) {
-      @apply hidden;
-    }
+  .viewer-header .viewer-tags > :not([popover]) {
+    @apply hidden;
   }
 }
 

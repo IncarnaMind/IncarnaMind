@@ -583,7 +583,8 @@ test("A3 a working session: a Linked folder, own-AI replies with Citations, the 
       const focusedHeader = window
         .locator('[data-testid="tab-group"][data-focused] [data-testid="viewer-header"]')
         .first();
-      await click(window, focusedHeader.getByTestId("document-tags-menu"));
+      await click(window, focusedHeader.getByTestId("document-file-menu"));
+      await click(window, window.getByTestId("document.tags"));
       await window.waitForTimeout(250);
       await shot(window, "A34-document-tags-popover");
       await scan(window, "A34-document-tags-popover");

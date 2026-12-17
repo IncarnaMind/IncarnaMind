@@ -791,7 +791,12 @@ test("the open viewer follows its file on disk: the new version once indexed, an
   await rm(notes);
   await expectDocumentFileStatus(window, "Notes", "missing", { timeout: 15_000 });
   await expect(text).toContainText("The second draft, rewritten.");
-  await expect(viewer.getByTestId("viewer-open-externally")).toHaveCount(0);
+  await pointAndClick(window, viewer.getByTestId("document-file-menu"));
+  await expect(window.getByTestId("document.openExternally")).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await window.keyboard.press("Escape");
   // Opened again, it can't be shown: its file is missing, the Document isn't deleted...
   await window.getByTestId("document-tab").locator("..").getByTestId("tab-close").click();
   await openDocumentFromAll(window, "Notes");
@@ -804,7 +809,9 @@ test("the open viewer follows its file on disk: the new version once indexed, an
   await expectDocumentFileStatus(window, "Notes", "available", { timeout: 15_000 });
   await expect(text).toContainText("The second draft, rewritten.");
   await expect(window.getByTestId("viewer-removed")).toHaveCount(0);
-  await expect(viewer.getByTestId("viewer-open-externally")).toHaveCount(1);
+  await pointAndClick(window, viewer.getByTestId("document-file-menu"));
+  await expect(window.getByTestId("document.openExternally")).toBeEnabled();
+  await window.keyboard.press("Escape");
   await screenshot(viewer, "viewer-file-back");
 
   // A PDF opened at a Citation's page keeps that page and its quote through a new version.
@@ -864,7 +871,7 @@ test("the open viewer follows its file on disk: the new version once indexed, an
   await app.close();
 });
 
-test("a Document's tab has one 36px toolbar under its group's strip, holding every control in order", async () => {
+test("a Document's tab keeps its main controls in order and the others in More", async () => {
   const guide = join(sources, "Guide.pdf");
   await writeFile(guide, GUIDE);
   const { app, window } = await launchApp(dataDir, { assistantPanel: true });
@@ -887,17 +894,17 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
   expect(headerBox.height).toBe(36);
   expect(headerBox.y).toBe(strip.y + strip.height);
 
-  // In order: the outline toggle, the name, its Tags, page navigation, zoom, Find, Select area,
-  // Keep open (it is a preview), its own app, and its ⋯ menu.
+  // In order: outline, name, page navigation, zoom, Find, Check and More.
   const controls = header.locator("button, input, [data-testid='viewer-title']");
   expect(
     await controls.evaluateAll((elements) =>
-      elements.map((each) => each.getAttribute("data-testid")),
+      elements
+        .filter((each) => each.getBoundingClientRect().width > 0)
+        .map((each) => each.getAttribute("data-testid")),
     ),
   ).toEqual([
     "pdf-outline-button",
     "viewer-title",
-    "document-tags-menu",
     "pdf-previous-page",
     "pdf-page-number",
     "pdf-next-page",
@@ -905,12 +912,7 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
     "pdf-zoom-in",
     "pdf-fit-width",
     "pdf-find",
-    "viewer-area-select",
-    "viewer-keep",
-    "viewer-open-externally",
     "note-check",
-    "version-chip",
-    "viewer-annotations-toggle",
     "document-file-menu",
   ]);
   await expect(window.getByTestId("viewer-title")).toHaveText("Guide");
@@ -928,21 +930,15 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
   await header.getByTestId("pdf-outline-button").focus();
   const reached: (string | null)[] = [];
   const versionShown = await header.getByTestId("version-chip").isVisible();
-  const annotationsShown = await header.getByTestId("viewer-annotations-toggle").isVisible();
   const expectedReached = [
-    "document-tags-menu",
     "pdf-page-number",
     "pdf-next-page",
     "pdf-zoom-out",
     "pdf-zoom-in",
     "pdf-fit-width",
     "pdf-find",
-    "viewer-area-select",
-    "viewer-keep",
-    "viewer-open-externally",
     "note-check",
     ...(versionShown ? ["version-chip"] : []),
-    ...(annotationsShown ? ["viewer-annotations-toggle"] : []),
   ];
   for (let step = 0; step < expectedReached.length; step++) {
     await window.keyboard.press("Tab");
@@ -954,7 +950,8 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
 
   // "Open in default app" opens a copy named after the Document, as its menu in All does.
   await interceptOpenPath(app);
-  await header.getByTestId("viewer-open-externally").click();
+  await pointAndClick(window, header.getByTestId("document-file-menu"));
+  await pointAndClick(window, window.getByTestId("document.openExternally"));
   await expect.poll(() => pathsOpened(app)).toHaveLength(1);
   const [opened] = await pathsOpened(app);
   expect(basename(opened ?? "")).toBe("Guide.pdf");
@@ -964,7 +961,7 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
   if (opened) await rm(dirname(opened), { recursive: true, force: true });
 });
 
-test("the toolbar gives way in the design's order, and a folded Tags action stays in ⋯, in English and Chinese", async () => {
+test("the toolbar keeps Tags in More as it narrows, in English and Chinese", async () => {
   const guide = join(sources, "Guide.pdf");
   await writeFile(guide, GUIDE);
   const { app, window } = await launchApp(dataDir, { assistantPanel: true });
@@ -986,8 +983,6 @@ test("the toolbar gives way in the design's order, and a folded Tags action stay
   const header = viewer.getByTestId("viewer-header");
   const tagsButton = header.getByTestId("document-tags-menu");
   const zoom = header.getByTestId("pdf-zoom-level");
-  const keep = header.getByTestId("viewer-keep");
-  const keepLabel = keep.locator("span");
   const count = header.getByTestId("pdf-page-count");
   const divider = header.locator(".viewer-divider");
   const menu = header.getByTestId("document-file-menu");
@@ -1000,8 +995,6 @@ test("the toolbar gives way in the design's order, and a folded Tags action stay
       header.getByTestId("pdf-next-page"),
       header.getByTestId("pdf-zoom-out"),
       header.getByTestId("pdf-zoom-in"),
-      header.getByTestId("viewer-area-select"),
-      header.getByTestId("viewer-open-externally"),
       menu,
     ]) {
       await expect(control, `at ${where}px`).toBeVisible();
@@ -1018,33 +1011,29 @@ test("the toolbar gives way in the design's order, and a folded Tags action stay
       (core, chosen) => core.updateSettings({ user: { language: chosen } }),
       language,
     );
-    // First to last: the zoom percentage, Tags, Keep's label, the page count, the dividers.
+    // The zoom percentage, page count and dividers give way as the viewer narrows.
     await setViewerWidth(window, 880);
     expect(await folded(zoom)).toBe(false);
-    await expect(tagsButton).toBeVisible();
-    expect(await folded(keepLabel)).toBe(false);
+    await expect(tagsButton).toBeHidden();
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
     await kept(880);
 
     await setViewerWidth(window, 860);
     expect(await folded(zoom)).toBe(true);
-    await expect(tagsButton).toBeVisible();
-    expect(await folded(keepLabel)).toBe(false);
+    await expect(tagsButton).toBeHidden();
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
     await kept(860);
 
     await setViewerWidth(window, 805);
-    await expect(tagsButton).toBeVisible();
-    expect(await folded(keepLabel)).toBe(false);
+    await expect(tagsButton).toBeHidden();
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
     await kept(805);
 
     await setViewerWidth(window, 795);
     await expect(tagsButton).toBeHidden();
-    expect(await folded(keepLabel)).toBe(false);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
     await kept(795);
@@ -1071,7 +1060,6 @@ test("the toolbar gives way in the design's order, and a folded Tags action stay
     await expect(picker).toBeHidden();
 
     await setViewerWidth(window, 780);
-    expect(await folded(keepLabel)).toBe(true);
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
     await kept(780);
@@ -1122,7 +1110,7 @@ async function expectToolbarClear(header: Locator, where: string): Promise<void>
     .toBeLessThanOrEqual(0);
 }
 
-test("with a 120-character name and three Tags, a Document tab's toolbar gives the name way first, folds Tags into +N, and overlaps nothing from 900 to 1920px, in English and Chinese", async () => {
+test("a long Document name and three Tags do not overlap the toolbar, in English and Chinese", async () => {
   const name = LONG_NAME;
   expect(name).toHaveLength(120);
   const survey = join(sources, `${name}.md`);
@@ -1149,8 +1137,6 @@ test("with a 120-character name and three Tags, a Document tab's toolbar gives t
   const header = viewer.getByTestId("viewer-header");
   const title = header.getByTestId("viewer-title");
   const row = header.getByTestId("document-tags");
-  const chips = row.getByTestId("tag-chip");
-  const more = row.getByTestId("tag-chip-more");
 
   const expectNoOverlap = (where: string) => expectToolbarClear(header, where);
 
@@ -1172,39 +1158,22 @@ test("with a 120-character name and three Tags, a Document tab's toolbar gives t
       ).toBe(true);
       await expectNoOverlap(where);
 
-      // The chips, "+N" and the Tags button sit 4px apart.
-      const row4 = await row.evaluate((element) => {
-        const boxes = [...element.children]
-          .map((child) => child.getBoundingClientRect())
-          .filter((box) => box.width > 0 && box.height > 0);
-        return boxes.slice(1).map((box, index) => box.left - (boxes[index]?.right ?? 0));
-      });
-      for (const gap of row4) expect(gap, where).toBeCloseTo(4, 0);
+      await expect(row.getByTestId("document-tags-menu"), where).toBeHidden();
     }
   }
 
-  // As the viewer narrows, the last chips fold into "+N" first, and "+N" says how many and which.
+  // Every Tag remains in the picker at each viewer width.
   await setWindowSize(app, window, 1868, 800);
   await setViewerWidth(window, 1050);
-  await expect(chips).toHaveCount(2);
-  let before = 2;
   for (const width of [1050, 930, 850, 810]) {
     await setViewerWidth(window, width);
     await expectNoOverlap(`viewer ${width}px`);
-    const drawn = await chips.evaluateAll((elements) =>
-      elements
-        .filter((each) => each.getBoundingClientRect().width > 0)
-        .map((each) => each.textContent?.trim()),
-    );
-    expect(drawn.length, `viewer ${width}px`).toBeLessThanOrEqual(before);
-    before = drawn.length;
-    await expect(more).toHaveText(`+${tagNames.length - drawn.length}`);
-    const folded = await more.getAttribute("aria-label");
-    for (const hidden of tagNames.filter((each) => !drawn.includes(each))) {
-      expect(folded).toContain(hidden);
-    }
+    await pointAndClick(window, header.getByTestId("document-file-menu"));
+    await pointAndClick(window, window.getByTestId("document.tags"));
+    const picker = header.getByTestId("document-tags-popover");
+    await expect(picker.getByTestId("tag-token")).toHaveCount(tagNames.length);
+    await window.keyboard.press("Escape");
   }
-  expect(before, "the chips fold as the viewer narrows").toBeLessThan(2);
   await app.close();
 });
 
@@ -1446,7 +1415,7 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     const topIdsAt499 = await actions
       .locator('[role="menuitem"]')
       .evaluateAll((els) => els.slice(0, 2).map((el) => el.getAttribute("data-testid")));
-    expect(topIdsAt499).toEqual(["viewer-menu-area-select", "pdf-menu-find"]);
+    expect(topIdsAt499).toEqual(["viewer-menu-keep", "viewer-menu-area-select"]);
     await pointAndClick(window, actions.getByTestId("pdf-menu-find"));
     await expect(viewer.getByTestId("pdf-find-bar")).toBeVisible();
     await window.keyboard.press("Escape");
@@ -1483,6 +1452,14 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
 
     await setExactViewerWidth(306);
     await assertHeaderClear(header, `${language} at 306px minimum pane`);
+    await pointAndClick(window, header.getByTestId("document-file-menu"));
+    await pointAndClick(window, actions.getByTestId("viewer-menu-area-select"));
+    const activeArea = header.getByTestId("viewer-area-select");
+    await expect(activeArea).toBeVisible();
+    await expect(activeArea).toHaveAttribute("aria-pressed", "true");
+    await assertHeaderClear(header, `${language} at 306px while selecting`);
+    await pointAndClick(window, activeArea);
+    await expect(activeArea).toBeHidden();
   }
 
   // Also cover uncheckable files (an image and a transcript): their disabled Check pill still

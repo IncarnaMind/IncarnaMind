@@ -1,7 +1,7 @@
 import { writeClipboardText } from "../clipboard";
-import { files } from "../core";
 import { useAppStore } from "../store";
 import { useWebPages } from "../webPages";
+import { openDocument } from "./openDocument";
 import type { Command, CommandContext } from "./registry";
 import { documentsOf, everyDocument } from "./targets";
 
@@ -39,9 +39,12 @@ export const webPageCommands: readonly Command[] = [
     appliesTo: ["document"],
     when: onWebPages,
     reversible: true,
-    run: (ctx) => {
-      for (const each of webPagesOf(ctx)) files.openDocumentExternally(each.id).catch(reportError);
-    },
+    run: (ctx) =>
+      openDocument(
+        ctx,
+        "document.openLivePage",
+        webPagesOf(ctx).map((each) => each.id),
+      ),
   },
   {
     id: "document.copyAddress",

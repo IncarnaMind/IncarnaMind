@@ -79,7 +79,9 @@ test("Document viewer controls in each format", async () => {
     cite.setAttribute("pageFrom", "1");
     cite.setAttribute("pageTo", "1");
     cite.setAttribute("quote", "The first guide for the harbour.");
-    para.insert(0, [cite]);
+    const text = new Y.XmlText();
+    text.insert(0, "Harbour guide: ");
+    para.insert(0, [text, cite]);
     note.getXmlFragment("blocks").insert(0, [para]);
     await window.evaluate(
       async (update) => {
@@ -110,7 +112,22 @@ test("Document viewer controls in each format", async () => {
       ["Briefing", "transcript"],
     ] as const) {
       await openDocumentBeside(window, name);
-      await expect(window.getByTestId("viewer-header").last()).toBeVisible();
+      const viewer = window.getByTestId("viewer").last();
+      await expect(viewer.getByTestId("viewer-header")).toBeVisible();
+      if (kind === "pdf") {
+        await expect(viewer.locator('[data-page-number="1"]')).toHaveAttribute(
+          "data-drawn",
+          "true",
+        );
+      } else if (kind === "word") {
+        await expect(viewer.getByTestId("viewer-docx")).toHaveAttribute("data-rendered", "yes");
+      } else if (kind === "spreadsheet") {
+        await expect(viewer.getByTestId("viewer-sheet")).toBeVisible();
+      } else if (kind === "web") {
+        await expect(viewer.getByTestId("viewer-web-title")).toBeVisible();
+      } else {
+        await expect(viewer.getByTestId("transcript-find-button")).toBeVisible();
+      }
       for (const language of ["en", "zh-CN"] as const) {
         await setLanguage(window, language);
         for (const width of [900, 1440]) {
@@ -130,10 +147,13 @@ test("Document viewer controls in each format", async () => {
       await pointAndClick(window, header.getByTestId("document-file-menu"));
       await pointAndClick(window, window.getByTestId("viewer-menu-area-select"));
     }
+    await expect(area).toBeVisible();
+    await expect(area).toHaveAttribute("aria-pressed", "true");
     for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
       for (const width of [900, 1440]) {
         await setWindowSize(app, window, width, 800);
+        await expect(area).toBeVisible();
         await capture(window, `pdf-selecting-${language}-${width}`);
       }
     }
@@ -149,13 +169,17 @@ test("Document viewer controls in each format", async () => {
       window.getByTestId("version-row").last().locator("button.version-row"),
     );
     await expect(window.getByTestId("version-top-bar")).toBeVisible();
+    await expect(header.getByTestId("version-chip")).toBeVisible();
     for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
       for (const width of [900, 1440]) {
         await setWindowSize(app, window, width, 800);
+        await expect(header.getByTestId("version-chip")).toBeVisible();
         await capture(window, `pdf-old-${language}-${width}`);
       }
     }
+    await pointAndClick(window, window.getByTestId("version-bar-back"));
+    await expect(window.getByTestId("version-top-bar")).toHaveCount(0);
   } finally {
     await app.close();
     server.closeAllConnections();

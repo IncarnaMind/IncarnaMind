@@ -20,6 +20,7 @@ import {
   motionSettled,
   newMind,
   openDocumentAt,
+  openViewerVersions,
   pointAndClick,
   removeDataFolder,
   runFromPalette,
@@ -222,7 +223,7 @@ for (const language of ["en", "zh-CN"] as const) {
         .poll(async () => Buffer.compare(await readFile(deckPath), SAMPLE_DECK))
         .not.toBe(0);
 
-      await pointAndClick(window, viewer.getByTestId("version-chip"));
+      await openViewerVersions(window, viewer);
       await expect(popover).toBeVisible();
       await expect(popover).toContainText(t("versions.actor.original"));
       await shot(window, `deck-list-${language}-light`);
@@ -291,7 +292,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await openDocumentAt(window, { documentId: pdfDoc.id });
       const pdfViewer = window.getByTestId("viewer").last();
-      await pointAndClick(window, pdfViewer.getByTestId("version-chip"));
+      await openViewerVersions(window, pdfViewer);
       await expect(popover).toBeVisible();
       await expect(popover.getByTestId("version-readonly-footer")).toHaveText(
         t("versions.readOnly.footer"),
@@ -377,7 +378,7 @@ test("handed PDF old version renders its own bytes and Put back restores them as
       { timeout: 15_000 },
     );
 
-    await pointAndClick(window, pdfViewer.getByTestId("version-chip"));
+    await openViewerVersions(window, pdfViewer);
     const popover = window.getByTestId("version-list-popover");
     await expect(popover).toBeVisible();
     await pointAndClick(
