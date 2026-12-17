@@ -794,7 +794,7 @@ for (const [language, width] of [
   });
 }
 
-test("a chart exports to Word as a picture the app draws, with its caption and its sources as footnotes", async () => {
+test("a chart exports to Word as a picture the app draws, with its caption naming its sources", async () => {
   const { app, window } = await openApp("en", 1600);
   await useLocalChatModel(window);
   const { editor, table } = await askForFigures(window, "en");
@@ -824,9 +824,8 @@ test("a chart exports to Word as a picture the app draws, with its caption and i
   const captions = paragraphsOf(document).filter((paragraph) => paragraph.style === "Caption");
   expect(captions.map((paragraph) => paragraph.text)).toEqual([
     "Chart",
-    // The chart's source is Acme, p. 1, which a cell of the table above cited first: the caption
-    // shows that footnote's number as a cross-reference (#1552).
-    expect.stringMatching(/^Source: \d+ 1 value has no Citation\.$/),
+    // A Chart's sources are named in its caption and take no footnote number (#2412).
+    "Source: Acme, p. 1. 1 value has no Citation.",
   ]);
   expect(Object.values(footnotesOf(part(files, "word/footnotes.xml")))).toContain("Acme, p. 1");
   await app.close();

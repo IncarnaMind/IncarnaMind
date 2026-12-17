@@ -155,8 +155,8 @@ const NOTES_MARK = "[speaker notes]";
 const commentMark = (author: string | null) =>
   author ? `[comment by ${author.replace(/[\]\n]+/g, " ")}]` : "[comment]";
 
-/** How a Document's text is matched: whether it lost its f-ligatures (see `lostLigatures`). */
-export type Matching = Pick<MatchOptions, "lostLigatures">;
+/** How a Document's text is matched: whether it lost its f-ligatures; `near`: where to look first. */
+export type Matching = Pick<MatchOptions, "lostLigatures"> & { near?: TextRange };
 
 /** How quotes are matched in a Document's text, from all of it (its Units, as stored). */
 export const matchingOf = (units: readonly PageText[]): Matching => ({
@@ -614,6 +614,7 @@ export function checkCitation(input: {
   /** The record named a Location the Passage doesn't have. */
   unresolved?: boolean;
   lostLigatures?: boolean;
+  near?: TextRange;
 }): CheckResult {
   if (input.documentDeleted) return { check: "cant-check", checkReason: "document-removed" };
   const problem = pageRangeProblem(input.range, input.passage, input.unresolved);
@@ -625,9 +626,8 @@ export function checkCitation(input: {
   if (input.pages.every((page) => page.text.trim() === "")) {
     return { check: "cant-check", checkReason: "no-text" };
   }
-  const found = quoteInUnits(input.pages, input.quote, {
-    lostLigatures: input.lostLigatures ?? false,
-  });
+  const { lostLigatures = false, near } = input;
+  const found = quoteInUnits(input.pages, input.quote, { lostLigatures, near });
   if (!found) return { check: "not-found", checkReason: "quote-not-on-pages" };
   const unsure = unsureWordsCovered(input.pages, found);
   return unsure.length > 0 ? { check: "cant-check", checkReason: "unsure-word", unsure } : FOUND;
