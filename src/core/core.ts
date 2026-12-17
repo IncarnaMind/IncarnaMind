@@ -8568,6 +8568,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   clearMindsFiles = convFilesLifecycle.clearMinds;
   clearFilesOnLocalMode = convFilesLifecycle.onLocalMode;
+  convFilesLifecycle.resumeLocalMode(embedding.localOnly());
   ownAiConversations
     .dropPurged()
     .catch((error: unknown) => console.error("A Note's conversation couldn't be deleted:", error));
@@ -11221,6 +11222,7 @@ export function createCore(adapters: CoreAdapters): Core {
       ownAiChecks.stopReply(turnId);
     },
     askInNote: (input) => acpNarrowChecks?.ask(input) ?? ownAiConversations.ask(input),
+    typedInNote: (input) => ownAiConversations.typed(input),
     stopInNote: async (conversationId) => {
       if (typeof conversationId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });

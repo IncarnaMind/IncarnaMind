@@ -30,6 +30,10 @@ export interface ConversationFilesCleaner {
   clearMany(conversationIds: readonly string[], inUse?: ReadonlySet<string>): Promise<void>;
   clearAll(): Promise<void>;
   markPendingClear?(conversationId: string): Promise<void>;
+  /** Every conversation with files laid out or a layout asked for, rows or not, and whose it is. */
+  owned?(): readonly { id: string; mindId: string; pairingId: string }[];
+  /** Conversations with a layout queued or running. */
+  inFlightIds?(): ReadonlySet<string>;
   onClearFailed?(pairingId: string, folderPaths?: readonly string[]): void;
   onClearLeftBehind?(folderPaths: readonly string[]): void;
 }
@@ -44,6 +48,16 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     stillAllowed?: () => boolean,
     allDocuments?: boolean,
   ): Promise<{ libraryDir: string; documentCount?: number } | null>;
+  /**
+   * Lays out ahead of a Send the User is typing; `prepare` then waits for it (#4392). Once
+   * `allowed` says no, what it wrote is removed.
+   */
+  warm?(
+    conversationId: string,
+    pairingId: string,
+    mindId: string,
+    allowed?: () => boolean,
+  ): Promise<unknown>;
   libraryDir(conversationId: string): string | null;
   lookup(
     conversationId: string,
