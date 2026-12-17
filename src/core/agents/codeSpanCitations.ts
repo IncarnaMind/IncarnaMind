@@ -6,7 +6,8 @@
  * replies, streamed drafts, and streaming tail trimming.
  */
 
-import { FENCE_LINE, markdownBlockRanges, type TextRange } from "../answers/markdown";
+import { markdownBlockRanges, type TextRange } from "../answers/markdown";
+import { startsBlock } from "../answers/markdownLines";
 import { isIncompleteEscapedTagPrefix } from "./escapedTagPrefix";
 import type { SentenceRef } from "./inlineCitations";
 
@@ -20,9 +21,26 @@ const restOfLine = (source: string, from: number): string => {
   return raw.endsWith("\r") ? raw.slice(0, -1) : raw;
 };
 
+/** Only list markers, quote markers and spaces: where a line's own text starts. */
+const CONTAINER_ONLY = /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*$/;
+
+/**
+ * Where a removed tag started a line's text, skips the spaces after it and escapes a marker there,
+ * so the rest of the line stays text rather than becoming code, a list item, a quote or a heading
+ * (#4392).
+ */
+function keepLineAsText(source: string, from: number): { escape: string; next: number } {
+  let next = from;
+  while (next < source.length && (source[next] === " " || source[next] === "\t")) next++;
+  const line = restOfLine(source, next);
+  if (!startsBlock(line)) return { escape: "", next };
+  const number = /^\d{1,9}(?=[.)])/.exec(line)?.[0];
+  return number ? { escape: `${number}\\`, next: next + number.length } : { escape: "\\", next };
+}
+
 /**
  * Removes spacing left behind when a matched tag is stripped, keeping two-space hard line breaks
- * and escaping a following fence opener so stripping a leading tag cannot start a code block.
+ * and escaping a following block marker so stripping a leading tag cannot start a new block.
  */
 export function stripRemovedTag(
   out: string,
@@ -34,18 +52,14 @@ export function stripRemovedTag(
     after >= source.length ||
     source[after] === "\n" ||
     (source[after] === "\r" && source[after + 1] === "\n");
+  const lineStartIdx = out.lastIndexOf("\n") + 1;
+  const beforeLine = out.slice(lineStartIdx);
+  if (!atLineEnd && CONTAINER_ONLY.test(beforeLine) && (preserveSpacing || /\S/.test(beforeLine))) {
+    const kept = keepLineAsText(source, after);
+    return { out: `${out}${kept.escape}`, next: kept.next };
+  }
   if (preserveSpacing) {
-    const lineStartIdx = out.lastIndexOf("\n") + 1;
-    const beforeLine = out.slice(lineStartIdx);
     const nextChar = source[after];
-    if (/^[ \t]*$/.test(beforeLine)) {
-      const next = nextChar === " " ? after + 1 : after;
-      const escaped =
-        beforeLine.length <= 3 && FENCE_LINE.test(`${beforeLine}${restOfLine(source, next)}`)
-          ? `${out}\\`
-          : out;
-      return { out: escaped, next };
-    }
     const keepHardBreak = atLineEnd && / {2,}$/.test(beforeLine);
     const trimmedOut =
       out[out.length - 1] === " " &&
@@ -75,8 +89,9 @@ export function stripRemovedTag(
   }
   let next = after;
   if (nextOut.length === 0 || nextOut[nextOut.length - 1] === "\n") {
-    while (next < source.length && (source[next] === " " || source[next] === "\t")) next++;
-    if (FENCE_LINE.test(restOfLine(source, next))) nextOut += "\\";
+    const kept = keepLineAsText(source, next);
+    nextOut += kept.escape;
+    next = kept.next;
   }
   return { out: nextOut, next };
 }
@@ -225,7 +240,9 @@ export function isIncompleteWrappedTag(
 /** Whether `tail`, from its `[`, may still become a tag; a closing `]` in it is not looked for. */
 export function isIncompleteCitationPrefix(tail: string, options?: { landed?: boolean }): boolean {
   if (tail === "[" || tail === "[:") return tail === "[:" || !options?.landed;
-  if ("[cite:".startsWith(tail) || tail.startsWith("[cite:")) return true;
+  if ("[cite:".startsWith(tail)) return true;
+  // Once the reply is finished, only what could still have been a tag is cut, never words (#4392).
+  if (tail.startsWith("[cite:")) return !options?.landed || isIncompleteEscapedTagPrefix(tail);
   if (tail.startsWith("[:")) {
     return tail.length <= MAX_SHORT_TAG_LENGTH && STREAMING_SHORT_PREFIX.test(tail.slice(2));
   }
