@@ -1788,7 +1788,7 @@ export function forgetTold(
   }
 }
 
-export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
+export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.MeetingNotes {
   sorting: AgentSorting;
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
@@ -9679,8 +9679,7 @@ export function createAgentAccess(
     own: boolean,
     mindId?: string,
     rev?: Parameters<typeof revise.withReviseTarget>[1],
-  ): NamedOptions =>
-    revise.namedOptionsFor(own, ownPending, grant, mindId, rev, t, deps.noteTranscripts());
+  ): NamedOptions => revise.namedOptionsFor(own, ownPending, grant, mindId, rev, t, deps);
 
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 

@@ -143,6 +143,42 @@ describe("an open card's own actions in ⌘K", () => {
     vi.unstubAllGlobals();
   });
 
+  test.each(["en", "zh-CN"] as const)("runs a Citation's moved actions (%s)", async (language) => {
+    const { citationHandle } = await import("../../src/renderer/src/commands/handles");
+    const { commands } = await import("../../src/renderer/src/commands/registry");
+    vi.stubGlobal("Element", class {});
+    vi.stubGlobal("HTMLElement", class {});
+    const regenerate = vi.fn();
+    const live = vi.fn();
+    citationHandle.current = {
+      open: () => undefined,
+      choices: () => ({ update: null, keepOld: null, pageChecked: null }),
+      here: () => ({ "answer.regenerate": regenerate, "document.openLivePage": live }),
+    };
+    try {
+      for (const [id, label] of [
+        ["answer.regenerate", "citation.regenerate"],
+        ["document.openLivePage", "webPages.openLive"],
+      ] as const) {
+        const ctx = palette.contextAt(null);
+        const keys = palette
+          .actionGroup(
+            palette.readQuery(translate(language, label)).words,
+            ctx,
+            language,
+            found.names,
+          )
+          .flatMap((group) => group.items.map((item) => item.key));
+        expect(keys).toContain(`command:${id}`);
+        await commands.run(id, ctx);
+      }
+      expect(regenerate).toHaveBeenCalledOnce();
+      expect(live).toHaveBeenCalledOnce();
+    } finally {
+      citationHandle.current = null;
+    }
+  });
+
   // protects=⌘K reaches Checked by me on a calculated figure's card and a Citation's card while it shows, ticked as it is, from the actions the card offers (#1933), in English and Chinese; fails_when=⌘K lists no Checked by me for an open card; no_claim=the card's own button.
   test.each(["en", "zh-CN"] as const)("are listed, ticked as they are (%s)", async (language) => {
     const { figureHandle } = await import("../../src/renderer/src/editor/figureHandle");

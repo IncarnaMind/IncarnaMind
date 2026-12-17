@@ -89,11 +89,8 @@ import {
   queryDocumentsUnder,
   suggestLayout,
 } from "./libraryHelpers";
-import {
-  createLibraryWatchers,
-  createUnreadableLogger,
-  walkLinkedFolderParts,
-} from "./libraryWatchers";
+import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
+import { walkLinkedFolderParts } from "./linkedFolderWalk";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 import type { WatchFolder } from "./watcher";
 
@@ -1094,6 +1091,7 @@ export function createLibrary(options: LibraryOptions) {
       );
       for (const { id } of affected) changes.announced.add(id);
     }
+    if (statuses.get(row.id) !== "unavailable") folderWatchers.lookSoon(row.id);
     setStatus(row.id, "unavailable");
   }
 
@@ -1218,6 +1216,7 @@ export function createLibrary(options: LibraryOptions) {
         onUnreadable: unreadableLog.log,
         onReadable: unreadableLog.clear,
         onRootUnreachable: () => unreachable(row, changes),
+        settling: (path) => folderWatchers.settling(row.id, path),
       });
       if (closed) return;
     }
