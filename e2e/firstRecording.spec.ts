@@ -30,7 +30,7 @@ import {
  * Set INCARNAMIND_SCREENSHOTS to a folder to also save pictures, at the real model's size.
  */
 
-const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
+const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS ?? "test-results/stills";
 
 type Language = "en" | "zh-CN";
 

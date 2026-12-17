@@ -199,7 +199,7 @@ test("the meeting bar's speech model line says every source failed, and its Deta
   copy.close();
 });
 
-const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
+const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS ?? "test-results/stills";
 
 for (const language of ["en", "zh-CN"] as const) {
   // protects=the speech model's card in the first Record's sheet and in Settings › Meetings offers, when every source fails, the same Details as the meeting bar: each source's error and the download source, whose pick is kept and tried again at once, in English and Chinese (#4158); fails_when=the card keeps only its failure and Try again, or the pick doesn't retry; no_claim=the meeting bar's line, which the test above covers.
