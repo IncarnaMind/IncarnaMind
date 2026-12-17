@@ -8,8 +8,8 @@ import type {
   ConversationFilesTarget,
 } from "../core/agents/conversationFilesAdapter";
 import { createFilesWork, EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
+import { createSliceYielder } from "../core/sliceYielder";
 import {
-  createSliceYielder,
   isConversationFilesEnabled,
   prepareSyncItems,
   syncFilesSliced,

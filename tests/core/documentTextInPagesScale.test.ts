@@ -1,12 +1,13 @@
 /**
- * A large Document's copy read and written a part at a time (#4392): no stretch of its reading or
- * writing holds the main thread for 50 ms and it holds at most twice its text, three runs judged by
- * their median. An ordinary Library of 2,000 Documents is read with the statements and rows of one
- * read each, nothing added. The clock numbers are printed for the pull request's table, never
- * compared: two timings on a shared runner differ by more than either way's cost.
+ * A large Document's copy read and written a part at a time (#4392): no part of its reading takes
+ * more than about two parts' text from the store between two yields, no piece of its writing more
+ * than one piece, and it holds at most twice its text, three runs judged by their median. The work
+ * between two yields is counted, as that is what keeps a stretch short on any runner; how long each
+ * stretch took is printed for the pull request's table, never compared. An ordinary Library of
+ * 2,000 Documents is read with the statements and rows of one read each, nothing added.
  */
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -19,12 +20,20 @@ import type { Database, SqlValue } from "../../src/core/storage";
 import { writeOwnerFile } from "../../src/main/conversationFilesIo";
 import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
 import { libraryOf, oneUnit } from "../helpers/documentText";
+import { countingReads, mostBetweenYields } from "../helpers/workBetweenYields";
 
 setFlagsFromString("--expose-gc");
 const collect = runInNewContext("gc") as () => void;
 
 const MB30 = 30 * 1024 * 1024;
 const RUNS = 3;
+/**
+ * The most work between two yields, as numbers rather than the code's own sizes, so making a part
+ * larger fails here: about two parts of the store's text, and one piece of text encoded, hashed and
+ * written. Each is well under 50 ms on each system CI runs.
+ */
+const MOST_STORED = 2 * 1024 * 1024;
+const MOST_WRITTEN = 3 * 1024 * 1024;
 
 const memory = () => {
   const now = process.memoryUsage();
@@ -37,13 +46,14 @@ const median = (values: readonly number[]) =>
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /**
- * The longest the main thread is held while writing `text` as the store writes a copy: the longest
- * gap between two turns of a loop that does nothing else, so time spent waiting for the disk, when
- * other work runs, is not counted. The whole write's time is its own figure.
+ * Writing `text` as the store writes a copy: the most bytes it writes between two turns, and,
+ * printed only, the longest gap between two turns of a loop that does nothing else, so time spent
+ * waiting for the disk, when other work runs, is not counted.
  */
 async function writeStretches(text: string) {
   const dir = await mkdtemp(join(tmpdir(), "incarnamind-write-scale-"));
   try {
+    const path = join(dir, "copy.txt");
     let longest = 0;
     let writing = true;
     const beat = (async () => {
@@ -55,16 +65,23 @@ async function writeStretches(text: string) {
         last = now;
       }
     })();
+    let written = 0;
+    let mostBytes = 0;
     const started = performance.now();
-    const entry = await writeOwnerFile(join(dir, "copy.txt"), text, "k", {
-      between: () => nextTurn().then(() => undefined),
+    const entry = await writeOwnerFile(path, text, "k", {
+      between: async () => {
+        const { size } = await stat(path);
+        mostBytes = Math.max(mostBytes, size - written);
+        written = size;
+        await nextTurn();
+      },
       stopped: () => false,
     }).finally(() => {
       writing = false;
     });
     const totalMs = performance.now() - started;
     await beat;
-    return { longest, totalMs, sha256: entry.sha256 };
+    return { longest, totalMs, mostBytes, sha256: entry.sha256 };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -115,8 +132,6 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
       ["one Unit", long],
     ] as const) {
       const pagedPeaks: number[] = [];
-      const longestParts: number[] = [];
-      const writeLongest: number[] = [];
       let textBytes = 0;
       for (let run = 0; run < RUNS; run += 1) {
         collect();
@@ -136,20 +151,30 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
 
         let longest = 0;
         let parts = 0;
+        const work = mostBetweenYields(["stored", "rows"]);
         let last = performance.now();
         const pace = {
           yieldNow: async () => {
             longest = Math.max(longest, performance.now() - last);
             parts += 1;
+            work.mark();
             await nextTurn();
             last = performance.now();
           },
         };
         started = performance.now();
-        const paged = await documentTextInPages(library.source, id, undefined, pace);
+        const paged = await countingReads(
+          library.db,
+          (characters) => {
+            work.now.stored += characters;
+            work.now.rows += 1;
+          },
+          () => documentTextInPages(library.source, id, undefined, pace),
+        );
         if (paged === undefined) throw new Error("A 30 MB Document is more than one part");
         const pagedMs = performance.now() - started;
         longest = Math.max(longest, performance.now() - last);
+        work.mark();
         const pagedSha = paged === null ? null : sha(paged);
         const write = await writeStretches(paged ?? "");
         const { wholePeak, pagedPeak } = await livePeaks(library, id);
@@ -160,8 +185,11 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
           pagedLongestMs: ms(longest),
           pagedTotalMs: ms(pagedMs),
           parts,
+          mostStoredPerPart: work.most.stored,
+          mostRowsPerPart: work.most.rows,
           encodeMs: ms(encodeMs),
           writeLongestMs: ms(write.longest),
+          mostBytesPerPiece: write.mostBytes,
           writeTotalMs: ms(write.totalMs),
           sha256Ms: ms(hashMs),
           wholePeakMb: mb(wholePeak),
@@ -173,16 +201,14 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
         expect(pagedSha).toBe(wholeSha);
         expect(parts).toBeGreaterThanOrEqual(30);
         expect(write.sha256).toBe(wholeSha);
-        writeLongest.push(write.longest);
-        longestParts.push(longest);
+        // A part's Units, and the first part's Units read once to learn they are more than one.
+        expect(work.most.stored).toBeLessThanOrEqual(MOST_STORED);
+        // A piece's UTF-16 units, each at most three bytes once encoded.
+        expect(write.mostBytes).toBeGreaterThan(0);
+        expect(write.mostBytes).toBeLessThanOrEqual(MOST_WRITTEN);
         pagedPeaks.push(pagedPeak);
         collect();
       }
-      // One run on a shared runner can stall for reasons of its own: the median of three is judged.
-      // A single Unit's slice loads the whole value in SQLite each time: it is judged by its parts.
-      if (shape === "7,500 pages") expect(median(longestParts)).toBeLessThan(50);
-      // Encoding and hashing the copy as it is written: each piece's share of the budget.
-      expect(median(writeLongest)).toBeLessThan(50);
       // The text and the parts it is joined from, and a part or two more.
       expect(median(pagedPeaks)).toBeLessThanOrEqual(2 * textBytes + 4 * 1024 * 1024);
     }
