@@ -112,7 +112,7 @@ test("a cancelled composition leaves the Note, its Undo and Redo, and words type
     const first = lines(window).first();
 
     await caretAtEnd(window, first);
-    await window.keyboard.type(" Draft");
+    await window.keyboard.insertText(" Draft");
     await ageLastUndoCapture(window);
     await undoKey(window);
     await expect(first).toHaveText("Tide turns.");
@@ -165,7 +165,7 @@ test("a composition open as the User opens another Note leaves that Note's Undo 
     await openFromAll(window, "Tides", false);
     const line = editorOf(window).locator("p").first();
     await caretAtEnd(window, line);
-    await window.keyboard.type(" Draft");
+    await window.keyboard.insertText(" Draft");
     await ageLastUndoCapture(window);
     await undoKey(window);
     await expect(line).toHaveText("Tide turns.");
@@ -183,7 +183,7 @@ test("a composition open as the User opens another Note leaves that Note's Undo 
     await openFromAll(window, "Bays", false);
     await expect(line).toHaveText("Bay.");
     await caretAtEnd(window, line);
-    await window.keyboard.type(" Sand");
+    await window.keyboard.insertText(" Sand");
     await ageLastUndoCapture(window);
     await undoKey(window);
     await expect(line).toHaveText("Bay.");
