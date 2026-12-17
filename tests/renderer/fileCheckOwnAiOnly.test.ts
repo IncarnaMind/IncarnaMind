@@ -230,37 +230,61 @@ describe("a file with nothing to check it against, on the User's own AI (#4244)"
     await buildAgentShim();
   }, 60_000);
 
-  // protects=a Word file whose Folder holds only a copy of it, checked on the User's own Claude Code, keeps the Check pill and says in its card there is nothing to check it against, with Try again, in English and Chinese, and nothing is run; fails_when=the press shows "Check failed" with the words only behind it, or the AI is started
-  test("says so in the card and keeps the Check pill", async () => {
-    const own = runner(async () => ({ kind: "finished", reply: "" }));
-    const { core } = await startAgentsCore(
-      checkingModel({}),
-      { ownAi: own.adapter },
-      { modelSetUp: false },
-    );
-    const sources = await createSourceFolder();
-    const report = docxOf([{ text: OFFICE }]);
-    const [word] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Office hours.docx", report),
-      await writeSourceFile(sources, "Office hours (2).docx", report),
-    ]);
-    if (!word) throw new Error("The Word file was not added.");
-    const bay = await core.createLibraryGroup({ name: "Kestrel Bay", description: "" });
-    for (const each of await core.listDocuments()) await core.assignDocumentGroup(each.id, bay.id);
-    await core.setAgentsEnabled(true);
-    await core.connectAgent({ name: "Claude Code", client: "claude-code", folderIds: [bay.id] });
-    current = core;
-    const shown = await pressedInWindow({ kind: "file", documentId: word.id });
-    expect(shown("en")).toEqual({
-      card: { words: "Nothing to check against: add Documents first.", next: "add-documents" },
-      button: "check",
-    });
-    expect(shown("zh-CN")).toEqual({
-      card: { words: "没有可核对的文档：请先添加文档。", next: "add-documents" },
-      button: "check",
-    });
-    expect(own.runs).toEqual([]);
-  }, 90_000);
+  // protects=a Word file whose Folder holds only a copy of it, checked on the User's own Claude Code, keeps the Check pill and says in its card that Folder has nothing to check it against, offering Add Documents into that Folder, walled or not, with a Document outside it or not, in English and Chinese, and nothing is run; fails_when=the press shows "Check failed", the card adds to the Library where the next Check won't look, or the AI is started
+  test.each([
+    ["an open Folder", false],
+    ["a walled Folder with a Document outside it", true],
+  ])(
+    "in %s, says so in the card and keeps the Check pill",
+    async (_, walled) => {
+      const own = runner(async () => ({ kind: "finished", reply: "" }));
+      const { core } = await startAgentsCore(
+        checkingModel({}),
+        { ownAi: own.adapter },
+        { modelSetUp: false },
+      );
+      const sources = await createSourceFolder();
+      const report = docxOf([{ text: OFFICE }]);
+      const [word, copy, outside] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Office hours.docx", report),
+        await writeSourceFile(sources, "Office hours (2).docx", report),
+        ...(walled ? [await writeSourceFile(sources, "Harbour log.md", OFFICE)] : []),
+      ]);
+      if (!word || !copy) throw new Error("The Word files were not added.");
+      const bay = await core.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      for (const each of [word, copy]) await core.assignDocumentGroup(each.id, bay.id);
+      if (walled) {
+        expect(outside).toBeDefined();
+        await core.updateLibraryGroup(bay.id, {
+          name: bay.name,
+          description: "",
+          keepInside: true,
+        });
+      }
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({ name: "Claude Code", client: "claude-code", folderIds: [bay.id] });
+      current = core;
+      const shown = await pressedInWindow({ kind: "file", documentId: word.id });
+      expect(shown("en")).toEqual({
+        card: {
+          words: "Nothing to check against: add Documents to this Folder.",
+          next: "add-documents",
+          folderId: bay.id,
+        },
+        button: "check",
+      });
+      expect(shown("zh-CN")).toEqual({
+        card: {
+          words: "没有可核对的文档：请在这个文件夹中添加文档。",
+          next: "add-documents",
+          folderId: bay.id,
+        },
+        button: "check",
+      });
+      expect(own.runs).toEqual([]);
+    },
+    90_000,
+  );
 });
 
 describe("a file's Check the User's own AI refuses before it runs (#4244)", () => {

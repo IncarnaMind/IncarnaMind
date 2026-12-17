@@ -35,6 +35,7 @@ import {
 import { clientWaitsForToolsListed } from "./clients";
 import { isNewerVersionCheckStop } from "./newerVersionCheck";
 import { type NoteCheckShareLease, standaloneNoteCheckShare } from "./noteCheckShares";
+import { emptyScopeRefusal } from "./ownAiCheckStarted";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import {
   collectRunningOwnChecks,
@@ -313,10 +314,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         target.scopeMindId,
         target.kind === "note" && target.narrow?.allDocuments === true,
       );
-      if (empty) {
-        const problem = empty.unsearchable === "reading" ? "reading" : "no-documents";
-        return { kind: "problem", pairing, problem };
-      }
+      if (empty) return emptyScopeRefusal(pairing, empty);
       if (options.ensureReachable) {
         try {
           await options.ensureReachable();
