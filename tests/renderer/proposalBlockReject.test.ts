@@ -17,11 +17,7 @@ import {
   MIND_CONTENT_FIELD,
 } from "../../src/core/api";
 import { blockProposal, setProposal } from "../../src/core/proposals/write";
-import {
-  ProposalReview,
-  pendingIn,
-  resolveInEditor,
-} from "../../src/renderer/src/editor/proposalReview";
+import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/proposalReview";
 import { pendingProposals } from "../../src/shared/proposals";
 import { boundEditorTo, clickIn, lineUp, pressEnter, typeText } from "../helpers/editor";
 
@@ -157,7 +153,10 @@ function aiWrites(core: Y.Doc, text: string): void {
 
 /** Pastes paragraphs at the caret as ProseMirror takes a paste from another app: open at both ends. */
 function paste(editor: Editor, lines: string[]): void {
-  const paragraphs = lines.map((text) => ({ type: "paragraph", content: [{ type: "text", text }] }));
+  const paragraphs = lines.map((text) => ({
+    type: "paragraph",
+    content: [{ type: "text", text }],
+  }));
   const slice = Slice.maxOpen(Fragment.fromJSON(editor.schema, paragraphs));
   editor.view.dispatch(
     editor.state.tr.replaceSelection(slice).setMeta("paste", true).setMeta("uiEvent", "paste"),
@@ -222,9 +221,13 @@ describe.each<Decision>(["Reject item", "Reject all"])(
         "    my item",
         "    charlie delta.",
       ]);
+      const before = read(mine);
       reject(mine, decision);
       expect(read(mine).map((each) => each.trim())).toEqual(["Mine.", "my item"]);
       expect(pendingProposals(blocks)).toEqual([]);
+      undo(mine);
+      expect(read(mine)).toEqual(before);
+      expect(pendingProposals(blocks).map((each) => each.id)).toEqual([AI_CHANGE.id]);
     });
 
     it("keeps a paragraph the User pastes on a new line after the AI's", () => {

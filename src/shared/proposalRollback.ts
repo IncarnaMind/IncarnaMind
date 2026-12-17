@@ -236,9 +236,7 @@ function keepUsersItems(list: Y.XmlElement, attribute: ProposalAttribute): boole
   const items = list.toArray();
   const theirs = items.map(
     (item) =>
-      item instanceof Y.XmlElement &&
-      hasUserContent(item, NOTHING_STAGED) &&
-      !holdsAiWords(item),
+      item instanceof Y.XmlElement && hasUserContent(item, NOTHING_STAGED) && !holdsAiWords(item),
   );
   if (!theirs.includes(true)) return false;
   for (let index = items.length - 1; index >= 0; index--) {
@@ -274,25 +272,27 @@ export function removeRejectedElement(opts: {
   kept: ReadonlySet<Y.XmlElement>;
 }): void {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
-  const keptInPlace = () => {
-    if (parent !== blocks) return;
-    const currentId = child.getAttribute(BLOCK_ID_ATTRIBUTE);
-    if (typeof currentId === "string" && opts.revisedIds(attribute.request).has(currentId)) {
-      // Give the preserved User-typed block a fresh id so restoreRevised can put back the original block.
-      child.setAttribute(BLOCK_ID_ATTRIBUTE, globalThis.crypto.randomUUID());
-      opts.removedAt.set(attribute.request, index);
-      opts.removedFrom.set(attribute.request, opts.answerOf(child));
-    }
-  };
+  let kept = false;
   if (opts.outcome === "reject" && attribute.kind === "insert" && staged) {
-    const kept = pruneStagedElement(child, staged, opts.wanted, opts.readRef, narrowed, items);
+    kept = pruneStagedElement(child, staged, opts.wanted, opts.readRef, narrowed, items);
     if (opts.kept.has(child)) {
       keepCell(child);
       return;
     }
-    if (kept) return keptInPlace();
   } else if (opts.outcome === "reject" && attribute.kind === "insert") {
-    if (keepUsersItems(child, attribute)) return keptInPlace();
+    kept = keepUsersItems(child, attribute);
+  }
+  if (kept) {
+    if (parent === blocks) {
+      const currentId = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (typeof currentId === "string" && opts.revisedIds(attribute.request).has(currentId)) {
+        // Give the preserved User-typed block a fresh id so restoreRevised can put back the original block.
+        child.setAttribute(BLOCK_ID_ATTRIBUTE, globalThis.crypto.randomUUID());
+        opts.removedAt.set(attribute.request, index);
+        opts.removedFrom.set(attribute.request, opts.answerOf(child));
+      }
+    }
+    return;
   }
   if (parent === blocks) {
     opts.removedAt.set(attribute.request, index);
