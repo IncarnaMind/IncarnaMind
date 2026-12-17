@@ -18,7 +18,7 @@ import { wordFileOf, wordImportProgressOf } from "../../src/shared/wordFiles";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { checkWellFormed, unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { readMind, writeMind } from "../helpers/minds";
+import { editMind, readMind, writeMind } from "../helpers/minds";
 import { commented, paragraph, run, type WordFileInput, wordFile } from "../helpers/word";
 
 const W15 = "http://schemas.microsoft.com/office/word/2012/wordml";
@@ -168,6 +168,81 @@ describe("comments in Word, in and out (#328)", () => {
     expect(comments[0]?.replies).toHaveLength(1);
     core.close();
   });
+
+  // protects=a Word comment on one point, at a paragraph's end or with no range comes in on the words of the paragraph it stands in (#328); fails_when=it comes in on no words, which the list shows as Text removed and the export leaves out
+  test("a comment on one point, at a paragraph's end, or with no range comes in on its paragraph's words", async () => {
+    const core = startCore(await createTempDataFolder());
+    const reference = (id: number) =>
+      `<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="${id}"/></w:r>`;
+    const point = (id: number) =>
+      `<w:commentRangeStart w:id="${id}"/><w:commentRangeEnd w:id="${id}"/>${reference(id)}`;
+    const note = (id: number, text: string) =>
+      `<w:comment w:id="${id}" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"><w:p><w:r><w:annotationRef/></w:r>${run(text)}</w:p></w:comment>`;
+    const { mindId, client } = await importFile(
+      core,
+      wordFile({
+        body:
+          paragraph(`${run("Rent is due ")}${point(0)}${run("on the first.")}`) +
+          paragraph(`${run("The deposit is two months.")}${reference(1)}`) +
+          paragraph(`${run("Pets are allowed.")}${point(2)}`) +
+          paragraph(commented(3, "Dana Kim", "Which pets?", run("Cats only.")).inline),
+        comments: [
+          note(0, "Which first?"),
+          note(1, "Too much."),
+          note(2, "Since when?"),
+          note(3, "Which pets?"),
+        ].join(""),
+      }),
+    );
+    expect(
+      mindCommentsOf(client.doc).map((comment) => [comment.text, wordsOf(client, comment.id)]),
+    ).toEqual([
+      ["Which first?", "Rent is due on the first."],
+      ["Too much.", "The deposit is two months."],
+      ["Since when?", "Pets are allowed."],
+      ["Which pets?", "Cats only."],
+    ]);
+    const result = await core.exportMind(mindId, { format: "docx" });
+    expect(result.word?.notKept).toEqual([]);
+    core.close();
+  });
+
+  // protects=the note an export puts on AI text ("Written by IncarnaMind", in English or Chinese) doesn't come back on import as a comment, while a person's comments and replies do (#328); fails_when=the app's note comes back as a comment over the AI text
+  test.each(["en", "zh-CN"] as const)(
+    "IncarnaMind's note on AI text doesn't come back as a comment (%s)",
+    async (language) => {
+      const core = startCore(await createTempDataFolder());
+      await core.updateSettings({ user: { language } });
+      const { mindId, client } = await importFile(core, commentedFile());
+      editMind(client, (blocks) => [
+        ...blocks,
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Rent rises with inflation.", marks: [{ type: "generated" }] },
+          ],
+        },
+      ]);
+      await client.settled();
+      const result = await core.exportMind(mindId, { format: "docx", markAiText: true });
+      const comments = unzip(result.data).get("word/comments.xml")?.toString("utf8") ?? "";
+      expect(comments).toContain('w:author="IncarnaMind"');
+
+      const again = await importFile(core, Buffer.from(result.data));
+      expect(
+        mindCommentsOf(again.client.doc).map((comment) => [
+          comment.author,
+          comment.text,
+          comment.replies.map((reply) => reply.text),
+          wordsOf(again.client, comment.id),
+        ]),
+      ).toEqual([
+        ["Dana Kim", "Check this number.", ["Fixed it."], "Revenue grew 12%."],
+        ["Luis Ortega", "Looks right.", [], "Costs fell 3%."],
+      ]);
+      core.close();
+    },
+  );
 
   test("comments whose words overlap each keep their own words: in the editor, after an edit, and back in Word (#2585)", async () => {
     const core = startCore(await createTempDataFolder());
