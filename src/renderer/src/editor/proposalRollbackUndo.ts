@@ -210,8 +210,8 @@ export function proposalRollbackUndoPlugin(): Plugin {
       },
     },
     view: (view) => ({
-      // Registering a plugin remakes every plugin view; the watch holds the writings staged so far,
-      // so it ends only with the editor, which is destroyed only once its plugin views are.
+      // Registering a plugin remakes every plugin view, and the watch holds the writings staged so
+      // far, so it ends only with the editor; ProseMirror marks that destroyed just after its views.
       destroy: () =>
         queueMicrotask(() => {
           const undo = undoOf(view.state);

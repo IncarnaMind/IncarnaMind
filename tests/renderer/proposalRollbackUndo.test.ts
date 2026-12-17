@@ -332,6 +332,7 @@ describe("Undo after a staged writing is stopped (#4392)", () => {
       false,
       true,
     );
+    let errorsSeen: unknown[][] = [];
     try {
       h.editor.registerPlugin(new Plugin({ key: new PluginKey("late-menu") }));
       h.editor.registerPlugin(new Plugin({ key: new PluginKey("late-hint") }));
@@ -345,12 +346,13 @@ describe("Undo after a staged writing is stopped (#4392)", () => {
       expect(h.editor.commands.undo()).toBe(true);
       expect(wordsOf(h.editor)).toEqual([OPENING]);
       expectNoWriting(h);
-      h.destroy();
-      expect(errors.mock.calls).toEqual([]);
     } finally {
+      h.destroy();
+      errorsSeen = [...errors.mock.calls];
       errors.mockRestore();
       vi.unstubAllGlobals();
     }
+    expect(errorsSeen).toEqual([]);
   });
 
   // protects=words the editor rewrote under its own client after Enter stay out after Stop; fails_when=Undo brings back the AI word from the split paragraph
