@@ -15,7 +15,7 @@ import { readReferenceAnswers } from "../../src/shared/referenceEntries";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToFileCheck } from "../helpers/fileChecks";
+import { connectToFileCheck, type FileCheckClient } from "../helpers/fileChecks";
 import { readMind } from "../helpers/minds";
 import {
   ALDRIDGE,
@@ -47,6 +47,82 @@ const SMITHS = [
 const ZHANG = "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。";
 /** Two entries as an author-date list writes them, with no number. */
 const UNNUMBERED = [ALDRIDGE, BHATIA].map((entry) => entry.replace(/^\[\d+\] /, ""));
+
+/**
+ * A file of `paragraphs` checked from Antigravity's own app, the direct path, page by page: each
+ * page inside its byte bound, each sentence reported not found, each Block asked about named.
+ */
+async function checkedFromAntigravity(
+  paragraphs: readonly string[],
+  then: (seen: { judged: string[]; asked: string[]; client: FileCheckClient }) => void,
+) {
+  const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
+  const sources = await createSourceFolder();
+  const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+  const [log, report] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Harbour log.md", LOG),
+    await writeSourceFile(sources, "Report.md", `${paragraphs.join("\n\n")}\n`),
+  ]);
+  if (!log || !report) throw new Error("The files weren't added.");
+  await core.assignDocumentGroup(log.id, coast.id);
+  await core.assignDocumentGroup(report.id, coast.id);
+  await core.setAgentsEnabled(true);
+  const { pairing, launch } = await core.connectAgent({
+    name: "Antigravity",
+    client: "antigravity",
+    folderIds: [coast.id],
+    propose: true,
+  });
+  const agy = await connectLegacyAgent(launch);
+  try {
+    const start = await core.checkItem({ item: { kind: "file", documentId: report.id } });
+    if (start.kind !== "ask") throw new Error(`The Check wasn't handed over: ${start.kind}`);
+    const mindId = start.targetId;
+    // As the Check button does for an AI IncarnaMind doesn't start itself: ask it to check.
+    await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+    const call = async <T>(name: string, args: Record<string, unknown>) => {
+      const text = resultText(await agy.callTool({ name, arguments: args }));
+      expect(Buffer.byteLength(text, "utf8"), name).toBeLessThanOrEqual(ANTIGRAVITY_RESULT_BYTES);
+      return JSON.parse(text) as T & { tooLongCount?: number };
+    };
+    const judged: string[] = [];
+    const asked: string[] = [];
+    let page = await call<AgentCheckTask>("check_mind_yourself", { mindId });
+    for (let round = 0; round < 40; round += 1) {
+      expect(page.tooLongCount ?? 0).toBe(0);
+      if (page.sentences.length === 0 && !page.more) break;
+      if (page.sentences.length === 0) {
+        page = await call<AgentCheckTask>("check_mind_yourself", { mindId, task: page.task });
+        continue;
+      }
+      judged.push(...page.sentences.map(({ text }) => text));
+      asked.push(...(page.references ?? []).map(({ text }) => text));
+      const reported: AgentReported = await call<AgentReported>("report_check", {
+        mindId,
+        task: page.task,
+        results: page.sentences.map(({ n }) => ({
+          n,
+          verdict: "not found",
+          explanation: "The Documents don't say.",
+        })),
+        ...(page.references && { references: reader(page.references) }),
+      });
+      if (!reported.sentences?.length || !reported.task) break;
+      page = {
+        ...page,
+        task: reported.task,
+        sentences: reported.sentences,
+        references: reported.references,
+      };
+    }
+    const client = await connectToFileCheck(core, report.id);
+    await client.settled();
+    then({ judged, asked, client });
+  } finally {
+    await agy.close();
+    core.close();
+  }
+}
 
 describe("a file's Check leaves its reference list out of its sentences (#4244)", () => {
   // protects=a file with no reference list is checked exactly as before #4244; fails_when=a page or report it is given differs by a byte from main's
@@ -473,83 +549,35 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       { length: 16 },
       (_, at) => `Berth ${at + 1} handled ${500 + at} vessels in 2025.`,
     );
-    const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
-    const sources = await createSourceFolder();
-    const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
-    const [log, report] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Harbour log.md", LOG),
-      await writeSourceFile(
-        sources,
-        "Report.md",
-        `${["# Harbour report", ...prose, "# References", ...entries].join("\n\n")}\n`,
-      ),
-    ]);
-    if (!log || !report) throw new Error("The files weren't added.");
-    await core.assignDocumentGroup(log.id, coast.id);
-    await core.assignDocumentGroup(report.id, coast.id);
-    await core.setAgentsEnabled(true);
-    const { pairing, launch } = await core.connectAgent({
-      name: "Antigravity",
-      client: "antigravity",
-      folderIds: [coast.id],
-      propose: true,
-    });
-    const agy = await connectLegacyAgent(launch);
-    try {
-      const start = await core.checkItem({ item: { kind: "file", documentId: report.id } });
-      if (start.kind !== "ask") throw new Error(`The Check wasn't handed over: ${start.kind}`);
-      const mindId = start.targetId;
-      // As the Check button does for an AI IncarnaMind doesn't start itself: ask it to check.
-      await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
-      const call = async <T>(name: string, args: Record<string, unknown>) => {
-        const text = resultText(await agy.callTool({ name, arguments: args }));
-        expect(Buffer.byteLength(text, "utf8"), name).toBeLessThanOrEqual(ANTIGRAVITY_RESULT_BYTES);
-        return JSON.parse(text) as T & { tooLongCount?: number };
-      };
-      const judged: string[] = [];
-      const asked: string[] = [];
-      let page = await call<AgentCheckTask>("check_mind_yourself", { mindId });
-      for (let round = 0; round < 40; round += 1) {
-        expect(page.tooLongCount ?? 0).toBe(0);
-        if (page.sentences.length === 0 && !page.more) break;
-        if (page.sentences.length === 0) {
-          page = await call<AgentCheckTask>("check_mind_yourself", { mindId, task: page.task });
-          continue;
+    await checkedFromAntigravity(
+      ["# Harbour report", ...prose, "# References", ...entries],
+      ({ judged, asked, client }) => {
+        expect(asked.length).toBeGreaterThan(0);
+        for (const shown of asked) {
+          expect(entries.some((entry) => entry.startsWith(shown.split(" … ")[0] ?? ""))).toBe(true);
         }
-        judged.push(...page.sentences.map(({ text }) => text));
-        asked.push(...(page.references ?? []).map(({ text }) => text));
-        const reported: AgentReported = await call<AgentReported>("report_check", {
-          mindId,
-          task: page.task,
-          results: page.sentences.map(({ n }) => ({
-            n,
-            verdict: "not found",
-            explanation: "The Documents don't say.",
-          })),
-          ...(page.references && { references: reader(page.references) }),
-        });
-        if (!reported.sentences?.length || !reported.task) break;
-        page = {
-          ...page,
-          task: reported.task,
-          sentences: reported.sentences,
-          references: reported.references,
-        };
-      }
-      expect(asked.length).toBeGreaterThan(0);
-      for (const shown of asked) {
-        expect(entries.some((entry) => entry.startsWith(shown.split(" … ")[0] ?? ""))).toBe(true);
-      }
-      for (const sentence of prose) expect(judged).toContain(sentence);
-      for (const entry of entries) expect(judged.some((line) => entry.includes(line))).toBe(true);
-      const client = await connectToFileCheck(core, report.id);
-      await client.settled();
-      expect(referencesLeftOutOf(readMind(client), mindCheckOf(client.doc)?.skipped ?? [])).toBe(0);
-      // Its answer is kept for the lookup: each entry it was asked about, named.
-      expect(readReferenceAnswers(client.doc).named.size).toBe(asked.length);
-    } finally {
-      await agy.close();
-      core.close();
-    }
+        for (const sentence of prose) expect(judged).toContain(sentence);
+        for (const entry of entries) expect(judged.some((line) => entry.includes(line))).toBe(true);
+        expect(referencesLeftOutOf(readMind(client), mindCheckOf(client.doc)?.skipped ?? [])).toBe(
+          0,
+        );
+        // Its answer is kept for the lookup: each entry it was asked about, named.
+        expect(readReferenceAnswers(client.doc).named.size).toBe(asked.length);
+      },
+    );
+  }, 60_000);
+
+  // protects=from an AI's own app, a whole list written as one paragraph, its entries too many to show one by one, is asked about whole for the lookup, as before (#4244); fails_when=nothing on the list is asked
+  test("from an AI's own app, a one-paragraph list too long entry by entry is asked about whole", async () => {
+    const entry = (n: number) =>
+      `[${n}] Author${n}, A. (20${10 + (n % 14)}). A long enough title about harbour dredging study number ${n}. Journal of Maritime Studies, 14(2), 45-62.`;
+    const list = Array.from({ length: 30 }, (_, at) => entry(at + 1));
+    await checkedFromAntigravity(
+      ["# Harbour report", "Berth 1 handled 511 vessels in 2025.", "# References", list.join("\n")],
+      ({ asked }) => {
+        expect(asked).toHaveLength(1);
+        expect(asked[0]?.startsWith(list[0] ?? "")).toBe(true);
+      },
+    );
   }, 60_000);
 });

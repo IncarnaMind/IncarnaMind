@@ -33,8 +33,12 @@ export function referencesBeside(
     ).count;
   let entries = offered;
   let count = fitting(entries);
-  // A Block whose entries don't fit shown one by one is asked about whole, shortened as any Block.
-  while (count < entries.length && entries[count]?.some(({ pieces }) => pieces)) {
+  // A Block asked about for the lookup alone whose entries don't fit shown one by one is asked
+  // about whole, shortened as any Block: none of its words is left out of the Check by it.
+  while (
+    count < entries.length &&
+    entries[count]?.some(({ pieces, lines }) => pieces && lines.length === 0)
+  ) {
     const whole = entries.map((entry, at) => (at === count ? entry.map(asOneBlock) : entry));
     const more = fitting(whole);
     if (more <= count) break;
@@ -47,6 +51,12 @@ export function referencesBeside(
 }
 
 const asOneBlock = ({ pieces: _, ...block }: OfferedBlock): OfferedBlock => block;
+
+/** `asks` numbered again, the one at `at` asked about whole. */
+const askedWholeAt = (asks: readonly ReferenceAsk[], at: number): ReferenceAsk[] =>
+  numberedAsks(
+    asks.map(({ b: _, shown: __, ...block }, index) => [index === at ? asOneBlock(block) : block]),
+  );
 
 /** What a direct check's pages asked about, and each task's asks, for its report's answer. */
 interface DirectLookup {
@@ -94,10 +104,24 @@ export function directLookups(
       if ((sheets && sheets.length > 0) || !questions.lookupAsks) return undefined;
       const lookup = lookups.get(check) ?? { asked: new Set(), byTask: new Map() };
       lookups.set(check, lookup);
-      const asks = questions.lookupAsks(mind.id, lookup.asked);
+      let asks = questions.lookupAsks(mind.id, lookup.asked);
       const plain = (count: number) =>
         count > 0 ? asks.slice(0, count).flatMap(askedOf) : undefined;
-      const { count } = fitting(asks.length, (each) => handOn(withAsked(page, plain(each))));
+      const roomFor = () =>
+        fitting(asks.length, (each) => handOn(withAsked(page, plain(each)))).count;
+      let count = roomFor();
+      // Every ask here is for the lookup alone, so, as in `referencesBeside`, a Block whose entries
+      // don't fit shown one by one is asked about whole.
+      while (count < asks.length && asks[count]?.shown) {
+        const before = asks;
+        asks = askedWholeAt(asks, count);
+        const more = roomFor();
+        if (more <= count) {
+          asks = before;
+          break;
+        }
+        count = more;
+      }
       if (count === 0) return undefined;
       const taken = asks.slice(0, count);
       lookup.byTask.set(task, taken);
