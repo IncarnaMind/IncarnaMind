@@ -22,6 +22,7 @@ import {
   type PictureCorner,
   type PictureSize,
   pictureMetrics,
+  selectedResizablePicture,
   sizeFromCornerDrag,
   sizeFromStep,
 } from "./pictureResize";
@@ -70,14 +71,20 @@ export function PictureResizeFrame({
   useEffect(() => {
     if (!selected || !editable || editor.isDestroyed) {
       setSizingOpen(false);
-      return;
     }
-    const onOpen = () => setSizingOpen(true);
+  }, [editor, selected, editable]);
+
+  useLayoutEffect(() => {
+    if (!editable || editor.isDestroyed) return;
+    const onOpen = () => {
+      const picture = selectedResizablePicture(editor);
+      if (picture && picture.pos === getPos()) setSizingOpen(true);
+    };
     editor.view.dom.addEventListener(PICTURE_SIZE_EVENT, onOpen);
     return () => {
       if (!editor.isDestroyed) editor.view.dom.removeEventListener(PICTURE_SIZE_EVENT, onOpen);
     };
-  }, [editor, selected, editable]);
+  }, [editor, editable, getPos]);
 
   const savedWidth =
     typeof node.attrs.width === "number" && node.attrs.width > 0 ? node.attrs.width : undefined;

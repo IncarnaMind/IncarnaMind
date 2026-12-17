@@ -41,10 +41,12 @@ import {
 import { clientId } from "./clientId";
 import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk/turnAgent";
 import { core } from "./core";
+import { keepCardRoomOnSend } from "./editor/cardRoom";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
 import * as missingProgram from "./noteAskMissing";
 import { caretOf, refuseLongSelection, selectedForRequest } from "./noteAskSelection";
+import { sendingAsk } from "./noteAskSending";
 import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
@@ -884,6 +886,7 @@ export async function askInNote(
   const targetConversationId = opts.conversationId !== undefined ? opts.conversationId : liveActive;
   // A new request brings the newest back into view in the column.
   useNoteColumns.setState({ at: null });
+  keepCardRoomOnSend(useAppStore.getState().layout, mindId, tabId);
 
   const before =
     typeof targetConversationId === "string"
@@ -892,6 +895,7 @@ export async function askInNote(
   const sending = isGoing(before)
     ? null
     : sendingAsk(
+        agent,
         mindId,
         typeof targetConversationId === "string" ? targetConversationId : null,
         recordedAsked,
@@ -1091,42 +1095,6 @@ export async function askInNote(
   }));
   opts.onTurn?.({ conversationId: start.conversationId, turnId: start.turnId, status: "working" });
   return start.kind;
-}
-
-/** A request as it is sent, before the core answers: working, on the agent the Note's input runs. */
-function sendingAsk(
-  mindId: string,
-  conversationId: string | null,
-  asked: NoteAsked,
-): NoteAsk | null {
-  const agent = backgroundAgentNow(mindId) ?? missingProgram.missingPairingNow(mindId);
-  if (!agent) return null;
-  return {
-    conversationId,
-    mindId,
-    turnId: null,
-    pairingId: agent.id,
-    agent: nameIn(agent),
-    state: "working",
-    doing: null,
-    startedAt: new Date().toISOString(),
-    problem: null,
-    versions: null,
-    reply: "",
-    citations: [],
-    checkDoc: null,
-    changed: 0,
-    waiting: [],
-    made: [],
-    fresh: false,
-    quiet: false,
-    documentsFound: 0,
-    questions: [],
-    mode: null,
-    queued: [],
-    held: [],
-    asked,
-  };
 }
 
 export const stopInNote = (key: string, target?: stopState.StoppingTarget): Promise<void> => {

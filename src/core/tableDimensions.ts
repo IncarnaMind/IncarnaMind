@@ -8,6 +8,14 @@ import { child, type XmlElement } from "./documents/formats/xml";
 export type TableHorizontalAlign = "left" | "center" | "right";
 export type RowHeightRule = "atLeast" | "exact";
 
+export function movedTableRow(content: NodeJSON[], row: Y.XmlElement | null): NodeJSON {
+  return {
+    type: "tableRow",
+    content,
+    attrs: { height: row?.getAttribute("height"), heightRule: row?.getAttribute("heightRule") },
+  };
+}
+
 export interface TableDimensions {
   columnWidths?: number[];
   rowHeights?: (number | null)[];

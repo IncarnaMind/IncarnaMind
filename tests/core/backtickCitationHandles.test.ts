@@ -269,6 +269,10 @@ describe("Citation handles in inline code spans (#4380)", () => {
       await core.setNotCited(notCitedDoc.id, true);
 
       const unknown = `[:999.1${nonMatchingCheckLetters([...enHandles, ...zhHandles, revokeHandle, notCitedHandle], [1])}]`;
+      const wrongLetters = hEn1.replace(
+        /[a-z]{2}\]$/,
+        `${nonMatchingCheckLetters(enHandles, [1])}]`,
+      );
       const buildMarkdown = (wrap: boolean) => {
         const w = (h: string) => (wrap ? `\`${h}\`` : h);
         return [
@@ -329,9 +333,9 @@ describe("Citation handles in inline code spans (#4380)", () => {
       const literalMd = [
         `Valid wrapped handle \`${hEn1}\`.`,
         "",
-        `Code lookalikes \`a[:1]\`, \`${hEn1} + x\`, \`\` \`${hEn1}\` \`\`, and touching \`${hEn1}\`\`${hEn2}\`.`,
+        `Code lookalikes \`a[:1]\`, \`[:1.2]\`, \`[:P.Sxx]\`, \`${unknown} + x\`, \`${hEn1} + x\`, \`\` \`${hEn1}\` \`\`, and touching \`${hEn1}\`\`${hEn2}\`.`,
         "",
-        `Never given \`${unknown}\`, revoked \`${revokeHandle}\`, not-cited \`${notCitedHandle}\`.`,
+        `Never given \`${unknown}\` or \`${wrongLetters}\`, revoked \`${revokeHandle}\`, not-cited \`${notCitedHandle}\`.`,
         "",
         "```md",
         `${hEn1}`,
@@ -345,7 +349,21 @@ describe("Citation handles in inline code spans (#4380)", () => {
         }),
       );
       expect(created.found).toBe(1);
-      expect(created.citations).toEqual([]);
+      const bareUnknown = structured<{ citations: unknown[] }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Bare unknown",
+            folderId: shared.id,
+            markdown: `Never given ${unknown} or ${wrongLetters}.`,
+          },
+        }),
+      );
+      expect(bareUnknown.citations).toEqual([
+        expect.objectContaining({ cite: unknown, check: "unknown" }),
+        expect.objectContaining({ cite: wrongLetters, check: "unknown" }),
+      ]);
+      expect(created.citations).toEqual(bareUnknown.citations);
       const litInspected = await inspectNoteCitations(core, created.mindId);
       expect(litInspected.cites).toHaveLength(1);
       expect(litInspected.text).toContain("a[:1]");
@@ -353,6 +371,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
       expect(litInspected.text).toContain(`\`${hEn1}\``);
       expect(litInspected.text).toContain(`${hEn1}\`\`${hEn2}`);
       expect(litInspected.text).toContain(unknown);
+      expect(litInspected.text).toContain(wrongLetters);
       expect(litInspected.text).toContain(revokeHandle);
       expect(litInspected.text).toContain(notCitedHandle);
     } finally {
