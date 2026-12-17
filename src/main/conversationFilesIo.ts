@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { chmod, lstat, mkdir, open, rm, unlink } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
@@ -12,6 +11,7 @@ import {
   splitManifestBindings,
 } from "../core/agents/conversationFilesPaths";
 import { UNSAFE_OBJECT_KEYS, unknownFieldsOf } from "./conversationFilesStateFormat";
+import { type WritePace, writeText } from "./conversationFilesWritePieces";
 
 export {
   chooseLibraryDir,
@@ -270,10 +270,12 @@ export async function readOwnerFile(absPath: string, maxBytes: number): Promise<
   return res.kind === "ok" ? res.text : null;
 }
 
+/** Writes a copy we own; given `pace`, a large one is written a piece at a time (#4392). */
 export async function writeOwnerFile(
   absPath: string,
   text: string,
   contentKey: string,
+  pace?: WritePace,
 ): Promise<ManifestEntry> {
   try {
     const existing = await lstat(absPath);
@@ -283,10 +285,9 @@ export async function writeOwnerFile(
   } catch (error: unknown) {
     if (errorCode(error) !== "ENOENT") throw error;
   }
-  const bytes = Buffer.from(text, "utf8");
   const handle = await open(absPath, OPEN_FLAGS, 0o600);
   try {
-    await handle.writeFile(bytes);
+    const sha256 = await writeText(handle, text, pace);
     if (process.platform !== "win32") {
       await handle.chmod(0o600).catch(() => undefined);
     }
@@ -297,7 +298,7 @@ export async function writeOwnerFile(
       mtimeNs: stat.mtimeNs.toString(),
       ctimeNs: stat.ctimeNs.toString(),
       ino: stat.ino.toString(),
-      sha256: createHash("sha256").update(bytes).digest("hex"),
+      sha256,
     };
   } finally {
     await handle.close();

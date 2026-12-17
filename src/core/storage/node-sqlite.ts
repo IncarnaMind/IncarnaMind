@@ -77,7 +77,7 @@ export function openNodeSqlite(file: string, log?: Logger): Database {
     },
     eachRow(sql, params, onRow) {
       for (const row of prepare(sql, rowReads).iterate(...params)) {
-        onRow(row as unknown as readonly SqlValue[]);
+        if (onRow(row as unknown as readonly SqlValue[]) === false) break;
       }
     },
     transaction(fn) {

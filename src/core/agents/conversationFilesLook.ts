@@ -64,6 +64,7 @@ export const lookupSavedFile = (
         readonly roots: readonly string[];
         readonly bindings: ConversationBindingsMap;
         readonly libraryDir: string;
+        readonly earlier?: ReadonlySet<string>;
       }
     | undefined,
   rawPath: string,
@@ -74,10 +75,12 @@ export const lookupSavedFile = (
     roots: saved.roots,
     allowRelative: options?.allowRelative,
   });
-  if (live || !options?.includeHistorical) return live;
+  // A copy whose earlier version stayed on disk is that version's, as its binding says (#4392).
+  const asPlanned = live && !saved.earlier?.has(foldFileKey(live.fullRelPath));
+  if (asPlanned || (!live && !options?.includeHistorical)) return live;
   return lookupHistoricalBinding(saved.bindings, saved.libraryDir, rawPath, {
     roots: saved.roots,
-    allowRelative: options.allowRelative,
+    allowRelative: options?.allowRelative,
   });
 };
 

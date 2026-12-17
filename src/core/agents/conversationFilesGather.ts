@@ -1,25 +1,19 @@
 import { isListedMind } from "../../shared/listedMinds";
 import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
-import type {
-  DocumentFileStatus,
-  DocumentKind,
-  DocumentStatus,
-  Mind,
-  SearchScope,
-  TranscriptSpeakers,
-} from "../api";
+import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
+import type { UnitsInPages, UnitsReadPace } from "../documents/unitsInPages";
 import type { Database } from "../storage";
 import type { ConversationScopeNotice } from "./conversationFilesFormat";
 import { collectSyncDocuments } from "./conversationFilesLayout";
 import type { LiveMeetingTranscript, MeetingTranscriptMeta } from "./conversationFilesMeeting";
-import {
-  type ConversationFileDocMeta,
-  type ConversationFileFolderMeta,
-  type ConversationFileNoteMeta,
-  type ConversationFileUnreadyMeta,
-  formatDocumentUnitsText,
-  type PendingLiveOwnTranscript,
+import { copyTextOf, type DocumentTextSource } from "./conversationFilesPagedText";
+import type {
+  ConversationFileDocMeta,
+  ConversationFileFolderMeta,
+  ConversationFileNoteMeta,
+  ConversationFileUnreadyMeta,
+  PendingLiveOwnTranscript,
 } from "./conversationFilesPlan";
 
 export interface ConversationReachSnapshot {
@@ -60,6 +54,8 @@ export interface ConversationFilesGatherDeps {
   liveTranscripts?(): readonly LiveMeetingTranscript[];
   minds(): readonly Mind[];
   readNoteText(mindId: string, inScopeDocumentIds: ReadonlySet<string>): string;
+  /** A Document's Units a part at a time, for its copy (#4392). */
+  readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
 }
 
 export const readTagName = (db: Database, id: string): string | null =>
@@ -295,25 +291,9 @@ export function conversationFilesInputsKey(
 
 /** A Document's text as its copy holds it: its units, else its Passages page by page, under a `[Not read: …]` line when part of it wasn't read. */
 export function documentTextOf(
-  source: {
-    readUnits(documentId: string): readonly UnitText[];
-    speakersOf?(documentId: string): TranscriptSpeakers | null;
-    readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
-  },
+  source: DocumentTextSource & { readUnits(documentId: string): readonly UnitText[] },
   documentId: string,
   notRead?: string,
 ): string {
-  const units = source.readUnits(documentId);
-  const text =
-    units.length > 0
-      ? formatDocumentUnitsText(units, source.speakersOf?.(documentId))
-      : (source.readFallbackPassages?.(documentId) ?? [])
-          .map((each) =>
-            each.page !== null && each.page !== undefined
-              ? `[Page ${each.page}]\n${each.text}`
-              : each.text,
-          )
-          .join("\n\n");
-  if (!notRead) return text;
-  return text !== "" ? `[Not read: ${notRead}]\n\n${text}` : `[Not read: ${notRead}]`;
+  return copyTextOf(source, documentId, source.readUnits(documentId), notRead);
 }
