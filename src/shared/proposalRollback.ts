@@ -20,7 +20,7 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollbackText";
-import { columnsOf, dropRows } from "./tableRows";
+import { byColumns, dropRows } from "./tableRows";
 
 export { diffStateVectors, isStagedItem, resolveProposalText, type StagedClockRanges };
 
@@ -163,33 +163,45 @@ export function keepTypedColumns(
     parts: Y.XmlElement[];
     cells: Y.XmlElement[];
   }
-  const writings = new Map<string, Map<string, Part>>();
-  const columnOf = columnsOf(table);
-  for (const [at, row] of table.toArray().entries()) {
+  const writings = new Map<string, { rows: Part[]; columns: Y.XmlElement[] }>();
+  const refOf = new Map<Y.XmlElement, ProposalRef>();
+  for (const row of table.toArray()) {
     if (!(row instanceof Y.XmlElement)) continue;
     const newRow = added(row);
-    for (const cell of row.toArray()) {
-      if (!(cell instanceof Y.XmlElement)) continue;
-      const ref = newRow ?? added(cell);
+    const cells = row
+      .toArray()
+      .filter((cell): cell is Y.XmlElement => cell instanceof Y.XmlElement);
+    for (const cell of newRow ? [] : cells) {
+      const ref = added(cell);
       if (!ref) continue;
-      const parts = writings.get(ref.request) ?? new Map<string, Part>();
-      const key = newRow ? `row ${at}` : `column ${columnOf.get(cell)}`;
-      const part = parts.get(key) ?? { refs: [], parts: [], cells: [] };
-      part.refs.push(ref);
-      part.parts.push(newRow ? row : cell);
-      part.cells.push(cell);
-      parts.set(key, part);
-      writings.set(ref.request, parts);
+      const writing = writings.get(ref.request) ?? { rows: [], columns: [] };
+      writing.columns.push(cell);
+      refOf.set(cell, ref);
+      writings.set(ref.request, writing);
     }
+    if (!newRow) continue;
+    const writing = writings.get(newRow.request) ?? { rows: [], columns: [] };
+    writing.rows.push({ refs: [newRow], parts: [row], cells });
+    writings.set(newRow.request, writing);
   }
   const staying = new Set<string>();
-  for (const [request, parts] of writings) {
+  for (const [request, writing] of writings) {
     let typed = false;
     const columns: Y.XmlElement[] = [];
-    for (const [key, part] of parts) {
+    const parts = [
+      ...writing.rows.map((part) => ({ ...part, column: false })),
+      ...byColumns(table, writing.columns).map((cells) => ({
+        refs: cells.flatMap((cell) => refOf.get(cell) ?? []),
+        parts: cells,
+        cells,
+        column: true,
+      })),
+    ];
+    // Each column or row it added keeps the User's words or goes as a whole.
+    for (const part of parts) {
       if (!(ranges || part.refs.every((ref) => keepsTyped(ref, addOnly, part.parts)))) continue;
       typed ||= part.cells.some((cell) => hasUserContent(cell, ranges ?? REJECTED));
-      if (key.startsWith("column")) columns.push(...part.cells);
+      if (part.column) columns.push(...part.cells);
     }
     if (!typed) continue;
     staying.add(request);

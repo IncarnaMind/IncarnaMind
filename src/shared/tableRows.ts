@@ -11,6 +11,7 @@ interface Placed {
   cell: Y.XmlElement;
   row: number;
   column: number;
+  columns: number;
   rows: number;
 }
 
@@ -28,17 +29,35 @@ function placesOf(rows: readonly Y.XmlElement[]): Placed[] {
       for (let r = at; r < at + down; r++) {
         for (let c = column; c < column + across; c++) taken[r]?.add(c);
       }
-      places.push({ cell, row: at, column, rows: down });
+      places.push({ cell, row: at, column, columns: across, rows: down });
       column += across;
     }
   });
   return places;
 }
 
-/** The column each cell of `table` starts at, past the cells merged down into its row. */
-export function columnsOf(table: Y.XmlElement): Map<Y.XmlElement, number> {
+/**
+ * `cells` of `table` in groups by the columns they cover: two that cover a column in common, as a
+ * cell merged across two columns does with each, are in one group.
+ */
+export function byColumns(table: Y.XmlElement, cells: readonly Y.XmlElement[]): Y.XmlElement[][] {
   const rows = table.toArray().filter((row): row is Y.XmlElement => row instanceof Y.XmlElement);
-  return new Map(placesOf(rows).map((place) => [place.cell, place.column]));
+  const places = new Map(placesOf(rows).map((place) => [place.cell, place]));
+  const spans = cells
+    .flatMap((cell) => {
+      const place = places.get(cell);
+      return place ? [{ cell, from: place.column, to: place.column + place.columns }] : [];
+    })
+    .sort((a, b) => a.from - b.from);
+  const groups: Y.XmlElement[][] = [];
+  let end = -1;
+  for (const { cell, from, to } of spans) {
+    const last = groups.at(-1);
+    if (last && from < end) last.push(cell);
+    else groups.push([cell]);
+    end = Math.max(end, to);
+  }
+  return groups;
 }
 
 /**

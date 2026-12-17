@@ -214,4 +214,41 @@ describe.each(Object.entries(DECISIONS))("%s keeps every row in its columns", (_
       });
     }
   });
+
+  it("when the User merged the headings of two columns the AI added before targets were recorded, one blank, and typed under them", () => {
+    const own = table([
+      row([
+        cell("Item"),
+        cell("Year", AI, ADDED_BEFORE_TARGETS),
+        cell("Quarter", AI, ADDED_BEFORE_TARGETS),
+        cell("Source"),
+      ]),
+      row([
+        cell("Licence"),
+        cell("2024", AI, ADDED_BEFORE_TARGETS),
+        cell("", {}, ADDED_BEFORE_TARGETS),
+        cell("Finance"),
+      ]),
+      row([
+        cell("Payback"),
+        cell("2025", AI, ADDED_BEFORE_TARGETS),
+        cell("", {}, ADDED_BEFORE_TARGETS),
+        cell("Board"),
+      ]),
+    ]);
+    const [mine, other] = note(own);
+    merge(mine, "Year", "Quarter");
+    typeInto(mine, "2024", "My year");
+    reject(other);
+    for (const editor of [mine, other]) {
+      expect(grid(editor)).toEqual({
+        rows: [
+          ["Item", "", "", "Source"],
+          ["Licence", "My year", "", "Finance"],
+          ["Payback", "", "", "Board"],
+        ],
+        whole: true,
+      });
+    }
+  });
 });
