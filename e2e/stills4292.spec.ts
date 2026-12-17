@@ -118,13 +118,20 @@ for (const language of ["en", "zh-CN"] as const) {
         };
       }, paths);
       await window.waitForTimeout(4000);
-      const noteWith = async (title: string, folderId: string | null, scope: unknown) => {
+      const noteWith = async (
+        title: string,
+        folderId: string | null,
+        scope: unknown,
+        sentences = ["The 07:40 crossing leaves the harbour late most weeks."],
+      ) => {
         const ydoc = new Y.Doc();
-        const text = new Y.XmlText();
-        text.insert(0, "The 07:40 crossing leaves the harbour late most weeks.");
-        ydoc
-          .getXmlFragment("blocks")
-          .push([mindNode("paragraph", { id: crypto.randomUUID() }, [text])]);
+        for (const sentence of sentences) {
+          const text = new Y.XmlText();
+          text.insert(0, sentence);
+          ydoc
+            .getXmlFragment("blocks")
+            .push([mindNode("paragraph", { id: crypto.randomUUID() }, [text])]);
+        }
         const update = Array.from(Y.encodeStateAsUpdate(ydoc));
         const id = await window.evaluate(
           async ({ title, folderId, scope, update }) => {
@@ -157,20 +164,33 @@ for (const language of ["en", "zh-CN"] as const) {
             ),
           { pairing: p.pairing, harbour: ids.harbour },
         );
-        await noteWith("Unfiled plan", null, null);
+        await writeFile(join(p.bin, "mode"), "check-reply-mixed");
+        await noteWith("Unfiled plan", null, null, [
+          "The 07:40 crossing leaves the harbour late most weeks.",
+          "The second ferry ramp opens in 2029.",
+          "The crossing is late most weeks because freight vans are loaded first.",
+        ]);
         await shot("a1-unfiled-note");
-        const ready = await checkCard(window, pane());
+        const card = await checkCard(window, pane());
         await window.waitForTimeout(1500);
         await shot("a1b-unfiled-card-before");
-        const readyText = (await ready.textContent())?.replace(/\s+/g, " ").slice(0, 300);
-        await window.keyboard.press("Escape");
-        await expect(ready).toBeHidden();
-        seen.readyCard = readyText;
+        seen.readyCard = (await card.textContent())?.replace(/\s+/g, " ").slice(0, 300);
         await checkNote(window, pane());
-        await marksLanded();
-        const card = await checkCard(window, pane());
+        await expect(card.getByTestId("check-card-head").first()).toHaveAttribute(
+          "data-stage",
+          /done|clean/,
+          { timeout: 90_000 },
+        );
+        await window.waitForTimeout(1500);
         await shot("a2-unfiled-card");
-        return (await card.textContent())?.replace(/\s+/g, " ").slice(0, 400);
+        const body = card.locator(".check-card-body").first();
+        const fits = await body
+          .evaluate((element) => element.scrollHeight <= element.clientHeight + 1)
+          .catch(() => null);
+        const text = (await card.textContent())?.replace(/\s+/g, " ").slice(0, 400);
+        await window.keyboard.press("Escape");
+        await writeFile(join(p.bin, "mode"), "check");
+        return { fits, text };
       });
 
       await step("chosen scope with one Document left out", async () => {
@@ -197,12 +217,14 @@ for (const language of ["en", "zh-CN"] as const) {
         await markShownFor(window, mark);
         await pointAndClick(window, mark);
         const card = window.getByTestId("claim-card");
-        const menu = await openCardMenu(window, card);
+        await expect(card).toBeVisible();
         await window.waitForTimeout(500);
         await shot("b2-card-not-read");
+        const face = (await card.textContent())?.replace(/\s+/g, " ");
+        const menu = await openCardMenu(window, card);
         const about = await menu.getByTestId("claim-about").textContent();
         await window.keyboard.press("Escape");
-        return { chipText, chipTitle, about: about?.replace(/\s+/g, " ") };
+        return { chipText, chipTitle, face, about: about?.replace(/\s+/g, " ") };
       });
     } finally {
       await p.save();
