@@ -2238,7 +2238,10 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
         version: waitDeclined.version,
         changes: [{ paragraph: "¶+", text: "Should refuse." }],
       }),
-    ).rejects.toThrow(/declined/i);
+    ).rejects.toMatchObject({
+      writeProblem: "declined",
+      message: expect.stringMatching(/declined/i),
+    });
 
     await core.close();
     doc.destroy();

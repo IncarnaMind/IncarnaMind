@@ -153,19 +153,24 @@ export const messages = {
   "noteColumn.writeProblem.change-count":
     "The AI sent an empty list or too many changes. Ask for one change at a time.",
   "noteColumn.writeProblem.citation":
-    "The AI sent an unusable reference. Ask it to put the reference after the words it supports.",
+    "The AI couldn’t place part of the change. Ask it to reread the text and try again.",
   "noteColumn.writeProblem.connection":
     "This AI can’t change notes right now. Check its access in Settings and try again.",
   "noteColumn.writeProblem.empty-text":
-    "The AI sent no usable text. Ask it to write the replacement text or remove the paragraph.",
+    "The AI couldn’t write the text. Ask it to provide the missing text or remove the empty section.",
   "noteColumn.writeProblem.failed":
     "Something went wrong while saving. Check the note, then ask the AI to retry the missing change.",
   "noteColumn.writeProblem.figure":
-    "The AI couldn’t keep a figure as shown. Ask it to reread the affected text and preserve the figures.",
+    "The AI couldn’t keep a calculated number as shown. Ask it to reread the text and keep the number.",
+  "noteColumn.writeProblem.declined":
+    "The earlier change was declined, so nothing was added. Tell the AI where to add the text.",
+  "noteColumn.writeProblem.no-folders":
+    "The AI couldn’t write. Share a Folder with it in Settings › AI, then try again.",
+  "noteColumn.writeProblem.table-align":
+    "The table’s alignment wasn’t changed. Select its cells and use Align left, Center, or Align right.",
   "noteColumn.writeProblem.formula":
     "The AI put a Citation inside a formula. Ask it to move the Citation next to the formula.",
-  "noteColumn.writeProblem.invalid":
-    "The AI sent a change the note couldn’t use. Ask for a specific edit to the affected text.",
+  "noteColumn.writeProblem.invalid": "The AI couldn’t write this. Ask it for a specific change.",
   "noteColumn.writeProblem.keep-yours":
     "The rewrite tried to remove your additions, so it was stopped to keep them.",
   "noteColumn.writeProblem.markup":
@@ -173,7 +178,7 @@ export const messages = {
   "noteColumn.writeProblem.newer-version":
     "A newer IncarnaMind wrote this note. Update IncarnaMind to edit it.",
   "noteColumn.writeProblem.paragraph":
-    "The AI couldn’t find the paragraph. Select the text or say where to add the new text.",
+    "The AI couldn’t tell where to make the change. Select the text or say where to add it.",
   "noteColumn.writeProblem.preserve-text":
     "The change would remove text you wrote. Ask the AI to keep that text in the revised paragraph.",
   "noteColumn.writeProblem.read-only":
@@ -181,11 +186,12 @@ export const messages = {
   "noteColumn.writeProblem.reread":
     "The AI needs the current text. Ask it to reread the affected paragraphs and try again.",
   "noteColumn.writeProblem.table":
-    "The AI’s table edit couldn’t be applied. Ask it to edit a specific row or column.",
+    "The AI’s change couldn’t be applied. Ask it to specify what to change.",
   "noteColumn.writeProblem.too-long":
     "The AI sent too much text at once. Ask it to write one section at a time.",
+  "noteColumn.writeProblem.too-many": "The note wasn’t created. Try again later.",
   "noteColumn.writeProblem.unavailable":
-    "The AI couldn’t access the note or a source. Check what’s shared, then try again.",
+    "The AI couldn’t reach what it needs. Check what’s shared, then try again.",
   "noteColumn.writeProblem.visual":
     "The AI couldn’t add or replace an image or chart. Ask it to try that change on its own.",
   "noteColumn.writeProblem.waiting":

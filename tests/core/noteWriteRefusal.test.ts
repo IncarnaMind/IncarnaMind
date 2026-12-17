@@ -4,6 +4,7 @@ import {
   noteWriteProblem,
   refusedChangeProblem,
 } from "../../src/core/agents/noteWriteRefusal";
+import { parseTurnSteps, persistedStepsOf } from "../../src/core/agents/persistedSteps";
 import { AgentRefusedError } from "../../src/core/agents/refusals";
 
 describe("Note write refusal reasons", () => {
@@ -20,5 +21,18 @@ describe("Note write refusal reasons", () => {
     expect(noteWriteProblem(new AgentRefusedError("failed", "failed"))).toBe("failed");
     expect(noteWriteProblem(new Error("failed"))).toBe("failed");
     expect(noteWriteProblem(new InvalidNoteWrite("declined", "declined"))).toBe("declined");
+  });
+  test("saved steps keep old and new reasons, and ignore an unknown future reason", () => {
+    const steps = ["table", "table-align", "no-folders", "declined"].map((writeProblem) => ({
+      kind: "call" as const,
+      tool: "propose_changes" as const,
+      summary: "",
+      done: false,
+      writeProblem: writeProblem as "table" | "table-align" | "no-folders" | "declined",
+    }));
+    expect(parseTurnSteps(JSON.stringify(persistedStepsOf(steps)))).toEqual(steps);
+    expect(
+      parseTurnSteps(JSON.stringify([{ ...steps[0], writeProblem: "future-reason" }])),
+    ).toEqual([{ kind: "call", tool: "propose_changes", summary: "", done: false }]);
   });
 });

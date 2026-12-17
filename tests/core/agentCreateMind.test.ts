@@ -255,7 +255,14 @@ describe("a Note an outside agent writes (#3306)", () => {
       .filter((item) => item.tool === "create_mind" && item.outcome === "refused")
       .map((item) => item.writeProblem);
     expect(reasons).toEqual(
-      expect.arrayContaining(["unavailable", "invalid", "too-long", "formula"]),
+      expect.arrayContaining(["unavailable", "invalid", "too-long", "citation"]),
+    );
+    await core.updateAgent(pairing.id, { folderIds: [] });
+    expect(refusal(await create(agent, fine))).toContain("Folder");
+    expect(await core.listAgentActivity(pairing.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ tool: "create_mind", writeProblem: "no-folders" }),
+      ]),
     );
 
     const other = await core.connectAgent({
