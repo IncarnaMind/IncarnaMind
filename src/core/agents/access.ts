@@ -7881,9 +7881,9 @@ export function createAgentAccess(
       while (eligible.length > 0) {
         const pageOf = (
           count: number,
-          useSheets: string[] | undefined,
-          sheetsNext: number | undefined,
-          sheetNotes: readonly string[],
+          useSheets?: string[],
+          sheetsNext?: number,
+          sheetNotes: readonly string[] = [],
           how = rules.how,
         ) => {
           const list = eligible.slice(0, count);
@@ -7998,12 +7998,11 @@ export function createAgentAccess(
         check.givenAt.set(task, nextInOrder());
         check.ended = false;
         lastDirectTaskByMind.set(mind.id, task);
-        const blank = pageOf(shownCount, undefined, undefined, []);
-        const asked = refs.beside(check, mind.id, task, sheets, fitWhile, blank, handedOn);
+        const asks = refs.beside(check, mind, task, sheets, fitWhile, pageOf(shownCount), handedOn);
         return {
           kind: "page",
           result: packDirectSheets(shown, (useSheets, sheetsNext, sheetNotes) =>
-            handedOn(refs.withAsked(pageOf(shownCount, useSheets, sheetsNext, sheetNotes), asked)),
+            handedOn(refs.withAsked(pageOf(shownCount, useSheets, sheetsNext, sheetNotes), asks)),
           ),
           count: shownCount,
           ...(rules.sent && { sent: rules.sent }),

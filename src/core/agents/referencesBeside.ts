@@ -63,25 +63,25 @@ export function directLookups(
     withAsked,
 
     /**
-     * The Blocks a page of `task` asks about, as many as `fit` finds room for beside its sentences
+     * The Blocks a page of `task` asks about, as many as `fitting` finds room for beside its sentences
      * on `page` as `handOn` hands it on, held for its report; none beside a workbook's `sheets`.
      */
     beside<P extends { how: string }>(
       check: object,
-      mindId: string,
+      mind: { id: string },
       task: string,
       sheets: readonly unknown[] | undefined,
-      fit: (total: number, build: (count: number) => object) => { count: number },
+      fitting: (total: number, build: (count: number) => object) => { count: number },
       page: P,
       handOn: (page: P) => object,
     ): ReferenceAsked[] | undefined {
       if ((sheets && sheets.length > 0) || !questions.lookupAsks) return undefined;
       const lookup = lookups.get(check) ?? { asked: new Set(), byTask: new Map() };
       lookups.set(check, lookup);
-      const asks = questions.lookupAsks(mindId, lookup.asked);
+      const asks = questions.lookupAsks(mind.id, lookup.asked);
       const plain = (count: number) =>
         count > 0 ? asks.slice(0, count).map(({ b, text }) => ({ b, text })) : undefined;
-      const { count } = fit(asks.length, (each) => handOn(withAsked(page, plain(each))));
+      const { count } = fitting(asks.length, (each) => handOn(withAsked(page, plain(each))));
       if (count === 0) return undefined;
       const taken = asks.slice(0, count);
       lookup.byTask.set(task, taken);
