@@ -262,12 +262,13 @@ export function createVerify(options: VerifyOptions) {
   /** The verify run going now: one at a time. */
   let current: { requestId: string; mindId: string } | null = null;
 
-  /** Resolves once the Document's text is read: true, or false when it can't be (no text, or it failed). */
+  /** Resolves once the Document's text is read, all of it: true, or false when it can't be (no text, or it failed). */
   const textRead = (documentId: string) =>
     new Promise<boolean>((resolve) => {
       const settled = (document: Document | null): boolean => {
         const status = document?.status ?? null;
-        if (status === "queued" || status === "extracting") return false;
+        // A check of the file holds every page: one whose pictures are still read waits (#3289).
+        if (status === "queued" || status === "extracting" || document?.stillReading) return false;
         stop();
         resolve(status !== null && READ.includes(status));
         return true;

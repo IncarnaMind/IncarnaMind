@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
+import * as Y from "yjs";
 import type { Core, Document, RecognizedLine, TextRecognizer } from "../../src/core";
+import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
 import { createTempDataFolder, NO_MODEL_FILES, queryDatabase, startCore } from "../helpers/core";
 import { createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -171,6 +173,27 @@ describe("a PDF with a text layer is usable while its scanned pages are read (#3
     const now = one(await core.listDocuments(), document.id);
     expect(now?.status).toBe("extracting");
     expect(now?.stillReading).toBeUndefined();
+  });
+
+  // protects=a file Check made while the picture is read holds every page, its picture's text too, as one made once the file is read does; fails_when=it is made from the text pages alone and never checks what the picture says; no_claim=the run that checks its claims, with no model here.
+  test("a check of the file itself waits for its pictures", async () => {
+    const dataDir = await createTempDataFolder();
+    const held = heldRecognizer();
+    const core = startCore(dataDir, scanning(held.recognizer));
+    onTestFinished(() => core.close());
+    const { document } = await addMixed(core);
+    await usable(core, document.id);
+
+    const started = core.checkItem({ item: { kind: "file", documentId: document.id } });
+    held.open();
+    await started;
+    const check = await core.readCheckDoc({ kind: "file", documentId: document.id });
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    Y.applyUpdate(doc, check?.state ?? new Uint8Array());
+    const text = doc.getXmlFragment(MIND_CONTENT_FIELD).toString();
+    expect(text).toContain("wombat1");
+    expect(text).toContain("quokka3");
   });
 
   // protects=a Citation of a text page is found while the picture is read and still after; fails_when=the last store moves the text it cites; no_claim=none beyond protects.

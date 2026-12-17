@@ -675,7 +675,9 @@ export function createContradictionWatch(options: WatchOptions) {
     documentChanged(document: Document): void {
       if (closed) return;
       versions ??= new Map(options.documentVersions());
-      if (!READ.includes(document.status)) return;
+      // Usable while its scanned pages are still read, the version is watched once they land, so
+      // the run reads what they say (#3289).
+      if (!READ.includes(document.status) || document.stillReading) return;
       const before = versions.get(document.id);
       // One this watch has never seen was added while IncarnaMind runs: wait until it can be
       // searched, so the run reads it. A version that changes is read already.
