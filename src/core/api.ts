@@ -17360,9 +17360,10 @@ export interface CoreApi extends VersionsApi {
    */
   askInNote(input: NoteRequestInput): Promise<NoteRequestStart>;
   /**
-   * The User has started typing a request in a Note's box. With conversation files on, and a
-   * program connected that may read this Note's Documents, their files are laid out now so the
-   * Send doesn't wait for them; it starts no program and sends nothing (#4392).
+   * The User has started typing a request in a Note's box. The program the Send would use is
+   * checked now, as the Send's preflight checks it, and with conversation files on and a program
+   * that may read this Note's Documents, their files are laid out, so the Send waits for neither.
+   * It sends nothing, and a failed check shows nothing until the Send (#4392).
    */
   typedInNote(input: NoteTypedInput): Promise<void>;
   /**
