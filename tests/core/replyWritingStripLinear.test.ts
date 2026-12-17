@@ -251,6 +251,26 @@ describe("stripWrittenSegments linear work bound and prefix-shape parity (#4392)
     expect(proseStats.comparisons).toBeLessThanOrEqual(10 * proseRaw.length);
   });
 
+  // protects=a writing that matches at every position of a reply of equal letters, followed by long prose of the same letters, checks the prose once per window, not once per candidate; fails_when=every candidate match compares the whole next prose again
+  it("compares the next prose once per window when the writing matches everywhere", () => {
+    const run = (len: number) => {
+      const raw = "a".repeat(len);
+      const segments: ReplySegment[] = [
+        { kind: "writing", text: "a".repeat(100) },
+        { kind: "prose", text: "a".repeat(len / 2) },
+      ];
+      const stats: StripWorkStats = { comparisons: 0 };
+      expect(stripWrittenSegments(raw, segments, stats)).toBe(
+        referenceStripWrittenSegments(raw, segments),
+      );
+      return stats.comparisons;
+    };
+    const small = run(8_000);
+    const large = run(16_000);
+    expect(large).toBeLessThanOrEqual(20 * 16_000);
+    expect(large / small).toBeLessThanOrEqual(3);
+  });
+
   // protects=every prefix shape from the #4431 review (prose equal to earlier prefix, 1-char prefix, word prefix, same sentence said and written, Chinese without spaces, multi-line splitGrow, glue punctuation, leading/trailing whitespace, multi-part) produces identical output to the reference algorithm and never drops words said outside the writing; fails_when=linear matcher diverges on any boundary or drops prose
   it("matches the reference behaviour across all 14+ prefix shapes and never drops prose", () => {
     interface ShapeCase {

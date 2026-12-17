@@ -1,7 +1,7 @@
 /**
  * ProseMirror typing and move guards for pending Proposals (#4392):
- * - Strips Proposal marks from User typing, pastes, and IME compositions so User characters
- *   never inherit `PROPOSAL_INSERT_MARK` or `PROPOSAL_DELETE_MARK`.
+ * - Strips Proposal marks from User typing and pastes, and starts IME compositions outside them,
+ *   so User characters never inherit `PROPOSAL_INSERT_MARK` or `PROPOSAL_DELETE_MARK`.
  * - When a local edit moves AI-marked text (`GENERATED_MARK`) out of a pending `insert` block
  *   into a non-pending block (e.g. Backspace-join into the User's line, cross-line delete/replace,
  *   multi-paragraph paste, or lifting a list item), carries that block's `PROPOSAL_INSERT_MARK`
@@ -9,7 +9,13 @@
  *   accepted AI text.
  */
 import type { MarkType, Mark as ProseMirrorMark, Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import {
+  type EditorState,
+  Plugin,
+  PluginKey,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
@@ -93,22 +99,30 @@ function hasProposalMark(doc: ProseMirrorNode, types: readonly MarkType[]): bool
 }
 
 /**
- * Takes the Proposal marks off the words an input method just committed, found as `committed`
- * right before the caret. Where something moved them first, they keep the marks: a Reject keeps
- * words without the AI's mark (`resolveProposalText`), and words put among those a change removes
- * leave that change out of date, so an Accept can't take them (#4392).
+ * Sets the marks a composition starting at a caret among a change's words takes, without the
+ * change's marks. ProseMirror's own compositionstart handler, which runs after this one, then
+ * opens the composition in a text node of its own with these marks, so the composed words are
+ * never the change's: a Reject of a Word file's change, which takes every word it marks, keeps
+ * them (#4392).
  */
-function unmarkCommitted(view: EditorView, committed: string): void {
-  if (view.isDestroyed || view.composing || committed === "") return;
+function composeOutsideChanges(view: EditorView): void {
   const { state } = view;
-  const to = state.selection.from;
-  const from = to - committed.length;
-  if (from < 0 || state.doc.textBetween(from, to) !== committed) return;
+  const caret = caretOnPage(view) ?? state.selection;
+  if (!(caret instanceof TextSelection) || !caret.empty) return;
+  const moved = !caret.eq(state.selection);
+  const marks = (!moved && state.storedMarks) || caret.$from.marks();
   const types = proposalMarkTypes(state);
-  if (!types.some((type) => state.doc.rangeHasMark(from, to, type))) return;
-  const tr = state.tr;
-  for (const type of types) tr.removeMark(from, to, type);
-  view.dispatch(tr);
+  if (!holdsAny(marks, types)) return;
+  const tr = moved ? state.tr.setSelection(caret) : state.tr;
+  view.dispatch(tr.setStoredMarks(marks.filter((mark) => !types.includes(mark.type))));
+}
+
+/** The page's caret: ProseMirror's selection may not have caught up with the last key yet. */
+function caretOnPage(view: EditorView): TextSelection | null {
+  const selected = view.dom.ownerDocument.getSelection();
+  const { focusNode } = selected ?? {};
+  if (!selected?.isCollapsed || !focusNode || !view.dom.contains(focusNode)) return null;
+  return TextSelection.create(view.state.doc, view.posAtDOM(focusNode, selected.focusOffset));
 }
 
 /** Keeps Proposal marks off what the User types, pastes or composes. */
@@ -136,13 +150,8 @@ export function ownProposalMarksPlugin(): Plugin {
     },
     props: {
       handleDOMEvents: {
-        compositionend(view, event) {
-          const committed = event.data ?? "";
-          // Unmarking mid-composition would redraw the text the input method writes into, so it
-          // waits for ProseMirror's compositionend microtask to flush the committed text (#4392).
-          Promise.resolve().then(() =>
-            Promise.resolve().then(() => unmarkCommitted(view, committed)),
-          );
+        compositionstart(view) {
+          if (!view.composing) composeOutsideChanges(view);
           return false;
         },
       },

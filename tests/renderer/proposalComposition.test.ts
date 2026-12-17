@@ -9,7 +9,7 @@ import Collaboration from "@tiptap/extension-collaboration";
 import { type PluginView, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -18,16 +18,22 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
-import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/proposalReview";
+import {
+  acceptedSlice,
+  ProposalReview,
+  resolveInEditor,
+} from "../../src/renderer/src/editor/proposalReview";
 import { markKeyOf } from "../../src/shared/markKeys";
 import { diffStateVectors } from "../../src/shared/proposalRollback";
 import { recordedTarget, resolveProposals } from "../../src/shared/proposals";
 import { editorExtensions, typeText } from "../helpers/editor";
+import { stubEditorDom } from "../helpers/editorDom";
 
 const FROM_HUB = Symbol("hub");
 const REQUEST = "req-ai";
 const CHANGE = { id: "change-ai", request: REQUEST, target: recordedTarget("22") };
 const LATER = { id: "change-later", request: "req-later", target: recordedTarget("") };
+const WORD = { id: "word:w:ins#1", request: "word:w:ins#1", target: null };
 const AI = { [GENERATED_MARK]: {} };
 const AI_LETTERS = /[a-z_]/g;
 
@@ -44,7 +50,9 @@ function openWindow(doc: Y.Doc): Window {
     Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
   ];
   const content = { type: "doc", content: [{ type: "paragraph" }] };
-  const editor = new Editor({ element: null, extensions, content });
+  const element = document.createElement("div");
+  document.body.append(element);
+  const editor = new Editor({ element, extensions, content });
   editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
   const sync = editor.state.plugins.find((plugin) => plugin.spec.key === ySyncPluginKey);
   const view = {
@@ -65,6 +73,7 @@ function openWindow(doc: Y.Doc): Window {
       open = false;
       binding?.destroy?.();
       editor.destroy();
+      element.remove();
     },
   };
 }
@@ -80,18 +89,22 @@ const textOf = (blocks: Y.XmlFragment, index: number) =>
   (blocks.get(index) as Y.XmlElement).get(0) as Y.XmlText;
 
 /**
- * The Note "11 22." / "33 44.", with a change the AI wrote waiting: "22" removed, "pqr_stu" added
- * after it. Every window syncs with the core and each other at once, as the app's do.
+ * The Note "11 22." / "33 44.", with a change the AI wrote waiting: "22" removed, `added` added
+ * after it. A change from a Word file has no AI words. Every window syncs with the core and each
+ * other at once, as the app's do.
  */
-function note(windows = 2) {
+function note(windows = 2, change: typeof CHANGE | typeof WORD = CHANGE, added = "pqr_stu") {
   const core = new Y.Doc();
   const blocks = core.getXmlFragment(MIND_CONTENT_FIELD);
   core.transact(() => blocks.insert(0, [paragraph("a", "11 22."), paragraph("b", "33 44.")]));
   const before = Y.decodeStateVector(Y.encodeStateVector(core));
   core.transact(() => {
     const text = textOf(blocks, 0);
-    text.format(3, 2, { [markKeyOf(PROPOSAL_DELETE_MARK, CHANGE.id)]: CHANGE });
-    text.insert(5, "pqr_stu", { [markKeyOf(PROPOSAL_INSERT_MARK, CHANGE.id)]: CHANGE, ...AI });
+    text.format(3, 2, { [markKeyOf(PROPOSAL_DELETE_MARK, change.id)]: change });
+    text.insert(5, added, {
+      [markKeyOf(PROPOSAL_INSERT_MARK, change.id)]: change,
+      ...(change === CHANGE && AI),
+    });
   });
   const staged = diffStateVectors(before, Y.decodeStateVector(Y.encodeStateVector(core)));
   const docs = Array.from({ length: windows }, () => new Y.Doc());
@@ -125,8 +138,15 @@ function caret(editor: Editor, words: string, offset: number): void {
   editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, pos)));
 }
 
-/** An input method's updates at the caret, each replacing the one before, as ProseMirror reads them. */
+/**
+ * An input method's updates at the caret, each replacing the one before, as ProseMirror reads
+ * them, after the editor's own handlers saw the composition start.
+ */
 function compose(editor: Editor, updates: readonly string[], id: number): void {
+  const start = { type: "compositionstart" } as CompositionEvent;
+  editor.view.someProp("handleDOMEvents", (handlers) => {
+    handlers.compositionstart?.(editor.view, start);
+  });
   let shown = "";
   for (const update of updates) {
     const to = editor.state.selection.from;
@@ -163,13 +183,13 @@ function marksOn(editor: Editor, words: string): string[] | null {
 
 type Decision = "Reject item" | "Reject all" | "staged rollback" | "Accept";
 
-function decide(n: Note, decision: Decision, editor: Editor): void {
+function decide(n: Note, decision: Decision, editor: Editor, id = CHANGE.id): void {
   if (decision === "staged rollback") {
     n.core.transact(() =>
       resolveProposals(n.blocks, (ref) => ref.request === REQUEST, "reject", undefined, n.staged),
     );
   } else if (decision === "Reject all") resolveInEditor(editor, "all", "reject");
-  else resolveInEditor(editor, new Set([CHANGE.id]), decision === "Accept" ? "accept" : "reject");
+  else resolveInEditor(editor, new Set([id]), decision === "Accept" ? "accept" : "reject");
 }
 
 const COMPOSED = "你好";
@@ -257,6 +277,9 @@ function expectDecided(reader: Editor, decision: Decision): void {
 }
 
 describe("composing among a pending change's words (#4392)", () => {
+  beforeAll(stubEditorDom);
+  afterAll(() => vi.unstubAllGlobals());
+
   // protects=words an input method composes inside the AI's pending words survive Reject item, Reject all, the staged rollback and Accept when anything comes before the composition ends, and never carry the AI's mark; fails_when=a Reject removes text that carries the Proposal's mark but not the AI's, or a composition inherits GENERATED_MARK
   describe.each(Object.keys(INTERRUPTIONS))("when %s", (name) => {
     it.each(DECISIONS)("%s keeps the composed words", async (decision) => {
@@ -266,7 +289,7 @@ describe("composing among a pending change's words (#4392)", () => {
         if (!interruption) throw new Error(name);
         const { reader, decided } = await interruption(n, decision);
         if (!decided) {
-          expect(marksOn(reader, COMPOSED)).not.toContain(GENERATED_MARK);
+          expect(marksOn(reader, COMPOSED)).toEqual([]);
           decide(n, decision, reader);
         }
         expectDecided(reader, decision);
@@ -291,7 +314,7 @@ describe("composing among a pending change's words (#4392)", () => {
         if (!editor) throw new Error("A window is open.");
         caret(editor, words, offset);
         compose(editor, ["N", "NI", COMPOSED], 1);
-        expect(marksOn(editor, COMPOSED)).not.toContain(GENERATED_MARK);
+        expect(marksOn(editor, COMPOSED)).toEqual([]);
         await commit(editor, COMPOSED);
         expect(marksOn(editor, COMPOSED)).toEqual([]);
         decide(n, decision, editor);
@@ -303,5 +326,72 @@ describe("composing among a pending change's words (#4392)", () => {
         for (const each of n.windows) each.close();
       }
     });
+  });
+
+  // protects=words composed inside a change from a Word file, which has no AI words, stay when another window rejects it before or after the composition ends; fails_when=the composed words are born with the change's mark and go with it
+  describe.each([true, false])("in a change from a Word file, ended first: %s", (endedFirst) => {
+    it.each(["Reject item", "Reject all"] as const)(
+      "%s from another window keeps them",
+      async (decision) => {
+        const n = note(2, WORD);
+        try {
+          const [mine, other] = n.windows.map((each) => each.editor);
+          if (!mine || !other) throw new Error("Two windows are open.");
+          startInAiWords(mine);
+          expect(marksOn(mine, COMPOSED)).toEqual([]);
+          if (endedFirst) await commit(mine, COMPOSED);
+          decide(n, decision, other, WORD.id);
+          if (!endedFirst) await commit(mine, COMPOSED);
+          for (const reader of [mine, other]) {
+            expect(reader.state.doc.textContent).toContain(`11 22${COMPOSED}.`);
+            expect(reader.state.doc.textContent.match(AI_LETTERS) ?? []).toEqual([]);
+          }
+        } finally {
+          for (const each of n.windows) each.close();
+        }
+      },
+    );
+  });
+
+  // protects=words composed among the AI's pending words and moved with them before the composition ends go with the move, as a copied slice keeps the User's words, and a Reject keeps them; fails_when=the composed words carry the change's mark, so the copied slice leaves them out and the move deletes them
+  it("keeps words composed among the AI's words when they are moved before the composition ends", async () => {
+    const n = note(1);
+    try {
+      const mine = n.windows[0]?.editor;
+      if (!mine) throw new Error("A window is open.");
+      startInAiWords(mine);
+      const from = at(mine, COMPOSED, 0);
+      const to = at(mine, ".", 1);
+      const range = TextSelection.create(mine.state.doc, from, to);
+      mine.view.dispatch(mine.state.tr.setSelection(range));
+      const moved = acceptedSlice(range.content());
+      const target = at(mine, "33 44.", 6);
+      const tr = mine.state.tr.deleteSelection();
+      const dropAt = tr.mapping.map(target);
+      mine.view.dispatch(tr.replaceRange(dropAt, dropAt, moved).setMeta("uiEvent", "drop"));
+      await commit(mine, COMPOSED);
+      expect(mine.state.doc.textContent).toBe(`11 22pqr33 44.${COMPOSED}.`);
+      decide(n, "Reject item", mine);
+      expect(mine.state.doc.textContent).toBe(`11 2233 44.${COMPOSED}.`);
+    } finally {
+      for (const each of n.windows) each.close();
+    }
+  });
+
+  // protects=with the AI's own "你好" among its words and the caret moved past it before the composition ends, a Reject removes the AI's and keeps the User's; fails_when=the end of the composition unmarks words by their text near the caret
+  it("keeps the User's composed words, not the AI's same words, when the caret moved on", async () => {
+    const n = note(1, CHANGE, `pqr${COMPOSED}stu`);
+    try {
+      const editor = n.windows[0]?.editor;
+      if (!editor) throw new Error("A window is open.");
+      caret(editor, "pqr", 1);
+      compose(editor, ["N", "NI", COMPOSED], 1);
+      caret(editor, `qr${COMPOSED}`, 4);
+      await commit(editor, COMPOSED);
+      decide(n, "Reject item", editor);
+      expect(editor.state.doc.textContent).toBe(`11 22.33 44.`.replace("22.", `22${COMPOSED}.`));
+    } finally {
+      for (const each of n.windows) each.close();
+    }
   });
 });

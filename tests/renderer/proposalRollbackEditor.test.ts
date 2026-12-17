@@ -14,13 +14,15 @@
  */
 import type { Editor } from "@tiptap/core";
 import { Fragment, Slice } from "@tiptap/pm/model";
-import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
+  PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
@@ -191,7 +193,19 @@ function marksOnSubstring(editor: Editor, needle: string): string[] {
 }
 
 /** An input method's updates at the caret, each replacing the one before, as ProseMirror reads them. */
+/** An input method's updates, after the editor's handlers saw it start at a caret with no page. */
 function compose(editor: Editor, updates: readonly string[], id = 1): void {
+  const view = {
+    get state() {
+      return editor.state;
+    },
+    dispatch: (tr: Transaction) => editor.view.dispatch(tr),
+    composing: false,
+    dom: { ownerDocument: { getSelection: () => null }, contains: () => false },
+  } as unknown as EditorView;
+  for (const plugin of editor.state.plugins) {
+    plugin.props.handleDOMEvents?.compositionstart?.call(plugin, view, {} as CompositionEvent);
+  }
   let shown = "";
   for (const update of updates) {
     const to = editor.state.selection.from;
@@ -480,35 +494,48 @@ describe("bound-editor staged Proposal rollback (#4392)", () => {
     expect(state.doc.rangeHasMark(3, 4, insertMark)).toBe(false);
   });
 
+  const readsPerKey = (paragraphs: number, pendingBlock = false) => {
+    const editor = headlessEditor();
+    const plugins = editor.state.plugins.filter((plugin) =>
+      /^(ownProposalMarks|proposalBlocksTyped)\$/.test((plugin as unknown as { key: string }).key),
+    );
+    expect(plugins).toHaveLength(2);
+    const lines = Array.from({ length: paragraphs }, (_, index) => ({
+      type: "paragraph",
+      attrs: {},
+      content: [{ type: "text", text: `Plain User line ${index}.`, marks: [] as object[] }],
+    }));
+    if (pendingBlock) {
+      lines.splice(paragraphs - 2, 0, {
+        type: "paragraph",
+        attrs: { [PROPOSAL_ATTRIBUTE]: { kind: "insert", id: "p-near-end", request: "r-1" } },
+        content: [{ type: "text", text: "The AI's new line.", marks: [{ type: GENERATED_MARK }] }],
+      });
+    }
+    const doc = editor.schema.nodeFromJSON({ type: "doc", content: lines });
+    let state = EditorState.create({ doc, plugins, selection: TextSelection.create(doc, 3) });
+    const reads = [
+      vi.spyOn(Fragment.prototype, "child"),
+      vi.spyOn(Fragment.prototype, "forEach"),
+      vi.spyOn(Fragment.prototype, "nodesBetween"),
+    ];
+    for (const key of "abc") state = state.apply(state.tr.insertText(key));
+    const count = reads.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+    for (const spy of reads) spy.mockRestore();
+    return count;
+  };
+
   // protects=with no pending change, a key typed in a long Note makes the change plugins read no more of it than in a short one: neither walks the Note, by descendants or child by child (carryEscapedProposalText among them); fails_when=a typing guard walks every node on each key
   it("reads no more of a long Note than a short one per key with nothing pending", () => {
-    const readsPerKey = (paragraphs: number) => {
-      const editor = headlessEditor();
-      const plugins = editor.state.plugins.filter((plugin) =>
-        /^(ownProposalMarks|proposalBlocksTyped)\$/.test(
-          (plugin as unknown as { key: string }).key,
-        ),
-      );
-      expect(plugins).toHaveLength(2);
-      const doc = editor.schema.nodeFromJSON({
-        type: "doc",
-        content: Array.from({ length: paragraphs }, (_, index) => ({
-          type: "paragraph",
-          content: [{ type: "text", text: `Plain User line ${index}.` }],
-        })),
-      });
-      let state = EditorState.create({ doc, plugins, selection: TextSelection.create(doc, 3) });
-      const reads = [
-        vi.spyOn(Fragment.prototype, "child"),
-        vi.spyOn(Fragment.prototype, "forEach"),
-        vi.spyOn(Fragment.prototype, "nodesBetween"),
-      ];
-      for (const key of "abc") state = state.apply(state.tr.insertText(key));
-      const count = reads.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
-      for (const spy of reads) spy.mockRestore();
-      return count;
-    };
     expect(readsPerKey(2_000)).toBe(readsPerKey(20));
+  });
+
+  // protects=with a pending Block near the end of a long Note, each key reads the Note once at most (about 5 reads a paragraph), so twice the paragraphs cost at most twice the reads; fails_when=a key walks the Note more than once, or once per pending span
+  it("reads a long Note at most once per key with a pending Block near its end", () => {
+    const half = readsPerKey(500, true);
+    const full = readsPerKey(1_000, true);
+    expect(full).toBeLessThanOrEqual(2 * half);
+    expect(full).toBeLessThanOrEqual(6 * 1_000 * "abc".length);
   });
 
   // protects=the typing guards never set the caret's stored marks inside a pending change's words: stored marks there make ProseMirror redraw the caret's marks when an input method starts; fails_when=ownProposalMarksPlugin keeps Proposal marks off typing by setting storedMarks

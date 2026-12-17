@@ -69,34 +69,51 @@ export function spliceRemovedRanges(
     .trim();
 }
 
+type StartsWithProse = (at: number) => boolean;
+
+/**
+ * Whether the next prose starts at a position: each answer O(1) inside `[from, end)` after one
+ * Z-match over that range, so candidates in a window never compare the prose again (#4392).
+ */
+function proseStartsIn(
+  raw: string,
+  nextProse: string | null,
+  from: number,
+  end: number,
+  stats?: StripWorkStats,
+): StartsWithProse {
+  if (nextProse === null || nextProse.length === 0) return () => false;
+  const pLen = nextProse.length;
+  const limit = Math.min(raw.length, end + pLen);
+  let lcp: Int32Array | null = null;
+  return (at) => {
+    if (at < from || at + pLen > limit) return startsWithCounted(raw, nextProse, at, stats);
+    lcp ??= zMatch(nextProse, raw, from, stats, limit);
+    return lcp[at - from] === pLen;
+  };
+}
+
 function directBoundariesOk(
   raw: string,
   idx: number,
   endIdx: number,
   pos: number,
   nextNonWs: Int32Array,
-  nextProse: string | null,
-  stats?: StripWorkStats,
+  proseAt: StartsWithProse,
 ): boolean {
   const rLen = raw.length;
   const immediatelyAfterAnchor = (nextNonWs[pos] ?? rLen) >= idx;
   const lineOrEndBefore = idx === 0 || raw.charCodeAt(idx - 1) === 10;
   const lineOrEndAfter = endIdx === rLen || raw.charCodeAt(endIdx) === 10;
   const needProse = !lineOrEndAfter || (!lineOrEndBefore && !immediatelyAfterAnchor);
-  const followedByNextProse =
-    needProse &&
-    nextProse !== null &&
-    nextProse.length > 0 &&
-    startsWithCounted(raw, nextProse, nextNonWs[endIdx] ?? rLen, stats);
+  const followedByNextProse = needProse && proseAt(nextNonWs[endIdx] ?? rLen);
   const beforeOk =
     lineOrEndBefore ||
     immediatelyAfterAnchor ||
     (followedByNextProse && (pos > 0 || GLUE_PUNCT.test(raw[idx - 1] ?? "")));
   if (!beforeOk) return false;
   if (lineOrEndAfter) return true;
-  return (
-    followedByNextProse && nextProse !== null && !startsWithCounted(raw, nextProse, idx, stats)
-  );
+  return followedByNextProse && !proseAt(idx);
 }
 
 /**
@@ -119,7 +136,9 @@ export function findDirectMatchBounded(
   if (
     anchor + targetLen <= rLen &&
     startsWithCounted(raw, target, anchor, stats) &&
-    directBoundariesOk(raw, anchor, anchor + targetLen, pos, nextNonWs, nextProse, stats)
+    directBoundariesOk(raw, anchor, anchor + targetLen, pos, nextNonWs, (at) =>
+      nextProse ? startsWithCounted(raw, nextProse, at, stats) : false,
+    )
   ) {
     return { match: { start: anchor, end: anchor + targetLen } };
   }
@@ -130,10 +149,11 @@ export function findDirectMatchBounded(
     const scanEnd = Math.min(rLen, scanFrom + windowLen);
     const lcp = zMatch(target, raw, scanFrom, stats, scanEnd);
     const maxI = scanEnd - scanFrom - targetLen;
+    const proseAt = proseStartsIn(raw, nextProse, scanFrom, scanEnd, stats);
     for (let i = 0; i <= maxI; i += 1) {
       if (lcp[i] !== targetLen) continue;
       const idx = scanFrom + i;
-      if (directBoundariesOk(raw, idx, idx + targetLen, pos, nextNonWs, nextProse, stats)) {
+      if (directBoundariesOk(raw, idx, idx + targetLen, pos, nextNonWs, proseAt)) {
         return {
           match: { start: idx, end: idx + targetLen },
           ...(scanFrom === pos && scanEnd === rLen && { fullLcp: lcp }),
