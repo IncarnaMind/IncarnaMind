@@ -1,6 +1,7 @@
 import type { ProposalSummary } from "../../shared/changeSummary";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { AgentProposed, AgentToldCitations } from "./access";
+import type { ChangedElsewhere } from "./noteWriteVersion";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -101,6 +102,7 @@ export function buildProposeResultBody(params: {
     placedAtEndFromRead: boolean;
     beforeLastParagraph: string | null;
     placedAfterAccepted: string | null;
+    elsewhere: ChangedElsewhere;
     now: { version: string; paragraphs: readonly { blockId: string; name: string }[] };
     uncited: readonly { blockId: string; sentence: string }[];
   };
@@ -166,6 +168,7 @@ export function buildProposeResultBody(params: {
       refused,
       next: params.nextToCheck,
       ...(params.unreadDocuments !== undefined && { unreadDocuments: params.unreadDocuments }),
+      ...(written.elsewhere && { elsewhere: t(`agents.propose.elsewhere.${written.elsewhere}`) }),
       ...proposeDoneField(
         params.isConversation,
         params.nextToCheck,

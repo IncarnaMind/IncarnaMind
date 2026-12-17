@@ -1201,7 +1201,8 @@ function settledIn(
     const head = `${path}/${element.nodeName}${level ?? ""}:${proposalOf(element)}#`;
     parts.push(`${head}${typeof id === "string" ? id : ""}`, ...words);
     const content = targetHash([head, ...words].join("\u0001"));
-    if (typeof id === "string") kept.set(id, { users: users.join(""), reach: reach.join(""), content });
+    if (typeof id === "string")
+      kept.set(id, { users: users.join(""), reach: reach.join(""), content });
   };
   // Only what `namedNote` reads of a Block: a container's attributes (an Answer's state, a
   // list's), a Block's checks and the ids a window may give a container leave it as it was.

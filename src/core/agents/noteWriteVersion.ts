@@ -17,9 +17,10 @@ import {
 import { invalidNoteWrite } from "./noteWriteRefusal";
 import { isEmptyNoteForFirstWrite, type NamedNote, type Settled, settledOf } from "./proposals";
 
+import { AgentRefusedError } from "./refusals";
+
 /** Who changed other parts of the Note than a landed write names: null when nobody did. */
 export type ChangedElsewhere = "user" | "agent" | null;
-import { AgentRefusedError } from "./refusals";
 
 export interface BuiltOnToldResult {
   changes: AskedChange[];
@@ -174,7 +175,8 @@ export function resolveVersionedChanges(
   }
   const { note, then, effective, settled, now, waitingStillPending, waitingAccepted, beside } =
     inspected;
-  const changedHere = () => new AgentRefusedError("changed", t(`agents.problem.${beside?.() ?? "changedByUser"}`));
+  const changedHere = () =>
+    new AgentRefusedError("changed", t(`agents.problem.${beside?.() ?? "changedByUser"}`));
   const noteTitled = note.paragraphs[0]?.name === "¶0";
   let goesOn: number | undefined;
   let placedAtEndFromRead = false;
@@ -264,7 +266,8 @@ export function resolveVersionedChanges(
   const cause = beside?.();
   return {
     changes,
-    elsewhere: !cause || cause === "changedByYou" ? null : cause === "changedByUser" ? "user" : "agent",
+    elsewhere:
+      !cause || cause === "changedByYou" ? null : cause === "changedByUser" ? "user" : "agent",
     prevKnown: then.known,
     prevMovedFrom: then.movedFrom,
     placedAtEndFromRead,
