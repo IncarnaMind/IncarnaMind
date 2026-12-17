@@ -111,7 +111,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   ): Promise<LaidOut | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
     const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
-    const abandoned = () => isStale() || stillAllowed?.() === false;
+    const abandoned = () =>
+      isStale() || stillAllowed?.() === false || deps.closing?.aborted === true;
     inFlight.set(conversationId, (inFlight.get(conversationId) ?? 0) + 1);
     try {
       const target = await deps.store.resolveTarget?.(conversationId);
@@ -195,6 +196,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           plans.delete(conversationId);
           return null;
         }
+        // A closing store writes nothing and says so with no result: no folder to hand on (#1741).
+        if (synced === undefined && deps.closing?.aborted) return null;
         const actualDir = synced?.libraryDir ?? plannedDir;
         if (actualDir !== plannedDir) {
           if (attempt === 0) {

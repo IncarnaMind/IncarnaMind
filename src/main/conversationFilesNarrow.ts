@@ -6,6 +6,7 @@ import type {
   LaidOutConversationRecord,
 } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
+import type { FilesWork } from "../core/agents/conversationFilesWork";
 import {
   errorCode,
   MANIFEST_FILE,
@@ -21,7 +22,7 @@ import {
   manifestReadLimit,
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
-import { canonicalFolderKey, type StoreWork } from "./conversationFilesVerify";
+import { canonicalFolderKey } from "./conversationFilesVerify";
 
 const UNLINK_BATCH = 64;
 
@@ -167,20 +168,17 @@ export function createCopiesRemover(deps: {
   readonly resolveFolder: (key: string) => Promise<string | null>;
   readonly currentRoot: () => Promise<string | null>;
   readonly state: ConversationFilesState;
-  readonly work: StoreWork;
+  readonly work: FilesWork;
 }): NonNullable<ConversationFilesAdapter["remove"]> {
   return (key, relPaths, listings, renderIndex, libraryDir, usedAt) => {
-    if (deps.work.isClosed()) return Promise.resolve();
     const genAtCall = deps.generations.get(key) ?? 0;
     const isStale = () => (deps.generations.get(key) ?? 0) !== genAtCall;
-    // Checked only before the first write: once begun, the copies and their record go together.
-    const unwanted = () => deps.work.isClosed() || isStale();
     const removed = deps.enqueue(key, async () => {
-      if (unwanted()) return;
+      if (isStale()) return;
       const folder = await deps.resolveFolder(key);
-      if (!folder || unwanted()) return;
+      if (!folder || isStale()) return;
       await deps.enqueueFolder(await canonicalFolderKey(folder), async () => {
-        if (unwanted()) return;
+        if (isStale()) return;
         const root = await deps.currentRoot();
         await removeConversationCopies({
           key,
@@ -196,7 +194,7 @@ export function createCopiesRemover(deps: {
         });
       });
     });
-    return deps.work.track(removed);
+    return deps.work.track(removed, key);
   };
 }
 

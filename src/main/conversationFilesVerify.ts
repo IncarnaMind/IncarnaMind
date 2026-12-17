@@ -28,27 +28,6 @@ export function createKeyedQueue() {
   };
 }
 
-/** What a store has started, so that closing it starts nothing more and waits for the rest (#1741). */
-export function createStoreWork() {
-  let closed = false;
-  const running = new Set<Promise<unknown>>();
-  return {
-    isClosed: () => closed,
-    track<T>(started: Promise<T>): Promise<T> {
-      running.add(started);
-      const settled = () => running.delete(started);
-      started.then(settled, settled);
-      return started;
-    },
-    async close(): Promise<void> {
-      closed = true;
-      while (running.size > 0) await Promise.allSettled([...running]);
-    },
-  };
-}
-
-export type StoreWork = ReturnType<typeof createStoreWork>;
-
 /** Resolves a stable canonical folder key even before the leaf directory is created (#4392). */
 export async function canonicalFolderKey(folder: string): Promise<string> {
   const existing = await realpath(folder).catch(() => null);

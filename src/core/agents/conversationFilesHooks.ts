@@ -100,6 +100,8 @@ export function createCoreConversationFilesHooks(deps: {
   /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
   onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
   lifetime?: AbortSignal;
+  /** Aborted once the files start closing, before the core does (#1741). */
+  filesClosing?: AbortSignal;
 }):
   | (ConversationFilesTurnHooks & {
       forgetPlan(conversationId: string): void;
@@ -192,6 +194,7 @@ export function createCoreConversationFilesHooks(deps: {
             });
           }
         },
+        closing: deps.filesClosing ?? deps.lifetime,
         log: deps.adapters.log,
       }
     : null;
@@ -266,7 +269,7 @@ export function createCoreConversationFiles(
   const watch = conversationFiles?.reachWatch;
   if (watch) {
     wireReachWatch(watch, deps.events, deps.lifetime, () =>
-      laidOutConversations(deps.db, deps.adapters.conversationFilesStore),
+      laidOutConversations(deps.db, deps.adapters.conversationFilesStore, deps.lifetime),
     );
   }
   const conversationFilesClear = createConversationFilesCleaner(

@@ -306,8 +306,11 @@ const NARROWING_EVENTS = [
 export async function laidOutConversations(
   db: Database,
   store: ConversationFilesAdapter | undefined,
+  lifetime?: AbortSignal,
 ): Promise<LaidOutConversation[]> {
   const records = (await store?.laidOut?.()) ?? [];
+  // The database may have closed while the records were read (#1741).
+  if (lifetime?.aborted) return [];
   return records.map((record) => {
     // Its Note, and every other Note it was asked from, must still be there: a deletion whose
     // clear was cut short leaves the conversation's row live (#4392).

@@ -1,12 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Logger } from "../../src/core/adapters";
 import type {
   ConversationFileSyncItem,
   ConversationFilesAdapter,
-  ConversationFilesBounds,
 } from "../../src/core/agents/conversationFilesAdapter";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
@@ -63,7 +62,7 @@ function heldStore(
   files: Awaited<ReturnType<typeof conversationsRoot>>,
   held: ReturnType<typeof makeGate>,
   entered: ReturnType<typeof makeGate>,
-  extra: { bounds?: ConversationFilesBounds; log?: Logger } = {},
+  extra: { log?: Logger } = {},
 ) {
   let first = true;
   const store = createConversationFilesStore({
@@ -120,44 +119,15 @@ describe("closing the app with conversation files being written (#1741)", () => 
     });
     await entered.shut;
 
-    const closing = core.close();
+    const closing = core.closingFiles();
     held.open();
     await closing;
+    core.close();
     const atClose = snapshot(files.root);
     await sweep();
 
     expect(snapshot(files.root)).toEqual(atClose);
     expect(atClose).toEqual(before);
-  });
-
-  it("holds close no longer than its limit when a write never settles, and logs it", async () => {
-    const files = await conversationsRoot();
-    await idleConversation(files);
-    const warnings: string[] = [];
-    const log: Logger = {
-      info: () => undefined,
-      warn: (event) => {
-        warnings.push(event);
-      },
-      error: () => undefined,
-    };
-    const held = makeGate();
-    const entered = makeGate();
-    const { store, sweep } = heldStore(files, held, entered, { bounds: { closeMs: 50 }, log });
-    const core = startCore(await createTempDataFolder(), {
-      conversationFiles: true,
-      conversationFilesStore: store,
-      log,
-    });
-    await entered.shut;
-
-    await core.close();
-    expect(warnings).toContain("agents.conversationFiles.closeTimedOut");
-
-    const atClose = snapshot(files.root);
-    held.open();
-    await sweep();
-    expect(snapshot(files.root)).toEqual(atClose);
   });
 
   it("stops a layout running when the store closes, and lays out none asked for after", async () => {
@@ -170,9 +140,9 @@ describe("closing the app with conversation files being written (#1741)", () => 
 
     const running = store.sync("conversation-1", items, "INDEX");
     await entered.shut;
-    const closing = store.close?.();
+    store.close?.();
     held.open();
-    await closing;
+    await store.settled?.();
     await running;
     const late = await store.sync("conversation-2", items, "INDEX");
 
@@ -181,25 +151,28 @@ describe("closing the app with conversation files being written (#1741)", () => 
     expect(snapshot(files.root)).toEqual(["conversation-1/"]);
   });
 
-  it("takes away no copies once close has begun, whether waiting in line then or asked for after", async () => {
+  it("finishes a removal waiting in line when closing begins, and one asked for after", async () => {
     const files = await conversationsRoot();
     await idleConversation(files);
-    const before = snapshot(files.root);
     const held = makeGate();
     const entered = makeGate();
     const { store } = heldStore(files, held, entered);
     const removeBerth = () =>
       store.remove?.("conversation-1", ["Berth.md.txt"], [], () => "INDEX", "library");
+    const berth = join(files.root, "conversation-1", "library", "Berth.md.txt");
 
     const running = store.sync("conversation-1", [fileItem("Tide.md.txt", "Tide table.")], "INDEX");
     await entered.shut;
     const waiting = removeBerth();
-    const closing = store.close?.();
+    store.close?.();
+    const after = removeBerth();
     held.open();
-    await closing;
-    await Promise.all([running, waiting, removeBerth()]);
+    await store.settled?.();
+    const atSettled = snapshot(files.root);
+    await Promise.all([running, waiting, after]);
 
-    expect(snapshot(files.root)).toEqual(before);
+    expect(existsSync(berth)).toBe(false);
+    expect(snapshot(files.root)).toEqual(atSettled);
   });
 
   it("reads no more of the Library once the store closes between two of its files", async () => {
@@ -221,7 +194,8 @@ describe("closing the app with conversation files being written (#1741)", () => 
         // Long enough that the layout gives way before the next file, which is when the app closes.
         busyFor(20);
         setImmediate(() => {
-          closing = store.close?.();
+          store.close?.();
+          closing = store.settled?.() ?? Promise.resolve();
         });
       }),
       fileItem("Tide.md.txt", "Tide table.", () => read.push("Tide")),
@@ -248,7 +222,8 @@ describe("closing the app with conversation files being written (#1741)", () => 
         const until = performance.now() + 20;
         while (performance.now() < until) {}
         setImmediate(() => {
-          closing = first.close?.();
+          first.close?.();
+          closing = first.settled?.() ?? Promise.resolve();
         });
       }),
       fileItem("Tide.md.txt", "Tide table."),
@@ -290,5 +265,187 @@ describe("closing the app with conversation files being written (#1741)", () => 
 
     expect(await next.evict?.({ nowMs: Date.now(), idleMs: 60 * 60 * 1000 })).toBe(1);
     expect(existsSync(left)).toBe(false);
+  });
+});
+
+/** A store on `files` whose every look for a conversation's folder waits for `held`. */
+function folderHeldStore(
+  files: Awaited<ReturnType<typeof conversationsRoot>>,
+  held: ReturnType<typeof makeGate>,
+  entered: ReturnType<typeof makeGate>,
+) {
+  return createConversationFilesStore({
+    folderOf: async (key) => {
+      entered.open();
+      await held.shut;
+      return files.folderOf(key);
+    },
+    conversationsRoot: () => files.root,
+    stateFile: files.stateFile,
+  });
+}
+
+/** Conversations laid out now, each with one file, by a store that is then let go. */
+async function laidOut(files: Awaited<ReturnType<typeof conversationsRoot>>, keys: string[]) {
+  const earlier = createConversationFilesStore({
+    folderOf: files.folderOf,
+    conversationsRoot: () => files.root,
+    stateFile: files.stateFile,
+  });
+  for (const key of keys) {
+    await earlier.sync(key, [fileItem("Secret.md.txt", "Berth 4 is private.")], "INDEX");
+  }
+  return keys.map((key) => join(files.root, key, "library", "Secret.md.txt"));
+}
+
+const nextStart = (files: Awaited<ReturnType<typeof conversationsRoot>>) =>
+  createConversationFilesStore({
+    folderOf: files.folderOf,
+    conversationsRoot: () => files.root,
+    stateFile: files.stateFile,
+  });
+
+describe("removing conversation files when the app quits (#1741)", () => {
+  it("removes the files when Local mode is turned on just before the quit", async () => {
+    const files = await conversationsRoot();
+    const [secret] = await laidOut(files, ["conversation-1"]);
+    // The switch off, as most launches are: the store is wired all the same, to remove files.
+    const store = nextStart(files);
+    const core = startCore(await createTempDataFolder(), { conversationFilesStore: store });
+    // The sweep the core starts with is over, so nothing else holds the quit.
+    for (let running = store.settled?.(); running; running = store.settled?.()) await running;
+
+    const turnedOn = core.setLocalOnly(true);
+    await core.closingFiles();
+    expect(existsSync(secret as string)).toBe(false);
+    core.close();
+    await turnedOn.catch(() => undefined);
+  });
+
+  it("finishes a clear asked for once closing began, for a folder the record never listed", async () => {
+    const files = await conversationsRoot();
+    const [secret] = await laidOut(files, ["conversation-1"]);
+    await rm(files.stateFile);
+    const store = nextStart(files);
+
+    await store.markPendingClear?.("conversation-1");
+    store.close?.();
+    const cleared = store.clear("conversation-1");
+    await store.settled?.();
+
+    expect(existsSync(secret as string)).toBe(false);
+    await cleared;
+  });
+
+  it("finishes every clear of more conversations than are cleared at once", async () => {
+    const files = await conversationsRoot();
+    const keys = Array.from({ length: 10 }, (_, index) => `conversation-${index + 1}`);
+    const secrets = await laidOut(files, keys);
+    const store = nextStart(files);
+
+    const cleared = keys.map(async (key) => {
+      await store.markPendingClear?.(key);
+      await store.clear(key);
+    });
+    store.close?.();
+    await store.settled?.();
+
+    expect(secrets.filter((path) => existsSync(path))).toEqual([]);
+    await Promise.all(cleared);
+  });
+
+  it("waits for a listing of the laid-out conversations under way, which changes nothing after", async () => {
+    const files = await conversationsRoot();
+    await laidOut(files, ["conversation-1"]);
+    const left = `${files.stateFile}.99999999.3.tmp`;
+    await writeFile(left, "{");
+    const store = nextStart(files);
+
+    const listing = store.laidOut?.();
+    store.close?.();
+    await store.settled?.();
+    const atSettled = snapshot(files.root);
+    await listing;
+
+    expect(snapshot(files.root)).toEqual(atSettled);
+    expect(await store.laidOut?.()).toEqual([]);
+  });
+
+  it("waits for a conversation's folder being found, and finds none once closing began", async () => {
+    const files = await conversationsRoot();
+    const held = makeGate();
+    const entered = makeGate();
+    const store = folderHeldStore(files, held, entered);
+
+    let found = false;
+    const finding = store.resolveTarget?.("conversation-late").then(() => {
+      found = true;
+    });
+    await entered.shut;
+    store.close?.();
+    const settled = store.settled?.();
+    held.open();
+    await settled;
+    const atSettled = snapshot(files.root);
+    expect(found).toBe(true);
+    await finding;
+
+    expect(snapshot(files.root)).toEqual(atSettled);
+    expect(await store.resolveTarget?.("conversation-later")).toBeNull();
+    expect(existsSync(join(files.root, "conversation-later"))).toBe(false);
+  });
+
+  it("reads nothing from the closed database for a listing still under way when the core closes", async () => {
+    const files = await conversationsRoot();
+    await laidOut(files, ["conversation-1"]);
+    const warnings: string[] = [];
+    const log: Logger = {
+      info: () => undefined,
+      warn: (event) => {
+        warnings.push(event);
+      },
+      error: () => undefined,
+    };
+    const store = nextStart(files);
+    const core = startCore(await createTempDataFolder(), {
+      conversationFiles: true,
+      conversationFilesStore: store,
+      log,
+    });
+
+    core.close();
+    await store.settled?.();
+    await new Promise((done) => setTimeout(done, 20));
+
+    expect(warnings).not.toContain("agents.conversationFiles.startPassFailed");
+  });
+
+  it("marks what a removal left at the quit's limit, and the next start removes it with the switch off", async () => {
+    const files = await conversationsRoot();
+    await idleConversation(files);
+    const held = makeGate();
+    const entered = makeGate();
+    const { store } = heldStore(files, held, entered);
+    const berth = join(files.root, "conversation-1", "library", "Berth.md.txt");
+
+    const removing = store.remove?.(
+      "conversation-1",
+      ["Berth.md.txt"],
+      [],
+      () => "INDEX",
+      "library",
+    );
+    await entered.shut;
+    store.close?.();
+    await store.markUnfinished?.();
+    expect(existsSync(berth)).toBe(true);
+
+    expect(await nextStart(files).evict?.({ nowMs: Date.now(), idleMs: TWO_HOURS_MS * 10 })).toBe(
+      1,
+    );
+    expect(existsSync(berth)).toBe(false);
+    held.open();
+    // Gone at the next start, the folder these were working on is no longer there for them.
+    await Promise.allSettled([removing]);
   });
 });

@@ -81,6 +81,7 @@ import {
   refreshLoginShellEnvironments,
   systemBrowser,
 } from "./platform";
+import { createQuitWait } from "./quitWait";
 import { acquireInstance } from "./singleInstance";
 import {
   exitAfterFailedUpdate,
@@ -358,6 +359,7 @@ function callWatching(): { callWatcher?: CallWatcher } {
 }
 
 let core: Core | undefined;
+const quitWait = createQuitWait(() => core ?? null, logger);
 
 app.on("browser-window-created", (_event, created) => {
   const contentsId = created.webContents.id;
@@ -961,7 +963,11 @@ app.whenReady().then(async () => {
     let handoff: UpdateHandoff | undefined;
     startAutoUpdates(
       startedCore,
-      settleQuit,
+      async () => {
+        if (!(await settleQuit())) return false;
+        await quitWait.settled();
+        return true;
+      },
       (error, language, reopens) => {
         closingForUpdate = true;
         windowStore.markQuitting();
@@ -983,29 +989,35 @@ app.whenReady().then(async () => {
             .catch((problemError: unknown) =>
               logger.exception("app.updateProblemFailed", problemError),
             )
+            .finally(() => quitWait.settled())
             .finally(() => exitAfterFailedUpdate(app, () => core?.close(), null));
           return;
         }
         // Automatic installation is already inside Electron’s terminal quit event.
         if (!reopens) return;
-        restartAfterFailedUpdate(
-          app,
-          () => {
-            for (const window of BrowserWindow.getAllWindows()) window.hide();
-            dialog.showMessageBoxSync({
-              type: "error",
-              title: translate(language, "update.failed.title"),
-              message: translate(language, "update.failed.title"),
-              detail: translate(language, "update.failed.detail"),
-              buttons: [translate(language, "update.failed.reopen")],
-              defaultId: 0,
-              cancelId: 0,
-              noLink: true,
-            });
-          },
-          () => core?.close(),
-          recoveryId,
-        );
+        void quitWait
+          .settled()
+          .finally(() =>
+            restartAfterFailedUpdate(
+              app,
+              () => {
+                for (const window of BrowserWindow.getAllWindows()) window.hide();
+                dialog.showMessageBoxSync({
+                  type: "error",
+                  title: translate(language, "update.failed.title"),
+                  message: translate(language, "update.failed.title"),
+                  detail: translate(language, "update.failed.detail"),
+                  buttons: [translate(language, "update.failed.reopen")],
+                  defaultId: 0,
+                  cancelId: 0,
+                  noLink: true,
+                });
+              },
+              () => core?.close(),
+              recoveryId,
+            ),
+          )
+          .catch((exitError: unknown) => logger.exception("app.updateExitFailed", exitError));
       },
       (reopens) => {
         closingForUpdate = true;
@@ -1074,23 +1086,8 @@ app.on("window-all-closed", () => {
     appEnd.quit("lastWindow");
 });
 
-let deckWritesWaited = false;
-let coreClosing: Promise<void> | null = null;
 app.on("will-quit", (event) => {
-  // Words a window's open slide text box handed over as it closed may still be being written; a
-  // write that never settles holds the quit 10 seconds at most.
-  const writing = deckWritesWaited ? null : core?.writingDecks();
-  if (writing) {
-    event.preventDefault();
-    deckWritesWaited = true;
-    void Promise.race([writing, new Promise((done) => setTimeout(done, 10_000))]).finally(() =>
-      app.quit(),
-    );
-    return;
-  }
+  if (quitWait.hold(event, () => app.quit())) return;
   globalShortcut.unregisterAll();
-  if (!core || coreClosing) return;
-  // Electron would exit with the conversation files still being written (#1741).
-  event.preventDefault();
-  coreClosing = core.close().finally(() => app.quit());
+  core?.close();
 });

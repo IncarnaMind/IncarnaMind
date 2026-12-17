@@ -52,15 +52,12 @@ export interface ConversationFilesEvictOptions {
 export const CONVERSATION_FILES_IDLE_MS = 60 * 60 * 1000;
 export const CONVERSATION_FILES_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
 export const CONVERSATION_FILES_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
-/** The longest the core's close waits for conversation files still being written (#1741). */
-export const CONVERSATION_FILES_CLOSE_MS = 5_000;
 
-/** Optional overrides for mirrored conversation files (defaults: 1 h idle, 15 min sweep, 2 GiB, 5 s close). */
+/** Optional retention overrides for mirrored conversation files (defaults: 1 h idle, 15 min sweep, 2 GiB). */
 export interface ConversationFilesBounds {
   readonly idleMs?: number;
   readonly sweepMs?: number;
   readonly maxTotalBytes?: number;
-  readonly closeMs?: number;
 }
 
 /** A Folder's own INDEX.txt, rendered from the sizes of the files laid out (#4392). */
@@ -111,10 +108,14 @@ export interface ConversationFilesAdapter {
   laidOut?(): Promise<readonly LaidOutConversationRecord[]>;
   evict?(options: ConversationFilesEvictOptions): Promise<number>;
   /**
-   * Starts nothing more and stops what is running at its next step; resolves once all the store
-   * had started has settled (#1741).
+   * Starts no new layout or sweep: one running stops at its next write. Removals go on, asked for
+   * before or after (#1741).
    */
-  close?(): Promise<void>;
+  close?(): void;
+  /** Settles once what the store runs, and what it starts meanwhile, is done; null when nothing runs. */
+  settled?(): Promise<void> | null;
+  /** Marks each conversation whose layout or removal still runs to be removed at the next start. */
+  markUnfinished?(): Promise<void>;
 }
 
 /**

@@ -8,16 +8,14 @@ import {
   type ConversationFilesTarget,
   UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
+import { createFilesWork, EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
 import {
   canSafelyClearDir,
-  chooseLibraryDir,
   createSliceYielder,
   isConversationFilesEnabled,
   prepareSyncItems,
-  readManifestStatus,
   removeMirroredFolder,
   syncFilesSliced,
-  targetBindingsOf,
   verifySyncConversationDir,
 } from "./conversationFilesDirs";
 import {
@@ -33,11 +31,13 @@ import {
   evictOneConversationKey,
   evictUnrecordedRootFolders,
   markConversationPendingClear,
+  markUnfinishedPendingClear,
 } from "./conversationFilesRootSweep";
 import { createConversationFilesState, removeLeftoverTemps } from "./conversationFilesState";
 import type { ConversationFilesStoreOptions } from "./conversationFilesStoreOptions";
 import { finalizeSyncManifest } from "./conversationFilesSyncDir";
-import { canonicalFolderKey, createKeyedQueue, createStoreWork } from "./conversationFilesVerify";
+import { targetOfFolder } from "./conversationFilesTarget";
+import { canonicalFolderKey, createKeyedQueue } from "./conversationFilesVerify";
 
 export { isConversationFilesEnabled };
 
@@ -54,7 +54,8 @@ export function createConversationFilesStore(
   const knownFolders = new Map<string, string>();
   const enqueue = createKeyedQueue();
   const enqueueFolder = createKeyedQueue();
-  const work = createStoreWork();
+  const work = createFilesWork();
+  let closed = false;
   const generations = new Map<string, number>();
   const state = createConversationFilesState(options.stateFile, options.log);
   const currentRoot = async (): Promise<string | null> =>
@@ -84,31 +85,17 @@ export function createConversationFilesStore(
     log: options.log,
   };
 
+  const resolveTarget = async (key: string): Promise<ConversationFilesTarget | null> => {
+    const folder = await resolveFolder(key);
+    return folder ? targetOfFolder(key, folder, await currentRoot(), state) : null;
+  };
+
   return {
     ...(options.bounds && { bounds: options.bounds }),
 
-    async resolveTarget(conversationKey: string): Promise<ConversationFilesTarget | null> {
-      const folder = await resolveFolder(conversationKey);
-      if (!folder) return null;
-      const root = await currentRoot();
-      const verified = await verifySyncConversationDir(folder, root);
-      const recorded = await state.get(conversationKey);
-      const recordedMatches = recorded !== null && recorded.folder === folder;
-      const read = await readManifestStatus(folder, recorded?.fileCount ?? 0);
-      if (!recordedMatches && read.kind === "error") throw read.error;
-      const libraryDir =
-        read.kind === "ok"
-          ? read.manifest.libraryDir
-          : recordedMatches
-            ? recorded.libraryDir
-            : await chooseLibraryDir(folder, null);
-      const realConversationDir = verified ?? (await realpath(folder).catch(() => folder));
-      return {
-        libraryDir,
-        conversationDir: folder,
-        realConversationDir,
-        ...(read.kind === "ok" && targetBindingsOf(read.manifest)),
-      };
+    resolveTarget(conversationKey: string): Promise<ConversationFilesTarget | null> {
+      if (closed) return Promise.resolve(null);
+      return work.track(resolveTarget(conversationKey));
     },
 
     sync(
@@ -119,13 +106,12 @@ export function createConversationFilesStore(
       nowMs?: number,
       bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
     ) {
-      if (work.isClosed()) return Promise.resolve(undefined);
+      if (closed) return Promise.resolve(undefined);
       knownKeys.add(conversationKey);
       const genAtCall = generations.get(conversationKey) ?? 0;
       const usedAt = nowMs ?? Date.now();
       const laidOut = enqueue(conversationKey, async () => {
-        const isStale = () =>
-          work.isClosed() || (generations.get(conversationKey) ?? 0) !== genAtCall;
+        const isStale = () => closed || (generations.get(conversationKey) ?? 0) !== genAtCall;
         if (isStale()) return;
         const folder = await resolveFolder(conversationKey);
         if (!folder || isStale()) return;
@@ -161,7 +147,8 @@ export function createConversationFilesStore(
           let dirty = prevManifest === null;
           const abortIfStale = async (): Promise<boolean> => {
             if (!isStale()) return false;
-            if (work.isClosed()) return true;
+            // Closing: what it has written stays, and the conversation's next layout finishes it.
+            if (closed) return true;
             const existing = await state.get(conversationKey).catch(() => null);
             if (!(await canSafelyClearDir(folder, root, folder))) return true;
             if (!existing?.pendingClear) await state.delete(conversationKey);
@@ -243,7 +230,7 @@ export function createConversationFilesStore(
           return { libraryDir };
         });
       });
-      return work.track(laidOut);
+      return work.track(laidOut, conversationKey);
     },
 
     remove: createCopiesRemover({
@@ -256,16 +243,14 @@ export function createConversationFilesStore(
       work,
     }),
 
-    laidOut: () => laidOutRecords(state),
+    laidOut: () => (closed ? Promise.resolve([]) : work.track(laidOutRecords(state))),
 
     markPendingClear(conversationKey: string) {
-      if (work.isClosed()) return Promise.resolve();
       bump(conversationKey);
-      return work.track(markConversationPendingClear(clearDeps, conversationKey));
+      return work.track(markConversationPendingClear(clearDeps, conversationKey), conversationKey);
     },
 
     clear(conversationKey: string) {
-      if (work.isClosed()) return Promise.resolve();
       bump(conversationKey);
       const cleared = enqueue(conversationKey, async () => {
         let skippedFolder: string | undefined;
@@ -280,20 +265,19 @@ export function createConversationFilesStore(
             : new Error("Mirrored Library folder could not be verified or cleared.");
         }
       });
-      return work.track(cleared);
+      return work.track(cleared, conversationKey);
     },
 
     clearAll() {
-      if (work.isClosed()) return Promise.resolve();
-      return work.track(clearAllConversationFolders(clearDeps, bump, enqueue));
+      const cleared = clearAllConversationFolders(clearDeps, bump, enqueue);
+      return work.track(cleared, EVERY_CONVERSATION);
     },
 
     evict(evictOptions: ConversationFilesEvictOptions): Promise<number> {
-      if (work.isClosed()) return Promise.resolve(0);
+      if (closed) return Promise.resolve(0);
       const evictDeps = { ...clearDeps, bump };
       // Once closed, every conversation counts as in use, so a sweep running takes nothing more away.
-      const protectedOrClosed = (key: string) =>
-        work.isClosed() || evictOptions.isProtected?.(key) === true;
+      const protectedOrClosed = (key: string) => closed || evictOptions.isProtected?.(key) === true;
       const evicted = evictConversationFiles(
         {
           state,
@@ -317,6 +301,10 @@ export function createConversationFilesStore(
       return work.track(evicted);
     },
 
-    close: () => work.close(),
+    close: () => {
+      closed = true;
+    },
+    settled: () => work.settled(),
+    markUnfinished: () => markUnfinishedPendingClear(clearDeps, work.unfinished()),
   };
 }

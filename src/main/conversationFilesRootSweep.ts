@@ -6,7 +6,13 @@ import {
   type ConversationFilesEvictOptions,
   UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
-import { canSafelyClearDir, removeMirroredFolder, runBatchedAll } from "./conversationFilesDirs";
+import { EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
+import {
+  canSafelyClearDir,
+  readManifestStatus,
+  removeMirroredFolder,
+  runBatchedAll,
+} from "./conversationFilesDirs";
 import { type ClearOneDeps, clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
@@ -32,6 +38,27 @@ export async function markConversationPendingClear(
   key: string,
 ): Promise<void> {
   await deps.state.markPendingClear(key);
+}
+
+/**
+ * Marks to be removed at the next start, whatever the switch says, each conversation whose layout
+ * or removal a quit cut short (#1741); `EVERY_CONVERSATION` marks every one recorded or known.
+ */
+export async function markUnfinishedPendingClear(
+  deps: RootSweepDeps,
+  unfinished: ReadonlySet<string>,
+): Promise<void> {
+  const keys = new Set([...unfinished].filter((key) => key !== EVERY_CONVERSATION));
+  if (unfinished.has(EVERY_CONVERSATION)) {
+    for (const { key } of await deps.state.all()) keys.add(key);
+    for (const key of deps.knownKeys) keys.add(key);
+  }
+  for (const key of keys) {
+    const folder = deps.knownFolders.get(key);
+    const read = folder ? await readManifestStatus(folder) : null;
+    const libraryDir = read?.kind === "ok" ? read.manifest.libraryDir : undefined;
+    await deps.state.markPendingClear(key, folder ? { folder, libraryDir } : undefined);
+  }
 }
 
 async function folderMatches(

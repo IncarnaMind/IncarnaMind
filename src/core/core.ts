@@ -102,10 +102,8 @@ import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
 import { createCoreConversationFiles } from "./agents/conversationFilesHooks";
-import {
-  closeConversationFiles,
-  wireCoreConversationFilesLifecycle,
-} from "./agents/conversationFilesLifecycle";
+import { wireCoreConversationFilesLifecycle } from "./agents/conversationFilesLifecycle";
+import { createFilesClosing } from "./agents/conversationFilesWork";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
@@ -758,10 +756,14 @@ export interface Core extends CoreApi, CoreEventSource {
    */
   prepareChatModel(choice?: ChatModelChoice): Promise<PreparedChatModel>;
   /**
-   * Closes the database and drops all listeners. The core can't be used afterwards. Safe to call
-   * twice. Resolves once the files the core was still writing are written, 5 seconds at most.
+   * Stops new conversation-file layouts and resolves once the work on those files still running
+   * has finished, removals included (#1741); null when none runs. Call before `close`.
    */
-  close(): Promise<void>;
+  closingFiles(): Promise<void> | null;
+  /** Marks the conversations whose files `closingFiles` left unfinished, for the next start to remove. */
+  markFilesUnfinished(): Promise<void>;
+  /** Closes the database and drops all listeners. The core can't be used afterwards. Safe to call twice. */
+  close(): void;
 }
 
 /** How long a Question asked during a call waits for the live transcript's newest lines to be indexed (#144). */
@@ -1326,7 +1328,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const consent = createConsent(db, events, now);
   /** Aborts work still running (model downloads, a ChatGPT sign-in, provider requests) when the core closes. */
   const lifetime = new AbortController();
-  let closed: Promise<void> = Promise.resolve();
+  const filesClosing = createFilesClosing(adapters.conversationFilesStore);
   const downloads = adapters.modelDownloads;
   const modelCopies = downloads?.copies ?? MODEL_COPIES;
   const modelSources = createModelSources({
@@ -8360,6 +8362,7 @@ export function createCore(adapters: CoreAdapters): Core {
           ),
       onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
       lifetime: lifetime.signal,
+      filesClosing: filesClosing.signal,
       events,
     });
   const ownAiConversations = createOwnAiConversations({
@@ -8573,6 +8576,7 @@ export function createCore(adapters: CoreAdapters): Core {
     onClearLeftBehind: reportClearLeftBehind,
     lifetime: lifetime.signal,
     log: adapters.log,
+    work: filesClosing.flows,
   });
   clearMindsFiles = convFilesLifecycle.clearMinds;
   clearFilesOnLocalMode = convFilesLifecycle.onLocalMode;
@@ -9623,7 +9627,7 @@ export function createCore(adapters: CoreAdapters): Core {
       embedding.retry();
       return embeddingSettings();
     },
-    setLocalOnly: (enabled) => setLocalOnly(enabled),
+    setLocalOnly: (enabled) => filesClosing.localMode(setLocalOnly(enabled), enabled),
 
     getRerankSettings: () => rerank.status(),
     downloadRerankingModel: async () => {
@@ -11369,6 +11373,8 @@ export function createCore(adapters: CoreAdapters): Core {
       probeOwnAiRunsHere(adapters.ownAi, NOTE_CONVERSATION_CLIENTS, everInstalledOwnAi),
     frontAgent: (pairingId) => agentAsk.front(pairingId),
     ...versions.deckApi,
+    closingFiles: () => filesClosing.closingFiles(),
+    markFilesUnfinished: () => filesClosing.markUnfinished(),
     writingDecks: () =>
       decksBeingWritten.size === 0
         ? null
@@ -11491,10 +11497,10 @@ export function createCore(adapters: CoreAdapters): Core {
     startTask: (kind, mindId, input) => tasks.start(kind, mindId, input),
     prepareChatModel: (choice) => chat.prepareModel(choice),
     close: () => {
-      if (lifetime.signal.aborted) return closed;
+      if (lifetime.signal.aborted) return;
       lifetime.abort();
       // First, so no layout reads a Document after the database below has closed.
-      const filesClosed = closeConversationFiles(adapters.conversationFilesStore, adapters.log);
+      filesClosing.close();
       checkItems.close();
       candidateReviews.close();
       // What a Meeting has captured is saved before anything else stops, a line left unsent too.
@@ -11556,13 +11562,11 @@ export function createCore(adapters: CoreAdapters): Core {
       content.closeAll();
       unsaved.quit();
       // The Word import screen's temporary .docx copies go with the app.
-      const copiesRemoved = [...wordConversions.values()].map((folder) =>
-        rm(folder, { recursive: true, force: true }).catch(() => undefined),
-      );
+      for (const folder of wordConversions.values()) {
+        void rm(folder, { recursive: true, force: true }).catch(() => undefined);
+      }
       wordConversions.clear();
       db.close();
-      closed = Promise.all([filesClosed, ...copiesRemoved]).then(() => undefined);
-      return closed;
     },
   };
   return api;

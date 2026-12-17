@@ -1,0 +1,84 @@
+import type { FileLogger } from "./log";
+
+const QUIT_WAIT_MS = 10_000;
+const MARK_WAIT_MS = 2_000;
+
+export interface QuitWaitCore {
+  writingDecks(): Promise<void> | null;
+  closingFiles(): Promise<void> | null;
+  markFilesUnfinished(): Promise<void>;
+}
+
+const delay = (ms: number) =>
+  new Promise<void>((done) => {
+    setTimeout(done, ms);
+  });
+
+/**
+ * What the core still writes when the app quits: deck edits and conversation files, waited for
+ * together under one limit before the core closes (#1741). A quit with nothing being written is
+ * not held. What the files leave past the limit is marked, for the next start to remove.
+ */
+export function createQuitWait(
+  core: () => QuitWaitCore | null,
+  log: Pick<FileLogger, "warn" | "exception">,
+  limitMs = QUIT_WAIT_MS,
+) {
+  let waiting: Promise<void> | null = null;
+  let over = false;
+  let quitting = false;
+
+  const wait = (): Promise<void> | null => {
+    if (over) return null;
+    if (waiting) return waiting;
+    const open = core();
+    const work = open ? [open.writingDecks(), open.closingFiles()].filter((each) => each) : [];
+    if (!open || work.length === 0) {
+      over = true;
+      return null;
+    }
+    waiting = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = await Promise.race([
+        Promise.allSettled(work).then(() => false),
+        new Promise<boolean>((done) => {
+          timer = setTimeout(() => done(true), limitMs);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (timedOut) {
+        log.warn("app.quitWaitTimedOut", { limitMs });
+        const marked = open.markFilesUnfinished().catch((error: unknown) => {
+          log.exception("app.quitFilesMarkFailed", error);
+        });
+        await Promise.race([marked, delay(MARK_WAIT_MS)]);
+      }
+      over = true;
+    })();
+    return waiting;
+  };
+
+  return {
+    /**
+     * For `will-quit`: holds the quit while something is being written and quits again once it
+     * is, or the limit has passed. A second `will-quit` meanwhile is held too, the wait unchanged.
+     */
+    hold(event: { preventDefault(): void }, quit: () => void): boolean {
+      const pending = wait();
+      if (!pending) return false;
+      event.preventDefault();
+      if (!quitting) {
+        quitting = true;
+        void pending.finally(quit);
+      }
+      return true;
+    },
+    /**
+     * Before a quit `will-quit` mustn't hold, which macOS takes as cancelling an update's install,
+     * and before leaving after a failed one.
+     */
+    async settled(): Promise<void> {
+      await wait();
+    },
+  };
+}
