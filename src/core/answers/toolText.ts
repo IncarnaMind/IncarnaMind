@@ -11,6 +11,7 @@
  * "cite (2024)"), or inside code or maths, are the text's own.
  */
 import { shownRanges } from "../../shared/answerBlocks";
+import { escapeRegExp } from "../../shared/escaping";
 
 const CITE = "cite";
 
@@ -33,7 +34,6 @@ const ATTRIBUTES = "(?:[ \\t][^<>\\n]*)?";
 /** What JSON of a call starts with: an array of objects, or an object. */
 const JSON_START = '(?:\\[\\s*[{\\]]|\\{\\s*(?:"|&quot;|\\}))';
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const alternatives = (names: readonly string[]) => names.map(escapeRegExp).join("|");
 
 /**

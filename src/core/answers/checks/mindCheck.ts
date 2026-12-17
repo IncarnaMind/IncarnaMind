@@ -21,6 +21,7 @@
  *    many sentences have a check, and which sentences make no claim, so the
  *    next run doesn't send them again.
  */
+
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { citedCases } from "../../../shared/caseCitations";
@@ -70,6 +71,7 @@ import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
+import { checkingMark } from "./checkingMark";
 import {
   admitOutsideCheckDocuments,
   markReaderFor,
@@ -925,28 +927,17 @@ export function createMindCheck(options: MindCheckOptions) {
       const previousParts = sameText?.parts;
       const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
       const within = scopeFor(claim);
-      const mark: ClaimCheckAttributes = {
+      const mark: ClaimCheckAttributes = checkingMark({
         id: randomUUID(),
         request: requestId,
         action: "check-against-documents",
-        state: "checking",
-        reason: null,
-        detail: null,
         providerId: ready.prepared.provider.id,
         modelId: ready.prepared.modelId,
         text: sentence.text,
-        evidence: null,
-        says: null,
-        unsupported: null,
-        calculation: null,
-        citedCaseUnchecked: false,
-        citedCaseFound: false,
         scope: within.marked,
-        versions: [],
-        excluded: [],
         checkedAt,
         ...(reach && { outside: true as const }),
-      };
+      });
       const {
         verification,
         tableCache,

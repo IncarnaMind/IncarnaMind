@@ -32,6 +32,7 @@ import type {
   Thread,
 } from "@sentry/electron/main";
 import { redactMessage } from "../core/redact";
+import { escapeRegExp } from "../shared/escaping";
 
 export { MAX_MESSAGE_LENGTH, REDACTED } from "../core/redact";
 export const PATH = "[path]";
@@ -84,8 +85,6 @@ const IPV6 = new RegExp(
 
 /** Sentry's message for a child process that exited abnormally: the process type and reason are Electron's. */
 const PROCESS_EXITED = /^'([^'\n]{1,40})' process exited with '([a-z-]{1,40})'$/;
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Marks that open a quoted path, and the marks that close them. */
 const CLOSING_MARK: Readonly<Record<string, string>> = {

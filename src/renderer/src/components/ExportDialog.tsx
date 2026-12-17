@@ -32,6 +32,7 @@ import { CitationPlaceRow } from "./CitationPlace";
 import { ChevronDownLineIcon, CloseLineIcon } from "./icons";
 import { MarkAiTextRow } from "./MarkAiText";
 import { ProblemLine } from "./ProblemLine";
+import { Switch } from "./Switch";
 import { SwitchRow } from "./SwitchRow";
 import {
   buttonClass,
@@ -627,20 +628,16 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
               <label htmlFor={questionsId} className="text-ui text-ink">
                 {t("export.includeQuestions")}
               </label>
-              <input
+              <Switch
                 id={questionsId}
-                type="checkbox"
-                role="switch"
-                data-testid="export-include-questions"
+                testId="export-include-questions"
                 checked={draft[format].includeQuestions}
-                aria-checked={draft[format].includeQuestions}
-                onChange={(event) =>
+                onChange={(checked) =>
                   setDraft({
                     ...draft,
-                    [format]: { ...draft[format], includeQuestions: event.target.checked },
+                    [format]: { ...draft[format], includeQuestions: checked },
                   })
                 }
-                className="switch"
               />
             </div>
             {leftOut > 0 && (

@@ -1,4 +1,5 @@
 import { type ReactNode, useId } from "react";
+import { Switch } from "./Switch";
 import { hintClass } from "./ui";
 
 /** A switch in a row of a sheet, with what it does under its label. */
@@ -28,16 +29,13 @@ export function SwitchRow({
           </span>
         )}
       </div>
-      <input
+      <Switch
         id={id}
-        type="checkbox"
-        role="switch"
-        data-testid={testId}
+        testId={testId}
         checked={checked}
-        aria-checked={checked}
-        aria-describedby={hint ? `${id}-hint` : undefined}
-        onChange={(event) => onChange(event.target.checked)}
-        className="switch shrink-0"
+        describedBy={hint ? `${id}-hint` : undefined}
+        onChange={onChange}
+        className="shrink-0"
       />
     </div>
   );
