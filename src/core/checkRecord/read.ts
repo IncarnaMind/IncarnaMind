@@ -99,6 +99,7 @@ import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
 import { layout } from "../proposals/write";
 import { skippedIn } from "../referenceChecks/list";
+import { markReadSet } from "./markReadSet";
 import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
 import { gateReplacedQuotes } from "./replacedWall";
 import {
@@ -111,7 +112,6 @@ import {
   gateCitation,
   gateOutsideScopeDetail,
   gateRecordCite,
-  markReadSet,
   NO_READING_REASONS,
   type PassageCandidate,
   soleCandidates,

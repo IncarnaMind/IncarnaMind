@@ -279,12 +279,8 @@ import { createCanvases } from "./canvases";
 import { formatScheduleModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
-import {
-  createWallGate,
-  markReadSet,
-  NO_READING_REASONS,
-  withheldDocumentLabel,
-} from "./checkRecord/wallGate";
+import { markReadSet } from "./checkRecord/markReadSet";
+import { createWallGate, NO_READING_REASONS, withheldDocumentLabel } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { COMPARISON_TASK, createComparisons } from "./comparisons";
@@ -581,7 +577,7 @@ import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
 import { createUsageData } from "./usageData";
 import { aiProgramOf } from "./usageEvents";
 import { addedCounts, trackUsage } from "./usageTracking";
-import { wireCoreVersions, withNoteCheckpoints } from "./versions/wire";
+import { refreshNoteOutput, wireCoreVersions, withNoteCheckpoints } from "./versions/wire";
 import { createWindowCommands } from "./windowCommands";
 import { createWindowPresence, type HostWindow } from "./windowPresence";
 import { createWordImports, wordErrorFields } from "./wordImports";
@@ -2552,7 +2548,9 @@ export function createCore(adapters: CoreAdapters): Core {
     now,
     requireMind: (mindId) => writableMind(mindId).id,
     recordAiUse: (inputs) => recordAllAiUse(inputs),
-    checkpoint: (mindId) => checkpoints.save(mindId, "accept"),
+    checkpoint: (mindId, requests) => checkpoints.saveBeforeAccept(mindId, requests),
+    afterApply: (mindId, turnId) =>
+      refreshNoteOutput(db, mindId, turnId, content.storedState(mindId), now(), aiOutputs.notify),
     reportError: (mindId, error) =>
       console.error(`AI use recording failed for Mind ${mindId}:`, error),
   });
@@ -7411,7 +7409,6 @@ export function createCore(adapters: CoreAdapters): Core {
         title: checkTargets.title(mindId),
       });
       const liveDocs = documents.names();
-      const allLiveInReach = reach === null || liveDocs.every((doc) => reach.has(doc.id));
       let supported = 0;
       let checking = 0;
       let judged = 0;
@@ -7471,7 +7468,8 @@ export function createCore(adapters: CoreAdapters): Core {
                   .join(" | ")
               : sentence,
           result,
-          says: readSet.unknown && !allLiveInReach ? null : rawSays,
+          // Unknown reads may include a Document since deleted that was out of reach (#4080).
+          says: readSet.unknown && reach !== null ? null : rawSays,
           // Every Document the mark's reason rests on: what it says is told only to an agent that reaches them.
           documents: readSet.documentIds,
           ...(readSet.unknown && { readSetUnknown: true as const }),

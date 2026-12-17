@@ -61,7 +61,8 @@ interface AskedChangesOptions {
   now(): string;
   requireMind(mindId: unknown): string;
   recordAiUse(inputs: RecordAiUseInput[]): void;
-  checkpoint?(mindId: string): void;
+  checkpoint?(mindId: string, requests: ReadonlySet<string>): void;
+  afterApply?(mindId: string, answerId: string): void;
   reportError(mindId: string, error: unknown): void;
 }
 
@@ -153,7 +154,7 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
               held: true,
             };
           }
-          if (checkpointBeforeAccept(doc, requests)) options.checkpoint?.(mindId);
+          if (checkpointBeforeAccept(doc, requests)) options.checkpoint?.(mindId, requests);
           const reviewBefore = Y.encodeStateAsUpdate(doc);
           const scope = [blocks, ...originMaps(doc), doc.getMap(MIND_REVISIONS_FIELD)];
           const manager = new Y.UndoManager(scope, {
@@ -232,6 +233,11 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
         undo.doc.on("destroy", undo.destroyed);
       }
       record(entry);
+      try {
+        options.afterApply?.(mindId, parsed.answerId);
+      } catch (error) {
+        options.reportError(mindId, error);
+      }
       return application;
     },
 

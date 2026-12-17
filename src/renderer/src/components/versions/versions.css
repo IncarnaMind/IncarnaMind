@@ -106,12 +106,26 @@
 
   .version-row-meta {
     grid-column: 1;
+    display: flex;
+    min-width: 0;
     font-size: var(--text-small);
     line-height: var(--text-small--line-height);
     color: var(--color-ink-meta);
     overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .version-row-actor {
+    min-width: 0;
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .version-row-time {
+    flex: none;
+    /* A flex item drops the space it starts with. */
+    white-space: pre;
   }
 
   .version-row-badge {

@@ -50,12 +50,7 @@ import { formatFullDateTime } from "../../shared/dates";
 import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
 import { gap, unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
-import {
-  isLibraryDocumentId,
-  LIBRARY_FACTS,
-  libraryRow,
-  sourceWords,
-} from "../../shared/libraryFacts";
+import { LIBRARY_FACTS, libraryRow, sourceWords } from "../../shared/libraryFacts";
 import { isListedMind } from "../../shared/listedMinds";
 import { mindName } from "../../shared/naming";
 import type { CheckRow } from "../../shared/noteHealth";
@@ -434,8 +429,10 @@ import {
   sizesAdded,
 } from "./resultBound";
 import * as revise from "./reviseProposal";
+import { partReadCursor, type ReadCursor } from "./runCallTypes";
 import { scopeLanguageHint } from "./searchLanguages";
 import { createSearchResultBuilder, prioritizePartials, searchPageMore } from "./searchNotes";
+import { sessionReadsOf } from "./sessionReads";
 import {
   addCoveredRange,
   buildSheetFramingPlan,
@@ -958,6 +955,8 @@ export interface AgentProposed extends AgentToldCitations {
   unreadDocuments?: string;
   /** In a conversation, when no follow-up work remains, tells the AI the write is done (#4213). */
   done?: string;
+  /** Who changed other parts of the Note since the version the call named, when someone did (#4392). */
+  elsewhere?: string;
 }
 
 export interface AgentCreateInput {
@@ -2693,8 +2692,8 @@ export interface PartPlan {
   reread: Set<string>;
   /** Outer plan's `later` target for Documents whose passages after `segment.to` live in later outer parts (#3948). */
   continued?: ReadonlyMap<string, LaterParts | undefined>;
-  /** Outer plan's target when this plan continues an overflowing stored part (#3948). */
-  parentAsked?: PartsAsked;
+  /** The outermost plan a continuation continues (#3948), and the Documents it counted (#4132). */
+  parent?: { asked: PartsAsked; ids: readonly string[] };
   /** Its whole text's size by the estimate: from `ONE_READ_TOKENS` its parts are read a few at a time. */
   tokens: number;
 }
@@ -2838,7 +2837,7 @@ export interface Done<T> {
   /** Bounded Document names and total count for a multi-Document read step (#3977). */
   readBatch?: NoteReadBatch;
   /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
-  readCursor?: { next?: string; restart?: string };
+  readCursor?: ReadCursor;
   /** `check_mind_yourself` found no unchecked sentences left to judge. */
   nothingLeft?: true;
   /** Exact Document coverage delivered by read Tools during this call (#3977). */
@@ -3569,24 +3568,9 @@ export function createAgentAccess(
     "publish_canvas",
     "update_canvas",
   ]);
-  // Exact session read tracking exists only where IncarnaMind started the session (#4050): a
-  // check run starts empty and known, a Note's conversation tracks per conversation session, and
-  // any standing connection opened by the User's own AI app is always unknown.
-  let sessionReadsKnown = grant?.kind === "check";
-  const sessionReadIds = new Set<string>();
-  const noteSessionRead = (ids: readonly string[]) => {
-    const nonLib = ids.filter((id) => id !== "" && !isLibraryDocumentId(id));
-    if (nonLib.length === 0) return;
-    if (grant?.kind === "check") {
-      for (const id of nonLib) sessionReadIds.add(id);
-    } else if (grant?.kind === "conversation") {
-      grant.noteDocumentsRead?.(nonLib);
-    }
-  };
-  const markSessionUnknown = () => {
-    sessionReadsKnown = false;
-    if (grant?.kind === "conversation") grant.markReadsUnknown?.();
-  };
+  const sessionReads = sessionReadsOf(grant);
+  const noteSessionRead = sessionReads.note;
+  const markSessionUnknown = sessionReads.markUnknown;
   const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
   const internalProposeInputs = new WeakMap<AgentProposeInput, ReplyWritingLandControl | null>();
   const rulesTracker = createCheckRulesTracker({
@@ -3717,7 +3701,7 @@ export function createAgentAccess(
       changeCounts?: ChangeCounts,
       changeFilled?: true,
       blockIds?: string[],
-      readCursor?: { next?: string; restart?: string },
+      readCursor?: ReadCursor,
       canvasId?: string,
       canvasVersion?: number,
       fileId?: string,
@@ -5247,6 +5231,7 @@ export function createAgentAccess(
     disclosedDocumentIds: string[];
     reads: RunCallRead[];
     declared?: RunCallDeclaredScope;
+    chosen: Parameters<typeof partReadCursor>[1];
   }> => {
     if (
       input.passageId !== undefined ||
@@ -5286,6 +5271,9 @@ export function createAgentAccess(
       input.documentId === undefined
         ? undefined
         : resolveInPart(rawDocumentRef(input.documentId, "documentId"));
+    // A cut part is read again by the ids this call resolved, never by a name another may take,
+    // and by the one Document it was narrowed to, never by a Folder that may hold more since.
+    const chosen = explicitOne !== undefined ? { documentId: explicitOne } : { ...given };
     if (explicitOne !== undefined) {
       if (given !== undefined) {
         if ("folderId" in given && !reachedFolders(deps, pairing).has(given.folderId)) {
@@ -5321,7 +5309,7 @@ export function createAgentAccess(
         narrowTo === undefined &&
         given !== undefined &&
         askedKey(given) !== askedKey(kept.asked) &&
-        (kept.parentAsked === undefined || askedKey(given) !== askedKey(kept.parentAsked)))
+        (kept.parent === undefined || askedKey(given) !== askedKey(kept.parent.asked)))
     ) {
       throw new AgentRefusedError("invalid", t("agents.read.planGone", { part: askedPart }));
     }
@@ -5334,6 +5322,16 @@ export function createAgentAccess(
         throw new AgentRefusedError("outside-scope", t("agents.problem.outside-scope"));
       }
       documentIds = filedIn(asked.folderId, reach);
+    } else if (kept?.parent !== undefined && "folderId" in kept.parent.asked) {
+      // A continuation reads its Folder as the read it continues does: what left it, or the AI's
+      // reach, is gone, and what was filed in it since is new (#4132).
+      const { asked: outer, ids } = kept.parent;
+      const counted = new Set(ids);
+      const continuing = new Set(asked.documentIds);
+      const reached = reachedFolders(deps, pairing).has(outer.folderId);
+      documentIds = (reached ? filedIn(outer.folderId, reach) : []).filter(
+        (id) => continuing.has(id) || (narrowTo === undefined && !counted.has(id)),
+      );
     } else {
       documentIds = asked.documentIds;
       const gone = documentIds.filter((id) => !reach.has(id));
@@ -5749,7 +5747,7 @@ export function createAgentAccess(
         split,
         ends,
         ...(continued.size > 0 && { continued }),
-        parentAsked: using.parentAsked ?? using.asked,
+        parent: using.parent ?? { asked: using.asked, ids: using.ids },
         reread: new Set(),
         tokens: using.tokens,
       };
@@ -5842,6 +5840,7 @@ export function createAgentAccess(
       disclosedDocumentIds,
       reads,
       ...(declared && { declared }),
+      chosen,
     };
   };
 
@@ -8573,6 +8572,8 @@ export function createAgentAccess(
   interface ResolvedInlineFiles {
     byKey: Map<string, string | null>;
     failedReports: AgentCheckedCitation[];
+    /** The Document each failed report names, so a later loss of reach can redact it (#4080). */
+    failedSources: Map<AgentCheckedCitation, string>;
     mintedFiles: { key: string; token: string; raw: string; document: string; quote: string }[];
     read: string[];
   }
@@ -8587,10 +8588,11 @@ export function createAgentAccess(
     const foundTags = findInlineQuoteTags(texts);
     const byKey = new Map<string, string | null>();
     const failedReports: AgentCheckedCitation[] = [];
+    const failedSources = new Map<AgentCheckedCitation, string>();
     const mintedFiles: ResolvedInlineFiles["mintedFiles"] = [];
     const read: string[] = [];
     if (!foundTags.some((each) => each.kind === "file")) {
-      return { byKey, failedReports, mintedFiles, read };
+      return { byKey, failedReports, failedSources, mintedFiles, read };
     }
     if (grant) {
       throw new AgentRefusedError(
@@ -8660,7 +8662,7 @@ export function createAgentAccess(
       } else {
         byKey.set(key, null);
         const reason = t("agents.propose.citationNotFoundFile");
-        failedReports.push({
+        const report: AgentCheckedCitation = {
           cite: clip(tag.raw, 120),
           check: "not-found",
           document: filed.name,
@@ -8668,10 +8670,12 @@ export function createAgentAccess(
           quote: tag.quote,
           changed: false,
           text: filed.notRead ? `${reason} ${filed.notRead}` : reason,
-        });
+        };
+        failedReports.push(report);
+        failedSources.set(report, filed.documentId);
       }
     }
-    return { byKey, failedReports, mintedFiles, read };
+    return { byKey, failedReports, failedSources, mintedFiles, read };
   };
 
   const codeSpanHandleOptions = (
@@ -8715,13 +8719,13 @@ export function createAgentAccess(
     read: string[];
     disclosed: string[];
   } => {
-    const { byKey, failedReports, mintedFiles, read } = files;
+    const { byKey, failedReports, failedSources, mintedFiles, read } = files;
     const scanOptions = codeSpanHandleOptions(pairing, inScope);
     const foundTags = findReportableInlineTags(texts, scanOptions, pairing.id, passageCites);
     const extraReportSources = new Map<
       AgentCheckedCitation,
       { documentId?: string; pendingAdvice?: PendingAdvice }
-    >();
+    >([...failedSources].map(([report, documentId]) => [report, { documentId }]));
     if (foundTags.length === 0) {
       return { texts: [...texts], extraReports: [], extraReportSources, read: [], disclosed: [] };
     }
@@ -10805,25 +10809,13 @@ export function createAgentAccess(
         [READ_DOCUMENTS],
         async (pairing) => {
           const reach = new Set(scopeOf(pairing, undefined));
-          const { result, passages, folder, disclosedDocumentIds, reads, declared } =
+          const { result, passages, folder, disclosedDocumentIds, reads, declared, chosen } =
             await readPart(pairing, reach, input, limit);
           const named = summarizeNoteRead(
             result.documents.map((each) => ({ id: each.documentId, name: each.document })),
             folder,
             t,
           );
-          const firstDocId = result.documents[0]?.documentId;
-          const firstNext = result.documents.find((each) => each.next !== undefined)?.next;
-          const restart =
-            firstNext ??
-            (firstDocId ? deps.passagesBetween(firstDocId, 0, 0)[0]?.passageId : undefined);
-          const readCursor =
-            firstNext !== undefined || restart !== undefined
-              ? {
-                  ...(firstNext !== undefined && { next: firstNext }),
-                  ...(restart !== undefined && { restart }),
-                }
-              : undefined;
           return {
             result,
             bound: limit,
@@ -10832,7 +10824,7 @@ export function createAgentAccess(
             ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
             summary: named.summary,
             ...(named.readBatch && { readBatch: named.readBatch }),
-            ...(readCursor && { readCursor }),
+            readCursor: partReadCursor(result, { ...chosen, cited: input.cited }),
             ...(reads.length > 0 && { reads }),
             ...(declared && { declared }),
           };
@@ -11621,6 +11613,7 @@ export function createAgentAccess(
           versions: deps.versions,
           key,
           pairingId: pairing.id,
+          mindId: mind.id,
           reaches,
         });
         if (!versionState.ok) return null;
@@ -13412,14 +13405,7 @@ export function createAgentAccess(
         assertEditableMind(mind.id);
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
-          const {
-            changes,
-            read,
-            prevKnown,
-            prevMovedFrom,
-            placedAtEndFromRead,
-            placedAfterAccepted,
-          } = resolveBuiltOnTold({
+          const { changes, ...built } = resolveBuiltOnTold({
             blocks,
             note,
             version,
@@ -13436,14 +13422,10 @@ export function createAgentAccess(
           }
           const placed = placeChanges(changes, note, t);
           return {
+            ...built,
             note,
             placed,
             rewrittenBefore: prepareMeetingWrite(madeFor?.meetingNotes, blocks, note, placed, t),
-            read,
-            prevKnown,
-            prevMovedFrom,
-            placedAtEndFromRead,
-            placedAfterAccepted,
           };
         };
         /** The Note as the call leaves it, as it tells the agent so. */
@@ -13511,6 +13493,7 @@ export function createAgentAccess(
             prevMovedFrom,
             placedAtEndFromRead,
             placedAfterAccepted,
+            elsewhere,
           } = assertVersionAndPlace(blocks);
           askedHere =
             mode === "standard" && reviseTarget === null && askedChangeApplies(front, placed, note);
@@ -13634,6 +13617,7 @@ export function createAgentAccess(
             prevMovedFrom,
             placedAtEndFromRead,
             placedAfterAccepted,
+            elsewhere,
             emptyNote,
             removalNeighbors,
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
@@ -15099,34 +15083,7 @@ export function createAgentAccess(
           const changedDocIds = [...resolvedCites.values()].flatMap((each) =>
             each.kind === "changed" && each.documentId ? [each.documentId] : [],
           );
-          // Rule 1 (#4050): an exact read list exists only where IncarnaMind started the session
-          // (a sealed check run or a Note's conversation); standing connections are always unknown.
-          let reportedReadIds: string[] | null;
-          if (!grant) {
-            reportedReadIds = null;
-          } else if (grant.kind === "check") {
-            reportedReadIds = sessionReadsKnown
-              ? [
-                  ...new Set(
-                    [...sessionReadIds, ...reportDocIds, ...changedDocIds].filter(
-                      (id) => id !== "" && !isLibraryDocumentId(id),
-                    ),
-                  ),
-                ]
-              : null;
-          } else {
-            const convReads = grant.sessionReads?.() ?? null;
-            reportedReadIds =
-              convReads === null
-                ? null
-                : [
-                    ...new Set(
-                      [...convReads, ...reportDocIds, ...changedDocIds].filter(
-                        (id) => id !== "" && !isLibraryDocumentId(id),
-                      ),
-                    ),
-                  ];
-          }
+          const reportedReadIds = sessionReads.reported([...reportDocIds, ...changedDocIds]);
           const held =
             share || grant?.kind === "conversation"
               ? undefined

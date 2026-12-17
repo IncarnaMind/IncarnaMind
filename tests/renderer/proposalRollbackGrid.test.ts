@@ -4,7 +4,7 @@
  * words: when they typed in any cell the writing added to a table, every column it added there
  * stays, empty but for their words, and new rows they typed in stay whole; otherwise all it added
  * goes. No row that stays loses a cell, so the table keeps its shape however its cells are merged.
- * Reject and Reject all take all it added out, as on main.
+ * Reject and Reject all keep the User's words the same way.
  */
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -230,7 +230,7 @@ const withColumn = (rows: string[][], at: number, filled: Record<number, string>
   rows.map((cells, index) => [...cells.slice(0, at), filled[index] ?? "", ...cells.slice(at)]);
 
 describe.each(DECISIONS)("%s of rows and columns the AI adds to the User's table", (decision) => {
-  const kept = (rollback: string[][]) => [decision === "rollback" ? rollback : ORIGINAL];
+  const kept = (rows: string[][]) => [rows];
 
   it.each([
     ["first", "x1", ["U", "", ""]],
@@ -308,11 +308,6 @@ describe.each(DECISIONS)("%s of rows and columns the AI adds to the User's table
         ["a1", "U", "a2a3|2"],
         ["b1", "", "b2", "b3"],
       ],
-      [
-        ["h1", "h2", "h3"],
-        ["a1", "a2a3|2"],
-        ["b1", "b2", "b3"],
-      ],
     ],
     [
       "two cells of a column",
@@ -323,20 +318,15 @@ describe.each(DECISIONS)("%s of rows and columns the AI adds to the User's table
         ["a1", "U", "a2b2^2", "a3"],
         ["b1", "", "b3"],
       ],
-      [
-        ["h1", "h2", "h3"],
-        ["a1", "a2b2^2", "a3"],
-        ["b1", "b3"],
-      ],
     ],
   ])(
     "keeps the shape when the User merged %s and typed in the new column",
-    (_what, from, to, rollback, others) => {
+    (_what, from, to, rows) => {
       const n = oneTable(addColumn(1));
       merge(n.mine, from, to);
       typeIn(n.mine, "c1", "U");
       n.decide(decision);
-      expectNote(n, [decision === "rollback" ? rollback : others] as string[][][]);
+      expectNote(n, [rows] as string[][][]);
     },
   );
 });
@@ -413,8 +403,8 @@ describe("the rollback of one writing among others", () => {
 });
 
 describe.each(DECISIONS)("%s of a new row a merged cell reaches into", (decision) => {
-  // protects=a new row without the User's words goes, as on main, though a cell of a row that stays was merged down into it; main leaves that cell spanning two rows, which the windows then pad, and so does this; fails_when=the rollback keeps the row or loses the column the User typed in
-  it("takes the row out as main does and keeps the column the User typed in", () => {
+  // protects=a new row without the User's words goes, as on main, though a cell of a row that stays was merged down into it; that cell then spans only the rows that stay, where main left it spanning two and the windows padded the table; fails_when=the decision keeps the row, leaves the span, or loses the column the User typed in
+  it("takes the row out, the merged cell spanning only the rows that stay, and keeps the column the User typed in", () => {
     const n = oneTable((table) => {
       addColumn(1)(table);
       addRow(2, ["x1", "xc", "x2", "x3"])(table);
@@ -423,17 +413,11 @@ describe.each(DECISIONS)("%s of a new row a merged cell reaches into", (decision
     typeIn(n.mine, "c1", "U");
     n.decide(decision);
     expect(stored(n.blocks)).toEqual([
-      decision === "rollback"
-        ? [
-            ["h1", "", "h2", "h3"],
-            ["a1", "U", "a2", "a3x3^2"],
-            ["b1", "", "b2", "b3"],
-          ]
-        : [
-            ["h1", "h2", "h3"],
-            ["a1", "a2", "a3x3^2"],
-            ["b1", "b2", "b3"],
-          ],
+      [
+        ["h1", "", "h2", "h3"],
+        ["a1", "U", "a2", "a3x3"],
+        ["b1", "", "b2", "b3"],
+      ],
     ]);
     expect(shown(n.other)).toEqual(shown(n.mine));
   });
