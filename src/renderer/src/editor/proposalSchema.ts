@@ -1,6 +1,7 @@
 import { Extension, Mark } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
   CALCULATED_FIGURE_NODE,
   NOTE_BLOCK_TYPES,
@@ -112,6 +113,39 @@ const blank = (node: ProseMirrorNode): boolean =>
       node.childCount > 0 &&
       Array.from({ length: node.childCount }, (_, index) => node.child(index)).every(blank));
 
+const proposalBlocksTypedKey = new PluginKey<boolean>("proposalBlocksTyped");
+
+function hasPendingInsertBlock(doc: ProseMirrorNode): boolean {
+  let found = false;
+  doc.descendants((node) => {
+    if (found || !node.isBlock) return false;
+    if (readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert") {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+function txMayAddInsertBlock(tr: Transaction): boolean {
+  if (tr.getMeta(ySyncPluginKey)?.isChangeOrigin) return true;
+  return tr.steps.some((step) => {
+    const slice = (step as { slice?: { content: ProseMirrorNode["content"] } }).slice;
+    if (!slice) return true;
+    let found = false;
+    slice.content.descendants((node) => {
+      if (found) return false;
+      if (readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert") {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  });
+}
+
 /** The `proposal` attribute of whole Blocks and inline nodes a Proposal adds or removes. */
 export const ProposalAttributes = Extension.create({
   name: "proposalAttributes",
@@ -137,13 +171,23 @@ export const ProposalAttributes = Extension.create({
   addProseMirrorPlugins() {
     return [
       ownProposalMarksPlugin(),
-      new Plugin({
-        key: new PluginKey("proposalBlocksTyped"),
+      new Plugin<boolean>({
+        key: proposalBlocksTypedKey,
+        state: {
+          init: (_config, state) => hasPendingInsertBlock(state.doc),
+          apply(tr, hadInsert, _oldState, state) {
+            if (!tr.docChanged) return hadInsert;
+            if (!hadInsert && !txMayAddInsertBlock(tr)) return false;
+            return hasPendingInsertBlock(state.doc);
+          },
+        },
         // Enter at the end of a Block the assistant proposes makes an empty one that would carry
         // its Proposal: it is the User's, as words typed beside a Proposal are (#202). AI text
         // moved out of a pending Block carries its Proposal mark so rollback drops it cleanly (#4392).
         appendTransaction(transactions, before, state) {
-          if (!transactions.some(isLocalEdit)) return null;
+          if (!proposalBlocksTypedKey.getState(before) || !transactions.some(isLocalEdit)) {
+            return null;
+          }
           let tr: Transaction | null = null;
           state.doc.descendants((node, pos) => {
             if (!node.isBlock) return false;

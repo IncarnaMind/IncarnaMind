@@ -24,6 +24,7 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
+  WORD_CHANGE_ID,
 } from "../../../core/api";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 
@@ -75,17 +76,6 @@ export function insertedRanges(transactions: readonly Transaction[]): TextRange[
   return ranges;
 }
 
-function mergeRanges(ranges: readonly TextRange[]): TextRange[] {
-  const valid = ranges.filter((r) => r.from < r.to).sort((a, b) => a.from - b.from);
-  const merged: TextRange[] = [];
-  for (const range of valid) {
-    const last = merged.at(-1);
-    if (last && range.from <= last.to) last.to = Math.max(last.to, range.to);
-    else merged.push({ from: range.from, to: range.to });
-  }
-  return merged;
-}
-
 function proposalMarkTypes(state: EditorState): MarkType[] {
   return [
     state.schema.marks[PROPOSAL_INSERT_MARK],
@@ -109,64 +99,30 @@ function hasProposalMark(doc: ProseMirrorNode, types: readonly MarkType[]): bool
   return found;
 }
 
-interface ComposedState {
-  id: unknown;
-  ranges: readonly TextRange[];
-}
+const ownProposalMarksKey = new PluginKey("ownProposalMarks");
 
-const EMPTY_COMPOSED: ComposedState = { id: null, ranges: [] };
-const ownProposalMarksKey = new PluginKey<ComposedState>("ownProposalMarks");
-const handledCompositionId = new WeakMap<EditorView, unknown>();
-
-function stripComposedProposalMarks(view: EditorView): void {
+function stripUserProposalInsertMarks(view: EditorView): void {
   if (view.isDestroyed || view.composing) return;
-  const composed = ownProposalMarksKey.getState(view.state);
-  if (!composed || composed.ranges.length === 0) return;
-  if (composed.id !== null && handledCompositionId.get(view) === composed.id) return;
-  handledCompositionId.set(view, composed.id);
-  const types = proposalMarkTypes(view.state);
+  const insertMark = view.state.schema.marks[PROPOSAL_INSERT_MARK];
   const generated = view.state.schema.marks[GENERATED_MARK];
-  const marksToStrip = generated ? [...types, generated] : types;
-  if (marksToStrip.length === 0) return;
+  if (!insertMark || !generated) return;
   let tr: Transaction | null = null;
-  for (const { from, to } of composed.ranges) {
-    const boundedFrom = Math.max(0, Math.min(from, view.state.doc.content.size));
-    const boundedTo = Math.max(boundedFrom, Math.min(to, view.state.doc.content.size));
-    if (boundedFrom >= boundedTo) continue;
-    for (const type of marksToStrip) {
-      if (!view.state.doc.rangeHasMark(boundedFrom, boundedTo, type)) continue;
-      tr ??= view.state.tr;
-      tr.removeMark(boundedFrom, boundedTo, type);
-    }
-  }
-  if (tr) {
-    tr.setMeta(ownProposalMarksKey, { clear: true });
-    view.dispatch(tr);
-  }
+  view.state.doc.descendants((node, pos) => {
+    if (!node.isText || generated.isInSet(node.marks)) return true;
+    const mark = insertMark.isInSet(node.marks);
+    const ref = mark ? readProposalRef(mark.attrs) : null;
+    if (!mark || ref?.id.startsWith(WORD_CHANGE_ID)) return true;
+    tr ??= view.state.tr;
+    tr.removeMark(pos, pos + node.nodeSize, insertMark);
+    return true;
+  });
+  if (tr?.docChanged) view.dispatch(tr);
 }
 
-/** Keeps Proposal marks off User typing, pastes, and IME compositions (deferred until compositionend). */
+/** Keeps Proposal marks off User typing, pastes, and clean IME compositions without range tracking. */
 export function ownProposalMarksPlugin(): Plugin {
   return new Plugin({
     key: ownProposalMarksKey,
-    state: {
-      init: (): ComposedState => EMPTY_COMPOSED,
-      apply(tr, prev): ComposedState {
-        if (tr.getMeta(ownProposalMarksKey)?.clear) return EMPTY_COMPOSED;
-        if (!tr.docChanged) return prev;
-        const compId: unknown = tr.getMeta("composition");
-        const mapped =
-          compId !== undefined && compId !== prev.id
-            ? []
-            : prev.ranges
-                .map((r) => ({ from: tr.mapping.map(r.from, 1), to: tr.mapping.map(r.to, -1) }))
-                .filter((r) => r.from < r.to);
-        if (compId === undefined) {
-          return mapped.length === 0 ? EMPTY_COMPOSED : { id: prev.id, ranges: mapped };
-        }
-        return { id: compId, ranges: mergeRanges([...mapped, ...txInsertedRanges(tr)]) };
-      },
-    },
     appendTransaction(transactions, before, state) {
       const ranges = insertedRanges(transactions);
       if (ranges.length === 0) return null;
@@ -201,19 +157,14 @@ export function ownProposalMarksPlugin(): Plugin {
             view.posAtDOM(focusNode, selected.focusOffset),
           );
           if (!selection.empty && holdsAny(selection.$from.marksAcross(selection.$to), types)) {
-            view.dispatch(
-              view.state.tr
-                .setSelection(selection)
-                .deleteSelection()
-                .setMeta(ownProposalMarksKey, { clear: true }),
-            );
+            view.dispatch(view.state.tr.setSelection(selection).deleteSelection());
           }
           return false;
         },
         compositionend(view) {
           // Run after ProseMirror's compositionend microtask flushes the committed text (#4392).
           Promise.resolve().then(() =>
-            Promise.resolve().then(() => stripComposedProposalMarks(view)),
+            Promise.resolve().then(() => stripUserProposalInsertMarks(view)),
           );
           return false;
         },

@@ -9,6 +9,7 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type ProposalRef,
+  WORD_CHANGE_ID,
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
 
@@ -85,10 +86,11 @@ function splitStagedInsertRun(
 }
 
 /**
- * Resolves Proposal marks inside `text`. When rolling back a staged Proposal (`staged` given),
- * rejected `PROPOSAL_INSERT_MARK` runs carrying `GENERATED_MARK` are removed regardless of Yjs
- * client (covering AI words rewritten under the User's client by Enter, paste, or join), while
- * non-generated runs keep non-staged User items with their Proposal marks cleared (#4392).
+ * Resolves Proposal marks inside `text`. Any non-Word rejected `PROPOSAL_INSERT_MARK` run without
+ * `GENERATED_MARK` is User text (typed or composed inside an AI pending insert): on Reject it
+ * stays with its Proposal mark cleared (or, for a staged rollback, removes only staged Yjs items
+ * and keeps User items with their Proposal marks cleared), while runs carrying `GENERATED_MARK`
+ * are removed regardless of Yjs client (#4392).
  */
 export function resolveProposalText(
   text: Y.XmlText,
@@ -114,10 +116,12 @@ export function resolveProposalText(
       const ref = readRef(value);
       if (!ref || !wanted(ref)) continue;
       const keep = (mark === PROPOSAL_INSERT_MARK) === (outcome === "accept");
+      const isWordChange = ref.id.startsWith(WORD_CHANGE_ID);
       if (keep) {
         cleared[key] = null;
-      } else if (outcome === "reject" && mark === PROPOSAL_INSERT_MARK && staged && !isAi) {
-        rejectedInsertKeys.push(key);
+      } else if (outcome === "reject" && mark === PROPOSAL_INSERT_MARK && !isAi && !isWordChange) {
+        if (staged) rejectedInsertKeys.push(key);
+        else cleared[key] = null;
       } else {
         gone = true;
       }
