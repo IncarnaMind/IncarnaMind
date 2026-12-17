@@ -15,7 +15,7 @@ import {
   mindWrittenBefore,
   pointAndClick,
   removeDataFolder,
-  secondWindow,
+  runCommand,
   setLanguage,
   setWindowSize,
   slideSelect,
@@ -191,7 +191,12 @@ test("a second window on the Note that sent nothing settles where the window tha
       { note: "The quarter was good. Sales rose and the margin held." },
     ]);
     await openFromAll(window, "Q3 review", false);
-    const other = await secondWindow(app);
+    // The app's own New Window: a window made outside it went back to 1200 wide after sizing.
+    const created = app.waitForEvent("window");
+    await runCommand(window, "window.new", "New Window");
+    const other = await created;
+    await other.waitForLoadState("domcontentloaded");
+    await expect(other.getByTestId("sidebar")).toBeVisible({ timeout: 20_000 });
     await setWindowSize(app, other, 1440, 900);
     await openFromAll(other, "Q3 review", false);
     for (const each of [window, other]) {
