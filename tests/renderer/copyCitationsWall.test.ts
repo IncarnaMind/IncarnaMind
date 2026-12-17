@@ -3966,3 +3966,74 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     }
   });
 });
+
+describe("a copied check's kept verdict under a wall (#4346)", () => {
+  // protects=a sentence's check held Not checked on a scan's unsure quote keeps its verdict's own quotes (the quotes it found, the unsure ones beside it, a correction's), and a copy past a wall drops the check when any of them is from a walled Document, as it does for the quote it shows; fails_when=a copied check carries a walled Document's quote in its kept verdict, the quotes beside it or a correction
+  test.each([
+    [
+      "the quotes its verdict found",
+      {
+        given: {
+          verdict: "supported",
+          says: null,
+          unsupported: null,
+          calculation: null,
+          found: [secretCitation],
+        },
+      },
+    ],
+    [
+      "a quote its verdict worked a figure out from",
+      {
+        given: {
+          verdict: "supported",
+          says: null,
+          unsupported: null,
+          calculation: { figure: { inputs: [{ citation: secretCitation }] } },
+          found: [],
+        },
+      },
+    ],
+    ["the unsure quotes beside it", { scanQuotes: [secretCitation] }],
+    [
+      "a correction's wording",
+      {
+        correction: {
+          from: "100,000",
+          choices: [{ wording: "914,200", evidence: secretCitation }],
+        },
+      },
+    ],
+  ])("drops the check when %s are walled", (_, kept) => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en" };
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+    const check = {
+      id: "chk-kept",
+      state: "not-checked",
+      reason: "unsure-word",
+      text: "Open revenue was $100,000.",
+      evidence: openCitation,
+      versions: [{ documentId: openDoc.id, contentHash: openDoc.contentHash }],
+    };
+    const paragraph = (attrs: Record<string, unknown>) => ({
+      type: "paragraph",
+      content: [{ type: "text", text: check.text, marks: [{ type: "claimCheck", attrs }] }],
+    });
+    const editor = mountEditor({
+      content: { type: "doc", content: [paragraph(check), paragraph({ ...check, ...kept })] },
+    });
+    const copied = editor.view.someProp("transformCopied", (transform) =>
+      transform(editor.state.doc.slice(0, editor.state.doc.content.size), editor.view),
+    );
+    const checks: unknown[] = [];
+    copied?.content.descendants((node) => {
+      for (const mark of node.marks)
+        if (mark.type.name === "claimCheck") checks.push(mark.attrs.id);
+    });
+    expect(checks).toEqual(["chk-kept"]);
+  });
+});
