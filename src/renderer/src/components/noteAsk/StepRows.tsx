@@ -180,6 +180,9 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (!going && step.tool === "run_analysis" && step.stillStarting) {
     return t("noteColumn.analysis.stillStarting");
   }
+  if (!going && step.tool === "run_analysis" && step.pythonBusy) {
+    return t("noteColumn.analysis.busy");
+  }
   if (!going) return doneCallText(step.tool, step.summary, t);
   if (step.tool === "run_analysis" && step.startingPython) return t("noteAsk.doing.startingPython");
   const started = step.summary === "" ? AGENT_STARTED[step.tool] : undefined;
