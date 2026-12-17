@@ -103,21 +103,6 @@
       outline-offset: 0;
     }
   }
-  /* A toggle with a word for its label (Markdown's "Source"), as an icon button is. */
-  .viewer-text-button {
-    @apply flex h-7 shrink-0 items-center rounded-md px-2 text-ui leading-5 whitespace-nowrap text-ink-secondary;
-
-    &:hover {
-      @apply bg-tab-hover text-ink;
-    }
-    &[aria-pressed="true"] {
-      @apply bg-chip text-ink;
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 0;
-    }
-  }
   .viewer-divider {
     @apply mx-1 h-4 w-px shrink-0 bg-rule;
   }

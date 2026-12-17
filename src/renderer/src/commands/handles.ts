@@ -186,6 +186,7 @@ interface ViewerActions {
   deckProposal: { confirm?: () => void; reject(): void };
   /** Find in Document inside a PDF viewer. */
   find: { open(): void };
+  markdown: { documentId: string; source: boolean; toggle(): void };
 }
 
 const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]> } = {
@@ -198,6 +199,7 @@ const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]>
   deckAsk: new Map(),
   deckProposal: new Map(),
   find: new Map(),
+  markdown: new Map(),
 };
 
 /** The tab a viewer is drawn in: what the handle it lends the commands is filed under. */

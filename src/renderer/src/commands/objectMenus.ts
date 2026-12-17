@@ -50,6 +50,7 @@ registerMenu("document", [
   "document.moveTo",
   "folder.newWith",
   "document.tags",
+  "document.markdownSource",
   "document.retry",
   "document.readHiddenSheets",
   "document.unlock",
