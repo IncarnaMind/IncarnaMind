@@ -197,6 +197,8 @@ export const messages = {
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
   "noteAsk.problem.document-not-shared":
     "That Document isn’t shared with {agent} now, so nothing was sent.",
+  "noteAsk.problem.quote-unverifiable":
+    "This request can’t be checked any more. Ask again from the sentence.",
   "noteAsk.problem.failed": "{agent} stopped before it finished.",
   "noteAsk.problem.files-unavailable":
     "IncarnaMind couldn’t place the Documents for this conversation, so {agent} answered without them.",

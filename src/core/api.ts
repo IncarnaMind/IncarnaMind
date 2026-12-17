@@ -13892,8 +13892,10 @@ export type NoteTurnProblem =
   | "too-much-for-program"
   /** A held or queued Fix all grew past what its connected program takes in one request (#822). */
   | "fix-too-much-for-program"
-  /** A Document quoted by the request is no longer shared with this AI, or its quotes can't be checked (#822). */
-  | "document-not-shared";
+  /** A Document quoted by the request is no longer shared with this AI (#822). */
+  | "document-not-shared"
+  /** A saved quote can no longer be checked (#822). */
+  | "quote-unverifiable";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {
@@ -14484,6 +14486,11 @@ export interface NoteModels {
   mode: string | null;
   /** Whether `mode` was chosen by the input rather than the User's own settings for the AI. */
   chosen: boolean;
+  /**
+   * True while `mode` is null only because no request has named the AI's own mode since IncarnaMind
+   * started, though one did before: the picker shows Your setting (#4392).
+   */
+  yours?: boolean;
   /** Modes offered in the conversation's mode picker (defaults to `NOTE_MODES`). */
   offeredModes?: readonly NoteMode[];
   /** Why the AI last refused a mode chosen by the input, by its own code; null for none. */

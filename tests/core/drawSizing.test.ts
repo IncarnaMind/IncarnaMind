@@ -430,6 +430,7 @@ describe("a Note's draw sizes each sentence as its task built whole (#3948)", ()
         result,
         whole: tasks.length,
         oneOrNone: tasks.filter((each) => each.sentences.length <= 1).length,
+        sentences: tasks.reduce((sum, each) => sum + each.sentences.length, 0),
       };
     } finally {
       written.mockRestore();
@@ -468,6 +469,43 @@ describe("a Note's draw sizes each sentence as its task built whole (#3948)", ()
       }
     }
   }, 180_000);
+
+  // protects=a page is sized from the sentences it may hold, so a Check costs what its pages hold, not its pages times what is left (#1741); fails_when=each page is sized from every sentence left to judge, as on 4 times the cells it wrote out 10 times the sentences
+  it("sizes a workbook Note's pages by what each holds, at 300 cells or 1,200", async () => {
+    const writtenFor = async (rows: number) => {
+      const { agent, mindId, cite } = await workbookToCheck(rows);
+      let sentences = 0;
+      let given = 0;
+      for (;;) {
+        const { result: page, ...written } = await tasksWritten(async () =>
+          structured<Given>(
+            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          ),
+        );
+        sentences += written.sentences;
+        if (page.sentences.length === 0) break;
+        given += page.sentences.length;
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: page.task,
+            results: page.sentences.map((each) =>
+              each.row
+                ? { n: each.n, verdict: "supported", cites: [cite] }
+                : { n: each.n, verdict: "nothing to check" },
+            ),
+          },
+        });
+        if (page.more === undefined) break;
+      }
+      return { sentences, given };
+    };
+    const small = await writtenFor(50);
+    const large = await writtenFor(200);
+    expect(large.given).toBeGreaterThan(small.given * 3);
+    expect(large.sentences / large.given).toBeLessThan((small.sentences / small.given) * 1.5);
+  }, 240_000);
 });
 
 describe("a Note splits into sentences given and too long the same way, whatever its task is named (#3948)", () => {

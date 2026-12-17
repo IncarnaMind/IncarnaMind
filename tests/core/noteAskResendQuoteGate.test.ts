@@ -463,10 +463,10 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
     const dataDir = await createTempDataFolder();
     const sources = await createSourceFolder();
     const prompts: string[] = [];
-    const warnings: string[] = [];
+    const warnings: { message: string; fields: unknown }[] = [];
     const logger: Logger = {
       info: () => undefined,
-      warn: (msg) => warnings.push(msg),
+      warn: (message, fields) => warnings.push({ message, fields }),
       error: () => undefined,
     };
     let blockRun: ReturnType<typeof gate> | null = null;
@@ -663,6 +663,13 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
       expect(prompts.at(-1)).toContain(sentence);
       expect(prompts.at(-1)).not.toContain(fixQuote);
 
+      // An old quoted request remains unverifiable even with shared Documents.
+      const [shared] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Shared.txt", `${fixQuote}\nPRE193-SECRET-QUOTE`),
+      ]);
+      if (!shared) throw new Error("Expected shared Document");
+      await core.assignDocumentGroup(shared.id, docFolder.id);
+
       // 3. Damaged Fix payload in SQLite + pre-193 quoted Fix / update-citation rows -> unverifiable -> refused.
       const convId = healthyAfterDelete.conversationId;
       core.close();
@@ -719,7 +726,6 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
       const damaged = turns.find((each) => each.id === damagedTurnId);
       const pre193Fix = turns.find((each) => each.id === pre193FixId);
       const pre193CiteZh = turns.find((each) => each.id === pre193CiteZhId);
-      expect(warnings).toContain("agents.ownAiConversation.badRequestPayload");
       expect(damaged?.quoteCheck).toEqual({ kind: "unverifiable" });
       expect(pre193Fix?.quoteCheck).toEqual({ kind: "unverifiable" });
       expect(pre193CiteZh?.quoteCheck).toEqual({ kind: "unverifiable" });
@@ -735,7 +741,7 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
       });
       expect(directDamagedRes.kind).toBe("problem");
       if (directDamagedRes.kind === "problem") {
-        expect(directDamagedRes.problem).toBe("document-not-shared");
+        expect(directDamagedRes.problem).toBe("quote-unverifiable");
       }
       for (const row of [pre193Fix, pre193CiteZh]) {
         const res = await core.askInNote({
@@ -747,16 +753,235 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
           replacingTurnId: row?.id,
         });
         expect(res.kind).toBe("problem");
-        if (res.kind === "problem") expect(res.problem).toBe("document-not-shared");
+        if (res.kind === "problem") expect(res.problem).toBe("quote-unverifiable");
       }
       expect(prompts.length).toBe(beforeDamaged);
       expect(prompts.join("\n")).not.toContain("DAMAGED-SECRET-QUOTE");
       expect(prompts.join("\n")).not.toContain("PRE193-SECRET-QUOTE");
       expect(prompts.join("\n")).not.toContain("机密数据-9.7%");
+      expect(warnings).toContainEqual({
+        message: "agents.ownAiConversation.badRequestPayload",
+        fields: { turnId: damagedTurnId, error: "SyntaxError" },
+      });
+      expect(JSON.stringify(warnings)).not.toContain("DAMAGED-SECRET-QUOTE");
+      // A held Fix still sends after its sentence mark and Document disappear.
+      const currentClient = await connectToMind(core, mind.id);
+      writeMind(currentClient, [
+        paragraph(
+          text(sentence, [
+            checkMark(
+              [{ documentId: shared.id, contentHash: shared.contentHash }],
+              "chk-edited-fix",
+              "contradicted",
+              sentence,
+              {
+                evidence: {
+                  documentId: shared.id,
+                  documentName: "Shared.txt",
+                  quote: fixQuote,
+                  contentHash: shared.contentHash,
+                },
+              },
+            ),
+          ]),
+        ),
+      ]);
+      await currentClient.settled();
+      blockRun = gate();
+      runStarted = gate();
+      const blocker = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: null,
+        words: "Blocker edit-fix missing mark",
+      });
+      if (blocker.kind !== "started") throw new Error("Expected started");
+      await runStarted.promise;
+      const held = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: blocker.conversationId,
+        words: "",
+        fixAsk: true,
+        fix: { sentences: fixSentences, language: "en" },
+      });
+      if (held.kind !== "sent") throw new Error("Expected held Fix");
+      expect(
+        (await core.noteConversation(blocker.conversationId)).find((row) => row.id === held.turnId)
+          ?.fix?.sentences[0]?.quote,
+      ).toBe(fixQuote);
+      writeMind(currentClient, [paragraph(text(sentence))]);
+      await currentClient.settled();
+      await core.deleteDocument(shared.id);
+      const beforeMissingMark = prompts.length;
+      const unsafeWords = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: blocker.conversationId,
+        words: `Fix this: ${fixQuote}`,
+        quoteCheck: { kind: "fix", sentences: fixSentences },
+      });
+      expect(unsafeWords.kind).toBe("problem");
+      if (unsafeWords.kind === "problem") expect(unsafeWords.problem).toBe("quote-unverifiable");
+      await core.sendNowInNote(blocker.conversationId, held.turnId);
+      await expect
+        .poll(() => prompts.slice(beforeMissingMark).join("\n"), { timeout: 5000 })
+        .toContain(sentence);
+      expect(prompts.slice(beforeMissingMark).join("\n")).not.toContain(fixQuote);
+      const blockerDone = waitForTurnEnd(core, blocker.turnId);
+      blockRun.open();
+      await blockerDone;
+      blockRun = null;
+      runStarted = null;
     } finally {
       core.close();
     }
   });
+  // protects=held Fix all keeps its sentences while omitting quotes whose marks or Documents disappeared (#822); fails_when=an unchecked quote is sent or one changed sentence blocks the others
+  it.each(["all", "folders"] as const)(
+    "sends a held Fix all with only live quotes for %s access",
+    async (scope) => {
+      const dataDir = await createTempDataFolder();
+      const sources = await createSourceFolder();
+      const prompts: string[] = [];
+      const blocker = gate();
+      const started = gate();
+      const runner = makeRunner({
+        prompts,
+        onRun: async (request) => {
+          if (request.prompt.includes("Hold Fix all")) {
+            started.open();
+            await blocker.promise;
+          }
+          return { kind: "finished", reply: "OK." };
+        },
+      });
+      const core = openTestCore(dataDir, runner);
+      try {
+        const folder = await core.createLibraryGroup({ name: "Shared", description: "" });
+        const mind = await core.createMind({ title: "Fix all", folderId: folder.id });
+        const texts = [
+          "The first claim is wrong.",
+          "The second claim is wrong.",
+          "The third claim is wrong.",
+        ];
+        const quotes = ["FIRST QUOTE ALLOWED", "SECOND QUOTE REMOVED", "THIRD QUOTE DELETED"];
+        const documents = await addAndProcess(
+          core,
+          await Promise.all(
+            quotes.map((quote, index) => writeSourceFile(sources, `source-${index}.txt`, quote)),
+          ),
+        );
+        expect(documents).toHaveLength(3);
+        for (const doc of documents) await core.assignDocumentGroup(doc.id, folder.id);
+        const outsideFolder = await core.createLibraryGroup({ name: "Outside", description: "" });
+        const [outside] = await addAndProcess(core, [
+          await writeSourceFile(sources, "outside.txt", "Outside material"),
+        ]);
+        if (!outside) throw new Error("Expected outside Document");
+        await core.assignDocumentGroup(outside.id, outsideFolder.id);
+        const markFor = (index: number) => {
+          const doc = documents[index];
+          const sentence = texts[index];
+          const quote = quotes[index];
+          if (!doc || !sentence || !quote) throw new Error("Expected fixture");
+          return checkMark(
+            [{ documentId: doc.id, contentHash: doc.contentHash }],
+            `check-${index}`,
+            "contradicted",
+            sentence,
+            {
+              evidence: {
+                documentId: doc.id,
+                documentName: doc.name,
+                quote,
+                contentHash: doc.contentHash,
+              },
+            },
+          );
+        };
+        const client = await connectToMind(core, mind.id);
+        writeMind(
+          client,
+          texts.map((sentence, index) => paragraph(text(sentence, [markFor(index)]))),
+        );
+        await client.settled();
+        await core.setAgentsEnabled(true);
+        const { pairing } = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: scope === "all" ? [ALL_SHARED_ID] : [folder.id],
+          propose: true,
+        });
+        await core.allowDataFlow("agents", `agent:${pairing.id}`);
+        await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+        const first = await core.askInNote({
+          mindId: mind.id,
+          pairingId: pairing.id,
+          conversationId: null,
+          words: "Hold Fix all",
+        });
+        if (first.kind !== "started") throw new Error("Expected started");
+        await started.promise;
+        const fix = texts.map(
+          (sentence, index): AskedSentence => ({
+            sentence,
+            verdict: "contradicted",
+            checkId: `check-${index}`,
+            quote: quotes[index],
+          }),
+        );
+        const held = await core.askInNote({
+          mindId: mind.id,
+          pairingId: pairing.id,
+          conversationId: first.conversationId,
+          words: "",
+          fixAsk: true,
+          fix: { sentences: fix, language: "en" },
+        });
+        if (held.kind !== "sent") throw new Error("Expected held Fix");
+        writeMind(
+          client,
+          texts.map((sentence, index) =>
+            paragraph(
+              text(
+                index === 1 ? `${sentence} Edited.` : sentence,
+                index === 1 ? undefined : [markFor(index)],
+              ),
+            ),
+          ),
+        );
+        await client.settled();
+        const deleted = documents[2];
+        if (!deleted) throw new Error("Expected Document");
+        await core.deleteDocument(deleted.id);
+        const firstDone = waitForTurnEnd(core, first.turnId);
+        blocker.open();
+        await firstDone;
+        await expect
+          .poll(
+            async () =>
+              (await core.noteConversation(first.conversationId)).find(
+                (row) => row.id === held.turnId,
+              )?.outcome,
+            { timeout: 5000 },
+          )
+          .not.toBe("waiting");
+        const result = (await core.noteConversation(first.conversationId)).find(
+          (row) => row.id === held.turnId,
+        );
+        expect(result?.outcome).toBe("landed");
+        const sent = prompts.at(-1) ?? "";
+        for (const sentence of texts) expect(sent).toContain(sentence);
+        expect(sent).toContain(quotes[0]);
+        expect(sent).not.toContain(quotes[1]);
+        expect(sent).not.toContain(quotes[2]);
+      } finally {
+        blocker.open();
+        core.close();
+      }
+    },
+  );
 });
 
 describe("Point 2: Carrying reviseProposal on card follow-ups (#822)", () => {
