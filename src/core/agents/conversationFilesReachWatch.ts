@@ -183,21 +183,28 @@ export function createConversationFilesReachWatch(deps: {
     }
     failing.delete(conversationId);
     const before = sync.saved(conversationId)?.pairingId;
-    // A layout running now would hold the lane until it ends; it stops instead, and runs again
-    // after the narrowing, keeping what it wrote (#4392).
-    sync.stopLayout(conversationId, takesAway(conversationId));
+    // A layout ahead in the lane would hold it until it ends; it stops instead, and runs again
+    // after the narrowing, keeping what it wrote that may still be read (#4392).
+    const turnCame = sync.removalWaits(conversationId, { takesAway: takesAway(conversationId) });
     try {
-      await sync.inLane(conversationId, () => narrow(conversationId));
+      await sync.inLane(conversationId, () => {
+        turnCame();
+        return narrow(conversationId);
+      });
     } catch (error) {
       log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
       // Copies we could not narrow are removed whole; the next request lays them out again. The
       // clear is asked for once the lane job is over, as it queues in the same lane. A first
       // layout has its pairing only once it is done.
       await clearOrKeep(conversationId, sync.saved(conversationId)?.pairingId ?? before);
+    } finally {
+      turnCame();
     }
   };
 
   const schedule = (conversationId: string): Promise<void> => {
+    // A pass already waiting for the lane holds this one back; the layout ahead is asked now.
+    sync.changedMeanwhile(conversationId);
     if (queued.has(conversationId)) return chains.get(conversationId) ?? Promise.resolve();
     queued.add(conversationId);
     const run = (chains.get(conversationId) ?? Promise.resolve()).then(() => {

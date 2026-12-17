@@ -715,7 +715,7 @@ rl.on("line", (line) => {
     }
   });
 
-  // protects=a model-picker preflightFresh check never lets a later held turn skip fresh Codex sign-in verification after external sign-out; fails_when=the held turn reuses the warm codex app-server instead of reporting signed-out
+  // protects=a model-picker preflightFresh check never lets a later held turn skip fresh Codex sign-in verification after external sign-out; fails_when=the held turn reuses the warm codex app-server instead of being kept as never sent
   it("rechecks Codex sign-in before warm reuse when a held turn starts after a model-picker check and external sign-out", async () => {
     const dataDir = await createTempDataFolder();
     const home = await createTempDataFolder();
@@ -842,12 +842,17 @@ rl.on("line", (line) => {
       // External sign-out happens after the picker check and before Turn 3 starts.
       await rm(signedInFile, { force: true });
 
-      // Release Turn 2 so held Turn 3 starts directly without preflight.
+      // Release Turn 2: held Turn 3 passes the check every request passes before it begins
+      // (#4213), which finds Codex signed out, so it is kept as never sent, as a new one would be.
       await rm(holdFile, { force: true });
       await expect.poll(() => events.length).toBe(3);
 
       const thirdEvent = events.find((e) => e.turnId === third.turnId);
-      expect(thirdEvent).toMatchObject({ state: "failed", problem: "signed-out" });
+      expect(thirdEvent).toMatchObject({ state: "stopped", problem: null });
+      const thirdRow = (await core.noteConversation(first.conversationId)).find(
+        (row) => row.id === third.turnId,
+      );
+      expect(thirdRow?.outcome).toBe("unsent");
 
       const readEvents = async () =>
         (await readFile(logFile, "utf8").catch(() => ""))

@@ -1,10 +1,4 @@
-import { useEffect, useState } from "react";
-import type {
-  CalendarAccount,
-  CalendarInfo,
-  CalendarService,
-  SecretStorageStatus,
-} from "../../../../core/api";
+import type { CalendarAccount, CalendarInfo, CalendarService } from "../../../../core/api";
 import { CALENDARS_UNDO_PLACE, calendarsOffered, useCalendars } from "../../calendars";
 import {
   accountDetail,
@@ -14,7 +8,6 @@ import {
   SENDS_LINES,
   SERVICE_NAMES,
 } from "../../calendarWords";
-import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
 import { useSettingsTarget } from "../../settingsTarget";
 import { useAppStore } from "../../store";
@@ -26,6 +19,7 @@ import { SettingsGroup, SettingsRow, SettingsSection } from "../settings/Setting
 import { UndoLineAt } from "../UndoLine";
 import { buttonStyle, menuFrameClass, menuItemClass, menuRuleClass, menuTitleClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 
 const TARGET = ["calendars"] as const;
 
@@ -41,12 +35,8 @@ export function CalendarSettings() {
   const t = useT();
   const calendars = useCalendars((state) => state.calendars);
   const section = useSettingsTarget<HTMLElement>(TARGET, calendars !== null);
-  const [storage, setStorage] = useState<SecretStorageStatus | null>(null);
-  useEffect(() => {
-    core.getSecretStorage().then(setStorage, (error: unknown) => {
-      useAppStore.getState().reportError(error);
-    });
-  }, []);
+  const secretState = useSecretStorage();
+  const { storage } = secretState;
   if (!calendarsOffered(calendars) || !calendars) return null;
   const unconnected = calendars.services.filter((service) =>
     calendars.accounts.every((account) => account.service !== service),
@@ -71,16 +61,10 @@ export function CalendarSettings() {
           />
         ))}
       </SettingsGroup>
+      {signInsWaiting && <SecretStorageProblem state={secretState} className="mt-2 px-4" />}
       {storage && storageRefused && signInsWaiting && (
         <div className="mt-2">
-          <SecretStorageNotice
-            status={storage}
-            onAccept={() =>
-              void core.acceptPlainTextSecretStorage().then(setStorage, (error: unknown) => {
-                useAppStore.getState().reportError(error);
-              })
-            }
-          />
+          <SecretStorageNotice status={storage} onAccept={secretState.accept} />
         </div>
       )}
       <UndoLineAt place={CALENDARS_UNDO_PLACE} className="mt-2 px-4" />

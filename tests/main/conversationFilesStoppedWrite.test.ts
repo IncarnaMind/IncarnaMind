@@ -7,11 +7,32 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationFileSyncItem } from "../../src/core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
+
+const manifestWrites = vi.hoisted(() => ({
+  hold: null as null | { entered: () => void; released: Promise<void> },
+}));
+
+// Holds a manifest write as its file is about to be opened, as a slow disk would.
+vi.mock("../../src/main/conversationFilesDirs", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/main/conversationFilesDirs")>();
+  return {
+    ...real,
+    writeManifest: async (...args: Parameters<typeof real.writeManifest>) => {
+      const hold = manifestWrites.hold;
+      if (hold) {
+        manifestWrites.hold = null;
+        hold.entered();
+        await hold.released;
+      }
+      return real.writeManifest(...args);
+    },
+  };
+});
 
 const made: string[] = [];
 
@@ -106,5 +127,71 @@ describe("a write a removal stops (#4392)", () => {
     expect(records(), "the manifest and the record as they were at the close").toEqual(atClose);
     expect(existsSync(join(folder, CONVERSATION_INDEX_REL))).toBe(false);
     expect((await readdir(join(folder, "library", "Alpha"))).length).toBeGreaterThan(0);
+  });
+
+  it("its manifest already being written as the files close: the close waits for it, and nothing is recorded after", async () => {
+    const root = await mkdtemp(join(tmpdir(), "incarnamind-stopped-write-"));
+    made.push(root);
+    const folder = join(root, "conversation");
+    await mkdir(folder);
+    const stateFile = join(root, "state.json");
+    const store = createConversationFilesStore({
+      folderOf: () => folder,
+      conversationsRoot: () => root,
+      stateFile,
+    });
+    await store.sync("c1", copies({ count: 0 }).slice(0, 4), "index");
+
+    const entered = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    manifestWrites.hold = { entered: entered.resolve, released: released.promise };
+    const reads = { count: 0 };
+    const synced = store.sync("c1", copies(reads), "index", undefined, undefined, undefined, {
+      stopped: () => reads.count >= 16,
+    });
+    await entered.promise;
+    const recordAtClose = readFileSync(stateFile, "utf8");
+    store.close?.();
+    let settled = false;
+    const closing = Promise.resolve(store.settled?.()).then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(settled, "the close waits for the write under way").toBe(false);
+
+    released.resolve();
+    expect(await synced).toBeUndefined();
+    await closing;
+    const listed = Object.keys(JSON.parse(readFileSync(join(folder, MANIFEST_FILE), "utf8")).files);
+    expect(listed.length).toBeGreaterThan(4);
+    expect(readFileSync(stateFile, "utf8"), "the record as it was at the close").toBe(
+      recordAtClose,
+    );
+  });
+
+  it("deletes a file it wrote that the program may no longer read, and leaves it out", async () => {
+    const root = await mkdtemp(join(tmpdir(), "incarnamind-stopped-write-"));
+    made.push(root);
+    const folder = join(root, "conversation");
+    await mkdir(folder);
+    const store = createConversationFilesStore({
+      folderOf: () => folder,
+      conversationsRoot: () => root,
+      stateFile: join(root, "state.json"),
+    });
+    const taken = "Alpha/Report-0.txt";
+    const reads = { count: 0 };
+    const synced = await store.sync("c1", copies(reads), "index", undefined, undefined, undefined, {
+      stopped: () => reads.count >= 16,
+      readable: () => (relPath) => relPath !== taken,
+    });
+
+    expect(synced).toBeUndefined();
+    const onDisk = await readdir(join(folder, "library", "Alpha"));
+    expect(onDisk).not.toContain("Report-0.txt");
+    expect(onDisk).toContain("Report-1.txt");
+    const listed = Object.keys(JSON.parse(readFileSync(join(folder, MANIFEST_FILE), "utf8")).files);
+    expect(listed).not.toContain(taken);
+    expect(listed).toContain("Alpha/Report-1.txt");
   });
 });

@@ -17,6 +17,7 @@ import * as Y from "yjs";
 import {
   type AgentPairing,
   ALL_SHARED_ID,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
   type NoteRequestInput,
@@ -1261,7 +1262,7 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
                 {
                   type: "text",
                   text: "Corrected sentence 1 matching the source.",
-                  marks: [{ type: PROPOSAL_INSERT_MARK, attrs: ref }],
+                  marks: [{ type: PROPOSAL_INSERT_MARK, attrs: ref }, { type: GENERATED_MARK }],
                 },
               ],
             });

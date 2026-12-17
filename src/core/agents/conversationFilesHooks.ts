@@ -39,6 +39,7 @@ import {
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
+import { unitsUnlessDeleted } from "./conversationFilesTakenAway";
 import type { FilesWork } from "./conversationFilesWork";
 
 export {
@@ -177,7 +178,8 @@ export function createCoreConversationFilesHooks(deps: {
           ),
         ...(deps.liveTranscripts && { liveTranscripts: deps.liveTranscripts }),
         minds: () => deps.minds.list(),
-        readUnits: (documentId) => deps.documents.readUnits(documentId).units,
+        readUnits: (documentId) =>
+          unitsUnlessDeleted(() => deps.documents.readUnits(documentId).units),
         ...(deps.documents.readUnitsInPages && {
           readUnitsInPages: deps.documents.readUnitsInPages,
         }),
@@ -235,6 +237,7 @@ export function createCoreConversationFilesHooks(deps: {
     lookupPlace: (conversationId, rawPath, options) =>
       sync?.lookupPlace(conversationId, rawPath, options) ?? null,
     fileOf: (conversationId, documentId) => sync?.fileOf(conversationId, documentId) ?? null,
+    documentsLaidOut: (conversationId) => sync?.documentsLaidOut(conversationId) ?? [],
     forgetPlan: (conversationId) => sync?.forgetPlan(conversationId),
     scopeKey,
     clear: (conversationId) => (sync ? sync.clear(conversationId) : Promise.resolve()),

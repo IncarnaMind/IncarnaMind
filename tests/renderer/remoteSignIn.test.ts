@@ -138,8 +138,8 @@ describe.each(["en", "zh-CN"] as const)("in %s", (language) => {
       () => Promise.resolve(OS),
     ];
     const notice = await render();
-    const problem = notice.querySelector('[data-testid="connector-sign-in-error"]');
-    expect(problem?.textContent).toContain("The keychain didn't answer.");
+    const problem = notice.querySelector('[data-testid="secret-storage-problem"]');
+    expect(problem?.textContent).toContain(t("providers.secrets.readFailed"));
     const again = [...(problem?.querySelectorAll("button") ?? [])];
     expect(again.map((button) => button.textContent)).toEqual([
       t("remoteConnectors.storage.tryAgain"),
@@ -147,7 +147,7 @@ describe.each(["en", "zh-CN"] as const)("in %s", (language) => {
     expect(signInButton(notice).disabled).toBe(true);
 
     await click(again[0]);
-    expect(notice.querySelector('[data-testid="connector-sign-in-error"]')).toBeNull();
+    expect(notice.querySelector('[data-testid="secret-storage-problem"]')).toBeNull();
     expect(signInButton(notice).disabled).toBe(false);
   });
 
@@ -200,6 +200,20 @@ describe.each(["en", "zh-CN"] as const)("in %s", (language) => {
     const notice = await render();
     expect(notice.querySelector('[data-testid="plain-text-secrets"]')).toBeNull();
     expect(notice.querySelector('[data-testid="connector-sign-in-error"]')).toBeNull();
+    expect(signInButton(notice).disabled).toBe(false);
+  });
+
+  test("Sign in waits while the keychain is being read", async () => {
+    let finish: (status: SecretStorageStatus) => void = () => undefined;
+    reads = [
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    ];
+    const notice = await render();
+    expect(signInButton(notice).disabled).toBe(true);
+    await act(async () => finish(OS));
     expect(signInButton(notice).disabled).toBe(false);
   });
 });

@@ -34,6 +34,7 @@ import {
   keptOfClaudeCode,
   MODE_REFUSALS,
   SYSTEM_PROMPT_FILE,
+  tookHook,
 } from "./claudeCode";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
@@ -452,6 +453,7 @@ export function createWarmClaudePool(
         begin(stdin) {
           input = stdin;
           if (isWarmReuse) {
+            request.alive?.();
             if (own.modes?.start !== undefined && own.modes.start !== entry.confirmedMode) {
               prompted = false;
               const id = `mode-${++entry.nextRequestId}`;
@@ -484,6 +486,7 @@ export function createWarmClaudePool(
           own.meanwhile?.(send);
         },
         onMessage(msg, stdin) {
+          request.alive?.();
           program?.receive(
             msg,
             msg.type === "user" &&
@@ -538,14 +541,7 @@ export function createWarmClaudePool(
               return undefined;
             }
             if (control.request_id === "models" && !initDone) {
-              const answer = object(control.response);
-              if (
-                control.subtype !== "success" ||
-                answer.hooks_applied !== true ||
-                answer.hook_on_failure_supported !== true
-              ) {
-                throw new ClaudeCodeHookError();
-              }
+              const answer = tookHook(control);
               entry.supportsCancelQueued =
                 Array.isArray(answer.capabilities) &&
                 answer.capabilities.includes(INTERRUPT_CANCEL_QUEUED_CAPABILITY);

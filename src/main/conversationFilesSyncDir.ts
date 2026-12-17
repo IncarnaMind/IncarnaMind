@@ -216,47 +216,6 @@ export async function finalizeSyncManifest(params: {
   };
 }
 
-/**
- * Lists what a write a removal stopped has on disk, so the next layout keeps it instead of writing
- * it again; the index and the bindings stay those last published (#4392).
- */
-export async function keepStoppedWrite(
-  params: Pick<StaleWrite, "folder" | "libraryDir" | "conversationKey" | "state" | "isStale"> & {
-    readonly prevManifest: ManifestData | null;
-    readonly nextFiles: Record<string, ManifestEntry>;
-    readonly wantedFiles: ReadonlySet<string>;
-  },
-): Promise<void> {
-  const files: Record<string, ManifestEntry> = {};
-  for (const [rel, entry] of Object.entries(params.prevManifest?.files ?? {})) {
-    if (params.wantedFiles.has(rel)) files[rel] = entry;
-  }
-  Object.assign(files, params.nextFiles);
-  if (params.isStale()) return;
-  const manifestBytes = await writeManifest(
-    params.folder,
-    {
-      version: 1,
-      libraryDir: params.libraryDir,
-      conversationKey: params.conversationKey,
-      ...(params.prevManifest?.index && { index: params.prevManifest.index }),
-      files,
-    },
-    params.prevManifest,
-  );
-  const recorded = await params.state.get(params.conversationKey);
-  if (!recorded || params.isStale()) return;
-  await params.state.set(
-    params.conversationKey,
-    {
-      ...recorded,
-      fileCount: Math.max(recorded.fileCount, Object.keys(files).length),
-      manifestBytes,
-    },
-    { shouldSkip: params.isStale },
-  );
-}
-
 /** A write under way in a conversation's folder, and what removing it once it is stale needs. */
 export interface StaleWrite {
   readonly folder: string;

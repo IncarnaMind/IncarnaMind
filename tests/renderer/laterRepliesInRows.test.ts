@@ -138,6 +138,51 @@ const pairing = (folderIds: string[]): AgentPairing => ({
 });
 
 describe("A connected agent's Folders", () => {
+  test("a refused Note write shows its own reason in Activity", async () => {
+    calls.set("listAgentActivity", async () => [
+      {
+        id: "a",
+        pairingId: "pairing",
+        tool: "create_mind",
+        summary: "",
+        outcome: "refused",
+        problem: "no-folders",
+        writeProblem: "no-folders",
+        count: null,
+        request: null,
+        documentIds: [],
+        effects: [],
+        durationMs: 0,
+        at: "2026-10-31T09:00:00.000Z",
+      },
+    ]);
+    const rowPath = "../../src/renderer/src/components/agents/AgentPairingRow.tsx";
+    const { AgentPairingRow } = (await import(rowPath)) as {
+      AgentPairingRow: ComponentType<Record<string, unknown>>;
+    };
+    await act(() =>
+      root?.render(
+        createElement(AgentPairingRow, {
+          pairing: pairing([]),
+          skillInstalled: false,
+          folders: [],
+          justSetUp: null,
+          onUndone: () => undefined,
+        }),
+      ),
+    );
+    await act(async () => {
+      container
+        .querySelector('[data-testid="agent-activity-toggle"]')
+        ?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="agent-activity-call"]')?.textContent).toContain(
+      "Share a Folder with it in Settings › AI",
+    );
+    expect(
+      container.querySelector('[data-testid="agent-activity-call"]')?.textContent,
+    ).not.toContain("Refused");
+  });
   test("a refused change goes back to the Folders the core said last, not those it was asked with", async () => {
     const folders = [
       folder("tides", "Tides"),

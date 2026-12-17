@@ -12,6 +12,7 @@ export const messages = {
   "agents.activity.count.one": "1 result",
   "agents.activity.count.other": "{count} results",
   "agents.activity.create_mind": "Wrote the note “{text}”",
+  "agents.activity.create_mind.failed": "Didn’t write the note “{text}”",
   "agents.activity.empty": "No calls yet",
   "agents.activity.failed": "Didn’t work: {reason}",
   "agents.activity.filesClearFailed":
