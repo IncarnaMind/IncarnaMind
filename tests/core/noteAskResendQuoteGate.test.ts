@@ -764,7 +764,7 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
         fields: { turnId: damagedTurnId, error: "SyntaxError" },
       });
       expect(JSON.stringify(warnings)).not.toContain("DAMAGED-SECRET-QUOTE");
-      // A held Fix cannot send a deleted Document's quote after its sentence mark disappears.
+      // A held Fix still sends after its sentence mark and Document disappear.
       const currentClient = await connectToMind(core, mind.id);
       writeMind(currentClient, [
         paragraph(
@@ -814,24 +814,20 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
       await currentClient.settled();
       await core.deleteDocument(shared.id);
       const beforeMissingMark = prompts.length;
-      await core.sendNowInNote(blocker.conversationId, held.turnId);
-      const missingMark = (await core.noteConversation(blocker.conversationId)).find(
-        (row) => row.id === held.turnId,
-      );
-      expect(missingMark?.outcome).toBe("unsent");
-      expect(missingMark?.problem).toBe("quote-unverifiable");
-      const retry = await core.askInNote({
+      const unsafeWords = await core.askInNote({
         mindId: mind.id,
         pairingId: pairing.id,
         conversationId: blocker.conversationId,
-        words: missingMark?.request ?? "",
-        fix: missingMark?.fix,
-        fixAsk: true,
-        replacingTurnId: held.turnId,
+        words: `Fix this: ${fixQuote}`,
+        quoteCheck: { kind: "fix", sentences: fixSentences },
       });
-      expect(retry.kind).toBe("problem");
-      if (retry.kind === "problem") expect(retry.problem).toBe("quote-unverifiable");
-      expect(prompts.length).toBe(beforeMissingMark);
+      expect(unsafeWords.kind).toBe("problem");
+      if (unsafeWords.kind === "problem") expect(unsafeWords.problem).toBe("quote-unverifiable");
+      await core.sendNowInNote(blocker.conversationId, held.turnId);
+      await expect
+        .poll(() => prompts.slice(beforeMissingMark).join("\n"), { timeout: 5000 })
+        .toContain(sentence);
+      expect(prompts.slice(beforeMissingMark).join("\n")).not.toContain(fixQuote);
       const blockerDone = waitForTurnEnd(core, blocker.turnId);
       blockRun.open();
       await blockerDone;
@@ -841,6 +837,151 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
       core.close();
     }
   });
+  // protects=held Fix all keeps its sentences while omitting quotes whose marks or Documents disappeared (#822); fails_when=an unchecked quote is sent or one changed sentence blocks the others
+  it.each(["all", "folders"] as const)(
+    "sends a held Fix all with only live quotes for %s access",
+    async (scope) => {
+      const dataDir = await createTempDataFolder();
+      const sources = await createSourceFolder();
+      const prompts: string[] = [];
+      const blocker = gate();
+      const started = gate();
+      const runner = makeRunner({
+        prompts,
+        onRun: async (request) => {
+          if (request.prompt.includes("Hold Fix all")) {
+            started.open();
+            await blocker.promise;
+          }
+          return { kind: "finished", reply: "OK." };
+        },
+      });
+      const core = openTestCore(dataDir, runner);
+      try {
+        const folder = await core.createLibraryGroup({ name: "Shared", description: "" });
+        const mind = await core.createMind({ title: "Fix all", folderId: folder.id });
+        const texts = [
+          "The first claim is wrong.",
+          "The second claim is wrong.",
+          "The third claim is wrong.",
+        ];
+        const quotes = ["FIRST QUOTE ALLOWED", "SECOND QUOTE REMOVED", "THIRD QUOTE DELETED"];
+        const documents = await addAndProcess(
+          core,
+          await Promise.all(
+            quotes.map((quote, index) => writeSourceFile(sources, `source-${index}.txt`, quote)),
+          ),
+        );
+        expect(documents).toHaveLength(3);
+        for (const doc of documents) await core.assignDocumentGroup(doc.id, folder.id);
+        const outsideFolder = await core.createLibraryGroup({ name: "Outside", description: "" });
+        const [outside] = await addAndProcess(core, [
+          await writeSourceFile(sources, "outside.txt", "Outside material"),
+        ]);
+        if (!outside) throw new Error("Expected outside Document");
+        await core.assignDocumentGroup(outside.id, outsideFolder.id);
+        const markFor = (index: number) => {
+          const doc = documents[index];
+          const sentence = texts[index];
+          const quote = quotes[index];
+          if (!doc || !sentence || !quote) throw new Error("Expected fixture");
+          return checkMark(
+            [{ documentId: doc.id, contentHash: doc.contentHash }],
+            `check-${index}`,
+            "contradicted",
+            sentence,
+            {
+              evidence: {
+                documentId: doc.id,
+                documentName: doc.name,
+                quote,
+                contentHash: doc.contentHash,
+              },
+            },
+          );
+        };
+        const client = await connectToMind(core, mind.id);
+        writeMind(
+          client,
+          texts.map((sentence, index) => paragraph(text(sentence, [markFor(index)]))),
+        );
+        await client.settled();
+        await core.setAgentsEnabled(true);
+        const { pairing } = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: scope === "all" ? [ALL_SHARED_ID] : [folder.id],
+          propose: true,
+        });
+        await core.allowDataFlow("agents", `agent:${pairing.id}`);
+        await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+        const first = await core.askInNote({
+          mindId: mind.id,
+          pairingId: pairing.id,
+          conversationId: null,
+          words: "Hold Fix all",
+        });
+        if (first.kind !== "started") throw new Error("Expected started");
+        await started.promise;
+        const fix = texts.map(
+          (sentence, index): AskedSentence => ({
+            sentence,
+            verdict: "contradicted",
+            checkId: `check-${index}`,
+            quote: quotes[index],
+          }),
+        );
+        const held = await core.askInNote({
+          mindId: mind.id,
+          pairingId: pairing.id,
+          conversationId: first.conversationId,
+          words: "",
+          fixAsk: true,
+          fix: { sentences: fix, language: "en" },
+        });
+        if (held.kind !== "sent") throw new Error("Expected held Fix");
+        writeMind(
+          client,
+          texts.map((sentence, index) =>
+            paragraph(
+              text(
+                index === 1 ? `${sentence} Edited.` : sentence,
+                index === 1 ? undefined : [markFor(index)],
+              ),
+            ),
+          ),
+        );
+        await client.settled();
+        const deleted = documents[2];
+        if (!deleted) throw new Error("Expected Document");
+        await core.deleteDocument(deleted.id);
+        const firstDone = waitForTurnEnd(core, first.turnId);
+        blocker.open();
+        await firstDone;
+        await expect
+          .poll(
+            async () =>
+              (await core.noteConversation(first.conversationId)).find(
+                (row) => row.id === held.turnId,
+              )?.outcome,
+            { timeout: 5000 },
+          )
+          .not.toBe("waiting");
+        const result = (await core.noteConversation(first.conversationId)).find(
+          (row) => row.id === held.turnId,
+        );
+        expect(result?.outcome).toBe("landed");
+        const sent = prompts.at(-1) ?? "";
+        for (const sentence of texts) expect(sent).toContain(sentence);
+        expect(sent).toContain(quotes[0]);
+        expect(sent).not.toContain(quotes[1]);
+        expect(sent).not.toContain(quotes[2]);
+      } finally {
+        blocker.open();
+        core.close();
+      }
+    },
+  );
 });
 
 describe("Point 2: Carrying reviseProposal on card follow-ups (#822)", () => {

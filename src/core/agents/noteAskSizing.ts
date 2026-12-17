@@ -165,11 +165,6 @@ export function createNoteRequestSizing(deps: {
     fix: NoteFixRequest,
     ctx?: HostRequestContext,
   ): string => {
-    for (const sentence of fix.sentences) {
-      if (sentence.quote && deps.fixQuoteVerifiable?.(targetMindId, sentence) === false) {
-        throw new InvalidInputError({ key: "error.noteAsk.quoteUnverifiable" });
-      }
-    }
     const formatted = formatFixRequest(
       fix,
       (each) => deps.allowFixQuote?.(pairing.id, targetMindId, each) === true,
