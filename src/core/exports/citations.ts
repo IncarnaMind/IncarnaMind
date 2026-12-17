@@ -136,8 +136,8 @@ function runsOf(runs: FormattedCitations["clusters"][number]["runs"]): StyledRun
  * core's `formatCitations`. A calculated figure's inputs are a cluster of their own, after its
  * text (./figures), as the editor shows them. An entry too thin to cite is written with the
  * details it has, never a placeholder the User would send (#1910); the Saved line counts them
- * instead. Blocks with no Citation come back as they were. A Chart's sources stay out of the
- * style, as the Note numbers and lists none of them: the file names them in its caption (#2412).
+ * instead. Blocks with no Citation come back as they were. A numeric style leaves a Chart's
+ * sources out, as the Note numbers none of them: the caption names them (#2412).
  */
 export async function styleCitations(
   blocks: readonly Block[],
@@ -147,9 +147,10 @@ export async function styleCitations(
 ): Promise<Block[]> {
   const works: CitedWork[][] = [];
   const checkedOf = new Map<string, Set<string>>();
+  const walk = style.format === "numeric" ? mapProse : mapInlines;
   // A figure whose Analysis record is lost has no work to format, but still writes its note (#2378).
   let lostFigure = false;
-  mapProse(blocks, (content) => {
+  walk(blocks, (content) => {
     for (const cited of citedIn(content, figures)) {
       if ("figure" in cited) {
         if (figureWithheldText(cited.figure, figures) !== null) {
@@ -187,7 +188,7 @@ export async function styleCitations(
           hangingIndent: false,
         };
   let next = 0;
-  const styled = mapProse(blocks, (content) => {
+  const styled = walk(blocks, (content) => {
     const clusters = citedIn(content, figures);
     if (clusters.length === 0) return content;
     const out: Inline[] = [];
@@ -302,8 +303,9 @@ export function withholdWalledTextFigures(
  * The Blocks with a Bibliography at the end (#102), for a Numbered Mind that shows one: each
  * Document its Citations cite, once, with the Locations cited. A Citation a pending change
  * adds isn't in the Blocks of a read that leaves pending changes out, so it isn't counted; a
- * Word export, whose Blocks show them as tracked changes, counts it. Blocks with no Citation
- * come back as they were.
+ * Word export, whose Blocks show them as tracked changes, counts it. A Chart's sources are
+ * named in its caption and left out, as the Note's References leaves them out (#2412). Blocks
+ * with no Citation come back as they were.
  */
 export function addSources(
   blocks: readonly Block[],
@@ -311,7 +313,7 @@ export function addSources(
   heading: string,
 ): Block[] {
   const cited: Parameters<typeof sourcesOf>[0][number][] = [];
-  mapInlines(blocks, (content) => {
+  mapProse(blocks, (content) => {
     for (const inline of content) {
       if (inline.kind === "citation") cited.push(inline.work);
     }
@@ -341,8 +343,8 @@ export function addSources(
  * Bibliography's entries, and is written whether the Mind shows its Bibliography or not. A
  * Location whose quote wasn't found keeps the `unverified` mark. A Citation a change still
  * waiting adds is in the Blocks of a Word export, as a tracked insertion, so it is numbered and
- * listed with the rest; a PDF's Blocks leave it out. Blocks with no Citation come back as they
- * were.
+ * listed with the rest; a PDF's Blocks leave it out. A Chart's sources take no number, as in
+ * the Note: its caption names them (#2412). Blocks with no Citation come back as they were.
  */
 export function listCitations(
   blocks: readonly Block[],
@@ -351,7 +353,7 @@ export function listCitations(
   unverified: string,
 ): Block[] {
   const cited: Extract<Inline, { kind: "citation" }>[] = [];
-  mapInlines(blocks, (content) => {
+  mapProse(blocks, (content) => {
     for (const inline of content) if (inline.kind === "citation") cited.push(inline);
     return content;
   });
@@ -371,7 +373,7 @@ export function listCitations(
   };
   for (const citation of cited) numberOf(citation);
 
-  const styled = mapInlines(blocks, (content) => {
+  const styled = mapProse(blocks, (content) => {
     const clusters = clustersIn(content);
     if (clusters.length === 0) return content;
     const out: Inline[] = [];

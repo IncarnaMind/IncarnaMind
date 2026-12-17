@@ -346,12 +346,12 @@ describe("a chart from a cited table", { timeout: 30_000 }, () => {
     );
     expect(printed[0]?.notes).toEqual([]);
 
-    // In a citation style, the sources stay out of it, as the Note keeps them out of its notes
-    // and References: named in the caption, taking no note (#2412).
+    // In the Mind's citation style, the sources side by side are one source as the style names
+    // it, and still take no number: one Document cited twice is one source with both its pages.
     await core.setMindCitationStyle(mind.id, "chicago-notes");
     await core.exportMind(mind.id, { format: "pdf" });
     expect(printed[1]?.body).toContain(
-      '<p class="caption chart-sources">Source: Acme, p. 1; Acme, p. 2. 1 value has no Citation.</p>',
+      '<p class="caption chart-sources">Source: “Acme,” n.d., 1, 2. 1 value has no Citation.</p>',
     );
     expect(printed[1]?.notes).toEqual([]);
 

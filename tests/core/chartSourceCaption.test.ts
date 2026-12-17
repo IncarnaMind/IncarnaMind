@@ -8,11 +8,12 @@
 import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import { CHART_NODE, type Core, type Language } from "../../src/core";
+import { CHART_NODE, type Core, type Language, MIND_SETTINGS_FIELD } from "../../src/core";
 import { numberFootnotes } from "../../src/renderer/src/editor/citationNumbers";
 import { citationsIn, noteNumbers } from "../../src/renderer/src/editor/copyNotes";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { chartFromTable, gridOfTable } from "../../src/shared/charts";
+import { setBibliographyShown } from "../../src/shared/mindBibliography";
 import type { PrintDocument } from "../../src/shared/printDocument";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
@@ -155,6 +156,8 @@ async function surfaces(at: Library, blocks: JSONContent[], language: Language =
     },
     wordText,
     pdfNotes,
+    markdownText: markdown,
+    wordParagraphs: paragraphsOf(wordText).map((each) => each.text),
     pdfText: pdf.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
     comments: word.has("word/comments.xml") ? part(word, "word/comments.xml") : "",
   };
@@ -226,26 +229,128 @@ describe("a Chart's sources in the files (#2412)", () => {
   });
 
   // protects=in a citation style, numeric or note, a Chart's sources take no number and no entry, as in the Note; fails_when=the style numbers or lists them, so a later Citation reads higher in the file
-  test.each(["ieee", "chicago-notes"] as const)(
-    "in %s, a Chart's sources are named in its caption and the style numbers and lists only the rest",
+  const numericShapes = [
+    {
+      shape: "the Chart, then a Citation",
+      blocks: (at: Library) => [chart([[at.alpha], [at.beta]]), said("Later.", cite(at.gamma, 1))],
+      text: "Later.[1, p. 1]",
+      listed: "[1] Gamma.",
+      lead: "Later.",
+      entry: "Gamma. Cited: p. 1",
+    },
+    {
+      shape: "a Citation, then the Chart",
+      blocks: (at: Library) => [
+        said("Earlier.", cite(at.gamma, 1)),
+        chart([[at.alpha], [at.beta]]),
+      ],
+      text: "Earlier.[1, p. 1]",
+      listed: "[1] Gamma.",
+      lead: "Earlier.",
+      entry: "Gamma. Cited: p. 1",
+    },
+    {
+      shape: "a Document cited by both",
+      blocks: (at: Library) => [chart([[at.alpha], [at.beta]]), said("Later.", cite(at.alpha, 2))],
+      text: "Later.[1, p. 2]",
+      listed: "[1] Alpha.",
+      lead: "Later.",
+      entry: "Alpha. Cited: p. 2",
+    },
+  ];
+
+  test.each(numericShapes)(
+    "in IEEE, $shape: the caption names the Chart's sources, and only the text's Citation is numbered and listed",
+    async ({ blocks, text, listed }) => {
+      const at = await library();
+      await at.core.setMindCitationStyle(at.mindId, "ieee");
+      const read = await surfaces(at, blocks(at));
+      const caption = "Source: Alpha, p. 1; Beta, p. 1.";
+      expect(read.captions).toEqual({ word: [caption], pdf: [caption], markdown: [caption] });
+      const files = {
+        word: read.wordParagraphs.join("\n").replaceAll("\t", " "),
+        pdf: read.pdfText,
+        markdown: read.markdownText.replaceAll("\\[", "[").replaceAll("\\]", "]"),
+      };
+      for (const file of Object.values(files)) {
+        expect(file).toContain(text);
+        expect(file).toContain(listed);
+        expect(file).not.toContain("[2");
+        // Beta, cited only by the Chart, is named in its caption and nowhere else.
+        expect(file.match(/Beta/g)).toHaveLength(1);
+      }
+      expect(read.wordNotes).toEqual({});
+      expect(read.pdfNotes).toEqual([]);
+    },
+  );
+
+  test.each(["vancouver", "gb-t-7714-2015-numeric", "gb-t-7714-2025-numeric"])(
+    "in %s, the caption names a Chart's sources by Document and place",
     async (style) => {
       const at = await library();
       await at.core.setMindCitationStyle(at.mindId, style);
-      const read = await surfaces(at, [
-        chart([[at.alpha], [at.beta, "not-found"]]),
-        said("Later.", cite(at.gamma, 1)),
-      ]);
-      const caption = "Source: Alpha, p. 1; Beta, p. 1 [unverified].";
+      const read = await surfaces(at, numericShapes[0]?.blocks(at) ?? []);
+      const caption = "Source: Alpha, p. 1; Beta, p. 1.";
       expect(read.captions).toEqual({ word: [caption], pdf: [caption], markdown: [caption] });
-      // Each source is named once, in the caption: the style numbers, notes and lists only Gamma.
-      expect(read.pdfText.match(/Alpha/g)).toHaveLength(1);
-      expect(read.pdfText.match(/Beta/g)).toHaveLength(1);
-      if (style === "ieee") {
-        expect(read.pdfText).toContain("Later.[1, p. 1]");
-        expect(read.pdfText).toContain("[1] Gamma.");
-      } else {
-        expect(read.wordNotes).toEqual({ "1": "“Gamma,” n.d., 1." });
-        expect(read.pdfNotes).toEqual(["“Gamma,” n.d., 1."]);
+    },
+  );
+
+  test("in APA, a Document cited only by a Chart keeps its words in the caption and its entry in the References, and takes no note", async () => {
+    const at = await library();
+    await at.core.setMindCitationStyle(at.mindId, "apa");
+    const read = await surfaces(at, numericShapes[0]?.blocks(at) ?? []);
+    const caption = "Source: (Alpha, n.d., p. 1; Beta, n.d., p. 1).";
+    expect(read.captions).toEqual({
+      word: [caption],
+      pdf: [caption],
+      markdown: ["Source: (*Alpha*, n.d., p. 1; *Beta*, n.d., p. 1)."],
+    });
+    expect(read.pdfText).toContain("ReferencesAlpha.Beta.Gamma.");
+    expect(read.wordParagraphs.slice(-4)).toEqual(["References", "Alpha.", "Beta.", "Gamma."]);
+    expect(read.markdownText).toContain("## References\n\nAlpha.\n\nBeta.\n\nGamma.\n");
+    expect(read.wordNotes).toEqual({});
+    expect(read.pdfNotes).toEqual([]);
+  });
+
+  test.each(numericShapes)(
+    "in Numbered as a list, and with its Bibliography shown, $shape: the Chart's sources take no number and no entry",
+    async ({ blocks, lead, entry }) => {
+      const at = await library();
+      writeMind(at.client, blocks(at));
+      await at.client.settled();
+      const wordOf = async (citationPlace?: "list") =>
+        paragraphsOf(
+          part(
+            unzip((await at.core.exportMind(at.mindId, { format: "docx", citationPlace })).data),
+            "word/document.xml",
+          ),
+        ).map((each) => each.text);
+      const pdfOf = async (citationPlace?: "list") => {
+        await at.core.exportMind(at.mindId, { format: "pdf", citationPlace });
+        return (at.printed.at(-1)?.body ?? "").replace(/<[^>]+>/g, "");
+      };
+      const caption = "Source: Alpha, p. 1; Beta, p. 1.";
+
+      const listWord = await wordOf("list");
+      const listPdf = await pdfOf("list");
+      expect(listWord).toContain(caption);
+      expect(listWord).toContain(`${lead}[1]`);
+      expect(listWord.at(-1)).toBe(`[1]\t${entry}`);
+      expect(listPdf).toContain(caption);
+      expect(listPdf).toContain(`${lead}[1]`);
+      expect(listPdf).toMatch(new RegExp(`Bibliography\\[1\\] ${entry}$`));
+
+      setBibliographyShown(at.client.doc.getMap(MIND_SETTINGS_FIELD), true);
+      await at.client.settled();
+      const shownWord = await wordOf();
+      const shownPdf = await pdfOf();
+      expect(shownWord.slice(-2)).toEqual(["Bibliography", entry]);
+      expect(shownPdf).toMatch(new RegExp(`Bibliography${entry}$`));
+
+      // Beta, cited only by the Chart, is named in its caption and nowhere else.
+      for (const file of [listWord.join("\n"), listPdf, shownWord.join("\n"), shownPdf]) {
+        expect(file.match(/Beta/g)).toHaveLength(1);
+        expect(file).not.toContain("[2");
       }
     },
   );
