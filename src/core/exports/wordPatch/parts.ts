@@ -16,7 +16,6 @@ import {
   listInstance,
   NEW_DOCUMENT_STYLE_IDS,
   type NewPicture,
-  PICTURE_TYPES,
   STYLE_DEFINITIONS,
   type StyleBases,
   type StyleRole,
@@ -37,6 +36,7 @@ import {
   selfClosing,
   startOf,
 } from "../packagePatch/text";
+import { PICTURE_TYPES } from "../pictureData";
 import {
   COMMENTS_CONTENT_TYPE,
   COMMENTS_EXTENDED_CONTENT_TYPE,

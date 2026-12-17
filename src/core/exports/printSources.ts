@@ -1,0 +1,56 @@
+/** A Citation's source and a citation style's text as the print page and the shared page write them. */
+import type { StyledRun } from "../api";
+import type { Footnote } from "../mindText";
+import { escapeHtml } from "./escapeHtml";
+import type { ExportLabels } from "./labels";
+
+export type LinkTest = (href: string | null | undefined) => href is string;
+
+/** Only links a PDF reader can follow without running anything. */
+export const safeLink: LinkTest = (href): href is string =>
+  typeof href === "string" && /^(https?:|mailto:)/i.test(href);
+
+export const webLink: LinkTest = (href): href is string =>
+  typeof href === "string" && /^https?:/i.test(href);
+
+/** A style's formatted runs: italics, bold, small capitals, underlining, raised text and links. */
+export function runsHtml(runs: readonly StyledRun[], isLink: LinkTest): string {
+  return runs
+    .map((run) => {
+      if (run.text === "") return "";
+      let html = escapeHtml(run.text);
+      if (run.script) html = `<${run.script}>${html}</${run.script}>`;
+      if (run.smallCaps) html = `<span class="small-caps">${html}</span>`;
+      if (run.underline) html = `<u>${html}</u>`;
+      if (run.bold) html = `<b>${html}</b>`;
+      if (run.italic) html = `<i>${html}</i>`;
+      if (isLink(run.link)) html = `<a href="${escapeHtml(run.link)}">${html}</a>`;
+      return html;
+    })
+    .join("");
+}
+
+/** The words of an unverified Citation's marker, after its source. */
+export const unverifiedHtml = (labels: ExportLabels) =>
+  ` <span class="unverified">${escapeHtml(labels.unverified)}</span>`;
+
+export const checkedHtml = (lines: readonly string[] | undefined): string =>
+  (lines ?? []).map((line) => `<br><span class="checked-by">${escapeHtml(line)}</span>`).join("");
+
+/** A Citation's source, as its footnote says it; a web page's address is a link. */
+export function sourceHtml(
+  footnote: Footnote,
+  labels: ExportLabels,
+  isLink: LinkTest = safeLink,
+): string {
+  const link = footnote.link;
+  let html = escapeHtml(footnote.source);
+  if (isLink(link) && footnote.source.includes(link)) {
+    const at = footnote.source.lastIndexOf(link);
+    html =
+      escapeHtml(footnote.source.slice(0, at)) +
+      `<a href="${escapeHtml(link)}">${escapeHtml(link)}</a>` +
+      escapeHtml(footnote.source.slice(at + link.length));
+  }
+  return footnote.unverified ? html + unverifiedHtml(labels) : html;
+}

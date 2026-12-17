@@ -15,7 +15,6 @@ import type { TableAlign } from "../../shared/markdownTables";
 import { escapeMarkdownText } from "../../shared/markdownText";
 import { noteLabel } from "../../shared/wordNotes";
 import { CHART_FENCE } from "../agents/visuals";
-import type { StyledRun } from "../api";
 import {
   type Block,
   type Footnote,
@@ -29,6 +28,7 @@ import {
 import { tabHeading } from "../noteTabs";
 import { changedContent, changeEnding, changeSpans } from "../shownChanges";
 import type { ExportLabels } from "./labels";
+import { chartCaptionMarkdown, citationSource, destination, runsMarkdown } from "./markdownSources";
 
 export type MarkdownLabels = ExportLabels;
 
@@ -242,27 +242,6 @@ function decodeDataUrl(
   return data.length > 0 ? { data, mediaType: match[1], extension } : null;
 }
 
-/**
- * Text a citation style formatted: italics, bold and links as Markdown has them, raised and
- * lowered text as HTML (`<sup>`), which CommonMark keeps; small capitals and underlining have
- * no Markdown and are left as text.
- */
-function runsMarkdown(runs: readonly StyledRun[], table: boolean): string {
-  return runs
-    .map((run) => {
-      if (run.text === "") return "";
-      let text = escapeMarkdownText(run.text, table);
-      if (run.script) text = `<${run.script}>${text}</${run.script}>`;
-      if (run.bold) text = `**${text}**`;
-      if (run.italic) text = `*${text}*`;
-      if (run.link && /^(https?:|mailto:)/i.test(run.link)) {
-        text = `[${text}](${destination(run.link)})`;
-      }
-      return text;
-    })
-    .join("");
-}
-
 class MarkdownWriter {
   /** A Word file's endnotes, in the order they are written, each with its label. */
   readonly endnotes: { label: string; text: string }[] = [];
@@ -412,8 +391,14 @@ class MarkdownWriter {
   /** Where a chart's values come from, on a line: "" for nothing to say. */
   private chartSources(block: Extract<Block, { kind: "chart" }>): string {
     const sources: string[] = [];
-    const cited = this.inline(block.sources, { table: false }).trim();
-    if (cited) sources.push(`${escapeMarkdownText(this.labels.chartSources, false)}${cited}`);
+    const cited = this.agent
+      ? this.inline(block.sources, { table: false }).trim()
+      : chartCaptionMarkdown(block.sources, this.labels);
+    if (cited) {
+      sources.push(
+        this.agent ? escapeMarkdownText(this.labels.chartSources, false) + cited : cited,
+      );
+    }
     if (block.calculated > 0)
       sources.push(escapeMarkdownText(this.labels.chartCalculated(block.calculated), false));
     if (block.uncited > 0)
@@ -589,13 +574,6 @@ class MarkdownWriter {
   }
 }
 
-/** A Citation's source, as its footnote says it, e.g. "Tides, p. 2 [unverified]". */
-function citationSource(footnote: Footnote, labels: MarkdownLabels, withCite = true): string {
-  const marker = footnote.unverified ? ` ${labels.unverified}` : "";
-  const cite = withCite && footnote.agentCite ? `${footnote.agentCite} ` : "";
-  return `${cite}${escapeMarkdownText(footnote.source, false)}${marker}`;
-}
-
 /** A column's cell in a table's delimiter row, which says how the column is aligned. */
 function delimiter(align: TableAlign | undefined): string {
   switch (align) {
@@ -646,9 +624,6 @@ function openingDelimiter(mark: OpenMark): string {
 function closingDelimiter(mark: OpenMark): string {
   return mark.kind === "link" ? `](${destination(mark.href)})` : openingDelimiter(mark);
 }
-
-/** A link or image destination: spaces and parentheses would end it early. */
-const destination = (url: string) => url.replace(/[ ()<>]/g, (char) => encodeURIComponent(char));
 
 /** Text with CriticMarkup's delimiters escaped, so only the writer opens or closes a change or its note. */
 const notCriticMarkup = (text: string) =>
