@@ -5044,6 +5044,12 @@ export interface Document {
    * other Documents (#1502): how many there are. Null otherwise.
    */
   scan: DocumentScanProgress | null;
+  /**
+   * While it can be used and its scanned pages are still read (#3289): the pages left, and
+   * `waiting` when none is being read now (the reader isn't ready, its Linked folder is paused, or
+   * other scans are read first). Absent otherwise; `scan` says how far the reading is.
+   */
+  stillReading?: { pages: number[]; waiting: boolean };
   /** Set when `status` is "failed": why the latest version read failed. */
   failure: DocumentFailure | null;
   /**
@@ -13863,10 +13869,10 @@ export type NoteTurnProblem =
       | "evidence-unkept"
       | "check-unsupported"
       | "managed-settings"
-      | "settings-unreadable"
-      | "settings-invalid"
     >
   | "read-only"
+  /** The User said no to sending it to their own AI, and no AI could take it by its link (#4319). */
+  | "declined"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"
   /** It ended with no words and nothing changed (#3897). */

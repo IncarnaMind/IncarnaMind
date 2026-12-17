@@ -61,6 +61,12 @@ export const messages = {
   "documents.status.readingPictures.other":
     "Reading the text in {count} pictures… {read} read so far.",
   "documents.status.ready": "Ready",
+  "documents.status.readyReading.one": "Ready to search and ask. Reading 1 scanned page…",
+  "documents.status.readyReading.other":
+    "Ready to search and ask. Reading {count} scanned pages… {read} read so far.",
+  "documents.status.readyWaiting.one": "Ready to search and ask. 1 scanned page waits to be read.",
+  "documents.status.readyWaiting.other":
+    "Ready to search and ask. {count} scanned pages wait to be read.",
   "documents.status.scanning.one": "Reading 1 scanned page…",
   "documents.status.scanning.other": "Reading {count} scanned pages… {read} read so far.",
   "documents.statusShort.embedding": "{percent}%",
@@ -70,6 +76,9 @@ export const messages = {
   "documents.statusShort.pagesUnread": "Pages unread",
   "documents.statusShort.pictureUnread": "Picture unread",
   "documents.statusShort.queued": "Waiting",
+  "documents.statusShort.readyReading": "Ready · reading {read}/{count}",
+  "documents.statusShort.readyWaiting.one": "Ready · 1 page waits",
+  "documents.statusShort.readyWaiting.other": "Ready · {count} pages wait",
   "documents.statusShort.scanning": "Reading {read}/{count}",
   "documents.statusShort.waiting": "Waiting",
   "documents.unlockAction": "Unlock…",

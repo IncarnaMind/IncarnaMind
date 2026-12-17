@@ -1,4 +1,4 @@
-import type { AgentPairing, MindCheckEarly, OwnAiCheckProblem } from "../api";
+import type { AgentPairing, CheckSentencesResult, MindCheckEarly, OwnAiCheckProblem } from "../api";
 
 /**
  * How a Check pressed with no model set up went to the User's own AI (ADR-0032): "started", in the
@@ -26,6 +26,10 @@ export type OwnAiCheckStart =
       problem: OwnAiCheckProblem;
       /** For "too-old": the version found and the lowest IncarnaMind needs. */
       versions?: { found: string; lowest: string };
+      /** For "no-documents": the Folder found empty, where Documents to check against go; absent when every Document was searched. */
+      folderId?: string;
+      /** For "no-documents": its Documents couldn't be read, so adding more isn't what helps. */
+      unsearchable?: "unreadable";
     };
 
 /**
@@ -44,3 +48,18 @@ export interface OwnAiCheckStarted {
   /** Checking marks held by the running Check when a window hydrates mid-run (#4036). */
   early?: MindCheckEarly;
 }
+
+/** The refusal for a Check with nothing to search, naming the Folder found empty when there is one. */
+export const emptyScopeRefusal = (
+  pairing: AgentPairing,
+  empty: Extract<CheckSentencesResult, { kind: "no-documents" }>,
+): OwnAiCheckStart =>
+  empty.unsearchable === "reading"
+    ? { kind: "problem", pairing, problem: "reading" }
+    : {
+        kind: "problem",
+        pairing,
+        problem: "no-documents",
+        ...(empty.folderId !== null && { folderId: empty.folderId }),
+        ...(empty.unsearchable === "unreadable" && { unsearchable: "unreadable" }),
+      };

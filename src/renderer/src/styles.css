@@ -17687,6 +17687,24 @@ svg.app-icon.note-column-saved-check-icon,
   padding-top: 2px;
 }
 
+.change-card-no-undo {
+  margin: 0;
+  color: var(--color-ink-meta);
+  overflow-wrap: anywhere;
+}
+
+.change-card-no-undo-link {
+  color: var(--color-ink-secondary);
+  text-decoration: underline;
+  text-decoration-color: var(--color-rule);
+  text-underline-offset: 3px;
+
+  &:hover {
+    color: var(--color-ink);
+    text-decoration-color: currentColor;
+  }
+}
+
 .change-card-stale-label {
   margin-right: auto;
   color: var(--color-warning);

@@ -414,6 +414,11 @@ export function createLibrary(options: {
    * reads them as it would read the finished Document, so it sorts it once, at once.
    */
   head?(id: string): Pick<OrganizeSource, "pageCount" | "passages" | "units"> | null;
+  /**
+   * Its text is stored while its scanned pages are still read (../documents, `stillReading`): it
+   * is sorted from its first pages, as a scan still being read is, or once it is read (#3289).
+   */
+  stillReading?(id: string): boolean;
   /** Local mode: nothing goes to a cloud service, so nothing waits to be allowed there. */
   localOnly?(): boolean;
   /** How many Documents wait in Suggestions (`LibrarySnapshot.reviewCount`). */
@@ -824,6 +829,7 @@ export function createLibrary(options: {
     return (
       (canReadPages && doc.status === "no-text") ||
       (["ready", "waiting-for-model", "embedding"].includes(doc.status) &&
+        !options.stillReading?.(doc.id) &&
         !!db.get("SELECT 1 FROM passages WHERE document_id = ? AND deleted_at IS NULL LIMIT 1", [
           doc.id,
         ])) ||

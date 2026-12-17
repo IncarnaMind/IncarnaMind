@@ -14,20 +14,21 @@ import type {
   FileCheckResult,
 } from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
-import { heardOwnAiStart } from "./askedAgent";
+import { forgetAsked, heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
 import { core } from "./core";
 import { type CheckedItem, noteItemTarget, readCheckDocNow } from "./fileCheckStore";
 import { translateNow } from "./i18n";
 import { startCheckAsking } from "./mindCheck";
+import { type OwnAiRefusal, ownAiRefusalOf } from "./ownAiRefusals";
 import { heardReplyStart } from "./replyCheck";
 import { useAppStore } from "./store";
 
 export type { CheckItem };
 
 /** A file's check that ended with something to say: why it gave nothing, or what it checked. */
-export type FileCheckOutcome = Exclude<FileCheckResult, { kind: "cancelled" }>;
+export type FileCheckOutcome = Exclude<FileCheckResult, { kind: "cancelled" }> | OwnAiRefusal;
 
 /** How the window names an item's check while its target may not exist yet. */
 export const itemKey = (item: CheckItem): string => {
@@ -174,9 +175,16 @@ async function follow(
         setOutcome(itemKey(item), start.result, startHash ?? currentHashOf(item));
       return true;
     case "own-ai":
-      return item.kind === "reply"
-        ? heardReplyStart(item.turnId, start.start)
-        : heardOwnAiStart(start.targetId, start.start);
+      if (item.kind === "reply") return heardReplyStart(item.turnId, start.start);
+      if (item.kind !== "note") {
+        const refused = ownAiRefusalOf(start.start);
+        if (refused) {
+          forgetAsked({ kind: "check", mindId: start.targetId });
+          setOutcome(itemKey(item), refused, startHash ?? currentHashOf(item));
+          return true;
+        }
+      }
+      return heardOwnAiStart(start.targetId, start.start);
     case "ask": {
       if (item.kind === "reply") return heardReplyStart(item.turnId, null);
       const asked = await askFirstAgent(start.targetId, { kind: "check" });

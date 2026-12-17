@@ -11,7 +11,7 @@ import { files } from "../../core";
 import { exportMind, useExports } from "../../exports";
 import type { HomeNextStep as Step } from "../../homeNextStep";
 import { useLanguage, useT } from "../../i18n";
-import { pressCheck } from "../../itemCheck";
+import { pressCheckFrom } from "../../itemCard";
 import { saidInLine } from "../../lineNames";
 import { showCheckCard, startCheckAsking } from "../../mindCheck";
 import { hiddenForOwnAiNow } from "../../ownAiPanel";
@@ -117,7 +117,7 @@ export function HomeNextStep({ step }: { step: Step }) {
         case "check":
           if ("file" in step) {
             await openFileInPlace(step.file.documentId);
-            await pressCheck({ kind: "file", documentId: step.file.documentId });
+            await pressCheckFrom({ kind: "file", documentId: step.file.documentId });
           } else await startCheckAsking(step.note.mind.id);
           break;
         case "look":

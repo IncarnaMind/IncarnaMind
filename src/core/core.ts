@@ -3690,6 +3690,7 @@ export function createCore(adapters: CoreAdapters): Core {
       joinedAfter: (documentIds, since, folderId) =>
         documents.searchableJoinedAfter(documentIds ?? undefined, since, folderId),
       names: () => documents.names(),
+      stillReading: () => documents.stillReadingIds(),
       live: (documentIds) => documents.getMany(documentIds),
       passages: (documentId) => documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
       batesHolders: (prefix, identifier) => documents.batesHolders(prefix, identifier),
@@ -4528,6 +4529,7 @@ export function createCore(adapters: CoreAdapters): Core {
     rateLimit,
     timers: paceTimers,
     head: (id) => documents.head(id),
+    stillReading: (id) => documents.stillReading(id),
     headIds: () => documents.headIds(),
   });
   /** The classifier Organize uses with these settings, through the consent its service needs. */
@@ -4611,6 +4613,7 @@ export function createCore(adapters: CoreAdapters): Core {
     background,
     isExampleDocument: (documentId) => isExampleDocument(documentId),
     head: (id) => documents.head(id),
+    stillReading: (id) => documents.stillReading(id),
     localOnly: () => embedding.localOnly(),
     reviewCount: () => organizeReviewCount(db),
     review: {
@@ -8407,6 +8410,7 @@ export function createCore(adapters: CoreAdapters): Core {
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
+    linkable: (mindId) => agents.askable(mindId).length > 0,
     onReachChange: onHostedReachChange,
     turned(turn) {
       events.emit("agents.noteTurn", turn);
