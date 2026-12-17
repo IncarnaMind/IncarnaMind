@@ -245,6 +245,8 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   unsupported: "failed",
   "check-unsupported": "failed",
   "managed-settings": "failed",
+  "settings-unreadable": "failed",
+  "settings-invalid": "failed",
   "unsafe-settings": "unsafe-settings",
   "standing-server": "standing-server",
   "restricted-mode": "restricted-mode",

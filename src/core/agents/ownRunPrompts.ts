@@ -58,6 +58,13 @@ export const WHOLE_NOTE_INSTRUCTIONS = [
 
 /** Endings no further run gets past, and so the first the User is told of. */
 export const HALTING_FAILURES: readonly OwnAiFailure[] = ["signed-out", "billing", "plan-limit"];
+export const RETRY_OTHER_PROGRAM = new Set([
+  "check-unsupported",
+  "managed-settings",
+  "bad-config",
+  "settings-invalid",
+  "settings-unreadable",
+]);
 
 export const failureRank = (reason: OwnAiFailure): number => {
   const at = HALTING_FAILURES.indexOf(reason);
