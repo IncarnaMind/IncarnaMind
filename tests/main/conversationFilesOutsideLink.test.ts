@@ -43,17 +43,23 @@ it.skipIf(process.platform === "win32")(
     );
     await fs.rename(link, outside);
     await fs.symlink(outside, link);
-    const operations = [fs.lstat, fs.open, fs.readdir, fs.realpath].map(vi.mocked);
-    for (const operation of operations) operation.mockClear();
+    vi.mocked(fs.lstat).mockClear();
+    vi.mocked(fs.open).mockClear();
+    vi.mocked(fs.readdir).mockClear();
+    vi.mocked(fs.realpath).mockClear();
     for (let i = 0; i <= MAX_UNSAFE_RECORD_SKIPS; i++) {
       await expect(store.clear("first")).rejects.toMatchObject({ folderPath: link });
     }
-    for (const operation of operations) {
-      const paths = operation.mock.calls.map(([path]) => String(path));
-      expect(paths.some((path) => path === outside || path.startsWith(`${outside}${sep}`))).toBe(
-        false,
-      );
-    }
+    const calls = [
+      ...vi.mocked(fs.lstat).mock.calls,
+      ...vi.mocked(fs.open).mock.calls,
+      ...vi.mocked(fs.readdir).mock.calls,
+      ...vi.mocked(fs.realpath).mock.calls,
+    ];
+    const paths = calls.map(([path]) => String(path));
+    expect(paths.some((path) => path === outside || path.startsWith(`${outside}${sep}`))).toBe(
+      false,
+    );
     expect(vi.mocked(fs.realpath).mock.calls.map(([path]) => String(path))).not.toContain(link);
   },
 );

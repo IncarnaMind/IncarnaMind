@@ -106,6 +106,7 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     expect(await readFile(outsideFile)).toEqual(fileBytes);
     expect(await readFile(join(outside, "nested", "keep.bin"))).toEqual(nestedBytes);
   }
+  // Windows symlinks need extra privileges; the next test uses a junction instead.
   test.skipIf(process.platform === "win32")(
     "clears file and folder links without changing their targets",
     () => clearLinksAmongCopies("symlinks"),
