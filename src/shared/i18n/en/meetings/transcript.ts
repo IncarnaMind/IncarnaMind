@@ -6,6 +6,8 @@ export const messages = {
     "Couldn’t download the speech model from any source",
   "meetings.transcript.downloading":
     "Recording while the speech model downloads · {percent}% of {size}",
+  "meetings.transcript.downloadingPaused":
+    "Paused · Speech model downloading, {percent}% of {size}",
   "meetings.transcript.empty": "Nothing to transcribe, so no transcript was saved.",
   "meetings.transcript.engineStopped":
     "Transcription stopped — still recording. Try again transcribes what was missed.",
