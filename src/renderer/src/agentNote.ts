@@ -13,6 +13,32 @@ import { type Read, useRead } from "./useRead";
 let pairingsRead: AgentPairing[] | null = null;
 let disconnectedNamesRead: Readonly<Record<string, string>> = {};
 let clientsRead: AgentClient[] | null = null;
+let conversationFilesRead = false;
+
+/** True when the core launched with `--conversation-files` mirrored Library files enabled (#4392). */
+export function useConversationFilesEnabled(): boolean {
+  const reportError = useAppStore((state) => state.reportError);
+  const [enabled, setEnabled] = useState(conversationFilesRead);
+  useEffect(() => {
+    let active = true;
+    const keep = (value: boolean) => {
+      conversationFilesRead = value;
+      if (active) setEnabled(value);
+    };
+    Promise.resolve(core.getAgents?.()).then(
+      (settings) => keep(settings?.conversationFiles === true),
+      reportError,
+    );
+    const stop = core.on("agents.changed", (settings) =>
+      keep(settings?.conversationFiles === true),
+    );
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [reportError]);
+  return enabled;
+}
 
 /** The pairings there are, as Settings › AI lists them, kept as they change. */
 export function useAgentPairings(): AgentPairing[] | null {

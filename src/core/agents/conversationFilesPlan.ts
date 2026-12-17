@@ -1,16 +1,22 @@
 import type { DocumentKind } from "../api";
 import type { ConversationFilePathBinding } from "./conversationFilesAdapter";
 import {
+  assemblePlan,
+  type DocEntry,
+  lookupsOf,
+  type NoteEntry,
+} from "./conversationFilesAssemble";
+import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileLookup,
-  conversationIndexRel,
+  type ConversationScopeNotice,
   DEFAULT_MAX_DIR_CHARS,
   DEFAULT_MAX_REL_PATH_CHARS,
   foldFileKey,
   sanitizeFileSegment,
 } from "./conversationFilesFormat";
-import { type ConversationFolderListing, planConversationIndex } from "./conversationFilesIndex";
+import type { ConversationFolderListing } from "./conversationFilesIndex";
 import {
   claimUniqueName,
   type FolderDirMeta,
@@ -93,6 +99,15 @@ export interface ConversationFilePlan {
   readonly listings: readonly ConversationFolderListing[];
   readonly byPath: ReadonlyMap<string, ConversationFileLookup>;
   readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
+  /**
+   * The same plan without the Documents and Notes `keep` refuses, every other path unchanged, so a
+   * copy that left reach goes without renaming the copies the program may be reading. A path that
+   * went still looks up to its Document, so a quote from it answers as it did before (#4392).
+   */
+  narrowed(
+    keep: (target: { documentId?: string; mindId?: string }) => boolean,
+    shared?: { readonly notSharedCount: number; readonly nothingShared: boolean },
+  ): ConversationFilePlan;
 }
 
 export function planConversationFiles(input: {
@@ -105,6 +120,8 @@ export function planConversationFiles(input: {
   readonly notes: readonly ConversationFileNoteMeta[];
   readonly notSharedCount: number;
   readonly nothingShared: boolean;
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscriptId?: string | null;
   /** Earlier relPath -> Document bindings for this conversation so no other Document steals a path (#4392). */
   readonly previousBindings?: Readonly<Record<string, ConversationFilePathBinding>>;
   /** Extra paths reserved by unrecognized manifest bindings so no new Document takes them (#4392). */
@@ -116,7 +133,6 @@ export function planConversationFiles(input: {
     12,
     Math.min(input.maxDirChars ?? DEFAULT_MAX_DIR_CHARS, maxRelPathChars - 13),
   );
-  const indexRel = conversationIndexRel(libraryDir);
   const needUnfiled =
     input.documents.some((doc) => doc.folderId === null) ||
     input.notes.some((note) => note.folderId === null);
@@ -170,17 +186,8 @@ export function planConversationFiles(input: {
         NAME_COLLATOR.compare(a.note.id, b.note.id),
     );
 
-  const entries: ConversationFileEntry[] = [];
-  const docEntries: (Extract<ConversationFileEntry, { kind: "document" }> & { dir: string })[] = [];
-  const noteEntries: Extract<ConversationFileEntry, { kind: "note" }>[] = [];
-  const byPath = new Map<string, ConversationFileLookup>();
-  const byPathLower = new Map<string, ConversationFileLookup>();
-
-  const register = (fullRelPath: string, target: ConversationFileLookup) => {
-    byPath.set(fullRelPath, target);
-    byPathLower.set(foldFileKey(fullRelPath), target);
-  };
-  register(indexRel, { kind: "index", fullRelPath: indexRel });
+  const docEntries: DocEntry[] = [];
+  const noteEntries: NoteEntry[] = [];
 
   const priorByDoc = reservePreviousDocumentPaths(
     input.previousBindings,
@@ -212,7 +219,7 @@ export function planConversationFiles(input: {
       ) ?? claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars, nextIn(dir));
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
-    const entry: Extract<ConversationFileEntry, { kind: "document" }> = {
+    const entry: DocEntry = {
       kind: "document",
       documentId: doc.id,
       name: doc.name,
@@ -223,16 +230,9 @@ export function planConversationFiles(input: {
       size: doc.size,
       relPath,
       fullRelPath,
+      dir,
     };
-    entries.push(entry);
-    docEntries.push({ ...entry, dir });
-    register(fullRelPath, {
-      kind: "document",
-      documentId: doc.id,
-      name: doc.name,
-      contentHash: doc.contentHash,
-      fullRelPath,
-    });
+    docEntries.push(entry);
   }
 
   for (const { note, folderLabel } of sortedNotes) {
@@ -243,7 +243,7 @@ export function planConversationFiles(input: {
     const fileName = claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars, nextIn(dir));
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
-    const entry: Extract<ConversationFileEntry, { kind: "note" }> = {
+    const entry: NoteEntry = {
       kind: "note",
       mindId: note.id,
       title,
@@ -253,9 +253,7 @@ export function planConversationFiles(input: {
       relPath,
       fullRelPath,
     };
-    entries.push(entry);
     noteEntries.push(entry);
-    register(fullRelPath, { kind: "note", mindId: note.id, title, fullRelPath });
   }
 
   const unready = input.unreadyDocuments
@@ -273,30 +271,15 @@ export function planConversationFiles(input: {
         NAME_COLLATOR.compare(a.name, b.name) ||
         NAME_COLLATOR.compare(a.id, b.id),
     );
-  const index = planConversationIndex({
+  return assemblePlan({
     libraryDir,
-    nothingShared: input.nothingShared,
-    notSharedCount: input.notSharedCount,
-    notes: noteEntries,
-    documents: docEntries,
+    docEntries,
+    noteEntries,
     unready,
+    notSharedCount: input.notSharedCount,
+    nothingShared: input.nothingShared,
+    scopeNotice: input.scopeNotice,
+    ownTranscriptId: input.ownTranscriptId,
+    lookups: lookupsOf(libraryDir, docEntries, noteEntries),
   });
-  const renderIndex = (sizes?: ReadonlyMap<string, number>): string => index.renderIndex(sizes);
-  for (const listing of index.listings) {
-    register(listing.fullRelPath, { kind: "index", fullRelPath: listing.fullRelPath });
-  }
-
-  let cachedIndexText: string | undefined;
-  return {
-    libraryDir,
-    entries,
-    get indexText(): string {
-      cachedIndexText ??= renderIndex();
-      return cachedIndexText;
-    },
-    renderIndex,
-    listings: index.listings,
-    byPath,
-    byPathLower,
-  };
 }

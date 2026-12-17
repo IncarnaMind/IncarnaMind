@@ -85,6 +85,7 @@ export interface ConversationChecks {
     pairingId: string | undefined,
     again: boolean,
     before: OwnAiCheckStart,
+    allDocuments?: boolean,
   ): Promise<OwnAiCheckStart | null>;
   stopWhole(mindId: string): void;
   runningWhole(): readonly { mindId: string }[];

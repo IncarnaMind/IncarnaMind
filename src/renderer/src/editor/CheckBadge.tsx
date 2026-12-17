@@ -47,7 +47,12 @@ import { CheckButton } from "./CheckButton";
 import { CheckFasterLine } from "./CheckFasterLine";
 import { ContradictionAsk, ContradictionLine } from "./ContradictionLine";
 import { useCheckThisMindPlan } from "./changedSentences";
-import { type CheckButtonView, checkButtonOf, isStaleNotReadyProblem } from "./checkButtonState";
+import {
+  type CheckButtonView,
+  checkButtonOf,
+  isStaleNotReadyProblem,
+  nothingToCheckView,
+} from "./checkButtonState";
 import {
   CARD_MARGIN,
   firstHeightOf,
@@ -242,22 +247,14 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
             fresh: justChecked,
             widest: t("checkButton.checking.uncounted"),
           }
-        : {
-            kind: "unavailable",
-            words: t("mindCheck.command"),
-            count: null,
-            short: null,
-            title: t(
+        : nothingToCheckView(
+            t,
+            t(
               meeting?.kind === "meeting"
                 ? "checkButton.meetingEmpty"
                 : "checkButton.nothingToCheck",
             ),
-            tone: "neutral",
-            mark: "check",
-            disabled: true,
-            fresh: false,
-            widest: t("checkButton.checking.uncounted"),
-          });
+          ));
   // Once the Note's check is done its card offers to check again, quietly: the new and edited
   // sentences when there are any. A question, a problem's line or the User's own AI's line holds
   // the next step instead.
