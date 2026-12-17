@@ -46,12 +46,12 @@ import {
 } from "./codexAsks";
 import { codexCommandActionsOf } from "./codexCommandActions";
 import { createCodexDeliveryTracker } from "./codexDelivery";
+import { finishCodexInitialize } from "./codexKeptInitialize";
 import { createCodexOwnSteps, createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
 import { keptBytes, told } from "./keptBytes";
 import { createKeptInitGuard, KEPT_INIT_PROBE_MS } from "./ownAiKeptInit";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
-import { isCodexCustomProviderReply } from "./ownAiPersistedPreflight";
 import {
   agentSteering,
   codexHomeOf,
@@ -921,26 +921,7 @@ export async function runCodexConversation(
           const reported = text(object(message.result).userAgent);
           if (!initGuard.check(reported, false)) return { kind: "failed", reason: "other" };
           writer.notify("initialized");
-          if (run.verifyInitializeVersion) {
-            writer.request("config/read", {}, (reply) => {
-              const customProvider =
-                reply.error === undefined && isCodexCustomProviderReply(reply.result, environment);
-              if (warm && customProvider) warm.doNotPool = true;
-              if (warm) {
-                warm.initialized = true;
-                warm.userAgent = reported;
-              }
-              run.onInitializeVerified?.({ version: reported, customProvider });
-              afterInit();
-              return undefined;
-            });
-            return undefined;
-          }
-          if (warm) {
-            warm.initialized = true;
-            warm.userAgent = reported;
-          }
-          afterInit();
+          finishCodexInitialize(writer, warm, reported, run, environment, afterInit);
           return undefined;
         });
       }
