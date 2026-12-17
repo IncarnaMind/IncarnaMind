@@ -14,7 +14,7 @@ describe("addresses on this computer", () => {
     ["localhost.example", false],
     ["localhost-other", false],
     ["0.0.0.0", true],
-    ["192.0.2.1", false],
+    ["example.test", false],
   ])("%s is local: %s", (host, local) => {
     expect(isLoopbackHost(host)).toBe(local);
     expect(serviceAt(`http://${host}:1234`, "Server") === null).toBe(local);
