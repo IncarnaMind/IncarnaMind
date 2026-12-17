@@ -49,6 +49,7 @@ export async function markUnfinishedPendingClear(
   unfinished: ReadonlySet<string>,
 ): Promise<void> {
   const keys = new Set([...unfinished].filter((key) => key !== EVERY_CONVERSATION));
+  // Folders with no saved state need no mark: the next start's sweep removes them as unrecorded.
   if (unfinished.has(EVERY_CONVERSATION)) {
     for (const { key } of await deps.state.all()) keys.add(key);
     for (const key of deps.knownKeys) keys.add(key);

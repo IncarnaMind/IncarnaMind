@@ -2,6 +2,7 @@ import { isListedMind } from "../../shared/listedMinds";
 import type { Logger } from "../adapters";
 import type { CoreEventListener, CoreEventName, SearchScope, Unsubscribe } from "../api";
 import type { Database } from "../storage";
+import type { FilesWork } from "./conversationFilesWork";
 import {
   CONVERSATION_FILES_IDLE_MS,
   type ConversationFilesAdapter,
@@ -57,6 +58,10 @@ export function createConversationFilesReachWatch(deps: {
    */
   readonly onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
   readonly lifetime?: AbortSignal;
+  /** Aborted once the files start closing: a pass waiting on its timer runs at once (#1741). */
+  readonly filesClosing?: AbortSignal;
+  /** Where a pass is followed from the moment it is queued, so a quit waits for it (#1741). */
+  readonly filesWork?: FilesWork;
   readonly settleMs?: number;
   readonly adapters?: { readonly log?: Logger };
 }) {
@@ -70,6 +75,7 @@ export function createConversationFilesReachWatch(deps: {
   const atStart = new Map<string, Promise<void>>();
   let started: Promise<void> = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let passQueued: (() => void) | null = null;
   /** Conversations whose copies a clear failed to remove, by pairing, cleared again each pass. */
   const failing = new Map<string, string | undefined>();
 
@@ -197,6 +203,28 @@ export function createConversationFilesReachWatch(deps: {
     return run;
   };
 
+  /** Runs the pass waiting on its timer now; each conversation's part is followed by its id. */
+  const runQueued = (): void => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    const pass = gathering;
+    gathering = null;
+    const queuedDone = passQueued;
+    passQueued = null;
+    try {
+      if (lifetime.aborted || !pass) return;
+      // A first layout still running has no plan yet; its pass waits for it.
+      const ids = [...sync.plannedIds(), ...sync.inFlightIds(), ...failing.keys()];
+      for (const id of new Set(ids)) {
+        const run = schedule(id, pass);
+        if (deps.filesWork) void deps.filesWork.track(run, id);
+      }
+    } finally {
+      queuedDone?.();
+    }
+  };
+  deps.filesClosing?.addEventListener("abort", runQueued, { once: true });
+
   const startOne = async (laidOut: LaidOutConversation): Promise<void> => {
     const { conversationId, owner } = laidOut;
     const idleMs = source.store.bounds?.idleMs ?? CONVERSATION_FILES_IDLE_MS;
@@ -231,18 +259,19 @@ export function createConversationFilesReachWatch(deps: {
       if (lifetime.aborted) return;
       gathering ??= { reach: false, deleted: new Set() };
       merge(gathering, { reach: !deletedDocumentIds, deleted: new Set(deletedDocumentIds) });
+      if (deps.filesClosing?.aborted) {
+        runQueued();
+        return;
+      }
       if (timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        const pass = gathering;
-        gathering = null;
-        if (lifetime.aborted || !pass) return;
-        // A first layout still running has no plan yet; its pass waits for it.
-        const ids = [...sync.plannedIds(), ...sync.inFlightIds(), ...failing.keys()];
-        for (const id of new Set(ids)) {
-          void schedule(id, pass);
-        }
-      }, deps.settleMs ?? REACH_SETTLE_MS);
+      if (deps.filesWork) {
+        void deps.filesWork.track(
+          new Promise<void>((done) => {
+            passQueued = done;
+          }),
+        );
+      }
+      timer = setTimeout(runQueued, deps.settleMs ?? REACH_SETTLE_MS);
       (timer as { unref?: () => void }).unref?.();
     },
 
@@ -272,6 +301,8 @@ export function createConversationFilesReachWatch(deps: {
     close(): void {
       if (timer) clearTimeout(timer);
       timer = null;
+      passQueued?.();
+      passQueued = null;
     },
   };
 }

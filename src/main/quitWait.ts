@@ -27,6 +27,8 @@ export function createQuitWait(
   let waiting: Promise<void> | null = null;
   let over = false;
   let quitting = false;
+  /** Set once an update restart or a failed update's exit waits: it quits, not `will-quit`. */
+  let exitOwned = false;
 
   const wait = (): Promise<void> | null => {
     if (over) return null;
@@ -62,6 +64,7 @@ export function createQuitWait(
     /**
      * For `will-quit`: holds the quit while something is being written and quits again once it
      * is, or the limit has passed. A second `will-quit` meanwhile is held too, the wait unchanged.
+     * While an exit of its own waits, that exit ends the app instead.
      */
     hold(event: { preventDefault(): void }, quit: () => void): boolean {
       const pending = wait();
@@ -69,15 +72,18 @@ export function createQuitWait(
       event.preventDefault();
       if (!quitting) {
         quitting = true;
-        void pending.finally(quit);
+        void pending.finally(() => {
+          if (!exitOwned) quit();
+        });
       }
       return true;
     },
     /**
-     * Before a quit `will-quit` mustn't hold, which macOS takes as cancelling an update's install,
-     * and before leaving after a failed one.
+     * Before an exit the caller makes itself: installing an update, whose quit `will-quit` mustn't
+     * hold (macOS takes that as cancelling the install), or leaving after a failed one.
      */
-    async settled(): Promise<void> {
+    async beforeOwnExit(): Promise<void> {
+      exitOwned = true;
       await wait();
     },
   };

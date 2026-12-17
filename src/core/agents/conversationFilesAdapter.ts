@@ -114,8 +114,11 @@ export interface ConversationFilesAdapter {
   close?(): void;
   /** Settles once what the store runs, and what it starts meanwhile, is done; null when nothing runs. */
   settled?(): Promise<void> | null;
-  /** Marks each conversation whose layout or removal still runs to be removed at the next start. */
-  markUnfinished?(): Promise<void>;
+  /**
+   * Marks each conversation whose layout or removal still runs to be removed at the next start,
+   * with those the core's own unfinished removals name (`EVERY_CONVERSATION` for all).
+   */
+  markUnfinished?(alsoUnfinished?: ReadonlySet<string>): Promise<void>;
 }
 
 /**

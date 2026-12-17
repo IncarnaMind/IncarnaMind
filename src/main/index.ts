@@ -965,7 +965,7 @@ app.whenReady().then(async () => {
       startedCore,
       async () => {
         if (!(await settleQuit())) return false;
-        await quitWait.settled();
+        await quitWait.beforeOwnExit();
         return true;
       },
       (error, language, reopens) => {
@@ -989,14 +989,14 @@ app.whenReady().then(async () => {
             .catch((problemError: unknown) =>
               logger.exception("app.updateProblemFailed", problemError),
             )
-            .finally(() => quitWait.settled())
+            .finally(() => quitWait.beforeOwnExit())
             .finally(() => exitAfterFailedUpdate(app, () => core?.close(), null));
           return;
         }
         // Automatic installation is already inside Electron’s terminal quit event.
         if (!reopens) return;
         void quitWait
-          .settled()
+          .beforeOwnExit()
           .finally(() =>
             restartAfterFailedUpdate(
               app,

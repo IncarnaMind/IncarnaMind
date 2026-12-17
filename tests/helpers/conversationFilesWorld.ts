@@ -174,13 +174,15 @@ export async function startWorld(
     },
     async restart(between) {
       for (const fail of held.splice(0)) fail(new Error("The app quit before the clear ran."));
-      await world.core.close();
+      await world.core.closingFiles();
+      world.core.close();
       await settled();
       await between?.();
       world.core = await launch();
     },
     async close() {
-      await world.core.close();
+      await world.core.closingFiles();
+      world.core.close();
       await settled();
     },
   };

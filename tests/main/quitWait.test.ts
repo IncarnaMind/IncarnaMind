@@ -119,7 +119,7 @@ describe("the quit waits for what the core still writes (#1741)", () => {
       { quitAndInstall: () => order.push("quitAndInstall") },
       async () => {
         order.push("settleQuit");
-        await wait.settled();
+        await wait.beforeOwnExit();
         order.push("filesSettled");
         return true;
       },
@@ -135,5 +135,46 @@ describe("the quit waits for what the core still writes (#1741)", () => {
     const event = willQuit();
     expect(wait.hold(event, vi.fn())).toBe(false);
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  test("an update restart waiting for the files owns the exit: a quit meanwhile adds no quit of its own", async () => {
+    const files = gate();
+    const { core } = fakeCore(files.shut);
+    const wait = createQuitWait(() => core, log);
+    const order: string[] = [];
+    const quit = () => order.push("app.quit");
+
+    const installing = restartToInstall(
+      { quitAndInstall: () => order.push("quitAndInstall") },
+      async () => {
+        await wait.beforeOwnExit();
+        return true;
+      },
+      { releaseSingleInstanceLock: () => undefined },
+      "darwin",
+    );
+    const asked = willQuit();
+    expect(wait.hold(asked, quit)).toBe(true);
+    expect(asked.defaultPrevented).toBe(true);
+    files.open();
+    await installing;
+    await new Promise((done) => setTimeout(done, 5));
+
+    expect(order).toEqual(["quitAndInstall"]);
+  });
+
+  test("a quit held before an update restart began waiting is left to that restart", async () => {
+    const files = gate();
+    const { core } = fakeCore(files.shut);
+    const wait = createQuitWait(() => core, log);
+    const order: string[] = [];
+
+    wait.hold(willQuit(), () => order.push("app.quit"));
+    const exiting = wait.beforeOwnExit().then(() => order.push("own exit"));
+    files.open();
+    await exiting;
+    await new Promise((done) => setTimeout(done, 5));
+
+    expect(order).toEqual(["own exit"]);
   });
 });

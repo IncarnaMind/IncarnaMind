@@ -8363,6 +8363,7 @@ export function createCore(adapters: CoreAdapters): Core {
       onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
       lifetime: lifetime.signal,
       filesClosing: filesClosing.signal,
+      filesWork: filesClosing.flows,
       events,
     });
   const ownAiConversations = createOwnAiConversations({

@@ -395,6 +395,24 @@ describe("removing conversation files when the app quits (#1741)", () => {
     expect(existsSync(join(files.root, "conversation-later"))).toBe(false);
   });
 
+  it("does nothing to the files when a folder lookup comes back after closing began", async () => {
+    const files = await conversationsRoot();
+    await laidOut(files, ["conversation-1"]);
+    const left = `${files.stateFile}.99999999.3.tmp`;
+    await writeFile(left, "{");
+    const held = makeGate();
+    const entered = makeGate();
+    const store = folderHeldStore(files, held, entered);
+
+    const finding = store.resolveTarget?.("conversation-1");
+    await entered.shut;
+    store.close?.();
+    held.open();
+
+    expect(await finding).toBeNull();
+    expect(existsSync(left)).toBe(true);
+  });
+
   it("reads nothing from the closed database for a listing still under way when the core closes", async () => {
     const files = await conversationsRoot();
     await laidOut(files, ["conversation-1"]);

@@ -65,7 +65,7 @@ export function createFilesClosing(store: ConversationFilesAdapter | undefined) 
       return settledAll([() => flows.settled(), () => store?.settled?.()]);
     },
     async markUnfinished(): Promise<void> {
-      await store?.markUnfinished?.();
+      await store?.markUnfinished?.(flows.unfinished());
     },
     /** Local mode turned on removes every conversation's files, so a quit waits for the change. */
     localMode<T>(changing: Promise<T>, enabled: unknown): Promise<T> {

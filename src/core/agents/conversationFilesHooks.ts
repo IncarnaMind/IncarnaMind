@@ -38,6 +38,7 @@ import {
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
+import type { FilesWork } from "./conversationFilesWork";
 
 export {
   CLEAR_CONCURRENCY,
@@ -105,6 +106,8 @@ export function createCoreConversationFilesHooks(deps: {
   lifetime?: AbortSignal;
   /** Aborted once the files start closing, before the core does (#1741). */
   filesClosing?: AbortSignal;
+  /** The core's removals followed from their start, which a quit waits for (#1741). */
+  filesWork?: FilesWork;
 }):
   | (ConversationFilesTurnHooks & {
       forgetPlan(conversationId: string): void;

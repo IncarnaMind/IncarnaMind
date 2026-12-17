@@ -85,9 +85,12 @@ export function createConversationFilesStore(
     log: options.log,
   };
 
+  // Each step awaited may end after closing began: none goes on to the files then (#1741).
   const resolveTarget = async (key: string): Promise<ConversationFilesTarget | null> => {
     const folder = await resolveFolder(key);
-    return folder ? targetOfFolder(key, folder, await currentRoot(), state) : null;
+    if (!folder || closed) return null;
+    const root = await currentRoot();
+    return closed ? null : targetOfFolder(key, folder, root, state, () => closed);
   };
 
   return {
@@ -305,6 +308,10 @@ export function createConversationFilesStore(
       closed = true;
     },
     settled: () => work.settled(),
-    markUnfinished: () => markUnfinishedPendingClear(clearDeps, work.unfinished()),
+    markUnfinished: (alsoUnfinished) =>
+      markUnfinishedPendingClear(
+        clearDeps,
+        new Set([...work.unfinished(), ...(alsoUnfinished ?? [])]),
+      ),
   };
 }
