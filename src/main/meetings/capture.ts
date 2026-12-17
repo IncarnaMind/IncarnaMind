@@ -108,6 +108,10 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
         stopped();
       });
 
+      // Stopped before its start was sent, it sends nothing: the window may already serve the next
+      // recording, which a late start and stop would take over (#1741).
+      let stopping = false;
+      let started = false;
       const begin = async () => {
         // While the system's prompt is open nothing is captured, so the Meeting says it waits.
         if (
@@ -119,10 +123,11 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
         const microphone = await microphoneAllowed();
         if (!microphone) sink.state("microphone", "denied");
         await use.loaded;
-        if (contents.isDestroyed()) return;
+        if (stopping || contents.isDestroyed()) return;
         microphoneRelay.start({ microphone, systemAudio: request.systemAudio });
+        started = true;
       };
-      const starting = begin().catch((error: unknown) => {
+      void begin().catch((error: unknown) => {
         log.error("meeting.captureFailed", {
           message: error instanceof Error ? error.message : String(error),
         });
@@ -133,8 +138,8 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
       return {
         setMicrophone: (on) => microphoneRelay.set(on),
         async stop() {
-          await starting;
-          if (!contents.isDestroyed()) {
+          stopping = true;
+          if (started && !contents.isDestroyed()) {
             contents.send(CAPTURE_CHANNELS.stop);
             let timer: ReturnType<typeof setTimeout> | undefined;
             await Promise.race([
