@@ -72,14 +72,17 @@ const blank = (byte: number | undefined) =>
 async function pdfEnds(path: string, size: number): Promise<boolean> {
   let end = size;
   while (end > 0 && size - end < PDF_BLANK_MOST) {
-    const chunk = await tailOf(path, end, Math.min(end, PDF_CHUNK));
+    const asked = Math.min(end, PDF_CHUNK);
+    const chunk = await tailOf(path, end, asked);
+    // Shorter than asked: the file shrank since it was looked at, so it is still being written.
+    if (chunk.length < asked) return false;
     let last = chunk.length;
     while (last > 0 && blank(chunk[last - 1])) last -= 1;
     if (last > 0) {
       const text = (await tailOf(path, end - chunk.length + last, PDF_TAIL)).toString("latin1");
       return PDF_END.test(text);
     }
-    end -= chunk.length;
+    end -= asked;
   }
   return false;
 }
