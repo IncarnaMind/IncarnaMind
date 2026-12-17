@@ -69,7 +69,7 @@ function ConversationRow({
   const liveAsk = useNoteAsks((state) => state.byConversation[conversation.id]);
   const liveState =
     liveAsk && isGoing(liveAsk) ? (liveAsk.questions.length > 0 ? "waiting" : "working") : null;
-  const ended = useNoteAsks((state) => endedSignOf(state.unseenTurns, conversation.id));
+  const ended = useAppStore((state) => endedSignOf(conversation, mindId, state.layout));
   const askDelete = () => useRequests.getState().ask({ deleteNoteConversation: conversation });
   return (
     <div
@@ -193,6 +193,7 @@ export function SidebarConversations({ navRef }: { navRef?: RefObject<Conversati
   const pendingFocus = useRef<number | null>(null);
   const body = useRef<HTMLUListElement>(null);
   useEffect(() => {
+    // Hears requests end, and marks a Note seen once it is in front, from launch (#4603).
     listenToNoteAsks();
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
   }, []);

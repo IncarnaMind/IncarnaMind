@@ -13979,6 +13979,11 @@ export interface NoteConversationSummary {
   updatedAt: string;
   /** Whether a request of this conversation is running now. */
   running: boolean;
+  /**
+   * How its newest request the User hasn't seen ended, when it finished or failed while its Note
+   * wasn't in front; absent once the Note is opened, and for one the User stopped (#4603).
+   */
+  ended?: "landed" | "failed";
 }
 
 /** A change in the Note asked from that applied at once: its request, and what it changed (#3627). */

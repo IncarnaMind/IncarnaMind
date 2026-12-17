@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { NoteConversationSummary, NoteTurnProblem } from "../../src/core/api";
+import type { NoteConversationSummary } from "../../src/core/api";
 import { conversationRows, endedSignOf } from "../../src/renderer/src/conversationRows";
 
 const conversation = (
@@ -90,22 +90,27 @@ describe("the sidebar's Conversations (#4169)", () => {
 });
 
 describe("the sign of a request that ended unseen (#4603)", () => {
-  const turn = (
-    conversationId: string,
-    state: "landed" | "stopped" | "failed",
-    problem: NoteTurnProblem | null = null,
-  ) => ({ conversationId, state, problem });
+  const layout = (front: string, behind = "other") => ({
+    groups: [
+      {
+        activeTabId: "t2",
+        tabs: [
+          { id: "t1", item: { kind: "mind" as const, mindId: behind } },
+          { id: "t2", item: { kind: "mind" as const, mindId: front } },
+        ],
+      },
+    ],
+  });
 
-  // protects=a conversation whose request finished or failed while its Note wasn't in front keeps its sign, and one the User stopped has none (#4603); fails_when=a stopped request leaves a sign, a finished or failed one leaves none, or one conversation's end marks another
+  // protects=the core's sign shows on its conversation unless its Note is in front in this window, which marks it seen (#4603); fails_when=the sign shows on a Note being read, or hides while the Note is only in a tab behind another
   test.each([
-    ["finished", [turn("a", "landed")], "landed"],
-    ["failed", [turn("a", "failed", "service")], "failed"],
-    ["ended unsent with a reason", [turn("a", "failed", "local-mode")], "failed"],
-    ["stopped by the User", [turn("a", "stopped")], null],
-    ["stopped as the app closed", [turn("a", "stopped", "app-closed")], "failed"],
-    ["another conversation's", [turn("b", "landed")], null],
-    ["seen", [], null],
-  ] as const)("a request %s", (_what, unseen, sign) => {
-    expect(endedSignOf(unseen, "a")).toBe(sign);
+    ["finished, its Note elsewhere", "landed", layout("note-x"), "landed"],
+    ["failed, its Note elsewhere", "failed", layout("note-x"), "failed"],
+    ["finished, its Note in a tab behind another", "landed", layout("note-x", "note-a"), "landed"],
+    ["finished, its Note in front", "landed", layout("note-a"), null],
+    ["finished, no window layout yet", "landed", null, "landed"],
+    ["none", undefined, layout("note-x"), null],
+  ] as const)("%s", (_what, ended, at, sign) => {
+    expect(endedSignOf({ ...(ended && { ended }) }, "note-a", at)).toBe(sign);
   });
 });

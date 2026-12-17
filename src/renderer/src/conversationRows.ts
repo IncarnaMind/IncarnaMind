@@ -1,4 +1,4 @@
-import type { Mind, NoteConversationSummary, NoteUnseenTurn } from "../../core/api";
+import type { LayoutTab, Mind, NoteConversationSummary } from "../../core/api";
 import { mindName } from "../../shared/naming";
 
 export interface ConversationRow {
@@ -67,15 +67,24 @@ export function drawnConversationIndices(
 }
 
 /**
- * The quiet sign on a conversation whose request ended while its Note wasn't in front, until the
- * Note is opened (#4603): "landed" or "failed", or null for none, and for a request the User
- * stopped.
+ * The quiet sign on a conversation whose request ended while its Note wasn't in front (#4603), as
+ * the core keeps it until the Note is opened; none while the Note is in front here, which the
+ * window is about to mark seen.
  */
 export function endedSignOf(
-  unseen: readonly Pick<NoteUnseenTurn, "conversationId" | "state" | "problem">[],
-  conversationId: string,
+  conversation: Pick<NoteConversationSummary, "ended">,
+  mindId: string,
+  layout: {
+    groups: readonly {
+      activeTabId: string | null;
+      tabs: readonly Pick<LayoutTab, "id" | "item">[];
+    }[];
+  } | null,
 ): "landed" | "failed" | null {
-  const turn = unseen.find((each) => each.conversationId === conversationId);
-  if (!turn || (turn.state === "stopped" && turn.problem !== "app-closed")) return null;
-  return turn.state === "landed" ? "landed" : "failed";
+  if (!conversation.ended) return null;
+  const inFront = layout?.groups.some((group) => {
+    const active = group.tabs.find((tab) => tab.id === group.activeTabId);
+    return active?.item.kind === "mind" && active.item.mindId === mindId;
+  });
+  return inFront ? null : conversation.ended;
 }
