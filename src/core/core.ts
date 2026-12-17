@@ -7540,6 +7540,7 @@ export function createCore(adapters: CoreAdapters): Core {
     version: adapters.agents?.version ?? "0.0.0",
     ...(adapters.conversationFiles && { conversationFiles: true }),
     access: {
+      organizes: adapters.backgroundTagging === true,
       sorting: createAgentSorting(
         db,
         () => settings.get().language,

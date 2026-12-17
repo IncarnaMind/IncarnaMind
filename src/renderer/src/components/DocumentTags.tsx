@@ -101,12 +101,15 @@ export function DocumentTagFooter({ item, close }: { item: Document; close(): vo
   const library = useAppStore((state) => state.library);
   const tags = useAppStore((state) => state.tags);
   const review = useOrganizeReview((state) => state.review);
+  // Frozen, Suggestions are kept but nothing opens them, and a Re-tag only adds to them (#4649).
+  const frozen = library?.organizeFrozen === true;
   useEffect(() => {
-    if (review === null)
+    if (review === null && !frozen)
       void refreshReview().catch((error: unknown) => useAppStore.getState().reportError(error));
-  }, [review]);
+  }, [review, frozen]);
   const waiting =
-    review?.items.some((each) => each.documentId === item.id && each.tags.length > 0) ?? false;
+    !frozen &&
+    (review?.items.some((each) => each.documentId === item.id && each.tags.length > 0) ?? false);
   const why = whyNoTags(item, tags, waiting);
   const held = organizeHeld(library).has(item.id);
   const taggingLine =
@@ -196,7 +199,7 @@ export function DocumentTagFooter({ item, close }: { item: Document; close(): vo
             <span className="truncate">{taggingLine}</span>
           </span>
         )}
-        {item.status === "ready" && (
+        {item.status === "ready" && !frozen && (
           <button
             type="button"
             data-testid="retag-document"

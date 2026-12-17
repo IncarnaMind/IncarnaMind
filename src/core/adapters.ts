@@ -1451,8 +1451,9 @@ export interface CoreAdapters {
    */
   readingHeldUntil?: Promise<void>;
   /**
-   * Overrides the frozen-Tags switch (`BACKGROUND_TAGGING` in `core.ts`, #4169). The app passes
-   * nothing so background tagging never runs; tests of the kept tagging engine pass `true`.
+   * The switch that freezes Organize and Tags (#4169): the app passes nothing, so background
+   * tagging never runs and a connected AI is offered no sorting Tool (#4649); tests of the kept
+   * engine pass `true`.
    */
   backgroundTagging?: boolean;
   /**

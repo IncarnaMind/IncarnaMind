@@ -52,7 +52,7 @@ export function OrganizeRows({
         label={t("ai.jobs.organize")}
         htmlFor={failed ? undefined : id}
         detail={
-          agentAlone && read.state === "ready" && !current
+          agentAlone && read.state === "ready" && !current && !library?.organizeFrozen
             ? t("ai.jobs.organize.agent")
             : hints !== null && (
                 <span data-testid="ai-organize-hints">
