@@ -3,74 +3,18 @@ import {
   buildNextNonWs,
   buildNextProseIndex,
   buildPrevNonWsEnd,
+  findSubstringFrom,
   type NextProseIndex,
   type StripWorkStats,
   trimmedPrefixLengths,
   zMatch,
 } from "./replyWritingMatch";
+import { findDirectMatchBounded, spliceRemovedRanges } from "./replyWritingSplice";
 import type { ReplySegment, ReplyWritingPart } from "./replyWritingTypes";
 
 export type { StripWorkStats } from "./replyWritingMatch";
 
 const GLUE_PUNCT = /[\s：:，,。！？；—\-(（[]/;
-
-function spliceRemovedRanges(
-  text: string,
-  removals: readonly { start: number; end: number }[],
-): string {
-  let out = text;
-  for (let i = removals.length - 1; i >= 0; i -= 1) {
-    const range = removals[i];
-    if (!range) continue;
-    const before = out.slice(0, range.start);
-    const after = out.slice(range.end);
-    if (before.trim() === "") {
-      out = after.replace(/^\s+/, "");
-    } else if (after.trim() === "") {
-      out = before.replace(/\s+$/, "");
-    } else if (before.endsWith("\n") || after.startsWith("\n")) {
-      const sep =
-        before.endsWith("\n\n") ||
-        after.startsWith("\n\n") ||
-        (before.endsWith("\n") && after.startsWith("\n"))
-          ? "\n\n"
-          : "\n";
-      out = `${before.replace(/\n+$/, "")}${sep}${after.replace(/^\n+/, "")}`;
-    } else {
-      out = `${before}${after}`;
-    }
-  }
-  return out.replace(/\n{3,}/g, "\n\n").trim();
-}
-
-function findDirectMatch(
-  raw: string,
-  targetLen: number,
-  pos: number,
-  lcp: Int32Array,
-  nextNonWs: Int32Array,
-  proseIdx: NextProseIndex | null,
-): { start: number; end: number } | null {
-  const rLen = raw.length;
-  const maxIdx = rLen - targetLen;
-  for (let idx = pos; idx <= maxIdx; idx += 1) {
-    if (lcp[idx - pos] !== targetLen) continue;
-    const endIdx = idx + targetLen;
-    const immediatelyAfterAnchor = (nextNonWs[pos] ?? rLen) >= idx;
-    const lineOrEndBefore = idx === 0 || raw.charCodeAt(idx - 1) === 10;
-    const lineOrEndAfter = endIdx === rLen || raw.charCodeAt(endIdx) === 10;
-    const followedByNextProse =
-      proseIdx !== null && proseIdx.starts[nextNonWs[endIdx] ?? rLen] === 1;
-    const beforeOk =
-      lineOrEndBefore ||
-      immediatelyAfterAnchor ||
-      (followedByNextProse && (pos > 0 || GLUE_PUNCT.test(raw[idx - 1] ?? "")));
-    const afterOk =
-      lineOrEndAfter || (followedByNextProse && proseIdx !== null && proseIdx.starts[idx] === 0);
-    if (beforeOk && afterOk) return { start: idx, end: endIdx };
-  }
-  return null;
-}
 
 /** Deduplicated trimmed snapshots of a streamed writing part, from shortest prefix to final text (#4392). */
 export function partSnapshots(part: ReplyWritingPart): string[] {
@@ -84,7 +28,8 @@ function stripWritingPart(
   pos: number,
   nextNonWs: Int32Array,
   prevNonWsEnd: Int32Array,
-  proseIdx: NextProseIndex | null,
+  nextProse: string | null,
+  getProseIdx: () => NextProseIndex | null,
   removals: { start: number; end: number }[],
   stats?: StripWorkStats,
 ): number {
@@ -92,15 +37,23 @@ function stripWritingPart(
   const fLen = finalText.length;
   if (fLen === 0 || lens.length === 0) return pos;
 
-  const lcp = zMatch(finalText, raw, pos, stats);
-  const direct = findDirectMatch(raw, fLen, pos, lcp, nextNonWs, proseIdx);
+  const { match: direct, fullLcp } = findDirectMatchBounded(
+    raw,
+    finalText,
+    pos,
+    nextNonWs,
+    nextProse,
+    stats,
+  );
   const hasPrefixes = (part.prefixLengths?.length ?? 0) > 0;
   const rLen = raw.length;
   if (direct && (!hasPrefixes || (nextNonWs[pos] ?? rLen) >= direct.start)) {
     removals.push(direct);
     return direct.end;
   }
+  if (!hasPrefixes) return pos;
 
+  const lcp = fullLcp ?? zMatch(finalText, raw, pos, stats);
   const firstLen = lens[0] ?? fLen;
   let hasFirst = false;
   for (let i = 0; i < lcp.length; i += 1) {
@@ -111,6 +64,7 @@ function stripWritingPart(
   }
   if (!hasFirst) return pos;
 
+  const proseIdx = getProseIdx();
   const isSnapLen = new Uint8Array(fLen + 1);
   const snapIndexByLen = new Int32Array(fLen + 1).fill(-1);
   for (let k = 0; k < lens.length; k += 1) {
@@ -233,53 +187,102 @@ export function stripWrittenSegments(
     return raw;
   }
 
+  const nextProseAfter: (string | null)[] = new Array(nonEmpty.length).fill(null);
+  const nextWritingIdxAfter: number[] = new Array(nonEmpty.length).fill(-1);
+  let upcomingProse: string | null = null;
+  let upcomingWritingIdx = -1;
+  for (let i = nonEmpty.length - 1; i >= 0; i -= 1) {
+    nextProseAfter[i] = upcomingProse;
+    nextWritingIdxAfter[i] = upcomingWritingIdx;
+    const seg = nonEmpty[i];
+    if (seg?.kind === "prose") upcomingProse = seg.text;
+    else if (seg?.kind === "writing") upcomingWritingIdx = i;
+  }
+
   const nextNonWs = buildNextNonWs(raw);
   const prevNonWsEnd = buildPrevNonWsEnd(raw);
   let pos = 0;
+  let cachedWritingIdx = -1;
+  let cachedWritingAt = -1;
+  let cachedWritingFrom = -1;
   const removals: { start: number; end: number }[] = [];
   for (let i = 0; i < nonEmpty.length; i += 1) {
     const seg = nonEmpty[i];
     if (!seg) continue;
     if (seg.kind === "prose") {
-      let nextPos = -1;
-      if (stats) {
-        const lcp = zMatch(seg.text, raw, pos, stats);
-        const found = lcp.indexOf(seg.text.length);
-        if (found !== -1) nextPos = pos + found + seg.text.length;
-      } else {
-        const idx = raw.indexOf(seg.text, pos);
-        if (idx !== -1) nextPos = idx + seg.text.length;
-      }
-      if (nextPos !== -1) {
+      const found = findSubstringFrom(seg.text, raw, pos, nextNonWs, stats);
+      if (found !== -1) {
+        const nextPos = found + seg.text.length;
         // In a last-part-only final reply whose writing starts with the same sentence just said,
         // advancing past the prose match would skip the only copy of the writing (#4392).
-        const nextWriting = nonEmpty.slice(i + 1).find((each) => each.kind === "writing");
-        if (
-          !nextWriting ||
-          raw.indexOf(nextWriting.text, pos) === -1 ||
-          raw.indexOf(nextWriting.text, nextPos) !== -1
-        ) {
+        const writingIdx = nextWritingIdxAfter[i] ?? -1;
+        const nextWriting = writingIdx >= 0 ? (nonEmpty[writingIdx]?.text ?? null) : null;
+        if (nextWriting === null) {
           pos = nextPos;
+        } else {
+          const validCache = cachedWritingIdx === writingIdx && cachedWritingFrom <= nextPos;
+          if (validCache && (cachedWritingAt === -1 || cachedWritingAt >= nextPos)) {
+            pos = nextPos;
+          } else {
+            const afterNext = findSubstringFrom(nextWriting, raw, nextPos, nextNonWs, stats);
+            if (afterNext !== -1) {
+              cachedWritingIdx = writingIdx;
+              cachedWritingFrom = nextPos;
+              cachedWritingAt = afterNext;
+              pos = nextPos;
+            } else {
+              const fromPos =
+                validCache && cachedWritingFrom <= pos && cachedWritingAt >= pos
+                  ? cachedWritingAt
+                  : findSubstringFrom(nextWriting, raw, pos, nextNonWs, stats);
+              cachedWritingIdx = writingIdx;
+              cachedWritingFrom = pos;
+              cachedWritingAt = fromPos;
+              if (fromPos === -1) pos = nextPos;
+            }
+          }
         }
       }
       continue;
     }
-    const nextProse = nonEmpty.slice(i + 1).find((each) => each.kind === "prose")?.text ?? null;
-    const proseIdx = buildNextProseIndex(raw, pos, nextProse, stats);
+    const nextProse = nextProseAfter[i] ?? null;
     const singleSamePart = seg.parts.length === 1 && seg.parts[0]?.text.trim() === seg.text;
     if (!singleSamePart) {
       const hasPrefixes = seg.parts.some((each) => (each.prefixLengths?.length ?? 0) > 0);
-      const wholeLcp = zMatch(seg.text, raw, pos, stats);
-      const whole = findDirectMatch(raw, seg.text.length, pos, wholeLcp, nextNonWs, proseIdx);
+      const { match: whole } = findDirectMatchBounded(
+        raw,
+        seg.text,
+        pos,
+        nextNonWs,
+        nextProse,
+        stats,
+      );
       if (whole && (!hasPrefixes || (nextNonWs[pos] ?? raw.length) >= whole.start)) {
         removals.push(whole);
         pos = whole.end;
         continue;
       }
     }
+    let cachedProseIdx: NextProseIndex | null | undefined;
+    const getProseIdx = () => {
+      if (cachedProseIdx === undefined) {
+        cachedProseIdx = buildNextProseIndex(raw, pos, nextProse, stats);
+      }
+      return cachedProseIdx;
+    };
     const parts = seg.parts.length > 0 ? seg.parts : [{ text: seg.text }];
     for (const part of parts) {
-      pos = stripWritingPart(raw, part, pos, nextNonWs, prevNonWsEnd, proseIdx, removals, stats);
+      pos = stripWritingPart(
+        raw,
+        part,
+        pos,
+        nextNonWs,
+        prevNonWsEnd,
+        nextProse,
+        getProseIdx,
+        removals,
+        stats,
+      );
     }
   }
   return removals.length === 0 ? raw : spliceRemovedRanges(raw, removals);

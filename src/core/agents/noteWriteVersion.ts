@@ -172,7 +172,7 @@ export function resolveVersionedChanges(
         throw invalidNoteWrite(t, "waiting", "agents.propose.bareAddWaiting");
       }
       if (!waitingAccepted) {
-        throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddDeclined");
+        throw invalidNoteWrite(t, "declined", "agents.propose.bareAddDeclined");
       }
       const ended = effective.waitingEnd ? resolveChangeEnd(effective.waitingEnd, note) : null;
       const resolvedEnd = ended === null ? undefined : ended === TOP_ENDED_AT ? 0 : now.get(ended);

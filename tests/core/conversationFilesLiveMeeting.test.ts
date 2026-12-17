@@ -337,6 +337,61 @@ describe("live recording Meeting Transcript on the conversation-files path (#439
     expect(on?.index).not.toContain("Not ready yet");
   });
 
+  // protects=the files laid out while the User types follow a recording Meeting's Transcript as a Send's do: a line confirmed after the typing is in the Send's file, and Stop keeps the same path (#4392); fails_when=the Send reuses the typed layout without the new line, or the path changes after Stop
+  it("typing's layout during a recording: the Send has the line confirmed since, and Stop keeps the path", async () => {
+    const env = await setupMeetingHarness({
+      conversationFiles: true,
+      lines: [
+        "We start with the rollout schedule.",
+        "Our updated price is sixty-two dollars per seat.",
+      ],
+    });
+    try {
+      const meeting = await env.core.createMeeting({ folderId: null });
+      await env.core.renameMind(meeting.mindId, "Pricing call");
+      await env.core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+      await until(env.core, meeting.id, (t) => t.cloud === "soniox");
+      await env.core.setMeetingMicrophone({ meetingId: meeting.id, paused: true });
+      env.pushSystem(2_500);
+      const first = await until(env.core, meeting.id, (t) => t.lines >= 1 && t.documentId !== null);
+      if (!first.documentId) throw new Error("Missing transcript documentId");
+      await transcriptRead(env.core, env.dataDir, meeting.id, first.documentId);
+      const { pairing } = await env.core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+      });
+      const path = "Meetings/Transcript · Pricing call.txt";
+
+      await env.core.typedInNote({ mindId: meeting.mindId, pairingId: pairing.id });
+      env.pushSystem(3_000);
+      await until(env.core, meeting.id, (t) => t.lines >= 2);
+      const during = await env.ask(meeting.mindId, pairing.id, "What did they just say?");
+      expect(during.capture?.files).toEqual([path]);
+      expect(during.capture?.contents[path]).toContain(
+        "Our updated price is sixty-two dollars per seat.",
+      );
+      expect(during.capture?.index).toContain("still recording");
+
+      await stopAndReadTranscript(env.core, env.dataDir, meeting.id);
+      const { conversationId } = during;
+      await env.core.typedInNote({ mindId: meeting.mindId, pairingId: pairing.id, conversationId });
+      const after = await env.ask(
+        meeting.mindId,
+        pairing.id,
+        "And after the call?",
+        conversationId,
+      );
+      expect(after.capture?.files).toEqual([path]);
+      expect(after.capture?.contents[path]).toContain(
+        "Our updated price is sixty-two dollars per seat.",
+      );
+      expect(after.capture?.index).not.toContain("still recording");
+    } finally {
+      await env.core.close();
+    }
+  });
+
   // protects=covers no words yet, no timer writes, pause/resume, recording ending between requests at the same path, and report_check quoting on formatted Transcript files (#4392); fails_when=no-words-yet is missing, lines write on a timer without a request, path changes after Stop, or still-recording text lingers after Stop
   it("handles no words yet, no timer writes, pause/resume, Stop at the same path, and report_check quotes", async () => {
     const lines = [
@@ -865,6 +920,217 @@ describe("live recording Meeting Transcript on the conversation-files path (#439
       expect(w2.capture?.files).toContain(wallTranscriptRel);
       expect(w2.capture?.index).not.toContain("still recording");
       expect(w2.capture?.index).toContain("Folder: Client Wall / Wall Sub");
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  // protects=a meeting stopped between the AI's read of its live Transcript and its Check: with the same words, the Check confirms the quote at once; with words added after the read, or a speaker named after Stop, it lays the stopped Transcript out again and names its file, and the next report confirms (#4392); fails_when=the Check tells the AI to read with read_passages, which a Note's conversation doesn't offer, or refuses a quote whose words the stopped Transcript still holds as read
+  it.each([
+    { name: "with the same words", moreAfterRead: false, named: false },
+    { name: "with words added after the read", moreAfterRead: true, named: false },
+    { name: "then its speaker named", moreAfterRead: false, named: true },
+  ])(
+    "confirms a quote of a meeting stopped between the read and the Check, $name",
+    async ({ moreAfterRead, named }) => {
+      const lines = [
+        "We start with the rollout schedule.",
+        "Our updated price is 62 dollars per seat.",
+        "And we can waive onboarding fees if signed this week.",
+      ];
+      const rel = "library/Meetings/Transcript · Pricing call.txt";
+      const priceLine = "[0:02 Them] Our updated price is 62 dollars per seat.";
+      let mindId = "";
+      let meetingId = "";
+      let env: Awaited<ReturnType<typeof setupMeetingHarness>> | null = null;
+      const seen: {
+        read: string;
+        readAgain: string;
+        reports: { marked: number; unconfirmed: number[]; next?: string; task?: string }[];
+      } = { read: "", readAgain: "", reports: [] };
+      env = await setupMeetingHarness({
+        conversationFiles: true,
+        lines,
+        async onRun(request, dir) {
+          seen.read = await readFile(join(dir, rel), "utf8");
+          if (!env) throw new Error("No harness");
+          if (moreAfterRead) {
+            await env.core.setMeetingMicrophone({ meetingId, paused: true });
+            env.pushSystem(2_500);
+            await until(env.core, meetingId, (t) => t.lines >= 3);
+          }
+          await stopAndReadTranscript(env.core, env.dataDir, meetingId);
+          if (named) {
+            const { documentId } = await until(env.core, meetingId, (t) => t.documentId !== null);
+            if (!documentId) throw new Error("No Transcript");
+            await env.core.setTranscriptSpeakers({
+              documentId,
+              speakers: { labels: { Them: "Morwenna" }, lines: {} },
+            });
+          }
+          const agent = await connectLegacyAgent(request.server);
+          try {
+            const drawn = (await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId },
+            })) as {
+              structuredContent?: { task: string; sentences: { n: number; text: string }[] };
+            };
+            const task = drawn.structuredContent;
+            const target = task?.sentences[0];
+            if (!task || !target) throw new Error(`No sentences: ${JSON.stringify(drawn)}`);
+            const report = async (taskId: string, quote = priceLine) => {
+              const raw = (await agent.callTool({
+                name: "report_check",
+                arguments: {
+                  mindId,
+                  task: taskId,
+                  results: [{ n: target.n, verdict: "supported", cites: [{ file: rel, quote }] }],
+                },
+              })) as {
+                isError?: boolean;
+                content?: { text?: string }[];
+                structuredContent?: {
+                  marked: number;
+                  unconfirmed: number[];
+                  next?: string;
+                  task?: string;
+                };
+              };
+              expect(raw.isError ?? false, raw.content?.[0]?.text).toBe(false);
+              const result = raw.structuredContent ?? { marked: 0, unconfirmed: [] };
+              seen.reports.push(result);
+              return result;
+            };
+            const first = await report(task.task);
+            if (first.marked === 0) {
+              seen.readAgain = await readFile(join(dir, rel), "utf8");
+              const line = seen.readAgain.split("\n").find((each) => each.includes("Our updated"));
+              await report(first.task ?? task.task, line);
+            }
+          } finally {
+            await agent.close();
+          }
+          return { kind: "finished", reply: "Done." };
+        },
+      });
+      try {
+        const meeting = await env.core.createMeeting({ folderId: null });
+        mindId = meeting.mindId;
+        meetingId = meeting.id;
+        await env.core.renameMind(meeting.mindId, "Pricing call");
+        await env.core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+        await until(env.core, meeting.id, (t) => t.cloud === "soniox");
+        await env.core.setMeetingMicrophone({ meetingId: meeting.id, paused: true });
+        env.pushSystem(4_500);
+        await until(env.core, meeting.id, (t) => t.lines >= 2);
+        const client = await connectToMind(env.core, meeting.mindId);
+        writeMind(client, [note("The updated price is 62 dollars per seat.")]);
+        await client.settled();
+        const { pairing } = await env.core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [ALL_SHARED_ID],
+        });
+        await env.ask(meeting.mindId, pairing.id, "Check the Note.");
+        expect(seen.read).toContain(priceLine);
+        expect(seen.read).not.toContain("waive onboarding");
+        if (moreAfterRead || named) {
+          const [moved, again] = seen.reports;
+          expect(moved?.marked).toBe(0);
+          expect(moved?.next ?? "").toContain(rel);
+          expect(moved?.next ?? "").not.toContain("cited: true");
+          expect(seen.readAgain).toContain(
+            named ? "[0:02 Morwenna] Our updated price" : "waive onboarding",
+          );
+          expect(again).toMatchObject({ marked: 1, unconfirmed: [] });
+        } else {
+          expect(seen.reports).toEqual([expect.objectContaining({ marked: 1, unconfirmed: [] })]);
+        }
+      } finally {
+        await env.core.close();
+      }
+    },
+  );
+});
+
+describe("a meeting's Note deleted while a request runs (#4392)", () => {
+  // protects=when the meeting's Note is deleted between the AI's read of its Transcript and the Check of another Note, and the Transcript was the only Document in reach, the Check says the Transcript was deleted rather than that there are no Documents yet (#4392); fails_when=the refusal says there are no Documents to check this note against yet
+  it("says the Transcript was deleted, not that there are no Documents yet", async () => {
+    const lines = [
+      "We start with the rollout schedule.",
+      "Our updated price is 62 dollars per seat.",
+    ];
+    const rel = "library/Meetings/Transcript · Pricing call.txt";
+    let checkedMindId = "";
+    let meetingMindId = "";
+    let env: Awaited<ReturnType<typeof setupMeetingHarness>> | null = null;
+    const seen = { read: "", refusal: "" };
+    env = await setupMeetingHarness({
+      conversationFiles: true,
+      lines,
+      async onRun(request, dir) {
+        seen.read = await readFile(join(dir, rel), "utf8");
+        if (!env) throw new Error("No harness");
+        const agent = await connectLegacyAgent(request.server);
+        try {
+          const drawn = (await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: checkedMindId },
+          })) as {
+            structuredContent?: { task: string; sentences: { n: number; text: string }[] };
+          };
+          const task = drawn.structuredContent;
+          const target = task?.sentences[0];
+          if (!task || !target) throw new Error(`No sentences: ${JSON.stringify(drawn)}`);
+          await env.core.deleteMind(meetingMindId);
+          const raw = (await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: checkedMindId,
+              task: task.task,
+              results: [
+                {
+                  n: target.n,
+                  verdict: "supported",
+                  cites: [
+                    { file: rel, quote: "[0:02 Them] Our updated price is 62 dollars per seat." },
+                  ],
+                },
+              ],
+            },
+          })) as { isError?: boolean; content?: { text?: string }[] };
+          if (raw.isError) seen.refusal = raw.content?.[0]?.text ?? "";
+        } finally {
+          await agent.close();
+        }
+        return { kind: "finished", reply: "Done." };
+      },
+    });
+    try {
+      const meeting = await env.core.createMeeting({ folderId: null });
+      meetingMindId = meeting.mindId;
+      await env.core.renameMind(meeting.mindId, "Pricing call");
+      await env.core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+      await until(env.core, meeting.id, (t) => t.cloud === "soniox");
+      await env.core.setMeetingMicrophone({ meetingId: meeting.id, paused: true });
+      env.pushSystem(4_500);
+      await until(env.core, meeting.id, (t) => t.lines >= 2);
+      await stopAndReadTranscript(env.core, env.dataDir, meeting.id);
+      const checked = await env.core.createMind({ title: "Price" });
+      checkedMindId = checked.id;
+      const client = await connectToMind(env.core, checked.id);
+      writeMind(client, [note("The updated price is 62 dollars per seat.")]);
+      await client.settled();
+      const { pairing } = await env.core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+      });
+      await env.ask(checked.id, pairing.id, "Check the Note.");
+      expect(seen.read).toContain("Our updated price is 62 dollars per seat.");
+      expect(seen.refusal).toContain("Deleted while you worked: “Transcript · Pricing call”.");
+      expect(seen.refusal).not.toContain("no Documents to check this note against yet");
     } finally {
       await env.core.close();
     }

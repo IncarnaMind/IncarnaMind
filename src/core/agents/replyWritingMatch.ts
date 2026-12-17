@@ -49,17 +49,19 @@ export function buildPrevNonWsEnd(text: string): Int32Array {
 }
 
 /**
- * Computes `lcp[i]` = longest common prefix of `pattern` and `text.slice(from + i)` in strict
- * O(`pattern.length + (text.length - from)`) character comparisons using the Z-algorithm.
+ * Computes `lcp[i]` = longest common prefix of `pattern` and `text.slice(from + i, limit)` in
+ * strict O(`pattern.length + (limit - from)`) character comparisons using the Z-algorithm.
  */
 export function zMatch(
   pattern: string,
   text: string,
   from: number,
   stats?: StripWorkStats,
+  limit = text.length,
 ): Int32Array {
   const pLen = pattern.length;
-  const tLen = Math.max(0, text.length - from);
+  const end = Math.min(text.length, limit);
+  const tLen = Math.max(0, end - from);
   const lcp = new Int32Array(tLen);
   if (pLen === 0 || tLen === 0) return lcp;
 
@@ -97,6 +99,53 @@ export function zMatch(
     }
   }
   return lcp;
+}
+
+/** Checks `text.startsWith(needle, at)` while accounting comparisons into `stats` when given. */
+export function startsWithCounted(
+  text: string,
+  needle: string,
+  at: number,
+  stats?: StripWorkStats,
+): boolean {
+  const nLen = needle.length;
+  if (at < 0 || at + nLen > text.length) return false;
+  if (!stats) return text.startsWith(needle, at);
+  for (let i = 0; i < nLen; i += 1) {
+    stats.comparisons += 1;
+    if (text.charCodeAt(at + i) !== needle.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+/** Finds the first index >= `from` where `needle` appears in `text`, scanning in expanding windows. */
+export function findSubstringFrom(
+  needle: string,
+  text: string,
+  from: number,
+  nextNonWs: Int32Array,
+  stats?: StripWorkStats,
+): number {
+  const nLen = needle.length;
+  const rLen = text.length;
+  if (nLen === 0 || from + nLen > rLen) return -1;
+  const anchor = nextNonWs[from] ?? rLen;
+  if (anchor + nLen <= rLen && startsWithCounted(text, needle, anchor, stats)) return anchor;
+  if (!stats) return text.indexOf(needle, from);
+  let scanFrom = from;
+  let windowLen = Math.max(nLen * 4, 256);
+  while (scanFrom + nLen <= rLen) {
+    const scanEnd = Math.min(rLen, scanFrom + windowLen);
+    const lcp = zMatch(needle, text, scanFrom, stats, scanEnd);
+    const maxI = scanEnd - scanFrom - nLen;
+    for (let i = 0; i <= maxI; i += 1) {
+      if (lcp[i] === nLen) return scanFrom + i;
+    }
+    if (scanEnd >= rLen) return -1;
+    scanFrom = Math.max(scanFrom + 1, scanEnd - nLen + 1);
+    windowLen *= 2;
+  }
+  return -1;
 }
 
 export function buildNextProseIndex(

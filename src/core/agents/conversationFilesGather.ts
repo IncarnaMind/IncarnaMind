@@ -1,7 +1,6 @@
 import { isListedMind } from "../../shared/listedMinds";
 import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
-import type { Logger } from "../adapters";
 import type {
   DocumentFileStatus,
   DocumentKind,
@@ -11,16 +10,13 @@ import type {
   TranscriptSpeakers,
 } from "../api";
 import type { Database } from "../storage";
-import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
 import type { ConversationScopeNotice } from "./conversationFilesFormat";
 import { collectSyncDocuments } from "./conversationFilesLayout";
 import type { LiveMeetingTranscript, MeetingTranscriptMeta } from "./conversationFilesMeeting";
-import type { ConversationBindingsMap } from "./conversationFilesPaths";
 import {
   type ConversationFileDocMeta,
   type ConversationFileFolderMeta,
   type ConversationFileNoteMeta,
-  type ConversationFilePlan,
   type ConversationFileUnreadyMeta,
   formatDocumentUnitsText,
   type PendingLiveOwnTranscript,
@@ -37,17 +33,6 @@ export interface ConversationReachSnapshot {
   readonly ownNoteReachable?: boolean;
 }
 
-export interface SavedConversationPlan {
-  readonly plan: ConversationFilePlan;
-  readonly libraryDir: string;
-  readonly roots: readonly string[];
-  readonly pairingId: string;
-  readonly mindId: string;
-  readonly scope: SearchScope | undefined;
-  readonly usedAt: number | undefined;
-  readonly bindings: ConversationBindingsMap;
-}
-
 export interface ConversationFileSourceDoc {
   readonly id: string;
   readonly name: string;
@@ -62,8 +47,7 @@ export interface ConversationFileSourceDoc {
   readonly notRead?: string | null;
 }
 
-export interface ConversationFilesSyncDeps {
-  readonly store: ConversationFilesAdapter;
+export interface ConversationFilesGatherDeps {
   reach(
     pairingId: string,
     mindId: string,
@@ -75,18 +59,12 @@ export interface ConversationFilesSyncDeps {
   documents(): readonly ConversationFileSourceDoc[];
   liveTranscripts?(): readonly LiveMeetingTranscript[];
   minds(): readonly Mind[];
-  readUnits(documentId: string): readonly UnitText[];
-  speakersOf?(documentId: string): TranscriptSpeakers | null;
-  readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
   readNoteText(mindId: string, inScopeDocumentIds: ReadonlySet<string>): string;
-  nowMs?(): number;
-  afterLayout?(conversationId: string): Promise<void>;
-  /** Aborted once the files start closing: a layout under way stops at its next step (#1741). */
-  closing?: AbortSignal;
-  /** Conversations with a request running now. */
-  activeConversationIds?(): ReadonlySet<string>;
-  log?: Logger;
 }
+
+export const readTagName = (db: Database, id: string): string | null =>
+  db.get<{ name: string }>("SELECT name FROM tags WHERE id = ? AND deleted_at IS NULL", [id])
+    ?.name ?? null;
 
 export function readFolderByDocument(db: Database): ReadonlyMap<string, string> {
   const rows = db.all<{ document_id: string; group_id: string }>(
@@ -173,41 +151,38 @@ export function readConversationSourceDocs(
   });
 }
 
-/**
- * The Documents and other Notes a conversation's program may read, as file metadata, with each
- * Note's text read once; null once `abandoned` says the layout was given up (#4392).
- */
-export async function gatherConversationFiles(input: {
+/** Everything a conversation's layout is planned from, read from the Library as it is now. */
+export interface ConversationFilesInputs {
   readonly reach: ConversationReachSnapshot;
-  readonly documents: readonly ConversationFileSourceDoc[];
-  readonly folderByDocument: ReadonlyMap<string, string> | undefined;
-  readonly liveTranscripts?: readonly LiveMeetingTranscript[];
-  readonly minds: readonly Mind[];
-  readonly ownMindId: string;
-  readNoteText(mindId: string, inScopeDocumentIds: ReadonlySet<string>): string;
-  maybeYield(): Promise<void>;
-  abandoned(): boolean;
-}): Promise<{
+  readonly folders: readonly ConversationFileFolderMeta[];
   readonly documents: ConversationFileDocMeta[];
   readonly unreadyDocuments: ConversationFileUnreadyMeta[];
   readonly notes: ConversationFileNoteMeta[];
-  readonly noteTexts: Map<string, string>;
-  readonly liveTexts: Map<string, string>;
+  readonly noteTexts: ReadonlyMap<string, string>;
+  /** A recording Meeting's confirmed lines, by its Transcript, as they stand now (#4392). */
+  readonly liveTexts: ReadonlyMap<string, string>;
   readonly pendingOwnTranscript: PendingLiveOwnTranscript | null;
-} | null> {
+}
+
+/** The recording Meetings' Transcripts as their files hold them now, and this Note's own when it has none yet. */
+function liveOf(
+  liveTranscripts: readonly LiveMeetingTranscript[],
+  reach: ConversationReachSnapshot,
+  mindId: string,
+) {
   const liveByDocId = new Map<string, LiveMeetingTranscript>();
   const liveTexts = new Map<string, string>();
   let pendingOwnTranscript: PendingLiveOwnTranscript | null = null;
-  for (const live of input.liveTranscripts ?? []) {
+  for (const live of liveTranscripts) {
     if (live.documentId !== null) {
       liveByDocId.set(live.documentId, live);
       if (live.text !== "") liveTexts.set(live.documentId, live.text);
     } else if (
-      live.mindId === input.ownMindId &&
+      live.mindId === mindId &&
       live.live !== null &&
-      !input.reach.nothingShared &&
-      input.reach.ownNoteReachable === true &&
-      !input.reach.ownTranscriptId
+      !reach.nothingShared &&
+      reach.ownNoteReachable === true &&
+      !reach.ownTranscriptId
     ) {
       pendingOwnTranscript = {
         name: live.name,
@@ -218,34 +193,59 @@ export async function gatherConversationFiles(input: {
       };
     }
   }
+  return { liveByDocId, liveTexts, pendingOwnTranscript };
+}
+
+/** Reads a layout's inputs in slices; null once `abandoned` says the layout is no longer wanted. */
+export async function gatherConversationFiles(
+  deps: ConversationFilesGatherDeps,
+  pairingId: string,
+  mindId: string,
+  scope: SearchScope | undefined,
+  allDocuments: boolean | undefined,
+  maybeYield: () => Promise<void>,
+  abandoned: () => boolean,
+): Promise<ConversationFilesInputs | null> {
+  const reach = deps.reach(pairingId, mindId, scope, allDocuments);
+  await maybeYield();
+  if (abandoned()) return null;
+  const folders = deps.folders();
+  const folderMap = deps.folderByDocument?.();
+  await maybeYield();
+  if (abandoned()) return null;
+  const allDocs = deps.documents();
+  const { liveByDocId, liveTexts, pendingOwnTranscript } = liveOf(
+    deps.liveTranscripts?.() ?? [],
+    reach,
+    mindId,
+  );
+  await maybeYield();
+  if (abandoned()) return null;
+
   const collected = await collectSyncDocuments({
-    allDocs: input.documents,
-    documentIds: input.reach.documentIds,
-    folderMap: input.folderByDocument,
+    allDocs,
+    documentIds: reach.documentIds,
+    folderMap,
     liveByDocId,
-    maybeYield: input.maybeYield,
-    abandoned: input.abandoned,
+    maybeYield,
+    abandoned,
   });
   if (!collected) return null;
   const { documents, unreadyDocuments } = collected;
 
   const notes: ConversationFileNoteMeta[] = [];
   const noteTexts = new Map<string, string>();
-  for (let i = 0; i < input.minds.length; i += 1) {
+  const allMinds = deps.minds();
+  for (let i = 0; i < allMinds.length; i += 1) {
     if (i > 0 && i % 10 === 0) {
-      await input.maybeYield();
-      if (input.abandoned()) return null;
+      await maybeYield();
+      if (abandoned()) return null;
     }
-    const mind = input.minds[i];
-    if (
-      !mind ||
-      mind.id === input.ownMindId ||
-      !isListedMind(mind) ||
-      !input.reach.mindIds.has(mind.id)
-    ) {
+    const mind = allMinds[i];
+    if (!mind || mind.id === mindId || !isListedMind(mind) || !reach.mindIds.has(mind.id)) {
       continue;
     }
-    const text = input.readNoteText(mind.id, input.reach.documentIds);
+    const text = deps.readNoteText(mind.id, reach.documentIds);
     noteTexts.set(mind.id, text);
     notes.push({
       id: mind.id,
@@ -255,7 +255,42 @@ export async function gatherConversationFiles(input: {
       size: 0,
     });
   }
-  return { documents, unreadyDocuments, notes, noteTexts, liveTexts, pendingOwnTranscript };
+  return {
+    reach,
+    folders,
+    documents,
+    unreadyDocuments,
+    notes,
+    noteTexts,
+    liveTexts,
+    pendingOwnTranscript,
+  };
+}
+
+/**
+ * The inputs as one string: equal strings plan the same files with the same contents, so a layout
+ * made while the User typed still holds at Send when this hasn't changed (#4392). A recording
+ * Meeting's lines confirmed since count as a change.
+ */
+export function conversationFilesInputsKey(
+  inputs: ConversationFilesInputs,
+  libraryDir: string,
+): string {
+  const { reach } = inputs;
+  return JSON.stringify([
+    libraryDir,
+    reach.nothingShared,
+    reach.notSharedCount,
+    reach.scopeNotice ?? null,
+    reach.ownTranscriptId ?? null,
+    reach.ownNoteReachable ?? null,
+    inputs.folders,
+    inputs.documents,
+    inputs.unreadyDocuments,
+    inputs.notes,
+    [...inputs.liveTexts].map(([id, text]) => [id, targetHash(text)]),
+    inputs.pendingOwnTranscript,
+  ]);
 }
 
 /** A Document's text as its copy holds it: its units, else its Passages page by page, under a `[Not read: …]` line when part of it wasn't read. */
