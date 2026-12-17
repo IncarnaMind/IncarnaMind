@@ -227,8 +227,8 @@ describe("an agent's changes to a Note it wrote (#3371)", () => {
     }
   });
 
-  // protects=the User's own words in the agent's Note stay theirs and are never overwritten unseen; fails_when=read_mind doesn't say whose they are, a change built before them lands, or the refusal blames the agent
-  it("marks what the User typed as theirs, and refuses a change built before it, naming the User", async () => {
+  // protects=the User's own words in the agent's Note stay theirs and are never overwritten unseen; fails_when=read_mind doesn't say whose they are, a change to their paragraph built before them lands, or the refusal blames the agent
+  it("marks what the User typed as theirs, and refuses a change to it built before it, naming the User", async () => {
     const { core, agent } = await paired();
     const mindId = await write(agent);
     const before = await readNamed(agent, mindId);
@@ -250,7 +250,7 @@ describe("an agent's changes to a Note it wrote (#3371)", () => {
     );
     expect(
       refusal(
-        await change(agent, mindId, before.version, [{ paragraph: "¶2", text: "Ranges vary." }]),
+        await change(agent, mindId, before.version, [{ paragraph: "¶1", text: "Tides vary." }]),
       ),
     ).toBe(
       "The User changed this note after you read it. Read it again with named, then make your changes again.",

@@ -32,7 +32,7 @@ import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { measureStringWork } from "../helpers/measureStringWork";
 import { connectToMind } from "../helpers/mindClient";
-import { note, readMind, writeMind } from "../helpers/minds";
+import { editMind, note, readMind, writeMind } from "../helpers/minds";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
@@ -782,10 +782,9 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       (await readNoteText(quietAfterToolEnv.core, quietMind.id)).blocks.map((b) => b.text),
     ).toEqual(["Draft text that must not become the reply."]);
 
-    // 5. User edit between Writing 1 and Writing 2 still refuses stale version on Writing 2.
+    // 5. A paragraph the User adds between Writing 1 and Writing 2 stays, and Writing 2 lands after it.
     const editBetween = gate();
     const resumeSecond = gate();
-    let secondRefusal = "";
     const conflictEnv = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       const read = structured<{ version: string }>(
@@ -802,13 +801,14 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
       editBetween.reached();
       await resumeSecond.shut;
-      secondRefusal = refusal(
+      structured(
         await agent.callTool({
           name: "start_writing",
           arguments: { mindId, paragraph: "¶end+", version: read.version },
         }),
       );
-      return { kind: "finished", reply: "Stopped because the note changed." };
+      request.progress?.({ kind: "said", text: "Second writing lands after the User's words." });
+      return { kind: "finished", reply: "Second writing lands after the User's words." };
     });
     const conflictMind = await conflictEnv.core.createMind({
       title: "User Edit Between",
@@ -823,12 +823,19 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     });
     await editBetween.at;
     await conflictClient.settled();
-    await writeMind(conflictClient, [note("Base paragraph."), note("User typed this meanwhile.")]);
+    editMind(conflictClient, (blocks) => [...blocks, note("User typed this meanwhile.")]);
     await conflictClient.settled();
     conflictClient.doc.destroy();
     resumeSecond.open();
-    await conflictEnv.waitEnd(conflictStart);
-    expect(secondRefusal).not.toBe("");
+    expect((await conflictEnv.waitEnd(conflictStart)).state).toBe("landed");
+    expect(
+      (await readNoteText(conflictEnv.core, conflictMind.id)).blocks.map((b) => b.text),
+    ).toEqual([
+      "Base paragraph.",
+      "First writing lands before user edits.",
+      "User typed this meanwhile.",
+      "Second writing lands after the User's words.",
+    ]);
 
     // 6. A new own tool call after start_writing also ends and lands the writing, and later text is ordinary reply.
     const ownToolEnv = await setupEnv(async (agent, request) => {

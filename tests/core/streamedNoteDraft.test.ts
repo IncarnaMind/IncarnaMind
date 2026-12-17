@@ -2357,7 +2357,7 @@ rl.on("line", (line) => {
       }
 
       // 3. Old version arriving BEFORE text (with version omitted on later chunks, matching StreamedWriteParser)
-      //    and old (user-invalidated) version arriving AFTER held text: never shown for any anchor form.
+      //    and an old version whose named paragraphs the User replaced, arriving AFTER held text: never shown.
       const vBeforeEdit = await readVer();
       beforeStaleReady();
       await waitForStaleEditDone;
@@ -2385,11 +2385,11 @@ rl.on("line", (line) => {
           version: vBeforeEdit,
           versionFirst: true,
           draftSteps: [
-            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old first chain 1." }] },
+            { changes: [{ index: 0, paragraph: "¶1+", textDelta: "Old first chain 1." }] },
             { changes: [{ index: 1, paragraph: "¶+", textDelta: "Old first chain 2." }] },
           ],
           toolChanges: [
-            { paragraph: "¶end+", text: "Old first chain 1." },
+            { paragraph: "¶1+", text: "Old first chain 1." },
             { paragraph: "¶+", text: "Old first chain 2." },
           ],
         },
@@ -2397,33 +2397,33 @@ rl.on("line", (line) => {
           callId: "old-late-end",
           version: vBeforeEdit,
           versionFirst: false,
-          draftSteps: [{ changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old late end." }] }],
-          toolChanges: [{ paragraph: "¶end+", text: "Old late end." }],
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶2+", textDelta: "Old late end." }] }],
+          toolChanges: [{ paragraph: "¶2+", text: "Old late end." }],
         },
         {
           callId: "old-late-zero",
           version: vBeforeEdit,
           versionFirst: false,
-          draftSteps: [{ changes: [{ index: 0, paragraph: "¶0+", textDelta: "Old late zero." }] }],
-          toolChanges: [{ paragraph: "¶0+", text: "Old late zero." }],
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶1", textDelta: "Old late zero." }] }],
+          toolChanges: [{ paragraph: "¶1", text: "Old late zero." }],
         },
         {
           callId: "old-late-bare",
           version: vBeforeEdit,
           versionFirst: false,
-          draftSteps: [{ changes: [{ index: 0, paragraph: "¶+", textDelta: "Old late bare." }] }],
-          toolChanges: [{ paragraph: "¶+", text: "Old late bare." }],
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶2", textDelta: "Old late bare." }] }],
+          toolChanges: [{ paragraph: "¶2", text: "Old late bare." }],
         },
         {
           callId: "old-late-chained",
           version: vBeforeEdit,
           versionFirst: false,
           draftSteps: [
-            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old late chain 1." }] },
+            { changes: [{ index: 0, paragraph: "¶1+", textDelta: "Old late chain 1." }] },
             { changes: [{ index: 1, paragraph: "¶+", textDelta: "Old late chain 2." }] },
           ],
           toolChanges: [
-            { paragraph: "¶end+", text: "Old late chain 1." },
+            { paragraph: "¶1+", text: "Old late chain 1." },
             { paragraph: "¶+", text: "Old late chain 2." },
           ],
         },

@@ -225,13 +225,16 @@ export function resolveVersionedChanges(
       unknownSet.add(change.n);
     }
     if (unknownSet.size > 0) {
-      const unknowns = [...unknownSet].sort((a, b) => a - b);
+      // Beside the User's edits the range to read is named as the Note is now.
+      const today = [...unknownSet].map((n) => (beside ? now.get(then.blocks.get(n) ?? "") : n));
+      if (today.some((n) => n === undefined)) throw changedHere();
+      const unknowns = today.filter((n) => n !== undefined).sort((a, b) => a - b);
       const firstU = unknowns[0] ?? 0;
       const lastU = unknowns.at(-1) ?? firstU;
       const from = `¶${firstU}`;
       const to = `¶${lastU}`;
       const movedFrom = then.movedFrom;
-      if (movedFrom !== null && unknowns.every((n) => n >= movedFrom)) {
+      if (!beside && movedFrom !== null && unknowns.every((n) => n >= movedFrom)) {
         const { after, startFrom } = movedAnchorFor(firstU, movedFrom, then.known, then.blocks);
         throw new AgentRefusedError(
           "changed",
