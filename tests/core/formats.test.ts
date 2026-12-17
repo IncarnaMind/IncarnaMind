@@ -840,15 +840,23 @@ describe("Files that can't be read fail cleanly, with a reason", () => {
     expect((await extractUnits("pptx", few)).map((unit) => unit.page)).toEqual([1]);
   });
 
-  test("an entry that inflates past its limit is refused, so a zip bomb fails", async () => {
-    const bomb = buildZip([
-      { name: "xl/workbook.xml", data: `<workbook>${" ".repeat(70 * 1024 * 1024)}</workbook>` },
-    ]);
+  test("a part that inflates past its limit is too large to open, not damaged, so a zip bomb fails", async () => {
+    const padding = " ".repeat(70 * 1024 * 1024);
+    const bombs = [
+      ["xlsx", "xl/workbook.xml"],
+      ["docx", "word/document.xml"],
+      ["pptx", "ppt/presentation.xml"],
+    ] as const;
 
-    const failure = await extractUnits("xlsx", bomb).catch((error: unknown) => error);
-
-    expect(failure).toBeInstanceOf(ExtractionError);
-    expect((failure as Error).message).toMatch(/too large/);
+    for (const [kind, part] of bombs) {
+      const bomb = buildZip([{ name: part, data: `<root>${padding}</root>` }]);
+      const failure = await extractUnits(kind, bomb).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(ExtractionError);
+      expect(failure).toMatchObject({
+        reason: "too-large",
+        message: `Too large to open (limit 64 MB): ${part}`,
+      });
+    }
   });
 });
 

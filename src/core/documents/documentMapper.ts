@@ -15,8 +15,15 @@ import type { Database } from "../storage";
 import { tagsOfDocument } from "../tags";
 import { isPlaceholderDate } from "./creationDate";
 import { fileCreatedAt, parseFileProperties } from "./fileProperties";
+import { tooLargeLimit } from "./formats/errors";
 import { type DocumentSideTables, loadDocumentSides } from "./sideTables";
 import { webPageInfo } from "./web/store";
+
+/** The limit a "too-large" failure names, if its message names one. */
+function tooLargeLimitOf(message: string | null): Pick<DocumentFailure, "limit"> {
+  const limit = message === null ? null : tooLargeLimit(message);
+  return limit === null ? {} : { limit };
+}
 
 export interface DocumentMapperRow {
   id: string;
@@ -143,12 +150,14 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
             message: row.failure_message ?? "",
             ...(row.failure_reason === "pages-unread"
               ? { pages: deps.unreadPages(row) }
-              : row.failure_reason === "forms-unread"
-                ? (() => {
-                    const pages = deps.unreadPages(row);
-                    return pages.length > 0 ? { pages } : {};
-                  })()
-                : {}),
+              : row.failure_reason === "too-large"
+                ? tooLargeLimitOf(row.failure_message)
+                : row.failure_reason === "forms-unread"
+                  ? (() => {
+                      const pages = deps.unreadPages(row);
+                      return pages.length > 0 ? { pages } : {};
+                    })()
+                  : {}),
           }
         : null,
       unreadParts,

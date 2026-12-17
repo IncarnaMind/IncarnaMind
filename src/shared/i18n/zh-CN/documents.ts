@@ -24,6 +24,7 @@ export const messages = {
   "documents.failure.pictureUnreadable": "无法读取这张图片",
   "documents.failure.processingError": "处理时出错",
   "documents.failure.tooLarge": "文件太大，无法打开",
+  "documents.failure.tooLargeLimit": "文件太大，无法打开（上限 {limit}）",
   "documents.failure.unreadable": "无法读取此文件",
   "documents.file.missing": "找不到文件：引用保留原文，搜索不再包含它。",
   "documents.file.missingReason": "文件已不在原文件夹中。",

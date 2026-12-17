@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Document, DocumentFailure } from "../../src/core/api";
-import { canOpenFix, documentFix } from "../../src/renderer/src/documentFix";
+import { canOpenFix, documentFix, fixReason } from "../../src/renderer/src/documentFix";
+import { documentStatusText } from "../../src/renderer/src/documentStatus";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 const en = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
@@ -95,6 +96,36 @@ describe("A Document's fix (#763)", () => {
       open: false,
       retry: "retry",
     });
+  });
+
+  test("a file over a reading limit names the limit and says to split it, in both languages", () => {
+    const over = (limit: number, kind: Document["kind"]) =>
+      doc({ kind, status: "failed", failure: { reason: "too-large", message: "", limit } });
+    const words = (item: Document, t: typeof en) => {
+      const fix = documentFix(item);
+      if (!fix) throw new Error("No fix.");
+      return fixReason(fix, t);
+    };
+
+    expect(documentFix(over(150, "text"))).toEqual({
+      reason: "library.fix.tooLargeLimit",
+      limit: 150,
+      open: true,
+      retry: null,
+    });
+    expect(words(over(150, "text"), en)).toBe(
+      "This file is too large to open (limit 150 MB): split it into smaller files",
+    );
+    expect(words(over(150, "markdown"), zh)).toBe(
+      "这个文件太大，无法打开（上限 150 MB）：请把它拆分成几个较小的文件",
+    );
+    expect(words(over(1024, "pptx"), en)).toContain("(limit 1 GB)");
+    expect(documentStatusText(over(64, "html"), en, "en", null)).toBe(
+      "Failed: the file is too large to open (limit 64 MB)",
+    );
+    expect(documentStatusText(over(64, "html"), zh, "zh-CN", null)).toBe(
+      "失败：文件太大，无法打开（上限 64 MB）",
+    );
   });
 
   test("a file that is not where it was keeps its reason and loses the ways on", () => {

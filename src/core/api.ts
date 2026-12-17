@@ -4874,8 +4874,9 @@ export type DocumentFailureReason =
   | "misnamed"
   | "password-protected"
   /**
-   * A Word, PowerPoint or Excel file too large to open: over 500 MB, or with
-   * parts that inflate past 1 GB together. The message names the limit.
+   * A file too large to read: a text, Markdown or subtitle file over 150 MB, an HTML file over
+   * 64 MB, a Word, PowerPoint or Excel file over 500 MB, with a part that inflates past 64 MB,
+   * or with parts that inflate past 1 GB together. `DocumentFailure.limit` names the limit.
    */
   | "too-large"
   /**
@@ -4911,6 +4912,8 @@ export interface DocumentFailure {
   pages?: number[];
   /** "misnamed": what the file really is. */
   contentKind?: ContentKind;
+  /** "too-large": the limit it is over, in megabytes (1,024 to a gigabyte). */
+  limit?: number;
 }
 
 /**
