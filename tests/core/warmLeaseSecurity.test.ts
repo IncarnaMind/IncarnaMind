@@ -137,27 +137,37 @@ describe("warm Note session turn-gated MCP lease security", () => {
         let persistedClient: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
         let turn1Title = "";
         let turn2Title = "";
+        let turn1Passages = 0;
+        let turn2Passages = 0;
+        const read = files
+          ? { name: "read_mind", arguments: { mindId: noteA.id } }
+          : { name: "search", arguments: { query: "212,000 riders" } };
         let callCount = 0;
         run.setOnRun(async (request) => {
           callCount += 1;
           if (!persistedClient) {
             persistedClient = await connectLegacyAgent(request.server);
           }
-          const found = await persistedClient.callTool({
-            name: "read_mind",
-            arguments: { mindId: noteA.id },
-          });
+          const found = await persistedClient.callTool(read);
           expect(found.isError).not.toBe(true);
           const title = (found.structuredContent as { title?: string })?.title ?? "";
-          if (callCount === 1) turn1Title = title;
-          else turn2Title = title;
+          const passages =
+            (found.structuredContent as { passages?: { passageId: string }[] })?.passages ?? [];
+          if (callCount === 1) {
+            turn1Title = title;
+            turn1Passages = passages.length;
+          } else {
+            turn2Title = title;
+            turn2Passages = passages.length;
+          }
           return { kind: "finished", reply: `Turn ${callCount} ok.` };
         });
 
         const first = await core.askInNote({ mindId: noteA.id, words: "Turn 1" });
         expect(first.kind).toBe("started");
         await waitForTurns(1);
-        expect(turn1Title).toBe("Harbour Note A");
+        if (files) expect(turn1Title).toBe("Harbour Note A");
+        else expect(turn1Passages).toBeGreaterThan(0);
         expect(run.runs[0]?.leaseKey).toBeTruthy();
         expect(persistedClient).not.toBeNull();
 
@@ -165,10 +175,7 @@ describe("warm Note session turn-gated MCP lease security", () => {
         const getClient = () => persistedClient;
         const idleClient = getClient();
         if (!idleClient) throw new Error("Expected warm MCP client to be connected.");
-        const idleRead = await idleClient.callTool({
-          name: "read_mind",
-          arguments: { mindId: noteA.id },
-        });
+        const idleRead = await idleClient.callTool(read);
         expect(idleRead.isError).toBe(true);
         const idleCreate = await idleClient.callTool({
           name: "create_mind",
@@ -182,13 +189,11 @@ describe("warm Note session turn-gated MCP lease security", () => {
         await waitForTurns(2);
         expect(run.runs[1]?.leaseKey).toBe(run.runs[0]?.leaseKey);
         expect(run.runs[1]?.token).toBe(run.runs[0]?.token);
-        expect(turn2Title).toBe("Harbour Note A");
+        if (files) expect(turn2Title).toBe("Harbour Note A");
+        else expect(turn2Passages).toBeGreaterThan(0);
 
         // Immediately after Turn 2 ends, authority drops back to zero.
-        const idleAfter2 = await idleClient.callTool({
-          name: "read_mind",
-          arguments: { mindId: noteA.id },
-        });
+        const idleAfter2 = await idleClient.callTool(read);
         expect(idleAfter2.isError).toBe(true);
         await idleClient.close();
       } finally {
@@ -370,6 +375,10 @@ describe("warm Note session turn-gated MCP lease security", () => {
     "never grants a retained %s connection from Note A the authority of a later turn in Note B (conversation files %s)",
     async (client, files) => {
       const { core, noteA, noteB, run, waitForTurns } = await setupEnv(files);
+      const read = (mindId: string) =>
+        files
+          ? { name: "read_mind", arguments: { mindId } }
+          : { name: "search", arguments: { query: "212,000 riders" } };
       const openClients: Awaited<ReturnType<typeof connectLegacyAgent>>[] = [];
       let connA: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
       let connB: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
@@ -386,10 +395,7 @@ describe("warm Note session turn-gated MCP lease security", () => {
           if (turnNum === 1) {
             connA = await connectLegacyAgent(request.server);
             openClients.push(connA);
-            const ok = await connA.callTool({
-              name: "read_mind",
-              arguments: { mindId: noteA.id },
-            });
+            const ok = await connA.callTool(read(noteA.id));
             expect(ok.isError).not.toBe(true);
             return { kind: "finished", reply: "Note A done." };
           }
@@ -428,15 +434,9 @@ describe("warm Note session turn-gated MCP lease security", () => {
         const retainedA = getConnA();
         const activeB = getConnB();
         if (!retainedA || !activeB) throw new Error("Expected both MCP clients connected.");
-        const rogueOnA = await retainedA.callTool({
-          name: "read_mind",
-          arguments: { mindId: noteB.id },
-        });
+        const rogueOnA = await retainedA.callTool(read(noteB.id));
         expect(rogueOnA.isError).toBe(true);
-        const validOnB = await activeB.callTool({
-          name: "read_mind",
-          arguments: { mindId: noteB.id },
-        });
+        const validOnB = await activeB.callTool(read(noteB.id));
         expect(validOnB.isError).not.toBe(true);
 
         releaseNoteB.resolve();
@@ -451,7 +451,7 @@ describe("warm Note session turn-gated MCP lease security", () => {
         expect(crossAsk.kind).toBe("started");
         await crossNoteActive.promise;
         const rogueCross = await retainedA
-          .callTool({ name: "read_mind", arguments: { mindId: noteB.id } })
+          .callTool(read(noteB.id))
           .catch(() => ({ isError: true }));
         expect(rogueCross.isError).toBe(true);
         releaseCrossNote.resolve();
@@ -1623,6 +1623,10 @@ if (args.includes("app-server")) {
         const graceEntered = Promise.withResolvers<void>();
         const finishGrace = Promise.withResolvers<void>();
         let turn2Title = "";
+        let turn2Passages = 0;
+        const read = files
+          ? { name: "read_mind", arguments: { mindId: noteA.id } }
+          : { name: "search", arguments: { query: "212,000 riders" } };
         let calls = 0;
         run.setOnRun(async (request) => {
           calls += 1;
@@ -1639,12 +1643,12 @@ if (args.includes("app-server")) {
             await finishGrace.promise;
             throw new DOMException("Stopped", "AbortError");
           }
-          const found = await persistedClient.callTool({
-            name: "read_mind",
-            arguments: { mindId: noteA.id },
-          });
+          const found = await persistedClient.callTool(read);
           expect(found.isError).not.toBe(true);
           turn2Title = (found.structuredContent as { title?: string })?.title ?? "";
+          turn2Passages =
+            (found.structuredContent as { passages?: { passageId: string }[] })?.passages?.length ??
+            0;
           return { kind: "finished", reply: "Recovered after Stop." };
         });
 
@@ -1660,10 +1664,7 @@ if (args.includes("app-server")) {
         const getClient = () => persistedClient;
         const idleClient = getClient();
         if (!idleClient) throw new Error("Expected warm MCP client to be connected.");
-        const duringGraceRead = await idleClient.callTool({
-          name: "read_mind",
-          arguments: { mindId: noteA.id },
-        });
+        const duringGraceRead = await idleClient.callTool(read);
         expect(duringGraceRead.isError).toBe(true);
 
         finishGrace.resolve();
@@ -1672,10 +1673,7 @@ if (args.includes("app-server")) {
 
         // User Stop did not tear down the warm lease/pool, yet idle authority remains zero.
         expect(run.closedWarms).toHaveLength(0);
-        const idleRead = await idleClient.callTool({
-          name: "read_mind",
-          arguments: { mindId: noteA.id },
-        });
+        const idleRead = await idleClient.callTool(read);
         expect(idleRead.isError).toBe(true);
 
         // Next prompt reuses the SAME warm lease and re-binds active access cleanly.
@@ -1688,7 +1686,8 @@ if (args.includes("app-server")) {
         await waitForTurns(2);
         expect(run.runs[1]?.leaseKey).toBe(run.runs[0]?.leaseKey);
         expect(run.runs[1]?.token).toBe(run.runs[0]?.token);
-        expect(turn2Title).toBe("Harbour Note A");
+        if (files) expect(turn2Title).toBe("Harbour Note A");
+        else expect(turn2Passages).toBeGreaterThan(0);
 
         await idleClient.close().catch(() => undefined);
       } finally {

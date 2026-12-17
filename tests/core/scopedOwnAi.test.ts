@@ -1029,88 +1029,109 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
     }
   });
 
-  it("keeps a meeting Note's own Transcript findable by default search when the Note's Search scope is narrowed elsewhere", async () => {
-    const searchHits: { transcript: string[]; harbor: string[] } = {
-      transcript: [],
-      harbor: [],
-    };
-    const run = scriptedRunner(async (agent) => {
-      const tRes = structured<{ passages: { documentId: string }[] }>(
-        await agent.callTool({
-          name: "search",
-          arguments: { query: "quartzite dredging schedule" },
-        }),
-      );
-      searchHits.transcript = [...new Set(tRes.passages.map((p) => p.documentId))];
-      const hRes = structured<{ passages: { documentId: string }[] }>(
-        await agent.callTool({ name: "search", arguments: { query: "north pier beacon" } }),
-      );
-      searchHits.harbor = [...new Set(hRes.passages.map((p) => p.documentId))];
-      return { kind: "finished", reply: "Found transcript." };
-    });
-    const { core, recordMeeting } = await startMeetingAgentsCore(
-      {
-        mine: ["The quartzite dredging schedule begins on Tuesday morning."],
-        theirs: ["Confirmed for berth three."],
-      },
-      { ownAi: run.adapter },
-    );
-    const sources = await createSourceFolder();
-    try {
-      const harbor = await core.createLibraryGroup({ name: "Harbor", description: "Harbor." });
-      const desert = await core.createLibraryGroup({ name: "Desert", description: "Desert." });
-      const [harborDoc, desertDoc] = await addAndProcess(core, [
-        await writeSourceFile(
-          sources,
-          "Harbor-log.md",
-          "# Harbor\n\nThe north pier beacon flashes every six seconds.\n",
-        ),
-        await writeSourceFile(
-          sources,
-          "Desert-log.md",
-          "# Desert\n\nSolar panels power the desert relay station.\n",
-        ),
-      ]);
-      if (!harborDoc || !desertDoc) throw new Error("Seeded meeting test docs missing.");
-      await core.moveToFolder({ documentIds: [harborDoc.id], mindIds: [], folderId: harbor.id });
-      await core.moveToFolder({ documentIds: [desertDoc.id], mindIds: [], folderId: desert.id });
-
-      const recorded = await recordMeeting(harbor.id, "Dredging sync");
-      await core.setOwnAiProgram("claude-code", true);
-      const pairing = (await core.getAgents()).pairings.find(
-        (each) => each.client === "claude-code",
-      );
-      if (!pairing) throw new Error("Claude Code pairing missing.");
-
-      // Narrow the meeting Note's Search scope to Folder Desert (elsewhere).
-      const client = await connectToMind(core, recorded.mindId);
-      setMindScope(client.doc, { folderIds: [desert.id], tagIds: [], documentIds: [] });
-      await client.settled();
-
-      const turns: NoteTurnEvent[] = [];
-      core.on("agents.noteTurn", (event) => {
-        if (event.state !== "working") turns.push(event);
+  it.each([false, true])(
+    "keeps a meeting Note's own Transcript findable when the Note's Search scope is narrowed elsewhere (conversation files %s)",
+    async (files) => {
+      const searchHits: { transcript: string[]; harbor: string[] } = {
+        transcript: [],
+        harbor: [],
+      };
+      let transcriptInFiles = false;
+      let harborInFiles = false;
+      const run = scriptedRunner(async (agent, request) => {
+        if (files) {
+          const folder = filesFolderOf(request);
+          if (!folder) throw new Error("Conversation files were not laid out.");
+          transcriptInFiles =
+            (await fileCitation(
+              folder,
+              "The quartzite dredging schedule begins on Tuesday morning.",
+            )) !== null;
+          harborInFiles =
+            (await fileCitation(folder, "The north pier beacon flashes every six seconds.")) !==
+            null;
+          return { kind: "finished", reply: "Found transcript." };
+        }
+        const tRes = structured<{ passages: { documentId: string }[] }>(
+          await agent.callTool({
+            name: "search",
+            arguments: { query: "quartzite dredging schedule" },
+          }),
+        );
+        searchHits.transcript = [...new Set(tRes.passages.map((p) => p.documentId))];
+        const hRes = structured<{ passages: { documentId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "north pier beacon" } }),
+        );
+        searchHits.harbor = [...new Set(hRes.passages.map((p) => p.documentId))];
+        return { kind: "finished", reply: "Found transcript." };
       });
-      const start = await core.askInNote({
-        mindId: recorded.mindId,
-        words: "What did we agree about the dredging schedule?",
-        pairingId: pairing.id,
-        conversationId: null,
-      });
-      expect(start.kind).toBe("started");
-      const deadline = Date.now() + 15_000;
-      while (turns.length < 1 && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
+      const { core, recordMeeting } = await startMeetingAgentsCore(
+        {
+          mine: ["The quartzite dredging schedule begins on Tuesday morning."],
+          theirs: ["Confirmed for berth three."],
+        },
+        { ...(await ownAiWithFiles(run.adapter, files)), conversationFiles: files },
+      );
+      const sources = await createSourceFolder();
+      try {
+        const harbor = await core.createLibraryGroup({ name: "Harbor", description: "Harbor." });
+        const desert = await core.createLibraryGroup({ name: "Desert", description: "Desert." });
+        const [harborDoc, desertDoc] = await addAndProcess(core, [
+          await writeSourceFile(
+            sources,
+            "Harbor-log.md",
+            "# Harbor\n\nThe north pier beacon flashes every six seconds.\n",
+          ),
+          await writeSourceFile(
+            sources,
+            "Desert-log.md",
+            "# Desert\n\nSolar panels power the desert relay station.\n",
+          ),
+        ]);
+        if (!harborDoc || !desertDoc) throw new Error("Seeded meeting test docs missing.");
+        await core.moveToFolder({ documentIds: [harborDoc.id], mindIds: [], folderId: harbor.id });
+        await core.moveToFolder({ documentIds: [desertDoc.id], mindIds: [], folderId: desert.id });
+
+        const recorded = await recordMeeting(harbor.id, "Dredging sync");
+        await core.setOwnAiProgram("claude-code", true);
+        const pairing = (await core.getAgents()).pairings.find(
+          (each) => each.client === "claude-code",
+        );
+        if (!pairing) throw new Error("Claude Code pairing missing.");
+
+        // Narrow the meeting Note's Search scope to Folder Desert (elsewhere).
+        const client = await connectToMind(core, recorded.mindId);
+        setMindScope(client.doc, { folderIds: [desert.id], tagIds: [], documentIds: [] });
+        await client.settled();
+
+        const turns: NoteTurnEvent[] = [];
+        core.on("agents.noteTurn", (event) => {
+          if (event.state !== "working") turns.push(event);
+        });
+        const start = await core.askInNote({
+          mindId: recorded.mindId,
+          words: "What did we agree about the dredging schedule?",
+          pairingId: pairing.id,
+          conversationId: null,
+        });
+        expect(start.kind).toBe("started");
+        const deadline = Date.now() + 15_000;
+        while (turns.length < 1 && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        expect(turns[0]?.state).toBe("landed");
+        if (files) {
+          expect(transcriptInFiles).toBe(true);
+          expect(harborInFiles).toBe(false);
+        } else {
+          expect(searchHits.transcript).toContain(recorded.transcriptId);
+          expect(searchHits.harbor).not.toContain(harborDoc.id);
+        }
+      } finally {
+        await core.close();
       }
-      expect(turns[0]?.state).toBe("landed");
-      // Meeting's own Transcript IS found by default search even with scope set to Desert.
-      expect(searchHits.transcript).toContain(recorded.transcriptId);
-      // Unrelated Harbor Document outside Desert is still excluded by default search.
-      expect(searchHits.harbor).not.toContain(harborDoc.id);
-    } finally {
-      await core.close();
-    }
-  });
+    },
+  );
 
   it.each([false, true])(
     "checks an unfiled Note with cleared scope against everything the AI was given (#4292 item 4) (conversation files %s)",
