@@ -152,7 +152,7 @@ describe("the conversation's index by Folder (#4392)", () => {
       nothingShared: false,
     });
 
-    const root = plan.renderIndex(new Map());
+    const root = plan.renderIndex(new Map(plan.entries.map((entry) => [entry.relPath, 900])));
     expect(root).toContain("mindId: mind-399");
     expect(root).not.toContain("Documents (");
   });
@@ -380,6 +380,38 @@ describe("the conversation's index by Folder (#4392)", () => {
       );
     } finally {
       db.close();
+    }
+  });
+
+  // protects=the index lists only the copies written, so a Document whose copy was withheld, as one taken away while it was read, is not named in it (#4392); fails_when=the index names a Document with no copy, as one of 0 B
+  it("lists only the copies written", () => {
+    for (const count of [20, 400]) {
+      const plan = planConversationFiles({
+        folders,
+        documents: docs(count, (i) => (i % 2 === 0 ? "f-a" : "f-b")),
+        unreadyDocuments: [],
+        notes: [note],
+        notSharedCount: 0,
+        nothingShared: false,
+      });
+      const withheld = plan.entries.find(
+        (entry) => entry.kind === "document" && entry.documentId === "doc-0",
+      );
+      if (!withheld) throw new Error("No copy of doc-0");
+      const written = new Map(
+        plan.entries
+          .filter((entry) => entry !== withheld)
+          .map((entry) => [entry.relPath, 1_000] as const),
+      );
+      const texts = [
+        plan.renderIndex(written),
+        ...plan.listings.map((listing) => listing.render(written)),
+      ];
+      expect(texts.join("\n")).not.toContain("Interview transcript 0.pdf");
+      expect(texts.join("\n")).toContain("Interview transcript 2.pdf");
+      expect(plan.renderIndex()).toContain(
+        count === 20 ? "Interview transcript 0.pdf" : "Interviews",
+      );
     }
   });
 });

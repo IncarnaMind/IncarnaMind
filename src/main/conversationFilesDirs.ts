@@ -7,7 +7,7 @@ import {
   CONVERSATION_LIBRARY_DIR,
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../core/agents/conversationFilesFormat";
-import { textToWrite } from "./conversationFilesCopyText";
+import { batchToWrite } from "./conversationFilesCopyText";
 import {
   ensureOwnerDir,
   errorCode,
@@ -209,28 +209,11 @@ export async function syncFilesSliced(params: {
   for (let i = 0; i < toWrite.length; i += WRITE_CONCURRENCY) {
     if (params.isStale()) return { nextFiles, dirty };
     const batch = toWrite.slice(i, i + WRITE_CONCURRENCY);
-    const prepared: Array<{
-      readonly normRel: string;
-      readonly absPath: string;
-      readonly contentKey: string;
-      readonly text: string;
-    }> = [];
-    for (const entry of batch) {
-      await params.maybeYield();
-      if (params.isStale()) return { nextFiles, dirty };
-      const text = await textToWrite(entry, params);
-      if (params.isStale()) return { nextFiles, dirty };
-      if (text === null) continue;
-      prepared.push({
-        normRel: entry.normRel,
-        absPath: entry.absPath,
-        contentKey: entry.item.contentKey,
-        text,
-      });
-    }
+    const writing = await batchToWrite(batch, params);
+    if (writing === null) return { nextFiles, dirty };
     if (params.isStale()) return { nextFiles, dirty };
     const settled = await Promise.allSettled(
-      prepared.map(async (entry) => {
+      writing.map(async (entry) => {
         if (params.isStale()) return;
         await ensureOwnerDir(dirname(entry.absPath), params.ensured);
         nextFiles[entry.normRel] = await writeOwnerFile(

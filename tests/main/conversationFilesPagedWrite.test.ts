@@ -129,4 +129,28 @@ describe("a Document's copy read a part at a time (#4392)", () => {
       "Version three\n".repeat(10),
     );
   });
+
+  // protects=a copy read earlier in the same write batch whose Document leaves reach while a later copy is read in parts is not written, on a first layout as on a later one, and the index lists only what was written (#4392); fails_when=the earlier copy reaches the disk, or the index names it
+  it("does not write a copy that left reach while a later one was read in parts", async () => {
+    const { store, library, index } = await storeIn();
+    const reachable = new Set(["Alpha/Notes.txt", "Alpha/Report.txt"]);
+    const copy = pagedCopy("Alpha/Report.txt", "report-v1", (part) => {
+      // The Notes' Document is moved out of reach while the third part of the Report is read.
+      if (part === 2) reachable.delete("Alpha/Notes.txt");
+      return `Part ${part}\n`;
+    });
+    const synced = await store.sync(
+      "c1",
+      [plainCopy("Alpha/Notes.txt", "notes"), copy],
+      (sizes) => [...sizes.keys()].sort().join("\n"),
+      undefined,
+      undefined,
+      undefined,
+      { stopped: () => false, readable: () => (relPath) => reachable.has(relPath) },
+    );
+    expect(synced).toEqual({ libraryDir: "library" });
+    expect(existsSync(join(library, "Alpha", "Notes.txt"))).toBe(false);
+    expect(await readFile(join(library, "Alpha", "Report.txt"), "utf8")).toContain("Part 9");
+    expect(await readFile(index, "utf8")).toBe("Alpha/Report.txt");
+  });
 });

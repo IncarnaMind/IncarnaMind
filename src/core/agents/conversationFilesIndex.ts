@@ -40,12 +40,19 @@ interface FolderGroup {
   readonly unready: IndexUnready[];
 }
 
+/**
+ * Each entry with the size it was written at. Given the sizes written, a copy not among them was
+ * withheld, as one taken away while it was read, and is not listed (#4392).
+ */
 const sized = <T extends { readonly relPath: string; readonly size: number }>(
   entries: readonly T[],
   sizes?: ReadonlyMap<string, number>,
 ): readonly T[] =>
   sizes
-    ? entries.map((each) => ({ ...each, size: sizes.get(each.relPath) ?? each.size }))
+    ? entries.flatMap((each) => {
+        const size = sizes.get(each.relPath);
+        return size === undefined ? [] : [{ ...each, size }];
+      })
     : entries;
 
 /**
