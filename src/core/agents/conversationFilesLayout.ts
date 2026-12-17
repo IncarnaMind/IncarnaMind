@@ -10,6 +10,11 @@ import {
   shortFolderHash,
   utf8BytesOf,
 } from "./conversationFilesFormat";
+import {
+  type LiveMeetingTranscript,
+  liveTranscriptEntry,
+  type MeetingTranscriptMeta,
+} from "./conversationFilesMeeting";
 
 export const NAME_COLLATOR = new Intl.Collator("en");
 
@@ -234,6 +239,7 @@ export async function collectSyncDocuments<
     readonly name: string;
     readonly kind: import("../api").DocumentKind;
     readonly folderId: string | null;
+    readonly meeting?: MeetingTranscriptMeta;
     readonly contentHash: string;
     readonly updatedAt: string;
     readonly status: string;
@@ -245,6 +251,7 @@ export async function collectSyncDocuments<
   readonly allDocs: readonly TDoc[];
   readonly documentIds: ReadonlySet<string>;
   readonly folderMap: ReadonlyMap<string, string> | undefined;
+  readonly liveByDocId?: ReadonlyMap<string, LiveMeetingTranscript>;
   readonly maybeYield: () => Promise<void>;
   readonly abandoned: () => boolean;
 }): Promise<{
@@ -261,9 +268,22 @@ export async function collectSyncDocuments<
     const doc = input.allDocs[i];
     if (!doc || !input.documentIds.has(doc.id)) continue;
     const folderId = input.folderMap?.get(doc.id) ?? doc.folderId;
+    const live = input.liveByDocId?.get(doc.id);
+    const meeting = live?.meeting ?? doc.meeting;
+    const liveEntry = live ? liveTranscriptEntry({ ...doc, folderId }, live) : null;
+    if (liveEntry?.kind === "unready") unreadyDocuments.push(liveEntry.meta);
+    if (liveEntry?.kind === "ready") documents.push(liveEntry.meta);
+    if (liveEntry) continue;
     const reason = unreadyReasonOf(doc);
     if (reason !== null) {
-      unreadyDocuments.push({ id: doc.id, name: doc.name, kind: doc.kind, folderId, reason });
+      unreadyDocuments.push({
+        id: doc.id,
+        name: doc.name,
+        kind: doc.kind,
+        folderId,
+        ...(meeting && { meeting }),
+        reason,
+      });
       continue;
     }
     const notRead = doc.notRead || undefined;
@@ -276,6 +296,7 @@ export async function collectSyncDocuments<
       name: doc.name,
       kind: doc.kind,
       folderId,
+      ...(meeting && { meeting }),
       contentHash: doc.contentHash,
       contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}:${notRead ?? ""}`,
       size: 0,

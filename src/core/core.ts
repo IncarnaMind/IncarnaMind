@@ -101,8 +101,10 @@ import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
+import { formatDocumentUnitsText } from "./agents/conversationFilesFormat";
 import { createCoreConversationFiles } from "./agents/conversationFilesHooks";
 import { wireCoreConversationFilesLifecycle } from "./agents/conversationFilesLifecycle";
+import { snapshotLiveMeetingTranscripts } from "./agents/conversationFilesMeeting";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
@@ -8297,6 +8299,17 @@ export function createCore(adapters: CoreAdapters): Core {
       askScope: resolveAskScope,
       library,
       documents,
+      liveTranscripts: () =>
+        snapshotLiveMeetingTranscripts({
+          meetings: meetings.list(),
+          minds: minds.list(),
+          docById: new Map(documents.rows().map((row) => [row.id, row])),
+          transcriptName: (meetingId) => transcriptName(meetingRecord(db, meetingId)),
+          confirmedCues: (meetingId) => transcripts?.confirmedCues(meetingId) ?? [],
+          linesEndAt: (meetingId) => transcripts?.linesEndAt(meetingId) ?? 0,
+          speakersOf: (documentId) => documents.speakersOf(documentId),
+          formatUnits: formatDocumentUnitsText,
+        }),
       minds,
       mindMarkdown: agentMarkdown,
       activeConversationIds: () => ownAiConversations.activeConversationIds(),
