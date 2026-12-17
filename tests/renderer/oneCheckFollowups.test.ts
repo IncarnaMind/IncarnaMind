@@ -35,6 +35,7 @@ const pdfMocks = vi.hoisted(() => {
     pageCount: 1,
     firstOnly: false,
     held: new Set<number>(),
+    failed: new Set<number>(),
     release: new Map<number, () => void>(),
     texts: new Map<number, string>(),
   };
@@ -44,9 +45,11 @@ vi.mock("../../src/renderer/src/viewer/pdfjs", () => {
   const fakePage = (page: number) => ({
     getViewport: ({ scale }: { scale: number }) => ({ width: 400 * scale, height: 600 * scale }),
     render: () => ({
-      promise: pdfMocks.held.has(page)
-        ? new Promise<void>((resolve) => pdfMocks.release.set(page, resolve))
-        : Promise.resolve(),
+      promise: pdfMocks.failed.has(page)
+        ? Promise.reject(new Error("Drawing failed"))
+        : pdfMocks.held.has(page)
+          ? new Promise<void>((resolve) => pdfMocks.release.set(page, resolve))
+          : Promise.resolve(),
       cancel: () => undefined,
     }),
     getTextContent: async () => ({
@@ -187,6 +190,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
     pdfMocks.pageCount = 1;
     pdfMocks.firstOnly = false;
     pdfMocks.held.clear();
+    pdfMocks.failed.clear();
     pdfMocks.release.clear();
     pdfMocks.texts.clear();
     bridge.readCheckDoc = async () => null;
@@ -708,6 +712,23 @@ describe("one Check renderer follow-ups (#4188)", () => {
     await settled();
     expect(container.querySelector('[data-page-number="5"] [data-quote-highlight]')).not.toBeNull();
     expect(scroller.scrollTop).toBeCloseTo(3200 + 400 - 200 / 3);
+
+    // A failed draw takes the User to the requested page without waiting for the cap.
+    pdfMocks.failed.add(3);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await show(11, 3);
+    expect(scroller.scrollTop).toBe(1584);
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+
+    // A quote still centers after the time limit has moved to its undrawn page.
+    pdfMocks.held.add(2);
+    await show(12, 2, "Spring tides happen");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(scroller.scrollTop).toBe(784);
+    await act(async () => pdfMocks.release.get(2)?.());
+    await settled();
+    expect(scroller.scrollTop).toBeCloseTo(800 + 400 - 200 / 3);
   });
 
   // protects=PDF check underlines are redrawn after quote, annotation, and Find in Document highlights redraw the page's text layer, and after clearing them (#4188); fails_when=mark[data-file-check] disappears after any highlight or after closing Find

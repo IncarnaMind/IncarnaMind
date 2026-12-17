@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
 export function pageIndexAt(elements: readonly (HTMLElement | null)[], y: number): number {
   let low = 0;
@@ -21,11 +21,24 @@ export function usePdfPageJump(
 ) {
   const drawnPages = useRef(new Set<number>());
   const [preRenderPages, setPreRenderPages] = useState<Set<number>>(() => new Set());
-  const pendingJump = useRef<{ page: number; fromScrollTop: number } | null>(null);
+  const pendingJump = useRef<{
+    page: number;
+    fromScrollTop: number;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+
+  useEffect(
+    () => () => {
+      if (pendingJump.current) clearTimeout(pendingJump.current.timer);
+      pendingJump.current = null;
+    },
+    [],
+  );
 
   const cancelJump = useCallback(() => {
     const pending = pendingJump.current;
     pendingJump.current = null;
+    if (pending) clearTimeout(pending.timer);
     if (pending && !drawnPages.current.has(pending.page)) {
       setPreRenderPages((previous) => {
         if (!previous.has(pending.page)) return previous;
@@ -35,6 +48,24 @@ export function usePdfPageJump(
       });
     }
   }, []);
+  const finishJump = useCallback(
+    (page: number, painted: boolean) => {
+      const pending = pendingJump.current;
+      if (!pending || pending.page !== page) return;
+      const container = scroller.current;
+      if (!container || Math.abs(container.scrollTop - pending.fromScrollTop) > 4) {
+        cancelJump();
+        setPreRenderPages(new Set());
+        keepUsersPlace();
+        return;
+      }
+      clearTimeout(pending.timer);
+      pendingJump.current = null;
+      if (!painted || !onPainted.current(page)) scrollToPage(page);
+      setPreRenderPages(new Set([page]));
+    },
+    [scroller, cancelJump, keepUsersPlace, onPainted, scrollToPage],
+  );
   const jumpToPage = useCallback(
     (page: number) => {
       const target = Math.min(Math.max(page, 1), pageCount);
@@ -49,32 +80,24 @@ export function usePdfPageJump(
         setPreRenderPages(new Set([target]));
         return;
       }
-      pendingJump.current = { page: target, fromScrollTop: container.scrollTop };
+      cancelJump();
+      const timer = setTimeout(() => finishJump(target, false), 300);
+      pendingJump.current = { page: target, fromScrollTop: container.scrollTop, timer };
       setPreRenderPages(
         (previous) =>
           new Set([...previous].filter((page) => drawnPages.current.has(page)).concat(target)),
       );
     },
-    [pageCount, scroller, cancelJump, scrollToPage],
+    [pageCount, scroller, cancelJump, scrollToPage, finishJump],
   );
   const onPageDrawn = useCallback(
-    (page: number, drawn: boolean) => {
+    (page: number, drawn: boolean, failed = false) => {
       if (drawn) drawnPages.current.add(page);
       else drawnPages.current.delete(page);
-      if (drawn && pendingJump.current?.page === page) {
-        const container = scroller.current;
-        if (container && Math.abs(container.scrollTop - pendingJump.current.fromScrollTop) > 4) {
-          cancelJump();
-          setPreRenderPages(new Set());
-          keepUsersPlace();
-          return;
-        }
-        pendingJump.current = null;
-        if (!onPainted.current(page)) scrollToPage(page);
-        setPreRenderPages(new Set([page]));
-      }
+      if (pendingJump.current?.page === page && (drawn || failed)) finishJump(page, drawn);
+      else if (drawn) onPainted.current(page);
     },
-    [onPainted, scrollToPage, scroller, cancelJump, keepUsersPlace],
+    [finishJump, onPainted],
   );
   const cancelIfMoved = useCallback(
     (scrollTop: number) => {

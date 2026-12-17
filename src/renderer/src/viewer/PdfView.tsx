@@ -1498,7 +1498,7 @@ interface PdfPageProps {
   mark: QuoteMark | null;
   isCurrentScale(scale: number): boolean;
   onSize(page: number, size: PageSize): void;
-  onDrawn(page: number, drawn: boolean): void;
+  onDrawn(page: number, drawn: boolean, failed?: boolean): void;
   onTextLayer(): void;
   onHighlightShown(page: number, element: HTMLElement): void;
   onFindMatchShown(matchIndex: number, element: HTMLElement): void;
@@ -1603,6 +1603,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     }
 
     let cancelled = false;
+    let painted = false;
     let renderTask: RenderTask | undefined;
     let layer: TextLayer | undefined;
     const draw = async () => {
@@ -1631,6 +1632,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
       hasDrawn.current = true;
       if (section.current) section.current.dataset.drawn = "true";
       setDrawn(true);
+      painted = true;
       onDrawn(page, true);
 
       if (scanned) {
@@ -1659,6 +1661,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
         draw().catch((error: unknown) => {
           if (!cancelled && !(error instanceof pdfjs.RenderingCancelledException)) {
             console.error(error);
+            if (!painted) onDrawn(page, false, true);
           }
         }),
       hasDrawn.current || rescaled ? RERENDER_DELAY : 0,
