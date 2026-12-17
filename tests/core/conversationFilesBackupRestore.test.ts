@@ -18,7 +18,6 @@ import {
   mkdtemp,
   readdir,
   readFile,
-  realpath,
   rm,
   symlink,
   utimes,
@@ -304,7 +303,6 @@ describe("conversation files after backup restore, new Mac migration, or metadat
       await chmod(join(movedChmodOutside, CONVERSATION_LIBRARY_DIR, "Docs/ChmodOut.txt"), 0o644);
     }
     await symlink(movedChmodOutside, join(symRoot, "conv-chmod-outside"));
-    const realMovedOutside = await realpath(movedChmodOutside);
 
     for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS + 1; i += 1) {
       let caught: unknown;
@@ -314,7 +312,9 @@ describe("conversation files after backup restore, new Mac migration, or metadat
         caught = error;
       }
       expect(caught).toBeInstanceOf(UnverifiedConversationFolderError);
-      expect((caught as UnverifiedConversationFolderError).folderPath).toBe(realMovedOutside);
+      expect((caught as UnverifiedConversationFolderError).folderPath).toBe(
+        join(symRoot, "conv-chmod-outside"),
+      );
     }
     expect(
       await readFile(

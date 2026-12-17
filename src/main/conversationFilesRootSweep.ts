@@ -15,10 +15,11 @@ import {
 } from "./conversationFilesDirs";
 import { clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
+import { throwIfSkipped, throwWithLeftBehind } from "./conversationFilesLeft";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import type { ClearOneDeps } from "./conversationFilesStoreOptions";
 import { noticeFolderPath } from "./conversationFilesVerify";
-import { CONVERSATION_KEY } from "./conversationsFolder";
+import { CONVERSATION_KEY, conversationOfFolder } from "./conversationsFolder";
 
 export interface RootSweepDeps {
   readonly state: ConversationFilesState;
@@ -213,10 +214,14 @@ async function clearRootConversations(
     return errorCode(error) === "ENOENT" ? [] : [error];
   }
   return runBatchedAll(
-    entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink()),
+    entries.filter((entry) => entry.isDirectory() || entry.isSymbolicLink()),
     async (entry) => {
       const child = join(root, entry.name);
       if (attemptedFolders.has(child)) return;
+      if (entry.isSymbolicLink()) {
+        if (conversationOfFolder(entry.name)) throw new UnverifiedConversationFolderError(child);
+        return;
+      }
       const found = persisted.find((each) => each.entry.folder === child);
       if (found) {
         if (!(await canSafelyClearDir(child, root))) {
@@ -224,33 +229,18 @@ async function clearRootConversations(
         }
         await deleteKey(found.key);
       }
-      let left = false;
       const outcome = await removeMirroredFolder(child, found?.entry, {
         root,
         loggedUnverifiedFolders,
         logAmbiguousOrphans,
         log,
-        onLeft: () => {
-          left = true;
-        },
+        onLeft,
       });
-      if (left && outcome !== "skipped") onLeft?.(child);
       if (outcome === "skipped") {
         if (found) await restoreKey?.(found.key, found.entry).catch(() => undefined);
         throw new UnverifiedConversationFolderError(await noticeFolderPath(child));
       }
     },
-  );
-}
-
-/** A folder a clear the User asked for left holding copies of their Documents, as it is told (#4392). */
-export function leftBehind(
-  left: ReadonlySet<string>,
-): Promise<UnverifiedConversationFolderError[]> {
-  return Promise.all(
-    [...left].map(
-      async (folder) => new UnverifiedConversationFolderError(await noticeFolderPath(folder)),
-    ),
   );
 }
 
@@ -276,21 +266,15 @@ export async function clearAllConversationFolders(
   const keyErrors = await runBatchedAll(keys, (key) =>
     enqueue(key, async () => {
       let skippedFolder: string | undefined;
-      const keyLeft = new Set<string>();
       const outcome = await clearOneConversationFolder(deps, key, {
         preloadedRecord: persistedByKey.get(key) ?? null,
         attemptedFolders,
         onSkippedFolder: (folderPath) => {
           skippedFolder = folderPath;
         },
-        onLeft: (folder) => keyLeft.add(folder),
+        onLeft: (folder) => left.add(folder),
       });
-      if (outcome === "skipped") {
-        throw skippedFolder
-          ? new UnverifiedConversationFolderError(skippedFolder)
-          : new Error("Mirrored Library folder could not be verified or cleared.");
-      }
-      for (const folder of keyLeft) left.add(folder);
+      throwIfSkipped(outcome, skippedFolder);
     }),
   );
   errors.push(...keyErrors);
@@ -310,12 +294,7 @@ export async function clearAllConversationFolders(
     );
   }
   if (errors.length === 0) await deps.state.clear();
-  // Each press says what is still there, never that all is gone while it isn't (#4392).
-  errors.push(...(await leftBehind(left)));
-  if (errors.length === 1) throw errors[0];
-  if (errors.length > 1) {
-    throw new AggregateError(errors, "Failed to clear one or more mirrored Library folders.");
-  }
+  await throwWithLeftBehind(errors, left);
 }
 
 /**

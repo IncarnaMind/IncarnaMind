@@ -14,17 +14,7 @@
  */
 
 import { existsSync, lstatSync, statSync } from "node:fs";
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -258,7 +248,7 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         // - inside-root: 3rd clear verifies target by manifest, removes ONLY our copy + manifest,
         //   keeps sibling User file & symlink untouched, and drops the record.
         // - outside-root: NEVER removes anything outside our root; keeps record, keeps failing with
-        //   the target folder path, and leaves library/, manifest, sibling file, and link untouched.
+        //   the link path, and leaves library/, manifest, sibling file, and link untouched.
         await store.sync(
           "conv-intact",
           [sampleItem("Docs/Secret.txt", "Secret copy\n")],
@@ -270,7 +260,6 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         await rename(join(root, "conv-intact"), intactMoved);
         await writeFile(join(intactMoved, "user-note.txt"), "User sibling file\n", "utf8");
         await symlink(intactMoved, join(root, "conv-intact"));
-        const realIntactMoved = await realpath(intactMoved);
 
         if (placement === "inside-root") {
           for (let i = 1; i < MAX_UNSAFE_RECORD_SKIPS; i += 1) {
@@ -281,7 +270,9 @@ describe("PR #4440 review follow-ups (#4392)", () => {
               err = e;
             }
             expect(err).toBeInstanceOf(UnverifiedConversationFolderError);
-            expect((err as UnverifiedConversationFolderError).folderPath).toBe(realIntactMoved);
+            expect((err as UnverifiedConversationFolderError).folderPath).toBe(
+              join(root, "conv-intact"),
+            );
             expect(existsSync(join(intactMoved, CONVERSATION_LIBRARY_DIR, "Docs/Secret.txt"))).toBe(
               true,
             );
@@ -303,7 +294,9 @@ describe("PR #4440 review follow-ups (#4392)", () => {
               err = e;
             }
             expect(err).toBeInstanceOf(UnverifiedConversationFolderError);
-            expect((err as UnverifiedConversationFolderError).folderPath).toBe(realIntactMoved);
+            expect((err as UnverifiedConversationFolderError).folderPath).toBe(
+              join(root, "conv-intact"),
+            );
           }
           expect(
             await readFile(join(intactMoved, CONVERSATION_LIBRARY_DIR, "Docs/Secret.txt"), "utf8"),
@@ -316,8 +309,8 @@ describe("PR #4440 review follow-ups (#4392)", () => {
           expect((await readStateMap(stateFile))["conv-intact"]).toBeDefined();
         }
 
-        // (b) Record missing (manifest removed): 3rd+ clear keeps record, keeps failing with target
-        // folder path, and leaves target untouched.
+        // (b) Record missing (manifest removed): 3rd+ clear keeps record, keeps failing with the link
+        // path, and leaves target untouched.
         await store.sync(
           "conv-missing",
           [sampleItem("Docs/A.txt", "Copy A\n")],
@@ -329,7 +322,6 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         await rename(join(root, "conv-missing"), missingMoved);
         await rm(join(missingMoved, MANIFEST_FILE));
         await symlink(missingMoved, join(root, "conv-missing"));
-        const realMissingMoved = await realpath(missingMoved);
 
         for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS + 1; i += 1) {
           let err: unknown;
@@ -339,7 +331,9 @@ describe("PR #4440 review follow-ups (#4392)", () => {
             err = e;
           }
           expect(err).toBeInstanceOf(UnverifiedConversationFolderError);
-          expect((err as UnverifiedConversationFolderError).folderPath).toBe(realMissingMoved);
+          expect((err as UnverifiedConversationFolderError).folderPath).toBe(
+            join(root, "conv-missing"),
+          );
         }
         expect(
           await readFile(join(missingMoved, CONVERSATION_LIBRARY_DIR, "Docs/A.txt"), "utf8"),
@@ -699,7 +693,7 @@ describe("PR #4440 review follow-ups (#4392)", () => {
           expect((await readStateMap(stateFile))["conv-race"]).toBeUndefined();
         } else {
           expect(outcome).toBe("skipped");
-          expect(reportedPath).toBe(await realpath(movedTarget));
+          expect(reportedPath).toBe(join(root, "conv-race"));
           expect(
             await readFile(join(movedTarget, CONVERSATION_LIBRARY_DIR, "Docs/Race.txt"), "utf8"),
           ).toBe("Race copy\n");
@@ -1107,30 +1101,25 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         const movedTarget = join(outside, convId);
         await rename(convLinkPath, movedTarget);
         await symlink(movedTarget, convLinkPath);
-        const realMovedTarget = await realpath(movedTarget);
 
-        // Delete Note asks to clear -> succeeds without blocking, emits the TARGET folder path once
-        // (not the link inside app data), leaves target untouched, and records Activity with target path.
+        // Delete Note emits the link path once and leaves its target untouched.
         await env.core.deleteMind(mind.id);
-        expect(leftBehind).toEqual([realMovedTarget]);
-        expect(leftBehind[0]).not.toBe(convLinkPath);
+        expect(leftBehind).toEqual([convLinkPath]);
         expect(existsSync(join(movedTarget, CONVERSATION_LIBRARY_DIR))).toBe(true);
         const activity = await env.core.listAgentActivity(env.pairing.id);
         const clearFails = activity.filter((a) => a.problem === "files-clear-failed");
         expect(clearFails).toHaveLength(1);
-        expect(clearFails[0]?.summary).toBe(realMovedTarget);
+        expect(clearFails[0]?.summary).toBe(convLinkPath);
         if (clearFails[0]) {
           const enText = activityWords(clearFails[0], (k, p) => translate("en", k, p));
           const zhText = activityWords(clearFails[0], (k, p) => translate("zh-CN", k, p));
-          expect(enText).toContain(realMovedTarget);
-          expect(enText).not.toContain(convLinkPath);
-          expect(zhText).toContain(realMovedTarget);
-          expect(zhText).not.toContain(convLinkPath);
+          expect(enText).toContain(convLinkPath);
+          expect(zhText).toContain(convLinkPath);
         }
 
         // Disconnecting the agent clears again and says again what is left (#4392).
         await env.core.disconnectAgent(env.pairing.id);
-        expect(leftBehind).toEqual([realMovedTarget, realMovedTarget]);
+        expect(leftBehind).toEqual([convLinkPath, convLinkPath]);
       } finally {
         await env.core.close();
       }

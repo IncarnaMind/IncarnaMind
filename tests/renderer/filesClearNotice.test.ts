@@ -64,9 +64,9 @@ describe("unverified conversation folder notice and Activity wording", () => {
     const enWithPath = activityWords(clearFailedActivity(folder), tEn);
     const zhWithPath = activityWords(clearFailedActivity(folder), tZh);
     expect(enWithPath).toBe(
-      `Couldn’t remove the Document copies in ${folder}. Check the folder and delete copies you don’t need.`,
+      `Couldn’t clear ${folder}. Check it and remove any link or copies you don’t need.`,
     );
-    expect(zhWithPath).toBe(`未能清除 ${folder} 中的文档副本。查看该文件夹，删除不再需要的副本。`);
+    expect(zhWithPath).toBe(`无法清除“${folder}”。请检查并删除不需要的链接或副本。`);
 
     expect(activityWords(clearFailedActivity(""), tEn)).toBe(
       "Couldn’t remove the conversation’s copies of your Documents after access was taken back",
@@ -90,10 +90,10 @@ describe("unverified conversation folder notice and Activity wording", () => {
     const described = describeError(firstError);
     const notice = { id: 1, ...described, action: null };
     expect(errorLine(tEn, notice)).toBe(
-      `That didn’t work: Couldn’t remove the Document copies in ${folderA}. Check the folder and delete copies you don’t need.`,
+      `That didn’t work: Couldn’t clear ${folderA}. Check it and remove any link or copies you don’t need.`,
     );
     expect(errorLine(tZh, notice)).toBe(
-      `无法完成操作：未能清除 ${folderA} 中的文档副本。查看该文件夹，删除不再需要的副本。`,
+      `无法完成操作：无法清除“${folderA}”。请检查并删除不需要的链接或副本。`,
     );
 
     // A second clear that leaves the same folder says so again (#4392).

@@ -84,21 +84,9 @@ const HEADER_READ_FLAGS =
   (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0) |
   (typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0);
 
-/**
- * Returns the path the User should inspect when a mirrored copy could not be cleared (#4392):
- * for a symbolic link pointing to an existing directory, returns the resolved target folder where
- * the copies actually sit instead of the link path inside app data.
- */
+/** Returns the path the User should inspect when a mirrored copy could not be cleared (#4392). */
 export async function noticeFolderPath(folder: string): Promise<string> {
-  try {
-    const info = await lstat(folder);
-    if (!info.isSymbolicLink()) return folder;
-    const realTarget = await realpath(folder);
-    const targetInfo = await lstat(realTarget);
-    return !targetInfo.isSymbolicLink() && targetInfo.isDirectory() ? realTarget : folder;
-  } catch {
-    return folder;
-  }
+  return folder;
 }
 
 /** Verifies a conversation folder before syncing: refuses symlinks, non-dirs, and paths outside `root`. */

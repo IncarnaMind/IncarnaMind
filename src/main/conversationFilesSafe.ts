@@ -269,7 +269,6 @@ export async function removeMirroredFolder(
   if (!manifestRemovedByVerified && !anySkipped && (anyRemoved || manifestOwned !== null)) {
     await removeManifestFile(folder);
   }
-  if (left) options?.onLeft?.(folder);
   if (sawUnverified && logs) {
     if (!options?.loggedUnverifiedFolders?.has(checked.realFolder)) {
       options?.loggedUnverifiedFolders?.add(checked.realFolder);
@@ -280,6 +279,7 @@ export async function removeMirroredFolder(
   }
   if (anySkipped) return "skipped";
   if (recorded && !recordedOwned && !recordedAbsent && !anyRemoved) return "skipped";
-  if (anyRemoved) return "removed";
-  return "already-absent";
+  // A skipped folder is already told by its caller; this one is not, yet still holds copies.
+  if (left) options?.onLeft?.(folder);
+  return anyRemoved ? "removed" : "already-absent";
 }
