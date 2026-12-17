@@ -937,6 +937,74 @@ test("the arrows make part of a page, and Enter takes it", async () => {
   expect(region.width).toBeLessThan(page.width * 0.9);
 });
 
+/** A page turned by /Rotate 90, and a page wider than the first that Fit width draws smaller (#1464). */
+const TURNED_AND_WIDE = buildPdf([
+  { lines: ["Harbour ledger"] },
+  { lines: ["Rotated ledger column", "Berth 7 rotated total 1,204"], rotation: 90 },
+  {
+    lines: ["Wide ledger"],
+    placed: [{ text: "Right edge total 4,812", x: 1060, y: 400 }],
+    size: [1224, 792],
+  },
+]);
+
+/** A picture's size in the viewer's pixels, and how many of its pixels are ink. */
+const pictureOf = (thumbnail: Locator) =>
+  thumbnail.evaluate((image) => {
+    const picture = image as HTMLImageElement;
+    const density = globalThis.devicePixelRatio;
+    const canvas = document.createElement("canvas");
+    canvas.width = picture.naturalWidth;
+    canvas.height = picture.naturalHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return { width: 0, height: 0, ink: -1 };
+    context.drawImage(picture, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    let ink = 0;
+    for (let index = 0; index < pixels.length; index += 4) {
+      if ((pixels[index] as number) < 128 && (pixels[index + 3] as number) > 0) ink++;
+    }
+    return { width: picture.naturalWidth / density, height: picture.naturalHeight / density, ink };
+  });
+
+test("an area over the words of a turned page and of a page Fit width drew smaller keeps the area drawn (#1464)", async () => {
+  const { window } = await setUp({ files: [{ name: "Ledger.pdf", bytes: TURNED_AND_WIDE }] });
+  await openDocument(window, /Ledger/);
+  const viewer = window.getByTestId("viewer");
+  for (const [page, words] of [
+    [2, "Berth 7 rotated total 1,204"],
+    [3, "Right edge total 4,812"],
+  ] as const) {
+    await window.getByTestId("pdf-page-number").fill(String(page));
+    await window.getByTestId("pdf-page-number").press("Enter");
+    const span = viewer
+      .locator(`[data-page-number="${page}"] .textLayer span`)
+      .filter({ hasText: words })
+      .first();
+    await expect(span).toBeInViewport();
+    await motionSettled(window);
+    const before = await areaChip(window).count();
+    await startArea(window);
+    const box = await span.boundingBox();
+    if (!box) throw new Error("The words aren't in view.");
+    // Around the words' box in the text layer, so the picture holds their ink only where the
+    // text layer lies on the drawing.
+    const drawn = { x: box.x - 6, y: box.y - 6, width: box.width + 12, height: box.height + 12 };
+    await window.mouse.move(drawn.x, drawn.y, { steps: 4 });
+    await window.mouse.down();
+    await window.mouse.move(drawn.x + drawn.width, drawn.y + drawn.height, { steps: 12 });
+    await window.mouse.up();
+    await expectAddedChip(window, before);
+    const chip = areaChip(window).last();
+    await expect(chip).toHaveAttribute("data-check", "found");
+    const picture = await pictureOf(chip.getByTestId("composer-area-thumbnail"));
+    expect(Math.abs(picture.width - drawn.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(picture.height - drawn.height)).toBeLessThanOrEqual(2);
+    expect(picture.ink).toBeGreaterThan(20);
+    await pointAndClick(window, chip.getByTestId("composer-area-chip-remove"));
+  }
+});
+
 test("a zoomed page's keyboard area catches only the part in view", async () => {
   const { window } = await setUp({
     files: [{ name: "Zoom.pdf", bytes: buildPdf([CHART, { lines: ["Second page"] }]) }],

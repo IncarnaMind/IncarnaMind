@@ -475,6 +475,129 @@ test("a PDF's area is highlighted from ⌘K, drawn as a region, listed with its 
   await app.close();
 });
 
+/** How many of the page's drawn pixels under `target` are ink. */
+async function inkUnder(page: Locator, target: Locator): Promise<number> {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The mark isn't in view.");
+  return page.evaluate((element, at) => {
+    const canvas = element.querySelector("canvas");
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return -1;
+    const sheet = canvas.getBoundingClientRect();
+    const ratio = canvas.width / sheet.width;
+    const x = Math.max(0, Math.floor((at.x - sheet.left) * ratio));
+    const y = Math.max(0, Math.floor((at.y - sheet.top) * ratio));
+    const width = Math.min(canvas.width - x, Math.ceil(at.width * ratio));
+    const height = Math.min(canvas.height - y, Math.ceil(at.height * ratio));
+    if (width <= 0 || height <= 0) return 0;
+    const pixels = context.getImageData(x, y, width, height).data;
+    let ink = 0;
+    for (let index = 0; index < pixels.length; index += 4) {
+      if ((pixels[index] as number) < 128) ink++;
+    }
+    return ink;
+  }, box);
+}
+
+/** `target`'s box as fractions of `page`'s. */
+async function placeOn(page: Locator, target: Locator) {
+  const sheet = await page.boundingBox();
+  const box = await target.boundingBox();
+  if (!sheet || !box) throw new Error("The page or the mark isn't in view.");
+  return {
+    x: (box.x - sheet.x) / sheet.width,
+    y: (box.y - sheet.y) / sheet.height,
+    width: box.width / sheet.width,
+    height: box.height / sheet.height,
+  };
+}
+
+test("on a turned page and a page Fit width drew smaller, a highlight lands on its words and an area highlight stays where it was drawn (#1464)", async () => {
+  const path = join(sources, "Ledger.pdf");
+  await writeFile(
+    path,
+    buildPdf([
+      { lines: ["Harbour ledger"] },
+      { lines: ["Rotated ledger column", "Berth 7 rotated total 1,204"], rotation: 90 },
+      {
+        lines: ["Wide ledger"],
+        placed: [{ text: "Right edge total 4,812", x: 1060, y: 400 }],
+        size: [1224, 792],
+      },
+    ]),
+  );
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  await setWindowSize(app, window, 1440, 900);
+  await dismissChatSetup(window);
+  await useLocalChatModel(window);
+  await addDocuments(window, [path]);
+  await expectReadyDocuments(window, 1);
+  await openDocumentAt(window, { documentId: await documentIdOf(window) });
+  const viewer = window.getByTestId("viewer");
+
+  for (const [number, words, area] of [
+    [2, "Berth 7 rotated total 1,204", "Rotated ledger column"],
+    [3, "Right edge total 4,812", "Wide ledger"],
+  ] as const) {
+    await window.getByTestId("pdf-page-number").fill(String(number));
+    await window.getByTestId("pdf-page-number").press("Enter");
+    const page = viewer.locator(`[data-page-number="${number}"]`);
+    await expect(page).toHaveAttribute("data-drawn", "true");
+    const line = (text: string) =>
+      page.locator(".textLayer span").filter({ hasText: text }).first();
+    await expect(line(words)).toBeInViewport();
+
+    // Words selected along their line, as a person drags over them: down a turned page's.
+    const box = await line(words).boundingBox();
+    if (!box) throw new Error("The words aren't in view.");
+    const across = box.width >= box.height;
+    await window.mouse.move(
+      across ? box.x - 4 : box.x + box.width / 2,
+      across ? box.y + box.height / 2 : box.y - 4,
+      { steps: 4 },
+    );
+    await window.mouse.down();
+    await window.mouse.move(
+      across ? box.x + box.width + 4 : box.x + box.width / 2,
+      across ? box.y + box.height / 2 : box.y + box.height + 4,
+      { steps: 12 },
+    );
+    await window.mouse.up();
+    await pointAndClick(window, window.getByTestId("viewer-selection-highlight-yellow"));
+    const mark = page.locator("[data-annotation-id]").first();
+    await expect(mark).toContainText("total");
+    // Kept by its words, the highlight lies on their ink.
+    expect(await inkUnder(page, mark)).toBeGreaterThan(20);
+
+    // Kept by its place on the page, an area highlight stays where it was drawn, through a zoom.
+    await runCommand(window, "viewer.area.highlight", "Highlight an area");
+    const region = await line(area).boundingBox();
+    if (!region) throw new Error("The area's words aren't in view.");
+    await window.mouse.move(region.x - 6, region.y - 6, { steps: 4 });
+    await window.mouse.down();
+    await window.mouse.move(region.x + region.width + 6, region.y + region.height + 6, {
+      steps: 10,
+    });
+    await window.mouse.up();
+    const wash = viewer.getByTestId("annotation-area");
+    await expect(wash).toHaveCount(1);
+    const drawn = await placeOn(page, wash);
+    expect(await inkUnder(page, wash)).toBeGreaterThan(20);
+    await window.getByTestId("pdf-zoom-in").click();
+    await expect(window.getByTestId("pdf-fit-width")).toHaveAttribute("aria-pressed", "false");
+    await expect(async () => {
+      const zoomed = await placeOn(page, wash);
+      for (const side of ["x", "y", "width", "height"] as const) {
+        expect(Math.abs(zoomed[side] - drawn[side])).toBeLessThan(0.005);
+      }
+    }).toPass();
+    await window.getByTestId("pdf-fit-width").click();
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(wash).toHaveCount(0);
+  }
+  await app.close();
+});
+
 test("a PDF's own highlights and notes are shown, marked From the file, and a new version re-anchors or says the text is gone", async () => {
   const path = join(sources, "Rate cuts.pdf");
   const pdf = (text: string) =>
