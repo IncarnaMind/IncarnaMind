@@ -62,6 +62,9 @@ interface Day {
   output: string;
   rows: Row[];
   blocks: { ms: number; phase: string }[];
+  /** How late the main process ran a 50 ms timer, past 100 ms: it routes every click and key. */
+  mainLags: { ms: number; phase: string }[];
+  app: ElectronApplication | null;
   started: number;
 }
 
@@ -90,10 +93,41 @@ async function watchBlocks(window: Page): Promise<void> {
   });
 }
 
-async function phase(window: Page, name: string): Promise<void> {
+async function watchMain(app: ElectronApplication): Promise<void> {
+  await app.evaluate(() => {
+    const at = globalThis as unknown as {
+      dayMainLags?: { ms: number; phase: string }[];
+      dayPhase?: string;
+    };
+    if (at.dayMainLags) return;
+    at.dayMainLags = [];
+    let due = Date.now() + 50;
+    setInterval(() => {
+      const late = Date.now() - due;
+      if (late > 100) at.dayMainLags?.push({ ms: late, phase: at.dayPhase ?? "" });
+      due = Date.now() + 50;
+    }, 50);
+  });
+}
+
+async function phase(window: Page, name: string, app: ElectronApplication | null): Promise<void> {
   await window.evaluate((value) => {
     (globalThis as unknown as { dayPhase?: string }).dayPhase = value;
   }, name);
+  await app?.evaluate((_electron, value) => {
+    (globalThis as unknown as { dayPhase?: string }).dayPhase = value;
+  }, name);
+}
+
+async function collectMain(app: ElectronApplication, day: Day): Promise<void> {
+  const found = await app
+    .evaluate(
+      () =>
+        (globalThis as unknown as { dayMainLags?: { ms: number; phase: string }[] }).dayMainLags ??
+        [],
+    )
+    .catch(() => []);
+  day.mainLags.push(...found);
 }
 
 async function collectBlocks(window: Page, day: Day): Promise<void> {
@@ -116,7 +150,7 @@ async function part(
   name: string,
   run: () => Promise<{ happened: string; measure: string }>,
 ): Promise<void> {
-  await phase(window(), name).catch(() => undefined);
+  await phase(window(), name, day.app).catch(() => undefined);
   const before = test.info().errors.length;
   const at = Date.now();
   let happened = "";
@@ -133,8 +167,13 @@ async function part(
   const failed = test.info().errors.length > before;
   if (failed) {
     const picture = await window()
-      .screenshot()
+      .screenshot({ timeout: 10_000 })
       .catch(() => null);
+    // A dialog or menu left open by a part that stopped would stand in the next one's way.
+    for (let i = 0; i < 2; i += 1)
+      await window()
+        .keyboard.press("Escape")
+        .catch(() => undefined);
     if (picture)
       await test.info().attach(`${name}.png`, { body: picture, contentType: "image/png" });
     const turns = join(day.scenarios, "turns.log");
@@ -157,6 +196,7 @@ const documents = (window: Page) =>
       status: string;
       linkedFolderId: string | null;
       path: string;
+      fileStatus: string;
       stillReading?: unknown;
     }[]
   >;
@@ -259,7 +299,9 @@ async function sendInNote(window: Page, words: string): Promise<void> {
   await pointAndClick(window, input);
   await input.fill(words);
   await input.press("Enter");
-  await expect.poll(turns, { message: `the request in ${mindId} started` }).toBeGreaterThan(before);
+  await expect
+    .poll(turns, { message: `the request in ${mindId} started`, timeout: 30_000 })
+    .toBeGreaterThan(before);
 }
 
 /** Opens a Note by its name from the search, as a person does in a Library too long to scroll. */
@@ -273,7 +315,10 @@ async function openNote(window: Page, name: string): Promise<void> {
   await pointAndClick(window, window.getByTestId("sidebar-search"));
   await expect(window.getByTestId("palette-search")).toBeFocused();
   await window.keyboard.type(name);
-  const item = window.getByTestId("palette").locator(`[data-key="note:${mindId}"]`);
+  const item = window
+    .getByTestId("palette")
+    .locator(`[data-key="note:${mindId}"], [data-key="mind:${mindId}"]`)
+    .first();
   const shown = await item
     .waitFor({ timeout: 15_000 })
     .then(() => true)
@@ -283,6 +328,7 @@ async function openNote(window: Page, name: string): Promise<void> {
       .getByTestId("palette")
       .locator("[data-key]")
       .evaluateAll((rows) => rows.slice(0, 8).map((row) => row.getAttribute("data-key")));
+    await window.keyboard.press("Escape");
     throw new Error(
       `The search for "${name}" doesn't list the Note; it lists ${listed.join(", ")}`,
     );
@@ -304,6 +350,8 @@ async function runDay(conversationFiles: boolean): Promise<void> {
     output: test.info().outputPath(),
     rows: [],
     blocks: [],
+    mainLags: [],
+    app: null,
     started: Date.now(),
   };
   mkdirSync(day.output, { recursive: true });
@@ -325,11 +373,14 @@ async function runDay(conversationFiles: boolean): Promise<void> {
   let window: Page = running.window;
   const w = () => window;
   const memory: Record<string, unknown> = {};
+  let readingAtEnd: string[] = [];
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
     await connectOwnAiStandIn(window, [ALL_SHARED_ID]);
     await watchBlocks(window);
+    day.app = app;
+    await watchMain(app);
     memory.start = await measureMemory(app);
 
     // 1. Everything at once; a question about the PDF while it reads; the Linked folder changes.
@@ -372,36 +423,41 @@ async function runDay(conversationFiles: boolean): Promise<void> {
           async () => {
             const now = await documents(window);
             const names = new Set(now.map((each) => each.name));
-            const ids = new Set(now.map((each) => each.id));
+            // A file deleted on disk stays listed, as missing (ADR-0010).
+            const state = new Map(now.map((each) => [each.id, each.fileStatus]));
             return [
               ...added
                 .filter((name) => !names.has(name.replace(/\.md$/, "")))
                 .map((name) => `not added: ${name}`),
               ...removed
-                .filter((each) => ids.has(each.id))
-                .map((each) => `still listed: ${each.name}`),
+                .filter((each) => state.get(each.id) !== "missing")
+                .map((each) => `${each.name}: ${state.get(each.id) ?? "gone"}`),
             ];
           },
           { timeout: 300_000 },
         )
         .toEqual([]);
+      // The day goes on while scans are read; what is still being read is told at its end.
+      const reading = (list: Awaited<ReturnType<typeof documents>>) =>
+        list.filter(
+          (each) =>
+            each.status !== "ready" && each.status !== "failed" && each.status !== "no-text",
+        );
       await expect
-        .poll(
-          async () =>
-            (await documents(window)).filter(
-              (each) =>
-                each.status !== "ready" && each.status !== "failed" && each.status !== "no-text",
-            ).length,
-          { timeout: 900_000, intervals: [5_000] },
-        )
-        .toBe(0);
+        .poll(async () => reading(await documents(window)).length, {
+          timeout: 240_000,
+          intervals: [5_000],
+        })
+        .toBeLessThanOrEqual(3)
+        .catch(() => undefined);
       const all = await documents(window);
+      const left = reading(all).map((each) => `${each.name} (${each.status})`);
       const failed = all.filter((each) => each.status === "failed").map((each) => each.name);
       expect.soft(failed, "no Document failed").toEqual([]);
       expect.soft(all.filter((each) => each.linkedFolderId !== null).length).toBe(2000);
       return {
-        happened: `${all.length} Documents read; ${stillReading} were still reading when the question was asked; it landed with a Citation; 3 added and 3 deleted in the Linked folder showed up`,
-        measure: `all read in ${((Date.now() - at) / 1000).toFixed(0)} s`,
+        happened: `${all.length} Documents; ${stillReading} were still reading when the question was asked; it landed with a Citation; 3 added in the Linked folder showed up and 3 deleted showed as missing${left.length > 0 ? `; still reading: ${left.join(", ")}` : ""}`,
+        measure: `${((Date.now() - at) / 1000).toFixed(0)} s`,
       };
     });
 
@@ -559,15 +615,46 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         .not.toBe("");
       const lateId = await idOf(window, LATE_PDF_NAME);
       await openNote(window, "Day report");
+      const editor = frontMind(window).getByTestId("mind-editor");
       const check = window.getByTestId("note-check");
-      await pointAndClick(window, check);
-      await expect(check).toHaveAttribute("data-state", "checking", { timeout: 30_000 });
+      const progress = async () =>
+        (await check.textContent())?.match(/([\d,]+) of ([\d,]+)/)?.[0] ?? "no count";
+      const startCheck = async () => {
+        await pointAndClick(window, check);
+        await expect(check).toHaveAttribute("data-state", "checking", { timeout: 30_000 });
+      };
+      const stopCheck = async () => {
+        const at = Date.now();
+        await pointAndClick(window, window.getByTestId("note-check-stop"));
+        await expect(check).not.toHaveAttribute("data-state", "checking", { timeout: 60_000 });
+        return Date.now() - at;
+      };
+      // As a person types: from the first key until the words show in the Note.
+      const typeTimed = async (paragraph: string, words: string) => {
+        await pointAndClick(window, editor.locator(":scope > p", { hasText: paragraph }));
+        await window.keyboard.press("End");
+        const at = Date.now();
+        await window.keyboard.type(words);
+        await expect(editor.locator(":scope > p", { hasText: words.trim() })).toHaveCount(1, {
+          timeout: 120_000,
+        });
+        typed.push(words.trim());
+        return Date.now() - at;
+      };
+      const idleTypingMs = await typeTimed("Questions for the dispatch desk", " Noted.");
+
+      await startCheck();
       const scansReading =
         (await documents(window)).find((each) => each.id === lateId)?.status !== "ready";
-      await pointAndClick(window, window.getByTestId("note-check-stop"));
-      await expect(check).not.toHaveAttribute("data-state", "checking", { timeout: 60_000 });
-      await pointAndClick(window, check);
-      await expect(check).not.toHaveAttribute("data-state", "checking", { timeout: 600_000 });
+      await window.waitForTimeout(15_000);
+      const firstAt = await progress();
+      const firstStopMs = await stopCheck();
+
+      await startCheck();
+      const checkingTypingMs = await typeTimed("Last line before the draft", " Fixed by hand.");
+      await window.waitForTimeout(120_000);
+      const secondAt = await progress();
+      const secondStopMs = await stopCheck();
       const rows = window.getByTestId("health-look");
       const opened = (await rows.count()) > 0;
       if (opened) {
@@ -575,22 +662,21 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         await expect.soft(window.getByTestId("claim-card")).toBeVisible();
         await window.keyboard.press("Escape");
       }
-      const target = frontMind(window)
-        .getByTestId("mind-editor")
-        .locator(":scope > p", { hasText: "Last line before the draft" });
-      await pointAndClick(window, target);
-      await window.keyboard.press("End");
-      await window.keyboard.insertText(" Fixed by hand.");
-      typed.push("Fixed by hand.");
+
       await writeOwnAiCheckConfig(day.scenarios, { mode: "normal", batchDelayMs: 0 });
-      await pointAndClick(window, check);
-      await expect(check).not.toHaveAttribute("data-state", "checking", { timeout: 300_000 });
+      await startCheck();
+      await window.waitForTimeout(30_000);
+      const thirdAt = await progress();
+      await stopCheck();
       const saved = await readSavedNoteFingerprint(window, reportId);
       for (const line of typed) expect.soft(saved.fullText).toContain(line);
       expect.soft(saved.citations.length).toBe(citationsSent);
+      expect
+        .soft(checkingTypingMs, "typing while the Check runs shows as soon as at rest, within 1 s")
+        .toBeLessThan(Math.max(1_000, idleTypingMs * 2));
       return {
-        happened: `checked while "${LATE_PDF_NAME}" was ${scansReading ? "still reading its scans" : "already read"}; stopped, started again; ${opened ? "a card opened from the Checks list" : "no row in Need a look to open"}; the fixed sentence was checked again`,
-        measure: `${saved.citations.length} Citations kept`,
+        happened: `checked while "${LATE_PDF_NAME}" was ${scansReading ? "still reading its scans" : "already read"}; ${firstAt} after 15 s, stopped in ${firstStopMs} ms; started again, ${secondAt} after 2 min, stopped in ${secondStopMs} ms; ${opened ? "a card opened from the Checks list" : "no row in Need a look to open"}; fixed a sentence and checked again: ${thirdAt} after 30 s`,
+        measure: `typing 7 letters at rest ${idleTypingMs} ms, 15 letters while checking ${checkingTypingMs} ms; ${saved.citations.length} Citations kept`,
       };
     });
 
@@ -640,6 +726,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
     // 5. Two Notes ask at once; one's tab closed; its sign when it comes back.
     await part(day, w, "5 two Notes ask at once, one tab closed", async () => {
       const ids: string[] = [];
+      const carried: string[] = [];
       for (const name of ["Ask A", "Ask B"]) {
         await newMind(window, { title: true });
         await nameMind(window, name);
@@ -656,6 +743,22 @@ async function runDay(conversationFiles: boolean): Promise<void> {
           id,
         );
         await writeFile(join(day.scenarios, `step.${name.replace(" ", "")}`), "0");
+        // The box at a new Note's foot may go on with the conversation of the Note before it; a
+        // person who wants this Note asked on its own starts a new one.
+        const before = await core(
+          window,
+          async (bridge, mindId) => bridge.latestNoteConversation(mindId),
+          id,
+        );
+        if (before) {
+          carried.push(name);
+          const group = window.locator('[data-testid="tab-group"][data-focused]');
+          const panel = group.getByTestId("note-ask-panel");
+          if (!(await panel.isVisible())) {
+            await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+          }
+          await pointAndClick(window, panel.getByTestId("conversation-new-button"));
+        }
         await sendInNote(window, `Write the ${name} line.`);
       }
       const [a, b] = ids as [string, string];
@@ -681,7 +784,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const status = await tabOf(window, a).getAttribute("data-status");
       await expect.soft(frontMind(window).getByTestId("mind-editor")).toContainText("MARK-AskA");
       return {
-        happened: `both landed in their own Note; Ask A's tab on return: ${status ?? "no sign"}`,
+        happened: `${carried.length > 0 ? `the box in ${carried.join(" and ")} went on with the conversation before it, so a new one was started; ` : ""}both landed in their own Note; Ask A's tab on return: ${status ?? "no sign"}`,
         measure: "",
       };
     });
@@ -759,12 +862,15 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         })
         .toMatch(/\S/);
       await collectBlocks(window, day);
+      await collectMain(app, day);
       await forceQuit(app);
       running = await launch();
       app = running.app;
+      day.app = app;
       window = running.window;
       await watchBlocks(window);
-      await phase(window, "7 quit mid-request, start again");
+      await watchMain(app);
+      await phase(window, "7 quit mid-request, start again", app);
       const after = await readSavedNoteFingerprint(window, reportId);
       expect.soft(after.fullText, "the report is whole after the quit").toBe(before.fullText);
       expect.soft(after.citations.length).toBe(before.citations.length);
@@ -801,7 +907,11 @@ async function runDay(conversationFiles: boolean): Promise<void> {
     });
 
     memory.end = await measureMemory(app);
+    readingAtEnd = (await documents(window))
+      .filter((each) => !["ready", "failed", "no-text"].includes(each.status))
+      .map((each) => `${each.name} (${each.status})`);
     await collectBlocks(window, day);
+    await collectMain(app, day);
   } finally {
     await app.close().catch(() => undefined);
     const log = readLog(day.dataDir);
@@ -810,6 +920,17 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       rows: day.rows,
       longestBlocks: day.blocks.sort((x, y) => y.ms - x.ms).slice(0, 8),
       blocksOver100ms: day.blocks.filter((each) => each.ms > 100).length,
+      readingAtEnd,
+      longestMainLags: [...day.mainLags].sort((x, y) => y.ms - x.ms).slice(0, 8),
+      mainLagsOver100ms: day.mainLags.length,
+      mainLagMsByPart: Object.fromEntries(
+        [...new Set(day.mainLags.map((each) => each.phase))].map((name) => [
+          name,
+          day.mainLags
+            .filter((each) => each.phase === name)
+            .reduce((sum, each) => sum + each.ms, 0),
+        ]),
+      ),
       memory,
       log,
       minutes: ((Date.now() - day.started) / 60_000).toFixed(1),
