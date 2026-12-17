@@ -59,11 +59,21 @@ export function searchActionOf(
   pattern: string,
   places: Places,
   cwd?: string,
+  kind: "find" | "list" = "find",
 ): NoteAction | null {
   const where = searchPlaceOf(path, places, cwd);
   const value = [where.value, pattern]
     .filter((part) => part !== "")
     .join(where.value === "" ? "" : " ");
   const display = value === "" && where.isRoot ? "." : value;
-  return display === "" ? null : { kind: "read", value: display, inFolder: where.inFolder };
+  if (display === "") return null;
+  const targetPath = where.value !== "" ? where.value : where.isRoot ? "." : "";
+  const query = kind === "list" ? "" : pattern.trim();
+  return {
+    kind,
+    value: display,
+    inFolder: where.inFolder,
+    ...(where.inFolder && targetPath !== "" && { path: targetPath }),
+    ...(where.inFolder && query !== "" && { query }),
+  };
 }

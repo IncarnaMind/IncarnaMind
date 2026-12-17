@@ -8,7 +8,7 @@ import type {
   CustomAcpSetResult,
 } from "./agents/customAcpTypes";
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
-import type { NoteStep } from "./agents/noteStep";
+import type { NoteActionLibrary, NoteStep } from "./agents/noteStep";
 import type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
@@ -18,7 +18,7 @@ import type {
   FigureScheduleReason,
 } from "./chatModelNames";
 
-export type { FigureScheduleModel, FigureScheduleReason };
+export type { FigureScheduleModel, FigureScheduleReason, NoteActionLibrary };
 
 import type {
   DeckProposal,
@@ -14191,11 +14191,32 @@ export type RestoreDiscardedResult = "restored" | "already-restored" | "gone";
  * a tool of a server the User set up in it; a skill of the User's; any other tool, by name.
  */
 export interface NoteAction {
-  kind: "command" | "write" | "change" | "read" | "web" | "search" | "tool" | "skill" | "other";
+  kind:
+    | "command"
+    | "write"
+    | "change"
+    | "read"
+    | "find"
+    | "list"
+    | "web"
+    | "search"
+    | "tool"
+    | "skill"
+    | "other";
   /** Exactly what it would run, write, read, open or search, or the tool's or skill's name: whole. */
   value: string;
   /** For a file: it is in the conversation's own folder. */
   inFolder?: boolean;
+  /** For a file search or listing (`find` / `list`): resolved target path and query kept apart. */
+  path?: string;
+  query?: string;
+  /** For a Codex `find` / `list` step: the shell command shown when the step is opened. */
+  command?: string;
+  /**
+   * For a `find` or `list` step inside the conversation's mirrored Library files (#4392): the
+   * Library-facing name(s) shown on the closed row while `value` / `command` keep the raw details.
+   */
+  library?: NoteActionLibrary;
   /** For a web page, or a command that would reach a site: the site. */
   host?: string;
   /** For a command: the folder it runs in, where that isn't the conversation's own. */

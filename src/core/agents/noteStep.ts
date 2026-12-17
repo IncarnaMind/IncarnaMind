@@ -8,6 +8,12 @@ import type {
   NoteWriteProblem,
 } from "../api";
 
+export type NoteActionLibrary =
+  | { kind: "documents"; query?: string }
+  | { kind: "document"; name: string; query?: string }
+  | { kind: "folder"; name: string }
+  | { kind: "library" };
+
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
