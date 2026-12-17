@@ -33,3 +33,18 @@ export interface TranscriptProblem {
   kind: "download" | "engine" | "save" | "speakers";
   message: string;
 }
+
+/** The Meeting stopped since this Transcript was last recorded: its Stop's work is under way or done. */
+export const afterStop = (state: { savedPath: string | null; state: TranscriptState }) =>
+  state.savedPath !== null ||
+  state.state === "finishing" ||
+  state.state === "saved" ||
+  state.state === "empty" ||
+  state.state === "failed";
+
+/** A stopped Meeting's Transcript that couldn't be finished and isn't being now (#687). */
+export const unfinishedAfterStop = (state: {
+  live: unknown;
+  finishing: unknown;
+  state: TranscriptState;
+}) => !state.live && !state.finishing && (state.state === "failed" || state.state === "finishing");

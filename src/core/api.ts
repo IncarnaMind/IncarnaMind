@@ -22,6 +22,7 @@ import type {
 
 export type { FigureScheduleModel, FigureScheduleReason, NoteActionLibrary };
 
+import type { CreateMindInput } from "./createMindInput";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -242,25 +243,7 @@ export type MindKind = (typeof MIND_KINDS)[number];
 /** The kind of every Mind made before kinds existed, and of a new Mind by default. */
 export const DEFAULT_MIND_KIND: MindKind = "mind";
 
-export interface CreateMindInput {
-  title?: string;
-  /**
-   * Its text starts with its title as a Heading 1, as a Mind made with its
-   * name does (#908); with no title, an empty one, its title to be typed.
-   */
-  headed?: boolean;
-  /** Defaults to `"mind"`. */
-  kind?: MindKind;
-  /** The Folder to make it in; none, or null: Not in a Folder. */
-  folderId?: string | null;
-  /**
-   * The model it is made from a conversation with (#2836): it becomes the Note's own pick, unless
-   * it is the Answers default or its provider isn't saved.
-   */
-  model?: ChatModelChoice | null;
-  /** The Search scope the Note starts with, stored in its Yjs settings (`setMindScope`, #4275). */
-  scope?: SearchScope | null;
-}
+export type { CreateMindInput } from "./createMindInput";
 
 /**
  * The newest content schema this version understands: the node types, marks
@@ -15361,6 +15344,11 @@ export interface CoreApi extends VersionsApi {
    */
   changeLayout(windowId: string, change: LayoutChange): Promise<WindowLayout>;
   /**
+   * The Notes whose box holds words or a choice for the next Question, in a window, all of them
+   * each time: a Note made by New note is never discarded while one is (#1337).
+   */
+  setNotesInUse(windowId: string, mindIds: string[]): Promise<void>;
+  /**
    * Adds PDF, TXT and Markdown files on their own, given their absolute
    * paths. Each is indexed where it is, never copied, and queued for
    * processing; "document.status" events report its progress. A file already
@@ -17962,6 +17950,7 @@ const methods: Record<CoreApiMethod, true> = {
   updateSettings: true,
   getLayout: true,
   changeLayout: true,
+  setNotesInUse: true,
   addDocuments: true,
   saveWebPage: true,
   keepWebPageLook: true,

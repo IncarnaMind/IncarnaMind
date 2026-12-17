@@ -89,10 +89,11 @@ import { whileOpen } from "../whileOpen";
 import type { AudioPart } from "./audioFiles";
 import { echoedBy, isEcho, repeats } from "./echoLines";
 import type { CaptureHealthRecords } from "./health";
-import { addRange, type Range } from "./ranges";
+import { addRange, partsIn, type Range } from "./ranges";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio, type Tracks } from "./tracks";
+import { afterStop, unfinishedAfterStop } from "./transcriptState";
 import type { MeetingWords } from "./words";
 
 /** Live text this far behind the audio has fallen behind. */
@@ -458,14 +459,6 @@ export function createTranscripts(options: TranscriptsOptions) {
   // file: lines written to the data folder's would never reach it.
   const canReopen = (state: State) =>
     !state.unreadable && (state.savedPath === null || state.savedPath === vttPath(state.meetingId));
-
-  /** The Meeting stopped since this Transcript was last recorded: its Stop's work is under way or done. */
-  const afterStop = (state: State) =>
-    state.savedPath !== null ||
-    state.state === "finishing" ||
-    state.state === "saved" ||
-    state.state === "empty" ||
-    state.state === "failed";
 
   /**
    * A stopped Meeting records again (#3762): its Transcript takes the lines that follow in the same
@@ -1449,13 +1442,21 @@ export function createTranscripts(options: TranscriptsOptions) {
     for (const state of states.values()) {
       if (state.live && !state.live.started) startEngine(state);
       if (state.state === "finishing" && !state.finishing) {
-        state.finishing = finish(state, state.reopened);
+        startFinish(state);
       }
     }
     options.changed();
   });
 
   // ---- Finishing ----
+
+  function startFinish(state: State): void {
+    const started = Promise.resolve();
+    state.finishing = started;
+    const running = finish(state, state.reopened);
+    // A finish that waits for the model returned at once and set this back to null, for `onReady`.
+    if (state.finishing === started) state.finishing = running;
+  }
 
   /** Adds a gap, merging one that overlaps a gap of its reason: a stall both sources saw is one gap. */
   function addGap(state: State, gap: TranscriptGap): void {
@@ -1491,14 +1492,7 @@ export function createTranscripts(options: TranscriptsOptions) {
 
   /** Transcribes a stretch from the audio on disk, each source on its own; the part with no audio left is a gap. */
   async function catchUp(state: State, range: Range): Promise<void> {
-    const parts = options
-      .partsOf(state.meetingId)
-      .filter(
-        (part) =>
-          (range.source !== "system" || part.source === "system") &&
-          part.offsetMs < range.toMs &&
-          part.offsetMs + part.durationMs > range.fromMs,
-      );
+    const parts = partsIn(options.partsOf(state.meetingId), range);
     // Microphone recovery still needs the computer's audio to cancel its echo.
     const toTranscribe =
       range.source === "microphone" ? parts.filter((part) => part.source === "microphone") : parts;
@@ -1611,13 +1605,16 @@ export function createTranscripts(options: TranscriptsOptions) {
     if (closed || reopened()) return;
     try {
       if (state.pending.length > 0) {
-        if (model.status().state !== "ready") {
+        // With no audio left to read, what is left becomes gaps without the engine (#687).
+        const audio = options.partsOf(state.meetingId);
+        const heard = state.pending.some((range) => partsIn(audio, range).length > 0);
+        if (heard && model.status().state !== "ready") {
           model.ensure();
           state.finishing = null;
           options.changed();
           return; // goes on when the model is ready (`onReady`)
         }
-        if (!(await whileOpen(isClosed, model.load()))) {
+        if (heard && !(await whileOpen(isClosed, model.load()))) {
           throw new EngineError(model.status().error?.message ?? "");
         }
         const done: Range[] = [];
@@ -2124,6 +2121,11 @@ export function createTranscripts(options: TranscriptsOptions) {
       persist(state);
     },
 
+    /** The stopped Meetings whose Transcripts couldn't be finished and aren't being now (#687). */
+    unfinished(): string[] {
+      return [...states.values()].filter(unfinishedAfterStop).map((each) => each.meetingId);
+    },
+
     isFinishing(meetingId: string): boolean {
       return Boolean(states.get(meetingId)?.finishing);
     },
@@ -2141,7 +2143,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       if (state.savedPath || state.state === "empty") return;
       if (state.cues.length === 0 && state.pending.length === 0) return;
       state.state = "finishing";
-      state.finishing = finish(state, state.reopened);
+      startFinish(state);
     },
 
     /**
@@ -2183,7 +2185,7 @@ export function createTranscripts(options: TranscriptsOptions) {
         startEngine(state);
       } else if ((state.state === "failed" || state.state === "finishing") && !state.finishing) {
         state.state = "finishing";
-        state.finishing = finish(state, state.reopened);
+        startFinish(state);
       }
       options.changed();
     },
