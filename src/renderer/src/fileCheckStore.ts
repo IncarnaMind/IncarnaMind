@@ -91,7 +91,7 @@ function putDoc(key: string, doc: CheckDoc | null): void {
     const docs = { ...state.docs, [key]: doc };
     const targets = doc ? withTargets(state.targets, [[key, doc.targetId]]) : state.targets;
     const unreadable = { ...state.unreadable };
-    if (doc) delete unreadable[key];
+    delete unreadable[key];
     return { docs, targets, unreadable };
   });
 }

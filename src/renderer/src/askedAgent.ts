@@ -266,18 +266,20 @@ function ended(end: OwnAiCheckEnd): void {
     afterCheckDocRefresh(end.mindId, () => {});
     return;
   }
-  const isCurrent = () => {
+  const currentRun = () => {
     const current = useAgentAsked.getState().byKey[key];
-    return (
-      current?.background === true && current.agent.id === end.pairingId && current.at === now.at
-    );
+    return current &&
+      current.background === true &&
+      current.agent.id === end.pairingId &&
+      current.at === now.at
+      ? current
+      : null;
   };
   afterCheckDocRefresh(
     end.mindId,
     () => {
-      const current = useAgentAsked.getState().byKey[key];
-      if (!current?.background || current.agent.id !== end.pairingId || current.at !== now.at)
-        return;
+      const current = currentRun();
+      if (!current) return;
       const problem = ownCheckEndProblem(end);
       put(
         key,
@@ -292,7 +294,7 @@ function ended(end: OwnAiCheckEnd): void {
       );
       notifyOwnCheckSettled(end);
     },
-    isCurrent,
+    () => currentRun() !== null,
   );
 }
 
@@ -301,30 +303,24 @@ function heardAskedCheckEnded(end: AskedCheckEnd): void {
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
   if (!now || now.background || now.agent.id !== end.pairingId) return;
-  const isCurrent = () => {
+  const currentRun = () => {
     const current = useAgentAsked.getState().byKey[key];
-    return (
-      !!current &&
+    return current &&
       !current.background &&
       current.agent.id === end.pairingId &&
       current.at === now.at
-    );
+      ? current
+      : null;
   };
   afterCheckDocRefresh(
     end.mindId,
     () => {
-      const current = useAgentAsked.getState().byKey[key];
-      if (
-        !current ||
-        current.background ||
-        current.agent.id !== end.pairingId ||
-        current.at !== now.at
-      )
-        return;
+      const current = currentRun();
+      if (!current) return;
       const problem = askedCheckEndProblem(end);
       put(key, problem ? { ...current, state: "failed", problem } : null);
     },
-    isCurrent,
+    () => currentRun() !== null,
   );
 }
 

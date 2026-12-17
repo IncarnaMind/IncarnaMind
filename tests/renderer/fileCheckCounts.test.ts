@@ -624,14 +624,15 @@ describe("file check counts at start and end (#4374)", () => {
     const doc = docxDocument("doc-app-hung", "hash-app-hung");
     const targetId = "file:app-hung";
     const mid = makeCheckDoc(doc.id, doc.contentHash, targetId, ["contradicted"], false);
-    const final = makeCheckDoc(doc.id, doc.contentHash, targetId, ["supported"], true);
+    const retry = deferred<CheckDoc | null>();
     let reads = 0;
     let runs = 0;
     readCheckDocImpl = () => {
       reads += 1;
       if (reads === 1) return Promise.resolve(mid);
       if (reads === 2) return new Promise<CheckDoc | null>(() => undefined);
-      return Promise.resolve(final);
+      if (reads === 3) return new Promise<CheckDoc | null>(() => undefined);
+      return retry.promise;
     };
     checkItemImpl = async () => {
       runs += 1;
@@ -650,7 +651,7 @@ describe("file check counts at start and end (#4374)", () => {
       await act(async () => vi.advanceTimersByTime(FINAL_READ_TIMEOUT_MS));
       await flushMicrotasks();
       expect(ui.button()?.getAttribute("title")).toContain("无法读取核对结果");
-      expect(ui.button()?.textContent).toContain("无法读取核对结果");
+      expect(ui.button()?.textContent).toContain("核对失败");
       expect(ui.card()?.querySelector('[data-testid="file-check-problem"]')?.textContent).toContain(
         "无法读取核对结果",
       );
@@ -662,7 +663,25 @@ describe("file check counts at start and end (#4374)", () => {
           ?.click(),
       );
       await flushMicrotasks();
-      expect(runs).toBe(2);
+      expect(runs).toBe(1);
+      expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+      expect(ui.card()?.querySelector('[data-testid="file-health-look"]')).toBeNull();
+      await act(async () => vi.advanceTimersByTime(FINAL_READ_TIMEOUT_MS));
+      await flushMicrotasks();
+      expect(ui.button()?.getAttribute("data-state")).toBe("failed");
+      expect(ui.button()?.getAttribute("title")).toContain("无法读取核对结果");
+      await act(() =>
+        ui
+          .card()
+          ?.querySelector<HTMLButtonElement>('[data-testid="file-check-try-again"]')
+          ?.click(),
+      );
+      await flushMicrotasks();
+      expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+      expect(ui.card()?.querySelector('[data-testid="file-health-look"]')).toBeNull();
+      await act(() => retry.resolve(null));
+      await flushMicrotasks();
+      expect(runs).toBe(1);
       expect(ui.card()?.querySelector('[data-testid="file-check-problem"]')).toBeNull();
       expect(ui.button()?.getAttribute("data-state")).toBe("check");
       ui.stop();
@@ -960,10 +979,10 @@ describe("file check counts at start and end (#4374)", () => {
         vi.advanceTimersByTime(FINAL_READ_TIMEOUT_MS);
       });
       await flushMicrotasks();
-      expect(ui.button()?.getAttribute("title")).toContain("Couldn’t read Check results");
-      expect(ui.button()?.textContent).toContain("Couldn’t read Check results");
+      expect(ui.button()?.getAttribute("title")).toContain("Couldn’t read the results");
+      expect(ui.button()?.textContent).toContain("Check failed");
       expect(ui.card()?.querySelector('[data-testid="file-check-problem"]')?.textContent).toContain(
-        "Couldn’t read Check results",
+        "Couldn’t read the results",
       );
       expect(ui.card()?.querySelector('[data-testid="file-check-try-again"]')).not.toBeNull();
       expect(ui.card()?.querySelector('[data-testid="file-health-look"]')).toBeNull();
@@ -1028,7 +1047,7 @@ describe("file check counts at start and end (#4374)", () => {
         problem: null,
       });
       await flushMicrotasks();
-      expect(ui.button()?.getAttribute("title")).toContain("Couldn’t read Check results");
+      expect(ui.button()?.getAttribute("title")).toContain("Couldn’t read the results");
       expect(ui.card()?.querySelector('[data-testid="file-check-try-again"]')).not.toBeNull();
       expect(ui.card()?.querySelector('[data-testid="file-health-look"]')).toBeNull();
       expect(reported.length).toBeGreaterThan(0);

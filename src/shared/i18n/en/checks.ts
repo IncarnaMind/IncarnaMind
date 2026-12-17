@@ -96,7 +96,7 @@ export const messages = {
   "checks.running.reading": "Waiting for the Documents to be read…",
   "checks.smallModel": "Small model: its verdicts may be wrong. A larger one is more reliable.",
   "checks.stop": "Stop",
-  "checks.resultsUnreadable": "Couldn’t read Check results",
+  "checks.resultsUnreadable": "Couldn’t read the results",
   "checks.tryAgain": "Try again",
   "checks.uncovered": "Your Documents don’t cover most of this",
 } as const satisfies Record<string, string>;
