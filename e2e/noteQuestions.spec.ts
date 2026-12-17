@@ -6970,6 +6970,16 @@ test("scrolling a capped card body never re-plans layout or re-arms the answers 
 
       // 4. Resize while scrolled plans the exact same bodyMax as at the top and re-arms the 400 ms wait.
       {
+        const resizeZoomed = async (width: number, height: number) => {
+          const bw = await app.browserWindow(window);
+          await bw.evaluate((win, size) => win.setContentSize(size.width, size.height), {
+            width,
+            height,
+          });
+          await expect
+            .poll(() => window.evaluate(() => [globalThis.innerWidth, globalThis.innerHeight]))
+            .toEqual([Math.round(width / zoom), Math.round(height / zoom)]);
+        };
         const { before, card, body } = await openCappedChange();
         const atTop = await body.evaluate((el) => el.style.maxHeight);
         await body.evaluate((el) => {
@@ -6977,16 +6987,14 @@ test("scrolling a capped card body never re-plans layout or re-arms the answers 
         });
         await waitFrames(2);
         await watchWaitAndMaxHeight(card);
-        await setWindowSize(app, window, 980, 620);
-        await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(620 / zoom));
+        await resizeZoomed(990, 630);
         const onResize = await readWaitAndMaxHeight(card);
         expect([zoom, "resize-armed-wait", onResize.waitArmed > 0]).toEqual([
           zoom,
           "resize-armed-wait",
           true,
         ]);
-        await setWindowSize(app, window, 900, 560);
-        await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / zoom));
+        await resizeZoomed(900, 560);
         await expect(card).not.toHaveAttribute("data-answers-wait");
         const afterResize = await body.evaluate((el) => el.style.maxHeight);
         expect([zoom, "resize-same-plan", afterResize]).toEqual([zoom, "resize-same-plan", atTop]);

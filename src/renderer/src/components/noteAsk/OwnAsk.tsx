@@ -1035,8 +1035,6 @@ function useFit(
   const [seen, setSeen] = useState({ shown: true, reachable: true, short: false });
   const fitRef = useRef(fit);
   fitRef.current = fit;
-  const seenRef = useRef(seen);
-  seenRef.current = seen;
   const [said, setSaid] = useState(3);
   const [view, setView] = useState("");
   const userScrolledBody = useRef(false);
@@ -1232,68 +1230,6 @@ function useFit(
     });
 
     const frame = scroller.getBoundingClientRect();
-    const band = shownIn(scroller);
-    const { top, bottom, edge } = band;
-    const bodyBox = bodyEl?.getBoundingClientRect();
-    const partBandAt = (by: number) =>
-      bodyEl && bodyBox && bodyMax !== null
-        ? {
-            top: Math.max(
-              top,
-              bodyBox.top -
-                by +
-                bodyEl.clientTop +
-                (command && bodyEl.scrollTop > 1 ? BODY_FADE : 0),
-            ),
-            bottom: Math.min(
-              bottom,
-              bodyBox.top -
-                by +
-                bodyEl.clientTop +
-                bodyEl.clientHeight -
-                (command && bodyEl.scrollTop + bodyEl.clientHeight < bodyEl.scrollHeight - 1
-                  ? BODY_FADE
-                  : 0),
-            ),
-          }
-        : band;
-    const thing = shown?.getBoundingClientRect();
-    const parts = (
-      command
-        ? [shown]
-        : [
-            shown,
-            named.current ?? element.querySelector<HTMLElement>(".approval-title"),
-            element.querySelector<HTMLElement>('[data-testid="own-ask-change"]'),
-          ]
-    ).flatMap((part) => {
-      if (!part) return [];
-      const rect = part === shown && thing ? thing : part.getBoundingClientRect();
-      return rect.height >= 1 ? [{ top: rect.top, bottom: rect.bottom }] : [];
-    });
-    const shows = (by: number) => {
-      const visibleBand = partBandAt(by);
-      return parts.some((part) =>
-        showsIn({ top: part.top - by, bottom: part.bottom - by }, visibleBand, 2 * line + 6),
-      );
-    };
-    const block = actionsEl;
-    const row =
-      block?.querySelector('[role="toolbar"] > button:not([hidden])') != null
-        ? block.getBoundingClientRect()
-        : undefined;
-    const reachSpan = command ? minCommandBox : 2 * line + 6;
-    const reach =
-      row !== undefined &&
-      (bodyMax !== null
-        ? bodyBox !== undefined && at.height <= bottom - top + 1
-        : parts.some(
-            (part) =>
-              Math.max(row.bottom, Math.min(part.bottom, part.top + reachSpan)) -
-                Math.min(row.top, part.top) <=
-              bottom - top + 1,
-          ));
-
     const now = fitting.current;
     if (bodyMax !== null) {
       now.at[fit.tight] = Math.min(
@@ -1359,52 +1295,25 @@ function useFit(
     }
     setView(`${Math.round(scroller.clientHeight)} ${window.innerHeight}`);
 
-    // Reaching an answer by Tab scrolls its block into view: what it would do must stay in view
-    // then too.
-    const by = !row
-      ? 0
-      : row.bottom > bottom
-        ? row.bottom - bottom
-        : row.top < top
-          ? row.top - top
-          : 0;
-    // Too short for what it would do and its answers together, with nothing left to give up, or
-    // nothing it gives up for open Details: the answers show once what it would do has been drawn
-    // in view, as it scrolls by (#3988).
-    const short = !reach && (tight === levels.at(-1) || opened > 0);
-    const next = {
-      shown: shows(0) || short || (read && bodyMax !== null),
-      reachable:
-        short ||
-        (row !== undefined &&
-          row.bottom - row.top <= bottom - top &&
-          ((shows(0) && shows(by)) || (read && bodyMax !== null))),
-      short,
-    };
-    setSeen((was) =>
-      was.shown === next.shown && was.reachable === next.reachable && was.short === next.short
-        ? was
-        : next,
-    );
     // More of it below, a scroll away: its foot fades, as the box of the thing itself does, down
     // through the box's own foot to its edge, which a sticky fade alone stops short of.
     setStyle(element, "--own-ask-foot", `${foot}px`);
     setStyle(element, "--own-ask-card-fade", `${cardFadeOf(scroller)}px`);
-    markMoreBelow(element, scroller, edge);
+    syncSeenAndEdge(element, scroller, bodyMax, tight, opened);
     // The box's room is settled for this render: what depends on it is measured now, before it is
     // drawn. A frame later, the box of the thing itself would show taller without its line count,
     // its second line read there, then given up (#3942).
     if (!changed || pass.count > FIT_PASSES) settled.current();
   };
-  const updateEdgeAndSeen = useRef((_recomputeSeen: boolean) => {});
-  updateEdgeAndSeen.current = (recomputeSeen: boolean) => {
-    const element = card.current;
-    const scroller = element ? scrollerOf(element) : null;
-    if (!element || !scroller) return;
+  const syncSeenAndEdge = (
+    element: HTMLElement,
+    scroller: HTMLElement,
+    bodyMax: number | null,
+    tight: Tight,
+    opened: number,
+  ) => {
     const band = shownIn(scroller);
     const { top, bottom, edge } = band;
-    markMoreBelow(element, scroller, edge);
-    if (!recomputeSeen) return;
     const bodyEl = body.current;
     const actionsEl = answers.current;
     const shown = open ? box.current : null;
@@ -1414,7 +1323,6 @@ function useFit(
       : 18;
     const padY = command ? valuePadY(valueText.current) : 12;
     const minCommandBox = Math.ceil(3 * line + padY);
-    const bodyMax = fitRef.current.bodyMax;
     const bodyBox = bodyEl?.getBoundingClientRect();
     const partBandAt = (by: number) =>
       bodyEl && bodyBox && bodyMax !== null
@@ -1473,9 +1381,13 @@ function useFit(
                 Math.min(row.top, part.top) <=
               bottom - top + 1,
           ));
-    const opened = element.querySelectorAll(".own-ask-granted").length;
     const levels = open && !command ? BOX_STEPS : NO_STEPS;
-    const short = !reach && (fitRef.current.tight === levels.at(-1) || opened > 0);
+    // Too short for what it would do and its answers together, with nothing left to give up, or
+    // nothing it gives up for open Details: the answers show once what it would do has been drawn
+    // in view, as it scrolls by (#3988).
+    const short = !reach && (tight === levels.at(-1) || opened > 0);
+    // Reaching an answer by Tab scrolls its block into view: what it would do must stay in view
+    // then too.
     const by = !row
       ? 0
       : row.bottom > bottom
@@ -1496,6 +1408,20 @@ function useFit(
       was.shown === next.shown && was.reachable === next.reachable && was.short === next.short
         ? was
         : next,
+    );
+    markMoreBelow(element, scroller, edge);
+  };
+  const updateEdgeAndSeen = useRef(() => {});
+  updateEdgeAndSeen.current = () => {
+    const element = card.current;
+    const scroller = element ? scrollerOf(element) : null;
+    if (!element || !scroller) return;
+    syncSeenAndEdge(
+      element,
+      scroller,
+      fitRef.current.bodyMax,
+      fitRef.current.tight,
+      element.querySelectorAll(".own-ask-granted").length,
     );
   };
   // Plan layout only when content, Details, wrapping, or a prior layout pass changes — never on
@@ -1520,7 +1446,7 @@ function useFit(
   useLayoutEffect(() => {
     if (!read) return;
     if (command && fitRef.current.bodyMax === null) measure.current();
-    else updateEdgeAndSeen.current(true);
+    else updateEdgeAndSeen.current();
   }, [read, command]);
   useLayoutEffect(() => {
     const element = card.current;
@@ -1544,9 +1470,7 @@ function useFit(
       ) {
         userScrolledBody.current = true;
       }
-      updateEdgeAndSeen.current(
-        event.target === scroller && fitRef.current.bodyMax === null && !seenRef.current.short,
-      );
+      updateEdgeAndSeen.current();
     };
     const ends = ["wheel", "pointerdown", "touchstart", "keydown", "resize"] as const;
     for (const kind of ends)

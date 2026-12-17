@@ -46,6 +46,22 @@ beforeAll(async () => {
     },
   );
   Object.assign(window, { incarnamind: bridge, incarnamindFiles: bridge, innerHeight: 600 });
+  for (const prop of [
+    "scrollHeight",
+    "clientHeight",
+    "clientTop",
+    "offsetHeight",
+    "offsetWidth",
+    "offsetTop",
+    "offsetLeft",
+  ]) {
+    if (!(prop in window.HTMLElement.prototype)) {
+      Object.defineProperty(window.HTMLElement.prototype, prop, {
+        get: () => 0,
+        configurable: true,
+      });
+    }
+  }
   const globals: Record<string, unknown> = {
     document,
     window,
@@ -55,8 +71,8 @@ beforeAll(async () => {
     Node: window.Node,
     NodeFilter: { SHOW_TEXT: 4 },
     MutationObserver: window.MutationObserver,
-    requestAnimationFrame: () => 0,
-    cancelAnimationFrame: () => undefined,
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 16),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
     ResizeObserver: class {
       private entry: { callback: ResizeObserverCallback; targets: Set<Element> };
       constructor(callback: ResizeObserverCallback) {
@@ -79,10 +95,13 @@ beforeAll(async () => {
       disconnect() {}
     },
     getComputedStyle: (el: Element) => {
-      const cls = el.getAttribute("class") ?? "";
+      const classes = el.classList;
       return {
+        overflowX: "visible",
         overflowY:
-          cls.includes("own-ask-scroller") || cls.includes("own-ask-body") ? "auto" : "visible",
+          classes.contains("own-ask-scroller") || classes.contains("own-ask-body")
+            ? "auto"
+            : "visible",
         paddingTop: "8px",
         paddingBottom: "8px",
         lineHeight: "20px",
@@ -465,6 +484,408 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
         vi.advanceTimersByTime(ANSWERS_WAIT_MS);
       });
       expect(c3.cardEl.hasAttribute("data-answers-wait")).toBe(false);
+    },
+  );
+
+  // protects=a capped command card matches main's visibility when scrolled so the command is out of sight and back at 100%, 125%, and 150% zoom (hidden before read, kept drawn after read with no layout re-plan or wait re-arm); fails_when=scroll re-plans layout, re-arms data-answers-wait, or disagrees with main's visibility
+  test.each([1, 1.25, 1.5])(
+    "capped command card scrolled out of sight and back matches main before and after read at %sx zoom",
+    async (zoom) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("devicePixelRatio", zoom);
+      container = document.createElement("div");
+      container.className = "own-ask-scroller";
+      Object.defineProperty(container, "clientHeight", { get: () => 220, configurable: true });
+      Object.defineProperty(container, "scrollHeight", { get: () => 220, configurable: true });
+      Object.defineProperty(container, "clientTop", { get: () => 0, configurable: true });
+      container.getBoundingClientRect = () =>
+        ({ top: 100, bottom: 320, left: 0, right: 400, width: 400, height: 220 }) as DOMRect;
+      document.body.append(container);
+
+      const path = "../../src/renderer/src/components/noteAsk/OwnAsk.tsx";
+      const { QuestionCard }: { QuestionCard: ComponentType<Record<string, unknown>> } =
+        await import(path);
+
+      const flushRaf = async () => {
+        await act(async () => {
+          vi.advanceTimersByTime(32);
+        });
+      };
+
+      const action: NoteAction = {
+        kind: "command",
+        value: "echo hello",
+        description: "Print a greeting line",
+        folder: "/workspace/harbour",
+      };
+
+      let bodyScroll = 0;
+      let bodyCapVal = 140;
+      vi.spyOn(document, "createRange").mockImplementation(() => {
+        let active: Node | null = null;
+        return {
+          setStart(node: Node) {
+            active = node;
+          },
+          setEnd() {},
+          getClientRects() {
+            const parent = active?.parentElement ?? null;
+            const inValue = parent?.closest(".own-ask-value") !== null;
+            const y = inValue ? 48 : 12;
+            const top = snapAt(108 + y - bodyScroll, zoom);
+            const bottom = snapAt(108 + y + 20 - bodyScroll, zoom);
+            return [
+              { top, bottom, left: 0, right: 200, width: 200, height: bottom - top },
+            ] as unknown as DOMRectList;
+          },
+        } as unknown as Range;
+      });
+
+      root = createRoot(container);
+      await act(() =>
+        root?.render(
+          createElement(QuestionCard, {
+            question: {
+              id: `ask-cmd-${zoom}`,
+              action,
+              answers: ["deny", "once"],
+              suggested: [],
+              forRequest: [],
+            },
+            agent: "Claude Code",
+            mindId: "mind",
+            conversationId: "conv-1",
+          }),
+        ),
+      );
+      const cardEl = container.querySelector<HTMLElement>('[data-testid="own-ask-card"]');
+      const bodyEl = container.querySelector<HTMLElement>(".own-ask-body");
+      const shownEl = container.querySelector<HTMLElement>(".own-ask-shown");
+      const valueEl = container.querySelector<HTMLElement>(".own-ask-value");
+      const actionsEl = container.querySelector<HTMLElement>(".own-ask-actions");
+      if (!cardEl || !bodyEl || !shownEl || !valueEl || !actionsEl) {
+        throw new Error("Command card elements missing");
+      }
+      expect(cardEl.hasAttribute("data-plain")).toBe(false);
+
+      const bodyCap = () => Number.parseFloat(bodyEl.style.maxHeight) || bodyCapVal;
+      Object.defineProperty(bodyEl, "scrollTop", {
+        get: () => bodyScroll,
+        set: (v: number) => {
+          bodyScroll = v;
+        },
+        configurable: true,
+      });
+      Object.defineProperty(bodyEl, "scrollHeight", { get: () => 260, configurable: true });
+      Object.defineProperty(bodyEl, "clientHeight", { get: () => bodyCap(), configurable: true });
+      Object.defineProperty(bodyEl, "clientTop", { get: () => 0, configurable: true });
+      Object.defineProperty(shownEl, "scrollTop", {
+        get: () => 0,
+        set: () => {},
+        configurable: true,
+      });
+      Object.defineProperty(shownEl, "scrollHeight", { get: () => 36, configurable: true });
+      Object.defineProperty(shownEl, "clientHeight", { get: () => 36, configurable: true });
+      Object.defineProperty(shownEl, "clientTop", { get: () => 0, configurable: true });
+      Object.defineProperty(cardEl, "offsetWidth", { get: () => 380, configurable: true });
+      Object.defineProperty(cardEl, "offsetHeight", {
+        get: () => bodyCap() + 56,
+        configurable: true,
+      });
+      Object.defineProperty(cardEl, "clientHeight", {
+        get: () => bodyCap() + 54,
+        configurable: true,
+      });
+      bodyEl.getBoundingClientRect = () =>
+        ({
+          top: 108,
+          bottom: 108 + bodyCap(),
+          left: 0,
+          right: 380,
+          width: 380,
+          height: bodyCap(),
+        }) as DOMRect;
+      shownEl.getBoundingClientRect = () =>
+        ({
+          top: 108 + 42 - bodyScroll,
+          bottom: 108 + 78 - bodyScroll,
+          left: 16,
+          right: 364,
+          width: 348,
+          height: 36,
+        }) as DOMRect;
+      valueEl.getBoundingClientRect = () =>
+        ({
+          top: 108 + 48 - bodyScroll,
+          bottom: 108 + 68 - bodyScroll,
+          left: 16,
+          right: 364,
+          width: 348,
+          height: 20,
+        }) as DOMRect;
+      actionsEl.getBoundingClientRect = () =>
+        ({
+          top: 108 + bodyCap(),
+          bottom: 164 + bodyCap(),
+          left: 0,
+          right: 380,
+          width: 380,
+          height: 56,
+        }) as DOMRect;
+      cardEl.getBoundingClientRect = () =>
+        ({
+          top: 108,
+          bottom: 164 + bodyCap(),
+          left: 0,
+          right: 380,
+          width: 380,
+          height: bodyCap() + 56,
+        }) as DOMRect;
+
+      // Trigger layout plan (capped body).
+      await act(async () => {
+        for (const obs of resizeObservers) {
+          if (obs.targets.has(cardEl)) obs.callback([], {} as ResizeObserver);
+        }
+      });
+      const plannedMax = bodyEl.style.maxHeight;
+      expect(plannedMax).not.toBe("");
+      bodyCapVal = Number.parseFloat(plannedMax);
+
+      // 1. Before read: Allow stays hidden in sight, scrolled out of sight, and scrolled back.
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
+      bodyEl.scrollTop = 120;
+      await act(async () => {
+        bodyEl.dispatchEvent(new window.Event("scroll", { bubbles: false }));
+      });
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
+      expect(bodyEl.style.maxHeight).toBe(plannedMax);
+      bodyEl.scrollTop = 0;
+      await act(async () => {
+        bodyEl.dispatchEvent(new window.Event("scroll", { bubbles: false }));
+      });
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
+
+      // 2. Mark command as read via painted animation frames, then clear the 400 ms wait.
+      await flushRaf();
+      await flushRaf();
+      await act(async () => {
+        vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+      });
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
+      expect(cardEl.hasAttribute("data-answers-wait")).toBe(false);
+
+      // 3. After read on a capped body: matches main ("Once read, the pinned row stays through any
+      // scroll of the upper body") — scrolling the command out of sight and back keeps Allow drawn,
+      // never re-plans bodyMax, and never re-arms the 400 ms wait.
+      bodyEl.scrollTop = 120;
+      await act(async () => {
+        bodyEl.dispatchEvent(new window.Event("scroll", { bubbles: false }));
+      });
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
+      expect(bodyEl.style.maxHeight).toBe(plannedMax);
+      expect(cardEl.hasAttribute("data-answers-wait")).toBe(false);
+
+      bodyEl.scrollTop = 0;
+      await act(async () => {
+        bodyEl.dispatchEvent(new window.Event("scroll", { bubbles: false }));
+      });
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
+      expect(bodyEl.style.maxHeight).toBe(plannedMax);
+      expect(cardEl.hasAttribute("data-answers-wait")).toBe(false);
+    },
+  );
+
+  // protects=an uncapped command card hides Allow when the command scrolls out of sight and restores it when scrolled back, matching main without re-planning layout; fails_when=scroll skips seen recomputation on an uncapped card
+  test.each([1, 1.25, 1.5])(
+    "uncapped command card hides Allow when scrolled out of sight and restores it on return at %sx zoom",
+    async (zoom) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("devicePixelRatio", zoom);
+      container = document.createElement("div");
+      container.className = "own-ask-scroller";
+      let scrollerScroll = 0;
+      Object.defineProperty(container, "scrollTop", {
+        get: () => scrollerScroll,
+        set: (v: number) => {
+          scrollerScroll = v;
+        },
+        configurable: true,
+      });
+      Object.defineProperty(container, "clientHeight", { get: () => 156, configurable: true });
+      Object.defineProperty(container, "scrollHeight", { get: () => 520, configurable: true });
+      Object.defineProperty(container, "clientTop", { get: () => 0, configurable: true });
+      container.getBoundingClientRect = () =>
+        ({ top: 100, bottom: 256, left: 0, right: 400, width: 400, height: 156 }) as DOMRect;
+      document.body.append(container);
+
+      const path = "../../src/renderer/src/components/noteAsk/OwnAsk.tsx";
+      const { QuestionCard }: { QuestionCard: ComponentType<Record<string, unknown>> } =
+        await import(path);
+
+      const flushRaf = async () => {
+        await act(async () => {
+          vi.advanceTimersByTime(32);
+        });
+      };
+
+      const action: NoteAction = {
+        kind: "command",
+        value: "echo hello\necho world",
+        description: "Print two greeting lines",
+        folder: "/workspace/harbour",
+      };
+
+      vi.spyOn(document, "createRange").mockImplementation(() => {
+        let active: Node | null = null;
+        return {
+          setStart(node: Node) {
+            active = node;
+          },
+          setEnd() {},
+          getClientRects() {
+            const parent = active?.parentElement ?? null;
+            const inValue = parent?.closest(".own-ask-value") !== null;
+            if (inValue) {
+              const isSecond = (active?.textContent ?? "").includes("world");
+              const y = isSecond ? 68 : 48;
+              const top = snapAt(108 + y - scrollerScroll, zoom);
+              const bottom = snapAt(108 + y + 20 - scrollerScroll, zoom);
+              return [
+                { top, bottom, left: 0, right: 200, width: 200, height: bottom - top },
+              ] as unknown as DOMRectList;
+            }
+            const top = snapAt(108 + 12 - scrollerScroll, zoom);
+            const bottom = snapAt(108 + 32 - scrollerScroll, zoom);
+            return [
+              { top, bottom, left: 0, right: 200, width: 200, height: bottom - top },
+            ] as unknown as DOMRectList;
+          },
+        } as unknown as Range;
+      });
+
+      root = createRoot(container);
+      await act(() =>
+        root?.render(
+          createElement(QuestionCard, {
+            question: {
+              id: `ask-uncapped-${zoom}`,
+              action,
+              answers: ["deny", "once"],
+              suggested: [],
+              forRequest: [],
+            },
+            agent: "Claude Code",
+            mindId: "mind",
+            conversationId: "conv-1",
+          }),
+        ),
+      );
+      const cardEl = container.querySelector<HTMLElement>('[data-testid="own-ask-card"]');
+      const bodyEl = container.querySelector<HTMLElement>(".own-ask-body");
+      const shownEl = container.querySelector<HTMLElement>(".own-ask-shown");
+      const valueEl = container.querySelector<HTMLElement>(".own-ask-value");
+      const actionsEl = container.querySelector<HTMLElement>(".own-ask-actions");
+      if (!cardEl || !bodyEl || !shownEl || !valueEl || !actionsEl) {
+        throw new Error("Command card elements missing");
+      }
+
+      Object.defineProperty(bodyEl, "scrollTop", {
+        get: () => 0,
+        set: () => {},
+        configurable: true,
+      });
+      Object.defineProperty(bodyEl, "scrollHeight", { get: () => 260, configurable: true });
+      Object.defineProperty(bodyEl, "clientHeight", { get: () => 260, configurable: true });
+      Object.defineProperty(bodyEl, "clientTop", { get: () => 0, configurable: true });
+      Object.defineProperty(shownEl, "scrollTop", {
+        get: () => 0,
+        set: () => {},
+        configurable: true,
+      });
+      Object.defineProperty(shownEl, "scrollHeight", { get: () => 46, configurable: true });
+      Object.defineProperty(shownEl, "clientHeight", { get: () => 46, configurable: true });
+      Object.defineProperty(shownEl, "clientTop", { get: () => 0, configurable: true });
+      Object.defineProperty(cardEl, "offsetWidth", { get: () => 380, configurable: true });
+      Object.defineProperty(cardEl, "offsetHeight", { get: () => 176, configurable: true });
+      Object.defineProperty(cardEl, "clientHeight", { get: () => 174, configurable: true });
+      bodyEl.getBoundingClientRect = () =>
+        ({
+          top: 108 - scrollerScroll,
+          bottom: 228 - scrollerScroll,
+          left: 0,
+          right: 380,
+          width: 380,
+          height: 120,
+        }) as DOMRect;
+      shownEl.getBoundingClientRect = () =>
+        ({
+          top: 150 - scrollerScroll,
+          bottom: 196 - scrollerScroll,
+          left: 16,
+          right: 364,
+          width: 348,
+          height: 46,
+        }) as DOMRect;
+      valueEl.getBoundingClientRect = () =>
+        ({
+          top: 156 - scrollerScroll,
+          bottom: 196 - scrollerScroll,
+          left: 16,
+          right: 364,
+          width: 348,
+          height: 40,
+        }) as DOMRect;
+      actionsEl.getBoundingClientRect = () =>
+        ({
+          top: 228 - scrollerScroll,
+          bottom: 284 - scrollerScroll,
+          left: 0,
+          right: 380,
+          width: 380,
+          height: 56,
+        }) as DOMRect;
+      cardEl.getBoundingClientRect = () =>
+        ({
+          top: 108 - scrollerScroll,
+          bottom: 284 - scrollerScroll,
+          left: 0,
+          right: 380,
+          width: 380,
+          height: 176,
+        }) as DOMRect;
+
+      await act(async () => {
+        for (const obs of resizeObservers) {
+          if (obs.targets.has(cardEl)) obs.callback([], {} as ResizeObserver);
+        }
+      });
+      expect(bodyEl.style.maxHeight).toBe("");
+
+      // Before read: Allow stays hidden.
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
+
+      // After read: Allow shows in sight, hides when scrolled out of sight, and returns when scrolled back.
+      await flushRaf();
+      await flushRaf();
+      await act(async () => {
+        vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+      });
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
+
+      scrollerScroll = 140;
+      await act(async () => {
+        container?.dispatchEvent(new window.Event("scroll", { bubbles: false }));
+      });
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
+      expect(bodyEl.style.maxHeight).toBe("");
+
+      scrollerScroll = 0;
+      await act(async () => {
+        container?.dispatchEvent(new window.Event("scroll", { bubbles: false }));
+      });
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
+      expect(bodyEl.style.maxHeight).toBe("");
     },
   );
 });
