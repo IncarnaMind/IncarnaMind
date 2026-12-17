@@ -7,7 +7,9 @@
 import { holdsFigures } from "./figures";
 import { memoized } from "./memo";
 import { targetHash } from "./proposals";
-import { INLINE_NODE, isClaim, type SentenceSpan, sentenceSpans } from "./sentences";
+import { isClaim } from "./sentences";
+
+export { workbookCellSpans } from "./workbookCellSpans";
 
 /** A letter or digit: a formatted claim with none states nothing to check. */
 export const WORKBOOK_WORDS = /[\p{L}\p{N}]/u;
@@ -128,20 +130,6 @@ export function isWorkbookPeriodOrScaleCell(shown: string, colHeading = ""): boo
   const heading = colHeading.trim();
   if (heading === "" || NUMBERED_PERIOD_HEADING.test(heading)) return false;
   return QUALIFIER_COLUMN_HEADING.test(heading);
-}
-
-/**
- * Sentences of a per-cell workbook cell: normal `sentenceSpans` when the cell holds letters or
- * digits, falling back to the single trimmed non-empty span for symbol cells (`✓`, `✗`, `—`, `×`).
- */
-export function workbookCellSpans(text: string): SentenceSpan[] {
-  const spans = sentenceSpans(text);
-  if (spans.length > 0) return spans;
-  let from = 0;
-  let to = text.length;
-  while (from < to && (text[from] === INLINE_NODE || /\s/u.test(text[from] ?? ""))) from++;
-  while (to > from && (text[to - 1] === INLINE_NODE || /\s/u.test(text[to - 1] ?? ""))) to--;
-  return from < to ? [{ from, to }] : [];
 }
 
 /** One cell of a workbook table row as shared rules read it. */

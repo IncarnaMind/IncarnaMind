@@ -266,25 +266,36 @@ function ended(end: OwnAiCheckEnd): void {
     afterCheckDocRefresh(end.mindId, () => {});
     return;
   }
-  const startedAt = now.at;
-  afterCheckDocRefresh(end.mindId, () => {
+  const currentRun = () => {
     const current = useAgentAsked.getState().byKey[key];
-    if (!current?.background || current.agent.id !== end.pairingId || current.at !== startedAt)
-      return;
-    const problem = ownCheckEndProblem(end);
-    put(
-      key,
-      problem
-        ? {
-            ...current,
-            ...(end.outcome === "failed" && inConversation.toldThereOf(current)),
-            state: "failed",
-            problem,
-          }
-        : null,
-    );
-    notifyOwnCheckSettled(end);
-  });
+    return current &&
+      current.background === true &&
+      current.agent.id === end.pairingId &&
+      current.at === now.at
+      ? current
+      : null;
+  };
+  afterCheckDocRefresh(
+    end.mindId,
+    () => {
+      const current = currentRun();
+      if (!current) return;
+      const problem = ownCheckEndProblem(end);
+      put(
+        key,
+        problem
+          ? {
+              ...current,
+              ...(end.outcome === "failed" && inConversation.toldThereOf(current)),
+              state: "failed",
+              problem,
+            }
+          : null,
+      );
+      notifyOwnCheckSettled(end);
+    },
+    () => currentRun() !== null,
+  );
 }
 
 /** A check asked of the User's AI in its own chat ended: stop showing working (#3961). */
@@ -292,19 +303,25 @@ function heardAskedCheckEnded(end: AskedCheckEnd): void {
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
   if (!now || now.background || now.agent.id !== end.pairingId) return;
-  const startedAt = now.at;
-  afterCheckDocRefresh(end.mindId, () => {
+  const currentRun = () => {
     const current = useAgentAsked.getState().byKey[key];
-    if (
-      !current ||
-      current.background ||
-      current.agent.id !== end.pairingId ||
-      current.at !== startedAt
-    )
-      return;
-    const problem = askedCheckEndProblem(end);
-    put(key, problem ? { ...current, state: "failed", problem } : null);
-  });
+    return current &&
+      !current.background &&
+      current.agent.id === end.pairingId &&
+      current.at === now.at
+      ? current
+      : null;
+  };
+  afterCheckDocRefresh(
+    end.mindId,
+    () => {
+      const current = currentRun();
+      if (!current) return;
+      const problem = askedCheckEndProblem(end);
+      put(key, problem ? { ...current, state: "failed", problem } : null);
+    },
+    () => currentRun() !== null,
+  );
 }
 
 function progressed({ mindId, pairingId, done, total }: OwnAiCheckProgress): void {

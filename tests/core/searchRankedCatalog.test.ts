@@ -160,27 +160,28 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
     await linkWithoutFolderAndProcess(core, dir);
 
     const db = openDatabase(join(dataDir, DATABASE_FILE));
+    const insertedIds: string[] = [];
     try {
       const now = new Date().toISOString();
       const totalFillers = CATALOG_RANK_MIN_DOCS + 25;
-      const insertedIds: string[] = [];
       db.exec("BEGIN");
       for (let i = 0; i < totalFillers; i += 1) {
         const id = randomUUID();
         insertedIds.push(id);
         const isZh = i % 5 === 0;
         const name = isZh ? `华东港务分部报告 ${i + 1}` : `Wrenfield District Report ${i + 1}`;
-        const text = isZh
+        const base = isZh
           ? `${name}\n\n华东港务局按季度汇总泊位调度与财务核算记录 ${i + 1}。`
           : `${name}\n\nHarbour office berth schedule and budget clearance record ${i + 1} for 2025.`;
-        // Make the first 4 fillers pairs of duplicate content_hash copies.
-        const hashSource = i < 4 ? `dup-pair-${Math.floor(i / 2)}` : text;
+        const text = i < 4 ? `${base} Copyvariantneedle.` : base;
+        // The first two pairs use different read settings; the third pair is identical.
+        const hashSource = i < 6 ? `dup-pair-${Math.floor(i / 2)}` : text;
         const hash = createHash("sha256").update(hashSource).digest("hex");
         db.run(
           `INSERT INTO documents (
              id, content_hash, name, kind, size, status, path, source_kind, file_status,
-             keywords_version, created_at, updated_at
-           ) VALUES (?, ?, ?, 'markdown', ?, 'ready', ?, 'data-folder', 'available', ?, ?, ?)`,
+             keywords_version, created_at, updated_at, read_hidden_sheets, text_encoding
+           ) VALUES (?, ?, ?, 'markdown', ?, 'ready', ?, 'data-folder', 'available', ?, ?, ?, ?, ?)`,
           [
             id,
             hash,
@@ -190,6 +191,8 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
             OWN_INDEX_CURRENT_SINCE,
             now,
             now,
+            i === 1 ? 1 : 0,
+            i === 3 ? "windows-1252" : null,
           ],
         );
         const nameRow = db.get<{ row: number }>(
@@ -223,6 +226,35 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
       const cat = passageCatalog(db, stamp);
       expect(cat.docsWithPassagesCount).toBeGreaterThan(CATALOG_RANK_MIN_DOCS);
       expect(cat.hasDuplicates).toBe(true);
+
+      const first = cat.docIndex.get(insertedIds[0] ?? "");
+      const second = cat.docIndex.get(insertedIds[1] ?? "");
+      const third = cat.docIndex.get(insertedIds[2] ?? "");
+      const fourth = cat.docIndex.get(insertedIds[3] ?? "");
+      if (
+        first === undefined ||
+        second === undefined ||
+        third === undefined ||
+        fourth === undefined
+      )
+        throw new Error("Missing copies");
+      expect(cat.canonicalOfDoc[first]).not.toBe(cat.canonicalOfDoc[second]);
+      expect(cat.canonicalOfDoc[third]).not.toBe(cat.canonicalOfDoc[fourth]);
+      db.run("UPDATE documents SET read_hidden_sheets = 1 WHERE id = ?", [insertedIds[0] ?? ""]);
+      const changedHidden = documentDataStamp(db);
+      expect(changedHidden).not.toBe(stamp);
+      const hiddenCat = passageCatalog(db, changedHidden);
+      expect(hiddenCat.canonicalOfDoc[first]).toBe(hiddenCat.canonicalOfDoc[second]);
+      db.run("UPDATE documents SET read_hidden_sheets = 0 WHERE id = ?", [insertedIds[0] ?? ""]);
+      const restored = documentDataStamp(db);
+      db.run("UPDATE documents SET text_encoding = 'windows-1252' WHERE id = ?", [
+        insertedIds[2] ?? "",
+      ]);
+      const changedEncoding = documentDataStamp(db);
+      expect(changedEncoding).not.toBe(restored);
+      const encodingCat = passageCatalog(db, changedEncoding);
+      expect(encodingCat.canonicalOfDoc[third]).toBe(encodingCat.canonicalOfDoc[fourth]);
+      db.run("UPDATE documents SET text_encoding = NULL WHERE id = ?", [insertedIds[2] ?? ""]);
 
       const tinyScope = insertedIds.slice(0, 8);
       const largeScope = insertedIds.slice(
@@ -286,6 +318,14 @@ describe("catalog-backed exact FTS5 ranking (#3989)", () => {
       const zh = JSON.parse(resultText(zhRaw)) as Searched;
       expect(zh.passages[0]?.document).toBe("华东港务专项");
       expect(zh.passages[0]?.text).toContain("98.4%");
+      const copies = JSON.parse(
+        resultText(
+          await agent.callTool({ name: "search", arguments: { query: "copyvariantneedle" } }),
+        ),
+      ) as Searched;
+      expect(new Set(copies.passages.map((passage) => passage.documentId))).toEqual(
+        new Set(insertedIds.slice(0, 4)),
+      );
     } finally {
       await agent.close();
     }
