@@ -134,12 +134,17 @@ export function unreadyReasonOf(doc: {
   readonly status: string;
   readonly fileStatus: string;
   readonly failureReason: string | null;
+  readonly kind?: string;
+  readonly notRead?: string | null;
 }): "missing" | "reading" | "no-text" | "failed" | null {
   if (doc.fileStatus === "missing") return "missing";
   if (doc.status === "queued" || doc.status === "extracting") return "reading";
   if (doc.status === "no-text") return "no-text";
   if (doc.status === "failed") {
-    const partialPdf = doc.failureReason === "pages-unread" || doc.failureReason === "forms-unread";
+    const partialPdf =
+      doc.kind !== "image" &&
+      (doc.failureReason === "pages-unread" || doc.failureReason === "forms-unread") &&
+      doc.notRead !== null;
     return partialPdf ? null : "failed";
   }
   return null;
@@ -234,6 +239,7 @@ export async function collectSyncDocuments<
     readonly status: string;
     readonly fileStatus: string;
     readonly failureReason: string | null;
+    readonly notRead?: string | null;
   },
 >(input: {
   readonly allDocs: readonly TDoc[];
@@ -260,14 +266,21 @@ export async function collectSyncDocuments<
       unreadyDocuments.push({ id: doc.id, name: doc.name, kind: doc.kind, folderId, reason });
       continue;
     }
+    const notRead = doc.notRead || undefined;
+    const incomplete =
+      notRead !== undefined ||
+      (doc.status === "failed" &&
+        (doc.failureReason === "pages-unread" || doc.failureReason === "forms-unread"));
     documents.push({
       id: doc.id,
       name: doc.name,
       kind: doc.kind,
       folderId,
       contentHash: doc.contentHash,
-      contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}`,
+      contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}:${notRead ?? ""}`,
       size: 0,
+      ...(notRead !== undefined && { notRead }),
+      ...(incomplete && { incomplete: true }),
     });
   }
   return { documents, unreadyDocuments };

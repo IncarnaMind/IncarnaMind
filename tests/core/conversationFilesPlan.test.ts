@@ -424,7 +424,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
     expect(withheldConversationToolLine("search")).toContain("library/INDEX.txt");
     expect(withheldConversationToolLine("propose_changes")).toBeNull();
     expect(stripRawHandlesFromReply("Revenue was $48.2M [:1.2ab] [cite:abcd1234].", true)).toBe(
-      "Revenue was $48.2M .",
+      "Revenue was $48.2M.",
     );
 
     const bytes = (s: string) => Buffer.byteLength(s, "utf8");

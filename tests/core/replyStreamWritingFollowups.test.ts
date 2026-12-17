@@ -311,8 +311,8 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     expect(otherToolRefusal).toMatch(/not placed/i);
   });
 
-  it("Box 2: Stop during a writing and read-only Note ending normally keep plain words said before the writing", async () => {
-    // 2a. Stop during writing keeps pre-writing prose and drops writing text.
+  it("Box 2: Stop during a writing keeps pre-writing prose and streamed writing; read-only Note ending normally keeps pre-writing prose", async () => {
+    // 2a. Stop during writing keeps pre-writing prose and the text streamed before Stop.
     const midStream = gate();
     const stopped = gate();
     const envStop = await setupEnv(
@@ -346,8 +346,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     stopped.open();
     const endStop = await envStop.waitEnd(startStop);
     expect(endStop.state).toBe("stopped");
-    expect(endStop.reply).toBe("Checking the harbour log first.");
-    expect(endStop.reply).not.toContain("aborted writing");
+    expect(endStop.reply).toBe("Checking the harbour log first.\n\nHalf of the aborted writing");
 
     // 2b. Read-only pairing (switched to read-only before landing) ending normally keeps pre-writing prose.
     const midRo = gate();
@@ -591,7 +590,11 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
       expect(end.state, cutOff).toBe(cutOff === "stop" ? "stopped" : "failed");
       expect(end.reply, cutOff).toContain("First writing kept in reply.");
       expect(end.reply, cutOff).toMatch(/note changed while it was being written/i);
-      expect(end.reply, cutOff).not.toContain("Second writing cut off mid-stream.");
+      if (cutOff === "stop") {
+        expect(end.reply, cutOff).toContain("Second writing cut off mid-stream.");
+      } else {
+        expect(end.reply, cutOff).not.toContain("Second writing cut off mid-stream.");
+      }
     }
   });
 

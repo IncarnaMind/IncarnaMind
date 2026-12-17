@@ -209,7 +209,7 @@ export async function clearOneConversationFolder(
         ownFolder,
         recorded.libraryDir,
         async () => {
-          const read = await readManifestStatus(ownFolder, 0).catch(() => null);
+          const read = await readManifestStatus(ownFolder).catch(() => null);
           return read?.kind === "ok" ? read.manifest.libraryDir : undefined;
         },
       );
