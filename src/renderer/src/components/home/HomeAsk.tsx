@@ -3,6 +3,7 @@ import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { hasSearchScope } from "../../../../shared/searchScope";
 import {
   agentReachesScopeForNote,
+  agentReachesScopeItems,
   folderByDocumentMap,
   targetFolderForScope,
 } from "../../askScopeReach";
@@ -83,6 +84,12 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const trimmedLength = words.trim().length;
   const tooLong = agentRunsInNote && trimmedLength > MAX_NOTE_ASK_CHARS;
   const cantRead = agents !== null && agents.length > 0 && (refused || agent === null);
+  // The one Document asked about is the AI's to read; a new note in no Folder isn't (#4292).
+  const readsDocument =
+    activeScope?.documentIds.length === 1 &&
+    activeScope.folderIds.length === 0 &&
+    activeScope.tagIds.length === 0 &&
+    (agents ?? []).some((each) => agentReachesScopeItems(each, activeScope, groups, folderByDoc));
   const noAi = agents !== null && agents.length === 0 && ownAiOnly;
   const placeholder = agent ? t("home.ask.placeholder", { agent: agent.name }) : "";
 
@@ -238,8 +245,10 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
           }}
         >
           {agents.length === 1 && agents[0]
-            ? t("home.ask.cantRead.one", { agent: agents[0].name })
-            : t("home.ask.cantRead")}
+            ? t(readsDocument ? "home.ask.cantRead.document.one" : "home.ask.cantRead.one", {
+                agent: agents[0].name,
+              })
+            : t(readsDocument ? "home.ask.cantRead.document" : "home.ask.cantRead")}
         </ProblemLine>
       )}
       <div className="flex flex-wrap gap-2">

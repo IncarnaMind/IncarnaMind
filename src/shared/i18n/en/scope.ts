@@ -12,6 +12,8 @@ export const messages = {
   "scope.chip.count.items.one": "1 selected",
   "scope.chip.count.withDeleted": "{label} · {count} deleted",
   "scope.chip.count.withDeleted.one": "{label} · 1 deleted",
+  "scope.chip.count.withNotRead": "{label} · {count} not read",
+  "scope.chip.notRead": "Not read: {names}",
   "scope.chip.deleted": "It has been deleted, so the search ignores it.",
   "scope.chip.deleted.document": "Deleted Document",
   "scope.chip.deleted.folder": "Deleted Folder",

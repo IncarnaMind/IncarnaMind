@@ -89,7 +89,9 @@ export function openNodeSqlite(file: string, log?: Logger): Database {
         db.exec("COMMIT");
         return result;
       } catch (error) {
-        db.exec("ROLLBACK");
+        // A full disk or an I/O error has SQLite roll back on its own; a second ROLLBACK would
+        // throw and hide why the write failed.
+        if (db.isTransaction) db.exec("ROLLBACK");
         throw error;
       } finally {
         transactionDepth--;

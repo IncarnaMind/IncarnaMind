@@ -477,7 +477,7 @@ function useStatuses(): Status[] {
       );
       for (const item of state.documents) {
         if (!isListedDocument(item)) continue;
-        if (PROCESSING.has(item.status)) {
+        if (PROCESSING.has(item.status) && item.fileStatus !== "missing") {
           if (item.linkedFolderId === null || !paused.has(item.linkedFolderId)) {
             processing++;
             if (item.scan?.of === "scanned-pages") {

@@ -4,6 +4,8 @@ export const messages = {
   "home.active": "{time}有更新",
   "home.ask.cantRead": "你的 AI 无法读取新笔记",
   "home.ask.cantRead.one": "{agent} 无法读取新笔记",
+  "home.ask.cantRead.document": "你的 AI 能读取这个文档，但无法读取新笔记",
+  "home.ask.cantRead.document.one": "{agent} 能读取这个文档，但无法读取新笔记",
   "home.ask.placeholder": "就你的文件向{agent}提问…",
   "home.comingUp": "即将开始",
   "home.greeting.afternoon": "下午好",
