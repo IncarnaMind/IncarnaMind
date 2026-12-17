@@ -1374,3 +1374,165 @@ describe("AI writes into a kept tab history (#3839)", () => {
     expect(coreUndone).toEqual(["own-1:done"]);
   });
 });
+
+/**
+ * The window's sends wait, as an update in flight does, until `release` hands them to the core in
+ * order: a program's write that lands meanwhile was made without them.
+ */
+function holdSends(): () => Promise<void> {
+  const held: Uint8Array[] = [];
+  const through = bridge.applyMindUpdate;
+  bridge.applyMindUpdate = async (_mindId, update) => {
+    held.push(update);
+  };
+  return async () => {
+    bridge.applyMindUpdate = through;
+    for (const update of held.splice(0)) await through(MIND, update);
+  };
+}
+
+const ownStep = (request: string) => ({ requestId: agentOwnChangeRequestId(MIND), request });
+
+const serverLines = (): string[] =>
+  server
+    .getXmlFragment(MIND_CONTENT_FIELD)
+    .toArray()
+    .map((block) => (block instanceof Y.XmlElement ? block.toArray().join("") : ""));
+
+describe("typing in a Block a program's write removed before it saw the typing (#4632)", () => {
+  // protects=a program's removal made without the User's last keystrokes keeps the paragraph with them, in the window and the core, and one Undo and Redo of the write keep the typing (#4632); fails_when=the typed words are lost, the paragraph comes back twice, or Undo or Redo drops the typing
+  test("a removed paragraph the User was typing in is kept with the typing, through Undo and Redo", async () => {
+    const shown = await showInTab("tab-1", true);
+    const release = holdSends();
+    typeIn(shown.editor, "Theirs:", " typed");
+    shown.history.stopCapturing();
+    fromCore((note) => note.delete(1, 1), ownStep("step-remove"));
+    await release();
+    await settled(shown.editor, ["Mine:", "Theirs: typed"]);
+    expect(serverLines()).toEqual(["Mine:", "Theirs: typed"]);
+    expect(shown.editor.commands.undo()).toBe(true);
+    await settled(shown.editor, ["Mine:", "Theirs: typed"]);
+    expect(shown.editor.commands.redo()).toBe(true);
+    await settled(shown.editor, ["Mine:", "Theirs: typed"]);
+    expect(serverLines()).toEqual(["Mine:", "Theirs: typed"]);
+  });
+
+  // protects=a program's move made without the User's last keystrokes carries them to where the paragraph now stands, once (#4632); fails_when=the typing is lost or the paragraph stands in both places
+  test("a moved paragraph the User was typing in takes the typing where it now stands", async () => {
+    const shown = await showInTab("tab-1", true);
+    const release = holdSends();
+    typeIn(shown.editor, "Mine:", " typed");
+    shown.history.stopCapturing();
+    fromCore((note) => {
+      note.delete(0, 1);
+      note.push([paragraph("Mine:")]);
+    }, ownStep("step-move"));
+    await release();
+    await settled(shown.editor, ["Theirs:", "Mine: typed"]);
+    expect(serverLines()).toEqual(["Theirs:", "Mine: typed"]);
+    expect(shown.editor.commands.undo()).toBe(true);
+    await settled(shown.editor, ["Mine: typed", "Theirs:"]);
+    expect(shown.editor.commands.redo()).toBe(true);
+    await settled(shown.editor, ["Theirs:", "Mine: typed"]);
+    expect(serverLines()).toEqual(["Theirs:", "Mine: typed"]);
+  });
+
+  // protects=a move is followed only when exactly one Block the write added has the removed Block's words; otherwise the Block is put back where it was, so a paragraph too many can show but no typed word is lost (#4632); fails_when=the typing lands in one of two copies, in a paragraph whose words changed, or is lost
+  test.each([
+    ["two Blocks with its words", ["Mine:", "Mine:"], ["Mine: typed", "Theirs:", "Mine:", "Mine:"]],
+    [
+      "one Block with changed words",
+      ["Mine: changed"],
+      ["Mine: typed", "Theirs:", "Mine: changed"],
+    ],
+  ])("a write that adds %s puts the typed paragraph back where it was", async (_, added, lines) => {
+    const shown = await showInTab("tab-1", true);
+    const release = holdSends();
+    typeIn(shown.editor, "Mine:", " typed");
+    fromCore((note) => {
+      note.delete(0, 1);
+      note.push(added.map(paragraph));
+    }, ownStep("step-twice"));
+    await release();
+    await settled(shown.editor, lines);
+    expect(serverLines()).toEqual(lines);
+  });
+
+  // protects=a Block inside a list or table the write removed, or the list or table itself, comes back with the typing, from the outermost Block removed (#4632); fails_when=a nested Block's typing is lost or the list or table comes back without it
+  test.each([
+    ["a list item", (note: Y.XmlFragment) => (note.get(1) as Y.XmlElement).delete(1, 1)],
+    ["the list around it", (note: Y.XmlFragment) => note.delete(1, 1)],
+  ])("typing in %s the write removed is kept", async (_, remove) => {
+    serverWith([
+      inParagraph("Mine:"),
+      {
+        type: "bulletList",
+        content: [
+          { type: "listItem", content: [inParagraph("One")] },
+          { type: "listItem", content: [inParagraph("Two")] },
+        ],
+      },
+    ]);
+    const shown = await showInTab("tab-1", true);
+    const release = holdSends();
+    typeIn(shown.editor, "Two", " typed");
+    fromCore(remove, ownStep("step-nested"));
+    await release();
+    await settled(shown.editor, ["Mine:", "One", "Two typed"]);
+  });
+
+  // protects=typing in a table cell is kept when the write removes the table (#4632); fails_when=the cell's typing is lost
+  test("typing in a table cell is kept when the write removes the table", async () => {
+    serverWith([
+      inParagraph("Mine:"),
+      {
+        type: "table",
+        content: ["A", "B"].map((text) => ({
+          type: "tableRow",
+          content: [{ type: "tableCell", content: [inParagraph(text)] }],
+        })),
+      },
+    ]);
+    const shown = await showInTab("tab-1", true);
+    const release = holdSends();
+    typeIn(shown.editor, "B", " typed");
+    fromCore((note) => note.delete(1, 1), ownStep("step-table"));
+    await release();
+    await settled(shown.editor, ["Mine:", "A", "B typed"]);
+  });
+
+  // protects=a Block whose formatting alone changed holds no unseen words: the write's removal stands (#4632); fails_when=a Block the User only made bold comes back
+  test("a removed paragraph the User only made bold stays removed", async () => {
+    const shown = await showInTab("tab-1", true);
+    const release = holdSends();
+    const at = linesOf(shown.editor)[0]?.length ?? 0;
+    shown.editor.view.dispatch(
+      shown.editor.state.tr.addMark(at + 3, at + 9, shown.editor.schema.marks.bold.create()),
+    );
+    fromCore((note) => note.delete(1, 1), ownStep("step-bold"));
+    await release();
+    await settled(shown.editor, ["Mine:"]);
+    expect(serverLines()).toEqual(["Mine:"]);
+  });
+
+  // protects=two windows: the one that typed keeps the paragraph; the window holding the write's Undo drops it, so its Undo never brings the old paragraph back beside the kept one (#4632); fails_when=the paragraph stands twice after an Undo in either window
+  test("in two windows, the typing window keeps the paragraph and the other drops the write's Undo", async () => {
+    serverWith(["Mine:", "Theirs:"].map((text) => ({ ...inParagraph(text), attrs: { id: text } })));
+    const shown = await showInTab("tab-1", true);
+    const other = await anotherWindow();
+    const release = holdSends();
+    typeIn(other, "Theirs:", " typed");
+    fromCore((note) => {
+      firstText(note, 0).insert("Mine:".length, " AI");
+      note.delete(1, 1);
+    }, ownStep("step-two-windows"));
+    await release();
+    await settled(shown.editor, ["Mine: AI", "Theirs: typed"]);
+    await settled(other, ["Mine: AI", "Theirs: typed"]);
+    shown.editor.commands.undo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(serverLines().filter((line) => line.startsWith("Theirs:"))).toEqual(["Theirs: typed"]);
+    expect(linesOf(other).filter((line) => line.startsWith("Theirs:"))).toEqual(["Theirs: typed"]);
+  });
+});
