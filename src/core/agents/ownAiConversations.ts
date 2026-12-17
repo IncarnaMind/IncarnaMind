@@ -1934,7 +1934,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   }
 
-  const { checkRestoredBound, fixWordsFor, syncFixRequest, parseIncoming } =
+  const { checkRestoredBound, fixWordsFor, syncFixRequest, syncSentRequest, parseIncoming } =
     createNoteRequestSizing({
       ...options,
       db,
@@ -3072,7 +3072,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // requests store their structured `fix` and format strictly at delivery (#4059).
     const sent: (SentRequest & { words: string } & convFiles.SentFilesEntry & SentMeta)[] = [];
     const formatSentAtDelivery = (entry: (typeof sent)[number]) => {
-      const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing, mindId);
+      const wordsNow = syncSentRequest(entry, pairing, mindId, conversation.id);
       entry.words = wordsNow;
       // About the whole Note, as the record keeps it: the selection was the first request's.
       const meeting = withMeetingTemplate(
@@ -4994,7 +4994,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
-      const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing, mindId);
+      const sentNow = { turnId, words: turn.request, fix: turn.fix, purpose: turn.purpose };
+      const wordsNow = syncSentRequest(sentNow, pairing, mindId, conversation.id);
       turn.request = wordsNow;
       const live = withMeetingTemplate(
         options.liveMeeting?.(mindId, isMeetingNotes) ?? null,

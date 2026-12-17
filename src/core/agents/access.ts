@@ -13456,6 +13456,7 @@ export function createAgentAccess(
           visuals,
           newId: deps.newId,
           updateCitation: madeFor?.purpose,
+          cannotCite: conversationFiles,
         };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;

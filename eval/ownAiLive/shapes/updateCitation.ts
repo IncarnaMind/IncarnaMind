@@ -32,6 +32,7 @@ export const shape: LiveShape = {
         ...(ctx.mode && { mode: ctx.mode }),
         ...(ctx.model && { model: ctx.model }),
         timeoutMs: ctx.timeoutMs,
+        ...(ctx.conversationFiles && { conversationFiles: true }),
       });
       return {
         markdown: renderUpdateCitationMarkdown(report),

@@ -16,6 +16,7 @@ import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
 import { cliSearchFolders, normalizePathEntry } from "../../src/main/cliPresence";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
+import { filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
@@ -99,7 +100,7 @@ function fakeRunner() {
   };
 }
 
-async function setupEnv() {
+async function setupEnv(files = false) {
   const dataDir = await createTempDataFolder();
   const home = await createTempDataFolder();
   const applications = await createTempDataFolder();
@@ -114,7 +115,7 @@ async function setupEnv() {
 
   const core = startCore(dataDir, {
     paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
-    ownAi: run.adapter,
+    ...(await ownAiWithFiles(run.adapter, files)),
     agents: {
       ...(await agentsAdapter(dataDir)),
       shimScript: shim,
@@ -360,96 +361,106 @@ describe("tick to use, nothing installed, and optional external setup", () => {
   });
 
   // protects=turning a program off stops active and queued turns and preserves every saved conversation, reply and Citation with zero purge calls; fails_when=unticking deletes saved conversations, drops Citations, or calls runner.purge
-  it("stops current and queued turns on untick while keeping saved conversations, replies, Citations, and zero purge calls (#4088 #2)", async () => {
-    const { core, note, run, waitForTurns } = await setupEnv();
-    await core.setOwnAiProgram("codex", true);
-    await core.setUpAgent({ client: "codex", folderIds: [ALL_SHARED_ID], propose: true });
+  it.each([false, true])(
+    "stops current and queued turns on untick while keeping saved conversations, replies, Citations, and zero purge calls (#4088 #2, conversation files %s)",
+    async (files) => {
+      const { core, note, run, waitForTurns } = await setupEnv(files);
+      await core.setOwnAiProgram("codex", true);
+      await core.setUpAgent({ client: "codex", folderIds: [ALL_SHARED_ID], propose: true });
 
-    // Turn 1 mints a real Citation via MCP search + cite and saves conversation + reply + Citation.
-    run.setOnRun(async (request) => {
-      const client = await connectLegacyAgent(request.server);
-      const found = await client.callTool({
-        name: "search",
-        arguments: { query: "ferry carried 212,000 riders" },
+      // Turn 1 mints a real Citation on the old path or reads laid-out files on the files path.
+      run.setOnRun(async (request) => {
+        if (files) {
+          const folder = filesFolderOf(request);
+          expect(folder).toBeTruthy();
+          return { kind: "finished", reply: "The ferry carried 212,000 riders." };
+        }
+        const client = await connectLegacyAgent(request.server);
+        const found = await client.callTool({
+          name: "search",
+          arguments: { query: "ferry carried 212,000 riders" },
+        });
+        const passages = (found.structuredContent as { passages?: { passageId: string }[] })
+          ?.passages;
+        const passageId = passages?.[0]?.passageId ?? "";
+        expect(passageId).not.toBe("");
+        const cited = await client.callTool({
+          name: "cite",
+          arguments: {
+            citations: [{ passageId, quote: "The ferry carried 212,000 riders." }],
+          },
+        });
+        const citations = (cited.structuredContent as { citations?: { cite: string | null }[] })
+          ?.citations;
+        const token = citations?.find((each) => each.cite !== null)?.cite ?? "";
+        expect(token).not.toBe("");
+        return { kind: "finished", reply: `The ferry carried 212,000 riders.${token}` };
       });
-      const passages = (found.structuredContent as { passages?: { passageId: string }[] })
-        ?.passages;
-      const passageId = passages?.[0]?.passageId ?? "";
-      expect(passageId).not.toBe("");
-      const cited = await client.callTool({
-        name: "cite",
-        arguments: {
-          citations: [{ passageId, quote: "The ferry carried 212,000 riders." }],
-        },
+
+      const first = await core.askInNote({ mindId: note.id, words: "First saved question" });
+      expect(first.kind).toBe("started");
+      await waitForTurns(1);
+      const savedBefore = await core.noteTurnsForMind(note.id);
+      expect(savedBefore).toHaveLength(1);
+      expect(savedBefore[0]?.request).toBe("First saved question");
+      expect(savedBefore[0]?.reply).toContain("212,000 riders");
+      if (files) expect(savedBefore[0]?.citations).toEqual([]);
+      else expect(savedBefore[0]?.citations.length).toBeGreaterThanOrEqual(1);
+
+      // Turn 2 blocks in-flight; queue Turn 3 while Turn 2 is active, then untick Codex.
+      let startedSecond!: () => void;
+      const secondRunning = new Promise<void>((resolve) => {
+        startedSecond = resolve;
       });
-      const citations = (cited.structuredContent as { citations?: { cite: string | null }[] })
-        ?.citations;
-      const token = citations?.find((each) => each.cite !== null)?.cite ?? "";
-      expect(token).not.toBe("");
-      return { kind: "finished", reply: `The ferry carried 212,000 riders.${token}` };
-    });
-
-    const first = await core.askInNote({ mindId: note.id, words: "First saved question" });
-    expect(first.kind).toBe("started");
-    await waitForTurns(1);
-    const savedBefore = await core.noteTurnsForMind(note.id);
-    expect(savedBefore).toHaveLength(1);
-    expect(savedBefore[0]?.request).toBe("First saved question");
-    expect(savedBefore[0]?.reply).toContain("212,000 riders");
-    expect(savedBefore[0]?.citations.length).toBeGreaterThanOrEqual(1);
-
-    // Turn 2 blocks in-flight; queue Turn 3 while Turn 2 is active, then untick Codex.
-    let startedSecond!: () => void;
-    const secondRunning = new Promise<void>((resolve) => {
-      startedSecond = resolve;
-    });
-    run.setOnRun(async (request) => {
-      startedSecond();
-      await new Promise<void>((resolve) => {
-        if (request.signal.aborted) resolve();
-        else request.signal.addEventListener("abort", () => resolve(), { once: true });
+      run.setOnRun(async (request) => {
+        startedSecond();
+        await new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          else request.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { kind: "failed", reason: "other" };
       });
-      return { kind: "failed", reason: "other" };
-    });
 
-    const second = await core.askInNote({ mindId: note.id, words: "In-flight turn" });
-    expect(second.kind).toBe("started");
-    await secondRunning;
-    const queued = await core.askInNote({ mindId: note.id, words: "Queued follow-up" });
-    expect(queued.kind).toBe("sent");
+      const second = await core.askInNote({ mindId: note.id, words: "In-flight turn" });
+      expect(second.kind).toBe("started");
+      await secondRunning;
+      const queued = await core.askInNote({ mindId: note.id, words: "Queued follow-up" });
+      expect(queued.kind).toBe("sent");
 
-    await core.setOwnAiProgram("codex", false);
-    await waitForTurns(2);
+      await core.setOwnAiProgram("codex", false);
+      await waitForTurns(2);
 
-    // Zero purge calls, queued follow-up never ran and transitioned to unsent (not stuck waiting),
-    // and saved Turn 1 text + reply + Citation remain intact!
-    expect(run.purges).toEqual([]);
-    expect(run.runs).toHaveLength(2);
-    const savedAfter = await core.noteTurnsForMind(note.id);
-    const turn1After = savedAfter.find((t) => t.request === "First saved question");
-    expect(turn1After?.reply).toContain("212,000 riders");
-    expect(turn1After?.citations.length).toBeGreaterThanOrEqual(1);
-    const queuedAfter = savedAfter.find((t) => t.request === "Queued follow-up");
-    expect(queuedAfter?.outcome).toBe("unsent");
+      // Zero purge calls, queued follow-up never ran and transitioned to unsent (not stuck waiting),
+      // and saved Turn 1 text + reply + Citation remain intact!
+      expect(run.purges).toEqual([]);
+      expect(run.runs).toHaveLength(2);
+      const savedAfter = await core.noteTurnsForMind(note.id);
+      const turn1After = savedAfter.find((t) => t.request === "First saved question");
+      expect(turn1After?.reply).toContain("212,000 riders");
+      if (files) expect(turn1After?.citations).toEqual([]);
+      else expect(turn1After?.citations.length).toBeGreaterThanOrEqual(1);
+      const queuedAfter = savedAfter.find((t) => t.request === "Queued follow-up");
+      expect(queuedAfter?.outcome).toBe("unsent");
 
-    // Same guarantee for a ticked-only program (Claude Code): untick keeps saved conversation, Citation, and calls zero purge!
-    run.setOnRun(null);
-    await core.setOwnAiProgram("claude-code", true);
-    const claudeAsk = await core.askInNote({
-      mindId: note.id,
-      words: "Ticked-only saved question",
-    });
-    expect(claudeAsk.kind).toBe("started");
-    await waitForTurns(3);
-    await core.setOwnAiProgram("claude-code", false);
-    expect(run.purges).toEqual([]);
-    const afterClaudeUntick = await core.noteTurnsForMind(note.id);
-    expect(
-      afterClaudeUntick.some(
-        (t) => t.request === "Ticked-only saved question" && t.reply.includes("claude-code"),
-      ),
-    ).toBe(true);
-  });
+      // Same guarantee for a ticked-only program (Claude Code): untick keeps saved conversation, Citation, and calls zero purge!
+      run.setOnRun(null);
+      await core.setOwnAiProgram("claude-code", true);
+      const claudeAsk = await core.askInNote({
+        mindId: note.id,
+        words: "Ticked-only saved question",
+      });
+      expect(claudeAsk.kind).toBe("started");
+      await waitForTurns(3);
+      await core.setOwnAiProgram("claude-code", false);
+      expect(run.purges).toEqual([]);
+      const afterClaudeUntick = await core.noteTurnsForMind(note.id);
+      expect(
+        afterClaudeUntick.some(
+          (t) => t.request === "Ticked-only saved question" && t.reply.includes("claude-code"),
+        ),
+      ).toBe(true);
+    },
+  );
 
   // protects=removing a warm program's executable surfaces the plain missing problem on the very ask that hits it instead of running a stale cached path or returning generic failure; fails_when=a removed warm program runs stale or fails with generic other
   it("reports missing on the affected Note ask when a warm program is removed (#4088 #3)", async () => {
