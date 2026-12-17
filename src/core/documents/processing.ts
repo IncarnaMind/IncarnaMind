@@ -7,9 +7,11 @@
  * even if the file changes meanwhile. It never touches the database; the
  * core writes the result.
  */
+
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { messageOf } from "../../shared/errorMessage";
 import { pageScale } from "../../shared/figures";
 import type { TextUnit } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
@@ -990,8 +992,6 @@ function headOf(
     units: pages.map(({ page, kind, label, text }) => ({ page, kind, label, text })),
   };
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The page's kept newlines after the text before them was cut off: the ones cut away are gone. */
 function moved(

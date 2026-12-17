@@ -1153,6 +1153,36 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
   );
 
   // protects=a run that can't start or fails says why in plain words, in English and Chinese, naming no terminal when signed out and offering Sign in beside Check again, which runs it in the background again (#3815); fails_when=a failure leaves the line checking, names a terminal, omits Sign in, or Check again opens the link
+  test.each(["settings-unreadable", "settings-invalid"] as const)(
+    "a settings problem offers a retry in the background: %s",
+    async (problem) => {
+      user(NO_MODEL, [codex], "en");
+      bridge.background = { kind: "problem", pairing: codex, problem };
+      expect(await pressCheck({ kind: "note", mindId: MIND })).toBe(true);
+      const { part } = await askedLine();
+      expect(part("checks-asked-line-ask")?.textContent).toBe("Try again");
+      bridge.background = { kind: "started", pairing: codex };
+      await act(async () => part("checks-asked-line-ask")?.click());
+      await act(async () => undefined);
+      expect(bridge.inBackground.at(-1)).toEqual({ mindId: MIND, pairingId: codex.id });
+      expect(bridge.asked).toEqual([]);
+    },
+  );
+
+  test.each(["codex", "opencode"] as const)(
+    "a settings-limited check opens the conversation: %s",
+    async (client) => {
+      const agent = pairing(client === "codex" ? "Codex" : "OpenCode", client);
+      user(NO_MODEL, [agent], "en");
+      bridge.background = { kind: "problem", pairing: agent, problem: "managed-settings" };
+      expect(await pressCheck({ kind: "note", mindId: MIND })).toBe(true);
+      const { part } = await askedLine();
+      await act(async () => part("checks-asked-line-ask")?.click());
+      await act(async () => undefined);
+      expect(bridge.asked).toEqual([{ pairingId: agent.id, mindId: MIND, ask: { kind: "check" } }]);
+    },
+  );
+
   test.each([
     [
       "en",

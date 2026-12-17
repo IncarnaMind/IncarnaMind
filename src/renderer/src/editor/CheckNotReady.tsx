@@ -212,6 +212,8 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
                   "changed",
                   "timeout",
                   "bad-config",
+                  "settings-invalid",
+                  "settings-unreadable",
                   "unreachable",
                 ].includes(asked.asked.problem?.problem ?? "")
               ? t("agents.asked.tryAgain")

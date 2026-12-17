@@ -169,6 +169,7 @@ import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapsho
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
+import { readUnitsInPages, type UnitsInPages, type UnitsReadPace } from "./unitsInPages";
 import { findUnreadDocuments } from "./unread";
 import { unreadMessage } from "./unreadMessage";
 import { createVectorIndex } from "./vectors";
@@ -280,7 +281,8 @@ interface UnitRow {
   kind: string;
   label: string | null;
   anchors: string | null;
-  scale_marker: string | null;
+  /** Absent where a read does not select it: the core's own reading of Units (`readUnits`). */
+  scale_marker?: string | null;
 }
 
 /** JSON stored by this app; null if it doesn't parse. */
@@ -3331,6 +3333,11 @@ export function createDocuments(options: DocumentsOptions) {
         )
         .map(toUnitText);
       return { contentHash: row.content_hash, units };
+    },
+
+    /** `readUnits` a part at a time, with a yield between parts (see `readUnitsInPages`). */
+    readUnitsInPages(idInput: unknown, pace: UnitsReadPace): Promise<UnitsInPages> {
+      return readUnitsInPages(db, parseId(idInput), toUnitText, pace);
     },
 
     /**

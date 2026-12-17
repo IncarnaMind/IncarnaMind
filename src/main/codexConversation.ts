@@ -61,6 +61,7 @@ import {
   type Places,
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
+import { onHardStop } from "./stopGrace";
 import { createStreamedPart } from "./streamedPartText";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
@@ -136,6 +137,8 @@ export interface CodexConversation {
   signal: AbortSignal;
   /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
   stopSignal?: AbortSignal;
+  /** Any other stop, even during the User's Stop's grace: it ends the turn at once (#4144). */
+  hardStop?: AbortSignal;
   /** Bounded grace window for protocol-native `turn/interrupt` before forcing tree termination. */
   stopGraceMs?: number;
   maxBytes: number;
@@ -759,6 +762,7 @@ export async function runCodexConversation(
       stopGraceTimer = undefined;
       hardStop.abort(abortReason());
     }, run.stopGraceMs ?? DEFAULT_CODEX_STOP_GRACE_MS);
+    onHardStop(run.hardStop, clearStopGrace, () => hardStop.abort(abortReason()));
   };
   if (warm) {
     if (run.signal.aborted) {

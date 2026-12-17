@@ -8,6 +8,7 @@
  * is named with an offer of those others.
  */
 import { displayName } from "../../shared/documentNames";
+import { escapeRegExp } from "../../shared/escaping";
 import type { AnswerCoverage } from "../api";
 import { keywordTerms, keywordText } from "../documents/keywords";
 
@@ -216,8 +217,6 @@ const quotedList = (names: readonly string[]) =>
         .slice(0, -1)
         .map((name) => `“${name}”`)
         .join(", ")} and “${names.at(-1)}”`;
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Whether `reply` names `field`: as a whole word when it is Latin script, anywhere in it when it is Han. */
 function namedFieldIn(reply: string, field: string): boolean {

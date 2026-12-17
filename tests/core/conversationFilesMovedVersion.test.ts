@@ -123,16 +123,30 @@ async function setup(
     }),
     async sync(key, items, renderIndex, dir, nowMs, bindings) {
       await fire("as the write starts");
-      const counted = items.map((item) => ({
-        ...item,
-        readContent: () => {
-          reads.count += 1;
-          void fire("during the write");
-          const text = item.readContent();
-          if (during.done) during.writtenAfter.push(text);
-          return text;
-        },
-      }));
+      const counted = items.map((item) => {
+        const paged = item.readContentInPages;
+        return {
+          ...item,
+          readContent: () => {
+            reads.count += 1;
+            void fire("during the write");
+            const text = item.readContent();
+            if (during.done) during.writtenAfter.push(text);
+            return text;
+          },
+          ...(paged && {
+            readContentInPages: async (pace: Parameters<typeof paged>[0]) => {
+              reads.count += 1;
+              void fire("during the write");
+              const text = await paged(pace);
+              // One the source reads at once is read with `readContent`, which counts it.
+              if (text === undefined) reads.count -= 1;
+              else if (text !== null && during.done) during.writtenAfter.push(text);
+              return text;
+            },
+          }),
+        };
+      });
       const synced = await base.sync(key, counted, renderIndex, dir, nowMs, bindings);
       await during.done;
       return synced;
@@ -372,6 +386,77 @@ describe("a Document that leaves reach while a request runs, on the conversation
     }
   });
 });
+
+describe("the only Document unshared while the Check lays it out again (#4392)", () => {
+  // protects=when the only Document is taken out of the Note's Folder while report_check lays the conversation's files out again, the next page it draws after the layout says that Document is no longer shared and that the note has none left (#4392); fails_when=the refusal says there are no Documents to check this note against yet
+  it.each(MOMENTS_IN_THE_CALL)("$moment", async ({ moment }) => {
+    const source = await createSourceFolder();
+    const sourcePath = await writeSourceFile(source, "Tides.md", FIRST);
+    let documentId = "";
+    let core: Core | null = null;
+    const seen = { said: "", laidOut: 0 };
+    const env = await setup(async (agent, request, folder) => {
+      if (!core) throw new Error("No core");
+      const ready = core;
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const index = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+      const path = /^- (library\/[^|]*Tides\.txt) \|/m.exec(index)?.[1]?.trim() ?? "";
+      const task = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      await editDocument(ready, sourcePath, documentId, EDITED);
+      const reads = env.reads.count;
+      env.during.moment = moment;
+      env.during.change = () => ready.assignDocumentGroup(documentId, null);
+      const target = task.sentences[0];
+      if (!target) throw new Error("No sentence");
+      const raw = (await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId,
+          task: task.task,
+          results: [{ n: target.n, verdict: "supported", cites: [{ file: path, quote: TIDES }] }],
+        },
+      })) as { isError?: boolean; content?: { text?: string }[]; structuredContent?: Reported };
+      seen.laidOut = env.reads.count - reads;
+      seen.said = raw.isError
+        ? (raw.content?.[0]?.text ?? "")
+        : (raw.structuredContent?.next ?? "");
+      return { kind: "finished", reply: "Checked." };
+    }, true);
+    core = env.core;
+    try {
+      const [doc] = await addAndProcess(env.core, [sourcePath]);
+      if (!doc || !env.folderId) throw new Error("No Document");
+      documentId = doc.id;
+      await env.core.assignDocumentGroup(doc.id, env.folderId);
+      const mind = await env.core.createMind({ title: "Tides", folderId: env.folderId });
+      const client = await connectToMind(env.core, mind.id);
+      writeMind(client, [note(TIDES), note("The harbour opens at dawn.")]);
+      await client.settled();
+      client.doc.destroy();
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairingId,
+        words: "Check the Note.",
+      });
+      expect((await turnEnded(env.core, start, env.events)).state).toBe("landed");
+      expect(seen.laidOut).toBeGreaterThan(0);
+      // The next page is drawn after the layout, from a Folder that no longer holds the Document.
+      expect(seen.said).toContain(
+        "No longer shared with you: “Tides”. This note has no Documents left to check it against; tell the User.",
+      );
+      expect(seen.said).not.toContain("no Documents to check it against");
+    } finally {
+      await env.core.close();
+    }
+  });
+});
+
+const MOMENTS_IN_THE_CALL = [
+  { moment: "as the write starts" as const },
+  { moment: "during the write" as const },
+];
 
 const LEDGER = "The ledger closes at six.";
 const LEDGER_EDITED = `${LEDGER}\n\nThe ledger now balances weekly.\n`;

@@ -1,4 +1,4 @@
-import * as Y from "yjs";
+import type * as Y from "yjs";
 import { pendingPart, planOf } from "../../../shared/claimParts";
 import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import {
@@ -9,6 +9,7 @@ import {
 import { isVerifiedBlock, readVerification, writeVerification } from "../../../shared/verification";
 import { type ClaimPartPlan, MIND_SETTINGS_FIELD, type MindCheckRun } from "../../api";
 import { everySentence, markedSentences, type SelectedSentence, unmarkSentence } from "./sentences";
+import { cellAround } from "./workbookCellTree";
 
 export interface SortedSentence extends SelectedSentence {
   parts: readonly ClaimPartPlan[];
@@ -132,13 +133,7 @@ export function recordVerifiedSkips(
   perCellWorkbook = false,
 ): void {
   const skipLines = perCellWorkbook
-    ? sorted.filter(
-        (line) =>
-          !(
-            line.element.parent instanceof Y.XmlElement &&
-            line.element.parent.nodeName === "tableCell"
-          ),
-      )
+    ? sorted.filter((line) => cellAround(line.element)?.nodeName !== "tableCell")
     : sorted;
   const skipBlocks = perCellWorkbook ? new Set(skipLines.map((line) => line.blockId)) : null;
   const scopedClaims = skipBlocks

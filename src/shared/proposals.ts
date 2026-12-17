@@ -37,7 +37,6 @@ import { originOf, restoreOrigins } from "./blockOrigins";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
 import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
-import { removingRequests } from "./proposalListItems";
 import {
   deepestFirst,
   keepTypedColumns,
@@ -45,6 +44,7 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollback";
+import { spanOf } from "./tableRows";
 import { setTextOrigin } from "./textOrigins";
 
 export { followsOf };
@@ -422,10 +422,6 @@ export function cellsInColumnsOf(grid: TableGrid): {
 const elementsOf = (parent: Y.XmlElement) =>
   parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
 
-/** How many columns a cell with this `colspan` spans. */
-export const spanOf = (colspan: unknown): number =>
-  typeof colspan === "number" && Number.isInteger(colspan) && colspan > 1 ? colspan : 1;
-
 /** A table's rows and cells as its changes' decisions meet them (`TableGrid`). */
 export function gridOf(table: Y.XmlElement): TableGrid {
   const refOf = (element: Y.XmlElement) =>
@@ -599,9 +595,9 @@ function resolveExactly(
   /** List items a decision took a Block out of, which may no longer start with their own paragraph. */
   const items = new Set<Y.XmlElement>();
   const kept = new Set<Y.XmlElement>();
-  const replacing = removingRequests(blocks, readProposalRef, readProposalAttribute);
+  const addOnly = new Set([recordedTarget(""), targetHash("")]);
   const fitted = (table: Y.XmlElement) =>
-    keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept);
+    keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept, addOnly);
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>
     resolveProposalText(
       text,
@@ -655,7 +651,7 @@ function resolveExactly(
             narrowed,
             items,
             kept,
-            replacing,
+            addOnly,
           });
           continue;
         }

@@ -13,6 +13,7 @@
  * Network traffic that carries no User content (the Privacy page lists it):
  * one GET for the archive, from the host its manifest names.
  */
+
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ import { downloadModel, ModelDownloadError, progressReporter } from "../../core/
 import { STALL_MS } from "../../core/embedding/modelSources";
 import { WORKING_FOLDER } from "../../core/execution";
 import type { InstalledPython, PythonRuntimeManifest } from "../../core/runCode";
+import { messageOf } from "../../shared/errorMessage";
 import { canonicalPath } from "../sandbox";
 import { unpackTarZst } from "./tar";
 
@@ -70,8 +72,6 @@ const FIRST_IMPORT_MS = 10 * 60_000;
 const UNPACK_LIMITS = { maxBytes: 2_000_000_000, maxEntries: 100_000 };
 
 const READY_FILE = "ready.json";
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The runtime is in place, but Python couldn't import its packages on this computer. */
 class FirstImportError extends Error {

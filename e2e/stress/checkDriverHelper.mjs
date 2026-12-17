@@ -559,10 +559,16 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       results.push(reportResult);
     }
 
+    // "all" names every Block it is asked about; "entries" only those that read as a cited work,
+    // as a careful model does (#4382).
+    const asked = Array.isArray(batch?.references) ? batch.references : null;
+    const cited = (each) => /^\[\d+\]|\(\d{4}\)\.|\[[JM]\]/.test(each.text);
     const named =
-      cfg.references === "all" && Array.isArray(batch?.references)
-        ? { references: batch.references.map((each) => each.b) }
-        : {};
+      asked && cfg.references === "all"
+        ? { references: asked.map((each) => each.b) }
+        : asked && cfg.references === "entries"
+          ? { references: asked.filter(cited).map((each) => each.b) }
+          : {};
     let reported;
     let nextBatch = null;
     const stepFile = readCfg().stepFile;

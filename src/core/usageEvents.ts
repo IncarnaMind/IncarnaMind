@@ -15,6 +15,7 @@
  *
  * Pure module, with no imports but types: the renderer may import it too.
  */
+import { isRecord } from "../shared/record";
 import type {
   AgentClientId,
   ChatProviderKind,
@@ -512,9 +513,6 @@ export type UsageValue = string | number | boolean;
 
 /** The largest count accepted: anything bigger is a bug, not a count. */
 const MAX_COUNT = 1_000_000_000;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The reason `value` doesn't fit `field`, or null when it does. */
 function misfit(field: UsageField, value: unknown): string | null {

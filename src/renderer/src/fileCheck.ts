@@ -6,7 +6,14 @@
 import { useMemo } from "react";
 import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
 import { mindCheckOf } from "../../shared/mindCheck";
-import { checkableReferences, type ListedReference } from "../../shared/referenceList";
+import {
+  type ReferenceAnswers,
+  type ReferenceCandidate,
+  readReferenceAnswers,
+  referenceCandidatesOf,
+  referencesToSend,
+} from "../../shared/referenceEntries";
+import type { ListedReference } from "../../shared/referenceList";
 import { readVerification, type Verification } from "../../shared/verification";
 import type { ShownClaim } from "./editor/claimChecks";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
@@ -41,8 +48,10 @@ export interface FileCheckView {
   evaluation: ReplyCheckEvaluation;
   verification: Verification | null;
   marks: readonly FileCheckMark[];
-  /** The entries of the file's reference list a service can look up. */
+  /** The entries of the file's reference list the reference check sends (#4382). */
   references: readonly ListedReference[];
+  /** How many lines its list reads as entries it doesn't send (#4382). */
+  referencesWithheld: number;
   /** How many of them its check leaves out of the sentences it checks (#4244). */
   referencesLeftOut: number;
   /** A workbook's cells as their table names them, by the cell's line. */
@@ -109,8 +118,10 @@ function cellNamesOf(root: ReturnType<typeof parseCheckRoot>["root"]): Record<st
 
 interface CachedStructure {
   key: string;
-  references: readonly ListedReference[];
+  candidates: readonly ReferenceCandidate[];
   cellNames: Readonly<Record<string, string>>;
+  /** What the list sends by the model's answers last read, kept while they read the same (#4382). */
+  sending?: { answers: string; sent: ReturnType<typeof referencesToSend> };
 }
 
 const MAX_CACHED_STRUCTURES = 16;
@@ -139,7 +150,7 @@ function structureOf(
   }
   const built: CachedStructure = {
     key,
-    references: checkableReferences(listBlocksOf(root)),
+    candidates: referenceCandidatesOf(listBlocksOf(root)),
     cellNames: isWorkbook ? cellNamesOf(root) : {},
   };
   structureCache.set(targetId, built);
@@ -148,6 +159,15 @@ function structureOf(
     if (oldest !== undefined) structureCache.delete(oldest);
   }
   return built;
+}
+
+/** What `structure`'s list sends by `answers`, the same while they read the same (#4382). */
+function sendingOf(structure: CachedStructure, answers: ReferenceAnswers) {
+  const key = JSON.stringify([[...answers.answered].sort(), [...answers.named].sort()]);
+  if (structure.sending?.answers !== key) {
+    structure.sending = { answers: key, sent: referencesToSend(structure.candidates, answers) };
+  }
+  return structure.sending.sent;
 }
 
 /** Evaluates a file's check document with what the Note's rules read it with. */
@@ -161,17 +181,16 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
       verification,
       omitted: opinionSentenceRanges(parsed.root, parsed.doc),
     });
-    const { references, cellNames } = structureOf(
-      checkDoc.targetId,
-      parsed.root,
-      Boolean(verification?.workbook),
-    );
+    const structure = structureOf(checkDoc.targetId, parsed.root, Boolean(verification?.workbook));
+    const { cellNames } = structure;
+    const { references, withheld } = sendingOf(structure, readReferenceAnswers(parsed.doc));
     return {
       checkDoc,
       evaluation,
       verification,
       marks: fileCheckMarks(evaluation.claims, verification),
       references,
+      referencesWithheld: withheld,
       // Not cached with the structure: what is left out changes with the marks (#4244).
       referencesLeftOut: referencesLeftOutOf(parsed.root, mindCheckOf(parsed.doc)?.skipped ?? []),
       cellNames,
