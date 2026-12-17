@@ -14044,8 +14044,8 @@ export interface NoteTurn {
   /**
    * "held": sent while another request ran, and held by IncarnaMind until that reply ends: the User
    * may still send it at once, change it or discard it (#3765). "waiting": sent at once into the
-   * request running, and not yet taken by its AI. "unsent": it could never be sent (its run
-   * failed, IncarnaMind quit, the AI went), so it never reached the AI.
+   * request running (or still being prepared), and not yet taken by its AI. "unsent": it could
+   * never be sent (its run failed, IncarnaMind quit, the AI went), so it never reached the AI.
    */
   outcome: "working" | "landed" | "stopped" | "failed" | "held" | "waiting" | "unsent";
   problem: NoteTurnProblem | null;

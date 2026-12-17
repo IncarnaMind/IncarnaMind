@@ -208,4 +208,13 @@ describe("a held message's editor", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect((one("note-column-edit-save") as HTMLButtonElement).disabled).toBe(false);
   });
+
+  // protects=opening Edit once early Send now is already going never opens the editor or touches the input (#4113); fails_when=the textarea appears after editHeldInNote returns false
+  test("does not open the editor when the message is already going", async () => {
+    calls.editHeldInNote.mockResolvedValueOnce(false);
+    await press("note-column-edit");
+    expect(edits()).toEqual(["open"]);
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(calls.keepInInput).not.toHaveBeenCalled();
+  });
 });
