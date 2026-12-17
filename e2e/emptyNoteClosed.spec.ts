@@ -7,8 +7,10 @@ import {
   frontMind,
   launchApp,
   newMind,
+  pointAndClick,
   removeDataFolder,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * #1337: a Note made with New note and closed before anything was put in it goes away, from
@@ -101,24 +103,26 @@ test("an empty New note goes away when its tab closes, and ⇧⌘T brings it bac
 
 // protects=the fastest hands: one character typed and the tab closed or the app quit at once keeps the Note and the character, and so does one character in its box (#1337); fails_when=the close outruns the keystroke and the Note is discarded, or the character is lost after a restart; no_claim=what the box held, which a restart doesn't keep.
 test("one character and an instant close or quit keeps the Note", async () => {
-  const first = await launchApp(dataDir);
+  const first = await launchWithOwnAi(dataDir);
   let window = first.window;
   await dismissChatSetup(window);
+  // A Note shows its box once an AI is connected: a stand-in, which nothing here asks.
+  await connectOwnAiStandIn(window);
 
   await newMind(window);
-  await window.keyboard.type("a");
   const closed = await frontId(window);
+  await window.keyboard.type("a");
   await window.keyboard.press("ControlOrMeta+w");
 
   await newMind(window);
   const boxed = await frontId(window);
-  await window.locator(`[data-note-ask-input="${boxed}"]`).click();
+  await pointAndClick(window, window.locator(`[data-note-ask-input="${boxed}"]`));
   await window.keyboard.type("b");
   await window.keyboard.press("ControlOrMeta+w");
 
   await newMind(window);
-  await window.keyboard.type("c");
   const quit = await frontId(window);
+  await window.keyboard.type("c");
   await first.app.close();
 
   const second = await launchApp(dataDir);
