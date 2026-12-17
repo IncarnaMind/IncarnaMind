@@ -15,8 +15,10 @@ export type VerdictWords = Pick<
  * numbers: Supported, when they hold every number of the sentence; any other verdict, every number
  * of what it says the Documents say instead, since the sentence's own is the one it calls wrong. A
  * number the verdict worked out counts when every input of it is backed. With no number, the
- * verdict stands on its quotes. A number written otherwise in a quote (in words, in another unit)
- * isn't taken for it, which only leaves the sentence Not checked until the page is confirmed.
+ * verdict stands on its quotes. A number in digits written otherwise in a quote (in words, in
+ * another unit) isn't taken for it; one in words or Chinese numerals is read, and one that can't be
+ * read for certain is never backed. Each only leaves the sentence Not checked until the page is
+ * confirmed.
  */
 export function verdictBackedBy(
   sentence: string,

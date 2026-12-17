@@ -49,6 +49,10 @@ const FIXTURES: Record<
     noFigureClaim: string;
     /** Cites a found line that holds its figure and the unsure one. */
     figureClaim: string;
+    /** Gives its figure without digits, citing the clean line and the unsure one. */
+    wordsClaim: string;
+    /** Gives the found line's figure without digits, citing it and the unsure one. */
+    wordsBackedClaim: string;
     contradictedClaim: string;
     notFoundClaim: string;
     explanation: string;
@@ -63,6 +67,8 @@ const FIXTURES: Record<
     figureLine: "The audited Q3 water total stands at £2.4 million.",
     noFigureClaim: "Water charges for Q3 totalled £2.4 million across all depots.",
     figureClaim: "Q3 water charges came to £2.4 million.",
+    wordsClaim: "Water charges came to two point four million pounds.",
+    wordsBackedClaim: "Water charges came to two million four hundred thousand pounds.",
     contradictedClaim: "Water charges for Q3 totalled £5.0 million across all depots.",
     notFoundClaim: "Sewerage rebates exceeded £9 million in December.",
     explanation: "The scanned utility bill states the water charges.",
@@ -76,6 +82,8 @@ const FIXTURES: Record<
     figureLine: "经审计的第三季度水费总额为 61,200 元。",
     noFigureClaim: "第三季度水费合计 61,200 元，覆盖全部库区。",
     figureClaim: "第三季度水费为 61,200 元。",
+    wordsClaim: "水费合计六万一千二百元。",
+    wordsBackedClaim: "经审计的水费为六万一千二百元。",
     contradictedClaim: "第三季度水费合计 95,000 元，覆盖全部库区。",
     notFoundClaim: "十二月污水处理退费超过九十万元。",
     explanation: "扫描水电账单记载了水费。",
@@ -137,7 +145,7 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000 }, () => {
-  // protects=a Check citing a found quote and one a scan was unsure of: the verdict stands only where the found quote holds the sentence's figure, otherwise Not checked naming the word with the verdict kept; Matches the page shows the kept verdict in every window, an older build still reads Not checked, and an edited sentence or a changed or deleted Document offers a new Check instead (#4346); fails_when=the unsure quote is dropped, the verdict shows before the page is confirmed, the confirm is lost between windows or the stored state stops being Not checked
+  // protects=a Check citing a found quote and one a scan was unsure of: the verdict stands only where the found quote holds the sentence's figure, in digits, words or Chinese numerals, otherwise Not checked naming the word with the verdict kept; Matches the page shows the kept verdict in every window, an older build still reads Not checked, and an edited sentence or a changed or deleted Document offers a new Check instead (#4346); fails_when=the unsure quote is dropped, the verdict shows before the page is confirmed, the confirm is lost between windows or the stored state stops being Not checked
   it.each(["en", "zh-CN"] as const)(
     "keeps the verdict until the page is confirmed (%s)",
     async (language) => {
@@ -155,6 +163,8 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
         const cites: Record<string, [string, (string | undefined)[]]> = {
           [fx.noFigureClaim]: ["supported", [clean, unsure]],
           [fx.figureClaim]: ["supported", [figure, unsure]],
+          [fx.wordsClaim]: ["supported", [clean, unsure]],
+          [fx.wordsBackedClaim]: ["supported", [figure, unsure]],
           [fx.contradictedClaim]: ["contradicted", [unsure]],
           [fx.notFoundClaim]: ["not found", [unsure]],
         };
@@ -225,6 +235,8 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
       writeMind(window, [
         note(fx.noFigureClaim),
         note(fx.figureClaim),
+        note(fx.wordsClaim),
+        note(fx.wordsBackedClaim),
         note(fx.contradictedClaim),
         note(fx.notFoundClaim),
       ]);
@@ -263,6 +275,13 @@ describe("Matches the page on a Check's unsure quote (#4346)", { timeout: 90_000
       expect(backed.evidence?.quote).toBe(fx.figureLine);
       expect(backed.scanQuotes?.map((each) => each.quote)).toEqual([fx.unsureLine]);
       expect(backed.scanQuotes?.[0]?.unsure).toEqual([fx.unsureWord]);
+
+      // A figure without digits is read: backed where the found quote holds it, else Not checked.
+      expect(shown(markIn(window, fx.wordsBackedClaim))).toEqual({ state: "supported" });
+      expect(shown(markIn(window, fx.wordsClaim))).toEqual({
+        state: "not-checked",
+        reason: "unsure-word",
+      });
 
       // One without it doesn't: Not checked for the word, the verdict kept for the confirm.
       const held = markIn(window, fx.noFigureClaim);
